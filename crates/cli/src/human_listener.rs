@@ -69,7 +69,7 @@ enum Control {
     },
     /// Check listener availability without launching it
     Status,
-    /// Run an authorized request with a bounded input file
+    /// Run an authorized input file or a signed conversation message
     Run {
         #[arg(long)]
         worker: String,
@@ -79,8 +79,12 @@ enum Control {
         project: String,
         #[arg(long)]
         request: String,
-        #[arg(long)]
-        input: PathBuf,
+        #[arg(long, required_unless_present = "conversation", conflicts_with_all = ["conversation", "message"])]
+        input: Option<PathBuf>,
+        #[arg(long, requires = "message")]
+        conversation: Option<String>,
+        #[arg(long, requires = "conversation")]
+        message: Option<String>,
     },
     /// Cancel the local run for this worker and request
     Cancel {
@@ -103,6 +107,24 @@ struct Config {
 }
 
 #[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ConversationMessage {
+    conversation: String,
+    message: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ConversationReply {
+    text: String,
+}
+
+enum RunInput<'a> {
+    Local(&'a str),
+    Conversation(&'a ConversationMessage),
+}
+
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Message {
     Status,
@@ -112,7 +134,9 @@ enum Message {
         session: String,
         project: String,
         request: String,
-        input: String,
+        input: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        conversation: Option<ConversationMessage>,
     },
     Cancel {
         worker: String,
@@ -382,13 +406,30 @@ impl Args {
                 project,
                 request,
                 input,
+                conversation,
+                message,
             } => {
+                let input = input
+                    .as_ref()
+                    .map(|path| -> crate::Result<String> {
+                        Ok(String::from_utf8(bounded(File::open(path)?)?)?)
+                    })
+                    .transpose()?;
+                let conversation =
+                    conversation
+                        .as_ref()
+                        .zip(message.as_ref())
+                        .map(|(conversation, message)| ConversationMessage {
+                            conversation: conversation.clone(),
+                            message: message.clone(),
+                        });
                 let message = Message::Run {
                     worker: worker.clone(),
                     session: session.clone(),
                     project: project.clone(),
                     request: request.clone(),
-                    input: String::from_utf8(bounded(File::open(input)?)?)?,
+                    input,
+                    conversation,
                 };
                 if config.auto && UnixStream::connect(root.join(CONTROL)).is_err() {
                     Command::new(std::env::current_exe()?)
@@ -549,7 +590,9 @@ fn retire_requests(runs: &Path, origin: &str, secret: &str, expired: bool) -> cr
             let request = private_dir(&request?.path(), false)?;
             let control = request.join("control.json");
             let marked = request.join("cleanup-needed");
-            if !control.exists() || (!expired && !marked.exists()) {
+            let legacy_payload =
+                request.join("engine-in").exists() || request.join("engine-out").exists();
+            if !control.exists() || (!expired && !marked.exists() && !legacy_payload) {
                 continue;
             }
             let reconciled = (|| -> crate::Result<()> {
@@ -559,8 +602,9 @@ fn retire_requests(runs: &Path, origin: &str, secret: &str, expired: bool) -> cr
                     return Err(why("sandbox still holds the run"));
                 }
                 let control = serde_json::from_slice(&read_private(&control)?)?;
-                authority(origin, secret, "retire", &control)?;
+                mark_cleanup(&request)?;
                 retire_workspace(&request)?;
+                authority(origin, secret, "retire", &control)?;
                 if marked.exists() {
                     fs::remove_file(marked)?;
                 }
@@ -605,11 +649,17 @@ fn handle(local: &Local, mut socket: UnixStream) {
                 project,
                 request,
                 input,
+                conversation,
             } => {
                 if local.draining.load(Ordering::Acquire) {
                     return Err(why("listener is draining"));
                 }
-                run(local, &worker, &session, &project, &request, &input)
+                let input = match (&input, &conversation) {
+                    (Some(input), None) => RunInput::Local(input),
+                    (None, Some(message)) => RunInput::Conversation(message),
+                    _ => return Err(why("select one local file or conversation message")),
+                };
+                run(local, &worker, &session, &project, &request, input)
             }
             Message::Cancel {
                 worker,
@@ -626,13 +676,18 @@ fn handle(local: &Local, mut socket: UnixStream) {
 }
 
 fn authority(origin: &str, secret: &str, verb: &str, payload: &Value) -> crate::Result<Value> {
+    signed_post(origin, secret, &format!("{RUN_API}/{verb}"), payload)
+}
+
+fn signed_post(origin: &str, secret: &str, route: &str, payload: &Value) -> crate::Result<Value> {
     let raw = serde_json::to_vec(payload)?;
-    let url = format!("{origin}{RUN_API}/{verb}");
+    let url = format!("{origin}{route}");
     let proof = tixology_identity::sign(secret, &url, "POST", &raw, now()?, &random()?)?;
     let client = crate::http_agent(&url::Url::parse(&url)?, Duration::from_secs(3));
     let mut response = client
         .post(&url)
         .header("Authorization", proof)
+        .header("Origin", origin)
         .header("Content-Type", "application/json")
         .send(raw)?;
     if !response.status().is_success() {
@@ -731,14 +786,28 @@ fn run(
     session: &str,
     project: &str,
     request: &str,
-    input: &str,
+    input: RunInput<'_>,
 ) -> crate::Result<Value> {
     for value in [session, project, request] {
         identifier(value)?;
     }
-    if input.len() as u64 > MAX_INPUT {
-        return Err(why("coding input exceeds the limit"));
-    }
+    let input_digest = match &input {
+        RunInput::Local(text) => {
+            if text.len() as u64 > MAX_INPUT {
+                return Err(why("coding input exceeds the limit"));
+            }
+            hex::encode(sha2::Sha256::digest(text.as_bytes()))
+        }
+        RunInput::Conversation(message) => {
+            identifier(&message.conversation)?;
+            identifier(&message.message)?;
+            let reference = serde_json::to_vec(message)?;
+            format!(
+                "conversation-{}",
+                hex::encode(sha2::Sha256::digest(reference))
+            )
+        }
+    };
     let (manifest, secret) = prepared(&local.root, worker)?;
     let origin = manifest["origin"]
         .as_str()
@@ -756,7 +825,6 @@ fn run(
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path.join("request.lock"))?;
-    let input_digest = hex::encode(sha2::Sha256::digest(input.as_bytes()));
     let digest_path = path.join("input-digest");
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         if read_private(&digest_path)? != input_digest.as_bytes() {
@@ -767,14 +835,14 @@ fn run(
     if digest_path.exists() && read_private(&digest_path)? != input_digest.as_bytes() {
         return Err(why("request identifier was used with different input"));
     }
-    let reserve = authority(
-        origin,
-        &secret,
-        "reserve",
-        &json!({
-            "session":session,"project":project,"request":request,"listener":local.config.listener,"write":writable,
-        }),
-    )?;
+    let mut reservation = json!({
+        "session":session,"project":project,"request":request,"listener":local.config.listener,"write":writable,
+    });
+    if let RunInput::Conversation(message) = &input {
+        reservation["conversation"] = json!(message.conversation);
+        reservation["message"] = json!(message.message);
+    }
+    let reserve = authority(origin, &secret, "reserve", &reservation)?;
     let control = json!({"binding":{
         "run":reserve["run"], "epoch":reserve["epoch"], "session":session,"project":project,
     },"listener":local.config.listener,"request":request});
@@ -817,27 +885,60 @@ fn run(
         fs::remove_file(obsolete_stop)?;
         File::open(&path)?.sync_all()?;
     }
+    let conversation = matches!(&input, RunInput::Conversation(_));
+    if conversation {
+        mark_cleanup(&path)?;
+    }
     if let Err(error) = authority(origin, &secret, "dispatch", &control) {
         // No local supervisor has been launched. Retire any remote reservation
         // that accepted dispatch before the connection was interrupted.
         let _ = authority(origin, &secret, "retire", &control);
         return Err(error);
     }
-    let outcome = engine::execute(local, &path, input, writable, || {
-        authority(origin, &secret, "guard", &control).is_ok()
-    });
+    let outcome = (|| -> crate::Result<Value> {
+        let execute = |text| {
+            engine::execute(local, &path, text, writable, || {
+                authority(origin, &secret, "guard", &control).is_ok()
+            })
+        };
+        match input {
+            RunInput::Local(text) => Ok(json!(execute(text)?)),
+            RunInput::Conversation(message) => {
+                let route = format!("/v1/passkeys/conversations/{}", message.conversation);
+                let delivery = json!({"binding":control["binding"],"request":request,"message":message.message});
+                let prompt = signed_post(origin, &secret, &format!("{route}/deliver"), &delivery)?;
+                if prompt["conversation"] != message.conversation
+                    || prompt["message"] != message.message
+                {
+                    return Err(why("deployment delivery does not match the queued message"));
+                }
+                let text = prompt["text"]
+                    .as_str()
+                    .ok_or_else(|| why("invalid conversation delivery"))?;
+                let output = execute(text)?;
+                let reply: ConversationReply = serde_json::from_str(&output)?;
+                let run = reserve["run"]
+                    .as_str()
+                    .ok_or_else(|| why("invalid run receipt"))?;
+                let body =
+                    json!({"delivery":delivery,"id":format!("reply-{run}"),"text":reply.text});
+                signed_post(origin, &secret, &format!("{route}/agent-events"), &body)
+            }
+        }
+    })();
     let (label, output) = match outcome {
-        Ok(output) => ("succeeded", Some(output)),
-        Err(_) => ("uncertain", None),
+        Ok(output) => ("succeeded", output),
+        Err(_) => ("uncertain", Value::Null),
     };
     if label == "uncertain" {
         mark_cleanup(&path)?;
     }
-    let pending = json!({
+    let mut pending = json!({
         "state":if label == "succeeded" { "finished" } else { "held" },
         "run":reserve["run"],"epoch":reserve["epoch"],"session":session,"project":project,
-        "request":request,"outcome":label,"output":output,
+        "request":request,"outcome":label,
     });
+    pending[if conversation { "reply" } else { "output" }] = output;
     // Persist before publishing the result. A retry exposes local bytes only
     // after a fresh live read confirms the immutable remote disposition.
     write_private(&path.join("result.json"), &serde_json::to_vec(&pending)?)?;
@@ -861,6 +962,9 @@ fn run(
     };
     if label == "uncertain" && stopped && receipt["state"] == "held" {
         return authority(origin, &secret, "retire", &control);
+    }
+    if conversation && label == "succeeded" {
+        fs::remove_file(path.join("cleanup-needed"))?;
     }
     confirmed_reply(&receipt, pending)
 }

@@ -1014,6 +1014,26 @@ tx:liveAgentIssuerChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/af90f56f57f242c89b417c0551d6cc544b3f1d02/qa/iam_agents.py>,
         <https://github.com/Epiphytic/tixology/blob/af90f56f57f242c89b417c0551d6cc544b3f1d02/docs/iam-agents.md> .
 
+tx:history tx:includes tx:scopedAgentConversationsChange .
+
+tx:scopedAgentConversationsChange a tx:PullRequest ;
+    tx:number 715 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/715> ;
+    rdfs:label "feat(agent): persist scoped conversations and execute approved project actions" ;
+    tx:workItem "HAC-05" ;
+    tx:follows tx:humanCodingRunsChange ;
+    tx:affects tx:agentDirectoryAccess, tx:scopedAgentConversations, tx:boundedAgentSessions, tx:humanCodingRuns, tx:repositoryOntologies ;
+    rdfs:comment "Keep thread content in the deployment ledger and queue only thread and message IDs. Reauthorize prompt reads and replies against the dispatched request. Keep only the reply reference in the local conversation receipt. Pass prompts through pipes and capture output in an unlinked file. Mark cleanup before dispatch so interrupted runs can retire after exit even when the message is gone. Record a failed setup before adapter launch so an interrupted input transfer does not leave recovery waiting for a process that never started. Record the merge of PR 714. Preserve account cleanup after project access loss while enforcing branch scope for devices. Store action receipts in the project transaction so retries cannot repeat an approved mutation. Keep conversation approval separate from approval to apply an ontology proposal." ;
+    tx:verification "An earlier signed fixture run with TIX_CONVERSATIONS=1 wrote 31 follow-up messages and checked paging in 0.501 seconds on SQLite and 0.384 seconds on local workerd. At d5de460d the signed qa/iam_agent_sessions.py fixture with TIX_CONVERSATIONS=1 and --conversation-cli passed on both hosts using a real macOS sandbox. It checked reply delivery and retry, temporary file removal, private reasoning field rejection, logout, revoked device approval, private home binding, ticket edits, ontology reference denials and separate proposal review. The domain test checks branch isolation and expiry cleanup. At 961e3826 the fixture adds forced listener stops with deletion, cancellation, pruning and 60-second expiry, then checks workspace removal, replay denial and a fresh run. At 49639096 the fixture also checks recovery of a legacy named prompt without a cleanup marker and the cancelled state with uncertain outcome." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/715>,
+        <https://github.com/Epiphytic/tixology/blob/961e3826a107fdfe4e4c500905f9285ac6d691cc/crates/cli/src/human_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/496390966d49e3e2514bd96faed3b6585f518386/crates/cli/src/human_listener/engine.rs>,
+        <https://github.com/Epiphytic/tixology/blob/496390966d49e3e2514bd96faed3b6585f518386/qa/iam_agent_sessions.py>,
+        <https://github.com/Epiphytic/tixology/blob/d5de460d7a1dd82806c3f668d2ecb2c9123879b7/crates/domain/src/iam_conversations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d5de460d7a1dd82806c3f668d2ecb2c9123879b7/crates/domain/src/iam_human_runs.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d5de460d7a1dd82806c3f668d2ecb2c9123879b7/qa/iam_agent_sessions.py>,
+        <https://github.com/Epiphytic/tixology/blob/496390966d49e3e2514bd96faed3b6585f518386/docs/agent-conversations.md> .
+
 tx:history tx:includes tx:boundedAgentSessionsChange .
 
 tx:boundedAgentSessionsChange a tx:PullRequest ;
@@ -1043,7 +1063,9 @@ tx:boundedAgentSessionsChange a tx:PullRequest ;
 tx:history tx:includes tx:humanCodingRunsChange .
 
 tx:humanCodingRunsChange a tx:PullRequest ;
-    tx:number 714 ; tx:state "open" ;
+    tx:number 714 ; tx:state "merged" ;
+    tx:mergeCommit commit:3eac93979bd6c3a20db657d400434fb67002fa47 ;
+    tx:mergedAt "2026-12-23T08:03:59Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/714> ;
     rdfs:label "feat(agent): authorize and launch bounded human coding runs" ;
     tx:workItem "HAC-04" ;

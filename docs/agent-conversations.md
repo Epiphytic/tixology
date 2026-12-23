@@ -1,0 +1,139 @@
+# Scoped agent conversations
+
+Conversation history lives in the deployment ledger. A thread belongs to one
+deployment origin, authority generation, human account, and agent. Each human
+chooses a client ID independently. A thread carries either a private personal
+context or exactly one project and branch. A new login can resume the existing
+history after the account and signer pass current authorization.
+
+## Human API
+
+Sign each POST with the account key or an eligible enrolled device and include
+the active passkey login cookie. Routes below are relative to
+`/v1/passkeys/conversations`.
+
+| Route | Request and result |
+| --- | --- |
+| `/open` | `id`, `agent`, `retention_seconds` and optional paired `project` and `scope`. An exact retry returns the existing thread. |
+| `/{thread}/info` | An empty object. Returns the thread context, expiry and stream position. |
+| `/{thread}/messages` | `id` and `text`. Returns the assigned sequence. |
+| `/{thread}/events` | `after` and optional `limit`. Returns ordered events, a continuation cursor and `more`. Use `after: 0` to start polling. |
+| `/{thread}/prune` | `through`. Removes event bodies through that sequence. The response identifies the retained cursor. |
+| `/{thread}/cancel` | An empty object. Stops new messages, deliveries, replies and actions. Retained history remains readable until expiry. |
+| `/{thread}/delete` | An empty object. Erases conversation bodies and releases the retained slot. |
+| `/{thread}/actions` | `id` and a typed `action`. Returns the canonical action digest, expiry and approval state. |
+| `/{thread}/actions/{action}/approve` | `digest`. Confirms the exact pending intent before its expiry. |
+
+Poll with a fresh signature. Polling does not consume a write audit slot. An
+expired thread returns HTTP 410. A cursor within a pruned range returns HTTP 410
+with `resume_after`. Replaying a retained message ID with the same text returns
+its original sequence. A conflicting reuse returns HTTP 409.
+
+Retention can be set from one minute through thirty days. Successful thread
+open operations purge content for up to eight expired threads, including event
+bodies, intent bodies and replay receipts. They preserve private tombstones.
+The inventory allows 64 active threads and up to 128 retained threads,
+including cancelled threads. Expiry and deletion reclaim retained slots. The
+account signer can still cancel, prune or delete after losing access to the
+project. An enrolled device must retain read access to the conversation's
+project branch. Pruning after access loss returns only an acknowledgement. Each thread permits
+4,096 events and 64 typed action intents. Event pages contain up to 64 events
+and each visible message is up to 8 KiB within the 16 KiB request envelope.
+
+## Worker API
+
+Reserve a bounded worker run with `conversation` and `message` in
+`POST /v1/deployment/agent-runs/reserve`. Both IDs are required as a pair. This
+also requires the exact reviewed worker session, project, listener and request
+ID. For a personal thread, the run's project must be the human's authorized
+private home. The queue persists only the opaque thread and message IDs.
+A successful or uncertain run prevents reserving the same message under a
+fresh request ID. Resolve uncertainty before submitting a new message.
+
+After dispatch the exact worker signs `POST /{thread}/deliver` with an object
+containing `binding`, `request` and `message`. The run binding contains
+`run`, `epoch`, `session` and `project`. To append a visible reply, sign
+`POST /{thread}/agent-events` with the previous delivery object under
+`delivery` and include a stable reply `id` and bounded `text`. These
+endpoints accept the worker signature independently of the human cookie. They
+recheck the human's original login and effective authorization on every call.
+They confirm the dispatched request and epoch and authorize the current thread
+and message in the same deployment transaction as the prompt read or reply
+append. The event records the worker, run and epoch. Send only user-visible,
+final replies through this endpoint. The API has no field for private
+reasoning, environment variables, tool transcripts or secret inputs.
+
+## Local listener delivery
+
+Prepare and approve the local worker as described in the
+[listener setup](human-listener.md). Use the reviewed project or the private
+home for a personal thread. Supply the stable IDs from the human message
+submission.
+
+```sh
+tix human-listener --root "$listener" run --worker "$worker" --session "$session" \
+  --project "$project" --request "$request" --conversation "$thread" --message "$message"
+```
+
+The listener dispatches the reserved run and fetches the authorized prompt
+with the worker key. Its sandboxed adapter receives the prompt on standard
+input. For conversation runs, the adapter writes a single JSON object with a
+`text` field containing the final visible reply. The listener publishes that
+reply under the exact run and message binding, then reports the run outcome.
+The command returns the reply event ID and sequence. Exact retries reuse the
+confirmed local receipt, which contains only the event reference.
+
+The listener sends prompts through an anonymous pipe and captures adapter
+output in an unlinked file. Before dispatch it records an intent to recover the
+run if the listener stops. On startup and periodic cleanup, it verifies the
+adapter has exited, erases its workspace and retires the exact run. Cleanup
+works after the thread is deleted, cancelled, pruned or expired. The
+interrupted dispatch stays recorded as uncertain, and another message can
+acquire the released scope.
+
+## Typed project actions
+
+The supported action kinds are `read_ticket`, `read_ontology`,
+`edit_ticket_title`, and `propose_ontology_patch`. Reads accept a node
+`id`. The title edit accepts a node `id`, `expected_version` and `title`.
+An ontology patch accepts `destination`, `source`, `expected_version`,
+`add` and `retract`. Mutations need an exact digest approval and a run
+reserved with `write: true`. The deployment rechecks the approving device
+and its current write scope before execution. The intent expires after at most
+ten minutes.
+
+The admitted worker signs
+`POST /projects/{project}/agent-session/{session}/conversations/{thread}/actions/{action}`
+with `delivery` and the action `digest`. The deployment checks the exact run,
+project, session, thread, branch, action digest and expiry. The project
+transaction checks the actual affected paths and current project authority.
+Results preserve source project, node ID and path or the ontology proposal ID.
+The mutation and its result receipt commit together. A permitted retry returns
+the original receipt after independently checking current permissions. An
+ontology patch enters the existing ontology proposal review workflow and
+requires its ordinary project approval before application. Ticket mutations
+use the ordinary ticket update policy and expected version check.
+
+## Local verification
+
+```sh
+export PYTHONPATH="$PWD/crates/native/scripts"
+export TIX_CONVERSATIONS=1
+uv run --no-project --with playwright==1.66.1 python -B qa/iam_agent_sessions.py --host sqlite --profile
+uv run --no-project --with playwright==1.66.1 python -B qa/iam_agent_sessions.py --host workerd --profile
+```
+
+Build the CLI with `cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix`.
+Add `--conversation-cli /absolute/path/to/target/debug/tix` to either fixture
+command to run the signed prompt through the local sandbox and verify reply
+delivery, an exact retry, and listener recovery after a forced stop. The fixture
+covers deletion, cancellation, pruning and an actual 60-second expiry.
+
+The signed fixture writes 31 follow-up messages and checks paging, pruning,
+ownership isolation, grant withdrawal, logout and reconnect. It also checks
+delivery before dispatch, worker and message mismatches, reply replay, approved
+title edits with stable receipts, and cancellation. The fixture also covers the
+retained inventory limit, revoked approval devices, duplicate terminal
+requests and personal delivery bound to the private home. On the local development
+host, writing and paging the messages took 0.501 seconds on Native SQLite and
+0.384 seconds on workerd.
