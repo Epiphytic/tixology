@@ -968,7 +968,8 @@ Each submission requires an explicit origin, project, and profile. The private
 state file pins the signer and request, including its operation ID, before the
 first network request. Keep that file to resume after a lost response or a new
 terminal. Repeat the original command with that same file and unchanged inputs
-to recover a pending handoff. Use a new state file for a new request. The
+to recover a pending handoff. Give each recovered handoff a fresh
+`--handoff-file` path. Use a new state file for a new request. The
 pending request defaults to 900 seconds and the requested grant defaults to
 3,600 seconds. Both can be changed at submission.
 

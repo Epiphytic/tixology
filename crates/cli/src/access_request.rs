@@ -12,7 +12,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use ureq::http::Method;
 
-use crate::{CliError, Credentials, Options, Request, failure, input_error, keystore};
+use crate::{
+    CliError, Credentials, Options, Request, failure, input_error, keystore,
+    retry::{AttemptFailure, Transient, http_transport_error},
+};
 
 const ROUTE: &str = "/v1/deployment/requests";
 const MAX_JSON: u64 = 32 * 1024;
@@ -177,6 +180,17 @@ fn submit(args: &Submit, options: &Options, explicit: bool, join: bool) -> Resul
     }
     for id in [&args.ticket, &args.agent_identity].into_iter().flatten() {
         crate::validate_id(id).map_err(input_error)?;
+    }
+    if let Some(path) = &args.handoff_file {
+        match path.symlink_metadata() {
+            Ok(_) => {
+                return Err(input_error(
+                    "handoff destination already exists; use a fresh path",
+                ));
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(failure(error)),
+        }
     }
     let current = read_state(&args.state)?;
     if join && current.is_none() {
@@ -380,18 +394,54 @@ fn exchange<T: serde::de::DeserializeOwned>(
         route,
         body.map(|body| body.to_string().into_bytes()),
     );
-    let deadline = deadline.or_else(|| Some(Instant::now() + Duration::from_secs(15)));
+    let wait = deadline.is_some();
+    let deadline = deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(15));
+    let unavailable = || {
+        crate::unknown_outcome("access request transport failed; resume with the same state file")
+    };
+    loop {
+        match exchange_once(&request, &url, signer, deadline) {
+            Ok(bytes) => return serde_json::from_slice(&bytes).map_err(|_| invalid()),
+            Err(AttemptFailure::Terminal { error, .. }) => return Err(error),
+            Err(AttemptFailure::Transient(interruption)) if wait => {
+                let delay = interruption.retry_after.max(Duration::from_millis(250));
+                if delay >= deadline.saturating_duration_since(Instant::now()) {
+                    return Err(crate::unknown_outcome(
+                        "access wait deadline cannot accommodate another retry",
+                    ));
+                }
+                std::thread::sleep(delay);
+            }
+            Err(AttemptFailure::Transient(_)) => return Err(unavailable()),
+        }
+    }
+}
+
+fn exchange_once(
+    request: &Request,
+    url: &url::Url,
+    signer: &Credentials,
+    deadline: Instant,
+) -> Result<Vec<u8>, AttemptFailure> {
+    let transport = |error| match error {
+        AttemptFailure::Transient(_) => error,
+        AttemptFailure::Terminal { .. } => crate::unknown_outcome(
+            "access request transport failed; resume with the same state file",
+        )
+        .into(),
+    };
     let mut response =
-        crate::http_exchange(&request, &url, signer, deadline, false).map_err(|_| {
-            crate::unknown_outcome(
-                "access request transport failed; resume with the same state file",
-            )
-        })?;
-    let status = response.status().as_u16();
-    if !matches!(status, 200 | 201) {
+        crate::http_exchange(request, url, signer, Some(deadline), false).map_err(transport)?;
+    let status = response.status();
+    if !matches!(status.as_u16(), 200 | 201) {
+        if let Some(interruption) = Transient::status(status, response.headers()) {
+            return Err(AttemptFailure::Transient(interruption));
+        }
         return Err(failure(format!(
-            "access request endpoint returned HTTP {status}"
-        )));
+            "access request endpoint returned HTTP {}",
+            status.as_u16()
+        ))
+        .into());
     }
     let mut bytes = Vec::new();
     response
@@ -399,13 +449,11 @@ fn exchange<T: serde::de::DeserializeOwned>(
         .as_reader()
         .take(MAX_JSON + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| {
-            crate::unknown_outcome("access reply was incomplete; resume with the same state file")
-        })?;
+        .map_err(|error| transport(http_transport_error(error.into(), true)))?;
     if bytes.len() as u64 > MAX_JSON {
-        return Err(invalid());
+        return Err(invalid().into());
     }
-    serde_json::from_slice(&bytes).map_err(|_| invalid())
+    Ok(bytes)
 }
 
 fn lowercase_hex(value: &str, length: usize) -> bool {
@@ -715,6 +763,49 @@ mod tests {
         let reply = request_status(&path, &mut restored, &signer, false, None).unwrap();
         assert_eq!(reply.request_id, id);
         assert_eq!(read_state(&path).unwrap().unwrap().request_id, Some(id));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn wait_retries_disconnect_429_and_503_but_stops_on_forbidden() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let (state, signer) = fixture(&origin);
+        let server = std::thread::spawn(move || {
+            for status in [None, Some(429), Some(503), Some(403)] {
+                let (mut socket, _) = listener.accept().unwrap();
+                assert_eq!(
+                    receive(&mut socket, &format!("{origin}{ROUTE}"), "GET"),
+                    Value::Null
+                );
+                if let Some(status) = status {
+                    write!(socket, "HTTP/1.1 {status} Fixture\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                }
+            }
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let error = exchange::<Value>(&state, &signer, Method::GET, ROUTE, None, Some(deadline))
+            .unwrap_err();
+        assert!(error.1.to_string().contains("HTTP 403"), "{}", error.1);
+        assert!(Instant::now() < deadline);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn retry_after_beyond_wait_deadline_is_not_followed() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let (state, signer) = fixture(&origin);
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            receive(&mut socket, &format!("{origin}{ROUTE}"), "GET");
+            write!(socket, "HTTP/1.1 429 Fixture\r\nRetry-After: 60\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        });
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let error = exchange::<Value>(&state, &signer, Method::GET, ROUTE, None, Some(deadline))
+            .unwrap_err();
+        assert!(error.1.to_string().contains("deadline cannot accommodate"));
+        assert!(Instant::now() < deadline);
         server.join().unwrap();
     }
 
