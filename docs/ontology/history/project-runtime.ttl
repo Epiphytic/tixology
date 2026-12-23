@@ -1786,7 +1786,9 @@ tx:scopedDeploymentRolesChange a tx:PullRequest ;
 tx:history tx:includes tx:workspaceArtifactsChange .
 
 tx:workspaceArtifactsChange a tx:PullRequest ;
-    tx:number 704 ; tx:state "open" ;
+    tx:number 704 ; tx:state "merged" ;
+    tx:mergeCommit commit:af2e1c31a41002062250f3b7661aad1c0d0f7930 ;
+    tx:mergedAt "2026-12-23T05:59:13Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/704> ;
     rdfs:label "feat(archive): register reusable workspace artifacts and URL references" ;
     tx:workItem "HAC-09" ;
@@ -1801,3 +1803,16 @@ tx:workspaceArtifactsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/4f6838bb3380addcfc4096b048f425988bc3ceb9/crates/ticket-archive/src/objects.rs>,
         <https://github.com/Epiphytic/tixology/blob/4f6838bb3380addcfc4096b048f425988bc3ceb9/qa/workspace_artifacts.py>,
         <https://github.com/Epiphytic/tixology/blob/0e0a67bde8adc12f0107110ab6852d2a7b545ab6/docs/workspace/artifacts.md> .
+
+tx:history tx:includes tx:workspaceArtifactUploadsChange .
+
+tx:workspaceArtifactUploadsChange a tx:Change ;
+    rdfs:label "feat(archive): stream workspace artifact uploads" ;
+    tx:workItem "HAC-10" ;
+    tx:follows tx:workspaceArtifactsChange ;
+    tx:affects tx:workspaceArtifacts, tx:workspaceArtifactUploads, tx:repositoryOntologies ;
+    rdfs:comment "Keep file bytes in independently authenticated archive objects so reads and finalization can process one chunk at a time. Persist upload progress separately from published catalog entries to support resumption without exposing partial artifacts. Retire the upload generation before deleting objects to prevent late publication. Record the merge of PR 704." ;
+    tx:verification "Signed SQLite and local workerd checks exercised a 1,048,580-byte file at the configured limit in two chunks and rejected one byte over the limit. SQLite checks covered competing reservations and chunk writes, false declared length, expiration, revocation, restart and corruption. A damaged first chunk returned HTTP 503 while metadata and the second chunk remained available." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/9f5b699fee9ffd3ce5d54741d03c1819eb6cd1c2/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9f5b699fee9ffd3ce5d54741d03c1819eb6cd1c2/qa/workspace_uploads.py>,
+        <https://github.com/Epiphytic/tixology/blob/9f5b699fee9ffd3ce5d54741d03c1819eb6cd1c2/docs/workspace/artifacts.md#streaming-uploads> .
