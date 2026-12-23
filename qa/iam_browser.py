@@ -217,6 +217,28 @@ def exercise(browser, origin, signer):
         for value in (origin, "browser-fixture", requester, "runner-a", "read, claim", "/task/example/"):
             expect(reviewer_page.locator("#request-info")).to_contain_text(value)
         assert fetch(operator, signer, origin, "GET", request_path, actor=3)["state"] == "pending"
+        duration = reviewer_page.locator("#proposal-form [name=duration]")
+        reviewer_page.locator("#parent").select_option("browser-expiring")
+        assert 0 < int(duration.input_value()) <= 90
+        reviewer_page.locator("#parent").select_option("browser-reviewer")
+        expect(duration).to_have_value("600")
+
+        fetch(operator, signer, origin, "POST", "/v1/deployment/grants", {
+            "id": "access-changed", "parent_id": "browser-reviewer", "recipient": requester,
+            "project": "browser-fixture", "branch": "/task/example/", "actions": ["read"],
+            "delegable": False,
+        }, actor=2, status=201)
+        reviewer_page.get_by_role("button", name="Preview grant").click()
+        sign_manually(reviewer_page, signer, origin, 2)
+        expect(reviewer_page.locator("#message")).to_contain_text("Access changed")
+        expect(reviewer_page.locator("#confirmation")).to_be_hidden()
+        assert fetch(operator, signer, origin, "GET", request_path, actor=3)["state"] == "pending"
+
+        reviewer_page.get_by_role("button", name="Load request").click()
+        sign_manually(reviewer_page, signer, origin, 2)
+        expect(reviewer_page.locator("#current-access")).to_contain_text("/task/example/ · read")
+        delta = reviewer_page.locator("#request-info dt").filter(has_text="Permissions to add")
+        expect(delta.locator("xpath=following-sibling::dd[1]")).to_have_text("claim")
         reviewer_page.locator("#parent").select_option("browser-reviewer")
         reviewer_page.locator("#proposal-form [name=permissions]").fill("read")
         reviewer_page.locator("#proposal-form [name=scope]").fill("/task/example/child/")

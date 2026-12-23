@@ -448,6 +448,10 @@ function describeReview(response, fingerprint) {
   byId("review-detail").hidden = false;
 }
 
+function accessSnapshot(response) {
+  return JSON.stringify([response.current_access, response.requested_delta]);
+}
+
 form("lookup-form", async () => {
   const account = selectedAccount();
   const code = byId("code").value.trim();
@@ -474,6 +478,7 @@ form("lookup-form", async () => {
   review = {
     account, id: result.request.request_id, serverTime: result.server_time, receivedAt,
     parents: result.eligible_parents, duration: result.request.request.duration_seconds,
+    access: accessSnapshot(result),
   };
   capProposalDuration();
   reviewProof = requestedProof;
@@ -496,7 +501,9 @@ function capProposalDuration(now = serverNow()) {
 }
 
 byId("parent").addEventListener("change", () => {
-  if (review) capProposalDuration();
+  if (!review) return;
+  byId("proposal-form").elements.duration.value = review.duration;
+  capProposalDuration();
 });
 
 byId("proposal-form").addEventListener("input", resetConfirmation);
@@ -517,6 +524,10 @@ form("proposal-form", async fields => {
   const result = await authorized("POST", requests + "/preview", {proof: reviewProof, proposal}, activeReview.account);
   if (review !== activeReview || proposalRevision !== revision || result.request.request_id !== activeReview.id) {
     throw new Error("The reviewed request changed. Load it again.");
+  }
+  if (accessSnapshot(result) !== activeReview.access) {
+    resetReview();
+    throw new Error("Access changed. Load the request again before deciding.");
   }
   const grant = result.proposed_grant;
   describe(byId("proposal-info"), [
