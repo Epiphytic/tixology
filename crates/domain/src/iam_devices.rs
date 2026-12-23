@@ -315,7 +315,9 @@ fn revoke_device(
         return Err(crate::forest::not_found());
     }
     require_owner(operation, generation, &req.principal)?;
-    require_key_revocation(operation, generation, cold, device)?;
+    if protected_revocation_target(operation, generation, cold, device)? {
+        require_key_revocation(operation, generation, cold, device)?;
+    }
     operation.consume_event()?;
     if !revoked(operation.db, device)? {
         revoke(operation.db, generation, cold, device, req.now)?;

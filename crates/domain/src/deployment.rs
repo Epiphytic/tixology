@@ -722,6 +722,24 @@ fn revoke_grant(
     })
 }
 
+fn protected_revocation_target(
+    operation: &Operation<'_>,
+    generation: i64,
+    cold: &str,
+    key: &str,
+) -> Result<bool, Failure> {
+    Ok(key == cold
+        || !operation
+            .query(
+                &format!(
+                    "SELECT 1 FROM deployment_grants g WHERE g.generation=?1 AND g.recipient=?2
+             AND (g.parent_id IS NULL OR ({NAMED_SUPERUSER})) LIMIT 1"
+                ),
+                &[json!(generation), json!(key)],
+            )?
+            .is_empty())
+}
+
 fn require_key_revocation(
     operation: &Operation<'_>,
     generation: i64,

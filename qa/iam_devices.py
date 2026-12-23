@@ -87,6 +87,15 @@ def exercise_rotation(listener, signer):
     assert retired["revoked"] and retired["revoked_by"] == owner and retired["revocation_event_id"]
     assert not any(row["live"] for row in before)
     signed(listener, signer, "POST", DEVICES + "/prove", {"owner": owner}, actor=2, expect=403)
+    ordinary = fixture_principal(signer, 10)
+    signed(listener, signer, "POST", DEVICES + "/prepare", {"device": ordinary}, actor=1, expect=201)
+    signed(listener, signer, "POST", DEVICES + "/prove", {"owner": owner}, actor=10)
+    signed(listener, signer, "POST", f"{DEVICES}/{ordinary}/enroll", {
+        "id": "ordinary-device", "parent_id": "human", "recipient": ordinary,
+        "project": "device-test", "branch": "/task/", "actions": ["read"],
+    }, actor=1, expect=201)
+    signed(listener, signer, "POST", f"/v1/deployment/keys/{ordinary}/revoke", {}, actor=1, expect=403)
+    signed(listener, signer, "POST", f"{DEVICES}/{ordinary}/revoke", {}, actor=1)
     signed(listener, signer, "POST", DEVICES + "/prepare", {"device": replacement}, actor=1, expect=201)
     signed(listener, signer, "POST", DEVICES + "/prove", {"owner": owner}, actor=9)
     signed(listener, signer, "POST", f"{DEVICES}/{replacement}/enroll", {
