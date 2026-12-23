@@ -105,10 +105,40 @@ pub(crate) fn eligible(policy: &Policy, data: &Data, demand: &Demand, now: u64) 
     result
 }
 
+enum Reservation<'a> {
+    Automatic,
+    Cold,
+    Warm(&'a Fence),
+}
+
 impl Ledger {
     /// Reserve exactly one project shortage. The transaction chooses eligible
     /// idle capacity and also fences competing controllers before any effect.
     pub fn reserve(&mut self, auth: &Authorization, now: u64) -> Result<Allocation> {
+        self.reserve_with_mode(auth, now, Reservation::Automatic)
+    }
+
+    /// Reserve fresh capacity regardless of compatible idle allocations.
+    pub fn reserve_cold(&mut self, auth: &Authorization, now: u64) -> Result<Allocation> {
+        self.reserve_with_mode(auth, now, Reservation::Cold)
+    }
+
+    /// Reuse only the exact, currently idle managed owner. Never provisions.
+    pub fn reserve_warm(
+        &mut self,
+        auth: &Authorization,
+        now: u64,
+        host: &Fence,
+    ) -> Result<Allocation> {
+        self.reserve_with_mode(auth, now, Reservation::Warm(host))
+    }
+
+    fn reserve_with_mode(
+        &mut self,
+        auth: &Authorization,
+        now: u64,
+        mode: Reservation<'_>,
+    ) -> Result<Allocation> {
         let Action::Reserve(demand) = &auth.intent.action else {
             return Err(Error::Invalid);
         };
@@ -118,11 +148,29 @@ impl Ledger {
         }
         self.mutate(|policy, data| {
             authorize(policy, data, auth, now)?;
+            let warm_host = match mode {
+                Reservation::Warm(host) => {
+                    let owner = data.rows.get(&host.shortage).ok_or(Error::Capacity)?;
+                    if owner.fence != *host
+                        || host.provider != auth.intent.provider
+                        || host.host_key != demand.host_key
+                    {
+                        return Err(Error::Authority);
+                    }
+                    Some(format!("managed:{}", host.shortage))
+                }
+                _ => None,
+            };
             if let Some(existing) = data.rows.get(&demand.shortage) {
                 if existing.demand != *demand
                     || existing.fence.provider != auth.intent.provider
                     || !active(existing)
                     || existing.cancelled
+                    || match mode {
+                        Reservation::Automatic => false,
+                        Reservation::Cold => existing.reused_host.is_some(),
+                        Reservation::Warm(_) => existing.reused_host != warm_host,
+                    }
                 {
                     return Err(Error::State);
                 }
@@ -130,7 +178,16 @@ impl Ledger {
             }
             row_room(data)?;
             let provider = &auth.intent.provider;
-            let existing = idle(policy, data, demand, now).into_iter().next();
+            let existing = match mode {
+                Reservation::Automatic => idle(policy, data, demand, now).into_iter().next(),
+                Reservation::Cold => None,
+                Reservation::Warm(host) => Some(
+                    idle(policy, data, demand, now)
+                        .into_iter()
+                        .find(|(candidate, _)| *candidate == Idle::Managed(host.shortage.clone()))
+                        .ok_or(Error::Capacity)?,
+                ),
+            };
             let (phase, reused_host) = match existing {
                 Some((host, selected)) if selected == *provider => {
                     let host = match host {

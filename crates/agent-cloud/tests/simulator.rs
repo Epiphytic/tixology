@@ -545,3 +545,24 @@ fn kill_switch_fences_signed_dispatch_but_preserves_reconciliation_of_prior_queu
 
 #[path = "simulator/qualification.rs"]
 mod qualification;
+
+#[test]
+fn explicit_warm_reservation_never_creates_capacity() {
+    let mut fixture = Fixture::new();
+    let (_, create) = fixture.prepare();
+    let auth = fixture.sign_for(
+        "warm",
+        "reserve",
+        Action::Reserve(Demand {
+            shortage: "warm".into(),
+            units: 1,
+            capabilities: ["egress-none".into()].into(),
+            host_key: public_key(&key(3)).unwrap(),
+        }),
+    );
+    assert!(matches!(
+        fixture.ledger.reserve_warm(&auth, NOW, &create.owner),
+        Err(Error::Capacity)
+    ));
+    assert!(fixture.ledger.allocation("warm").unwrap().is_none());
+}

@@ -6,4 +6,14 @@ use serde::{Deserialize, Serialize};
 pub(super) enum Placement {
     #[default]
     Local,
+    Simulated {
+        mode: Mode,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub(super) enum Mode {
+    Cold,
+    Warm,
 }

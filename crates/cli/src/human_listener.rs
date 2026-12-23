@@ -738,6 +738,9 @@ fn run(
     request: &str,
     input: &str,
 ) -> crate::Result<Value> {
+    if !matches!(local.config.placement, placement::Placement::Local) {
+        return Err(why("simulated placement is unavailable"));
+    }
     for value in [session, project, request] {
         identifier(value)?;
     }
@@ -893,6 +896,15 @@ mod placement_contract {
         let legacy = r#"{"listener":"listener","engine":"/bin/false","auto":false}"#;
         let config: Config = serde_json::from_str(legacy).unwrap();
         assert_eq!(serde_json::to_value(config).unwrap()["placement"], "local");
+        let mut selected: Value = serde_json::from_str(legacy).unwrap();
+        selected["placement"] = json!({"simulated":{"mode":"cold"}});
+        assert!(serde_json::from_value::<Config>(selected.clone()).is_ok());
+        for mode in ["any", "warm-or-cold", "real"] {
+            selected["placement"]["simulated"]["mode"] = json!(mode);
+            assert!(serde_json::from_value::<Config>(selected.clone()).is_err());
+        }
+        selected["placement"] = json!({"simulated":{"mode":"cold","fallback":"local"}});
+        assert!(serde_json::from_value::<Config>(selected).is_err());
         for route in ["gcp", "remote-podman", "cloud", "simulated"] {
             let mut value: Value = serde_json::from_str(legacy).unwrap();
             value["placement"] = json!(route);
