@@ -12,6 +12,7 @@ if (location.hash) history.replaceState(null, "", "/v1/deployment/request");
 </script>
 <link rel="stylesheet" href="/v1/deployment/request.css">
 <script src="/v1/deployment/request.js" defer></script>
+<script src="/v1/workspace-attachments.js" defer></script>
 <script src="/v1/deployment/agent-chat.js" defer></script>
 </head>
 <body>
@@ -68,6 +69,7 @@ if (location.hash) history.replaceState(null, "", "/v1/deployment/request");
     <label id="chat-target-label">Chat project<select id="chat-target"></select></label>
     <label id="chat-branch-label">Chat branch<select id="chat-branch"></select></label>
     <ol id="chat-history" role="log" tabindex="-1" aria-live="polite" aria-relevant="additions" aria-label="Messages"></ol>
+    <workspace-attachments id="chat-attachments"></workspace-attachments>
     <form id="chat-send">
       <label>Message<textarea id="chat-input" maxlength="8192" required rows="3"></textarea></label>
       <button id="chat-send-button" type="submit">Send message</button>

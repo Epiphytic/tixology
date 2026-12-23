@@ -6,6 +6,24 @@
   const conversations = "/v1/passkeys/conversations/";
   const panel = byId("agent-chat");
   const toggle = byId("chat-toggle");
+  const attachments = byId("chat-attachments");
+  function configureAttachments() {
+    attachments.reset();
+    const project = byId("chat-target").value;
+    const branch = byId("chat-branch").value;
+    const version = generation;
+    attachments.configure({
+      account: state.account, session: state.session, source: project, personal: state.personal,
+      projectWrites: ["read-write", "admin"].includes(state.intent?.mode),
+      thread: async () => {
+        if (version !== generation) throw obsolete;
+        await ensureThread(project, branch);
+        if (version !== generation) throw obsolete;
+        return state.thread;
+      },
+    });
+    if (state.thread) attachments.refresh(state.thread).catch(() => {});
+  }
   function invitationFrom(value) {
     const link = new URLSearchParams(value);
     const pairing = link.get("listener");
@@ -23,6 +41,8 @@
   let expiryTimer;
   let stopping = false;
   let pendingMessage;
+  const pendingModel = new Map();
+  let openingThread;
   let generation = 0;
   let cursor = 0;
   let busy = false;
@@ -104,6 +124,7 @@
     byId("chat-project-label").hidden = true;
     for (const option of byId("chat-placement").options) option.disabled = option.value !== "local";
     resetHistory();
+    attachments.reset();
     save();
     for (const id of ["chat-start", "chat-review", "chat-active", "chat-stop", "chat-access"]) byId(id).hidden = true;
     byId("chat-config").hidden = false;
@@ -246,6 +267,7 @@
     const selected = state.target || projects[0];
     setOptions("chat-target", projects.map(project => [project, project]), selected);
     renderBranches();
+    configureAttachments();
     byId("chat-target-label").hidden = state.personal;
     byId("chat-branch-label").hidden = state.personal;
     byId("chat-config").hidden = byId("chat-review").hidden = true;
@@ -267,6 +289,7 @@
     state.target = target;
     state.branch = branch;
     state.thread = state.threads?.[JSON.stringify([target, branch])];
+    configureAttachments();
     save();
     schedule(0);
   }
@@ -374,6 +397,7 @@
         }
         state.thread = undefined;
         cursor = 0;
+        configureAttachments();
         save();
       }
       status("Earlier conversation messages are no longer retained.");
@@ -392,6 +416,17 @@
   async function ensureThread(project, branch) {
     if (state.thread && state.target === project && state.branch === branch) return;
     const key = JSON.stringify([project, branch]);
+    const version = generation;
+    if (openingThread?.version === version && openingThread.key === key) return openingThread.result;
+    const open = {version,key,result:openThread(project,branch,key)};
+    openingThread = open;
+    try { await open.result; }
+    finally {
+      if (openingThread === open) openingThread = undefined;
+    }
+  }
+
+  async function openThread(project, branch, key) {
     const existing = state.threads?.[key];
     const thread = existing || crypto.randomUUID();
     if (!existing) {
@@ -513,10 +548,38 @@
     byId("chat-target").disabled = byId("chat-branch").disabled = true;
     try {
       await ensureThread(project, branch);
-      if (!pendingMessage || pendingMessage.text !== text) pendingMessage = {id: crypto.randomUUID(), text};
+      if (!pendingMessage || pendingMessage.text !== text) {
+        pendingMessage = {id: crypto.randomUUID(), text};
+        pendingModel.clear();
+      }
       await signed(conversations + state.thread + "/messages", pendingMessage);
+      const modelAccess = new Map(attachments.modelSelection());
+      const base = conversations + state.thread;
+      const permission = (verb, attachment, digest) => signed(base + "/attachment-model/" + verb, {
+        attachment,digest,session:state.session,message:pendingMessage.id,
+      });
+      for (const [key, item] of pendingModel) {
+        if (modelAccess.get(key)?.digest === item.digest) continue;
+        if (item.granted) await permission("revoke", item.id, item.digest);
+        await signed(base + "/attachments/" + item.id + "/detach", {});
+        pendingModel.delete(key);
+      }
+      for (const [key, reference] of modelAccess) {
+        let item = pendingModel.get(key);
+        if (!item) {
+          item = {id:crypto.randomUUID(),digest:reference.digest,granted:false};
+          pendingModel.set(key, item);
+        }
+        await signed(base + "/attachments/attach", {
+          id:item.id,source_project:reference.source_project,artifact:reference.artifact,message:pendingMessage.id,
+        });
+        await permission("grant", item.id, item.digest);
+        item.granted = true;
+      }
       await pairing("enqueue", {session: state.session, project, conversation: state.thread, message: pendingMessage.id});
       pendingMessage = undefined;
+      pendingModel.clear();
+      attachments.clearModelSelection();
       if (box.value === text) box.value = "";
       status("Waiting for the agent’s reply.");
       schedule(0);
