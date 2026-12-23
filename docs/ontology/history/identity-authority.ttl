@@ -1171,3 +1171,30 @@ tx:conversationAttachmentsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/docs/agent-conversations.md#conversation-attachments>,
         <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/docs/human-listener.md#model-access-to-an-attachment>,
         <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/docs/ontology/README.md#find-child-capabilities> .
+
+tx:history tx:includes tx:chatAttachmentDelegationChange .
+
+tx:chatAttachmentDelegationChange a tx:Change ;
+    rdfs:label "Delegate attachment exchange to scoped project signers" ;
+    tx:follows tx:projectArtifactTransferChange, tx:conversationAttachmentsChange ;
+    tx:affects tx:chatAttachmentDelegation, tx:conversationAttachments, tx:scopedKnowledgeGuidance, tx:repositoryOntologies ;
+    rdfs:comment "Bind the delegation to the issuing login, conversation, project and recipient. Keep the recipient on project credentials and reserve history capacity for the owner. Preserve independent authorization for downloads and model input. Add reusable attachment examples to the agent-turn 0.35.4 guidance. Record the merge of PR 720." ;
+    tx:verification "Signed session checks with TIX_ATTACHMENT_DELEGATIONS enabled, the browser and broker exchange, and the chat CLI fixture passed on SQLite and local workerd. The browser fixture used one 1,048,620-byte WAV artifact across ticket, graph and chat. Three signed broker calls for attach, exact retry and list took 0.583 seconds on SQLite and 0.245 seconds on local workerd. Focused quota and denial checks, skill examples, assignment telemetry and plugin discovery passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/crates/domain/src/iam_attachment_delegations.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/crates/domain/src/artifact_links.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/crates/domain/assets/workspace-attachments.js>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/crates/cli/src/artifact_links.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/crates/worker/src/conversation_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/migrations/deployment.sql>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/qa/iam_agent_sessions.py>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/qa/iam_chat_attachments.py>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/qa/iam_chat_attachment_cli.py>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/qa/test_attachment_skill.py>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/qa/test_assignment_telemetry.py>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/qa/plugin_discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/integrations/agent-turn/skills/tix-knowledge/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/integrations/agent-turn/plugin.json>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/docs/headless-chat-attachments.md>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/docs/workspace-attachments.md#grant-cli-access-to-a-conversation>,
+        <https://github.com/Epiphytic/tixology/blob/b412dc0712edc792dc44ff86021a4be392222215/docs/agent-conversations.md#delegate-attachment-only-access-to-a-project-signer> .
