@@ -440,7 +440,7 @@ fn action(human: &Human<'_>, row: &Value) -> Result<Value, Failure> {
     }
     let digest = hash(&json!([
         "conversation-action-v1",
-        row["id"],
+        row["key"],
         input.id,
         project,
         scope,
@@ -588,9 +588,13 @@ pub fn require_queued_message(
          JOIN deployment_conversation_receipts r ON r.thread=t.key
          WHERE t.key=?1 AND r.id=?2 AND t.origin=?3 AND t.human=?4 AND t.agent=?5
            AND t.project IS ?6 AND t.generation=?7 AND t.expires_at>?8 AND t.cancelled=0
-           AND r.actor=t.human AND r.kind='human_message' AND r.seq>t.pruned_through",
+           AND r.actor=t.human AND r.kind='human_message' AND r.seq>t.pruned_through
+           AND (t.scope IS NULL OR EXISTS (
+             SELECT 1 FROM json_each(?9) branches
+             WHERE substr(t.scope,1,length(branches.value))=branches.value
+           ))",
             &[
-                json!(conversation),
+                json!(thread_key(origin, human, generation, conversation)),
                 json!(message),
                 json!(origin),
                 json!(human),
@@ -598,6 +602,7 @@ pub fn require_queued_message(
                 json!(project),
                 json!(generation),
                 json!(now),
+                json!(json!(scopes).to_string()),
             ],
         )
         .map_err(|_| Failure::internal())?;
@@ -774,4 +779,78 @@ pub(super) fn execute(
         ],
     )?;
     Ok(crate::Reply { status: 200, body })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{DEPLOYMENT_MIGRATION, Request, authority::rdf_validation_tests::Sqlite};
+    use rusqlite::Connection;
+
+    #[test]
+    fn retention_purges_children_and_queue_uses_exact_live_branch() {
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        db.0.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+        let origin = "http://localhost:8787";
+        let owner = "owner";
+        let key = thread_key(origin, owner, 1, "thread");
+        db.0.execute(
+            "INSERT INTO deployment_conversations
+             (key,id,origin,generation,human,agent,project,scope,expires_at,retention_seconds,last_sequence)
+             VALUES (?1,'thread',?2,1,?3,'agent','project','/task/allowed/',10,60,1)",
+            [&key,origin,owner],
+        ).unwrap();
+        db.0.execute("INSERT INTO deployment_conversation_events VALUES (?1,1,'human_message','owner','{}',1)",[&key]).unwrap();
+        db.0.execute("INSERT INTO deployment_conversation_receipts VALUES (?1,'input','owner','human_message','digest',1)",[&key]).unwrap();
+        db.0.execute("INSERT INTO deployment_conversation_actions VALUES (?1,'action','digest','{}','owner',NULL,9,'ready')",[&key]).unwrap();
+        let check = |scope: &str, now| {
+            require_queued_message(
+                &db,
+                "thread",
+                "input",
+                origin,
+                owner,
+                "agent",
+                Some("project"),
+                &[scope.to_owned()],
+                1,
+                now,
+            )
+        };
+        assert_eq!(check("/task/allowed-sibling/", 8).unwrap_err().status, 404);
+        check("/task/", 8).unwrap();
+        assert_eq!(check("/task/", 10).unwrap_err().status, 404);
+        let request = Request {
+            principal: owner.into(),
+            event_id: "fixture".into(),
+            method: "POST".into(),
+            route: "/conversation".into(),
+            body: Vec::new(),
+            now: 10,
+            valid_until: 20,
+            operator: owner.into(),
+        };
+        let op = Operation::new(&db, &request, "", 0);
+        purge_expired(&op).unwrap();
+        for table in [
+            "deployment_conversation_events",
+            "deployment_conversation_actions",
+            "deployment_conversation_receipts",
+        ] {
+            assert!(
+                op.query(&format!("SELECT 1 FROM {table}"), &[])
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        let tombstone = op
+            .query(
+                "SELECT pruned_through,purged FROM deployment_conversations WHERE key=?1",
+                &[json!(key)],
+            )
+            .unwrap()
+            .pop()
+            .unwrap();
+        assert_eq!(tombstone, json!({"pruned_through":1,"purged":1}));
+    }
 }

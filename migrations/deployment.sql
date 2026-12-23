@@ -361,6 +361,9 @@ CREATE TABLE IF NOT EXISTS deployment_conversations (
 CREATE INDEX IF NOT EXISTS deployment_conversations_owner
     ON deployment_conversations (origin,human,generation);
 
+CREATE INDEX IF NOT EXISTS deployment_conversations_expiry
+    ON deployment_conversations (expires_at,key) WHERE purged=0;
+
 CREATE TABLE IF NOT EXISTS deployment_conversation_events (
     thread TEXT NOT NULL REFERENCES deployment_conversations(key),
     seq INTEGER NOT NULL,

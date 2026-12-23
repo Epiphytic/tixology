@@ -100,6 +100,19 @@ def exercise(browser, origin, listener, signer, profile=False):
             }, status=409)
             thread = conversation + "/thread"
             send("POST", thread + "/events", {"after":0}, 3, 403)
+            with browser.new_context() as outsider:
+                visitor = outsider.new_page()
+                register_passkey(visitor, outsider, signer, origin, directory, actor=3)
+                assert visitor.goto(origin + "/v1/deployment/request").ok
+                visitor.locator("#account").fill(directory)
+                visitor.get_by_role("button", name="Sign in with a passkey").click()
+                expect(visitor.locator("#session")).to_contain_text(directory)
+                fetch(outsider, signer, origin, "POST", thread + "/info", {}, actor=3, status=404)
+                assert fetch(outsider, signer, origin, "POST", conversation + "/open", {
+                    "id":"thread","agent":"assistant","retention_seconds":3600,
+                }, actor=3)["project"] is None
+                assert send("POST", thread + "/info", {})["project"] == "work"
+
             send("POST", conversation + "/open", {
                 "id":"personal","agent":"assistant","retention_seconds":3600,
             })
@@ -123,6 +136,16 @@ def exercise(browser, origin, listener, signer, profile=False):
             stale = send("POST", thread + "/events", {"after":0}, status=410)
             assert stale["resume_after"] == 1
             assert send("POST", thread + "/messages", message) == initial
+            send("POST", DEPLOYMENT + "/grants", {
+                "id":"history-only","parent_id":"directory","recipient":human,"project":"work",
+                "branch":"/history/","actions":["read","append"],
+            }, 3, 201)
+            send("POST", conversation + "/open", {
+                "id":"history","agent":"assistant","project":"work","scope":"/history/","retention_seconds":3600,
+            })
+            send("POST", conversation + "/history/actions", {"id":"wrong-tree","action":{
+                "kind":"edit_ticket_title","id":"record","expected_version":1,"title":"Wrong tree",
+            }}, status=404)
             readonly = {"id":"read","action":{"kind":"read_ticket","id":"record"}}
             assert send("POST", thread + "/actions", readonly)["state"] == "ready"
             mutation = {"id":"title","action":{
@@ -147,6 +170,13 @@ def exercise(browser, origin, listener, signer, profile=False):
                 print(f"Conversation fixture wrote {count-1} messages and checked paging in {perf_counter()-started:.3f}s",
                       flush=True)
             assert send("POST", thread + "/cancel", {}) == {"cancelled":True}
+            if profile:
+                for index in range(65):
+                    id = f"released-{index}"
+                    send("POST", conversation + "/open",
+                         {"id":id,"agent":"assistant","retention_seconds":60})
+                    send("POST", conversation + "/" + id + "/cancel", {})
+
             send("POST", thread + "/messages", {"id":"too-late","text":"Cancelled"}, status=409)
 
 
