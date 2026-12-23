@@ -1872,3 +1872,24 @@ tx:workspaceMediaChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/30a0b61b80c5243607c0d9b975066d948dcdfcc0/crates/domain/src/workspace_uploads.rs>,
         <https://github.com/Epiphytic/tixology/blob/30a0b61b80c5243607c0d9b975066d948dcdfcc0/qa/workspace_media.py>,
         <https://github.com/Epiphytic/tixology/blob/30a0b61b80c5243607c0d9b975066d948dcdfcc0/docs/workspace/artifacts.md#media-inspection-and-location-controls> .
+
+tx:history tx:includes tx:workspaceTranscriptionChange .
+
+tx:workspaceTranscriptionChange a tx:PullRequest ;
+    tx:number 713 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/713> ;
+    rdfs:label "feat(archive): transcribe consented media with a local adapter" ;
+    tx:workItem "HAC-18" ;
+    tx:follows tx:workspaceMediaChange ;
+    tx:affects tx:workspaceMedia, tx:workspaceTranscription, tx:workspaceArtifacts, tx:workspaceArtifactUploads, tx:repositoryOntologies ;
+    rdfs:comment "Keep job state separate from media and transcript content. Bind each reservation to the source digest and consent and policy revisions so stale attempts cannot publish after authority changes. Use the engine digest for published job reuse so editing a budget or lease does not hide prior results. Store validated text in a derived artifact with the source retention label. Hash the adapter while copying it and execute the verified copy to avoid reopening a changed path. Record the merge of PR 711." ;
+    tx:verification "The signed CLI fixture passed on SQLite and local workerd. It checked budget contention, restart, published job reuse across policy edits, stale generation rejection, segment bounds, source provenance, attachment visibility and read-only owner withdrawal. SIGINT stopped the local adapter and left the job in retry state. Under load, publishing a transcript for a two-second 16,044-byte synthetic WAV took 104.3 ms on SQLite and 13.1 ms on workerd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/713>,
+        <https://github.com/Epiphytic/tixology/blob/19e5a7b5d2c7a88713ace2704328280fb77cc584/crates/domain/src/workspace_transcription.rs>,
+        <https://github.com/Epiphytic/tixology/blob/19e5a7b5d2c7a88713ace2704328280fb77cc584/crates/cli/src/transcription.rs>,
+        <https://github.com/Epiphytic/tixology/blob/19e5a7b5d2c7a88713ace2704328280fb77cc584/qa/workspace_transcription.py>,
+        <https://github.com/Epiphytic/tixology/blob/19e5a7b5d2c7a88713ace2704328280fb77cc584/docs/workspace/artifacts.md#local-transcription>,
+        <https://github.com/Epiphytic/tixology/blob/ff2c94e5c4537d920b0766415e4658ca83699cc9/crates/domain/src/workspace_transcription.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ff2c94e5c4537d920b0766415e4658ca83699cc9/crates/cli/src/transcription.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ff2c94e5c4537d920b0766415e4658ca83699cc9/docs/workspace/artifacts.md#local-transcription>,
+        <https://github.com/Epiphytic/tixology/blob/ff2c94e5c4537d920b0766415e4658ca83699cc9/qa/workspace_transcription.py> .

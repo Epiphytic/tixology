@@ -240,3 +240,113 @@ recovery verifies each archived chunk and the original manifest size and
 digest without decoding the media. Single-object downloads use the existing
 authenticated archive pointer. All subsequent requests reauthorize current
 catalog access. Other catalog holders cannot recover or download the original.
+
+## Local transcription
+
+Transcription is off until a project administrator enables a policy. The
+server and Worker coordinate jobs and archive transcripts. A separately
+invoked local CLI runs the chosen adapter. There is no automatic processing
+on upload, playback, chat, ticket links, or capture metadata changes.
+
+An administrator can set the policy with `tix request PUT /transcription/policy --json -`.
+For an offline synthetic exercise, use the digest from
+`tix transcription fixture-digest`. For a real local adapter, set the SHA-256
+digest of its executable. The policy body is:
+
+```json
+{
+  "enabled": true,
+  "engine_digest": "<64 lowercase hexadecimal digits>",
+  "max_seconds": 600,
+  "max_bytes": 33554432,
+  "lease_seconds": 120
+}
+```
+
+An artifact owner with catalog read and write grants must opt in for the
+specific source digest. This consent is independent of original media
+retention, location disclosure, and capture timestamp controls. The source
+must be an inspected PCM WAV or MP4 with a known positive duration and at
+most 8 MiB. Sensitive source access still requires the source's separate
+owner display permission.
+
+```sh
+tix transcription consent SOURCE_ID --allow
+tix transcription start SOURCE_ID --language en-US
+tix transcription status JOB_ID
+tix transcription run JOB_ID --adapter /absolute/path/to/local-adapter
+tix transcription read TRANSCRIPT_ARTIFACT_ID
+```
+
+Use `run --fixture` only with the synthetic policy digest. The fixture
+publishes a fixed test sentence and does not attempt speech recognition.
+The local adapter receives source bytes on stdin, and
+`--media-type` and `--language` arguments. It returns JSON on stdout with only
+a `segments` array. Each segment has integer `start_ms`, integer `end_ms`, and
+nonempty `text`. The CLI checks the executable digest, source size, and source
+digest. It runs the named executable with an empty environment in a private
+temporary directory, with bounded stdout and the remaining job lease as its
+deadline. The CLI hashes the executable while copying it into that directory, then
+runs the verified copy. Its interpreter and linked libraries still need to
+be trusted. The CLI does not enforce network or filesystem isolation for
+the adapter. Use an externally network-isolated environment when the
+data policy requires that boundary. The CLI performs recognition
+only through that executable or the built-in fixture. The server checks
+ordered, nonoverlapping timestamps against the inspected duration and limits
+the serialized transcript to 128 KiB. Language tags support BCP 47 language,
+script, region, and variant subtags and are stored in lowercase.
+
+Starting with the same source ID and digest, language, consent revision,
+and engine digest returns the same job across budget or lease edits.
+Identical bytes under a different artifact ID create a separate job.
+Jobs reserve source bytes and rounded-up seconds against the project-wide
+budget. Published transcripts continue to count against that
+budget. A job has up to three attempts. An abandoned lease can be reclaimed,
+and an adapter failure may release the current attempt for retry. Exhausted
+leases become failed and release their reservations. Cancellation fences
+earlier generations. Ctrl-C during local adapter execution stops the adapter
+and releases the attempt for retry. An interruption during download or
+publication can leave the attempt leased until expiry. Use `tix transcription cancel JOB_ID` to cancel
+unpublished work or `tix transcription restart JOB_ID` to reserve a new
+attempt cycle for a cancelled, failed, or superseded job. Restart requires
+current consent and policy capacity. Owners with source read access can
+revoke consent via `tix transcription consent SOURCE_ID --revoke` even if they
+lose write access. A policy edit fences earlier attempts. Budget and lease
+changes preserve published transcripts and their deduplication. Disabling
+transcription, changing to another engine digest, or revoking consent
+prevents transcript delivery. These controls leave the source and its capture
+metadata available under the existing rules.
+
+The transcript is a separate archived artifact. Its versioned JSON records
+the original artifact ID and digest, the configured engine digest, language,
+and segments. The server controls its `transcript_of` catalog metadata and
+inherits the source's owner, sensitivity, and retention label. Current
+catalog access, source access, policy, and consent govern delivery, including
+resolution of an attachment. An inaccessible source hides its transcript. Retention is a label in this implementation.
+It does not expire or delete archive bytes. Those operations are planned for HAC-16. No transcript bytes or provider
+credentials enter the job table.
+
+Attach the transcript explicitly to a ticket or ontology graph revision.
+Publication does not change either resource.
+
+```sh
+tix artifact attach TICKET_ID LINK_ID SOURCE_PROJECT TRANSCRIPT_ARTIFACT_ID
+tix artifact attach-graph LINK_ID SOURCE_PROJECT TRANSCRIPT_ARTIFACT_ID DESTINATION_PATH GRAPH_SOURCE GRAPH_VERSION
+```
+
+### Local verification
+
+Run the signed offline fixture with the built CLI against both storage hosts.
+
+```sh
+cargo build --locked --manifest-path crates/cli/Cargo.toml
+uv run qa/workspace_transcription.py --cli crates/cli/target/debug/tix
+uv run qa/workspace_transcription.py --workerd --cli crates/cli/target/debug/tix
+```
+
+One local run used a two-second 16,044-byte WAV and a two-second lease.
+SQLite publication took 66.4 ms and the full scenario took 3.01 s. Local
+workerd publication took 12.4 ms and the full scenario took 1.84 s. The
+fixture covers duplicate submissions, the two-second project budget,
+lease expiry, cancellation, restart, consent revocation, transcript
+validation, and shutdown of the local adapter on interruption.
