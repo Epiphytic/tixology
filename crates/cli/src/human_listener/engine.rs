@@ -1,4 +1,5 @@
 use super::*;
+use tixology_agent_transport::ProcessBootScope;
 
 const TURN_LIMIT: Duration = Duration::from_secs(25);
 
@@ -59,7 +60,12 @@ pub(super) fn execute(
         fs::remove_file(receipt)?;
         return Err(why("launch authority ended"));
     }
-    write_private(&path.join("supervisor-intent"), b"supervisor launch")?;
+    let boot = ProcessBootScope::capture()?;
+    let mut intent = tempfile::NamedTempFile::new_in(path)?;
+    serde_json::to_writer(&mut intent, &boot)?;
+    intent.as_file().sync_all()?;
+    intent.persist_noclobber(path.join("supervisor-intent"))?;
+    File::open(path)?.sync_all()?;
     let mut child = Supervisor(match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -170,6 +176,13 @@ pub(super) fn verified_stopped(path: &Path) -> crate::Result<bool> {
     if path.join("supervisor-stopped").exists() {
         return Ok(true);
     }
+    let intent = path.join("supervisor-intent");
+    if intent.exists()
+        && let Ok(boot) = serde_json::from_slice::<ProcessBootScope>(&read_private(&intent)?)
+        && boot.confirms_reboot()?
+    {
+        return Ok(true);
+    }
     let identity = path.join("sandbox-process.json");
     if identity.exists() {
         let process: tixology_agent_transport::ProcessIdentity =
@@ -260,4 +273,48 @@ fn sandbox(engine: &Path, workspace: &Path, home: &Path, writable: bool) -> crat
         .env("HOME", "/home")
         .env("PATH", "/usr/bin:/bin");
     Ok(command)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reboot_reconciles_intent_without_a_process_identity() -> crate::Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let intent = temporary.path().join("supervisor-intent");
+        let namespace = if cfg!(target_os = "linux") {
+            json!([1, 1])
+        } else {
+            Value::Null
+        };
+        let prior = json!({
+            "boot":"00000000-0000-4000-8000-000000000001",
+            "uid":unsafe { libc::geteuid() },
+            "pid_namespace":namespace,
+        });
+        write_private(&intent, &serde_json::to_vec(&prior)?)?;
+        assert!(verified_stopped(temporary.path())?);
+        let current = serde_json::to_vec(&ProcessBootScope::capture()?)?;
+        fs::write(&intent, current)?;
+        assert!(!verified_stopped(temporary.path())?);
+
+        let mut foreign = prior.clone();
+        foreign["uid"] = json!((unsafe { libc::geteuid() }) ^ 1);
+        fs::write(&intent, serde_json::to_vec(&foreign)?)?;
+        assert!(!verified_stopped(temporary.path())?);
+
+        foreign = prior;
+        foreign["pid_namespace"] = if cfg!(target_os = "linux") {
+            Value::Null
+        } else {
+            json!([1, 1])
+        };
+        fs::write(&intent, serde_json::to_vec(&foreign)?)?;
+        assert!(!verified_stopped(temporary.path())?);
+
+        fs::write(&intent, b"supervisor launch")?;
+        assert!(!verified_stopped(temporary.path())?);
+        Ok(())
+    }
 }

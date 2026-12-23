@@ -13,7 +13,7 @@ mod opencode;
 mod process;
 mod wire;
 
-pub use process::ProcessIdentity;
+pub use process::{ProcessBootScope, ProcessIdentity};
 
 use claude::Claude;
 use codex::Codex;
