@@ -1,6 +1,7 @@
 //! Local qualification backend. Metadata transactions bracket archive I/O.
 
 mod storage;
+mod streaming;
 
 use std::{
     future::Future,

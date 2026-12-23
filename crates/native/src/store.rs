@@ -51,9 +51,18 @@ impl Store {
         Self::with_authority(directory, None)
     }
 
+    #[cfg(test)]
     pub fn with_authority(
         directory: PathBuf,
         cold_root: Option<String>,
+    ) -> Result<Self, Box<dyn Error + Send + Sync>> {
+        Self::with_authority_archive(directory, cold_root, None)
+    }
+
+    pub(crate) fn with_authority_archive(
+        directory: PathBuf,
+        cold_root: Option<String>,
+        archive: Option<crate::ci_archive::Archive>,
     ) -> Result<Self, Box<dyn Error + Send + Sync>> {
         let mut deadlines = HashMap::new();
         for entry in directory.read_dir()? {
@@ -106,21 +115,45 @@ impl Store {
         let (lease_changes, changes) = mpsc::channel();
         let watches = WatchHub::default();
         let timer_watches = watches.clone();
+        let ci_archive = archive.map(std::sync::Arc::new);
+        let timer_archive = ci_archive.clone();
         std::thread::Builder::new()
             .name("project-maintenance-timer".to_owned())
-            .spawn(move || run_project_timer(deadlines, changes, timer_watches))?;
+            .spawn(move || run_project_timer(deadlines, changes, timer_watches, timer_archive))?;
         Ok(Self {
             directory,
             lease_changes,
             watches,
             cold_root,
-            ci_archive: None,
+            ci_archive,
         })
     }
 
-    pub(crate) fn with_ci_archive(mut self, archive: Option<crate::ci_archive::Archive>) -> Self {
-        self.ci_archive = archive.map(std::sync::Arc::new);
-        self
+    pub(crate) fn streaming_request(
+        &self,
+        project: &str,
+        origin: &str,
+        request: Request,
+        expiry: Option<i64>,
+    ) -> StoreResult<tixology_domain::workspace_uploads::Output> {
+        let path = self.path(project);
+        if !path.try_exists()? {
+            return Ok(Err(missing_project(&request.method)));
+        }
+        let Some(archive) = &self.ci_archive else {
+            return Ok(Err(tixology_domain::workspace_uploads::unavailable()));
+        };
+        let mut connection = open_project(&path, OPEN_PROJECT)?;
+        self.migrate_project(&mut connection, &path)?;
+        archive.stream(
+            self,
+            &mut connection,
+            &path,
+            project,
+            origin,
+            request,
+            expiry,
+        )
     }
 
     /// Reconcile deployment authority and dispatch one metadata phase. The
@@ -282,6 +315,22 @@ impl Store {
             eprintln!("open deployment authority transaction: {error}");
             project_failure(503, "deployment authority unavailable")
         })?
+    }
+
+    pub(crate) fn authorize_home(&self, project: &str, principal: &str) -> Result<(), Failure> {
+        let cold = self
+            .cold_root
+            .as_deref()
+            .ok_or_else(|| project_failure(404, "route not found"))?;
+        self.authority_transaction(|db| {
+            tixology_domain::authorize_human_home(
+                db,
+                cold,
+                project,
+                principal,
+                crate::unix_seconds(),
+            )
+        })
     }
 
     fn deployment_snapshot(
@@ -658,6 +707,7 @@ fn run_project_timer(
     mut deadlines: HashMap<PathBuf, i64>,
     changes: Receiver<PathBuf>,
     watches: WatchHub,
+    archive: Option<std::sync::Arc<crate::ci_archive::Archive>>,
 ) {
     loop {
         // A notification invalidates our estimate. Fetch the current deadline under
@@ -670,7 +720,14 @@ fn run_project_timer(
             if *deadline > now {
                 return true;
             }
-            match maintain_project(path, &watches, now) {
+            match maintain_project(path, &watches, now).and_then(|deadline| {
+                if let Some(archive) = &archive {
+                    let uploads = maintain_workspace_uploads(path, archive, now)?;
+                    Ok(deadline.into_iter().chain(uploads).min())
+                } else {
+                    Ok(deadline)
+                }
+            }) {
                 Ok(Some(next)) => *deadline = next,
                 Ok(None) => return false,
                 Err(error) => {
@@ -824,6 +881,41 @@ fn maintain_project(
     };
     watches.commit(transaction, path, events)?;
     Ok(next)
+}
+
+fn maintain_workspace_uploads(
+    path: &Path,
+    archive: &crate::ci_archive::Archive,
+    now: i64,
+) -> Result<Option<i64>, Box<dyn Error + Send + Sync>> {
+    use tixology_domain::workspace_uploads as uploads;
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let mut connection = open_project(path, OPEN_PROJECT)?;
+    if schema_version(&connection)? < uploads::SCHEMA_VERSION {
+        return Ok(None);
+    }
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let due =
+        uploads::retire_due(&Sqlite(&transaction), now).map_err(|error| error.body.to_string())?;
+    transaction.commit()?;
+    for (generation, keys) in due {
+        let expected = keys.len();
+        let fenced: Vec<_> = keys
+            .into_iter()
+            .filter(|key| archive.fence_upload(key))
+            .collect();
+        uploads::cleanup_checked(
+            &Sqlite(&connection),
+            &generation,
+            now,
+            &fenced,
+            fenced.len() != expected,
+        )
+        .map_err(|error| error.body.to_string())?;
+    }
+    uploads::next_deadline(&Sqlite(&connection)).map_err(|error| error.body.to_string().into())
 }
 
 fn migrate(connection: &mut Connection) -> Result<u32, Box<dyn Error + Send + Sync>> {

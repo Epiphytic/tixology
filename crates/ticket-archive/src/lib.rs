@@ -247,6 +247,12 @@ impl ArchiveKeyRing {
             .ok_or(ArchiveError::MissingKey)
     }
 
+    /// Determine the active storage reference before an authorized write.
+    pub fn reference(&self, record: &ArchiveRecord) -> Result<ObjectReference, ArchiveError> {
+        let key = self.active_key()?;
+        Ok(key.object_reference(&record.binding(key.version)?))
+    }
+
     pub fn seal(
         &self,
         record: &ArchiveRecord,

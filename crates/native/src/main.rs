@@ -121,7 +121,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             ci_archive::Archive::open(std::path::Path::new(&path), &directory)
         })
         .transpose()?;
-    let store = Store::with_authority(directory, cold_root.clone())?.with_ci_archive(archive);
+    let store = Store::with_authority_archive(directory, cold_root.clone(), archive)?;
     mirror::start(store.clone())?;
     let app = Router::new().fallback(handle).with_state(Server {
         store,
@@ -167,11 +167,17 @@ struct Server {
 }
 
 async fn handle(State(server): State<Server>, request: Request) -> axum::response::Response {
-    if request
-        .uri()
-        .path()
-        .strip_prefix("/v1/deployment")
-        .is_some_and(tixology_domain::iam_requests::is_private_route)
+    let path = request.uri().path();
+    let private_project = path
+        .strip_prefix("/projects/")
+        .and_then(|suffix| suffix.split_once('/'))
+        .is_some_and(|(project, route)| {
+            tixology_domain::is_human_home_project(project) || route.starts_with("workspace/mount/")
+        });
+    if private_project
+        || path
+            .strip_prefix("/v1/deployment")
+            .is_some_and(tixology_domain::iam_requests::is_private_route)
     {
         let mut response = handle_request(server, request).await;
         response.headers_mut().insert(
@@ -238,12 +244,21 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
     }) {
         return unauthorized.into_response();
     }
-    let body = match to_bytes(
-        body,
-        tixology_domain::request_body_limit(parts.method.as_str(), target.as_str()),
-    )
-    .await
+    let method = parts.method.as_str();
+    let limit = tixology_domain::request_body_limit(method, target.as_str());
+    if tixology_domain::workspace_uploads::chunk_target(method, target.as_str())
+        && let Some(value) = parts.headers.get("content-length")
+        && value
+            .to_str()
+            .ok()
+            .and_then(|size| size.parse::<u64>().ok())
+            .is_some_and(|size| size > limit as u64)
     {
+        return error(StatusCode::PAYLOAD_TOO_LARGE, "request body too large");
+    }
+    // Authentication binds the entire body of this request. For streaming
+    // uploads one request carries at most one bounded raw archive chunk.
+    let body = match to_bytes(body, limit).await {
         Ok(body) => body,
         Err(err)
             if err
@@ -482,6 +497,29 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         }
     }
 
+    if !deployment && tixology_domain::is_human_home_project(project) {
+        let store = server.store.clone();
+        let project = project.to_owned();
+        let actor = principal.clone();
+        match tokio::task::spawn_blocking(move || store.authorize_home(&project, &actor)).await {
+            Ok(Ok(())) => {}
+            Ok(Err(failure)) => {
+                return (
+                    StatusCode::from_u16(failure.status)
+                        .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                    Json(failure.body),
+                )
+                    .into_response();
+            }
+            Err(_) => {
+                return error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "deployment authority unavailable",
+                );
+            }
+        }
+    }
+
     let project_db = project.to_owned();
     let request = tixology_domain::Request {
         method: parts.method.as_str().to_owned(),
@@ -568,6 +606,37 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
             request,
         )
         .await;
+    }
+    if !deployment
+        && tixology_domain::workspace_uploads::route(&request.method, &request.route).is_some()
+    {
+        use tixology_domain::workspace_uploads::Output;
+        return match tokio::task::spawn_blocking(move || {
+            server.store.streaming_request(
+                &project_db,
+                &project_url,
+                request,
+                credential_expires_at,
+            )
+        })
+        .await
+        {
+            Ok(Ok(Ok(Output::Bytes(bytes)))) => (
+                [
+                    ("content-type", "application/octet-stream"),
+                    ("cache-control", "private, no-store"),
+                    ("x-content-type-options", "nosniff"),
+                ],
+                bytes,
+            )
+                .into_response(),
+            Ok(Ok(Ok(Output::Metadata(metadata)))) => {
+                ([("cache-control", "private, no-store")], Json(metadata)).into_response()
+            }
+            Ok(Ok(Err(failure))) => domain_error(failure),
+            Ok(Err(failure)) => internal_error(failure),
+            Err(failure) => internal_error(failure),
+        };
     }
     let source = parts
         .extensions

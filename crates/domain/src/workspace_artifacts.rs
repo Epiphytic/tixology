@@ -15,7 +15,7 @@ pub const MAX_BODY: usize = (MAX_PAYLOAD + 2) / 3 * 4 + 4096;
 const SCOPE: &str = "/task/";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Metadata {
+pub(super) struct Metadata {
     id: String,
     owner: String,
     origin: String,
@@ -45,9 +45,9 @@ struct UploadInput {
 }
 
 #[derive(Deserialize)]
-struct Stored {
+pub(super) struct Stored {
     #[serde(flatten)]
-    metadata: Metadata,
+    pub(super) metadata: Metadata,
     object_key: Option<String>,
     key_version: Option<u32>,
 }
@@ -148,7 +148,7 @@ pub fn archive_route(method: &str, target: &str) -> bool {
     )
 }
 
-fn bounded(text: &str, max: usize) -> bool {
+pub(super) fn bounded(text: &str, max: usize) -> bool {
     !text.trim().is_empty() && text.len() <= max && !text.chars().any(char::is_control)
 }
 
@@ -199,10 +199,14 @@ fn public_url(input: &str) -> Result<String, Failure> {
     Ok(url.into())
 }
 
-fn lookup(operation: &Operation<'_>, id: &str) -> Result<Option<Stored>, Failure> {
+pub(super) fn lookup(operation: &Operation<'_>, id: &str) -> Result<Option<Stored>, Failure> {
     operation
         .query(
-            "SELECT * FROM workspace_artifacts WHERE id = ?1",
+            "SELECT id,owner,origin,created_at,provenance,url,media_type,size,sha256,retention_policy,object_key,key_version
+             FROM workspace_artifacts WHERE id=?1
+             UNION ALL
+             SELECT id,owner,origin,created_at,provenance,NULL,media_type,size,sha256,retention_policy,NULL,NULL
+             FROM workspace_uploads WHERE id=?1 AND state='published'",
             &[json!(id)],
         )?
         .into_iter()
@@ -211,7 +215,7 @@ fn lookup(operation: &Operation<'_>, id: &str) -> Result<Option<Stored>, Failure
         .transpose()
 }
 
-fn metadata_reply(metadata: &Metadata) -> Reply {
+pub(super) fn metadata_reply(metadata: &Metadata) -> Reply {
     let mut body = json!(metadata);
     body["iri"] = json!(metadata.iri());
     body["kind"] = json!(if metadata.url.is_some() {
@@ -234,6 +238,15 @@ fn insert(
     metadata: &Metadata,
     pointer: Option<&ObjectReference>,
 ) -> Result<Reply, Failure> {
+    if crate::workspace_uploads::claimed(operation.db, &metadata.id)? {
+        return Err(mismatch());
+    }
+    if let Some(current) = lookup(operation, &metadata.id)? {
+        if !same_registration(&current.metadata, metadata) {
+            return Err(mismatch());
+        }
+        return Ok(metadata_reply(&current.metadata));
+    }
     operation.query(
         "INSERT INTO workspace_artifacts
          (id, owner, origin, created_at, provenance, url, media_type, size, sha256, retention_policy, object_key, key_version)
@@ -253,7 +266,7 @@ fn insert(
     Ok(metadata_reply(&current.metadata))
 }
 
-fn authorize(operation: &Operation<'_>, action: u8) -> Result<(), Failure> {
+pub(super) fn authorize(operation: &Operation<'_>, action: u8) -> Result<(), Failure> {
     if operation.check_permission("task", SCOPE, action, false)? {
         return Ok(());
     }
@@ -278,7 +291,7 @@ pub(super) fn link_metadata(
         .ok_or_else(missing)
 }
 
-fn operation<'a>(
+pub(super) fn operation<'a>(
     db: &'a dyn Db,
     req: &'a Request,
     project: &'a str,
@@ -323,7 +336,11 @@ pub fn prepare(
         }
         let mut rows = operation.query(
             "SELECT id,owner,origin,created_at,provenance,url,media_type,size,sha256,retention_policy
-             FROM workspace_artifacts WHERE id>?1 ORDER BY id LIMIT 101",
+             FROM workspace_artifacts WHERE id>?1
+             UNION ALL
+             SELECT id,owner,origin,created_at,provenance,NULL,media_type,size,sha256,retention_policy
+             FROM workspace_uploads WHERE id>?1 AND state='published'
+             ORDER BY id LIMIT 101",
             &[json!(id)],
         )?;
         let more = rows.len() > 100;
@@ -385,6 +402,9 @@ pub fn prepare(
 }
 
 fn register(operation: &Operation<'_>, id: &str, project_url: &str) -> Result<Prepared, Failure> {
+    if crate::workspace_uploads::claimed(operation.db, id)? {
+        return Err(mismatch());
+    }
     let body: Value = serde_json::from_slice(&operation.req.body).map_err(|_| invalid())?;
     let mut metadata = Metadata {
         id: id.into(),

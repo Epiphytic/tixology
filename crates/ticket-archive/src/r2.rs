@@ -190,3 +190,55 @@ async fn read_envelope(bucket: &Bucket, key: &str, limit: usize) -> Result<Vec<u
         .await
         .map_err(|_| ArchiveError::Storage)
 }
+
+/// Project upload chunks use an isolated namespace and opaque authenticated keys.
+pub struct UploadBucket<'a>(pub &'a Bucket);
+
+impl UploadBucket<'_> {
+    /// Atomically replace a retired object with an empty marker. Conditional
+    /// puts can no longer place payload at this key even after a client timeout.
+    pub async fn fence(&self, key: &str) -> Result<(), ArchiveError> {
+        let key = Self::key(key)?;
+        self.0
+            .put(&key, Vec::<u8>::new())
+            .execute()
+            .await
+            .map_err(|_| ArchiveError::Storage)?;
+        let marker = self.0.head(&key).await.map_err(|_| ArchiveError::Storage)?;
+        if !marker.is_some_and(|object| object.size() == 0) {
+            return Err(ArchiveError::Integrity);
+        }
+        Ok(())
+    }
+
+    fn key(key: &str) -> Result<String, ArchiveError> {
+        let Some(digest) = key.strip_prefix("v1/") else {
+            return Err(ArchiveError::Invalid);
+        };
+        if digest.len() != 64
+            || !digest
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(ArchiveError::Invalid);
+        }
+        Ok(format!("artifact-uploads/{key}"))
+    }
+}
+
+impl crate::objects::ObjectStore for UploadBucket<'_> {
+    async fn put_if_absent(&self, key: &str, envelope: Vec<u8>) -> Result<(), ArchiveError> {
+        put_envelope(self.0, &Self::key(key)?, envelope).await
+    }
+
+    async fn get(&self, key: &str, limit: usize) -> Result<Vec<u8>, ArchiveError> {
+        read_envelope(self.0, &Self::key(key)?, limit).await
+    }
+
+    async fn delete(&self, key: &str) -> Result<(), ArchiveError> {
+        self.0
+            .delete(Self::key(key)?)
+            .await
+            .map_err(|_| ArchiveError::Storage)
+    }
+}

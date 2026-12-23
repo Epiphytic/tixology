@@ -29,6 +29,9 @@ def signed(listener, signer, method, target, body=None, *, actor=1, expect=200, 
         connection.request(method, target, encoded, headers)
         response = connection.getresponse()
         reply = json.loads(response.read())
+        if (target == "/v1/deployment/home"
+                or target.startswith(("/v1/deployment/home/", "/projects/home-"))):
+            assert response.getheader("Cache-Control") == "private, no-store", (target, response.status)
         if response.status < 400 and (
             target.startswith("/v1/deployment/requests")
             or target in {"/v1/deployment/grants/list", "/v1/deployment/grants/preview",

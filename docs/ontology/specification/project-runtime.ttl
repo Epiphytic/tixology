@@ -1309,7 +1309,7 @@ tx:workspaceArtifacts a tx:Capability ;
     rdfs:label "Register and resolve reusable project artifacts" ;
     tx:partOf tx:ticketArchiveObjects ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/workspace/artifacts.md> ;
-    rdfs:comment "Require direct project grants on /task/. Use write to register an artifact or issue its IRI and read to resolve metadata or bytes. The IRI binds the original project URL and a 128-bit identifier. An exact owner replay returns the registration. Conflicts return 409. Store canonical HTTPS references without resolving or fetching them. Return HTTP 400 if either the supplied URL or its canonical form exceeds 2,048 bytes. Catalog readers see the entire stored URL. For uploads up to 1 MiB, record provenance, retention label, media type, size and SHA-256. Authenticate the stored object and recheck access before committing its pointer. Recheck permission and the pointer before returning bytes. Metadata remains available when the object cannot be verified." ;
+    rdfs:comment "Require direct project grants on /task/. Use write to register an artifact or issue its IRI and read to resolve metadata or bytes. The IRI binds the original project URL and a 128-bit identifier. An exact owner replay returns the registration. Conflicts return 409. Store canonical HTTPS references without resolving or fetching them. Return HTTP 400 if either the supplied URL or its canonical form exceeds 2,048 bytes. Catalog readers see the entire stored URL. Serve single-envelope uploads up to 1 MiB through /bytes and finalized streaming uploads through numbered chunks. For both forms record provenance, retention label, media type, size and SHA-256. Authenticate the stored object and recheck access before committing its pointer. Recheck permission and the pointer before returning bytes. Metadata remains available when the object cannot be verified." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_artifacts.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0149_workspace_artifacts.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/ci_archive.rs>,
@@ -1321,10 +1321,23 @@ tx:workspaceArtifactLinks a tx:Capability ;
     rdfs:label "Link project artifacts to nodes and ontology revisions" ;
     tx:partOf tx:workspaceArtifacts ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/workspace-artifact-links.md> ;
-    rdfs:comment "List up to 100 catalog records per page through signed requests. Attach a source artifact to a destination node or exact graph revision without changing the source or graph contents. Require source read and link authority and destination read and write authority. Reject catalog artifact IRIs in generic RDF and external reference writes. Recheck both projects when resolving. Limit reverse lookup to readable links in the requested destination. Support exact retries and reserve each link ID after detachment. Count detached links toward the limit of 64 records per node or graph revision." ;
+    rdfs:comment "List up to 100 catalog records per page through signed requests. Attach a source artifact to a destination node or exact graph revision without changing the source or graph contents. Require source read and link authority and destination read and write authority. Reject catalog artifact IRIs in generic RDF and external reference writes. Recheck both projects when resolving. Return up to 100 currently readable links per reverse page and advance the cursor past the last visible record. Require the current lease holder and exact revision for changes on a claimed ticket. Reuse the ticket revision fences and omit the lease token from link records. Allow authorized retries and detachments after an inline graph revision retires. Support exact retries and reserve each link ID after detachment. Count detached links toward the limit of 64 records per node or graph revision." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/artifact_links.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_artifacts.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/artifact_links.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/assets/artifact-links.js>,
-        <https://github.com/Epiphytic/tixology/blob/main/migrations/0150_artifact_links.sql> ;
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0151_artifact_links.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/artifact_links.py> .
+
+tx:workspaceArtifactUploads a tx:Capability ;
+    rdfs:label "Resume and publish authenticated artifact uploads" ;
+    tx:partOf tx:workspaceArtifacts ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/workspace/artifacts.md#streaming-uploads> ;
+    rdfs:comment "Reserve the declared size against the project streaming quota. Report the owner's next position. Accept ordered raw chunks of 1 MiB with a shorter final chunk when needed. Count incoming bytes even without a declared length. Accept identical retries and reject conflicting bytes at the same position with HTTP 409. Authenticate each chunk in order and verify file size and SHA-256 before publishing catalog metadata. Recheck authority before publication and before returning each authenticated chunk. Retire abandoned or expired uploads for cleanup and prevent publication or reuse of retired identifiers. Replace retired chunks with zero-byte markers in batches of at most eight keys per upload. Keep the full reservation charged until storage confirms all markers. Reject late conditional writes and reject markers as archive content." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0150_workspace_uploads.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/ci_archive/streaming.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/workspace_uploads.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/ci_archive/streaming.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_uploads.py> .

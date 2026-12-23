@@ -254,6 +254,20 @@ CREATE TABLE IF NOT EXISTS deployment_devices (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS deployment_devices_owner ON deployment_devices(owner, enrolled_at);
 
+CREATE TABLE IF NOT EXISTS deployment_human_owners (
+    owner TEXT PRIMARY KEY NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS deployment_human_home_devices (
+    device TEXT PRIMARY KEY NOT NULL REFERENCES deployment_devices(device),
+    owner TEXT NOT NULL REFERENCES deployment_human_owners(owner)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS deployment_human_homes (
+    owner TEXT PRIMARY KEY NOT NULL,
+    project TEXT UNIQUE NOT NULL
+) STRICT;
+
 -- Deployment directory authority is independent of project data authority.
 CREATE TABLE IF NOT EXISTS deployment_agents (
     generation INTEGER NOT NULL,

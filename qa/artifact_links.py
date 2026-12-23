@@ -267,7 +267,7 @@ def exercise(origin, signer, profile, cli, browser, regression=None):
         assert run("destination", "resolve-graph", "cli-graph")["link"]["graph_version"] == 1
         run("destination", "detach-graph", "cli-graph")
         if regression == "claimed":
-            active = send("GET", dest + "/nodes/claimed")["revision"]
+            active = send("GET", dest + "/tasks/claimed/revision/effective")["revision"]
             attach = run("destination", "attach", "claimed", "cli-claim", "source", artifact,
                          "--revision", str(active), "--lease-stdin", input_data=(token + "\n").encode())
             assert token not in json.dumps(attach)
@@ -289,7 +289,7 @@ def exercise(origin, signer, profile, cli, browser, regression=None):
         print(f"64 attachments and overflow in {attach_time:.3f}s, 40 signed reads in {perf_counter() - start:.3f}s")
 
     if browser:
-        work = (send("GET", dest + "/nodes/claimed")["revision"], token) if regression == "claimed" else None
+        work = (send("GET", dest + "/tasks/claimed/revision/effective")["revision"], token) if regression == "claimed" else None
         exercise_browser(origin, signer, regression == "reverse", work)
 
 

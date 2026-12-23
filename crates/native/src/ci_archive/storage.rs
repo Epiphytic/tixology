@@ -105,6 +105,17 @@ impl Directory {
         dir.sync_all()
     }
 
+    fn fence(&self, name: &str) -> io::Result<()> {
+        let dir = self.directory()?;
+        let marker = tempfile::NamedTempFile::new_in(&self.path)?;
+        marker.as_file().sync_all()?;
+        // Replace the encrypted object atomically. Conditional writes cannot
+        // recreate it, including writes that had already started.
+        marker.persist(self.path.join(name))?;
+        dir.sync_all()?;
+        self.read(name, 0).map(|_| ())
+    }
+
     pub(super) fn keys(&self) -> io::Result<Vec<u8>> {
         match self.read(KEY_FILE, 64) {
             Ok(bytes) => Ok(bytes),
@@ -121,6 +132,13 @@ impl Directory {
                 self.read(KEY_FILE, 64)
             }
             Err(error) => Err(error),
+        }
+    }
+
+    pub(super) fn uploads(&self) -> LocalLog<'_> {
+        LocalLog {
+            directory: self,
+            partition: "workspace-uploads".into(),
         }
     }
 
@@ -148,6 +166,12 @@ pub(super) struct LocalLog<'a> {
 }
 
 impl LocalLog<'_> {
+    pub(super) fn fence(&self, key: &str) -> Result<(), ArchiveError> {
+        self.directory
+            .fence(&self.name(key)?)
+            .map_err(|_| ArchiveError::Storage)
+    }
+
     fn name(&self, key: &str) -> Result<String, ArchiveError> {
         let digest = key
             .strip_prefix("v1/")

@@ -20,6 +20,7 @@ mod execution_trace;
 mod federation;
 mod graph_check;
 pub mod human_custody_platform;
+mod human_home;
 mod human_identity;
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod human_identity_tests;
@@ -560,6 +561,8 @@ produce draft JSON. Use tix add to create a task."#)]
     /// Request, track, or administer access to a deployment
     #[command(subcommand)]
     Access(access_request::Command),
+    /// Open the private project for the authenticated human
+    Home(human_home::Args),
     /// Confirm a browser passkey registration with a local Nostr signing profile
     #[command(subcommand)]
     Passkey(passkey::Command),
@@ -1395,6 +1398,7 @@ impl Command {
             | Self::Join(_)
             | Self::Access(_)
             | Self::Passkey(_)
+            | Self::Home(_)
             | Self::Key(_)
             | Self::Login
             | Self::Logout
@@ -2319,6 +2323,20 @@ fn main() -> ExitCode {
             &options,
             access_target_explicit && ci_profile_explicit,
             access_target_explicit,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                ExitCode::from(code)
+            }
+        };
+    }
+    if let Command::Home(action) = &options.command {
+        #[cfg(target_os = "macos")]
+        keystore::configure_interaction(io::stdin().is_terminal() && io::stderr().is_terminal());
+        return match action.run(
+            options.origin.as_deref().filter(|_| origin_explicit),
+            options.profile.as_deref().filter(|_| ci_profile_explicit),
         ) {
             Ok(()) => ExitCode::SUCCESS,
             Err((code, error)) => {

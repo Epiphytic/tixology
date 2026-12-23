@@ -363,3 +363,13 @@ pub(super) fn artifact_read_storage(env: &Env, version: u32) -> Option<(Bucket, 
         ArchiveKeyRing::new(None, [keys]).ok()?,
     ))
 }
+
+pub(super) fn artifact_upload_keys(env: &Env, version: u32) -> Option<ArchiveKeyRing> {
+    let keys = ArchiveKeys::new(
+        version,
+        key(env, "ENCRYPTION", version)?,
+        key(env, "NAMING", version)?,
+    )
+    .ok()?;
+    ArchiveKeyRing::new(Some(version), [keys]).ok()
+}
