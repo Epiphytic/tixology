@@ -92,3 +92,7 @@ PYTHONPATH=crates/native/scripts python3 -B qa/artifact_links.py --host sqlite -
 PYTHONPATH=crates/native/scripts python3 -B qa/artifact_links.py --host workerd --profile
 cargo test --locked --manifest-path crates/domain/Cargo.toml --lib destination_family_tracks_close_reopen_and_graph_retirement
 ```
+
+Thirty signed remote-reference previews took 3.53 seconds on native SQLite
+and 323 milliseconds on local workerd. In the same fixture, 64 attachments
+plus the overflow check took 27.65 seconds and 1.31 seconds respectively.
