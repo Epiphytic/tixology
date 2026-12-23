@@ -529,15 +529,27 @@ pub(crate) fn control(
         }
         "/agent-sessions/cancel" => {
             let input: Cancel = operation.parse()?;
-            operation.consume_event()?;
-            if query(db,
-                "INSERT INTO deployment_agent_session_cancellations
-                 SELECT id,?1,?2,?3 FROM deployment_agent_sessions WHERE id=?4 AND login=?5 AND device=?6
-                 ON CONFLICT DO NOTHING RETURNING session",
-                &[json!(request.event_id),json!(human_proof),json!(req.now),json!(input.session),json!(login),json!(request.principal)],
-            )?.is_empty() {
+            if query(
+                db,
+                "SELECT 1 FROM deployment_agent_sessions WHERE id=?1 AND login=?2 AND device=?3",
+                &[json!(input.session), json!(login), json!(request.principal)],
+            )?
+            .is_empty()
+            {
                 return Err(crate::forest::not_found());
             }
+            operation.consume_event()?;
+            query(
+                db,
+                "INSERT INTO deployment_agent_session_cancellations VALUES (?1,?2,?3,?4)
+                 ON CONFLICT DO NOTHING",
+                &[
+                    json!(input.session),
+                    json!(request.event_id),
+                    json!(human_proof),
+                    json!(req.now),
+                ],
+            )?;
             json!({"cancelled":true})
         }
         _ => return Err(crate::forest::not_found()),

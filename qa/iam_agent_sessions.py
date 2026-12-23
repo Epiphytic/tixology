@@ -2,9 +2,10 @@
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import os
 import socket
+import sqlite3
 import json
 from functools import partial
 from pathlib import Path
@@ -148,7 +149,20 @@ def exercise(browser, origin, listener, signer, profile=False):
         expect(page.locator("#agent-session-open")).to_be_visible()
         expect(page.locator("#agent-session-cancel")).to_be_visible()
         assert page.locator("#agent-session-id").input_value() == read
-        page.get_by_role("button", name="Cancel session").click()
+        cancel_path = SESSION + "/cancel"
+        cancel_body = json.dumps({"session": read}, separators=(",", ":")).encode()
+        cancel_headers = {
+            "Authorization": signature(signer, origin, "POST", cancel_path, cancel_body, 2),
+            "Content-Type": "application/json",
+        }
+        # The first cancel takes effect, but the browser never sees its response.
+        assert context.request.post(origin + cancel_path, data=cancel_body, headers=cancel_headers).status == 200
+        assert context.request.post(origin + cancel_path, data=cancel_body, headers=cancel_headers).status == 409
+        send("POST", cancel_path, {"session": read}, actor=3, status=404)
+        send("POST", cancel_path, {"session": "missing"}, status=404)
+        with page.expect_response(lambda response: response.url == origin + cancel_path) as retried:
+            page.get_by_role("button", name="Cancel session").click()
+        assert retried.value.status == 200
         expect(page.locator("#agent-session-active")).to_be_hidden()
         send("GET", target, actor=20, status=403)
 
@@ -271,6 +285,7 @@ def exercise(browser, origin, listener, signer, profile=False):
 
         assert context.request.post(origin + "/v1/passkeys/logout").status == 200
         send("GET", second + "/nodes/record", actor=22, status=403)
+        return read, cancel_headers["Authorization"]
 
 
 if __name__ == "__main__":
@@ -285,5 +300,14 @@ if __name__ == "__main__":
     signer = build_signer()
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
         with TemporaryDirectory() as temp, local_origin(host, Path(temp), with_listener=True) as (origin, listener):
-            exercise(browser, origin, listener, signer, args.profile)
+            session, proof = exercise(browser, origin, listener, signer, args.profile)
+            if args.host == "sqlite":
+                ledger = (Path(temp) / "deployment-authority.sqlite3").as_uri()
+                with closing(sqlite3.connect(ledger + "?mode=ro", uri=True)) as db:
+                    event = json.loads(base64.b64decode(proof.split()[1]))
+                    record = db.execute(
+                        "SELECT event,proof FROM deployment_agent_session_cancellations WHERE session=?",
+                        (session,),
+                    ).fetchone()
+                    assert record == (event["id"], proof)
     print(f"{args.host}: signed worker session lifecycle passed", flush=True)
