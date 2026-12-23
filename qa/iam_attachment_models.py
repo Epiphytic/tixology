@@ -3,10 +3,12 @@ import argparse
 import base64
 import hashlib
 import json
+import sqlite3
 import subprocess
 from time import monotonic, perf_counter, sleep
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from contextlib import closing
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,7 +35,7 @@ def upload_text(send, origin, signer, identifier, data):
     return send("POST",route+"/finalize",{})
 
 
-def exercise_model(send, _session, origin, signer, open_session, profile, cli):
+def exercise_model(send, _session, origin, signer, open_session, profile, cli, sqlite_root):
     session = open_session(36, {"work":["/task/"]}, "read-only")
     thread = CONVERSATIONS + "/attachment-model-fixture"
     send("POST", CONVERSATIONS + "/open", {"id":"attachment-model-fixture","agent":"assistant",
@@ -99,6 +101,12 @@ def exercise_model(send, _session, origin, signer, open_session, profile, cli):
                        "Content-Type":"application/json"})
     with urlopen(request,timeout=10) as response:
         assert response.status == 200
+    if sqlite_root:
+        filename = hashlib.sha256(b"work").hexdigest() + ".sqlite3"
+        event = json.loads(base64.b64decode(proof.split()[1]))["id"]
+        with closing(sqlite3.connect((sqlite_root / filename).as_uri()+"?mode=ro",uri=True)) as project:
+            assert project.execute("SELECT 1 FROM consumed_events WHERE id=?",(event,)).fetchone() is None
+            assert project.execute("SELECT count(*) FROM nodes").fetchone() == (2,)
     try:
         urlopen(request,timeout=10)
         assert False, "signed attachment read replay was accepted"
@@ -258,7 +266,8 @@ if __name__ == "__main__":
     with TemporaryDirectory() as archive, sync_playwright() as playwright, playwright.chromium.launch(channel="chrome") as browser:
         def verify(host):
             with TemporaryDirectory() as temp, local_origin(host, Path(temp), with_listener=True) as (origin, listener):
-                exercise(browser,origin,listener,signer,run_fixture=partial(exercise_model,profile=args.profile,cli=args.cli))
+                exercise(browser,origin,listener,signer,run_fixture=partial(exercise_model,profile=args.profile,cli=args.cli,
+                            sqlite_root=Path(temp) if args.host == "sqlite" else None))
         if args.host == "sqlite":
             verify(partial(native,executable=args.native,environment={"TIXOLOGY_LOCAL_CI_ARCHIVE_DIR":archive}))
         elif args.worker_config:
