@@ -108,3 +108,59 @@ for host in sqlite workerd; do
     --host "$host" --native target/debug/tixology-native --cli target/debug/tix --profile
 done
 ```
+
+## Model access to an attachment
+
+Attaching a file to a conversation leaves model access disabled. After the
+message exists, the enrolled device can authorize the current session to use
+a specific attachment on that message. Send a signed POST with the authenticated
+passkey session to
+`/v1/passkeys/conversations/{thread}/attachment-model/grant`.
+
+```json
+{
+  "attachment": "report",
+  "session": "approved-session-id",
+  "message": "question",
+  "digest": "sha256-from-finalized-artifact"
+}
+```
+
+The `revoke` endpoint uses the same request. Permission is pinned to the
+conversation, attachment ID, message, session, digest, and attachment revision.
+Detaching, changing the reference, ending the session, or losing source
+access blocks delivery. A different worker session requires fresh approval.
+
+The listener uses the signed worker routes `attachment-model/list` and
+`attachment-model/read` under the same conversation. Listing uses the existing
+run delivery object. Reading uses that object and the approved attachment ID.
+
+```json
+{
+  "attachment": "report",
+  "delivery": {
+    "binding": {
+      "run": "dispatched-run-id",
+      "epoch": 1,
+      "session": "approved-session-id",
+      "project": "source-project"
+    },
+    "request": "dispatched-request-id",
+    "message": "question"
+  }
+}
+```
+
+Each byte read requires a fresh signed worker event. The deployment checks
+the exact dispatched message and live session before and after source I/O.
+The source must belong to the run project. The listener checks the digest of
+the returned bytes again before execution. Read authorization does not modify
+the source project. At most four attachments can be approved for a turn.
+Each must be finalized UTF-8 `text/plain` of at most 4 KiB, and the combined
+adapter input must fit its 16 KiB boundary. URLs remain inert references.
+Image, audio, video, and opaque binary objects are excluded from model delivery.
+
+With approved attachments, the adapter receives a JSON envelope containing
+`prompt` and `untrusted_attachments` records of `attachment`, `digest`, and
+`text`. Attachment text is data and carries no execution authority. A turn
+without approved attachments retains the existing plain-text input format.
