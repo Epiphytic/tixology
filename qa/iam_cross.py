@@ -120,7 +120,8 @@ def exercise(browser, origin, signer, cli):
         assert status["access_verified"] and status["request_id"] == request["result"]["request_id"]
         assert cli("worker", "request", "GET", "/nodes/example")["result"]["id"] == "example"
         cli("worker", "request", "GET", "/nodes/other", denied=True)
-        cli("worker", "create", "forbidden", "No writes", denied=True)
+        cli("worker", "create", "forbidden", "No writes",
+            "--path", "/task/example/forbidden/", denied=True)
         grant_id = "iam-" + status["request_id"]
         grants = cli("worker", "access", "list")["result"]["grants"]
         assert len(grants) == 1 and grants[0]["id"] == grant_id
