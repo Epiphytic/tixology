@@ -1430,13 +1430,17 @@ tx:scopedWorkerProvisionHelpChange a tx:PullRequest ;
 
 tx:history tx:includes tx:ownerLeaseReleaseChange .
 
-tx:ownerLeaseReleaseChange a tx:Change ;
-    rdfs:label "Let lease owners release unfinished tickets" ;
+tx:ownerLeaseReleaseChange a tx:PullRequest ;
+    tx:number 691 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/691> ;
+    rdfs:label "feat(tasks): release unfinished leases with recoverable owner receipts" ;
     tx:affects tx:leaseRecovery, tx:ownerLeaseRelease, tx:cli, tx:watches, tx:migrations, tx:repositoryOntologies ;
-    rdfs:comment "Delete only the matching lease and retain a scoped receipt so a lost response can be recovered safely after another claim. Keep workflow authority over pinned leases. Record merges 684 through 686 and combine same-subject specification comments to free 42 statements while preserving paragraphs and links." ;
-    tx:verification "Three release tests passed on native SQLite in 11.58 seconds and on local workerd in 2.54 seconds. Cases covered replay after reclaim, assignment and pending revision preservation, expiry and a concurrent reclaim. CLI smoke and workflow pin denial checks passed." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/eef537b97e13eac8f7b6d733a1ecf5455835489a/docs/watches.md>,
-        <https://github.com/Epiphytic/tixology/blob/eef537b97e13eac8f7b6d733a1ecf5455835489a/crates/domain/src/task_lease_release.rs>,
-        <https://github.com/Epiphytic/tixology/blob/eef537b97e13eac8f7b6d733a1ecf5455835489a/crates/cli/src/agent/release.rs>,
-        <https://github.com/Epiphytic/tixology/blob/eef537b97e13eac8f7b6d733a1ecf5455835489a/migrations/0148_task_lease_release.sql>,
-        <https://github.com/Epiphytic/tixology/blob/eef537b97e13eac8f7b6d733a1ecf5455835489a/qa/tests/watch.rs> .
+    rdfs:comment "Delete only the matching lease and retain a scoped receipt so a lost response can be recovered safely after another claim. Preserve workflow and claim review authority. Verify the receipt before evicting worker secrets and retiring the credential. Record merges 684 through 686 and combine same-subject specification comments to free 42 statements while preserving paragraphs and links." ;
+    tx:verification "Three release tests passed on native SQLite in 11.58 seconds and on local workerd in 2.54 seconds. Cases covered replay after reclaim, assignment and pending revision preservation, expiry and a concurrent reclaim. CLI smoke and workflow pin denial checks passed. After the review safeguards, focused native and CLI tests passed. Signed workerd checks covered an active reviewer and changes_requested in 7.99 seconds. All three owner release watch tests passed on workerd in 4.64 seconds." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/691>,
+        <https://github.com/Epiphytic/tixology/blob/837b37ec57ad8f93c9c0eb2d6628bb3ea2da1c9f/qa/tests/claim_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/837b37ec57ad8f93c9c0eb2d6628bb3ea2da1c9f/docs/watches.md>,
+        <https://github.com/Epiphytic/tixology/blob/837b37ec57ad8f93c9c0eb2d6628bb3ea2da1c9f/crates/domain/src/task_lease_release.rs>,
+        <https://github.com/Epiphytic/tixology/blob/837b37ec57ad8f93c9c0eb2d6628bb3ea2da1c9f/crates/cli/src/agent/release.rs>,
+        <https://github.com/Epiphytic/tixology/blob/837b37ec57ad8f93c9c0eb2d6628bb3ea2da1c9f/migrations/0148_task_lease_release.sql>,
+        <https://github.com/Epiphytic/tixology/blob/837b37ec57ad8f93c9c0eb2d6628bb3ea2da1c9f/qa/tests/watch.rs> .
