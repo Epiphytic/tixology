@@ -33,6 +33,23 @@ pub(crate) struct Scope {
     uid: u32,
 }
 
+/// Kernel scope saved before launching a process from a single-host state directory.
+#[derive(Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct ProcessBootScope(Scope);
+
+impl ProcessBootScope {
+    /// Record the current host boot, effective UID, and PID namespace kind.
+    pub fn capture() -> Result<Self> {
+        Ok(Self(Scope::current()?))
+    }
+
+    /// Check whether the recorded single-host context has rebooted.
+    pub fn confirms_reboot(&self) -> Result<bool> {
+        Ok(self.0.confirms_reboot(&Scope::current()?))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Birth {
@@ -75,9 +92,7 @@ impl ProcessIdentity {
         if self.schema != 1 || self.birth.seconds_or_ticks == 0 || self.scope.uid != current.uid {
             return Err(Error::IdentityMismatch);
         }
-        if self.scope.boot != current.boot
-            && self.scope.pid_namespace.is_some() == current.pid_namespace.is_some()
-        {
+        if self.scope.confirms_reboot(&current) {
             return Ok(true);
         }
         self.verify_stopped()
@@ -280,6 +295,14 @@ fn group_id(pid: u32) -> Result<libc::pid_t> {
 }
 
 impl Scope {
+    fn confirms_reboot(&self, current: &Self) -> bool {
+        valid_boot_id(&self.boot)
+            && valid_boot_id(&current.boot)
+            && !self.boot.eq_ignore_ascii_case(&current.boot)
+            && self.uid == current.uid
+            && self.pid_namespace.is_some() == current.pid_namespace.is_some()
+    }
+
     pub(crate) fn current() -> Result<Self> {
         let (boot, pid_namespace) = kernel_scope()?;
         // SAFETY: geteuid has no arguments or memory preconditions.
@@ -290,6 +313,14 @@ impl Scope {
             uid,
         })
     }
+}
+
+fn valid_boot_id(boot: &str) -> bool {
+    boot.len() == 36
+        && boot.bytes().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
 }
 
 type KernelScope = (String, Option<(u64, u64)>);
