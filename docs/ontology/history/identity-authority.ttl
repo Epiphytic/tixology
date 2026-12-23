@@ -847,15 +847,18 @@ tx:revocationJournalReportingChange a tx:PullRequest ;
 
 tx:history tx:includes tx:deploymentAccessRequestsChange .
 
-tx:deploymentAccessRequestsChange a tx:Change ;
-    rdfs:label "Accept signed enrollment and elevation requests in the deployment ledger" ;
+tx:deploymentAccessRequestsChange a tx:PullRequest ;
+    tx:number 694 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/694> ;
+    rdfs:label "feat(iam): accept signed enrollment and elevation requests" ;
     tx:workItem "IAM-03" ;
     tx:affects tx:deploymentAuthority, tx:deploymentAccessRequests, tx:repositoryOntologies ;
     rdfs:comment "Bind requests to the signing principal and advertised origin. Keep the review proof separate from authority. IAM-05 owns the reviewer authorization endpoint and atomic grant and audit writes. Reconcile cold-root rotation before handling an access request and run signed request fixtures in both host conformance targets. Record the merges of PRs 692 and 693. Combine same-subject comments to free 33 specification statements with all paragraphs and links preserved." ;
-    tx:verification "Signed SQLite and local workerd parity checks passed. The fixture seeded approved and denied rows offline and verified requester-only status after restart with no grants. Rust tests exercised the internal decision transition. All 26 action tests and eight split QA tests passed." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/2fbaa51c3c96018128253ab9ba2b4c1e0385746d/Makefile>,
-        <https://github.com/Epiphytic/tixology/blob/2fbaa51c3c96018128253ab9ba2b4c1e0385746d/docs/iam-requests.md>,
-        <https://github.com/Epiphytic/tixology/blob/2fbaa51c3c96018128253ab9ba2b4c1e0385746d/crates/domain/src/iam_requests.rs>,
-        <https://github.com/Epiphytic/tixology/blob/2fbaa51c3c96018128253ab9ba2b4c1e0385746d/migrations/deployment.sql>,
-        <https://github.com/Epiphytic/tixology/blob/2fbaa51c3c96018128253ab9ba2b4c1e0385746d/crates/domain/tests/actions.rs>,
-        <https://github.com/Epiphytic/tixology/blob/2fbaa51c3c96018128253ab9ba2b4c1e0385746d/qa/iam_requests.py> .
+    tx:verification "Signed SQLite and local workerd parity checks passed on the combined deployment role and request implementation. The fixture seeded approved and denied rows offline and verified requester-only status after restart with no grants. Rust tests exercised the internal decision transition. All 26 action tests and eight split QA tests passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/694>,
+        <https://github.com/Epiphytic/tixology/blob/b377a9384961d484cf7205adb1dab6b5307c9308/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/b377a9384961d484cf7205adb1dab6b5307c9308/docs/iam-requests.md>,
+        <https://github.com/Epiphytic/tixology/blob/b377a9384961d484cf7205adb1dab6b5307c9308/crates/domain/src/iam_requests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b377a9384961d484cf7205adb1dab6b5307c9308/migrations/deployment.sql>,
+        <https://github.com/Epiphytic/tixology/blob/b377a9384961d484cf7205adb1dab6b5307c9308/crates/domain/tests/actions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b377a9384961d484cf7205adb1dab6b5307c9308/qa/iam_requests.py> .
