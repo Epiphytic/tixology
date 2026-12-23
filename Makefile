@@ -172,6 +172,8 @@ runtime: conformance-native conformance-worker
 conformance-iam-browser:
 	PYTHONPATH=crates/native/scripts CARGO_BUILD_JOBS=2 uv run --no-project --with playwright==1.66.1 python -B qa/iam_passkeys.py
 	PYTHONPATH=crates/native/scripts CARGO_BUILD_JOBS=2 uv run --no-project --with playwright==1.66.1 python -B qa/iam_browser.py
+	PYTHONPATH=crates/native/scripts CARGO_BUILD_JOBS=2 uv run --no-project --with playwright==1.66.1 --with coincurve==21.0.0 --with bech32==1.2.0 --with jsonschema==4.25.1 python -B qa/iam_browser_recording.py --host sqlite
+	PYTHONPATH=crates/native/scripts CARGO_BUILD_JOBS=2 uv run --no-project --with playwright==1.66.1 --with coincurve==21.0.0 --with bech32==1.2.0 --with jsonschema==4.25.1 python -B qa/iam_browser_recording.py --host workerd
 
 conformance-native:
 	python3 qa/run.py --host native
