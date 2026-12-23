@@ -821,3 +821,8 @@ tx:ownerLeaseRelease a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/claim_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/watch.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/actions.rs> .
+
+tx:phaseAcceptanceGates
+    rdfs:comment "A nonempty depends_on list on POST /nodes requires a registered phase task. Require readable prerequisites and ordinary edge write authority. Roll back the task and every edge on failure, including a cycle through inherited phase prerequisites. Require acceptance before claim even after prerequisite completion." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/phase_append_dependencies.py> .

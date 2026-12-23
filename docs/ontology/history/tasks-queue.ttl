@@ -1477,3 +1477,32 @@ tx:dependencyResumeGuidanceChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/e091063540941ebae585856e12b84c2ac3e73e82/qa/test_agent_queue_guidance.py>,
         <https://github.com/Epiphytic/tixology/blob/e091063540941ebae585856e12b84c2ac3e73e82/qa/plugin_discovery.py>,
         <https://github.com/Epiphytic/tixology/blob/e091063540941ebae585856e12b84c2ac3e73e82/qa/test_assignment_telemetry.py> .
+
+tx:history tx:includes tx:phaseAppendDependenciesChange .
+
+tx:phaseAppendDependenciesChange a tx:PullRequest ;
+    tx:number 733 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/733> ;
+    rdfs:label "feat(cli): append phase tasks with dependencies and clarify recovery" ;
+    tx:workItem "UX-06" ;
+    tx:affects tx:cli, tx:cliQueueEditing, tx:cliHttpRecovery, tx:cliRoleHelp, tx:phaseAcceptanceGates, tx:scopedGraphDependencies, tx:repositoryOntologies ;
+    rdfs:comment "Create a phase task and up to 100 dependency edges atomically while preserving separate acceptance. Clarify finding receipts, graph and lease conflicts, phase visibility, local daemon inspection, enrollment recovery and version checks for identity and chat attachments. Record the merge of PR 732 and remove 12 redundant parent links with equivalent inverse partOf paths." ;
+    tx:verification "Before rebase, 423 CLI unit tests and 15 integration tests passed with 22 ignored. The domain parser check passed. Signed qa/phase_append_dependencies.py created 100 edges in 75.0 ms on SQLite and 46.8 ms on local workerd. Both hosts exercised hidden prerequisites, inherited cycles, rollback, signed retry and separate acceptance. The documented SPARQL query retained all 3,092 navigation pairs during link removal." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/733>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/crates/cli/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/crates/cli/src/agent/add.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/crates/cli/src/agent/release.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/crates/cli/src/agent_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/crates/cli/src/claim_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/crates/cli/src/detached_review_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/crates/cli/src/graph_check.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/crates/cli/src/keystore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/crates/cli/src/retry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/crates/cli/src/role_help/recovery.txt>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/crates/cli/src/role_help/reviewer.txt>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/crates/cli/src/task_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/crates/cli/src/ux_cli_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/docs/headless-chat-attachments.md>,
+        <https://github.com/Epiphytic/tixology/blob/d82699b19d5bebaf92f7c4d1878043b3ca3997e7/qa/phase_append_dependencies.py> .
