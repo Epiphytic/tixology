@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import subprocess
+from urllib.error import HTTPError
 from urllib.request import urlopen
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,6 +26,14 @@ def exercise(listener, signer, profile):
         assert "default-src 'none'" in page.headers["Content-Security-Policy"]
     with urlopen(listener + "/v1/deployment/agent-access.js", timeout=10) as script:
         assert b"window.nostr.signEvent" in script.read()
+
+    try:
+        with urlopen(listener + AGENTS, timeout=10):
+            raise AssertionError("unsigned directory request succeeded")
+    except HTTPError as denied:
+        with denied:
+            assert denied.code == 401
+            assert denied.headers.get("Cache-Control") == "private, no-store"
 
     send("POST", "/v1/deployment/epochs",
          {"id": "directory-owner", "recipient": fixture_principal(signer, 1)}, actor=3, expect=201)
