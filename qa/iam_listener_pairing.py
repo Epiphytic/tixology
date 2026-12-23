@@ -23,7 +23,7 @@ PAIR = "/v1/passkeys/listener-pairings"
 CONVERSATION = "/v1/passkeys/conversations"
 
 
-def pair_fixture(send, _session, origin, _signer, _open, cli, profile):
+def pair_fixture(send, _session, origin, _signer, _open, cli, profile, simulated):
     code = "b" * 32
     key = principal(_signer, origin, 35)
     offer = {"claim_expires_at":int(time()) - 1,"compare_digest":hashlib.sha256(code.encode()).hexdigest(),
@@ -44,7 +44,8 @@ printf '%s\\n' '{"text":"paired response"}'
 """)
         engine.chmod(0o700)
         command = [str(cli.resolve()), "--origin", origin, "human-listener", "--root", str(root / "listener")]
-        subprocess.run([*command, "init", "--engine", str(engine)], check=True, timeout=10)
+        flags = ["--simulator-project","work"] if simulated else []
+        subprocess.run([*command, "init", "--engine", str(engine), *flags], check=True, timeout=10)
         def listener_link(process):
             with selectors.DefaultSelector() as reader:
                 reader.register(process.stdout, selectors.EVENT_READ)
@@ -94,13 +95,20 @@ printf '%s\\n' '{"text":"paired response"}'
                     assert False, "pairing did not reach expected state"
 
                 call("claim", {"code":"0" * 32,"ticket":ticket}, status=404)
-                assert call("claim", {"code":code,"ticket":ticket})["state"] == "paired"
+                claimed = call("claim", {"code":code,"ticket":ticket})
+                assert claimed["state"] == "paired" and claimed["simulator_project"] == ("work" if simulated else None)
                 assert call("claim", {"code":code,"ticket":ticket})["state"] == "paired"
                 call("status", actor=3, status=403)
                 assert call("options", {"project":"work"})["agents"] == [{"id":"assistant","name":"Assistant"}]
                 intent = {"agent":"assistant","mode":"read-only","projects":{"work":["/task/allowed/"]}}
                 call("intent", {**intent,"placement":"cloud"}, status=403)
-                assert call("intent", intent)["state"] == "pending"
+                selected = {"simulated":{"mode":simulated or "cold"}}
+                call("intent", {**intent,"projects":{"second":["/task/allowed/"]},"placement":selected},status=403)
+                if not simulated:
+                    call("intent", {**intent,"placement":selected},status=403)
+                intent["placement"] = selected if simulated else "local"
+                accepted = call("intent", intent)
+                assert accepted["state"] == "pending" and accepted["placement"] == intent["placement"]
                 assert call("intent", intent)["state"] == "pending"
                 def expected(state):
                     candidate = call("status")
@@ -117,6 +125,7 @@ printf '%s\\n' '{"text":"paired response"}'
                 review = send("POST", SESSION + "/review", offer["manifest"])
                 assert call("confirm", {"review":review["review"]})["state"] == "review"
                 ready = until(lambda: expected("ready"))
+                assert ready["placement"] == intent["placement"]
                 send("POST", SESSION + "/open", {"review":retired_review,"worker_proof":retired_proof},status=403)
                 send("POST", SESSION + "/open", {"review":review["review"],"worker_proof":retired_proof},status=403)
                 opened = send("POST", SESSION + "/open", {"review":review["review"],"worker_proof":ready["worker_proof"]})
@@ -129,6 +138,8 @@ printf '%s\\n' '{"text":"paired response"}'
                 first = call("enqueue", job)
                 assert call("enqueue", job)["request"] == first["request"]
                 until(lambda: (call("status")["job"] or {}).get("state") == "done")
+                if simulated:
+                    assert (root / "listener" / "simulator" / "warm-owner").is_file()
                 assert "paired response" in json.dumps(send("POST", CONVERSATION + "/paired/events", {"after":0}))
                 if profile:
                     start = monotonic()
@@ -151,11 +162,12 @@ if __name__ == "__main__":
     parser.add_argument("--worker-config", type=Path)
     parser.add_argument("--cli", type=Path, required=True)
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--simulated", choices=["cold"])
     args = parser.parse_args()
     host = partial(native, executable=args.native) if args.host == "sqlite" else (
         partial(worker, config=args.worker_config) if args.worker_config else suite_worker())
     signer = build_signer()
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
         with TemporaryDirectory() as temp, local_origin(host, Path(temp), with_listener=True) as (origin, listener):
-            exercise(browser, origin, listener, signer, run_fixture=partial(pair_fixture, cli=args.cli, profile=args.profile))
+            exercise(browser, origin, listener, signer, run_fixture=partial(pair_fixture, cli=args.cli, profile=args.profile, simulated=args.simulated))
     print(f"{args.host}: outbound signed listener pairing passed")

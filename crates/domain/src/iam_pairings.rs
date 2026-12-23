@@ -107,6 +107,12 @@ pub(crate) fn control(
         if deadline < claim_deadline || deadline > req.now + PAIRING_SECONDS {
             return Err(Failure::forbidden());
         }
+        let simulator_project = offer["simulator_project"].as_str();
+        if let Some(project) = simulator_project {
+            validate_id(project)?;
+        } else if !offer["simulator_project"].is_null() {
+            return Err(Failure::forbidden());
+        }
         let expires = deadline.min(login_expiry);
         operation.consume_event()?;
         let expired = query(
@@ -132,8 +138,8 @@ pub(crate) fn control(
         let claimed = query(
             db,
             "INSERT INTO deployment_listener_pairings
-            (id,origin,expires_at,login,human,device,generation)
-            SELECT ?1,?2,?3,?4,?5,?6,?7
+            (id,origin,expires_at,login,human,device,generation,simulator_project)
+            SELECT ?1,?2,?3,?4,?5,?6,?7,?9
             WHERE (SELECT count(*) FROM deployment_listener_pairings WHERE expires_at>?8)<1024
             AND (SELECT count(*) FROM deployment_listener_pairings
                 WHERE human=?5 AND expires_at>?8 AND stopped=0)<4
@@ -149,21 +155,24 @@ pub(crate) fn control(
                 json!(request.principal),
                 json!(generation),
                 json!(req.now),
+                json!(simulator_project),
             ],
         )?;
         if claimed.is_empty() {
-            let existing = query(db,"SELECT stopped,expires_at FROM deployment_listener_pairings
+            let existing = query(db,"SELECT stopped,expires_at,simulator_project FROM deployment_listener_pairings
                 WHERE id=?1 AND origin=?2 AND login=?3 AND device=?4 AND generation=?5 AND expires_at>?6",
                 &[json!(pairing),json!(req.origin),json!(login),json!(request.principal),json!(generation),json!(req.now)])?
                 .pop().ok_or_else(|| Failure::new(409,"listener pairing unavailable"))?;
             return reply(
                 json!({"state":if existing["stopped"] == 0 {"paired"} else {"stopped"},
-                "placement":"local","expires_at":existing["expires_at"]}),
+                "placement":"local","expires_at":existing["expires_at"],"simulator_project":existing["simulator_project"]}),
             );
         }
         let ticket_request = domain_request(req, signed);
         Operation::new(db, &ticket_request, "", 0).consume_event()?;
-        return reply(json!({"state":"paired","placement":"local","expires_at":expires}));
+        return reply(
+            json!({"state":"paired","placement":"local","expires_at":expires,"simulator_project":simulator_project}),
+        );
     }
     let selected = query(
         db,
@@ -226,13 +235,28 @@ pub(crate) fn control(
             return reply(json!({"state":"stopped"}));
         }
         "intent" => {
-            if input
+            let placement = input
                 .get("placement")
-                .is_some_and(|placement| placement != "local")
-            {
-                return Err(Failure::forbidden());
+                .cloned()
+                .unwrap_or_else(|| json!("local"));
+            if placement != "local" {
+                let project = row["simulator_project"]
+                    .as_str()
+                    .ok_or_else(Failure::forbidden)?;
+                let mode = placement["simulated"]["mode"]
+                    .as_str()
+                    .ok_or_else(Failure::forbidden)?;
+                if !matches!(mode, "cold" | "warm")
+                    || placement != json!({"simulated":{"mode":mode}})
+                    || input["projects"].as_object().is_none_or(|projects| {
+                        projects.len() != 1 || !projects.contains_key(project)
+                    })
+                {
+                    return Err(Failure::forbidden());
+                }
             }
-            let intent = json!({"agent":text(&input,"agent")?,"mode":text(&input,"mode")?,"projects":input["projects"]});
+            let intent = json!({"agent":text(&input,"agent")?,"mode":text(&input,"mode")?,
+                "projects":input["projects"],"placement":placement});
             if !intent["projects"].is_object()
                 || !matches!(
                     intent["mode"].as_str(),
@@ -243,7 +267,7 @@ pub(crate) fn control(
             }
             if row["intent"].is_string() {
                 if parsed(&row, "intent")? == intent {
-                    return reply(json!({"state":"pending","placement":"local"}));
+                    return reply(json!({"state":"pending","placement":placement}));
                 }
                 return Err(Failure::new(409, "listener intent already bound"));
             }
@@ -253,7 +277,7 @@ pub(crate) fn control(
                 "UPDATE deployment_listener_pairings SET intent=?2 WHERE id=?1",
                 &[json!(pairing), json!(intent.to_string())],
             )?;
-            return reply(json!({"state":"pending","placement":"local"}));
+            return reply(json!({"state":"pending","placement":placement}));
         }
         "options" => {
             let mut actor = request.clone();
@@ -304,7 +328,7 @@ pub(crate) fn control(
                     }
                 }
             }
-            return reply(json!({"agents":agents}));
+            return reply(json!({"agents":agents,"simulator_project":row["simulator_project"]}));
         }
         "enqueue" if row["worker_proof"].is_string() => {
             let session = text(&input, "session")?;
@@ -532,7 +556,13 @@ pub(crate) fn control(
     } else {
         "paired"
     };
-    let mut body = json!({"state":state,"placement":"local","expires_at":row["expires_at"]});
+    let intent = parsed(&row, "intent")?;
+    let placement = intent
+        .get("placement")
+        .cloned()
+        .unwrap_or_else(|| json!("local"));
+    let mut body = json!({"state":state,"placement":placement,"expires_at":row["expires_at"],
+        "simulator_project":row["simulator_project"]});
     if let Some(review) = row["review"].as_str() {
         body["review"] = json!(review);
         if !apply_review_status(db, review, req.now, local, &mut body)? {
