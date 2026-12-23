@@ -32,6 +32,12 @@ class FindingGuidance(unittest.TestCase):
         self.assertIn("@sha256:", (assets / service["build"] / "Dockerfile").read_text())
 
 
+    def test_access_recovery_uses_original_scope(self):
+        guide = (PLUGIN / "skills/access-recovery/SKILL.md").read_text()
+        for term in ("access request --elevation", "access_verified", "operation ID",
+                     "project signing session", "same state file", "once"):
+            self.assertIn(term, guide)
+
     def test_agent_operations_cover_recovery_and_authority(self):
         path = PLUGIN / "skills/manage-agents/SKILL.md"
         self.assertTrue(path.is_file())
@@ -152,6 +158,8 @@ class PluginDiscovery(unittest.TestCase):
             installation = subprocess.run(["codex", "plugin", "add", "agent-turn@tixology", "--json"],
                                           cwd=directory, env=env, check=True, capture_output=True, timeout=30)
             installed = Path(json.loads(installation.stdout)["installedPath"])
+            subprocess.run(["diff", "-qr", "-x", "__pycache__", PLUGIN, installed],
+                           check=True, capture_output=True, timeout=10)
             subprocess.run(["diff", "-qr", "-x", "__pycache__", PLUGIN, installed], check=True)
             detail = asyncio.run(asyncio.wait_for(read_skills(directory, env), timeout=30))
 
@@ -181,6 +189,7 @@ class PluginDiscovery(unittest.TestCase):
         self.assertIn("agent-turn:manage-agents", skills)
         self.assertIn("agent-turn:devcontainer-setup", skills)
         self.assertIn("agent-turn:ci-setup", skills)
+        self.assertIn("agent-turn:access-recovery", skills)
 
 
 if __name__ == "__main__":

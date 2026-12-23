@@ -429,9 +429,13 @@ fn admin_exchange(
             crate::unknown_outcome("could not read signed access administration response")
         })?;
     if bytes.len() as u64 > MAX_ADMIN_JSON {
-        return Err(invalid());
+        return Err(crate::unknown_outcome(
+            "signed access administration response exceeds the size limit",
+        ));
     }
-    serde_json::from_slice(&bytes).map_err(|_| invalid())
+    serde_json::from_slice(&bytes).map_err(|_| {
+        crate::unknown_outcome("signed access administration response is not valid JSON")
+    })
 }
 
 fn preview(

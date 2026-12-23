@@ -6,6 +6,12 @@ At the end of a turn, the plugin records a comment on the tix. It works with Cod
 
 Use [`agent-turn:manage-agents`](skills/manage-agents/SKILL.md) to inspect a listener, manage a local service or recover a signed command after disconnect.
 
+Use [`agent-turn:access-recovery`](skills/access-recovery/SKILL.md) when a
+worker must enroll or needs a specific permission. Keep the original
+worker signer. Request only the rights necessary for the assignment.
+Use the private handoff and check the live rights before you retry the
+blocked operation.
+
 Use [`agent-turn:record-findings`](skills/record-findings/SKILL.md) during authorized Tixology work.
 Record lessons, bugs, issues and workarounds on the related tix.
 Check existing work and pending proposals before you propose new work.

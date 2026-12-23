@@ -18,7 +18,7 @@ tx:recoverExactClaimBinding a tx:Capability ;
 
 tx:leaseRecovery a tx:Capability ;
     rdfs:label "Lease expiry, fencing and completion" ;
-    rdfs:comment "Claim and heartbeat leases range from 1 to 3,600 seconds. POST /tasks/{id}/heartbeat and POST /tasks/{id}/complete require the current owner and lease token. Expiration is exclusive. New acquisitions rotate token and public generation. Completion checks the exact accepted revision and retains its pinned context. Spec edits or history appends attributed to a tix supply task_id and lease_token together and check the lease with the destination grant in the mutation transaction. Revocation, root recovery or deployment reconciliation releases affected leases when the owner loses all claim access. Completion ends the lease and preserves the handoff grants. Native startup scans persisted deadlines and its timer reaps leases without request traffic. The Worker rearms a shared Durable Object alarm for pending deadlines. Claim-bound turn updates are fenced by the original lease incarnation and signer." ;
+    rdfs:comment "Claim and heartbeat leases range from 1 to 3,600 seconds. POST /tasks/{id}/heartbeat and POST /tasks/{id}/complete require the current owner and lease token. Expiration is exclusive. New acquisitions rotate token and public generation. Completion checks the exact accepted revision and retains its pinned context. Spec edits or history appends attributed to a tix supply task_id and lease_token together and check the lease with the destination grant in the mutation transaction. Revocation, root recovery or deployment reconciliation releases affected leases when the owner loses all claim access. Completion ends the lease and preserves the handoff grants. Native startup scans persisted deadlines and its timer reaps leases without request traffic. The Worker rearms a shared Durable Object alarm for pending deadlines. Claim-bound turn updates are fenced by the original lease incarnation and signer.\n\nAn owner may release an ordinary unfinished task without changing its assignment or pending revision. Publish the ordinary watch update and apply existing queue rules to subsequent claims." ;
     rdfs:seeAlso tx:acknowledgeClaimedTicketRevisions, tx:completionSuggestions,
         tx:deterministicClaimConformanceChange,
         tx:fenceSecretDeliveryAndCustody,
@@ -833,8 +833,7 @@ tx:humanScopeReview a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/breakdown.mjs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/breakdown.test.mjs> .
 
-tx:leaseRecovery rdfs:seeAlso tx:ownerLeaseRelease ;
-    rdfs:comment "An owner may release an ordinary unfinished task without changing its assignment or pending revision. Publish the ordinary watch update and apply existing queue rules to subsequent claims." .
+tx:leaseRecovery rdfs:seeAlso tx:ownerLeaseRelease .
 
 tx:ownerLeaseRelease a tx:Capability ;
     rdfs:label "Release an unfinished task lease and recover its receipt" ;

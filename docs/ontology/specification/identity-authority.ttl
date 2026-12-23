@@ -377,11 +377,9 @@ tx:privatePolicyEvaluation a tx:Capability ;
 
 tx:secretDelivery rdfs:seeAlso tx:delegatedCredentialHelper .
 
-tx:delegatedCredentialHelper rdfs:comment "Within a running helper, report revoke_journal_unavailable once per operation and outage. Emit JSON on stderr with request_id, recipe_version, outcome, journal_stage and at. Identify the failed journal_stage as record_marker or remove_marker and emit revoke_journal_recovered when that stage succeeds. Report later failures independently. After successful revocation, retry pending marker cleanup alone. Validate and sync the journal directory even when the marker is already absent." .
-
 tx:cli rdfs:comment "Local signup and whoami return profile, public_key in canonical hexadecimal form and npub as JSON. Neither command grants project access or creates a server backup. With a known signer, whoami skips server defaults and project target lookup, so malformed inventory does not block inspection of an explicit profile inside or outside a checkout. Signup parse errors omit arguments while other commands retain diagnostics even for a ticket named signup." .
 
-tx:signingProfiles rdfs:comment "Signup requires an explicit local profile outside managed signing sessions and rejects environment credentials. Generate or reuse the signer without replacing a key. Accept an import only through redirected standard input. Match an optional npub or canonical hex public key before writing. An expected key alone requires an existing signer. Fail on an unavailable store. Whoami follows ordinary Nostr signer selection, including checkout pins, explicit profile precedence and session restrictions, without requiring a server origin." ;
+tx:signingProfiles
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_identity.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_identity_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/human_identity.rs> .

@@ -268,3 +268,11 @@ fn administrator_escapes_control_characters_in_pending_output() {
     let json = String::from_utf8(output.stdout).unwrap();
     assert!(json.contains(r"before\u202eafter\u0085\u007f"), "{json:?}");
 }
+
+#[test]
+fn administrator_reports_unusable_success_as_unknown_outcome() {
+    for body in ["bad JSON".to_owned(), " ".repeat(512 * 1024 + 1)] {
+        let (_, output) = administrator_fixture(&["pending"], "", 200, &body);
+        assert_eq!(output.status.code(), Some(3), "{:?}", output.stderr);
+    }
+}

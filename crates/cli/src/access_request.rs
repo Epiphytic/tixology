@@ -25,7 +25,7 @@ const MAX_JSON: u64 = 32 * 1024;
 
 #[derive(Debug, Args)]
 pub(crate) struct Submit {
-    /// Private local state file used to resume this request
+    /// Private state file. Reuse it to resume with the original operation ID
     #[arg(long)]
     state: PathBuf,
     /// Requested canonical branch path
@@ -48,7 +48,7 @@ pub(crate) struct Submit {
     ticket: Option<String>,
     #[arg(long)]
     agent_identity: Option<String>,
-    /// Write the sensitive handoff to a new private file
+    /// Write the link and code to a new private file. Use this option without a foreground terminal
     #[arg(long)]
     handoff_file: Option<PathBuf>,
 }
@@ -149,7 +149,12 @@ impl Action<'_> {
         if let Self::Access(Command::Admin(command)) = self {
             return command.run(options, explicit_target);
         }
-        if crate::session::active() || options.identity_file.is_some() || options.site.is_some() {
+        if crate::session::active() {
+            return Err(input_error(
+                "a project signing session cannot sign deployment requests; use the same worker's local Nostr profile outside the session",
+            ));
+        }
+        if options.identity_file.is_some() || options.site.is_some() {
             return Err(input_error(
                 "access requires a local Nostr profile outside a signing session",
             ));
@@ -410,9 +415,6 @@ fn exchange<T: serde::de::DeserializeOwned>(
     );
     let wait = deadline.is_some();
     let deadline = deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(15));
-    let unavailable = || {
-        crate::unknown_outcome("access request transport failed; resume with the same state file")
-    };
     loop {
         match exchange_once(&request, &url, signer, deadline) {
             Ok(bytes) => return serde_json::from_slice(&bytes).map_err(|_| invalid()),
@@ -420,13 +422,14 @@ fn exchange<T: serde::de::DeserializeOwned>(
             Err(AttemptFailure::Transient(interruption)) if wait => {
                 let delay = interruption.retry_after.max(Duration::from_millis(250));
                 if delay >= deadline.saturating_duration_since(Instant::now()) {
-                    return Err(crate::unknown_outcome(
-                        "access wait deadline cannot accommodate another retry",
-                    ));
+                    return Err(crate::unknown_outcome(format!(
+                        "access wait deadline cannot accommodate another retry after {}",
+                        interruption.reason,
+                    )));
                 }
                 std::thread::sleep(delay);
             }
-            Err(AttemptFailure::Transient(_)) => return Err(unavailable()),
+            Err(AttemptFailure::Transient(interruption)) => return Err(interruption.error),
         }
     }
 }
@@ -437,18 +440,25 @@ fn exchange_once(
     signer: &Credentials,
     deadline: Instant,
 ) -> Result<Vec<u8>, AttemptFailure> {
-    let transport = |error| match error {
-        AttemptFailure::Transient(_) => error,
-        AttemptFailure::Terminal { .. } => crate::unknown_outcome(
+    let transport = |error| {
+        let diagnostic = crate::unknown_outcome(
             "access request transport failed; resume with the same state file",
-        )
-        .into(),
+        );
+        match error {
+            AttemptFailure::Transient(mut interruption) => {
+                interruption.error = diagnostic;
+                AttemptFailure::Transient(interruption)
+            }
+            AttemptFailure::Terminal { .. } => diagnostic.into(),
+        }
     };
     let mut response =
         crate::http_exchange(request, url, signer, Some(deadline), false).map_err(transport)?;
     let status = response.status();
     if !matches!(status.as_u16(), 200 | 201) {
-        if let Some(interruption) = Transient::status(status, response.headers()) {
+        if let Some(mut interruption) = Transient::status(status, response.headers()) {
+            interruption.error =
+                crate::unknown_outcome(format!("HTTP {status}; resume with the same state file"));
             return Err(AttemptFailure::Transient(interruption));
         }
         return Err(failure(format!(
@@ -595,7 +605,12 @@ impl Handoff {
         if let Ok(mut terminal) = crate::dashboard_invite::terminal_sink() {
             writeln!(terminal, "Approval URL: {}\nCode: {}\nRequest fingerprint: {}\nExpires at (Unix seconds): {}\n{}",
                 self.link, self.code, reply.request_sha256, reply.expires_at, self.qr()?).map_err(failure)?;
+            return Ok(());
         }
+        let _ = writeln!(
+            io::stderr().lock(),
+            "No foreground terminal for the private handoff. Repeat the request with the same state file and a fresh --handoff-file path."
+        );
         Ok(())
     }
 
@@ -806,6 +821,34 @@ mod tests {
     }
 
     #[test]
+    fn request_http_interruption_reports_the_status_with_recovery_guidance() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let (state, signer) = fixture(&origin);
+        let server = std::thread::spawn(move || {
+            for status in [429, 503] {
+                let (mut socket, _) = listener.accept().unwrap();
+                receive(&mut socket, &format!("{origin}{ROUTE}"), "POST");
+                write!(
+                    socket,
+                    "HTTP/1.1 {status} Fixture\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+            }
+        });
+        for status in [429, 503] {
+            let error =
+                exchange::<Value>(&state, &signer, Method::POST, ROUTE, Some(json!({})), None)
+                    .unwrap_err();
+            assert_eq!(error.0, 3);
+            let message = error.1.to_string();
+            assert!(message.contains(&format!("HTTP {status}")), "{message}");
+            assert!(message.contains("same state file"), "{message}");
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
     fn retry_after_beyond_wait_deadline_is_not_followed() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -821,6 +864,52 @@ mod tests {
         assert!(error.1.to_string().contains("deadline cannot accommodate"));
         assert!(Instant::now() < deadline);
         server.join().unwrap();
+    }
+
+    #[test]
+    fn headless_handoff_reports_recovery_without_disclosing_proof() {
+        const FIXTURE: &str = "TIX_TEST_HEADLESS_ACCESS_HANDOFF";
+        let token = "c".repeat(64);
+        let code = "1234-1234-1234-1234-1234";
+        if std::env::var_os(FIXTURE).is_some() {
+            let origin = "https://example.test";
+            let (state, _) = fixture(origin);
+            let reply = Reply {
+                request_id: "a".repeat(48),
+                request_sha256: "b".repeat(64),
+                request: state.request,
+                state: Phase::Pending,
+                expires_at: unix_time().unwrap() + 60,
+                handoff: None,
+            };
+            let link = format!("{origin}/v1/deployment/request#access={token}");
+            Handoff {
+                qr_payload: link.clone(),
+                link,
+                code: code.into(),
+            }
+            .deliver(origin, &reply, None)
+            .unwrap();
+            return;
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "access_request::tests::headless_handoff_reports_recovery_without_disclosing_proof",
+                "--nocapture",
+            ])
+            .env(FIXTURE, "1")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            stderr.contains("same state file") && stderr.contains("--handoff-file"),
+            "{stderr}"
+        );
+        for bytes in [&stderr, &String::from_utf8(output.stdout).unwrap()] {
+            assert!(!bytes.contains(&token) && !bytes.contains(code));
+        }
     }
 
     #[test]
