@@ -1215,7 +1215,9 @@ tx:reservedPrReviewChange a tx:PullRequest ;
 tx:history tx:includes tx:ticketCiSurfaceChange .
 
 tx:ticketCiSurfaceChange a tx:PullRequest ;
-    tx:number 685 ; tx:state "open" ;
+    tx:number 685 ; tx:state "merged" ;
+    tx:mergeCommit commit:59f1daa87a25c73bcb1050f8710922196de812a3 ;
+    tx:mergedAt "2026-12-23T00:22:36Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/685> ;
     rdfs:label "feat(ci): inspect and control ticket checks in the CLI and dashboard" ;
     tx:workItem "CI-11" ;
