@@ -100,12 +100,26 @@ pub(crate) fn control(
         }
         let expires = deadline.min(login_expiry);
         operation.consume_event()?;
-        query(
+        let expired = query(
             db,
-            "DELETE FROM deployment_listener_pairings WHERE id IN (
-           SELECT id FROM deployment_listener_pairings WHERE expires_at<=?1 LIMIT 32)",
+            "SELECT id FROM deployment_listener_pairings WHERE expires_at<=?1
+          ORDER BY expires_at,id LIMIT 32",
             &[json!(req.now)],
         )?;
+        if !expired.is_empty() {
+            let ids = Value::Array(expired.into_iter().map(|row| row["id"].clone()).collect());
+            let ids = json!(ids.to_string());
+            query(
+                db,
+                "DELETE FROM deployment_listener_jobs WHERE pairing IN (SELECT value FROM json_each(?1))",
+                std::slice::from_ref(&ids),
+            )?;
+            query(
+                db,
+                "DELETE FROM deployment_listener_pairings WHERE id IN (SELECT value FROM json_each(?1))",
+                &[ids],
+            )?;
+        }
         let claimed = query(
             db,
             "INSERT INTO deployment_listener_pairings
@@ -114,6 +128,8 @@ pub(crate) fn control(
             WHERE (SELECT count(*) FROM deployment_listener_pairings WHERE expires_at>?8)<1024
             AND (SELECT count(*) FROM deployment_listener_pairings
                 WHERE human=?5 AND expires_at>?8 AND stopped=0)<4
+            AND (SELECT count(*) FROM deployment_listener_pairings
+                WHERE human=?5 AND expires_at>?8)<16
             ON CONFLICT DO NOTHING RETURNING id",
             &[
                 json!(pairing),
@@ -200,7 +216,7 @@ pub(crate) fn control(
             }
             return reply(json!({"state":"stopped"}));
         }
-        "intent" if row["intent"].is_null() => {
+        "intent" => {
             if input
                 .get("placement")
                 .is_some_and(|placement| placement != "local")
@@ -215,6 +231,12 @@ pub(crate) fn control(
                 )
             {
                 return Err(Failure::bad_request("invalid listener scope"));
+            }
+            if row["intent"].is_string() {
+                if parsed(&row, "intent")? == intent {
+                    return reply(json!({"state":"pending","placement":"local"}));
+                }
+                return Err(Failure::new(409, "listener intent already bound"));
             }
             operation.consume_event()?;
             query(
@@ -413,8 +435,18 @@ pub(crate) fn control(
             )?;
             return reply(json!({"state":"review"}));
         }
-        "confirm" if row["manifest"].is_string() && row["review"].is_null() => {
+        "confirm" if row["manifest"].is_string() => {
             let review = text(&input, "review")?;
+            let manifest = parsed(&row, "manifest")?;
+            if manifest["mode"] == "admin" && input["acknowledge_admin"] != true {
+                return Err(Failure::forbidden());
+            }
+            if row["review"].is_string() {
+                if row["review"] == review {
+                    return reply(json!({"state":"review"}));
+                }
+                return Err(Failure::new(409, "listener review already bound"));
+            }
             let reviewed = query(
                 db,
                 "SELECT manifest FROM deployment_agent_session_reviews
@@ -428,10 +460,7 @@ pub(crate) fn control(
             )?
             .pop()
             .ok_or_else(crate::forest::not_found)?;
-            let manifest = parsed(&row, "manifest")?;
-            if parsed(&reviewed, "manifest")? != manifest
-                || (manifest["mode"] == "admin" && input["acknowledge_admin"] != true)
-            {
+            if parsed(&reviewed, "manifest")? != manifest {
                 return Err(Failure::forbidden());
             }
             operation.consume_event()?;
