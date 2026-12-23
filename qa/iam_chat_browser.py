@@ -127,6 +127,7 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                 if scope == "all":
                     page.get_by_role("button", name="Sign out").click()
                     expect(page.get_by_role("heading", name="Conversation", exact=True)).to_be_hidden()
+                    expect(page.get_by_role("button", name="Sign out")).to_be_hidden()
                     page.locator("#account").fill(human)
                     page.get_by_role("button", name="Sign in with a passkey").click()
                     expect(page.locator("#session")).to_contain_text(human)
