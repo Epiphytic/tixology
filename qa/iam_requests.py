@@ -1,5 +1,6 @@
 """Exercise signed authority requests on disposable native and workerd ledgers."""
 import argparse
+import base64
 from concurrent.futures import ThreadPoolExecutor
 import sqlite3
 from pathlib import Path
@@ -19,6 +20,8 @@ ORIGIN = "http://iam-fixture.test"
 def signed(listener, signer, method, target, body=None, *, actor=1, expect=200):
     encoded = json.dumps(body, separators=(",", ":")).encode() if body is not None else None
     headers = {"Authorization": authorize(signer, ORIGIN, method, target, encoded, f"{actor:064x}")}
+    headers["CF-Connecting-IP"] = f"192.0.2.{actor}"
+    headers["X-Forwarded-For"] = f"192.0.2.{actor}"
     if encoded is not None:
         headers["Content-Type"] = "application/json"
     address = urlsplit(listener)
@@ -92,11 +95,17 @@ def exercise(origin, signer):
         send("POST", body={**enrollment, "operation_id": f"quota-{i}"}, expect=201)
     send("POST", body={**enrollment, "operation_id": "quota-limit"}, expect=429)
     signed(origin, signer, "GET", "/projects/iam-fixture/nodes/example", actor=2, expect=(403, 404))
-    return {
+    decided = {
         state: send("POST", body={**enrollment, "operation_id": state, "principal": OPERATOR},
                     actor=1, expect=201)["request_id"]
         for state in ("approved", "denied")
     }
+    for actor in range(4, 9):
+        proof = authorize(signer, ORIGIN, "GET", path, None, f"{actor:064x}")
+        principal = json.loads(base64.b64decode(proof.split()[1]))["pubkey"]
+        send("POST", body={**enrollment, "operation_id": "source-quota", "principal": principal},
+             actor=actor, expect=201 if actor < 8 else 429)
+    return decided
 
 
 def seed_terminal_projections(state, decided):
@@ -116,8 +125,57 @@ def seed_terminal_projections(state, decided):
                 )
                 assert result.rowcount == 1
             assert db.execute("SELECT count(*) FROM deployment_grants").fetchone() == (0,)
+            now = int(time())
+            rows = []
+            for i in range(99):
+                cancelled = i >= 97
+                old = 96 <= i <= 97
+                rows.append((f"{i + 1:048x}", ORIGIN, COLD, "iam-fixture", f"seed-{i}", "{}",
+                             "0" * 64, now - 7200 if old else now, now - 7100 if old else now + 900,
+                             "cancelled" if cancelled else "pending",
+                             None if cancelled else f"{i + 1:064x}",
+                             None if cancelled else f"{i + 1:020X}",
+                             COLD if cancelled else None,
+                             now - 7100 if old and cancelled else now if cancelled else None))
+            db.executemany(
+                """INSERT INTO deployment_iam_requests
+                   (request_id,origin,principal,project,operation_id,document,request_sha256,
+                    created_at,expires_at,state,link_secret,human_code,decided_by,decided_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", rows)
+
             return
     raise AssertionError("deployment request ledger not found")
+
+
+def check_pruning(state):
+    for database in Path(state).rglob("*"):
+        if database.suffix not in (".sqlite", ".sqlite3"):
+            continue
+        with closing(sqlite3.connect(f"{database.as_uri()}?mode=rw", uri=True)) as db:
+            if db.execute("SELECT 1 FROM sqlite_schema WHERE name='deployment_iam_requests'").fetchone():
+                retained = db.execute(
+                    """SELECT operation_id FROM deployment_iam_requests
+                       WHERE operation_id IN ('seed-96','seed-97','seed-98')"""
+                ).fetchall()
+                assert retained == [("seed-98",)], retained
+                return
+    raise AssertionError("deployment request ledger not found")
+
+
+def check_reserved_capacity(listener, signer):
+    path = "/v1/deployment/requests"
+    # Initialize the synthetic current epoch, then install a fixture grant.
+    signed(listener, signer, "POST", "/v1/deployment/epochs", {
+        "id": "fixture-epoch", "recipient": OPERATOR,
+    }, actor=2, expect=201)
+    body = {
+        "operation_id": "reserved", "kind": "elevation", "origin": ORIGIN,
+        "project": "iam-fixture", "principal": REQUESTER, "scope": "/task/example/",
+        "permissions": ["read"], "duration_seconds": 600, "delegable": False,
+        "reason": "Exercise reserved capacity",
+    }
+    signed(listener, signer, "POST", path, body, actor=2, expect=429)
+    signed(listener, signer, "POST", path, {**body, "principal": OPERATOR}, actor=1, expect=201)
 
 
 def check_terminal_projections(origin, signer, decided):
@@ -153,4 +211,6 @@ if __name__ == "__main__":
                         "permissions": ["read"], "duration_seconds": 600, "delegable": False,
                         "reason": "A replaced cold root cannot request authority",
                     }, actor=3, expect=403)
+                    check_reserved_capacity(listener, signer)
                     check_terminal_projections(listener, signer, decided)
+                check_pruning(state)

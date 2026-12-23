@@ -1,4 +1,6 @@
 //! Signed, grant-independent access requests held in the deployment ledger.
+use std::net::IpAddr;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -6,7 +8,7 @@ use crate::{
     Db, Failure, MAX_BODY_BYTES, Operation, Reply, Request, Value,
     actions::canonical_json,
     authority::{action_mask, is_nostr_principal},
-    deployment::revoked,
+    deployment::{has_live_project_grant, revoked},
     forest::not_found,
     json, validate_id,
 };
@@ -131,6 +133,22 @@ pub fn is_route(route: &str) -> bool {
 }
 
 pub fn dispatch(db: &dyn Db, req: &Request, origin: &str) -> Result<Reply, Failure> {
+    dispatch_from(db, req, origin, None)
+}
+
+/// Source attributes are taken from transport metadata by the host.
+#[derive(Clone, Copy)]
+pub enum Source {
+    Peer(IpAddr),
+    Network(u32),
+}
+
+pub fn dispatch_from(
+    db: &dyn Db,
+    req: &Request,
+    origin: &str,
+    source: Option<Source>,
+) -> Result<Reply, Failure> {
     if req.body.len() > MAX_BODY_BYTES {
         return Err(Failure::new(413, "request body too large"));
     }
@@ -143,7 +161,7 @@ pub fn dispatch(db: &dyn Db, req: &Request, origin: &str) -> Result<Reply, Failu
     let op = Operation::new(db, req, "", 0);
     let path = req.route.split('/').collect::<Vec<_>>();
     match (req.method.as_str(), path.as_slice()) {
-        ("POST", ["", "requests"]) => create(&op, origin),
+        ("POST", ["", "requests"]) => create(db, &op, origin, source),
         ("GET", ["", "requests", id]) if hex_lower(id, 48) && req.body.is_empty() => {
             let row = owned(&op, origin, id)?;
             Ok(Reply {
@@ -165,7 +183,52 @@ fn owned(op: &Operation<'_>, origin: &str, id: &str) -> Result<Value, Failure> {
     .ok_or_else(not_found)
 }
 
-fn create(op: &Operation<'_>, origin: &str) -> Result<Reply, Failure> {
+fn charge_source(op: &Operation<'_>, source: Option<Source>) -> Result<(), Failure> {
+    let hour = op.req.now.div_euclid(3600);
+    let epoch = op.query(
+        "INSERT INTO deployment_iam_source_epoch(singleton,hour,salt)
+         VALUES (1,?1,lower(hex(randomblob(32))))
+         ON CONFLICT(singleton) DO UPDATE SET hour=excluded.hour,salt=excluded.salt
+         WHERE deployment_iam_source_epoch.hour < excluded.hour RETURNING salt",
+        &[json!(hour)],
+    )?;
+    let salt = if let Some(row) = epoch.first() {
+        op.query("DELETE FROM deployment_iam_source_counts", &[])?;
+        row["salt"].clone()
+    } else {
+        op.query("SELECT salt FROM deployment_iam_source_epoch", &[])?
+            .pop()
+            .ok_or_else(Failure::internal)?["salt"]
+            .clone()
+    };
+    let mut hash = Sha256::new();
+    hash.update(salt.as_str().ok_or_else(Failure::internal)?.as_bytes());
+    match source {
+        Some(Source::Peer(ip)) => hash.update(ip.to_canonical().to_string().as_bytes()),
+        Some(Source::Network(asn)) => {
+            hash.update(b"asn:");
+            hash.update(asn.to_be_bytes());
+        }
+        None => {}
+    }
+    let bucket = format!("{:x}", hash.finalize());
+    let charged = op.query(
+        "INSERT INTO deployment_iam_source_counts(source,count) VALUES (?1,1)
+         ON CONFLICT(source) DO UPDATE SET count=count+1 WHERE count<16 RETURNING count",
+        &[json!(bucket)],
+    )?;
+    if charged.is_empty() {
+        return Err(Failure::new(429, "access request source quota reached"));
+    }
+    Ok(())
+}
+
+fn create(
+    db: &dyn Db,
+    op: &Operation<'_>,
+    origin: &str,
+    source: Option<Source>,
+) -> Result<Reply, Failure> {
     let input: Create = op.parse()?;
     input.validate(origin, &op.req.principal)?;
     let value = serde_json::to_value(&input).map_err(|_| Failure::internal())?;
@@ -184,6 +247,7 @@ fn create(op: &Operation<'_>, origin: &str) -> Result<Reply, Failure> {
         }
         return Ok(Reply { status:200, body: response(&row, now, true)? });
     }
+    let granted = has_live_project_grant(db, &op.req.principal, &input.project, now)?;
     let quotas = op.query(
         "SELECT
            (SELECT count(*) FROM deployment_iam_requests
@@ -199,14 +263,37 @@ fn create(op: &Operation<'_>, origin: &str) -> Result<Reply, Failure> {
     for (key, limit) in [
         ("requester_pending", REQUESTER_PENDING_LIMIT),
         ("requester_recent", REQUESTER_HOURLY_LIMIT),
-        ("project_pending", PROJECT_PENDING_LIMIT),
-        ("deployment_recent", DEPLOYMENT_HOURLY_LIMIT),
+        (
+            "project_pending",
+            if granted { PROJECT_PENDING_LIMIT } else { 96 },
+        ),
+        (
+            "deployment_recent",
+            if granted {
+                DEPLOYMENT_HOURLY_LIMIT
+            } else {
+                768
+            },
+        ),
     ] {
         if quotas[key].as_i64().ok_or_else(Failure::internal)? >= limit {
             return Err(Failure::new(429, "access request quota reached"));
         }
     }
+    if !granted {
+        charge_source(op, source)?;
+    }
     op.consume_event()?;
+    op.query(
+        "DELETE FROM deployment_iam_requests WHERE request_id IN (
+            SELECT request_id FROM deployment_iam_requests
+            WHERE state IN ('pending','cancelled')
+              AND CASE WHEN state='pending' THEN expires_at ELSE decided_at END <= ?1
+            ORDER BY CASE WHEN state='pending' THEN expires_at ELSE decided_at END
+            LIMIT 32
+        )",
+        &[json!(now.saturating_sub(3600))],
+    )?;
     let row = op
         .query(
             "INSERT INTO deployment_iam_requests

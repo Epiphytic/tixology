@@ -752,6 +752,35 @@ fn revoke_key(
     Ok(json!({"principal": key, "revoked": true}))
 }
 
+pub(super) fn has_live_project_grant(
+    db: &dyn Db,
+    principal: &str,
+    project: &str,
+    now: i64,
+) -> Result<bool, Failure> {
+    let generation = query(
+        db,
+        "SELECT max(generation) AS generation FROM deployment_anchors",
+        &[],
+    )?
+    .pop()
+    .ok_or_else(Failure::internal)?;
+    Ok(!query(
+        db,
+        &format!(
+            "{LIVE_DEPLOYMENT} SELECT 1 FROM live WHERE recipient=?4
+             AND (project IS NULL OR project=?2) LIMIT 1"
+        ),
+        &[
+            generation["generation"].clone(),
+            json!(project),
+            json!(now),
+            json!(principal),
+        ],
+    )?
+    .is_empty())
+}
+
 /// Run a ledger request inside a host transaction and commit only on success.
 /// The host verifies NIP-98 before dispatching writes.
 pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Reply, Failure> {

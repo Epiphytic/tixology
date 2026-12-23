@@ -203,7 +203,12 @@ impl Store {
         }
     }
 
-    pub fn deployment_request(&self, mut request: Request, origin: &str) -> StoreResult<Reply> {
+    pub fn deployment_request(
+        &self,
+        mut request: Request,
+        origin: &str,
+        source: Option<std::net::IpAddr>,
+    ) -> StoreResult<Reply> {
         let Some(cold_root) = self.cold_root.as_deref() else {
             return Ok(Err(project_failure(404, "route not found")));
         };
@@ -214,7 +219,12 @@ impl Store {
             }
             if tixology_domain::iam_requests::is_route(&request.route) {
                 deployment_version(db, cold_root, request.now)?;
-                return tixology_domain::iam_requests::dispatch(db, &request, origin);
+                return tixology_domain::iam_requests::dispatch_from(
+                    db,
+                    &request,
+                    origin,
+                    source.map(tixology_domain::iam_requests::Source::Peer),
+                );
             }
             dispatch_deployment(db, &request, cold_root)
         }))

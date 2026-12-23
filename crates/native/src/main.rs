@@ -137,11 +137,20 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     if let Some(x509) = x509 {
         println!("TLS {}", x509.address()?);
         tokio::try_join!(
-            axum::serve(listener, app.clone()).into_future(),
+            axum::serve(
+                listener,
+                app.clone()
+                    .into_make_service_with_connect_info::<std::net::SocketAddr>()
+            )
+            .into_future(),
             x509.serve(app)
         )?;
     } else {
-        axum::serve(listener, app).await?;
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        )
+        .await?;
     }
     Ok(())
 }
@@ -421,10 +430,16 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         )
         .await;
     }
+    let source = parts
+        .extensions
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|peer| peer.0.ip());
     let ci_archive_response = !deployment && ci_archive::Archive::matches(&request);
     match tokio::task::spawn_blocking(move || {
         if deployment {
-            server.store.deployment_request(request, &server.origin)
+            server
+                .store
+                .deployment_request(request, &server.origin, source)
         } else {
             server.store.bound_request(
                 &project_db,

@@ -176,3 +176,17 @@ BEFORE UPDATE ON deployment_iam_requests WHEN OLD.state!='pending'
 BEGIN
     SELECT RAISE(ABORT,'IAM request is already terminal');
 END;
+
+CREATE TABLE IF NOT EXISTS deployment_iam_source_epoch (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+    hour INTEGER NOT NULL,
+    salt TEXT NOT NULL
+) STRICT;
+CREATE TABLE IF NOT EXISTS deployment_iam_source_counts (
+    source TEXT PRIMARY KEY NOT NULL,
+    count INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS iam_requests_prunable
+    ON deployment_iam_requests (
+        CASE WHEN state='pending' THEN expires_at ELSE decided_at END
+    ) WHERE state IN ('pending','cancelled');

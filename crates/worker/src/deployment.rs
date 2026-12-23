@@ -146,7 +146,8 @@ impl Project {
                 } else {
                     None
                 };
-                command = Some((input.into_domain(now), origin));
+                let source = input.iam_source;
+                command = Some((input.into_domain(now), origin, source));
             }
             "/authority-snapshot" => {
                 snapshot_request = Some(request.json::<SnapshotRequest>().await?)
@@ -176,10 +177,16 @@ impl Project {
                     .map(Some)
                 })();
                 result.map(|snapshot| Response::from_json(&snapshot))
-            } else if let Some((command, origin)) = &command {
+            } else if let Some((command, origin, source)) = &command {
                 let result = if let Some(origin) = origin {
-                    deployment_version(&db, &root, command.now)
-                        .and_then(|_| tixology_domain::iam_requests::dispatch(&db, command, origin))
+                    deployment_version(&db, &root, command.now).and_then(|_| {
+                        tixology_domain::iam_requests::dispatch_from(
+                            &db,
+                            command,
+                            origin,
+                            source.map(tixology_domain::iam_requests::Source::Network),
+                        )
+                    })
                 } else {
                     dispatch_deployment(&db, command, &root)
                 };

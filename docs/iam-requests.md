@@ -22,7 +22,19 @@ carries the proof in its fragment for a review client. Share either
 representation with the reviewer. An identical signed retry with the same
 operation ID recovers a pending handoff. Changing the input under that ID
 returns a conflict. The ledger caps pending requests per requester and
-project and caps hourly submissions per requester and deployment.
+project and caps hourly submissions per requester and deployment. The last
+32 of 128 project pending slots and 256 of 1,024 deployment hourly slots
+are reserved for requesters with live grants in the requested project. A
+requester without such a grant can submit 16 new requests per source per
+UTC hour. Native uses the peer socket address, so a reverse proxy shares a
+bucket. The Worker uses the source network ASN supplied by Cloudflare's request
+metadata, so clients on the same source network share a bucket. Requests without trusted source metadata share one bucket.
+The ledger keeps salted source counters for the active hour.
+
+Each successful new submission prunes up to 32 requests that expired or
+were cancelled at least an hour earlier. Status and operation-ID replay
+remain available until a request is pruned. Approved and denied records
+remain available for audit.
 
 Only the requester can sign `GET /v1/deployment/requests/{request_id}`
 to see status. It returns pending, approved, denied, cancelled or expired
