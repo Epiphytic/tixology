@@ -497,6 +497,8 @@ CREATE TABLE IF NOT EXISTS deployment_conversation_attachments (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS deployment_conversation_attachments_release
     ON deployment_conversation_attachments(release_at) WHERE release_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS deployment_conversation_attachments_source
+    ON deployment_conversation_attachments(source_project,artifact) WHERE detached=0;
 CREATE INDEX IF NOT EXISTS deployment_conversation_attachments_prepare
     ON deployment_conversation_attachments(prepared_until) WHERE prepared_until IS NOT NULL AND detached=0;
 

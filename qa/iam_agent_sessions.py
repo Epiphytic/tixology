@@ -394,6 +394,9 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
                             assert [row["id"] for row in api("list",{})["attachments"]] == ["shared"]
                             api("list",{},status=404,signer_actor=(3 if actor==2 else 2))
                             api("list",{},status=404,route=base.replace("/work/","/second/"))
+                            if actor == 2:
+                                for n in range(16):
+                                    api("attach",{"id":f"missing-{n}","artifact":"0"*32},status=404)
                             row = api("attach",{"id":"delegated-"+key,"artifact":artifact})
                             assert row["id"]=="delegated-"+key
                             assert "message" not in row and "source_project" not in row

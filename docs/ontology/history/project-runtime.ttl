@@ -2005,7 +2005,9 @@ tx:workspaceRetentionPreviewChange a tx:PullRequest ;
 tx:history tx:includes tx:workspaceStorageFencesChange .
 
 tx:workspaceStorageFencesChange a tx:PullRequest ;
-    tx:number 724 ; tx:state "open" ;
+    tx:number 724 ; tx:state "merged" ;
+    tx:mergeCommit commit:8573a3ebc154e7a109707dff2fbc6dc68e2558c9 ;
+    tx:mergedAt "2026-12-23T10:28:53Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/724> ;
     rdfs:label "feat(archive): fence individual objects in the correct storage namespace" ;
     tx:workItem "HAC-16" ;

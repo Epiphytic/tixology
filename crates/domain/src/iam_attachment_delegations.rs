@@ -565,6 +565,7 @@ where
                     vec![],
                 )
             };
+            // Reject unusable input before consuming a durable attachment slot.
             safe_metadata(&dispatch(probe()).await?.body)?;
             let record = dispatch(Step::Authority(Phase::Prepare)).await?;
             let item: Release =

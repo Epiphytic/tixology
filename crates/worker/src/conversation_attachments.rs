@@ -44,6 +44,25 @@ async fn reply(mut response: Response) -> std::result::Result<Reply, Failure> {
     }
 }
 
+#[allow(dead_code, reason = "connected by the source retirement coordinator")]
+pub(super) async fn protects_source(
+    env: &Env,
+    project: &str,
+    artifact: &str,
+    now: i64,
+) -> std::result::Result<bool, Failure> {
+    let internal = request("/attachment-source-protection", &(project, artifact, now))
+        .map_err(|_| unavailable())?;
+    let response = deployment_fetch(env, internal)
+        .await
+        .map_err(|_| unavailable())?;
+    reply(response)
+        .await?
+        .body
+        .as_bool()
+        .ok_or_else(unavailable)
+}
+
 async fn command(
     env: &Env,
     caller: &PasskeyRequest,
@@ -226,6 +245,26 @@ pub(super) async fn dispatch(
 }
 
 impl Project {
+    pub(super) async fn attachment_source_protection(&self, mut req: Request) -> Result<Response> {
+        if req.method() != Method::Post
+            || self.state.id()
+                != self
+                    .env
+                    .durable_object("PROJECTS")?
+                    .id_from_name(DEPLOYMENT_OBJECT)?
+        {
+            return error_response("route not found", 404);
+        }
+        let (project, artifact, now): (String, String, i64) = req.json().await?;
+        let _order = self.transaction_order.lock().await;
+        let sql = self.storage.sql();
+        sql.exec(tixology_domain::DEPLOYMENT_MIGRATION, None)?;
+        match core::protects_source(&Sqlite(&sql), &project, &artifact, now.min(unix_seconds())) {
+            Ok(protected) => Response::from_json(&protected),
+            Err(error) => Ok(Response::from_json(&error.body)?.with_status(error.status)),
+        }
+    }
+
     pub(super) async fn attachment_operation(&self, mut req: Request) -> Result<Response> {
         let Some(root) = cold_root(&self.env)? else {
             return error_response("route not found", 404);
