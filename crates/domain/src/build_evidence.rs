@@ -558,6 +558,16 @@ pub(super) fn require_linkable_file(op: &Operation<'_>, id: &str) -> Result<(), 
     Ok(())
 }
 
+pub(super) fn retention_visible(op: &Operation<'_>, id: &str) -> Result<(), Failure> {
+    if let Some(item) = evidence(op, id)? {
+        let row = binding(op, text(&item, "run_id")?)?;
+        if !can_read(op, &item, &row)? {
+            return Err(hidden());
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn upload_access(op: &Operation<'_>, id: &str, write: bool) -> Result<bool, Failure> {
     let Some(item) = evidence(op, id)? else {
         return Ok(false);

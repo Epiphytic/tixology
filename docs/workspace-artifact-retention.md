@@ -32,7 +32,9 @@ days and 1–36 months. Reports use the latest of the applicable deadlines.
 Timestamps are Unix seconds from the server clock. A day is 86,400 seconds.
 Terminal events recorded at microsecond precision round up to the next second.
 Catalog inspection, download, dry runs, scans, and policy edits leave the use
-clock alone. Derivatives report the source policy and cannot set separate
+clock alone. Source reports include references to sanitized previews and
+transcripts. Derivative reports signal inherited protection without exposing
+the source’s policy, use clock, or references. Derivatives cannot set separate
 overrides or usage clocks. CI-log aliases retain their existing deadline rules.
 A URL record stores a reference. The retention preview makes no external
 requests.

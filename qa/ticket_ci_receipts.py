@@ -381,10 +381,16 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None, sta
                     "SELECT state, cleanup_at FROM workspace_uploads WHERE id=?", (artifact,)
                 ).fetchone()
                 assert state == ("published", None), state
+                stored = db.execute(
+                    "SELECT count(*) FROM workspace_upload_chunks c JOIN workspace_uploads u "
+                    "ON u.generation=c.generation WHERE u.id=? AND c.stored=1",
+                    (artifact,)
+                ).fetchone()[0]
+                assert stored > 0
             preview = send("GET", f"/artifact-retention/{artifact}")
             assert preview["eligible_at"] is None and "unverified_inventory" in preview["blockers"]
             assert "source_hold" not in preview["blockers"]
-            assert raw("GET", read_path, actor=3) == data
+            raw("GET", read_path, actor=3, status=404)
         send("DELETE", grant)
         raw("GET", read_path, actor=3, status=404)
         print(f"Evidence: retained across deadline and restart in {perf_counter()-started:.2f}s",flush=True)

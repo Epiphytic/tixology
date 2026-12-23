@@ -357,7 +357,7 @@ pub(super) fn retention_target(
 ) -> Result<RetentionTarget, Failure> {
     let stored = lookup(operation, id)?.ok_or_else(missing)?;
     authorize_transcript(operation, &stored.metadata)?;
-    check_media_read(operation, &stored)?;
+    crate::build_evidence::retention_visible(operation, id)?;
     Ok(RetentionTarget {
         kind: if stored.metadata.url.is_some() {
             "external_url"

@@ -793,10 +793,22 @@ fn evidence_schema(db: &dyn Db) -> Result<bool, Failure> {
 // references. Keep those pending generations charged and out of storage I/O.
 // The upload reaper handles only uploads that never entered the evidence catalog.
 fn unpublished(db: &dyn Db) -> Result<&'static str, Failure> {
-    Ok(if evidence_schema(db)? {
-        "NOT EXISTS (SELECT 1 FROM build_evidence e WHERE e.id=u.id)"
+    if !evidence_schema(db)? {
+        return Ok("1=1");
+    }
+    // A build-evidence reservation predates upload publication. Publication
+    // records its media inspection in the same UPDATE that changes state.
+    // A schema without that witness must protect all reserved evidence.
+    let media_witness = !query(
+        db,
+        "SELECT 1 FROM pragma_table_info('workspace_uploads') WHERE name='media'",
+        &[],
+    )?
+    .is_empty();
+    Ok(if media_witness {
+        "(u.media IS NULL OR NOT EXISTS (SELECT 1 FROM build_evidence e WHERE e.id=u.id))"
     } else {
-        "1=1"
+        "NOT EXISTS (SELECT 1 FROM build_evidence e WHERE e.id=u.id)"
     })
 }
 
@@ -805,7 +817,7 @@ pub fn next_deadline(db: &dyn Db) -> Result<Option<i64>, Failure> {
         db,
         &format!(
             "SELECT min(CASE state WHEN 'active' THEN expires_at ELSE cleanup_at END) AS deadline
-         FROM workspace_uploads u WHERE state IN ('active','retired') AND {}",
+         FROM workspace_uploads u WHERE state='active' OR (state='retired' AND {})",
             unpublished(db)?
         ),
         &[],
@@ -1052,6 +1064,32 @@ mod tests {
             query(&db, "SELECT size FROM workspace_uploads", &[]).unwrap(),
             vec![json!({"size":1})]
         );
+    }
+
+    #[test]
+    fn unfinalized_evidence_reservation_can_still_free_staged_bytes() {
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        db.0.execute_batch(concat!(
+            "PRAGMA foreign_keys=OFF;",
+            include_str!("../../../migrations/0149_workspace_artifacts.sql"),
+            include_str!("../../../migrations/0150_workspace_uploads.sql"),
+            include_str!("../../../migrations/0152_workspace_media.sql"),
+            include_str!("../../../migrations/0153_build_evidence.sql"),
+            "INSERT INTO workspace_uploads VALUES
+              ('staged','staging','owner','origin',1,10,'active',NULL,1,'digest','media','fixture','retain',1,0,NULL,NULL),
+              ('published','published','owner','origin',1,10,'retired',10,1,'digest','media','fixture','retain',1,0,'{}',NULL);
+             INSERT INTO workspace_upload_chunks VALUES ('staging',0,1,'digest','v1/staged',1),('published',0,1,'digest','v1/published',1);
+             INSERT INTO build_evidence VALUES
+              ('staged','run','owner','upload','iri:staged','digest',1,'fixture','proof',1,10),
+              ('published','run','owner','upload','iri:published','digest',1,'fixture','proof',1,10);"
+        )).unwrap();
+        assert_eq!(next_deadline(&db).unwrap(), Some(10));
+        assert_eq!(
+            retire_due(&db, 10).unwrap(),
+            vec![("staging".into(), vec!["v1/staged".into()])]
+        );
+        cleanup_checked(&db, "staging", 10, &["v1/staged".into()], false).unwrap();
+        assert_eq!(next_deadline(&db).unwrap(), None);
     }
 
     #[test]

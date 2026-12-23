@@ -94,17 +94,20 @@ pub(super) fn dispatch(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Fail
             }
             artifacts::authorize(op, READ)?;
             let target = artifacts::retention_target(op, id)?;
-            let root_id = target.source.as_deref().unwrap_or(id);
-            let root = if root_id == *id {
-                None
-            } else {
-                Some(artifacts::retention_target(op, root_id)?)
-            };
             if op.req.method != "GET" {
                 artifacts::authorize(op, WRITE)?;
-                if root.is_some() {
+                if target.source.is_some() {
                     return Err(Failure::new(409, "artifact inherits source retention"));
                 }
+            }
+            if target.source.is_some() {
+                return Ok(Reply {
+                    status: 200,
+                    body: json!({"id":id,"kind":target.kind,"eligible_at":null,
+                        "blockers":["unverified_inventory","derivative"]}),
+                });
+            }
+            if op.req.method != "GET" {
                 if op.req.method == "PUT" {
                     if op.req.principal != target.owner {
                         op.require_project_administrator()?;
@@ -133,7 +136,7 @@ pub(super) fn dispatch(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Fail
                     )?;
                 }
             }
-            preview(op, id, &target, root_id, root.as_ref().unwrap_or(&target))?
+            preview(op, id, &target)?
         }
         _ => return Err(Failure::new(404, "route not found")),
     };
@@ -151,14 +154,12 @@ fn preview(
     op: &Operation<'_>,
     id: &str,
     target: &artifacts::RetentionTarget,
-    root_id: &str,
-    root: &artifacts::RetentionTarget,
 ) -> Result<Value, Failure> {
     let overrides: Overrides = op
         .query(
             "SELECT finished_days,unused_months,pinned != 0 AS pinned
          FROM artifact_retention_overrides WHERE artifact=?1",
-            &[json!(root_id)],
+            &[json!(id)],
         )?
         .pop()
         .map(|mut row| {
@@ -168,16 +169,23 @@ fn preview(
         .transpose()?
         .unwrap_or_default();
     let policy = policy(op)?.apply(&overrides);
-    let local = op.query(
-        "WITH tickets(node) AS (
+    let facts = op.query(
+        &format!("WITH family(id) AS (
+             SELECT ?2
+             UNION
+             SELECT id FROM workspace_artifacts WHERE transcript_source=?2
+             UNION
+             SELECT id FROM workspace_artifacts WHERE
+               (CASE WHEN json_valid(media_options) THEN json_extract(media_options,'$.source_id') END)=?2
+         ), tickets(node) AS (
              SELECT l.node FROM artifact_links l
              JOIN nodes n ON n.id=l.node AND n.path LIKE '/task/%'
-             WHERE l.source_project=?1 AND l.artifact=?2 AND l.detached=0
+             WHERE l.source_project=?1 AND l.artifact IN family AND l.detached=0
              UNION
              SELECT r.task_id FROM build_evidence e
              JOIN ticket_ci_runs c ON c.run_id=e.run_id
              JOIN ticket_ci_requests r ON r.request_id=c.request_id
-             WHERE e.id=?2 AND e.kind!='ci_log'
+             WHERE e.id IN family AND e.kind!='ci_log'
          ), terminal(finished_at) AS (
              SELECT CASE WHEN n.task_open=0 THEN
                         coalesce(s.completed_at, r.recorded_at/1000000 + (r.recorded_at%1000000 != 0))
@@ -187,34 +195,23 @@ fn preview(
              LEFT JOIN task_resolution_current r ON r.task_id=t.node
          )
          SELECT max(finished_at) AS last_finished_at,
-                coalesce(max(finished_at IS NULL),0) AS unfinished
-         FROM terminal",
-        &[json!(op.project),json!(root_id)],
-    )?.pop().ok_or_else(Failure::internal)?;
-    let protection = op.query(
-        "SELECT (EXISTS(SELECT 1 FROM artifact_source_holds WHERE artifact=?1 AND state!='released')
-                 OR EXISTS(SELECT 1 FROM graph_artifact_links WHERE source_project=?2 AND artifact=?1 AND detached=0))
+                coalesce(max(finished_at IS NULL),0) AS unfinished,
+                (EXISTS(SELECT 1 FROM artifact_source_holds WHERE artifact IN family AND state!='released')
+                 OR EXISTS(SELECT 1 FROM graph_artifact_links WHERE source_project=?1 AND artifact IN family AND detached=0))
                     AS source_hold,
-                EXISTS(SELECT 1 FROM artifact_legacy_holds WHERE artifact=?1) AS legacy_inventory,
-                (SELECT last_used_at FROM artifact_retention_usage WHERE artifact=?1) AS last_use_at",
-        &[json!(root_id),json!(op.project)],
+                (EXISTS(SELECT 1 FROM artifact_retention_legacy_inventory WHERE artifact IN family)
+                 OR EXISTS(SELECT 1 FROM artifact_legacy_holds WHERE artifact IN family)) AS legacy_inventory,
+                (SELECT last_used_at FROM artifact_retention_usage WHERE artifact=?2) AS last_use_at,
+                (SELECT max({}) FROM build_evidence e WHERE e.id IN family AND e.kind!='ci_log') AS evidence_deadline
+         FROM terminal", crate::build_evidence::upload_deadline_sql()),
+        &[json!(op.project),json!(id)],
     )?.pop().ok_or_else(Failure::internal)?;
-    let evidence = op
-        .query(
-            &format!(
-                "SELECT {} AS deadline FROM build_evidence e WHERE e.id=?1 AND e.kind!='ci_log'",
-                crate::build_evidence::upload_deadline_sql()
-            ),
-            &[json!(root_id)],
-        )?
-        .pop()
-        .and_then(|row| row["deadline"].as_i64());
-    let last_use = protection["last_use_at"]
+    let last_use = facts["last_use_at"]
         .as_i64()
-        .unwrap_or(root.created_at)
-        .max(root.created_at);
+        .unwrap_or(target.created_at)
+        .max(target.created_at);
     let unused_deadline = calendar_deadline(last_use, policy.unused_months)?;
-    let finished_deadline = local["last_finished_at"]
+    let finished_deadline = facts["last_finished_at"]
         .as_i64()
         .map(|seconds| {
             seconds
@@ -222,21 +219,24 @@ fn preview(
                 .ok_or_else(Failure::internal)
         })
         .transpose()?;
-    let projected_deadline = [Some(unused_deadline), finished_deadline, evidence]
-        .into_iter()
-        .flatten()
-        .max()
-        .ok_or_else(Failure::internal)?;
+    let projected_deadline = [
+        Some(unused_deadline),
+        finished_deadline,
+        facts["evidence_deadline"].as_i64(),
+    ]
+    .into_iter()
+    .flatten()
+    .max()
+    .ok_or_else(Failure::internal)?;
 
     // A local scan cannot prove the absence of remote ticket, chat, or
     // ontology references, even if all known reservations are released.
     let mut blockers = vec!["unverified_inventory"];
     for (active, label) in [
-        (protection["legacy_inventory"] == 1, "legacy_inventory"),
-        (protection["source_hold"] == 1, "source_hold"),
-        (local["unfinished"] == 1, "unfinished_ticket"),
+        (facts["legacy_inventory"] == 1, "legacy_inventory"),
+        (facts["source_hold"] == 1, "source_hold"),
+        (facts["unfinished"] == 1, "unfinished_ticket"),
         (overrides.pinned, "pinned"),
-        (root_id != id, "derivative"),
     ] {
         if active {
             blockers.push(label);
@@ -251,6 +251,30 @@ fn preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_inventory_does_not_create_evidence_read_holds() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE artifact_legacy_holds(artifact TEXT PRIMARY KEY);
+             CREATE TABLE workspace_artifacts(id TEXT PRIMARY KEY, transcript_source TEXT, media_options TEXT);
+             CREATE TABLE workspace_uploads(id TEXT PRIMARY KEY,state TEXT);
+             INSERT INTO workspace_artifacts VALUES ('legacy',NULL,NULL);
+             INSERT INTO workspace_uploads VALUES ('published','published'),('pending','active');",
+        ).unwrap();
+        db.execute_batch(include_str!(
+            "../../../migrations/0157_artifact_retention_preview.sql"
+        ))
+        .unwrap();
+        let count = |table| {
+            db.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        assert_eq!(count("artifact_legacy_holds"), 0);
+        assert_eq!(count("artifact_retention_legacy_inventory"), 2);
+    }
 
     #[test]
     fn calendar_months_clamp_to_the_last_utc_day() {
