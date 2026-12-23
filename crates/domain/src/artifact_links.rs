@@ -1101,6 +1101,9 @@ pub(super) fn local(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Failure
         ("POST", ["_artifact-links", "collect-commit", id]) => {
             crate::artifact_retention_audit::finish_collection(op, id)
         }
+        ("POST", ["_artifact-links", "collect-recovered", id]) => {
+            crate::artifact_retention_audit::recovered_collection(op, id)
+        }
         ("POST", ["_artifact-links", "collect-abort", id]) => {
             crate::artifact_retention_audit::abort_collection(op, id)
         }

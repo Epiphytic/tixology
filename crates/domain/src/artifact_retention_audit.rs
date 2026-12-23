@@ -341,8 +341,10 @@ fn snapshot(op: &Operation<'_>, id: &str, locked: bool) -> Result<Snapshot, Fail
     if !op
         .query(
             "SELECT 1 FROM workspace_transcription_jobs WHERE state IN ('queued','retry','running')
-        AND source_id IN (SELECT value FROM json_each(?1)) LIMIT 1",
-            &args,
+        AND source_id IN (SELECT value FROM json_each(?1))
+            AND NOT (state='running' AND attempts>=3 AND lease_until IS NOT NULL AND lease_until<=?2)
+            LIMIT 1",
+            &[args[0].clone(),json!(op.req.now)],
         )?
         .is_empty()
     {
@@ -511,6 +513,19 @@ struct Collection {
 }
 
 #[derive(Deserialize, Serialize)]
+struct ExpiredSeal {
+    operation: String,
+    family: Vec<String>,
+    destinations: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SealRecovery {
+    operation: String,
+    expired: String,
+}
+
+#[derive(Deserialize, Serialize)]
 struct ReferenceFence {
     family: Family,
     operation: String,
@@ -583,6 +598,36 @@ where
         .collect();
     destinations.insert(source);
     let outcome = async {
+        let expired: Vec<ExpiredSeal> = parse(started.body["expired_seals"].clone())?;
+        for seal in expired {
+            dispatch(AuditStep::ChatFence {
+                project: source.into(),
+                artifacts: seal.family.clone(),
+                operation: seal.operation.clone(),
+                action: "release".into(),
+            })
+            .await?;
+            release_project_fences(
+                source,
+                &seal.family,
+                &seal.operation,
+                seal.destinations.iter().map(String::as_str),
+                dispatch,
+            )
+            .await;
+            dispatch(project(
+                source,
+                format!("/_artifact-links/collect-recovered/{id}"),
+                encode(&SealRecovery {
+                    operation: request.operation.clone(),
+                    expired: seal.operation,
+                })?,
+            ))
+            .await?;
+        }
+        if started.body["more_expired_seals"] == true {
+            return Err(collection_blocked());
+        }
         if destinations.len() > MAX_PROJECTS || baseline.family.artifacts.is_empty() {
             return Err(collection_blocked());
         }
@@ -787,9 +832,62 @@ pub(super) fn begin_collection(op: &Operation<'_>, id: &str) -> Result<Reply, Fa
         )?
         .pop()
         .ok_or_else(Failure::internal)?;
+    // begin() has removed expired source locks. A missing retirement row
+    // cannot be recreated with the old operation ID after that cancellation.
+    let rows=op.query("SELECT c.operation,c.family,c.destinations FROM workspace_collection_receipts c
+        WHERE c.root=?1 AND c.operation<>?2 AND c.committed_at IS NULL AND c.seal_released_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM workspace_retirements r WHERE r.operation=c.operation)
+        ORDER BY c.operation LIMIT 17",
+        &[json!(id),json!(req.operation)])?;
+    let more = rows.len() > 16;
+    let seals = rows
+        .into_iter()
+        .take(16)
+        .map(|row| {
+            Ok(ExpiredSeal {
+                operation: row["operation"]
+                    .as_str()
+                    .ok_or_else(Failure::internal)?
+                    .into(),
+                family: serde_json::from_str(row["family"].as_str().ok_or_else(Failure::internal)?)
+                    .map_err(|_| Failure::internal())?,
+                destinations: serde_json::from_str(
+                    row["destinations"].as_str().ok_or_else(Failure::internal)?,
+                )
+                .map_err(|_| Failure::internal())?,
+            })
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
     Ok(Reply {
         status: 200,
-        body: json!({"snapshot":facts,"expires_at":expiry["expires_at"]}),
+        body: json!({"snapshot":facts,"expires_at":expiry["expires_at"],
+            "expired_seals":seals,"more_expired_seals":more}),
+    })
+}
+
+pub(super) fn recovered_collection(op: &Operation<'_>, id: &str) -> Result<Reply, Failure> {
+    let recovery: SealRecovery = op.parse()?;
+    collection_actor(op, id, &recovery.operation)?;
+    if recovery.expired == recovery.operation
+        || op
+            .query(
+                "SELECT 1 FROM workspace_retirements WHERE operation=?1 AND root=?2
+          AND retired_at IS NULL AND expires_at>?3",
+                &[json!(recovery.operation), json!(id), json!(op.req.now)],
+            )?
+            .is_empty()
+    {
+        return Err(collection_blocked());
+    }
+    op.query(
+        "UPDATE workspace_collection_receipts SET seal_released_at=?3
+        WHERE operation=?1 AND root=?2 AND committed_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM workspace_retirements WHERE operation=?1)",
+        &[json!(recovery.expired), json!(id), json!(op.req.now)],
+    )?;
+    Ok(Reply {
+        status: 200,
+        body: json!({}),
     })
 }
 
@@ -933,6 +1031,9 @@ mod collection_tests {
         fence(&db, "source", &family, &"c".repeat(32), "release").unwrap();
         assert!(insert().is_err());
         fence(&db, "source", &family, &operation, "release").unwrap();
+        let newer = "d".repeat(32);
+        fence(&db, "source", &family, &newer, "seal").unwrap();
+        fence(&db, "source", &family, &newer, "release").unwrap();
         assert!(insert().is_ok());
         assert!(fence(&db, "source", &family, &operation, "seal").is_err());
     }

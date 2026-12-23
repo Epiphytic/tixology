@@ -87,7 +87,7 @@ def exercise(launch, options, signer):
         update_disk(state, "UPDATE workspace_artifacts SET created_at=? WHERE id=?",
                     (int(time()) - 170 * 86400, ARTIFACT))
         update_disk(state, "INSERT INTO workspace_transcription_jobs "
-                    "SELECT 'failed-fixture',?,?,'digest','owner',1,'config','engine','en','failed',1,NULL,1,1,1 "
+                    "SELECT 'failed-fixture',?,?,'digest','owner',1,'config','engine','en','running',1,1,3,1,1 "
                     "WHERE EXISTS(SELECT 1 FROM workspace_artifacts WHERE id=?)",
                     ("f"*32,ARTIFACT,ARTIFACT))
         with launch(Path(state), **options) as origin:
@@ -147,8 +147,6 @@ def exercise(launch, options, signer):
                     (int(time())-1,interrupted))
         with launch(Path(state), **options) as origin:
             collect = REPORT + "/collect"
-            token = authorize(signer,origin,"POST",collect,recovered_body,second_secret)
-            request(origin,signer,"POST",collect,recovered_body,status=409,token=token)
             request(origin,signer,"GET",PROJECT+"/artifacts/"+ARTIFACT)
             action = {"operation":"d"*32}
             started = perf_counter()

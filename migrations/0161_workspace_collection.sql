@@ -1,8 +1,11 @@
 CREATE TABLE workspace_collection_receipts (
     operation TEXT PRIMARY KEY, root TEXT NOT NULL, actor TEXT NOT NULL, family TEXT NOT NULL CHECK(json_valid(family)),
     destinations TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(destinations)),
-    retirement_event TEXT UNIQUE, fingerprint TEXT, committed_at INTEGER
+    retirement_event TEXT UNIQUE, fingerprint TEXT, committed_at INTEGER, seal_released_at INTEGER
 ) STRICT;
+
+CREATE INDEX workspace_collection_unreleased_root ON workspace_collection_receipts(root,operation)
+WHERE committed_at IS NULL AND seal_released_at IS NULL;
 
 CREATE TABLE workspace_collection_reference_fences (
     source_project TEXT NOT NULL, artifact TEXT NOT NULL,
