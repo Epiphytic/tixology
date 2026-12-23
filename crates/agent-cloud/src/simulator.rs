@@ -4,7 +4,7 @@ mod store;
 
 use std::{path::Path, time::Instant};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension, params};
 use tixology_agent_provider::{Effect, Fence, Ledger, Phase, Policy};
 
 use crate::{
@@ -233,6 +233,113 @@ impl Simulator {
                 .ok()?
             && Instant::now() < deadline)
             .then_some(instance)
+    }
+
+    fn warm_authority(&self, identity: &Identity, borrower: &Fence, drain: bool) -> Option<u64> {
+        let now = self.clock()?;
+        self.provider
+            .authorizes_warm(&identity.fence, &identity.id, borrower, now, drain)
+            .ok()?
+            .then_some(now)
+    }
+
+    /// Bind the running simulator slot to an exact signed provider lease.
+    /// A previous uncertain use keeps the instance unavailable.
+    pub fn resume_warm(
+        &mut self,
+        identity: &Identity,
+        borrower: &Fence,
+        deadline: Instant,
+    ) -> Option<Instance> {
+        let now = self.warm_authority(identity, borrower, false)?;
+        let borrower = serde_json::to_vec(borrower).ok()?;
+        self.transact(|tx| {
+            let mut entry = Entry::by_token(tx, &identity.create_token)??;
+            if Instant::now() >= deadline
+                || entry.instance().identity != *identity
+                || entry.state != State::Running
+                || !entry.drained
+                || now >= entry.request.placement.expires_at_ms
+            {
+                return None;
+            }
+            tx.execute(
+                "INSERT INTO warm_loans VALUES (?1,?2)",
+                params![identity.create_token, borrower],
+            )
+            .ok()?;
+            entry.drained = false;
+            entry.store(tx)?;
+            Some(entry.instance())
+        })
+    }
+
+    pub fn warm_instance(
+        &self,
+        identity: &Identity,
+        borrower: &Fence,
+        deadline: Instant,
+    ) -> Option<Instance> {
+        let now = self.warm_authority(identity, borrower, false)?;
+        let entry = Entry::by_token(&self.connection, &identity.create_token)??;
+        let current: Vec<u8> = self
+            .connection
+            .query_row(
+                "SELECT borrower FROM warm_loans WHERE token=?1",
+                [&identity.create_token],
+                |row| row.get(0),
+            )
+            .ok()?;
+        let instance = entry.instance();
+        (Instant::now() < deadline
+            && instance.identity == *identity
+            && entry.state == State::Running
+            && !entry.drained
+            && now < instance.placement.expires_at_ms
+            && serde_json::to_vec(borrower).ok()? == current)
+            .then_some(instance)
+    }
+
+    /// Confirm an exact warm lease drained after the isolated session stopped.
+    /// Borrower confirmation never deletes or replaces its host.
+    pub fn drain_warm(
+        &mut self,
+        identity: &Identity,
+        borrower: &Fence,
+        deadline: Instant,
+    ) -> Option<Instance> {
+        self.warm_authority(identity, borrower, true)?;
+        let borrower = serde_json::to_vec(borrower).ok()?;
+        self.transact(|tx| {
+            let mut entry = Entry::by_token(tx, &identity.create_token)??;
+            if entry.instance().identity != *identity
+                || entry.state != State::Running
+                || Instant::now() >= deadline
+            {
+                return None;
+            }
+            let current: Option<Vec<u8>> = tx
+                .query_row(
+                    "SELECT borrower FROM warm_loans WHERE token=?1",
+                    [&identity.create_token],
+                    |row| row.get(0),
+                )
+                .optional()
+                .ok()?;
+            match current {
+                None if entry.drained => return Some(entry.instance()),
+                Some(expected) if expected == borrower && !entry.drained => {}
+                _ => return None,
+            }
+            tx.execute(
+                "DELETE FROM warm_loans WHERE token=?1",
+                [&identity.create_token],
+            )
+            .ok()?;
+            entry.drained = true;
+            entry.store(tx)?;
+            Some(entry.instance())
+        })
     }
 
     pub fn drain(&mut self, identity: &Identity, deadline: Instant) -> Option<Instance> {

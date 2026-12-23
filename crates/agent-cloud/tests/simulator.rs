@@ -566,3 +566,99 @@ fn explicit_warm_reservation_never_creates_capacity() {
     ));
     assert!(fixture.ledger.allocation("warm").unwrap().is_none());
 }
+
+#[test]
+fn warm_simulator_reuse_requires_a_verified_exact_lease_and_drains_again() {
+    let mut f = Fixture::new();
+    let (auth, create) = f.prepare();
+    let mut cloud = f.cloud(f.setup());
+    let row = f.ledger.provision(&auth, NOW, &mut cloud).unwrap();
+    let enroll = f.sign("enroll", Action::Enroll);
+    let enrollment = Enrollment {
+        fence: row.fence.clone(),
+        resource_id: row.resource.unwrap().id,
+        capabilities: row.demand.capabilities,
+        expires_at: 1500,
+    };
+    let proof = sign_request(&key(3), enrollment.request().unwrap()).unwrap();
+    f.ledger
+        .enroll_initial(&enroll, NOW, &enrollment, &proof)
+        .unwrap();
+    f.ledger
+        .lifecycle(&f.sign("verify", Action::Verify), NOW)
+        .unwrap();
+    f.ledger
+        .lifecycle(&f.sign("drain", Action::Drain), NOW)
+        .unwrap();
+    let mut sim = cloud.into_api();
+    let instance = applied(sim.create(&create, deadline()).unwrap().evidence);
+    sim.drain(&instance.identity, deadline()).unwrap();
+    let mut cloud = f.cloud(sim);
+    f.ledger
+        .reconcile(&f.sign("drained", Action::Reconcile), NOW, &mut cloud)
+        .unwrap();
+    f.ledger
+        .lifecycle(&f.sign("idle", Action::Release), NOW)
+        .unwrap();
+    let warm = f.sign_for(
+        "warm",
+        "reserve",
+        Action::Reserve(Demand {
+            shortage: "warm".into(),
+            units: 1,
+            capabilities: enrollment.capabilities,
+            host_key: create.owner.host_key.clone(),
+        }),
+    );
+    let borrower = f.ledger.reserve_warm(&warm, NOW, &create.owner).unwrap();
+    let mut sim = cloud.into_api();
+    let mut foreign = borrower.fence.clone();
+    foreign.generation += 1;
+    assert!(
+        sim.resume_warm(&instance.identity, &foreign, deadline())
+            .is_none()
+    );
+    assert!(
+        sim.resume_warm(&instance.identity, &borrower.fence, deadline())
+            .is_some()
+    );
+    assert!(
+        sim.warm_instance(&instance.identity, &borrower.fence, deadline())
+            .is_some()
+    );
+    assert!(
+        sim.drain_warm(&instance.identity, &borrower.fence, deadline())
+            .is_none()
+    );
+    f.ledger
+        .lifecycle(&f.sign_for("warm", "drain", Action::Drain), NOW)
+        .unwrap();
+    assert!(
+        sim.warm_instance(&instance.identity, &borrower.fence, deadline())
+            .is_none()
+    );
+    assert!(
+        sim.drain_warm(&instance.identity, &borrower.fence, deadline())
+            .unwrap()
+            .drained
+    );
+    let mut cloud = f.cloud(sim);
+    f.ledger
+        .reconcile(
+            &f.sign_for("warm", "settle", Action::Reconcile),
+            NOW,
+            &mut cloud,
+        )
+        .unwrap();
+    assert_eq!(
+        f.ledger
+            .lifecycle(&f.sign_for("warm", "release", Action::Release), NOW)
+            .unwrap()
+            .phase,
+        Phase::Absent
+    );
+    assert_eq!(
+        f.ledger.allocation("work").unwrap().unwrap().phase,
+        Phase::Ready
+    );
+}
