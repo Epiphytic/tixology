@@ -1089,7 +1089,9 @@ tx:humanCodingRunsChange a tx:PullRequest ;
 tx:history tx:includes tx:simulatedCodingPlacementChange .
 
 tx:simulatedCodingPlacementChange a tx:PullRequest ;
-    tx:number 716 ; tx:state "open" ;
+    tx:number 716 ; tx:state "merged" ;
+    tx:mergeCommit commit:c6db8d95c3c981f4130dab50baf460ef23ab25a4 ;
+    tx:mergedAt "2026-12-23T08:34:56Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/716> ;
     rdfs:label "feat(listener): exercise cold and warm worker placement offline" ;
     tx:workItem "HAC-07" ;
@@ -1111,3 +1113,21 @@ tx:simulatedCodingPlacementChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/3a5eaf52e108d24d75503cc0804d219e4b3446ab/qa/test_ci_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/3a5eaf52e108d24d75503cc0804d219e4b3446ab/.github/scripts/release.py>,
         <https://github.com/Epiphytic/tixology/blob/3a5eaf52e108d24d75503cc0804d219e4b3446ab/.github/scripts/test_release_inputs.py> .
+
+tx:history tx:includes tx:pairedAgentChatChange .
+
+tx:pairedAgentChatChange a tx:Change ;
+    rdfs:label "Pair an outbound coding listener with browser agent chat" ;
+    tx:workItem "HAC-06" ;
+    tx:follows tx:simulatedCodingPlacementChange ;
+    tx:affects tx:pairedAgentChat, tx:boundedAgentSessions, tx:scopedAgentConversations, tx:humanCodingRuns, tx:repositoryOntologies ;
+    rdfs:comment "Keep the listener private by polling the deployment. Separate the terminal code from the launch fragment and clear the fragment in the browser. Bind the worker proof to the review ID so a still-fresh signature cannot authorize a replacement review. Count stopped pairings until expiry to bound churn. Reuse signed conversation delivery for local and simulated turns. Record the merge of PR 716." ;
+    tx:verification "At 2cf524c0 the signed pairing fixture passed with local placement on SQLite and simulated cold placement on local workerd. It covered expired offers, wrong codes, denied write mode, review expiry and stale proof rejection, duplicate enqueue, visible reply, stop and the unexpired pairing limit. An earlier SQLite browser run covered personal, specific project and all-project admin chat." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/2cf524c076c06a169a47268e9eaa77284e5fc460/qa/iam_listener_pairing.py>,
+        <https://github.com/Epiphytic/tixology/blob/9e190fb77607d062ddb388254eefbc5fe93633a2/crates/domain/src/iam_pairings.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9e190fb77607d062ddb388254eefbc5fe93633a2/crates/domain/src/iam_sessions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9e190fb77607d062ddb388254eefbc5fe93633a2/crates/cli/src/human_listener/pairing.rs>,
+        <https://github.com/Epiphytic/tixology/blob/9e190fb77607d062ddb388254eefbc5fe93633a2/crates/domain/assets/agent-chat.js>,
+        <https://github.com/Epiphytic/tixology/blob/9e190fb77607d062ddb388254eefbc5fe93633a2/qa/iam_chat_browser.py>,
+        <https://github.com/Epiphytic/tixology/blob/9e190fb77607d062ddb388254eefbc5fe93633a2/docs/agent-chat.md>,
+        <https://github.com/Epiphytic/tixology/blob/9e190fb77607d062ddb388254eefbc5fe93633a2/docs/human-listener.md#pair-with-the-browser-workspace> .
