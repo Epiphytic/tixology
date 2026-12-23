@@ -15,6 +15,22 @@ from run import native, suite_worker, worker
 from signing import build_signer
 
 
+def suspend_response(page, endpoint, body):
+    page.evaluate("""({endpoint, body}) => {
+      const send = window.fetch;
+      window.fetch = (url, options) => {
+        if (!url.endsWith(endpoint)) return send(url, options);
+        window.fetch = send;
+        return new Promise(resolve => {
+          window.resumeChatResponse = () => {
+            delete window.resumeChatResponse;
+            resolve(new Response(JSON.stringify(body), {headers: {"Content-Type": "application/json"}}));
+          };
+        });
+      };
+    }""", {"endpoint": endpoint, "body": body})
+
+
 def exercise_signed_chat(browser, origin, cli, fixture_root, profile):
     signer = build_signer()
     with browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, has_touch=True) as context:
@@ -132,15 +148,13 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     page.get_by_role("button", name="Sign in with a passkey").click()
                     expect(page.locator("#session")).to_contain_text(human)
                 elif scope == "personal":
-                    stalled = []
-                    page.route("**/listener-pairings/enqueue", lambda route: stalled.append(route), times=1)
+                    suspend_response(page, "/listener-pairings/enqueue", {"state":"queued"})
                     composer.fill("This queued send is stalled")
-                    with page.expect_request("**/listener-pairings/enqueue"):
-                        page.get_by_role("button", name="Send message").click()
+                    page.get_by_role("button", name="Send message").click()
+                    page.wait_for_function("typeof window.resumeChatResponse === 'function'")
                     stop.click()
                     expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
-                    assert stalled
-                    stalled[0].fulfill(status=200, json={"state":"queued"})
+                    page.evaluate("window.resumeChatResponse()")
                     expect(page.get_by_role("heading", name="Conversation", exact=True)).to_be_hidden()
                     assert page.evaluate("sessionStorage.getItem('tix-agent-chat')") is None
                 else:
@@ -164,15 +178,13 @@ printf '%s\n' '{"text":"Signed adapter response"}'
         page.get_by_role("button", name="Connect browser signer").click()
         page.evaluate("location.hash = 'listener=' + 'a'.repeat(64) + '&ticket=fixture&code=' + 'b'.repeat(32)")
         expect(page.get_by_role("textbox", name="Listener code")).to_have_value("b" * 32)
-        delayed_claim = []
-        page.route("**/listener-pairings/claim", lambda route: delayed_claim.append(route), times=1)
-        with page.expect_request("**/listener-pairings/claim"):
-            page.get_by_role("button", name="Confirm matching code").click()
+        suspend_response(page, "/listener-pairings/claim", {"state":"paired","expires_at":4102444800})
+        page.get_by_role("button", name="Confirm matching code").click()
+        page.wait_for_function("typeof window.resumeChatResponse === 'function'")
         page.route("**/passkeys/logout", lambda route: route.fulfill(status=503), times=1)
         page.get_by_role("button", name="Sign out").click()
         expect(page.get_by_role("textbox", name="Listener code")).to_be_hidden()
-        assert delayed_claim
-        delayed_claim[0].fulfill(status=200, json={"state":"paired","expires_at":4102444800})
+        page.evaluate("window.resumeChatResponse()")
         expect(page.get_by_role("button", name="Stop chat")).to_be_hidden()
         assert page.evaluate("sessionStorage.getItem('tix-agent-chat')") is None
         page.get_by_role("button", name="Sign out").click()
