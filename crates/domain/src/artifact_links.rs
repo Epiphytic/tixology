@@ -13,6 +13,8 @@ use crate::{
     validate_id,
 };
 
+mod holds;
+
 const PREFIX: &str = "/_artifact-links";
 const MAX_LINKS: i64 = 64;
 const REVERSE_PAGE: usize = 100;
@@ -111,6 +113,8 @@ pub fn route(path: &str) -> bool {
         ["", "nodes", _, "artifact-links", _]
             | ["", "artifacts", _, "reverse-links", _]
             | ["", "ontology-artifact-links", _]
+            | ["", "nodes", _, "artifact-links", _, "reconcile"]
+            | ["", "ontology-artifact-links", _, "reconcile"]
     )
 }
 
@@ -150,9 +154,7 @@ where
     })
 }
 
-/// Calls authenticated internal project operations using the original signer.
-/// The only durable write is in the destination transaction. Source authorization
-/// is read live and is checked again before resolving a stored reference.
+/// Calls authenticated internal project operations with the original signer.
 pub async fn coordinate<F, Fut>(
     request: &Request,
     destination: &str,
@@ -178,6 +180,13 @@ where
             if query.is_empty() =>
         {
             coordinate_link(request, destination, method, id, None, &mut dispatch).await
+        }
+        ("POST", ["", "nodes", node, "artifact-links", id, "reconcile"]) if query.is_empty() => {
+            validate_id(node)?;
+            coordinate_link(request, destination, "POST", id, Some(node), &mut dispatch).await
+        }
+        ("POST", ["", "ontology-artifact-links", id, "reconcile"]) if query.is_empty() => {
+            coordinate_link(request, destination, "POST", id, None, &mut dispatch).await
         }
         ("GET", ["", "artifacts", artifact, "reverse-links", target]) => {
             validate_id(target)?;
@@ -227,43 +236,55 @@ where
         Some(node) => format!("{PREFIX}/node/{node}/{id}"),
         None => format!("{PREFIX}/graph/{id}"),
     };
+    let key = holds::key(node, id);
+    if method == "POST" {
+        let mut step = Step::new(destination, "POST", format!("{internal}/reconcile"));
+        step.body = request.body.clone();
+        let reply = dispatch(step).await?;
+        settle(dispatch, destination, &key).await?;
+        return Ok(reply);
+    }
     if method == "PUT" {
-        let invalid = |_| Failure::bad_request("invalid artifact link intent");
-        let intent: Intent = if node.is_some() {
-            serde_json::from_slice(&request.body).map_err(invalid)?
-        } else {
-            serde_json::from_slice::<GraphIntent>(&request.body)
-                .map_err(invalid)?
-                .artifact_link
+        let (intent, _) = parse_target(&request.body, node)?;
+        let mut preflight = Step::new(destination, "POST", format!("{internal}/prepare"));
+        preflight.body = request.body.clone();
+        dispatch(preflight).await?;
+        validate_source(&intent.source_project, &intent.artifact)?;
+        let hold = holds::Identity {
+            artifact: intent.artifact,
+            destination: destination.into(),
+            key: key.clone(),
         };
-        source(dispatch, &intent.source_project, &intent.artifact, true).await?;
+        dispatch(hold.step(&intent.source_project, "reserve")?)
+            .await
+            .map_err(|failure| {
+                if matches!(failure.status, 403 | 404) {
+                    hidden()
+                } else {
+                    failure
+                }
+            })?;
         let mut write = Step::new(destination, "PUT", internal);
         write.body = request.body.clone();
-        return dispatch(write).await;
+        let reply = dispatch(write).await?;
+        let _ = settle(dispatch, destination, &key).await;
+        return Ok(reply);
     }
     if !request.body.is_empty() && (method != "DELETE" || node.is_none()) {
         return Err(Failure::bad_request("unexpected link request body"));
     }
-    let lookup_route = if node.is_none() && method == "DELETE" {
-        format!("{internal}/detach")
-    } else {
-        internal.clone()
-    };
-    let lookup = dispatch(Step::new(destination, "GET", lookup_route)).await?;
-    let link: Link =
-        serde_json::from_value(lookup.body.clone()).map_err(|_| Failure::internal())?;
-    let metadata = source(
-        dispatch,
-        &link.source_project,
-        &link.artifact,
-        method == "DELETE",
-    )
-    .await?;
     if method == "DELETE" {
         let mut write = Step::new(destination, "DELETE", internal);
         write.body = request.body.clone();
-        dispatch(write).await
-    } else if lookup.body["detached"] == 0 {
+        let reply = dispatch(write).await?;
+        let _ = settle(dispatch, destination, &key).await;
+        return Ok(reply);
+    }
+    let lookup = dispatch(Step::new(destination, "GET", internal)).await?;
+    let link: Link =
+        serde_json::from_value(lookup.body.clone()).map_err(|_| Failure::internal())?;
+    let metadata = source(dispatch, &link.source_project, &link.artifact, false).await?;
+    if lookup.body["detached"] == 0 {
         Ok(Reply {
             status: 200,
             body: json!({"link": lookup.body, "artifact": metadata.body}),
@@ -271,6 +292,31 @@ where
     } else {
         Err(hidden())
     }
+}
+
+async fn settle<F, Fut>(dispatch: &mut F, destination: &str, key: &str) -> Result<(), Failure>
+where
+    F: FnMut(Step) -> Fut,
+    Fut: Future<Output = Result<Reply, Failure>>,
+{
+    let route = format!("{PREFIX}/outbox/{key}");
+    let pending = dispatch(Step::new(destination, "GET", route.clone()))
+        .await?
+        .body;
+    let pending: Vec<holds::Message> =
+        serde_json::from_value(pending).map_err(|_| Failure::internal())?;
+    for item in pending {
+        let hold = holds::Identity {
+            artifact: item.artifact.clone(),
+            destination: destination.into(),
+            key: key.into(),
+        };
+        dispatch(hold.step(&item.source_project, &item.state)?).await?;
+        let mut ack = Step::new(destination, "POST", route.clone());
+        ack.body = serde_json::to_vec(&item).map_err(|_| Failure::internal())?;
+        dispatch(ack).await?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -589,6 +635,126 @@ fn mutate(op: &Operation<'_>, node: &str, id: &str) -> Result<Reply, Failure> {
     })
 }
 
+fn parse_target(body: &[u8], node: Option<&str>) -> Result<(Intent, Option<Graph>), Failure> {
+    let invalid = |_| Failure::bad_request("invalid artifact link intent");
+    match node {
+        Some(_) => Ok((serde_json::from_slice(body).map_err(invalid)?, None)),
+        None => {
+            let intent: GraphIntent = serde_json::from_slice(body).map_err(invalid)?;
+            Ok((intent.artifact_link, Some(intent.graph)))
+        }
+    }
+}
+
+fn destination_access(
+    op: &Operation<'_>,
+    node: Option<&str>,
+    graph: Option<&Graph>,
+) -> Result<(), Failure> {
+    if let Some(node) = node {
+        let current = op.load_node(node)?;
+        let tree = forest::tree(&current.path);
+        if tree == "history"
+            || !op.permitted(tree, &current.path, READ)?
+            || !op.permitted(tree, &current.path, WRITE)?
+        {
+            return Err(op.denied_node_mutation(&current.path)?);
+        }
+    } else if graph_access(op, graph.ok_or_else(Failure::internal)?, true)? == GraphAccess::Hidden {
+        return Err(hidden());
+    }
+    Ok(())
+}
+
+fn coordinate_destination(
+    op: &Operation<'_>,
+    node: Option<&str>,
+    id: &str,
+    action: &str,
+) -> Result<Reply, Failure> {
+    let (intent, graph) = parse_target(&op.req.body, node)?;
+    validate_source(&intent.source_project, &intent.artifact)?;
+    destination_access(op, node, graph.as_ref())?;
+    let key = holds::key(node, id);
+    let existing = match node {
+        Some(node) => lookup(op, node, id)?,
+        None => graph_record(op, id)?,
+    };
+    if let (Some(graph), Some(existing)) = (&graph, &existing) {
+        let original = record_graph(existing)?;
+        if *graph != original {
+            destination_access(op, None, Some(&original))?;
+        }
+    }
+    let same_source = existing.as_ref().is_some_and(|value| {
+        value["source_project"] == intent.source_project && value["artifact"] == intent.artifact
+    });
+    if action == "prepare" {
+        if holds::tombstoned(op, &key)?
+            || existing
+                .as_ref()
+                .is_some_and(|value| value["detached"] != 0 || !same_source)
+        {
+            return Err(Failure::new(409, "artifact link ID already used"));
+        }
+        return Ok(Reply {
+            status: 200,
+            body: json!({}),
+        });
+    }
+    let state = if same_source
+        && existing
+            .as_ref()
+            .is_some_and(|value| value["detached"] == 0)
+    {
+        "confirmed"
+    } else {
+        if existing.is_none() && !holds::tombstoned(op, &key)? {
+            op.consume_event()?;
+            op.query(
+                "INSERT INTO artifact_link_tombstones(key) VALUES (?1)",
+                &[json!(key)],
+            )?;
+        }
+        "released"
+    };
+    holds::record(
+        op,
+        &key,
+        &json!({"source_project":intent.source_project,"artifact":intent.artifact}),
+        state,
+    )?;
+    Ok(Reply {
+        status: 200,
+        body: json!({"id":id,"state":state}),
+    })
+}
+
+fn linked_write(op: &Operation<'_>, node: Option<&str>, id: &str) -> Result<Reply, Failure> {
+    let key = holds::key(node, id);
+    let deleting = op.req.method == "DELETE";
+    if !deleting && holds::tombstoned(op, &key)? {
+        return Err(Failure::new(409, "artifact link ID already used"));
+    }
+    let previous_graph = if deleting && node.is_none() {
+        graph_record(op, id)?
+    } else {
+        None
+    };
+    let reply = match node {
+        Some(node) => mutate(op, node, id)?,
+        None => graph_link(op, id, false)?,
+    };
+    let link = previous_graph.as_ref().unwrap_or(&reply.body);
+    holds::record(
+        op,
+        &key,
+        link,
+        if deleting { "released" } else { "confirmed" },
+    )?;
+    Ok(reply)
+}
+
 pub(super) fn local(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Failure> {
     if op.req.now > op.req.valid_until {
         return Err(Failure::new(401, "authentication event expired"));
@@ -603,6 +769,25 @@ pub(super) fn local(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Failure
                 mode @ ("read" | "link"),
             ],
         ) => crate::workspace_artifacts::link_metadata(op, artifact, *mode == "link"),
+        (
+            "POST",
+            [
+                "_artifact-links",
+                "node",
+                node,
+                id,
+                action @ ("prepare" | "reconcile"),
+            ],
+        ) => coordinate_destination(op, Some(node), id, action),
+        (
+            "POST",
+            [
+                "_artifact-links",
+                "graph",
+                id,
+                action @ ("prepare" | "reconcile"),
+            ],
+        ) => coordinate_destination(op, None, id, action),
         ("GET", ["_artifact-links", "node", node, id]) => {
             op.get_node(node)?;
             Ok(Reply {
@@ -610,8 +795,13 @@ pub(super) fn local(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Failure
                 body: lookup(op, node, id)?.ok_or_else(hidden)?,
             })
         }
-        ("PUT" | "DELETE", ["_artifact-links", "node", node, id]) => mutate(op, node, id),
-        ("GET" | "PUT" | "DELETE", ["_artifact-links", "graph", id]) => graph_link(op, id, false),
+        ("POST", ["_artifact-links", "hold", action]) => holds::source(op, action),
+        ("GET" | "POST", ["_artifact-links", "outbox", key]) => holds::outbox(op, key),
+        ("PUT" | "DELETE", ["_artifact-links", "node", node, id]) => {
+            linked_write(op, Some(node), id)
+        }
+        ("PUT" | "DELETE", ["_artifact-links", "graph", id]) => linked_write(op, None, id),
+        ("GET", ["_artifact-links", "graph", id]) => graph_link(op, id, false),
         ("GET", ["_artifact-links", "graph", id, "detach"]) => graph_link(op, id, true),
         ("GET", ["_artifact-links", "reverse", project, artifact, after @ ..]) => {
             let cursor = match after {

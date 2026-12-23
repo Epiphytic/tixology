@@ -82,10 +82,18 @@ def exercise(origin, signer, profile, cli, browser, regression=None):
     send("POST", source + "/grants/read/revoke", {})
     send("GET", second, actor=2, status=404)
     send("GET", reverse, actor=2, status=404)
-    send("DELETE", second, actor=2, status=404)
+    assert send("DELETE", second, actor=2)["detached"] == 1
     send("DELETE", second)
     send("DELETE", second)
     send("GET", second, status=404)
+    missing = dest + "/nodes/ticket/artifact-links/interrupted"
+    send("POST", missing + "/reconcile", intent)
+    send("POST", missing + "/reconcile", intent)
+    send("PUT", missing, intent, status=409)
+    same_project = source + "/nodes/same/artifact-links/local"
+    send("POST", source + "/nodes", {"id":"same","path":"/task/same/","title":"Same"}, 201)
+    assert send("PUT", same_project, intent, status=201)["detached"] == 0
+    assert send("DELETE", same_project)["detached"] == 1
 
 
     graph = {"destination": "/spec/links/", "graph_source": "research", "graph_version": 1}
@@ -126,9 +134,8 @@ def exercise(origin, signer, profile, cli, browser, regression=None):
         assert send("POST", dest + f"/proposals/{next_proposal}/approve", {}, actor=4)["outcome"] == "approved"
         send("GET", graph_path, status=404)
         send("PUT", graph_path, graph_intent, status=404, actor=3)
-        send("DELETE", graph_path, status=404, actor=3)
         assert send("PUT", graph_path, graph_intent)["graph_version"] == 1
-        assert send("DELETE", graph_path)["detached"] == 1
+        assert send("DELETE", graph_path, actor=3)["detached"] == 1
     send("DELETE", graph_path)
     send("GET", graph_path, status=404)
 

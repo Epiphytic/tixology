@@ -16,3 +16,14 @@ CREATE TABLE artifact_source_holds (
 ) STRICT;
 CREATE INDEX artifact_source_holds_active ON artifact_source_holds(artifact)
 WHERE state!='released';
+
+CREATE TABLE artifact_link_outbox (
+    key TEXT NOT NULL,
+    source_project TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('confirmed','released')),
+    delivered INTEGER NOT NULL DEFAULT 0 CHECK (delivered IN (0,1)),
+    PRIMARY KEY (key,source_project,artifact)
+) STRICT;
+
+CREATE TABLE artifact_link_tombstones (key TEXT PRIMARY KEY NOT NULL) STRICT;
