@@ -1,3 +1,5 @@
+#[path = "iam_pairings.rs"]
+pub(crate) mod iam_pairings;
 #[path = "iam_agents.rs"]
 mod iam_agents;
 #[path = "iam_conversations.rs"]

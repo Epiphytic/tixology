@@ -36,7 +36,10 @@ pub struct PasskeyResponse {
 
 impl PasskeyRequest {
     pub fn verified_account(&mut self, authorization: Option<&str>) {
-        if self.route.starts_with("/agent-sessions/") || self.route.starts_with("/conversations/") {
+        if self.route.starts_with("/agent-sessions/")
+            || self.route.starts_with("/conversations/")
+            || self.route.starts_with("/listener-pairings/")
+        {
             self.session_authorization = authorization.map(str::to_owned);
             return;
         }
@@ -447,6 +450,13 @@ pub fn dispatch_passkey_with_deployment(
         return Err(Failure::new(413, "request body too large"));
     }
     let rp = rp(&req.origin)?;
+    if req.route.starts_with("/listener-pairings/") {
+        return crate::deployment::iam_pairings::control(
+            db,
+            req,
+            cold.ok_or_else(Failure::forbidden)?,
+        );
+    }
     if req.route.starts_with("/conversations/") {
         return crate::deployment::iam_conversations::control(
             db,
@@ -496,6 +506,31 @@ pub fn dispatch_passkey_with_deployment(
 mod agent_session_tests {
     use super::*;
     use crate::authority::rdf_validation_tests::Sqlite;
+
+    #[test]
+    fn listener_pairing_claim_requires_live_login() {
+        let db = Sqlite(rusqlite::Connection::open_in_memory().unwrap());
+        db.0.execute_batch(crate::DEPLOYMENT_MIGRATION).unwrap();
+        db.0.execute_batch(PASSKEY_MIGRATION).unwrap();
+        let req = PasskeyRequest {
+            method: "POST".into(),
+            route: "/listener-pairings/claim".into(),
+            body: br#"{"pairing":"pairing","code":"code"}"#.to_vec(),
+            origin: "https://example.org".into(),
+            now: 1,
+            signed_account: None,
+            session_authorization: None,
+            session: None,
+            client: None,
+        };
+        assert_eq!(
+            dispatch_passkey_with_deployment(&db, &req, Some("cold"), |_| Ok(()))
+                .err()
+                .unwrap()
+                .status,
+            403
+        );
+    }
 
     #[test]
     fn agent_session_review_requires_live_login() {
