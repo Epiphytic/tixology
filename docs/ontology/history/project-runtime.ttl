@@ -1807,7 +1807,9 @@ tx:workspaceArtifactsChange a tx:PullRequest ;
 tx:history tx:includes tx:workspaceArtifactUploadsChange .
 
 tx:workspaceArtifactUploadsChange a tx:PullRequest ;
-    tx:number 707 ; tx:state "open" ;
+    tx:number 707 ; tx:state "merged" ;
+    tx:mergeCommit commit:24fe832b116b027acebf340bd1e26a18f270f5e9 ;
+    tx:mergedAt "2026-12-23T06:26:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/707> ;
     rdfs:label "feat(archive): stream workspace artifact uploads" ;
     tx:workItem "HAC-10" ;

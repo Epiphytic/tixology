@@ -460,3 +460,20 @@ tx:agentDirectoryAccess a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_agents.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_requests.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_agents_browser.py> .
+
+tx:deploymentAuthority tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_agent_sessions.py> .
+
+tx:boundedAgentSessions a tx:Capability ;
+    rdfs:label "Delegate a bounded worker session from a human login" ;
+    tx:partOf tx:deploymentAuthority ;
+    rdfs:seeAlso tx:agentDirectoryAccess, tx:ownerSigningDevices,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/agent-sessions.md> ;
+    rdfs:comment "From a passkey login, review one project, all discovered projects or explicit branches. Default to read-only. Bind human confirmation to the same login, device and single-use review. Require a distinct worker key to sign the exact manifest bytes. The worker-proof CLI checks the explicit origin and profile. Limit each session to ten minutes, 16 projects, 16 branches per project and 1,024 operations. Restrict worker keys to the reviewed session routes. Allow scoped metadata reads, node creation and title edits in write modes, and priority changes only in admin mode. Hold worker-created tasks for human acceptance. Check live human, device and agent authority on every admission. Cancellation, logout and revocation block later admissions. Previously admitted operations can finish only within five seconds and before the original expiry." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_sessions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/passkeys.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/assets/access-request.js>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_agent_sessions.py> .
