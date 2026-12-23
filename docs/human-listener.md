@@ -70,7 +70,9 @@ For scripted local fixtures, `--print-url` writes the link to standard output an
 The foreground command owns the listener root for this pairing. A browser tab
 can refresh and recover the confirmed session from the deployment. A pairing
 lasts at most ten minutes, is tied to the original login and enrolled device,
-and admits a single worker session. Stop it before starting another pairing for
+and admits a single worker session. Each human can hold four active pairings
+and up to sixteen unexpired pairings including stopped ones. A deployment
+supports up to 1,024 unexpired pairings. Stop a pairing before starting another for
 a different scope. If the foreground listener is killed, start a new pairing
 and review the new worker. Requests with an uncertain disposition are left
 held by the run ledger. The listener reconciles verified abandoned workspaces on

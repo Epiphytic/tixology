@@ -24,15 +24,21 @@ CONVERSATION = "/v1/passkeys/conversations"
 
 
 def pair_fixture(send, _session, origin, _signer, _open, cli, profile, simulated):
-    code = "b" * 32
-    key = principal(_signer, origin, 35)
-    offer = {"claim_expires_at":int(time()) - 1,"compare_digest":hashlib.sha256(code.encode()).hexdigest(),
-             "expires_at":int(time()) + 300,"pairing":key}
-    raw = json.dumps(offer, separators=(",", ":"), sort_keys=True).encode()
-    ticket = base64.urlsafe_b64encode(json.dumps(
-        {"offer":offer,"proof":signature(_signer,origin,"POST",PAIR + "/ticket",raw,35)},
-        separators=(",", ":")).encode()).decode().rstrip("=")
-    send("POST",PAIR + "/claim",{"pairing":key,"ticket":ticket,"code":code},status=410)
+    def synthetic_claim(actor, claim_after, status):
+        code = "b" * 32
+        key = principal(_signer, origin, actor)
+        now = int(time())
+        offer = {"claim_expires_at":now + claim_after,
+                 "compare_digest":hashlib.sha256(code.encode()).hexdigest(),
+                 "expires_at":now + 300,"pairing":key}
+        raw = json.dumps(offer, separators=(",", ":"), sort_keys=True).encode()
+        ticket = base64.urlsafe_b64encode(json.dumps(
+            {"offer":offer,"proof":signature(_signer,origin,"POST",PAIR + "/ticket",raw,actor)},
+            separators=(",", ":")).encode()).decode().rstrip("=")
+        send("POST",PAIR + "/claim",{"pairing":key,"ticket":ticket,"code":code},status=status)
+        return key
+
+    synthetic_claim(35, -1, 410)
 
     with TemporaryDirectory() as temp:
         root = Path(temp).resolve()
@@ -151,6 +157,12 @@ printf '%s\\n' '{"text":"paired response"}'
                 assert call("stop")["state"] == "stopped"
                 assert process.wait(timeout=8) == 0, process.stderr.read()
                 assert not list((root / "listener" / "keys").iterdir())
+                # The two completed pairs count toward the per-human unexpired
+                # total even though neither can accept another job.
+                for actor in range(150,164):
+                    stopped = synthetic_claim(actor, 30, 200)
+                    assert send("POST",PAIR + "/stop",{"pairing":stopped})["state"] == "stopped"
+                synthetic_claim(164, 30, 409)
             finally:
                 if process.poll() is None:
                     process.kill()
