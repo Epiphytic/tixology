@@ -332,6 +332,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0144_retained_review_disposition.sql"),
     include_str!("../../../migrations/0145_ticket_ci.sql"),
     include_str!("../../../migrations/0146_ticket_ci_dispatch.sql"),
+    include_str!("../../../migrations/0147_ticket_ci_completion.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -402,6 +403,9 @@ pub fn request_body_limit(method: &str, target: &str) -> usize {
 
 fn project_body_limit(method: &str, route: &str) -> usize {
     let route = route.strip_prefix('/').unwrap_or(route);
+    if method == "POST" && route == "ci/log" {
+        return ticket_ci_receipt::MAX_LOG_UPLOAD_BODY;
+    }
     if method == "POST" && route == "ci/receipts" {
         return ticket_ci_receipt::MAX_BODY_BYTES;
     }
@@ -625,6 +629,9 @@ fn dispatch_route(
     transport: Option<SecretTransport<'_>>,
 ) -> Result<Reply, Failure> {
     let req = operation.req;
+    if ticket_ci_receipt::is_log_route(&req.method, &req.route) {
+        return Err(Failure::new(503, "CI archive unavailable"));
+    }
     if ticket_ci_receipt::is_route(&req.method, &req.route) {
         return ticket_ci_receipt::without_storage(operation);
     }
@@ -2165,7 +2172,13 @@ impl<'a> Operation<'a> {
     }
 
     fn query(&self, sql: &str, args: &[Value]) -> Result<Vec<Value>, Failure> {
-        self.db.query(sql, args).map_err(|_| Failure::internal())
+        self.db.query(sql, args).map_err(|error| {
+            if error.contains("required CI checks have not passed") {
+                Failure::new(409, "required CI checks have not passed")
+            } else {
+                Failure::internal()
+            }
+        })
     }
 
     fn parse<T: DeserializeOwned>(&self) -> Result<T, Failure> {

@@ -6,6 +6,7 @@ mod agent_cli;
 mod auth;
 mod bounded_process;
 mod chatgpt;
+mod ci_sign;
 mod claim_commands;
 mod codex_release;
 mod dashboard;
@@ -376,6 +377,9 @@ enum PhaseCommand {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Sign a typed CI operation using a local native profile
+    #[command(subcommand)]
+    Ci(ci_sign::Action),
     /// Create one task and print the signed node receipt
     #[command(
         after_long_help = "Use tix add for a finding. For a batch in a new phase, use tix phase preview FILE followed by tix phase apply FILE --digest DIGEST. Use tix accept for ordinary admission or tix workflow accept for a pinned workflow."
@@ -1120,6 +1124,7 @@ impl Command {
     fn request(self, credentials: &Credentials) -> Result<Request> {
         Ok(match self {
             Self::Chatgpt(_)
+            | Self::Ci(_)
             | Self::Agent(_)
             | Self::Add(_)
             | Self::Resolve(_)
@@ -2211,6 +2216,7 @@ fn main() -> ExitCode {
         error.exit()
     });
     let given = |name| matches.value_source(name) == Some(ValueSource::CommandLine);
+    let ci_profile_explicit = given("profile");
     let explicit_signer = given("profile") || given("identity_file");
     let explicit_site = given("site");
     let explicit_agent_scope_override =
@@ -2230,6 +2236,17 @@ fn main() -> ExitCode {
         #[cfg(target_os = "macos")]
         keystore::configure_interaction(io::stdin().is_terminal() && io::stderr().is_terminal());
         return match action.run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                ExitCode::from(code)
+            }
+        };
+    }
+    if let Command::Ci(action) = &options.command {
+        #[cfg(target_os = "macos")]
+        keystore::configure_interaction(io::stdin().is_terminal() && io::stderr().is_terminal());
+        return match action.run(options.profile.as_deref().filter(|_| ci_profile_explicit)) {
             Ok(()) => ExitCode::SUCCESS,
             Err((code, error)) => {
                 eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));

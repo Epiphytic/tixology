@@ -1128,6 +1128,7 @@ dependencies = [
 name = "tixology-worker"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "futures-util",
  "hex",
  "serde",
