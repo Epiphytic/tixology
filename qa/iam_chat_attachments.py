@@ -4,7 +4,7 @@ import re
 import subprocess
 from contextlib import nullcontext
 from os import environ
-from time import perf_counter
+from time import perf_counter, sleep
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -117,7 +117,10 @@ def archive_destinations(page, origin, dropped, profile):
     expect(page.locator("html")).to_have_attribute("data-upload-test", "stalled")
     panel.get_by_role("button", name="Cancel transfer").click()
     expect(panel.get_by_role("status")).to_contain_text("Transfer stopped")
-    assert request("GET", "/projects/archive/artifact-uploads/quota")["reserved_bytes"] == 0
+    deadline = perf_counter() + 10
+    while request("GET", "/projects/archive/artifact-uploads/quota")["reserved_bytes"] != 0:
+        assert perf_counter() < deadline, "cancelled upload reservation did not clear"
+        sleep(0.1)
     assert request("GET", "/projects/archive/tasks/ready") == []
     if profile:
         print(f"{len(source)} bytes, two destinations and one lost reply reconciled in {elapsed:.3f}s", flush=True)
@@ -195,7 +198,12 @@ esac
                 if scope == "personal":
                     expect(panel.get_by_role("status")).to_contain_text("Attached archive object", timeout=25000)
                     artifact = panel.get_by_role("status").inner_text().removesuffix(".").rsplit(" ", 1)[1]
-                    home = panel.get_by_label("Source project").input_value()
+                    source = panel.get_by_label("Source project")
+                    home = source.input_value()
+                    source.fill("destination")
+                    panel.get_by_role("button", name="Attach object").click()
+                    expect(panel.get_by_role("alert")).to_contain_text("own private home")
+                    source.fill(home)
                     expect(panel.get_by_label("Share with the model on my next message")).not_to_be_checked()
                     request("GET", f"/projects/{home}/artifacts/{artifact}", actor=3, status=404)
                     assert request("GET", f"/projects/{home}/tasks/ready") == []
