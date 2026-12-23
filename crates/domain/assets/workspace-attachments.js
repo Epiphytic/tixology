@@ -128,12 +128,17 @@
 
     #fields() {
       const form = this.querySelector("form");
-      for (const field of this.querySelectorAll("[data-kind]")) field.hidden = field.dataset.kind !== form.elements.kind.value;
+      for (const field of this.querySelectorAll("[data-kind]")) {
+        field.hidden = field.dataset.kind !== form.elements.kind.value;
+        for (const control of field.querySelectorAll("input, select, button")) control.disabled = field.hidden;
+      }
       const readonly = this.#context?.projectWrites === false;
       for (const name of ["ticket", "ontology"]) {
         form.elements[name].disabled = readonly;
         if (readonly) form.elements[name].checked = false;
-        this.querySelector('[data-target="' + name + '"]').hidden = !form.elements[name].checked;
+        const fields = this.querySelector('[data-target="' + name + '"]');
+        fields.hidden = !form.elements[name].checked;
+        for (const control of fields.querySelectorAll("input")) control.disabled = fields.hidden;
       }
     }
 
