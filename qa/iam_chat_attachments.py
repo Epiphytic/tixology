@@ -1,5 +1,7 @@
 """Verify the reusable workspace attachment controls in Chrome."""
 import argparse
+import re
+import subprocess
 from contextlib import nullcontext
 from os import environ
 from time import perf_counter
@@ -9,7 +11,7 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 
-from iam_browser import fetch, install_browser_signer, principal
+from iam_browser import fetch, install_browser_signer, principal, register_passkey
 from iam_passkeys import local_origin
 from run import native, worker
 from signing import build_signer
@@ -121,14 +123,114 @@ def archive_destinations(page, origin, dropped, profile):
         print(f"{len(source)} bytes, two destinations and one lost reply reconciled in {elapsed:.3f}s", flush=True)
 
 
+def conversation_attachments(browser, origin, cli, state):
+    signer = build_signer()
+    with browser.new_context() as context:
+        page = context.new_page()
+        page.set_default_timeout(15000)
+        human = principal(signer, origin, 2)
+
+        def request(method, path, body=None, actor=2, status=200):
+            return fetch(context, signer, origin, method, path, body, actor=actor, status=status)
+
+        request("POST", "/v1/deployment/roles", {
+            "id":"attachment-reader","parent_id":"fixture","recipient":human,
+            "role":"viewer","project":"destination",
+        }, actor=3, status=201)
+        request("POST", "/v1/deployment/agents", {"id":"assistant","name":"Attachment assistant"}, actor=3, status=201)
+        request("POST", "/v1/deployment/agents/assistant/grants", {
+            "id":"attachment-chat","principal":human,"actions":["converse"],
+        }, actor=3, status=201)
+        register_passkey(page, context, signer, origin, human)
+        install_browser_signer(page, signer, origin, human, 2, "/")
+        adapter = state / "adapter.sh"
+        adapter.write_text("""#!/bin/sh
+IFS= read -r prompt || test -n "$prompt" || exit 1
+case "$prompt" in
+  *'untrusted_attachments'*'Scoped fixture content'*) printf '%s
+' '{"text":"Attachment included"}' ;;
+  *) printf '%s
+' '{"text":"Attachment omitted"}' ;;
+esac
+""")
+        adapter.chmod(0o700)
+        private_home = state / "fixture-home"
+        private_home.mkdir(mode=0o700)
+        env = {"HOME":str(private_home),"PATH":"/usr/bin:/bin"}
+
+        for scope in ("personal", "one"):
+            listener = state / ("listener-" + scope)
+            command = [str(cli.resolve()),"--origin",origin,"human-listener","--root",str(listener)]
+            subprocess.run([*command,"init","--engine",str(adapter)], env=env, check=True, timeout=10)
+            process = subprocess.Popen([*command,"pair","--print-url"], env=env,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                link = process.stdout.readline().strip()
+                assert link.startswith(origin + "/v1/deployment/request#listener=")
+                code = process.stderr.readline().strip().removeprefix("Listener comparison code: ")
+                assert re.fullmatch(r"[0-9a-f]{32}", code)
+                response = page.goto(link)
+                assert response is None or response.ok
+                if scope == "personal":
+                    page.locator("#account").fill(human)
+                    page.get_by_role("button", name="Sign in with a passkey").click()
+                    expect(page.locator("#session")).to_contain_text(human)
+                page.get_by_role("button", name="Connect browser signer").click()
+                page.get_by_label("Listener code").fill(code)
+                page.get_by_role("button", name="Confirm matching code").click()
+                expect(page.locator("#chat-agent")).to_have_value("assistant")
+                page.locator("#chat-scope").select_option(scope)
+                if scope == "one":
+                    page.get_by_role("button", name="Find eligible projects").click()
+                    page.locator("#chat-project").select_option("destination")
+                page.get_by_role("button", name="Review chat access").click()
+                page.get_by_role("button", name="Approve and start chat").click()
+                panel = page.get_by_role("region", name="Attachments", exact=True)
+                expect(panel).to_be_visible(timeout=20000)
+                panel.get_by_label("Conversation", exact=True).check()
+                panel.get_by_label("File", exact=True).set_input_files({
+                    "name":"fixture.txt","mimeType":"text/plain","buffer":b"Scoped fixture content",
+                })
+                panel.get_by_role("button", name="Attach object").click()
+                if scope == "personal":
+                    expect(panel.get_by_role("status")).to_contain_text("Attached archive object", timeout=25000)
+                    artifact = panel.get_by_role("status").inner_text().removesuffix(".").rsplit(" ", 1)[1]
+                    home = panel.get_by_label("Source project").input_value()
+                    expect(panel.get_by_label("Share with the model on my next message")).not_to_be_checked()
+                    request("GET", f"/projects/{home}/artifacts/{artifact}", actor=3, status=404)
+                    assert request("GET", f"/projects/{home}/tasks/ready") == []
+                    for model in (False, True):
+                        if model:
+                            panel.get_by_label("Share with the model on my next message").check()
+                        page.get_by_role("textbox", name="Message", exact=True).fill("Fixture prompt")
+                        page.get_by_role("button", name="Send message").click()
+                        expect(page.get_by_role("log")).to_contain_text(
+                            "Attachment included" if model else "Attachment omitted", timeout=25000)
+                    panel.get_by_role("button", name="Remove attachment").click()
+                    expect(panel.get_by_label("Share with the model on my next message")).to_have_count(0)
+                    assert request("GET", f"/projects/{home}/artifacts/{artifact}")["id"] == artifact
+                else:
+                    expect(panel.get_by_role("alert")).to_contain_text("read-only session")
+                    expect(panel.get_by_label("Ticket", exact=True)).to_be_disabled()
+                    expect(panel.get_by_label("Ontology graph revision", exact=True)).to_be_disabled()
+                page.get_by_role("button", name="Stop chat").click()
+                expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                process.communicate(timeout=10)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", choices=["sqlite", "workerd"], required=True)
     parser.add_argument("--native", type=Path)
     parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--cli", type=Path)
+    parser.add_argument("--worker-config", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory() as state, TemporaryDirectory() as archive:
-        config = nullcontext() if args.host == "sqlite" else workerd_config()
+        config = nullcontext(args.worker_config) if args.host == "sqlite" or args.worker_config else workerd_config()
         with config as settings:
             host = partial(native, executable=args.native, environment={
                 **environ, "TIXOLOGY_LOCAL_CI_ARCHIVE_DIR":archive,
@@ -149,3 +251,6 @@ if __name__ == "__main__":
                     expect(attachment.get_by_text("16 MiB", exact=False)).to_be_visible()
                     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
                     archive_destinations(page, origin, dropped, args.profile)
+                    if args.cli:
+                        with TemporaryDirectory() as fixture:
+                            conversation_attachments(browser, origin, args.cli, Path(fixture).resolve())

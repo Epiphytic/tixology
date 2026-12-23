@@ -42,6 +42,7 @@
   let stopping = false;
   let pendingMessage;
   const pendingModel = new Map();
+  let openingThread;
   let generation = 0;
   let cursor = 0;
   let busy = false;
@@ -396,6 +397,7 @@
         }
         state.thread = undefined;
         cursor = 0;
+        configureAttachments();
         save();
       }
       status("Earlier conversation messages are no longer retained.");
@@ -414,6 +416,17 @@
   async function ensureThread(project, branch) {
     if (state.thread && state.target === project && state.branch === branch) return;
     const key = JSON.stringify([project, branch]);
+    const version = generation;
+    if (openingThread?.version === version && openingThread.key === key) return openingThread.result;
+    const open = {version,key,result:openThread(project,branch,key)};
+    openingThread = open;
+    try { await open.result; }
+    finally {
+      if (openingThread === open) openingThread = undefined;
+    }
+  }
+
+  async function openThread(project, branch, key) {
     const existing = state.threads?.[key];
     const thread = existing || crypto.randomUUID();
     if (!existing) {
@@ -541,15 +554,27 @@
       }
       await signed(conversations + state.thread + "/messages", pendingMessage);
       const modelAccess = new Map(attachments.modelSelection());
-      const modelRoute = conversations + state.thread + "/attachment-model/";
-      for (const [attachment, digest] of pendingModel) {
-        if (modelAccess.get(attachment) === digest) continue;
-        await signed(modelRoute + "revoke", {attachment,digest,session:state.session,message:pendingMessage.id});
-        pendingModel.delete(attachment);
+      const base = conversations + state.thread;
+      const permission = (verb, attachment, digest) => signed(base + "/attachment-model/" + verb, {
+        attachment,digest,session:state.session,message:pendingMessage.id,
+      });
+      for (const [key, item] of pendingModel) {
+        if (modelAccess.get(key)?.digest === item.digest) continue;
+        if (item.granted) await permission("revoke", item.id, item.digest);
+        await signed(base + "/attachments/" + item.id + "/detach", {});
+        pendingModel.delete(key);
       }
-      for (const [attachment, digest] of modelAccess) {
-        await signed(modelRoute + "grant", {attachment,digest,session:state.session,message:pendingMessage.id});
-        pendingModel.set(attachment,digest);
+      for (const [key, reference] of modelAccess) {
+        let item = pendingModel.get(key);
+        if (!item) {
+          item = {id:crypto.randomUUID(),digest:reference.digest,granted:false};
+          pendingModel.set(key, item);
+        }
+        await signed(base + "/attachments/attach", {
+          id:item.id,source_project:reference.source_project,artifact:reference.artifact,message:pendingMessage.id,
+        });
+        await permission("grant", item.id, item.digest);
+        item.granted = true;
       }
       await pairing("enqueue", {session: state.session, project, conversation: state.thread, message: pendingMessage.id});
       pendingMessage = undefined;

@@ -223,11 +223,13 @@
           throw new Error("A read-only session can attach existing archive objects or upload to its own private home.");
         }
         let bytes;
+        let mediaType;
         let url;
         let hash;
         if (kind === "file") {
           const file = fields.get("file");
           if (!(file?.size > 0 && file.size <= limit)) throw new Error("Choose a file from 1 byte to 16 MiB.");
+          mediaType = file.type || "application/octet-stream";
           bytes = await file.arrayBuffer();
           hash = await digest(bytes);
         } else if (kind === "url") {
@@ -240,12 +242,12 @@
         if (kind === "archive") {
           artifact = id(fields.get("archive"), "archive object ID");
         } else {
-          key = JSON.stringify(["artifact-transfer", account, source, kind, hash]);
+          key = JSON.stringify(["artifact-transfer", account, source, kind, hash, mediaType]);
           artifact = sessionStorage.getItem(key) || freshId();
           sessionStorage.setItem(key, artifact);
         }
         const root = projectPath(source);
-        const record = root + "/artifacts/" + artifact;
+        let record = root + "/artifacts/" + artifact;
         if (kind === "archive") {
           metadata = await send("GET", record);
         } else if (kind === "url") {
@@ -255,17 +257,24 @@
           });
         } else {
           reservation = root + "/artifact-uploads/" + artifact;
-          const file = fields.get("file");
-          metadata = await send("GET", record).catch(failure => {
+          const absent = failure => {
             if (failure.status !== 404) throw failure;
-          });
+          };
+          metadata = await send("GET", record).catch(absent);
           if (!metadata) {
-            const created = await send("POST", reservation, {
-              size:bytes.byteLength,sha256:hash,media_type:file.type || "application/octet-stream",
+            let snapshot = await send("GET", reservation).catch(absent);
+            if (snapshot?.state === "retired" || (snapshot?.expires_at && snapshot.expires_at * 1000 <= Date.now())) {
+              artifact = freshId();
+              sessionStorage.setItem(key, artifact);
+              reservation = root + "/artifact-uploads/" + artifact;
+              record = root + "/artifacts/" + artifact;
+              snapshot = undefined;
+            }
+            if (!snapshot) snapshot = await send("POST", reservation, {
+              size:bytes.byteLength,sha256:hash,media_type:mediaType,
               provenance:"workspace attachment",retention_policy:"workspace",
             });
-            const snapshot = await send("GET", reservation);
-            for (let position = snapshot.next_position ?? created.next_position ?? 0;
+            for (let position = snapshot.next_position ?? 0;
                  position * chunk < bytes.byteLength; position += 1) {
               await send("PUT", reservation + "/chunks/" + position, bytes.slice(position * chunk,(position + 1) * chunk));
               this.querySelector("progress").value = Math.min(bytes.byteLength,(position+1)*chunk) / bytes.byteLength;
@@ -332,7 +341,7 @@
             graph_version:Number(fields.get("graphVersion"))};
           return this.#link(send, account, reference, route, {artifact_link:reference,graph}, graph);
         });
-        if (!fields.has("conversation")) this.#render([{...metadata,source_project:source,artifact}]);
+        if (!context) this.#render([{...metadata,source_project:source,artifact}]);
         status.textContent = (incomplete ? "Archived object " : "Attached archive object ") + artifact
           + (incomplete ? ". Retry unfinished destinations." : ".");
         form.elements.lease.value = "";
@@ -393,6 +402,7 @@
     }
 
     #render(items, thread) {
+      items = items.map(item => ({...item.metadata, ...item}));
       const context = this.#context;
       const last = this.#selected;
       this.#selected = new Map();
@@ -425,15 +435,17 @@
           });
           row.append(preview,content);
         }
-        if (thread && item.media_type === "text/plain" && item.size <= 4096 && /^[a-f0-9]{64}$/.test(item.sha256)) {
+        if (thread && !item.message && context?.source === item.source_project && item.media_type === "text/plain"
+          && item.size > 0 && item.size <= 4096 && /^[a-f0-9]{64}$/.test(item.sha256)) {
           const label = document.createElement("label");
           label.className = "check";
           const choice = document.createElement("input");
           choice.type = "checkbox";
           choice.checked = last.has(item.id);
-          if (choice.checked) this.#selected.set(item.id, item.sha256);
+          const selected = {source_project:item.source_project,artifact:item.artifact,digest:item.sha256};
+          if (choice.checked) this.#selected.set(item.id, selected);
           choice.addEventListener("change", () => {
-            if (choice.checked) this.#selected.set(item.id, item.sha256);
+            if (choice.checked) this.#selected.set(item.id, selected);
             else this.#selected.delete(item.id);
           });
           label.append(choice, "Share with the model on my next message");
@@ -464,5 +476,12 @@
       for (const checkbox of this.#rows.querySelectorAll('input[type="checkbox"]')) checkbox.checked = false;
     }
   }
+  window.addEventListener("tix-chat-reset", () => {
+    for (const key of Object.keys(sessionStorage)) {
+      if (key.startsWith('["artifact-transfer",') || key.startsWith('["attachment-destination",')) {
+        sessionStorage.removeItem(key);
+      }
+    }
+  });
   customElements.define("workspace-attachments", WorkspaceAttachments);
 })();
