@@ -20,6 +20,12 @@ use super::{
 pub(super) const DEPLOYMENT_OBJECT: &str = "/v1/deployment";
 
 #[derive(Serialize, Deserialize)]
+pub(super) struct HomeAccess {
+    pub(super) project: String,
+    pub(super) principal: String,
+}
+
+#[derive(Serialize, Deserialize)]
 struct SnapshotRequest {
     project: String,
     version: Option<DeploymentVersion>,
@@ -124,6 +130,7 @@ impl Project {
         }
         let mut command = None;
         let mut snapshot_request = None;
+        let mut home_access = None;
         match path.as_str() {
             "/authority" => {
                 let input = request.json::<AuthenticatedRequest>().await?;
@@ -149,6 +156,7 @@ impl Project {
                 let source = input.iam_source;
                 command = Some((input.into_domain(now), origin, source));
             }
+            "/home-access" => home_access = Some(request.json::<HomeAccess>().await?),
             "/authority-snapshot" => {
                 snapshot_request = Some(request.json::<SnapshotRequest>().await?)
             }
@@ -157,7 +165,16 @@ impl Project {
         let outcome = RefCell::new(None);
         let commit = transaction_sync(&self.storage, || {
             let db = Sqlite(&sql);
-            let reply = if let Some(request) = &snapshot_request {
+            let reply = if let Some(request) = &home_access {
+                tixology_domain::authorize_human_home(
+                    &db,
+                    &root,
+                    &request.project,
+                    &request.principal,
+                    unix_seconds(),
+                )
+                .map(|()| Response::empty())
+            } else if let Some(request) = &snapshot_request {
                 let now = unix_seconds();
                 let result = (|| {
                     if request.pending.is_none()

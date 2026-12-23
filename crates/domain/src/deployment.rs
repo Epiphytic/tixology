@@ -5,6 +5,9 @@ pub use iam_agents::require_agent_conversation;
 pub(super) mod iam_decisions;
 #[path = "iam_devices.rs"]
 mod iam_devices;
+#[path = "iam_home.rs"]
+mod iam_home;
+pub use iam_home::{authorize_human_home, is_human_home_project};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -33,14 +36,18 @@ const TREES: [(&str, &str, u8); 3] = [
 
 const LIVE_DEPLOYMENT: &str = "
 WITH RECURSIVE live AS (
-    SELECT * FROM deployment_grants
+    SELECT deployment_grants.*, expires_at AS live_until FROM deployment_grants
     WHERE generation = ?1 AND parent_id IS NULL AND (expires_at IS NULL OR expires_at > ?3)
       AND NOT EXISTS (SELECT 1 FROM deployment_anchors WHERE generation = ?1 AND revoked_at IS NOT NULL)
       AND recipient NOT IN (SELECT principal FROM deployment_revocations)
       AND NOT EXISTS (SELECT 1 FROM deployment_grant_revocations r
                       WHERE r.generation = ?1 AND r.grant_id = deployment_grants.id)
     UNION ALL
-    SELECT g.* FROM live p
+    SELECT g.*, CASE
+        WHEN g.expires_at IS NULL THEN p.live_until
+        WHEN p.live_until IS NULL THEN g.expires_at
+        ELSE min(g.expires_at, p.live_until) END
+    FROM live p
     CROSS JOIN deployment_grants g INDEXED BY deployment_grants_parent ON g.generation = ?1 AND g.parent_id = p.id
     WHERE (g.expires_at IS NULL OR g.expires_at > ?3)
       AND g.recipient NOT IN (SELECT principal FROM deployment_revocations)
@@ -960,6 +967,12 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
     if cold_revoked || revoked(db, &req.principal)? || !is_nostr_principal(&req.principal) {
         return Err(Failure::forbidden());
     }
+    if req.route == "/home" || req.route.starts_with("/home/") {
+        if req.now > req.valid_until {
+            return Err(Failure::new(401, "authentication event expired"));
+        }
+        return iam_home::dispatch(&operation, generation, cold);
+    }
     let segments: Vec<_> = req
         .route
         .strip_prefix('/')
@@ -1229,7 +1242,10 @@ pub fn deployment_snapshot_page(
     let mut grants = Vec::new();
     // The first page can preflight bootstrap. Intermediate pages only transfer
     // revocations. The final page reads grants from the exact committed revision.
-    if next.is_none() || (previous.is_none() && after.is_none()) {
+    if (next.is_none() || (previous.is_none() && after.is_none())) && is_human_home_project(project)
+    {
+        grants = iam_home::grants(db, generation, project, now)?;
+    } else if next.is_none() || (previous.is_none() && after.is_none()) {
         for row in query(
             db,
             &format!("{LIVE_DEPLOYMENT} SELECT live.*, parent.token AS parent_token FROM live
@@ -1244,7 +1260,7 @@ pub fn deployment_snapshot_page(
             }));
         }
     }
-    let secret_managers = if next.is_none() {
+    let secret_managers = if next.is_none() && !is_human_home_project(project) {
         query(
             db,
             "SELECT d.reference, d.manager, d.purpose, d.recipients, d.max_ttl,

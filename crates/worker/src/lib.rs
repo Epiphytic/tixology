@@ -111,7 +111,24 @@ fn configured_jwt(env: &Env) -> std::result::Result<Option<JwtConfig>, ()> {
 #[event(fetch)]
 async fn fetch(request: Request, env: Env, _ctx: Context) -> Result<Response> {
     let url = request.url()?;
-    if !tixology_domain::is_dashboard_web_target(url.path()) {
+    let path = url.path();
+    let private_project = path
+        .strip_prefix("/projects/")
+        .and_then(|suffix| suffix.split_once('/'))
+        .is_some_and(|(project, route)| {
+            tixology_domain::is_human_home_project(project) || route.starts_with("workspace/mount/")
+        });
+    if private_project || path == "/v1/deployment/home" || path.starts_with("/v1/deployment/home/")
+    {
+        let response = match fetch_request(request, env).await {
+            Ok(response) => response,
+            Err(_) => error_response("private workspace unavailable", 503)?,
+        };
+        let headers = response.headers().clone();
+        headers.set("Cache-Control", "private, no-store")?;
+        return Ok(response.with_headers(headers));
+    }
+    if !tixology_domain::is_dashboard_web_target(path) {
         return fetch_request(request, env).await;
     }
     let response = if request.method() != Method::Post || url.query().is_some() {
@@ -375,6 +392,26 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
         }
         if validate_id(project).is_err() {
             return Response::error("Invalid project ID", 400);
+        }
+    }
+
+    if !deployment && tixology_domain::is_human_home_project(project) {
+        if root.is_none() {
+            return error_response("route not found", 404);
+        }
+        let access = deployment::HomeAccess {
+            project: project.into(),
+            principal: principal.clone(),
+        };
+        let check = Request::new_with_init(
+            "https://project.internal/home-access",
+            RequestInit::new()
+                .with_method(Method::Post)
+                .with_body(Some(serde_json::to_string(&access)?.into())),
+        )?;
+        let response = deployment_fetch(&env, check).await?;
+        if response.status_code() != 200 {
+            return Ok(response);
         }
     }
 
