@@ -1,21 +1,137 @@
 """Exercise the accessible workspace chat entry point in Chrome."""
 import argparse
+import subprocess
+from time import perf_counter
 from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 
+from iam_browser import fetch, install_browser_signer, principal, register_passkey
 from iam_passkeys import local_origin
-from run import native, suite_worker
+from run import native, suite_worker, worker
+from signing import build_signer
+
+
+def exercise_signed_chat(browser, origin, cli, fixture_root, profile):
+    signer = build_signer()
+    with browser.new_context(viewport={"width":390,"height":844}, is_mobile=True, has_touch=True) as context:
+        page = context.new_page()
+        page.set_default_timeout(15000)
+        human = principal(signer, origin, 2)
+        owner = principal(signer, origin, 3)
+        deployment = "/v1/deployment"
+
+        def post(path, data=None, actor=2, code=200):
+            return fetch(context, signer, origin, "POST", path, data, actor=actor, status=code)
+
+        post(deployment + "/epochs", {"id":"directory","recipient":owner}, 1, 201)
+        post(deployment + "/agents", {"id":"assistant","name":"Fixture assistant"}, 3, 201)
+        post(deployment + "/agents/assistant/grants", {
+            "id":"chat","principal":human,"actions":["converse"],
+        }, 3, 201)
+        for project in ("work", "second"):
+            post(f"/projects/{project}/bootstrap", actor=3, code=201)
+            post(deployment + "/roles", {
+                "id":project,"parent_id":"directory","recipient":human,
+                "role":"project-administrator","project":project,
+            }, 3, 201)
+        register_passkey(page, context, signer, origin, human)
+        install_browser_signer(page, signer, origin, human, 2, "/")
+        assert page.goto(origin + deployment + "/request").ok
+        page.locator("#account").fill(human)
+        page.get_by_role("button", name="Sign in with a passkey").click()
+        expect(page.locator("#session")).to_contain_text(human)
+        page.get_by_role("button", name="Connect browser signer").click()
+        adapter = fixture_root / "chat-adapter"
+        adapter.write_text("""#!/bin/sh
+IFS= read -r input || test -n "$input" || exit 1
+printf '%s\n' '{"text":"Signed adapter response"}'
+""")
+        adapter.chmod(0o700)
+        home = fixture_root / "cli-home"
+        home.mkdir(mode=0o700)
+        env = {"HOME":str(home), "PATH":"/usr/bin:/bin"}
+
+        for scope in ("personal", "one", "all", "deny"):
+            local = fixture_root / ("listener-" + scope)
+            command = [str(cli.resolve()),"--origin",origin,"human-listener","--root",str(local)]
+            subprocess.run([*command,"init","--engine",str(adapter)], env=env, check=True, timeout=10)
+            start_time = perf_counter()
+            flags = ["--allow-write","--allow-admin"] if scope == "all" else []
+            process = subprocess.Popen([*command,"pair","--print-url",*flags],
+                                       env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                link = process.stdout.readline().strip()
+                assert link.startswith(origin + deployment + "/request#listener="), link
+                assert page.goto(link).ok
+                expect(page.locator("#chat-code")).to_contain_text("Compare")
+                assert "#listener" not in page.url
+                page.get_by_role("button", name="Connect browser signer").click()
+                page.get_by_role("button", name="Confirm matching code").press("Enter")
+                expect(page.locator("#chat-agent")).to_have_value("assistant")
+                page.locator("#chat-scope").select_option("one" if scope == "deny" else scope)
+                if scope == "one":
+                    page.get_by_role("button", name="Find eligible projects").click()
+                    page.locator("#chat-project").select_option("work")
+                if scope == "all":
+                    page.locator("#chat-mode").select_option("admin")
+                page.get_by_role("button", name="Review chat access").click()
+                expect(page.get_by_role("heading", name="Confirm session access")).to_be_visible()
+                assert not any((local / "runs").iterdir())
+                stop = page.get_by_role("button", name="Stop chat")
+                if scope == "deny":
+                    stop.click()
+                    expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
+                    assert not any((local / "runs").iterdir())
+                    continue
+                if scope == "personal":
+                    expect(page.locator("#chat-review-projects")).to_contain_text("home-")
+                if scope == "all":
+                    expect(page.locator("#chat-review-projects")).to_contain_text("work")
+                    expect(page.locator("#chat-review-projects")).to_contain_text("second")
+                    page.get_by_role("button", name="Approve and start chat").click()
+                    expect(page.get_by_role("alert")).to_contain_text("Confirm administrative access")
+                    assert not any((local / "runs").iterdir())
+                    page.locator("#chat-admin-confirm").check()
+                page.get_by_role("button", name="Approve and start chat").click()
+                expect(page.get_by_role("heading", name="Conversation", exact=True)).to_be_visible(timeout=20000)
+                if scope == "all":
+                    page.locator("#chat-target").select_option("second")
+                page.get_by_role("textbox", name="Message", exact=True).fill("Fixture prompt")
+                page.get_by_role("button", name="Send message").click()
+                expect(page.get_by_role("log")).to_contain_text("Signed adapter response", timeout=20000)
+                if profile:
+                    print(f"{scope}: pairing through first reply in {perf_counter() - start_time:.3f}s", flush=True)
+                page.reload()
+                page.get_by_role("button", name="Connect browser signer").click()
+                expect(page.get_by_role("log")).to_contain_text("Signed adapter response")
+                if scope == "all":
+                    page.get_by_role("button", name="Sign out").click()
+                    expect(page.get_by_role("heading", name="Conversation", exact=True)).to_be_hidden()
+                    page.locator("#account").fill(human)
+                    page.get_by_role("button", name="Sign in with a passkey").click()
+                    expect(page.locator("#session")).to_contain_text(human)
+                else:
+                    stop.click()
+                    expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                process.communicate(timeout=10)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", choices=["sqlite", "workerd"], required=True)
     parser.add_argument("--native", type=Path)
+    parser.add_argument("--cli", type=Path)
+    parser.add_argument("--worker-config", type=Path)
+    parser.add_argument("--profile", action="store_true")
     args = parser.parse_args()
-    host = partial(native, executable=args.native) if args.host == "sqlite" else suite_worker()
+    host = partial(native, executable=args.native) if args.host == "sqlite" else (
+        partial(worker, config=args.worker_config) if args.worker_config else suite_worker())
     with TemporaryDirectory() as state, local_origin(host, Path(state)) as origin:
         with sync_playwright() as playwright, playwright.chromium.launch(channel="chrome") as browser:
             page = browser.new_page(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
@@ -27,3 +143,6 @@ if __name__ == "__main__":
             expect(page.get_by_role("region", name="Agent chat")).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             expect(page.get_by_role("button", name="Sign in with a passkey")).to_be_visible()
+            if args.cli:
+                with TemporaryDirectory() as fixture:
+                    exercise_signed_chat(browser, origin, args.cli, Path(fixture).resolve(), args.profile)
