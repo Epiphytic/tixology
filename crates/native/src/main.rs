@@ -255,6 +255,82 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         Err(_) => return error(StatusCode::BAD_REQUEST, "invalid request body"),
     };
     let now = unix_seconds();
+    if target.as_str() == "/passkeys" && parts.method == axum::http::Method::GET {
+        return (
+            [
+                ("content-type", "text/html; charset=utf-8"),
+                ("content-security-policy", tixology_domain::PASSKEY_CSP),
+                ("cache-control", "no-store"),
+            ],
+            tixology_domain::PASSKEY_ASSET,
+        )
+            .into_response();
+    }
+    if let Some(route) = target.as_str().strip_prefix("/v1/passkeys/") {
+        let header = |name| {
+            parts
+                .headers
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+        };
+        if parts
+            .headers
+            .get_all("origin")
+            .iter()
+            .any(|value| value.as_bytes() != server.origin.as_bytes())
+        {
+            return error(StatusCode::FORBIDDEN, "permission denied");
+        }
+        let mut request = tixology_domain::PasskeyRequest {
+            method: parts.method.to_string(),
+            route: format!("/{route}"),
+            body: body.to_vec(),
+            origin: server.origin.clone(),
+            now,
+            signed_account: None,
+            session: None,
+            client: parts
+                .extensions
+                .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+                .map(|peer| passkey_socket_bucket(peer.0.ip())),
+        };
+        if parts.headers.get_all("authorization").iter().count() <= 1 {
+            request.verified_account(header("authorization"));
+        }
+        if parts.headers.get_all("cookie").iter().count() <= 1 {
+            request.read_cookie(header("cookie"));
+        }
+        return match tokio::task::spawn_blocking(move || {
+            server.store.passkey_request(&request, &server.operator)
+        })
+        .await
+        {
+            Ok(Ok(Ok(reply))) => {
+                let mut response = axum::Json(reply.body).into_response();
+                response.headers_mut().insert(
+                    "cache-control",
+                    axum::http::HeaderValue::from_static("no-store"),
+                );
+                if let Some(cookie) = reply.cookie {
+                    response.headers_mut().insert(
+                        "set-cookie",
+                        axum::http::HeaderValue::from_str(&cookie).expect("ASCII passkey cookie"),
+                    );
+                }
+                response
+            }
+            Ok(Ok(Err(failure))) => (
+                StatusCode::from_u16(failure.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                [("cache-control", "no-store")],
+                axum::Json(failure.body),
+            )
+                .into_response(),
+            _ => error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "passkey storage unavailable",
+            ),
+        };
+    }
     let url = format!("{}{target}", server.origin);
     let selection = target
         .as_str()
@@ -530,4 +606,28 @@ fn unix_seconds() -> i64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64
+}
+
+fn passkey_socket_bucket(ip: std::net::IpAddr) -> String {
+    match ip.to_canonical() {
+        std::net::IpAddr::V4(ip) => format!("socket:{ip}"),
+        std::net::IpAddr::V6(ip) => {
+            let network = std::net::Ipv6Addr::from_bits(ip.to_bits() & (u128::MAX << 64));
+            format!("socket:{network}/64")
+        }
+    }
+}
+
+#[cfg(test)]
+mod passkey_quota_tests {
+    use super::passkey_socket_bucket;
+
+    #[test]
+    fn socket_bucket_groups_ipv6_prefixes_and_canonicalizes_mapped_addresses() {
+        let bucket = |ip: &str| passkey_socket_bucket(ip.parse().unwrap());
+        assert_eq!(bucket("2001:db8:1:2::1"), bucket("2001:db8:1:2:aaaa::2"));
+        assert_ne!(bucket("2001:db8:1:2::1"), bucket("2001:db8:1:3::1"));
+        assert_eq!(bucket("192.0.2.1"), bucket("::ffff:192.0.2.1"));
+        assert_ne!(bucket("192.0.2.1"), bucket("192.0.2.2"));
+    }
 }

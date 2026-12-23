@@ -26,6 +26,7 @@ mod keystore;
 mod knowledge;
 mod lifecycle;
 mod oidc;
+mod passkey;
 mod phase_register;
 mod rdf_import;
 mod rdf_preflight;
@@ -548,6 +549,9 @@ produce draft JSON. Use tix add to create a task."#)]
     Signup(human_identity::Signup),
     /// Print public identity information for the selected Nostr signer
     Whoami,
+    /// Confirm a browser passkey registration with a local Nostr signing profile
+    #[command(subcommand)]
+    Passkey(passkey::Command),
     /// Create a Nostr signing identity in native credential storage
     #[command(subcommand)]
     Key(KeyCommand),
@@ -1376,6 +1380,7 @@ impl Command {
             | Self::Pubkey
             | Self::Signup(_)
             | Self::Whoami
+            | Self::Passkey(_)
             | Self::Key(_)
             | Self::Login
             | Self::Logout
@@ -2249,6 +2254,7 @@ fn main() -> ExitCode {
     });
     let given = |name| matches.value_source(name) == Some(ValueSource::CommandLine);
     let ci_profile_explicit = given("profile");
+    let origin_explicit = given("origin");
     let explicit_signer = given("profile") || given("identity_file");
     let explicit_site = given("site");
     let explicit_agent_scope_override =
@@ -2264,6 +2270,19 @@ fn main() -> ExitCode {
         execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
         error.exit()
     });
+    if let Command::Passkey(action) = &options.command {
+        let explicit_origin = options.origin.as_deref().filter(|_| origin_explicit);
+        let explicit_profile = options.profile.as_deref().filter(|_| ci_profile_explicit);
+        #[cfg(target_os = "macos")]
+        keystore::configure_interaction(io::stdin().is_terminal() && io::stderr().is_terminal());
+        return match action.run(&options, explicit_origin, explicit_profile) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                ExitCode::from(code)
+            }
+        };
+    }
     if let Command::Chatgpt(action) = &options.command {
         #[cfg(target_os = "macos")]
         keystore::configure_interaction(io::stdin().is_terminal() && io::stderr().is_terminal());

@@ -203,6 +203,39 @@ impl Store {
         }
     }
 
+    pub fn passkey_request(
+        &self,
+        request: &tixology_domain::PasskeyRequest,
+        operator: &str,
+    ) -> StoreResult<tixology_domain::PasskeyResponse> {
+        let cold = self.cold_root.as_deref();
+        let (name, flags) = if cold.is_some() {
+            (DEPLOYMENT_DB, OPEN_PROJECT)
+        } else {
+            (
+                "passkey-auth.db",
+                OPEN_PROJECT | OpenFlags::SQLITE_OPEN_CREATE,
+            )
+        };
+        let mut connection = open_project(&self.directory.join(name), flags)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(tixology_domain::PASSKEY_MIGRATION)?;
+        let db = Sqlite(&transaction);
+        let result = tixology_domain::dispatch_passkey(&db, request, |account| {
+            if let Some(cold) = cold {
+                tixology_domain::require_passkey_signer(&db, cold, account, crate::unix_seconds())
+            } else if account == operator {
+                Ok(())
+            } else {
+                Err(project_failure(403, "permission denied"))
+            }
+        });
+        if result.is_ok() {
+            transaction.commit()?;
+        }
+        Ok(result)
+    }
+
     pub fn deployment_request(
         &self,
         mut request: Request,
