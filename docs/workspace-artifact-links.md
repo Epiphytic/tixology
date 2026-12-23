@@ -16,7 +16,7 @@ Create uses the existing artifact catalog. Supply a 32-character lowercase hexad
 
 ## Claimed tickets
 
-On a claimed ticket, only the current lease holder can add or detach evidence. Provide the current work revision and lease token, in addition to the source and destination permissions. The mutation creates a new work revision and respects pending and detached review holds. An attachment records the resulting work revision.
+On a claimed ticket, only the current lease holder can add or detach evidence. Provide the current work revision and lease token, in addition to the permissions required for that operation. The mutation creates a new work revision and respects pending and detached review holds. An attachment records the resulting work revision.
 
 ```sh
 tix --project destination artifact attach ticket review source "$ARTIFACT" \
@@ -48,17 +48,23 @@ Graph links bind an exact graph revision. They appear in reverse results while t
 | `GET /artifacts/{id}` | Inspect an artifact |
 | `PUT /nodes/{node}/artifact-links/{link}` | Attach to a ticket or specification node |
 | `GET /nodes/{node}/artifact-links/{link}` | Resolve a node attachment |
+| `POST /nodes/{node}/artifact-links/{link}/reconcile` | Reconcile an interrupted node attachment |
 | `DELETE /nodes/{node}/artifact-links/{link}` | Detach from a node |
 | `PUT /ontology-artifact-links/{link}` | Attach to an ontology graph revision |
 | `GET /ontology-artifact-links/{link}` | Resolve a graph attachment |
+| `POST /ontology-artifact-links/{link}/reconcile` | Reconcile an interrupted graph attachment |
 | `DELETE /ontology-artifact-links/{link}` | Detach from a graph |
 | `GET /artifacts/{id}/reverse-links/{destination-project}` | List accessible reverse links in one destination |
 
 A node attachment body is `{"source_project":"source","artifact":"…","relation":"cites"}`. A graph attachment wraps the same body as `artifact_link` and adds `graph`, such as `{"destination":"/spec/research/","graph_source":"notes","graph_version":1}`. Supported relations are `references`, `cites`, `tracked-as`, and `related-to`.
 
-The signed mutation must pass source catalog read and link authorization and destination read and write authorization. Resolution checks both projects each time. Reverse lookup takes a specific destination project and returns up to 100 visible node and graph links per page. Use **Next links page** in the browser, `tix artifact reverse --after CURSOR`, or `?after=CURSOR` on the signed API. Each cursor advances past the last returned link and each page checks current access. Graph authorization also checks graph references to protected nodes. Resolution returns no result after detachment or retirement of a graph revision. After an inline revision is retired, signers with current source permission and stored destination branch read and write grants can retry an identical attach or detach the old link. Repeating detachment returns the recorded outcome.
+Attach requires source catalog read and link authorization plus destination read and write authorization. Detach requires destination read and write authorization and returns the link ID and detached state. Resolution checks both projects each time. Reverse lookup takes a specific destination project and returns up to 100 visible node and graph links per page. Use **Next links page** in the browser, `tix artifact reverse --after CURSOR`, or `?after=CURSOR` on the signed API. Each cursor advances past the last returned link and each page checks current access. Graph authorization also checks graph references to protected nodes. Resolution returns no result after detachment or retirement of a graph revision. After an inline revision is retired, signers with stored destination branch read and write grants can detach the old link. An identical attach retry also requires current source permission. Repeating detachment returns the recorded outcome.
 
-Each attachment ID is idempotent for its original intent and remains reserved after detachment. Use a new ID to reattach. Each node and exact graph revision supports 64 attachment records over its lifetime, including detached records. Node links survive reopening. Attachment writes observe existing node lifecycle fences. The deployment validates source permission and applies destination authorization inside the destination transaction. Only the destination stores a link, so a failure can be retried without synchronizing independently written reverse records.
+Each attachment ID is idempotent for its original intent and remains reserved after detachment. Use a new ID to reattach. Each node and exact graph revision supports 64 attachment records over its lifetime, including detached records. Node links survive reopening. Attachment writes observe existing node lifecycle fences. The deployment validates source permission and applies destination authorization inside the destination transaction. The source reserves custody before the destination stores the link.
+
+After a failed attach, retry with the original body if the attachment is still wanted. To abandon an uncertain attach, submit the original body to the link's `/reconcile` route with a signed POST. Reconciliation preserves an attachment that already committed and tombstones an absent link ID before releasing its reservation. Use a fresh ID if you later decide to attach again. Repeat a failed reconcile or detach after the source recovers.
+
+Active holds prevent an expired streamed build file from being collected. CI log aliases still expire on the run's independent archive deadline. Files published before source holds are conservatively protected until HAC-16 can establish a complete legacy inventory.
 
 ## Local verification
 

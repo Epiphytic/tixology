@@ -350,3 +350,37 @@ workerd publication took 12.4 ms and the full scenario took 1.84 s. The
 fixture covers duplicate submissions, the two-second project budget,
 lease expiry, cancellation, restart, consent revocation, transcript
 validation, and shutdown of the local adapter on interruption.
+
+### Attachment retention
+
+Ticket and ontology attachments reserve source custody before the destination
+publishes the link. The destination commits the link and its confirmation to
+the same transaction. Detaching requires current destination write authority.
+The destination commits the detach and records the release before attempting
+source cleanup. A source outage or loss of source read access does not block
+detach. Resolving an attachment still checks current access to both projects.
+
+Repeat the original attach or detach after a lost response. For an abandoned
+attach, send a signed `POST` to the attachment URL with `/reconcile` appended and
+the original attach body. An authorized reconciliation preserves an existing
+attachment or records a tombstone for a missing one. Once a missing link is
+tombstoned, use a new link ID for a later attach. Reconciliation retries only
+the exact source entry for that link. An unavailable source can leave a release
+pending until the caller retries.
+
+An active or unconfirmed source hold prevents retirement of an expired streamed
+build file. The normal collector can retire the file after the last hold is
+released. Reservations do not expire on age alone. The migration also protects
+build files published before source holds existed, because a source project
+cannot infer its complete legacy cross-project inventory.
+
+The signed attachment fixture exercised 64 attachments and a rejected
+overflow, then 40 signed reads. One SQLite run took 31.0 s for attachment
+admission and 2.36 s for reads. The local workerd run took 1.87 s and 0.37 s.
+
+```sh
+PYTHONPATH=crates/native/scripts uv run --no-project python -B qa/artifact_links.py --host sqlite --profile
+PYTHONPATH=crates/native/scripts uv run --no-project python -B qa/artifact_links.py --host workerd --profile
+TIX_CI_BUILD_EVIDENCE=1 TIX_CI_SOURCE_HOLDS=1 uv run qa/ticket_ci_receipts.py --sqlite
+TIX_CI_BUILD_EVIDENCE=1 TIX_CI_SOURCE_HOLDS=1 uv run qa/ticket_ci_receipts.py
+```

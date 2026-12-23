@@ -510,9 +510,7 @@ pub(super) fn dispatch(op: &Operation<'_>, origin: &str, parts: &[&str]) -> Resu
                 .filter(|item| item["run_id"] == *run)
                 .ok_or_else(hidden)?;
             let row = binding(op, run)?;
-            if !can_read(op, &item, &row)?
-                || item["deadline"].as_i64().ok_or_else(Failure::internal)? <= op.req.now
-            {
+            if !can_read(op, &item, &row)? || !live_read(op, &item)? {
                 return Err(hidden());
             }
             if item["kind"] != "ci_log" && !published_file(op, &item)? {
@@ -545,12 +543,28 @@ pub(super) fn reserved(op: &Operation<'_>, id: &str) -> Result<bool, Failure> {
     Ok(evidence(op, id)?.is_some())
 }
 
+fn live_read(op: &Operation<'_>, item: &Value) -> Result<bool, Failure> {
+    let deadline = item["deadline"].as_i64().ok_or_else(Failure::internal)?;
+    Ok(deadline > op.req.now
+        || (item["kind"] != "ci_log" && crate::artifact_links::source_held(op, text(item, "id")?)?))
+}
+
+pub(super) fn require_linkable_file(op: &Operation<'_>, id: &str) -> Result<(), Failure> {
+    if let Some(item) = evidence(op, id)?
+        && !live_read(op, &item)?
+    {
+        return Err(hidden());
+    }
+    Ok(())
+}
+
 pub(super) fn upload_access(op: &Operation<'_>, id: &str, write: bool) -> Result<bool, Failure> {
     let Some(item) = evidence(op, id)? else {
         return Ok(false);
     };
     if item["kind"] == "ci_log"
-        || item["deadline"].as_i64().ok_or_else(Failure::internal)? <= op.req.now
+        || (write && item["deadline"].as_i64().ok_or_else(Failure::internal)? <= op.req.now)
+        || (!write && !live_read(op, &item)?)
     {
         return Err(hidden());
     }
@@ -618,12 +632,51 @@ mod tests {
     use rusqlite::Connection;
 
     #[test]
+    fn a_new_attachment_cannot_resurrect_due_unheld_evidence() {
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        db.0.execute_batch(concat!(
+            "PRAGMA foreign_keys=OFF;",
+            include_str!("../../../migrations/0150_workspace_uploads.sql"),
+            include_str!("../../../migrations/0153_build_evidence.sql"),
+            include_str!("../../../migrations/0156_artifact_source_holds.sql"),
+            "INSERT INTO build_evidence VALUES
+              ('file','run','owner','upload','iri','digest',1,'fixture','proof',1,10);",
+        ))
+        .unwrap();
+        let req = crate::Request {
+            method: "POST".into(),
+            route: "/hold".into(),
+            body: vec![],
+            principal: "owner".into(),
+            event_id: "fixture".into(),
+            valid_until: 100,
+            now: 10,
+            operator: "owner".into(),
+        };
+        let op = crate::Operation::new(&db, &req, "source", 10_000_000);
+        assert_eq!(
+            super::require_linkable_file(&op, "file")
+                .unwrap_err()
+                .status,
+            404
+        );
+        db.0.execute(
+            "INSERT INTO artifact_source_holds(artifact,destination,key)
+                      VALUES ('file','destination','hold')",
+            [],
+        )
+        .unwrap();
+        assert!(super::require_linkable_file(&op, "file").is_ok());
+    }
+
+    #[test]
     fn published_payload_retires_only_after_the_last_live_pin() {
         let db = Sqlite(Connection::open_in_memory().unwrap());
         db.0.execute_batch(concat!(
             "CREATE TABLE ticket_ci_runs(run_id TEXT PRIMARY KEY);",
             include_str!("../../../migrations/0150_workspace_uploads.sql"),
             include_str!("../../../migrations/0153_build_evidence.sql"),
+            include_str!("../../../migrations/0156_artifact_source_holds.sql"),
             "INSERT INTO ticket_ci_runs VALUES ('run');
              INSERT INTO workspace_uploads VALUES
               ('item','generation','owner','origin',1,5,'published',NULL,1,'digest','media','fixture','retain',1,0);

@@ -718,7 +718,8 @@ pub fn retire_due(db: &dyn Db, now: i64) -> Result<Vec<(String, Vec<String>)>, F
             &format!(
                 "UPDATE workspace_uploads SET state='retired', cleanup_at=?1
                  WHERE id IN (SELECT e.id FROM build_evidence e JOIN workspace_uploads u ON u.id=e.id
-                   WHERE u.state='published' AND e.kind!='ci_log' AND {}<=?1 ORDER BY e.id LIMIT 8)",
+                   WHERE u.state='published' AND e.kind!='ci_log' AND {} AND {}<=?1 ORDER BY e.id LIMIT 8)",
+                evidence_collectible(db)?,
                 crate::build_evidence::upload_deadline_sql()
             ),
             &[json!(now)],
@@ -784,6 +785,21 @@ fn evidence_schema(db: &dyn Db) -> Result<bool, Failure> {
     .is_empty())
 }
 
+fn evidence_collectible(db: &dyn Db) -> Result<&'static str, Failure> {
+    if query(
+        db,
+        "SELECT 1 FROM sqlite_schema WHERE name IN ('artifact_source_holds','artifact_legacy_holds')",
+        &[],
+    )?
+    .len() != 2
+    {
+        return Ok("0=1");
+    }
+    Ok("NOT EXISTS (SELECT 1 FROM artifact_source_holds hold
+                   WHERE hold.artifact=e.id AND hold.state!='released')
+        AND NOT EXISTS (SELECT 1 FROM artifact_legacy_holds legacy WHERE legacy.artifact=e.id)")
+}
+
 pub fn next_deadline(db: &dyn Db) -> Result<Option<i64>, Failure> {
     let base = query(
         db,
@@ -799,8 +815,8 @@ pub fn next_deadline(db: &dyn Db) -> Result<Option<i64>, Failure> {
     let evidence = query(
         db,
         &format!("SELECT min({}) AS deadline FROM build_evidence e
-                  JOIN workspace_uploads u ON u.id=e.id WHERE u.state='published' AND e.kind!='ci_log'",
-                 crate::build_evidence::upload_deadline_sql()),
+                  JOIN workspace_uploads u ON u.id=e.id WHERE u.state='published' AND e.kind!='ci_log' AND {}",
+                 crate::build_evidence::upload_deadline_sql(), evidence_collectible(db)?),
         &[],
     )?.first().and_then(|row| row["deadline"].as_i64());
     Ok(base.into_iter().chain(evidence).min())
@@ -999,6 +1015,61 @@ mod tests {
         assert_eq!(
             retire_due(&db, 10).unwrap(),
             vec![("generation".into(), vec!["v1/key".into()])]
+        );
+    }
+
+    #[test]
+    fn evidence_retires_only_after_the_last_source_hold() {
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        db.0.execute_batch(concat!(
+            "PRAGMA foreign_keys=OFF;",
+            include_str!("../../../migrations/0150_workspace_uploads.sql"),
+            include_str!("../../../migrations/0153_build_evidence.sql"),
+            include_str!("../../../migrations/0156_artifact_source_holds.sql"),
+            "INSERT INTO artifact_source_holds (artifact,destination,key) VALUES ('one','first','a'),('one','second','b');
+             INSERT INTO workspace_uploads VALUES
+              ('one','generation','owner','origin',1,10,'published',NULL,1,'digest','media','fixture','retain',1,0);
+             INSERT INTO workspace_upload_chunks VALUES ('generation',0,1,'digest','v1/key',1);
+             INSERT INTO build_evidence VALUES
+              ('one','run','owner','upload','iri','digest',1,'fixture','proof',1,10);"
+        )).unwrap();
+        assert!(retire_due(&db, 10).unwrap().is_empty());
+        assert_eq!(next_deadline(&db).unwrap(), None);
+        db.0.execute(
+            "DELETE FROM artifact_source_holds WHERE destination='first'",
+            [],
+        )
+        .unwrap();
+        assert!(retire_due(&db, 11).unwrap().is_empty());
+        db.0.execute(
+            "DELETE FROM artifact_source_holds WHERE destination='second'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            retire_due(&db, 12).unwrap(),
+            vec![("generation".into(), vec!["v1/key".into()])]
+        );
+    }
+
+    #[test]
+    fn migration_holds_existing_evidence_without_a_complete_link_inventory() {
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        db.0.execute_batch(concat!(
+            "PRAGMA foreign_keys=OFF;",
+            include_str!("../../../migrations/0150_workspace_uploads.sql"),
+            include_str!("../../../migrations/0153_build_evidence.sql"),
+            "INSERT INTO workspace_uploads VALUES
+              ('legacy','generation','owner','origin',1,10,'published',NULL,1,'digest','media','fixture','retain',1,0);
+             INSERT INTO build_evidence VALUES
+              ('legacy','run','owner','upload','iri','digest',1,'fixture','proof',1,10);",
+            include_str!("../../../migrations/0156_artifact_source_holds.sql"),
+        )).unwrap();
+        assert!(retire_due(&db, 10_000).unwrap().is_empty());
+        assert_eq!(next_deadline(&db).unwrap(), None);
+        assert_eq!(
+            query(&db, "SELECT artifact FROM artifact_legacy_holds", &[]).unwrap(),
+            vec![json!({"artifact":"legacy"})]
         );
     }
 
