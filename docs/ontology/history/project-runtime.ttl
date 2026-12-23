@@ -1976,7 +1976,9 @@ tx:browserRecordingChange a tx:PullRequest ;
 tx:history tx:includes tx:workspaceRetentionPreviewChange .
 
 tx:workspaceRetentionPreviewChange a tx:PullRequest ;
-    tx:number 723 ; tx:state "open" ;
+    tx:number 723 ; tx:state "merged" ;
+    tx:mergeCommit commit:096347c6277027981abec1fe9057388120e40c56 ;
+    tx:mergedAt "2026-12-23T10:24:09Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/723> ;
     rdfs:label "feat(retention): preview archive deadlines and protect published evidence" ;
     tx:workItem "HAC-16" ;
@@ -1999,3 +2001,21 @@ tx:workspaceRetentionPreviewChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/qa/ticket_ci_receipts.py>,
         <https://github.com/Epiphytic/tixology/blob/d9b4b606cfed5b144424bf22164512eb93976616/docs/workspace-artifact-retention.md>,
         <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/docs/ontology/README.md#find-child-capabilities> .
+
+tx:history tx:includes tx:workspaceStorageFencesChange .
+
+tx:workspaceStorageFencesChange a tx:Change ;
+    rdfs:label "Fence individual workspace keys in their exact storage namespace" ;
+    tx:workItem "HAC-16" ;
+    tx:follows tx:workspaceRetentionPreviewChange ;
+    tx:affects tx:ticketArchiveObjects, tx:workspaceArtifactUploads, tx:repositoryOntologies ;
+    rdfs:comment "Route each fence to the artifact or upload partition so equal keys cannot retire each other. Keep the collector restricted to authorized upload cleanup. Published evidence collection remains paused. Preserve navigation from archive objects to workspace artifacts through inverse partOf. Record the merge of PR 723." ;
+    tx:verification "Native tests raced writes against fences on eight keys per namespace and checked persistence after reopening. At da4ca9e6 the signed qa/workspace_uploads.py fixture exercised 1,048,580 bytes on native SQLite and local workerd. At fbb82ea9 the signed workerd probe took 27 ms, checked raw and prefixed keys and raced a fresh raw key. Freshly signed restart checks rejected late writes to all three markers." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/fbb82ea9895a10bd6e60813f0882cbedf9bf4acf/crates/native/src/ci_archive/streaming.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fbb82ea9895a10bd6e60813f0882cbedf9bf4acf/crates/native/src/ci_archive/storage.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fbb82ea9895a10bd6e60813f0882cbedf9bf4acf/crates/ticket-archive/src/objects.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fbb82ea9895a10bd6e60813f0882cbedf9bf4acf/crates/ticket-archive/src/r2.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fbb82ea9895a10bd6e60813f0882cbedf9bf4acf/crates/worker/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fbb82ea9895a10bd6e60813f0882cbedf9bf4acf/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/fbb82ea9895a10bd6e60813f0882cbedf9bf4acf/qa/workspace_uploads.py>,
+        <https://github.com/Epiphytic/tixology/blob/da4ca9e6374b67e6f2f47b6fb3c44f42c18e59a7/qa/workspace_uploads.py> .
