@@ -1803,3 +1803,16 @@ tx:workspaceArtifactsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/4f6838bb3380addcfc4096b048f425988bc3ceb9/crates/ticket-archive/src/objects.rs>,
         <https://github.com/Epiphytic/tixology/blob/4f6838bb3380addcfc4096b048f425988bc3ceb9/qa/workspace_artifacts.py>,
         <https://github.com/Epiphytic/tixology/blob/0e0a67bde8adc12f0107110ab6852d2a7b545ab6/docs/workspace/artifacts.md> .
+
+tx:history tx:includes tx:workspaceArtifactLinksChange .
+
+tx:workspaceArtifactLinksChange a tx:Change ;
+    rdfs:label "feat(artifacts): link catalog records across projects and ontology revisions" ;
+    tx:workItem "HAC-11" ;
+    tx:follows tx:workspaceArtifactsChange ;
+    tx:affects tx:workspaceArtifacts, tx:workspaceArtifactLinks, tx:repositoryOntologies ;
+    rdfs:comment "Store the attachment only in the destination to avoid synchronizing two independently written records. Keep graph attachments separate from RDF assertions and require the signed link API to check source authority. Record the merge of PR 705." ;
+    tx:verification "Signed API and Chrome checks passed on SQLite and local workerd. The CLI fixture passed on SQLite. Attaching 64 links and checking overflow took 10.113 seconds on SQLite and 0.663 seconds on workerd. The next 32 resolutions and eight reverse lookups took 1.946 and 0.342 seconds respectively, including signing and HTTP." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/597066416063096e8c5a32934a807b649f9c82ed/crates/domain/src/artifact_links.rs>,
+        <https://github.com/Epiphytic/tixology/blob/597066416063096e8c5a32934a807b649f9c82ed/qa/artifact_links.py>,
+        <https://github.com/Epiphytic/tixology/blob/597066416063096e8c5a32934a807b649f9c82ed/docs/workspace-artifact-links.md> .

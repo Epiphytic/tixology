@@ -940,7 +940,9 @@ tx:crossClientAccessQualificationChange a tx:PullRequest ;
 tx:history tx:includes tx:agentDirectoryAccessChange .
 
 tx:agentDirectoryAccessChange a tx:PullRequest ;
-    tx:number 705 ; tx:state "open" ;
+    tx:number 705 ; tx:state "merged" ;
+    tx:mergeCommit commit:d55f3d1e7ed91828b9779c1bc398cdceb2e1e1bd ;
+    tx:mergedAt "2026-12-23T06:13:28Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/705> ;
     rdfs:label "feat(iam): manage agent access through explicit directory grants" ;
     tx:workItem "HAC-02" ;
