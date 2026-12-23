@@ -404,6 +404,7 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         )
         .await;
     }
+    let ci_archive_response = !deployment && ci_archive::Archive::matches(&request);
     match tokio::task::spawn_blocking(move || {
         if deployment {
             server.store.deployment_request(request)
@@ -457,11 +458,18 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
                 }
                 Err(failure) => return domain_error(failure),
             };
-            (
+            let mut response = (
                 StatusCode::from_u16(status).expect("valid domain HTTP status"),
                 Json(body),
             )
-                .into_response()
+                .into_response();
+            if ci_archive_response {
+                response.headers_mut().insert(
+                    axum::http::header::CACHE_CONTROL,
+                    axum::http::HeaderValue::from_static("private, no-store"),
+                );
+            }
+            response
         }
         Ok(Err(failure)) => internal_error(failure),
         Err(failure) => internal_error(failure),
