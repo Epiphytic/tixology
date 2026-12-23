@@ -4869,7 +4869,9 @@ tx:accessAdminCliChange a tx:PullRequest ;
 tx:history tx:includes tx:workerAccessRecoveryChange .
 
 tx:workerAccessRecoveryChange a tx:PullRequest ;
-    tx:number 701 ; tx:state "open" ;
+    tx:number 701 ; tx:state "merged" ;
+    tx:mergeCommit commit:cd0ffa4c39a86fc91dc51e52d5ff42146ae4ac35 ;
+    tx:mergedAt "2026-12-23T02:35:03Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/701> ;
     rdfs:label "feat(agent-turn): guide workers through scoped access recovery" ;
     tx:workItem "IAM-10" ;
