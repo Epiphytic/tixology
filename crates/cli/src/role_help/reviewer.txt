@@ -29,6 +29,16 @@ Read back a detached review
 
   Use the original detached review operation ID to inspect the receipt.
 
+Release a held detached review
+  tix review inspect demo-17
+  tix review resume demo-17 --handoff-operation-id demo-17-hold --operation-id demo-17-resume-1 --evidence blocker-cleared
+  tix review inspect demo-17 --operation-id demo-17-resume-1
+
+  Check next_owner on the hold. The designated next_owner uses the hold's
+  handoff_operation_id and a new operation ID to release it. This requeues
+  the ticket for a new claim. Keep the new operation ID to read the receipt
+  as the signer that submitted the resume.
+
 Record a review decision
   tix workflow review demo-17 ontology \
     --artifact 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef \
