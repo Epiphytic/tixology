@@ -186,6 +186,19 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
             body.extend(chunk);
         }
     }
+    if root.is_some()
+        && method == "GET"
+        && let Some((content_type, asset)) = tixology_domain::iam_browser::asset(&target)
+    {
+        let mut response = Response::ok(asset)?;
+        let headers = response.headers_mut();
+        headers.set("content-type", content_type)?;
+        headers.set("content-security-policy", tixology_domain::iam_browser::CSP)?;
+        headers.set("cache-control", "private, no-store")?;
+        headers.set("referrer-policy", "no-referrer")?;
+        headers.set("x-content-type-options", "nosniff")?;
+        return Ok(response);
+    }
     if target == "/passkeys" && method == "GET" {
         let mut response = Response::ok(tixology_domain::PASSKEY_ASSET)?;
         response
