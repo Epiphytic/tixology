@@ -33,7 +33,7 @@ def exercise(root, binaries):
             return json.loads(result.stdout)
 
         issue("epochs", {"id": "working", "recipient": OPERATOR}, actor=3, expected=201)
-        for index, outcome in enumerate(["cancelled", "denied", "approved"]):
+        for index, outcome in enumerate(["cancelled", "denied", "approved_unverified", "approved"]):
             state = root / f"{index}.state"
             command = ["--origin", origin, "--project", "fixture", "--profile", "guest",
                        "join", "--state", state, "--scope", "/task/", "--permission", "read",
@@ -54,12 +54,16 @@ def exercise(root, binaries):
                 assert cli("access", "cancel", "--state", state)["state"] == outcome
             else:
                 proof = {"kind": "code", "value": handoff["code"]}
-                proposal = {"parent_id": "working", "scope": "/task/", "permissions": ["read"],
+                scope = "/task/narrow/" if outcome == "approved_unverified" else "/task/"
+                proposal = {"parent_id": "working", "scope": scope, "permissions": ["read"],
                             "expires_at": int(time.time()) + 300, "delegable": False}
                 payload = {"proof": proof, "proposal": proposal}
                 preview = issue("requests/preview", payload)
-                decision = issue("requests/decisions", {**payload, "review_digest": preview["review_digest"],
-                                            "decision": outcome, "operation_id": f"op-{index}"}, expected=201)
+                decision = issue("requests/decisions", {
+                    **payload, "review_digest": preview["review_digest"],
+                    "decision": "denied" if outcome == "denied" else "approved",
+                    "operation_id": f"op-{index}",
+                }, expected=201)
             status = cli("access", "status", "--state", state)
             assert status["state"] == outcome, status["state"]
             assert status["access_verified"] == (outcome == "approved")
