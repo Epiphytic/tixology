@@ -151,6 +151,15 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     process.terminate()
                 process.communicate(timeout=10)
 
+        page.evaluate("""account => sessionStorage.setItem('tix-agent-chat', JSON.stringify({
+          account, pairing: 'a'.repeat(64), session: 'expired-session', expires: 1,
+          projects: {work:['/task/']},
+        }))""", human)
+        page.get_by_role("button", name="Connect browser signer").click()
+        expect(page.locator("#chat-status")).to_contain_text("Chat session expired")
+        expect(page.get_by_role("heading", name="Conversation", exact=True)).to_be_hidden()
+        assert page.evaluate("sessionStorage.getItem('tix-agent-chat')") is None
+
         # Browser response fencing is verified independently of backend admission.
         page.get_by_role("button", name="Connect browser signer").click()
         page.evaluate("location.hash = 'listener=' + 'a'.repeat(64) + '&ticket=fixture&code=' + 'b'.repeat(32)")

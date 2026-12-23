@@ -27,6 +27,7 @@
   let busy = false;
   let poll;
   let polling;
+  let disconnected = false;
   const obsolete = Symbol("obsolete chat operation");
 
   const status = text => { byId("chat-status").textContent = text; };
@@ -59,6 +60,7 @@
     clearTimeout(poll);
     busy = false;
     polling = undefined;
+    disconnected = false;
     state = options = manifest = reviewed = invitation = null;
     byId("chat-code").hidden = byId("chat-code-label").hidden = byId("chat-pair").hidden = true;
     byId("chat-compare-code").value = "";
@@ -113,6 +115,7 @@
       }
       catch (error) {
         if (version === generation) {
+          disconnected = true;
           errorMessage(error);
           status("Chat disconnected. Retrying while the session remains active.");
         }
@@ -229,8 +232,11 @@
     }
     const current = await pairing("status");
     if (version !== generation) return;
-    byId("chat-error").textContent = "";
-    byId("chat-access").hidden = true;
+    if (disconnected) {
+      disconnected = false;
+      byId("chat-error").textContent = "";
+      byId("chat-access").hidden = true;
+    }
     if (["stopped", "expired", "denied"].includes(current.state)) {
       clear(current.state === "expired" ? "Pairing expired. Open a new pairing link." : "Chat stopped.");
       return;
@@ -274,8 +280,13 @@
       await openSession(current.worker_proof, version);
     }
     if (version !== generation || !state.session) return;
-    status(current.job?.state === "running" || current.job?.state === "queued"
-      ? "Waiting for the agent’s reply." : "Chat connected to the local listener.");
+    if (["queued", "picked", "running"].includes(current.job?.state)) {
+      status("Waiting for the agent’s reply.");
+    } else if (current.job?.state === "held") {
+      status("The last message has an uncertain outcome. It will not run again automatically.");
+    } else {
+      status("Chat connected to the local listener.");
+    }
     if (state.thread) return readEvents(version);
   }
   async function readEvents(version) {
