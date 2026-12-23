@@ -2217,7 +2217,14 @@ fn main() -> ExitCode {
             execution_trace::begin_recovery(vec!["parse".into()], false);
             execution_trace::finish_recovery(clock, code, true);
         }
-        if code != 0 && arguments.iter().skip(1).any(|arg| arg == "signup") {
+        if code != 0
+            && (1..arguments.len()).any(|index| {
+                arguments[index] == "signup"
+                    && Options::command()
+                        .try_get_matches_from(&arguments[..=index])
+                        .is_ok_and(|matches| matches.subcommand_name() == Some("signup"))
+            })
+        {
             eprintln!("Invalid signup arguments. See tix signup --help.");
             std::process::exit(error.exit_code());
         }

@@ -150,7 +150,7 @@ pub(crate) fn trace_target() -> Result<(Option<String>, Option<String>), CliErro
 }
 
 pub(crate) fn apply_defaults(options: &mut Options) -> Result<(), CliError> {
-    let load_target = !matches!(options.command, Command::Pubkey)
+    let load_target = !matches!(options.command, Command::Pubkey | Command::Whoami)
         && (options.origin.is_none() || options.project.is_none());
     let load_profile = options.profile.is_none() && !has_env_credentials();
     if !load_target && !load_profile {
