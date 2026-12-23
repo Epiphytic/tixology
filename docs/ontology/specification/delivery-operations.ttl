@@ -643,11 +643,6 @@ tx:cliWorkflowCatalog a tx:Capability ;
     rdfs:label "Manage the user-global workflow catalog offline" ;
     rdfs:comment "Add reads bounded UTF-8 input and parses the Turtle before it creates the catalog directory or takes the write lock. It records local provenance. The workflow IRI must be outside the reserved prefixes https://tixology.dev/workflows/ and https://tixology.dev/workflow/. The first prefix covers bundled and unbundled official workflow IRIs. The second prefix covers all engine namespace versions. The CLI also checks these prefixes when it reads a stored local entry.\n\nInspect reports installed entries. The preview discover command reports embedded contracts independently of installation. Preview resolution and verification use the bundle offline without changing installed entries or granting activation. Rehearsal installs locks and pins in a separate local store. Commands that read the installed catalog return a nonzero exit for a corrupt catalog, an unsupported format, engine, vocabulary or provenance, an unknown official workflow IRI, a duplicate IRI and version or a bundled digest conflict. The CLI also rejects unexpected file types at the catalog directory, file and lock paths. Invalid catalog data stays intact. The format and engine versions are both 1. The catalog holds at most 32 entries and 16 MiB of serialized data. Each source is limited to 128 KiB.\n\nInstall and add take the catalog write lock. They add missing entries in one atomic file replacement. The CLI writes and syncs a temporary file in the catalog directory before replacement. On Unix it also syncs the directory. Each installed IRI and version keeps its canonical digest. Adding the same IRI, version and digest leaves the file and its modification time unchanged. A different digest for the same IRI and version returns a nonzero exit and preserves the file. A new version can coexist with existing versions. Local and bundled entries can coexist. A repeated install leaves the file and its modification time unchanged when all bundled versions are present.\n\nInstall and add write only to the user-global catalog. Repository and worktree enrollment retain their usual behavior. Use tix workflow catalog install to explicitly add bundled versions to an existing catalog. Use tix workflow catalog upgrade for consent-based updates. Project activation and changes to tix pins require separate server operations under existing project authority.\n\nInstall, add and inspect return JSON with format_version and entries on success. Each entry contains id (the workflow IRI), version, digest, engine_version, vocabulary and provenance. The source stays in the catalog file. Inspect returns an empty entries array when the catalog is absent and creates no files.\n\nLocal setup checks the origin, project and profile before it creates a catalog. Named site setup checks the target origin and the existing cold-root binding before it creates a catalog. If one of these checks fails, the CLI does not create a catalog. Local tix init and tix init --global install the bundled versions when the catalog file is absent. This step runs before keychain access and service requests. It gives no catalog output. The CLI takes the catalog write lock and checks again that the file is absent before it uses the atomic writer. If the catalog file already exists, this initial installation step leaves it unchanged and does not take the catalog write lock. Compatible bundled versions can be added later with saved consent.\n\nRun tix workflow catalog install to add the bundled workflow versions. Run tix workflow catalog add FILE to add one local Turtle package. Use - in place of FILE to read from standard input. Run tix workflow catalog inspect to read the catalog. These commands run without authentication, a project connection or network access. The catalog path is tixology/workflow-catalog.json under an absolute XDG_CONFIG_HOME, or under .config in an absolute HOME.\n\nThe CLI parses each stored source again and checks the stored IRI, version and canonical digest against that source. For official provenance, the workflow IRI must occur in the bundled inventory. For a version in the current bundle, the digest must also match the bundled digest for that IRI and version. The CLI retains older and newer versions of known official workflows when their sources and metadata pass validation and their engine and vocabulary match the CLI. For these other versions, the official provenance field is a catalog label. Validation proves source consistency and membership in the known IRI list." ;
     rdfs:seeAlso tx:agentWorkflows,
-        tx:cliWorkflowCatalogConsent,
-        tx:workflowCompositionDiscovery,
-        tx:workflowCompositionResolution,
-        tx:workflowCompositionRehearsal,
-        tx:cliWorkflowProjectChoice,
         tx:officialWorkflowSourceInventory,
         tx:w2bInitialSourceInventoryChange,
         tx:workflowPackageValidation,
@@ -777,8 +772,6 @@ tx:codexHookUpgradeReview a tx:Capability ;
         tx:codexHookCacheContinuityChange,
         tx:codexHookTrustErrorEvidenceChange,
         tx:codexHookUpgradeChange,
-        tx:codexMarketplaceRefPinQualification,
-        tx:codexPluginActiveSessionDeferral,
         tx:hostTurnHooks,
         tx:nativeCodexHookUpgradeQualification ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/README.md#install-and-initialize-the-cli>,
@@ -895,8 +888,6 @@ tx:release a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/50959830444> ;
     rdfs:label "Release tooling and operations" ;
     rdfs:comment "The release includes a native service, a Cloudflare Worker, an agent CLI and the identity signer. An operator starts a release at the end of a build phase. Install make before testing version selection in the Ubuntu container. After the labeled release PR merges into main, the checks must pass before the fleet builds four attested CLI binaries. With release signing enabled, GitHub attests the signed macOS binaries. An operator can also sign a local copy after the installer verifies the download. Operators can provision separate named Cloudflare sites and use identities stored in the local operating system credential store. Shared dual-host tests verify a delegated agent claiming a tix, updating a specification, recording an approval, completing the tix and waking the lead's watcher. Selected ordinary pull requests run one targeted smoke job. A release PR receives a separate notes preview. Successful preparation establishes the candidate version and notes. Publication still requires the merge and release checks. Recover interrupted publication from the original run and preserve completed uploads. The release comparison tracks artifact size, native idle RSS and signed operation timings against milestone 1." ;
-    rdfs:seeAlso tx:privateRunnerFleetRecovery,
-        tx:pullRequestReleaseCheckConcurrency ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/publish.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/prepare-release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
@@ -1297,8 +1288,6 @@ tx:cloudflareWriteBudget a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_write_budget.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/write-budget.md> .
 
-tx:secretDelivery rdfs:seeAlso tx:delegatedCredentialHelper .
-
 tx:delegatedCredentialHelper a tx:Capability ;
     rdfs:label "Delegate short-lived credential issuance to a local helper" ;
     tx:partOf tx:secretDelivery ;
@@ -1310,8 +1299,6 @@ tx:delegatedCredentialHelper a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/secrets_runtime/manager.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/secrets_runtime/delegated.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/scoped_secret_recipient.py> .
-
-tx:workerCredentialLifecycle rdfs:seeAlso tx:credentialCleanupAudit .
 
 tx:credentialCleanupAudit a tx:Capability ;
     rdfs:label "Preview credential cleanup from public inventory" ;
@@ -1326,8 +1313,6 @@ tx:credentialCleanupAudit a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/worktree_identities.py> .
 
 tx:localAgentActivityDashboard rdfs:seeAlso tx:workerCredentialLifecycle .
-
-tx:cli rdfs:seeAlso tx:localChatGptConversation .
 
 tx:localChatGptConversation a tx:Capability ;
     rdfs:label "Authorize a local Codex conversation with a ChatGPT plan" ;
@@ -1345,8 +1330,6 @@ tx:localChatGptConversation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/oidc.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/tests/native.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/tests/fixtures/chatgpt.py> .
-
-tx:managedCommandExecution rdfs:seeAlso tx:isolatedCargoBuild .
 
 tx:isolatedCargoBuild a tx:Capability ;
     rdfs:label "Run a signed Cargo choice separately from a local subscription session" ;

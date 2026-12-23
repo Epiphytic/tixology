@@ -58,12 +58,12 @@ def enter_npub(key):
     ])
 
 
-def install_browser_signer(page, signer, origin, key, actor):
+def install_browser_signer(page, signer, origin, key, actor, prefix=REQUESTS):
     signed = []
 
     def sign_event(method, url, body):
         signed.append(method)
-        assert url.startswith(origin + REQUESTS)
+        assert url.startswith(origin + prefix)
         header = signature(signer, origin, method, url.removeprefix(origin),
                            body.encode() if body is not None else None, actor)
         return json.loads(base64.b64decode(header.split()[1]))

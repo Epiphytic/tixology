@@ -1,5 +1,7 @@
 #[path = "access_admin.rs"]
 mod admin;
+#[path = "access_agents.rs"]
+mod agents;
 
 use std::{
     fs::{File, OpenOptions},
@@ -76,6 +78,9 @@ pub(crate) enum Command {
     Cancel(Follow),
     #[command(flatten)]
     Admin(admin::Command),
+    /// Manage deployment agent directory access
+    #[command(subcommand)]
+    Agent(agents::Command),
 }
 
 pub(crate) enum Action<'a> {
@@ -146,6 +151,9 @@ impl Action<'_> {
         explicit: bool,
         explicit_target: bool,
     ) -> Result<(), CliError> {
+        if let Self::Access(Command::Agent(command)) = self {
+            return command.run(options);
+        }
         if let Self::Access(Command::Admin(command)) = self {
             return command.run(options, explicit_target);
         }
@@ -168,7 +176,7 @@ impl Action<'_> {
                 timeout_seconds,
             }) => follow_request(follow, options, Some(*timeout_seconds), false),
             Self::Access(Command::Cancel(follow)) => follow_request(follow, options, None, true),
-            Self::Access(Command::Admin(_)) => unreachable!(),
+            Self::Access(Command::Admin(_) | Command::Agent(_)) => unreachable!(),
         }
     }
 }
