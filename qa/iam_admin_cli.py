@@ -25,14 +25,16 @@ from run import native
 
 
 def exercise(root, binaries):
-    def command(profile, *args, data="", rejected=False):
+    def command(profile, *args, data="", rejected=False, project="fixture"):
         source = ["--identity-file", profile] if isinstance(profile, Path) else ["--profile", profile]
         process = subprocess.run(
             [binaries / "tix", *source, "--origin", origin,
-             "--project", "fixture", *args],
+             "--project", project, *args],
             input=data, text=True, cwd=root, capture_output=True, timeout=15,
         )
         output = process.stdout + process.stderr
+        if args[:2] in (("access", "inspect"), ("access", "pending")):
+            assert "\u202e" not in output and "\u009b" not in output
         assert not any(secret in output for secret in protected)
         assert (process.returncode != 0) == rejected, (args[:2], process.returncode, process.stderr[:180])
         return None if rejected else json.loads(process.stdout)
@@ -49,7 +51,7 @@ def exercise(root, binaries):
         state = root / "request"
         handoff = root / "proof"
         receipt = command("guest", "join", "--state", state, "--handoff-file", handoff,
-                          "--scope", "/task/", "--permission", "read", "--reason", "Qualification")
+                          "--scope", "/task/", "--permission", "read", "--reason", "Qualification\u202e\u009b")
         private = json.loads(handoff.read_text())
         protected.extend([private["approval_url"], private["code"], private["approval_url"].split("#access=")[1]])
         request_id = receipt["request_id"]
@@ -77,7 +79,13 @@ def exercise(root, binaries):
         admin("approve", *proof, *proposal, "--confirm-digest", "0" * 64,
               "--operation-id", "stale", data=request_id + "\n", rejected=True)
         assert command("guest", "access", "status", "--state", state)["state"] == "pending"
+        admin("approve", *proof, *proposal, *confirmation, data=request_id + "\n",
+              project="other", rejected=True)
         decision = admin("approve", *proof, *proposal, *confirmation, data=request_id + "\n")
+        replay = admin("approve", *proof, *proposal, *confirmation, data=request_id + "\n")
+        assert decision == replay
+        admin("approve", *proof, *proposal, *confirmation, data=request_id + "\n",
+              project="other", rejected=True)
         assert command("guest", "access", "status", "--state", state)["access_verified"]
         assert decision["grant"]["id"] in json.dumps(admin("list"))
 
@@ -93,8 +101,9 @@ def exercise(root, binaries):
                              "--handoff-file", root / "denial-proof", "--scope", "/task/",
                              "--permission", "read", "--reason", "Temporary")["request_id"]
         review = admin("inspect", *proof, *proposal, data=request_id + "\n")
-        admin("deny", *proof, *proposal, "--operation-id", "decision-2",
-              "--confirm-digest", review["review_digest"], data=request_id + "\n")
+        deny = [*proof, *proposal, "--operation-id", "decision-2", "--confirm-digest", review["review_digest"]]
+        denial = admin("deny", *deny, data=request_id + "\n")
+        assert denial == admin("deny", *deny, data=request_id + "\n")
         assert command("guest", "access", "status", "--state", denied)["state"] == "denied"
 
         recipient = command("worker", "signup")["public_key"]
