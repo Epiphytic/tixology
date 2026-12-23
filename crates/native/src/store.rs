@@ -885,9 +885,19 @@ fn maintain_workspace_uploads(
         uploads::retire_due(&Sqlite(&transaction), now).map_err(|error| error.body.to_string())?;
     transaction.commit()?;
     for (generation, keys) in due {
-        let complete = keys.iter().all(|key| archive.fence_upload(key));
-        uploads::cleanup_checked(&Sqlite(&connection), &generation, now, complete)
-            .map_err(|error| error.body.to_string())?;
+        let expected = keys.len();
+        let fenced: Vec<_> = keys
+            .into_iter()
+            .filter(|key| archive.fence_upload(key))
+            .collect();
+        uploads::cleanup_checked(
+            &Sqlite(&connection),
+            &generation,
+            now,
+            &fenced,
+            fenced.len() != expected,
+        )
+        .map_err(|error| error.body.to_string())?;
     }
     uploads::next_deadline(&Sqlite(&connection)).map_err(|error| error.body.to_string().into())
 }

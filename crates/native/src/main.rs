@@ -240,7 +240,8 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
     }
     let method = parts.method.as_str();
     let limit = tixology_domain::request_body_limit(method, target.as_str());
-    if let Some(value) = parts.headers.get("content-length")
+    if tixology_domain::workspace_uploads::chunk_target(method, target.as_str())
+        && let Some(value) = parts.headers.get("content-length")
         && value
             .to_str()
             .ok()

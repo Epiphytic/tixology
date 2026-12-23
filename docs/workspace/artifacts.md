@@ -129,7 +129,8 @@ The native maintenance timer and worker alarms retire expired sessions and
 replace their encrypted objects with zero-byte markers at the same opaque
 keys. Conditional writes cannot replace these markers, including a provider put
 that completes after a timeout. After the backend confirms all markers, the
-catalog removes the chunk rows and releases the byte reservation. It retains
+catalog removes the chunk rows and releases the byte reservation. Cleanup
+persists progress in batches of at most eight keys per upload. It retains
 a retired identifier and one zero-byte storage marker per reserved chunk. The
 markers consume storage object metadata and carry no payload. Completed
 cleanup does not schedule further alarms.

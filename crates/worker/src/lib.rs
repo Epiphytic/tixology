@@ -176,10 +176,13 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
         .ok_or_else(|| Error::from("Missing request target"))?;
     let method = request.method().to_string();
     let limit = tixology_domain::request_body_limit(&method, &target);
-    let body = match bounded_request_body(&mut request, limit).await? {
-        Ok(bytes) => bytes,
-        Err(status) => return request_body_error(status),
-    };
+    let body =
+        match bounded_request_body(&mut request, limit, uploads::chunk_target(&method, &target))
+            .await?
+        {
+            Ok(bytes) => bytes,
+            Err(status) => return request_body_error(status),
+        };
     if root.is_some()
         && method == "GET"
         && let Some((content_type, asset)) = tixology_domain::iam_browser::asset(&target)
@@ -481,12 +484,14 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
 async fn bounded_request_body(
     request: &mut Request,
     limit: usize,
+    check_length: bool,
 ) -> Result<std::result::Result<Vec<u8>, u16>> {
-    if request
-        .headers()
-        .get("content-length")?
-        .and_then(|value| value.parse::<u64>().ok())
-        .is_some_and(|length| length > limit as u64)
+    if check_length
+        && request
+            .headers()
+            .get("content-length")?
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_some_and(|length| length > limit as u64)
     {
         return Ok(Err(413));
     }
@@ -688,7 +693,7 @@ impl DurableObject for Project {
                 {
                     return error_response("route not found", 404);
                 }
-                input.body = match bounded_request_body(&mut request, uploads::CHUNK).await? {
+                input.body = match bounded_request_body(&mut request, uploads::CHUNK, true).await? {
                     Ok(bytes) => bytes,
                     Err(status) => return request_body_error(status),
                 };

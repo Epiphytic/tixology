@@ -4,7 +4,7 @@ use futures_util::{
     stream,
 };
 use std::{future::Future, time::Duration};
-use tixology_domain::{Failure, workspace_uploads as uploads};
+use tixology_domain::workspace_uploads as uploads;
 use tixology_ticket_archive::{ArchiveError, objects::ObjectStore, r2::UploadBucket};
 use worker::{Delay, Response, Result, SqlStorage, js_sys};
 
@@ -12,20 +12,6 @@ use crate::{
     AuthenticatedRequest, AuthoritySnapshot, Project, Sqlite, archive, database_error,
     error_response, failure_response, project_deadline, rearm, unix_seconds,
 };
-
-async fn deadline<T>(
-    operation: impl Future<Output = std::result::Result<T, Failure>>,
-) -> std::result::Result<T, Failure> {
-    match select(
-        std::pin::pin!(operation),
-        Delay::from(Duration::from_secs(10)),
-    )
-    .await
-    {
-        Either::Left((value, _)) => value,
-        Either::Right(_) => Err(uploads::unavailable()),
-    }
-}
 
 struct TimedUploadBucket<'a>(UploadBucket<'a>);
 
@@ -136,14 +122,22 @@ pub(super) async fn dispatch(
         Ok(prepared) => prepared,
         Err(error) => return failure_response(error),
     };
-    let next = project_deadline(&db, project.compaction_wake_floor())?;
-    rearm(
-        &project.storage,
-        next,
-        project.next_watch_deadline(),
-        project.mirror_interval(),
-    )
-    .await?;
+    if matches!(route, uploads::Route::Begin(..) | uploads::Route::Abort(..))
+        && let Some(next) = project_deadline(&db, project.compaction_wake_floor())?
+        && project
+            .storage
+            .get_alarm()
+            .await?
+            .is_none_or(|armed| armed > next * 1000)
+    {
+        rearm(
+            &project.storage,
+            Some(next),
+            project.next_watch_deadline(),
+            project.mirror_interval(),
+        )
+        .await?;
+    }
     if let uploads::Prepared::Immediate(value) = prepared {
         return response(uploads::Output::Metadata(value));
     }
@@ -194,23 +188,31 @@ pub(super) async fn dispatch(
 pub(super) async fn collect(project: &Project, due: Vec<(String, Vec<String>)>) {
     let bucket = project.env.bucket(archive::BUCKET).ok();
     for (generation, keys) in due {
-        let complete = if let Some(bucket) = &bucket {
+        let expected = keys.len();
+        let fenced = if let Some(bucket) = &bucket {
             let store = UploadBucket(bucket);
-            deadline(async {
-                let results = stream::iter(keys.iter().map(|key| store.fence(key)))
-                    .buffer_unordered(8)
-                    .collect::<Vec<_>>()
-                    .await;
-                Ok(results.into_iter().all(|result| result.is_ok()))
-            })
+            stream::iter(keys.into_iter().map(|key| {
+                let store = &store;
+                async move { storage_deadline(store.fence(&key)).await.ok().map(|()| key) }
+            }))
+            .buffer_unordered(8)
+            .filter_map(std::future::ready)
+            .collect::<Vec<_>>()
             .await
-            .unwrap_or(false)
         } else {
-            false
+            Vec::new()
         };
         let _order = project.transaction_order.lock().await;
         let sql = project.storage.sql();
-        if uploads::cleanup_checked(&Sqlite(&sql), &generation, unix_seconds(), complete).is_err() {
+        if uploads::cleanup_checked(
+            &Sqlite(&sql),
+            &generation,
+            unix_seconds(),
+            &fenced,
+            fenced.len() != expected,
+        )
+        .is_err()
+        {
             worker::console_error!("artifact upload cleanup progress unavailable");
         }
     }

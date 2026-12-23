@@ -94,6 +94,16 @@ pub fn route<'a>(method: &str, target: &'a str) -> Option<Route<'a>> {
     None
 }
 
+pub fn chunk_target(method: &str, target: &str) -> bool {
+    let Some(project) = target.strip_prefix("/projects/") else {
+        return false;
+    };
+    let Some(path) = project.find('/').map(|offset| &project[offset..]) else {
+        return false;
+    };
+    matches!(route(method, path), Some(Route::Chunk(..)))
+}
+
 fn position(tail: &str) -> Option<usize> {
     let value = tail.strip_prefix("chunks/")?;
     let index = value.parse::<usize>().ok()?;
@@ -527,7 +537,7 @@ pub fn retire_due(db: &dyn Db, now: i64) -> Result<Vec<(String, Vec<String>)>, F
          ORDER BY cleanup_attempts, cleanup_at, generation LIMIT 8",
         &[json!(now)])?.into_iter().map(|row| {
         let generation = row["generation"].as_str().ok_or_else(Failure::internal)?.to_owned();
-        let keys = query(db, "SELECT object_key FROM workspace_upload_chunks WHERE generation=?1",
+        let keys = query(db, "SELECT object_key FROM workspace_upload_chunks WHERE generation=?1 ORDER BY position LIMIT 8",
             &[json!(generation)])?.into_iter()
             .map(|row| row["object_key"].as_str().map(str::to_owned).ok_or_else(Failure::internal))
             .collect::<Result<Vec<_>,_>>()?;
@@ -542,31 +552,34 @@ pub fn cleanup_checked(
     db: &dyn Db,
     generation: &str,
     now: i64,
-    complete: bool,
+    fenced: &[String],
+    failed: bool,
 ) -> Result<(), Failure> {
-    if complete {
-        // Both a crash between these statements and a repeated cleanup retain
-        // the reservation until all physical payloads are fenced.
-        query(
-            db,
-            "DELETE FROM workspace_upload_chunks WHERE generation IN
-             (SELECT generation FROM workspace_uploads WHERE generation=?1 AND state='retired')",
-            &[json!(generation)],
-        )?;
-        query(
-            db,
-            "UPDATE workspace_uploads SET cleanup_at=NULL, size=0, sha256='', media_type='',
-             provenance='', retention_policy='' WHERE generation=?1 AND state='retired'",
-            &[json!(generation)],
-        )?;
-    } else {
-        query(
-            db,
-            "UPDATE workspace_uploads SET cleanup_at=?2 WHERE generation=?1
-             AND state='retired' AND cleanup_at IS NOT NULL",
-            &[json!(generation), json!(now + CLEANUP_RETRY_SECONDS)],
-        )?;
-    }
+    // Delete only positively fenced pointers. A crash here retains the full
+    // reservation until the final key has been fenced and removed.
+    query(
+        db,
+        "DELETE FROM workspace_upload_chunks WHERE generation IN
+         (SELECT generation FROM workspace_uploads WHERE generation=?1 AND state='retired')
+         AND object_key IN (SELECT value FROM json_each(?2))",
+        &[json!(generation), json!(json!(fenced).to_string())],
+    )?;
+    query(
+        db,
+        "UPDATE workspace_uploads SET cleanup_at=NULL, size=0, sha256='', media_type='',
+         provenance='', retention_policy='' WHERE generation=?1 AND state='retired'
+         AND NOT EXISTS (SELECT 1 FROM workspace_upload_chunks WHERE generation=?1)",
+        &[json!(generation)],
+    )?;
+    query(
+        db,
+        "UPDATE workspace_uploads SET cleanup_at=?2 WHERE generation=?1
+         AND state='retired' AND cleanup_at IS NOT NULL",
+        &[
+            json!(generation),
+            json!(now + if failed { CLEANUP_RETRY_SECONDS } else { 1 }),
+        ],
+    )?;
     Ok(())
 }
 
@@ -779,16 +792,67 @@ mod tests {
             409
         );
         assert!(context.read("one", 0).is_err());
-        cleanup_checked(&db, "generation", 11, false).unwrap();
+        cleanup_checked(&db, "generation", 11, &[], true).unwrap();
         assert_eq!(context.quota(limits).unwrap()["reserved_bytes"], 1);
         assert!(retire_due(&db, 20).unwrap().is_empty());
         assert_eq!(retire_due(&db, 21).unwrap(), batch);
-        cleanup_checked(&db, "generation", 22, true).unwrap();
+        cleanup_checked(&db, "generation", 22, &batch[0].1, false).unwrap();
         assert_eq!(context.quota(limits).unwrap()["reserved_bytes"], 0);
         assert!(retire_due(&db, 10_000).unwrap().is_empty());
         assert_eq!(next_deadline(&db).unwrap(), None);
         assert!(context.at(&original, 0).unwrap().is_none());
         assert!(claimed(&db, "one").unwrap());
+    }
+
+    #[test]
+    fn retired_generation_cleanup_limits_key_work_per_batch() {
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        db.0.execute_batch(include_str!(
+            "../../../migrations/0150_workspace_uploads.sql"
+        ))
+        .unwrap();
+        db.0.execute_batch(
+            "INSERT INTO workspace_uploads VALUES
+             ('one','generation','owner','origin',1,10,'active',NULL,16,'digest','media','fixture','retain',1,0);
+             WITH RECURSIVE positions(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM positions WHERE n<15)
+             INSERT INTO workspace_upload_chunks
+             SELECT 'generation',n,1,'digest','opaque-key-'||n,1 FROM positions;",
+        ).unwrap();
+        let first = retire_due(&db, 10).unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].1.len(), 8);
+        let limits = Limits {
+            quota: 16,
+            file: 16,
+            ttl: 60,
+        };
+        let request = Request {
+            method: "GET".into(),
+            route: "/fixture".into(),
+            body: vec![],
+            principal: "owner".into(),
+            event_id: String::new(),
+            valid_until: 99,
+            now: 10,
+            operator: "owner".into(),
+        };
+        let context = Context {
+            operation: Operation::new(&db, &request, "fixture", 10_000_000),
+            origin: "origin",
+        };
+        cleanup_checked(&db, "generation", 10, &first[0].1[..4], true).unwrap();
+        assert_eq!(context.quota(limits).unwrap()["reserved_bytes"], 16);
+        assert!(retire_due(&db, 19).unwrap().is_empty());
+        let second = retire_due(&db, 20).unwrap();
+        assert_eq!(second[0].1.len(), 8);
+        assert_eq!(second[0].1[0], "opaque-key-4");
+        cleanup_checked(&db, "generation", 20, &second[0].1, false).unwrap();
+        assert_eq!(context.quota(limits).unwrap()["reserved_bytes"], 16);
+        let third = retire_due(&db, 21).unwrap();
+        assert_eq!(third[0].1.len(), 4);
+        cleanup_checked(&db, "generation", 21, &third[0].1, false).unwrap();
+        assert_eq!(context.quota(limits).unwrap()["reserved_bytes"], 0);
+        assert_eq!(next_deadline(&db).unwrap(), None);
     }
 
     #[test]
@@ -802,12 +866,14 @@ mod tests {
             "WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<2500)
              INSERT INTO workspace_uploads
               (id,generation,owner,origin,created_at,expires_at,state,size,sha256,media_type,provenance,retention_policy,key_version)
-             SELECT n,n,'owner','origin',1,10,'active',1,'digest','media','fixture','retain',1 FROM ids;",
+             SELECT n,n,'owner','origin',1,10,'active',1,'digest','media','fixture','retain',1 FROM ids;
+             INSERT INTO workspace_upload_chunks
+             SELECT generation,0,1,'digest','opaque-key-'||generation,1 FROM workspace_uploads;",
         ).unwrap();
         let first = retire_due(&db, 10).unwrap();
         assert_eq!(first.len(), 8);
         for (generation, _) in &first {
-            cleanup_checked(&db, generation, 10, false).unwrap();
+            cleanup_checked(&db, generation, 10, &[], true).unwrap();
         }
         let mut count = 0;
         loop {
@@ -822,8 +888,8 @@ mod tests {
                     .all(|item| !first.contains(item))
             );
             count += pending.len();
-            for (generation, _) in pending {
-                cleanup_checked(&db, &generation, 20, true).unwrap();
+            for (generation, keys) in pending {
+                cleanup_checked(&db, &generation, 20, &keys, false).unwrap();
             }
         }
         assert_eq!(count, 2500);
