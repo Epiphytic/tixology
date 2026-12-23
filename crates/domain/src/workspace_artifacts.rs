@@ -226,7 +226,7 @@ fn insert(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
          ON CONFLICT(id) DO NOTHING",
         &[
-            json!(metadata.id), json!(metadata.owner), json!(metadata.created_at),
+            json!(metadata.id), json!(metadata.owner), json!(metadata.origin), json!(metadata.created_at),
             json!(metadata.provenance), json!(metadata.url), json!(metadata.media_type),
             json!(metadata.size), json!(metadata.sha256), json!(metadata.retention_policy),
             json!(pointer.map(|p| &p.key)), json!(pointer.map(|p| p.key_version)),
