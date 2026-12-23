@@ -853,12 +853,12 @@ tx:deploymentAccessRequestsChange a tx:PullRequest ;
     rdfs:label "feat(iam): accept signed enrollment and elevation requests" ;
     tx:workItem "IAM-03" ;
     tx:affects tx:deploymentAuthority, tx:deploymentAccessRequests, tx:repositoryOntologies ;
-    rdfs:comment "Bind requests to the signing principal and advertised origin. Keep the review proof separate from authority. IAM-05 owns the reviewer authorization endpoint and atomic grant and audit writes. Reconcile cold-root rotation before handling an access request and run signed request fixtures in both host conformance targets. Record the merges of PRs 692 and 693. Combine same-subject comments to free 33 specification statements with all paragraphs and links preserved." ;
-    tx:verification "Signed SQLite and local workerd parity checks passed on the combined deployment role and request implementation. The fixture seeded approved and denied rows offline and verified requester-only status after restart with no grants. Rust tests exercised the internal decision transition. All 26 action tests and eight split QA tests passed." ;
+    rdfs:comment "Bind requests to the signing principal and advertised origin. Keep the review proof separate from authority. IAM-05 owns the reviewer authorization endpoint and atomic grant and audit writes. Reconcile cold-root rotation before handling an access request and run signed request fixtures in both host conformance targets. Reserve capacity for existing grant holders, charge new ungranted submissions by transport source and bound cleanup of stale requests. Record the merges of PRs 692 and 693. Combine same-subject comments to free 33 specification statements with all paragraphs and links preserved." ;
+    tx:verification "Signed SQLite and local workerd parity checks passed on the combined deployment role and request implementation. The fixture seeded approved and denied rows offline and verified requester-only status after restart with no grants. Rust tests exercised the internal decision transition. Source quotas, reserved capacity and stale request cleanup passed on SQLite and workerd. All 26 action tests and eight split QA tests passed." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/694>,
-        <https://github.com/Epiphytic/tixology/blob/b377a9384961d484cf7205adb1dab6b5307c9308/Makefile>,
-        <https://github.com/Epiphytic/tixology/blob/b377a9384961d484cf7205adb1dab6b5307c9308/docs/iam-requests.md>,
-        <https://github.com/Epiphytic/tixology/blob/b377a9384961d484cf7205adb1dab6b5307c9308/crates/domain/src/iam_requests.rs>,
-        <https://github.com/Epiphytic/tixology/blob/b377a9384961d484cf7205adb1dab6b5307c9308/migrations/deployment.sql>,
-        <https://github.com/Epiphytic/tixology/blob/b377a9384961d484cf7205adb1dab6b5307c9308/crates/domain/tests/actions.rs>,
-        <https://github.com/Epiphytic/tixology/blob/b377a9384961d484cf7205adb1dab6b5307c9308/qa/iam_requests.py> .
+        <https://github.com/Epiphytic/tixology/blob/f1acc5ed180582c9c48ae30d01d4a0b9157d8545/Makefile>,
+        <https://github.com/Epiphytic/tixology/blob/f1acc5ed180582c9c48ae30d01d4a0b9157d8545/docs/iam-requests.md>,
+        <https://github.com/Epiphytic/tixology/blob/f1acc5ed180582c9c48ae30d01d4a0b9157d8545/crates/domain/src/iam_requests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f1acc5ed180582c9c48ae30d01d4a0b9157d8545/migrations/deployment.sql>,
+        <https://github.com/Epiphytic/tixology/blob/f1acc5ed180582c9c48ae30d01d4a0b9157d8545/crates/domain/tests/actions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f1acc5ed180582c9c48ae30d01d4a0b9157d8545/qa/iam_requests.py> .
