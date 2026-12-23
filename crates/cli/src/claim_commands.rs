@@ -106,8 +106,9 @@ impl ReferenceCommand {
 pub(crate) enum TicketCommand {
     /// Submit a revision based on the ticket revision you read
     ///
-    /// For a claimed ticket, use the originating enrolled checkout or pass --token-file
-    /// with the current lease under its signer. On HTTP 409, reread the revision and compare
+    /// For a claimed ticket, the lease holder uses the originating enrolled checkout or
+    /// passes --token-file with the current lease. A delegation-chain writer omits the lease
+    /// token and runs outside any bound lease. On HTTP 409, reread the revision and compare
     /// the tix context .environment.principal with the tix status ID .claimant.
     Revise {
         id: String,

@@ -493,7 +493,7 @@ fn operator_hint(
                 && body().is_some_and(|body| body["kind"] == "dependency_edit") =>
         {
             Some(
-                "Check the ticket status and refresh the graph preview. Graph suggest requires an eligible unclaimed ordinary task. For an authorized lease-aware ticket revision, see tix revise --help.",
+                "Check the ticket status and refresh the graph preview. Graph suggest requires an eligible unclaimed ordinary task. For an authorized claimed dependency edit, use POST /edges with revision. The lease holder supplies token. A delegation-chain writer omits token.",
             )
         }
         StatusCode::CONFLICT
@@ -502,7 +502,7 @@ fn operator_hint(
                 && body().is_some_and(|body| body["revision"].is_u64()) =>
         {
             Some(
-                "Reread the ticket revision and status. For a claimed ticket, use the originating enrolled checkout and the current lease under its signer.",
+                "Reread the ticket revision and status. For a claimed ticket, the lease holder uses the originating enrolled checkout and current lease. An authorized delegation-chain writer omits the lease token.",
             )
         }
         StatusCode::CONFLICT

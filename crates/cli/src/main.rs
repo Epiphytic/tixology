@@ -420,7 +420,8 @@ enum Command {
     Preflight(doctor::preflight::Args),
     /// Capture a finding under an authorized parent
     ///
-    /// A creation receipt records capture. An authorized acceptor runs tix accept ID before claim.
+    /// A creation receipt records capture. Standalone tasks may be accepted automatically.
+    /// For a phase task or pending policy, an authorized acceptor completes acceptance before claim.
     /// For a proposal receipt, have an authorized writer run tix approve PROPOSAL first.
     #[command(visible_aliases = ["report", "finding"])]
     Add(agent::add::CaptureArgs),

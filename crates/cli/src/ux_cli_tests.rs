@@ -401,8 +401,8 @@ fn ux_help_names_the_next_authorized_action() {
             "[.visibility, .reason, .stages.build.ready]",
         ),
         (&["phase", "append"][..], "tix accept ID"),
-        (&["add"][..], "tix accept ID"),
-        (&["graph", "suggest"][..], "tix revise"),
+        (&["add"][..], "pending policy"),
+        (&["graph", "suggest"][..], "POST /edges with revision"),
         (&["review", "resume"][..], "reassignment"),
         (&["agent", "list"][..], "tix-agentd"),
     ] {
@@ -417,4 +417,21 @@ fn ux_help_names_the_next_authorized_action() {
         .to_string();
         assert!(help.contains(hint), "{args:?}: {help}");
     }
+}
+
+#[test]
+fn depends_on_is_repeatable_and_specific_to_phase_append() {
+    let flags = ["--depends-on", "first", "--depends-on", "second"];
+    assert!(
+        Options::try_parse_from(
+            ["tix", "phase", "append", "release", "task", "Title"]
+                .into_iter()
+                .chain(flags)
+        )
+        .is_ok()
+    );
+    assert!(
+        Options::try_parse_from(["tix", "create", "task", "Title"].into_iter().chain(flags))
+            .is_err()
+    );
 }

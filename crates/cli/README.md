@@ -248,17 +248,31 @@ again before you prepare a replacement.
 
 Use `tix add "Finding title"` in a bound turn or supply `--parent ID`.
 The aliases `tix finding` and `tix report` accept the same arguments.
-A creation receipt records capture. An authorized acceptor runs `tix accept ID`
-before claim. The same acceptance step applies to `tix phase append`. If
+A creation receipt records capture. Standalone tasks may be accepted automatically.
+Check `tix status ID`. Phase tasks and tasks with pending policy need the
+appropriate acceptance step before claim. If
 capture returns a proposal, an authorized writer first runs
 `tix approve PROPOSAL_ID`. For dependencies on an ordinary unclaimed task,
 preview with `tix graph check --proposed FILE --json` and submit with
 `tix graph suggest`. A 409 on graph suggest can indicate that the task is
-claimed or otherwise ineligible. For authorized title or document changes
-to a claimed ticket, read its current revision and use `tix revise --help`
-with the originating signer and lease.
+claimed or otherwise ineligible. To write a dependency on a claimed task
+with authorization, use `tix request POST /edges --json -` with `from_id`,
+`to_id`, `kind: "depends_on"` and the current `revision`. The lease holder
+supplies the current `token` in the JSON. An authorized delegation-chain
+writer omits it. For title or document changes, use `tix revise --help`.
+The lease holder uses the originating signer and current lease. A
+delegation-chain writer omits the lease token and runs outside a bound lease.
 
-For a phase task, a signer authorized to write the dependency edge can
+A CLI and server with atomic append support can create the task and up to
+100 distinct dependency edges in the same request. A failed edge rolls back
+the append. Each prerequisite must be readable and each edge requires the
+usual write authority. The task still needs acceptance.
+
+```sh
+tix phase append PHASE TASK "Task title" --depends-on PREREQ --depends-on OTHER
+```
+
+For an older server, a signer authorized to write the dependency edge can
 record it after append and verify it before acceptance.
 
 ```sh
@@ -464,8 +478,12 @@ origin, project and signer. Select a profile explicitly with
 selected signer. Use the ordinary command for the operation.
 
 When an enrolled profile is missing, recover the original signer matching
-the enrollment public key or contact the enrollment operator. A fresh
-profile requires a new enrollment. On a stale lease, compare
+the enrollment public key or contact the enrollment operator. With the
+original secret available through a protected input file, run
+`tix --profile NAME signup --public-key KEY --import-stdin < ORIGINAL_KEY_FILE`
+in an operator shell without environment credentials. Where the command
+allows environment credentials, the original signer may be supplied through
+that environment instead. A fresh identity requires a new enrollment. On a stale lease, compare
 `tix context`’s `.environment.principal` with `.claimant` from `tix status ID`,
 check the current lease generation and expiry, and return to the originating
 enrolled checkout.

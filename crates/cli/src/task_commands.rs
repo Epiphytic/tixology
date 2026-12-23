@@ -45,13 +45,16 @@ pub(crate) struct Create {
 
 #[derive(Args)]
 #[command(
-    after_long_help = "When authorized to write a dependency edge, use tix request POST /edges --json - and verify with tix graph dependencies --task TASK --depth 1 --include-completed before acceptance. For a pinned task use tix workflow accept --help."
+    after_long_help = "The task and requested dependencies commit together. Each edge requires the usual write and read permissions. Use a CLI and server that support --depends-on. Verify with tix graph dependencies --task TASK --depth 1 --include-completed. For a pinned task use tix workflow accept --help."
 )]
 pub(crate) struct Append {
     /// ID of the existing readable phase
     phase: String,
     #[command(flatten)]
     draft: NewTask,
+    /// Exact prerequisite task ID. Repeat for up to 100 distinct prerequisites.
+    #[arg(long = "depends-on", value_name = "ID")]
+    dependencies: Vec<String>,
 }
 
 #[derive(Args)]
@@ -82,6 +85,10 @@ fn task_path(path: &str) -> Output<()> {
 
 impl NewTask {
     fn request(self, path: String) -> Output<Request> {
+        self.request_with_dependencies(path, Vec::new())
+    }
+
+    fn request_with_dependencies(self, path: String, dependencies: Vec<String>) -> Output<Request> {
         validate_id(&self.id).map_err(input_error)?;
         task_path(&path)?;
         let mut body = json!({"id":self.id, "path":path, "title":self.title});
@@ -104,6 +111,9 @@ impl NewTask {
                 document["acceptance_criteria"] = json!(self.criterion);
             }
             body["document"] = document;
+        }
+        if !dependencies.is_empty() {
+            body["depends_on"] = json!(dependencies);
         }
         let request = Request::post("/nodes", body);
         if request
@@ -185,7 +195,7 @@ pub(crate) fn create(
 ) -> Output<()> {
     let exchange = Exchange::new(origin, project, credentials);
     if let Some(phase) = args.phase {
-        append_with(&exchange, phase, args.draft)
+        append_with(&exchange, phase, args.draft, Vec::new())
     } else {
         let path = args
             .path
@@ -204,16 +214,39 @@ pub(crate) fn append(
         &Exchange::new(origin, project, credentials),
         args.phase,
         args.draft,
+        args.dependencies,
     )
 }
 
-fn append_with(exchange: &Exchange<'_>, phase: String, draft: NewTask) -> Output<()> {
+fn validate_dependencies(task: &str, dependencies: &[String]) -> Output<()> {
+    if dependencies.len() > 100 {
+        return Err(input_error("append supports at most 100 dependencies"));
+    }
+    let mut unique = BTreeSet::new();
+    for id in dependencies {
+        validate_id(id).map_err(input_error)?;
+        if id == task || !unique.insert(id) {
+            return Err(input_error(
+                "dependencies must be distinct and exclude the appended task",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn append_with(
+    exchange: &Exchange<'_>,
+    phase: String,
+    draft: NewTask,
+    dependencies: Vec<String>,
+) -> Output<()> {
     validate_id(&phase).map_err(input_error)?;
     validate_id(&draft.id).map_err(input_error)?;
+    validate_dependencies(&draft.id, &dependencies)?;
     let response = exchange.json(Request::new(Method::GET, format!("/phases/{phase}"), None))?;
     let path = phase_child_path(&response, &phase, &draft.id)?;
     let id = draft.id.clone();
-    exchange.send(draft.request(path)?)?;
+    exchange.send(draft.request_with_dependencies(path, dependencies)?)?;
     if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
         let _ = writeln!(
             io::stderr().lock(),
@@ -410,6 +443,19 @@ mod tests {
     }
 
     #[test]
+    fn append_dependencies_reject_invalid_duplicate_self_and_excess_ids() {
+        for dependencies in [
+            vec!["child".into()],
+            vec!["bad/id".into()],
+            vec!["a".into(), "a".into()],
+            vec!["a".into(); 101],
+        ] {
+            assert!(validate_dependencies("child", &dependencies).is_err());
+        }
+        assert!(validate_dependencies("child", &["a".into(), "b".into()]).is_ok());
+    }
+
+    #[test]
     fn phase_path_is_verified_and_task_create_does_not_serialize_missing_priority() {
         let path = phase_child_path(
             &json!({"id":"floor","kind":"phase","path":"/task/a/floor/"}),
@@ -443,6 +489,12 @@ mod tests {
                 value.map(u64::from)
             );
             assert_eq!(body["document"]["acceptance_criteria"], json!(["Works"]));
+            assert!(body.get("depends_on").is_none());
         }
+        let req = draft(None)
+            .request_with_dependencies(path, vec!["a".into(), "b".into()])
+            .unwrap();
+        let body: Value = serde_json::from_slice(req.body.as_ref().unwrap()).unwrap();
+        assert_eq!(body["depends_on"], json!(["a", "b"]));
     }
 }

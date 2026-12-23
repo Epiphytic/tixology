@@ -27,6 +27,22 @@ pub(super) struct CreateNode {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct PostNode {
+    id: String,
+    path: String,
+    title: String,
+    #[serde(default)]
+    document: Value,
+    #[serde(default, deserialize_with = "present_priority")]
+    priority: Option<u8>,
+    task_id: Option<String>,
+    lease_token: Option<String>,
+    #[serde(default)]
+    depends_on: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct UpdateNode {
     #[serde(default)]
     pub(super) expected_version: i64,
@@ -134,6 +150,7 @@ pub(super) fn not_found() -> Failure {
 
 enum NewTaskAcceptance {
     Standalone,
+    PhaseAppend(Vec<String>),
     Session,
     #[cfg(feature = "workflow-role-preview")]
     Explicit,
@@ -162,10 +179,49 @@ impl Operation<'_> {
     }
 
     pub(super) fn create_node(&self) -> Result<Value, Failure> {
-        self.insert_node(self.parse()?)
+        let input: PostNode = self.parse()?;
+        let acceptance = if input.depends_on.is_empty() {
+            NewTaskAcceptance::Standalone
+        } else {
+            if input.depends_on.len() > 100 {
+                return Err(Failure::bad_request(
+                    "append supports at most 100 dependencies",
+                ));
+            }
+            let mut unique = std::collections::HashSet::new();
+            for id in &input.depends_on {
+                validate_id(id)?;
+                if id == &input.id || !unique.insert(id) {
+                    return Err(Failure::bad_request(
+                        "dependencies must be distinct and exclude the appended task",
+                    ));
+                }
+            }
+            NewTaskAcceptance::PhaseAppend(input.depends_on)
+        };
+        self.insert_node_with_acceptance(
+            CreateNode {
+                id: input.id,
+                path: input.path,
+                title: input.title,
+                document: input.document,
+                priority: input.priority,
+                task_id: input.task_id,
+                lease_token: input.lease_token,
+            },
+            acceptance,
+        )
     }
 
     pub(super) fn insert_node(&self, input: CreateNode) -> Result<Value, Failure> {
+        self.insert_node_with_acceptance(input, NewTaskAcceptance::Standalone)
+    }
+
+    fn insert_node_with_acceptance(
+        &self,
+        input: CreateNode,
+        acceptance: NewTaskAcceptance,
+    ) -> Result<Value, Failure> {
         let node = Node {
             id: input.id,
             path: input.path,
@@ -174,12 +230,13 @@ impl Operation<'_> {
         validated(&node)?;
         self.require_mutation(&node.path)?;
         validate_task_priority(&node.path, input.priority)?;
-        self.insert_validated_node(
+        self.insert_validated_node_with_acceptance(
             input.document,
             node,
             input.priority.unwrap_or(DEFAULT_TASK_PRIORITY),
             input.task_id,
             input.lease_token,
+            acceptance,
         )
     }
 
@@ -297,6 +354,23 @@ impl Operation<'_> {
             .next()
             .ok_or_else(|| Failure::new(409, "node ID or path already exists"))?;
         let stored: StoredNode = serde_json::from_value(row).map_err(|_| Failure::internal())?;
+        if let NewTaskAcceptance::PhaseAppend(dependencies) = &acceptance {
+            if tree(&stored.path) != "task"
+                || self
+                    .query(
+                        "SELECT 1 FROM workflow_phase_members WHERE task_id=?1 LIMIT 1",
+                        &[json!(stored.id)],
+                    )?
+                    .is_empty()
+            {
+                return Err(Failure::bad_request(
+                    "atomic dependencies require a registered phase task",
+                ));
+            }
+            for id in dependencies {
+                self.create_phase_plan_edge(stored.id.clone(), id.clone(), EdgeKind::DependsOn)?;
+            }
+        }
         if matches!(acceptance, NewTaskAcceptance::Standalone) && tree(&stored.path) == "task" {
             self.accept_standalone_task(&stored.id)?;
         }
@@ -612,4 +686,20 @@ impl Operation<'_> {
 
 fn mutation_action(tree: &str) -> u8 {
     if tree == "history" { APPEND } else { WRITE }
+}
+
+#[cfg(test)]
+mod append_tests {
+    use super::*;
+
+    #[test]
+    fn appended_dependencies_are_only_part_of_post_node_input() {
+        let body = json!({"id":"child","path":"/task/phase/child/","title":"Child","depends_on":["prereq"]});
+        let request: PostNode = serde_json::from_value(body.clone()).unwrap();
+        assert_eq!(request.depends_on, ["prereq"]);
+        assert!(serde_json::from_value::<CreateNode>(body.clone()).is_err());
+        let mut unknown = body;
+        unknown["unexpected"] = json!(true);
+        assert!(serde_json::from_value::<PostNode>(unknown).is_err());
+    }
 }
