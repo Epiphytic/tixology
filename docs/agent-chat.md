@@ -41,3 +41,15 @@ Chrome. Build the CLI with
 `--cli /absolute/path/to/tix --profile` for end-to-end signed pairing and an
 actual sandboxed reply. This runs the personal, specific and all-project
 workflows, denied review, reload recovery and sign-out.
+
+A local Chrome run measured the time from opening each pairing through its first
+sandbox reply. The warm case reused the verified instance from the preceding
+cold case.
+
+| Workflow | SQLite | workerd |
+| --- | ---: | ---: |
+| Personal project | 10.251 s | 10.208 s |
+| Specific project | 8.092 s | 8.066 s |
+| All projects, administrative mode | 10.725 s | 10.800 s |
+| Cold simulator | 8.908 s | 8.941 s |
+| Warm simulator | 8.930 s | 8.959 s |
