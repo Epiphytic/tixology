@@ -3729,12 +3729,12 @@ tx:blockerReviewChange a tx:PullRequest ;
     tx:workItem "supervisor-blocker-review" ;
     tx:affects tx:hourlyBuildSupervision, tx:blockerReview, tx:phasedCoordinatorGuidance, tx:repositoryOntologies ;
     rdfs:comment "Poll independently of hourly build recovery. Compare related status and blocking edges to suppress redundant model calls while allowing early review after changes. Keep advice private and require signed verification before action. Document worker replacement and interactive Keychain recovery. Reconcile PRs 733 and 734." ;
-    tx:verification "Thirteen blocker review tests and seven assignment telemetry tests passed. A live review with a named read-only signer covered all six blocked IDs in 27.148 seconds without automated ticket writes. An unchanged check after restart took 4.184 seconds." ;
+    tx:verification "Thirteen blocker review tests including milestone-only changes and seven assignment telemetry tests passed. A live review with a named read-only signer covered all six blocked IDs in 27.148 seconds without automated ticket writes. An unchanged check after restart took 4.184 seconds." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/736>,
-        <https://github.com/Epiphytic/tixology/blob/3ef83695024ac276db09585f5ca151a12a60d935/deploy/hourly-build-check/blocker_review.py>,
-        <https://github.com/Epiphytic/tixology/blob/3ef83695024ac276db09585f5ca151a12a60d935/deploy/hourly-build-check/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/3ef83695024ac276db09585f5ca151a12a60d935/qa/test_blocker_review.py>,
-        <https://github.com/Epiphytic/tixology/blob/3ef83695024ac276db09585f5ca151a12a60d935/qa/test_assignment_telemetry.py>,
-        <https://github.com/Epiphytic/tixology/blob/3ef83695024ac276db09585f5ca151a12a60d935/integrations/agent-turn/skills/access-recovery/SKILL.md>,
-        <https://github.com/Epiphytic/tixology/blob/3ef83695024ac276db09585f5ca151a12a60d935/integrations/agent-turn/skills/manage-agents/SKILL.md>,
-        <https://github.com/Epiphytic/tixology/blob/3ef83695024ac276db09585f5ca151a12a60d935/integrations/agent-turn/skills/phase-dependency-review/SKILL.md> .
+        <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/deploy/hourly-build-check/blocker_review.py>,
+        <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/deploy/hourly-build-check/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/qa/test_blocker_review.py>,
+        <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/qa/test_assignment_telemetry.py>,
+        <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/integrations/agent-turn/skills/access-recovery/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/integrations/agent-turn/skills/manage-agents/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/integrations/agent-turn/skills/phase-dependency-review/SKILL.md> .
