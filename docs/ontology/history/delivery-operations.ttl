@@ -4921,3 +4921,23 @@ tx:codexHookProtectionChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/qa/test_assignment_telemetry.py>,
         <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/qa/test_hook_marketplace.py>,
         <https://github.com/Epiphytic/tixology/blob/00bce6bd3de35a9d970836531a4d52bd595fe016/setup.sh> .
+
+tx:history tx:includes tx:interactiveWorkerCleanupChange .
+
+tx:interactiveWorkerCleanupChange a tx:PullRequest ;
+    tx:number 735 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/735> ;
+    rdfs:label "feat(cli): retry denied worker cleanup with interactive Keychain access" ;
+    tx:workItem "macos-retired-nostr-key-cleanup" ;
+    tx:follows tx:credentialCleanupAuditChange ;
+    tx:affects tx:workerCredentialLifecycle, tx:credentialCleanupAudit, tx:repositoryOntologies ;
+    rdfs:comment "Unlocking the login Keychain can leave individual worker items inaccessible. Separate foreground inspection from deletion so prompts do not hold the inventory lock. Recheck eligibility and the identity before deleting and retain pending failures. Record the merges of PRs 733 and 734." ;
+    tx:verification "Fifteen lifecycle tests and nine credential UX tests passed. Strict CLI Clippy passed. Fixtures verify retry, restored checkouts, changed pins, leases and rejection of nonterminal and signing-session callers. These checks do not establish live Keychain removal." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/735>,
+        <https://github.com/Epiphytic/tixology/blob/189084793908df416e2ff102962895691cd8fca3/crates/cli/src/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/189084793908df416e2ff102962895691cd8fca3/crates/cli/src/lifecycle/cleanup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/189084793908df416e2ff102962895691cd8fca3/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/189084793908df416e2ff102962895691cd8fca3/crates/cli/src/keystore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/189084793908df416e2ff102962895691cd8fca3/crates/cli/src/keystore/macos.rs>,
+        <https://github.com/Epiphytic/tixology/blob/189084793908df416e2ff102962895691cd8fca3/crates/cli/tests/credential_ux.rs>,
+        <https://github.com/Epiphytic/tixology/blob/189084793908df416e2ff102962895691cd8fca3/crates/cli/README.md> .
