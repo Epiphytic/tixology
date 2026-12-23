@@ -218,7 +218,8 @@ def start_legacy(origin, signer):
 TEXT_NOTES = {"e"*32: b"MMORPG design notes", "f"*32: b"IIRS filter notes",
               "0"*32: b"ID3 notes", "f0"*16: b"RIFF notes",
               "a0"*16: b"MMOR\nmeeting notes", "a1"*16: b"IIRS ab\nnext line",
-              "a2"*16: b"RIFF ab\nnext line"}
+              "a2"*16: b"RIFF ab\nnext line", "a3"*16: b"RIFF vs AVI comparison",
+              "a4"*16: b"RIFF or AVI files"}
 
 def forget_classification(state):
     changed = 0
