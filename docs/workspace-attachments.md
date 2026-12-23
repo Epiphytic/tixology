@@ -2,8 +2,7 @@
 
 Use **Attachments** in an active conversation or on the artifact links page.
 Choose a file, a browser recording, an HTTPS URL reference, or an existing
-archive object. Use
-**Find archive objects** to browse the current source project. The browser
+archive object. Use **Find archive objects** to browse the current source project. The browser
 stores an external URL as text and does not request it.
 
 Choose each destination explicitly. Conversation-only attachments leave the
@@ -47,9 +46,12 @@ transfer starts, cancellation cannot undo an already finalized upload or
 a link that succeeded. If a transfer fails, retry while the preview is
 still available.
 
-Only a personal conversation in your verified private home offers the
-option to keep an original containing location metadata. Choose that
-option explicitly and leave ticket and ontology destinations unchecked.
+The archive treats every MP4 as potentially sensitive, including audio-only
+clips. Before attaching, confirm that you want to keep the original with any
+embedded metadata, such as location. Only the uploading signing key with
+current project read access can retrieve the recording. Other authorized
+project readers can see limited catalog details. Linking the clip to a
+ticket, conversation or ontology does not grant playback access.
 
 ## Model access
 
