@@ -569,7 +569,7 @@ tx:signedPathPolicy a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_path_hook.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/codex_startup_receipt.py> .
 
-tx:watches rdfs:comment "GET /tasks/{id}/status adds dependency_blocked independently of open or claimed status. It is true for an unclosed ticket with an unsatisfied task or inherited phase prerequisite. Return no prerequisite IDs. A false value leaves other claim requirements unchecked." ;
+tx:watches rdfs:comment "GET /tasks/{id}/status adds dependency_blocked independently of open or claimed status. It is true for an unclosed ticket with an unsatisfied task or inherited phase prerequisite. An open or claimed task without prerequisites reports false. Return no prerequisite IDs. A false value leaves other claim requirements unchecked." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/phase_acceptance.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/status_ux.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/detached_review_disposition.py> .

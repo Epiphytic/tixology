@@ -1602,8 +1602,9 @@ tx:ticketInspectionChange a tx:PullRequest ;
     rdfs:label "fix(cli): clarify ticket dependency status and accept explicit JSON inspection" ;
     tx:affects tx:watches, tx:cli, tx:crossHostUpgradeMatrix, tx:phaseAcceptanceGates, tx:dispatchEligibilityExplanation, tx:repositoryOntologies ;
     rdfs:comment "Reuse task and phase dependency checks without identifying hidden prerequisites or changing claim eligibility. Explain older server responses and accept --json on all three read aliases. Record the merges of PRs 684, 685 and 686." ;
-    tx:verification "Signed SQLite and local workerd checks passed for JSON aliases and dependency status, including a hidden prerequisite, inherited phase blocking and detached review disposition. Five offline upgrade matrix tests passed, including the retained claim comparison." ;
+    tx:verification "Signed SQLite and local workerd checks passed for JSON aliases and dependency status, including a hidden prerequisite, inherited phase blocking and detached review disposition. Five offline upgrade matrix tests passed, including the retained claim comparison. The authority status refresh test passed for read access and lease expiry with dependency_blocked false on the open and claimed fixture." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/689>,
+        <https://github.com/Epiphytic/tixology/blob/ffb811e2adbe3f3dd4ede35b04050f5f498f576a/crates/domain/tests/authority/watch.rs>,
         <https://github.com/Epiphytic/tixology/blob/30e67899ae01042cef50e128677e63737146d957/qa/upgrade_matrix.py>,
         <https://github.com/Epiphytic/tixology/blob/30e67899ae01042cef50e128677e63737146d957/qa/test_upgrade_matrix.py>,
         <https://github.com/Epiphytic/tixology/blob/96e0208edbaf4d96d9639d59acd4aa549487f530/docs/task-loop.md>,
