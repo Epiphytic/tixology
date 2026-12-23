@@ -30,11 +30,11 @@ GPS = (b"II*\0" + struct.pack("<I", 8)
 def chunk(kind, data):
     return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
-def png(metadata=b"Location\0secret coordinates"):
+def png(metadata=b"Location\0secret coordinates", idat=None):
     return (b"\x89PNG\r\n\x1a\n"
             + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 1, 8, 2, 0, 0, 0))
             + (chunk(b"eXIf", GPS) + chunk(b"tEXt", metadata) if metadata else b"")
-            + chunk(b"IDAT", zlib.compress(b"\0" + b"\x01\x02\x03" * 2))
+            + chunk(b"IDAT", idat if idat is not None else zlib.compress(b"\0" + b"\x01\x02\x03" * 2))
             + chunk(b"IEND", b""))
 
 def jpeg(metadata=True):
@@ -75,6 +75,17 @@ def exercise(origin, signer):
         }, **options)
 
     send("POST", "/bootstrap", {"recipient": OPERATOR}, expect=201)
+    for unsafe in (b"\x00\x00\x00\x14moov\xa9xyz+001-002",
+                   b"RIFF\x04\x00\x00\x00AVI ", b"FUJIFILMCCD-RAW "):
+        upload("1", "application/octet-stream", unsafe, expect=400)
+    upload("1", " Image/Svg+Xml ; charset=utf-8", b"<svg/>", expect=400)
+    upload("1", "VIDEO/QUICKTIME", b"unknown", expect=400)
+    normal = zlib.compress(b"\0" + b"\x01\x02\x03" * 2)
+    upload("1", "image/png", png(b"", normal + b"hidden GPS trailer"), expect=400)
+    upload("1", "image/png", png(b"", zlib.compress(b"\0" * 100_000)), expect=400)
+    bad_dqt = b"\xff\xdb" + struct.pack(">H", 67 + 10) + b"\0" + b"\1"*64 + b"GPS SECRET"
+    plain = jpeg(False)
+    upload("1", "image/jpeg", plain[:2] + bad_dqt + plain[2:], expect=400)
     upload("1", "image/png", b"not an image", expect=400)
     upload("1", "image/jpeg", png(), expect=400)
     upload("1", "image/png", png()[:-1], expect=400)
@@ -149,6 +160,7 @@ def exercise(origin, signer):
     send("POST", private + "/finalize", {}, expect=400)
     send("GET", "/artifacts/" + "6"*32, expect=404)
     send("DELETE", private)
+    upload("b", "application/octet-stream", b"legacy small archive")
     start_legacy(origin, signer)
     print(f"{len(big)}-byte split PNG finalized in {elapsed:.1f} ms")
 
@@ -176,10 +188,19 @@ def forget_classification(state):
                 "UPDATE workspace_uploads SET media=NULL, media_options=NULL WHERE id=?",
                 ("9"*32,),
             ).rowcount
+            changed += db.execute(
+                "UPDATE workspace_artifacts SET media=NULL, media_options=NULL WHERE id=?",
+                ("b"*32,),
+            ).rowcount
             db.commit()
-    assert changed == 1
+    assert changed == 2
 
 def verify_legacy(origin, signer):
+    archived = PROJECT + "/artifacts/" + "b"*32
+    expected = signed(origin, signer, "GET", archived)
+    replay = {"data":b64encode(b"legacy small archive").decode(), "media_type":"application/octet-stream",
+              "provenance":"fixture.jpg", "retention_policy":"fixture"}
+    assert signed(origin, signer, "PUT", archived, replay) == expected
     published = PROJECT + "/artifacts/" + "9"*32
     raw(origin, signer, "GET", published + "/chunks/0", status=404)
     signed(origin, signer, "POST", PROJECT + LEGACY + "/classify", {}, actor=2, expect=403)

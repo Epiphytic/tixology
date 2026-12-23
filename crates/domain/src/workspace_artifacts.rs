@@ -250,6 +250,12 @@ fn same_registration(current: &Metadata, requested: &Metadata) -> bool {
     let mut requested = requested.clone();
     requested.created_at = current.created_at;
     requested.origin.clone_from(&current.origin);
+    if current.media.is_none()
+        && media_options(&requested).is_ok_and(|options| options == Default::default())
+    {
+        requested.media = None;
+        requested.media_options.clone_from(&current.media_options);
+    }
     *current == requested
 }
 

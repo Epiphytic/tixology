@@ -1,4 +1,9 @@
-//! Structural inspection only. This module never invokes a media codec.
+//! Bounded structural inspection. PNG zlib bytes are checked in bounded scratch
+//! storage without producing an image or returning decoded pixels.
+use miniz_oxide::{
+    DataFormat, MZError, MZFlush, MZStatus,
+    inflate::stream::{InflateState, inflate},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -7,6 +12,7 @@ use crate::Failure;
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 const MAX_INSPECTED: usize = 8 * 1024 * 1024;
 const MAX_FRAMES: usize = 4096;
+const MAX_PNG_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Inspection {
@@ -86,7 +92,23 @@ fn kind(bytes: &[u8]) -> Option<&'static str> {
         || bytes.starts_with(b"OggS")
         || bytes.starts_with(b"ID3")
         || bytes.starts_with(b"\x1a\x45\xdf\xa3")
-        || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
+        || bytes.starts_with(b"FUJIFILMCCD-")
+        || bytes.starts_with(b"RIFF")
+        || (bytes.first().is_some_and(|first| *first < 32)
+            && matches!(
+                bytes.get(4..8),
+                Some(
+                    b"moov"
+                        | b"mdat"
+                        | b"free"
+                        | b"wide"
+                        | b"skip"
+                        | b"styp"
+                        | b"moof"
+                        | b"pnot"
+                        | b"uuid"
+                )
+            ))
     {
         Some("unsupported")
     } else {
@@ -105,7 +127,12 @@ pub(super) struct Inspector {
 impl Inspector {
     pub fn new(declared: &str) -> Self {
         Self {
-            declared: declared.into(),
+            declared: declared
+                .split(';')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_ascii_lowercase(),
             data: Vec::new(),
             total: 0,
             kind: None,
@@ -153,6 +180,10 @@ impl Inspector {
             if declared.starts_with("image/")
                 || declared.starts_with("audio/")
                 || declared.starts_with("video/")
+                || matches!(
+                    declared,
+                    "application/mp4" | "application/ogg" | "application/vnd.apple.quicktime"
+                )
             {
                 return truncated();
             }
@@ -215,6 +246,7 @@ struct Png {
     palette: bool,
     indexed: bool,
     ended: bool,
+    image: Option<PngData>,
 }
 
 struct PngFrame {
@@ -241,6 +273,7 @@ impl Png {
             palette: false,
             indexed: false,
             ended: false,
+            image: None,
         }
     }
 
@@ -314,6 +347,9 @@ impl Png {
                 if frame.tag == *b"IHDR" {
                     frame.ihdr.extend_from_slice(piece);
                 }
+                if frame.tag == *b"IDAT" {
+                    self.image.as_mut().ok_or_else(invalid)?.push(piece)?;
+                }
                 frame.crc = crc_update(frame.crc, piece);
                 if frame.keep {
                     self.preview.update(piece);
@@ -346,6 +382,19 @@ impl Png {
                         return truncated();
                     }
                     self.indexed = data[9] == 3;
+                    let channels = match data[9] {
+                        0 | 3 => 1,
+                        2 => 3,
+                        4 => 2,
+                        6 => 4,
+                        _ => return truncated(),
+                    };
+                    self.image = Some(PngData::new(
+                        big(&data[..4]),
+                        big(&data[4..8]),
+                        channels * usize::from(data[8]),
+                        data[12] == 1,
+                    )?);
                 }
                 self.ended = frame.tag == *b"IEND";
             }
@@ -357,8 +406,123 @@ impl Png {
         if !self.ended {
             return truncated();
         }
+        let image = self.image.ok_or_else(invalid)?;
+        if !image.ended || image.output != image.budget {
+            return truncated();
+        }
         self.output.preview_sha256 = Some(hex::encode(self.preview.finalize()));
         Ok(self.output)
+    }
+}
+
+struct PngData {
+    decoder: Box<InflateState>,
+    input: usize,
+    output: usize,
+    budget: usize,
+    ended: bool,
+}
+
+impl PngData {
+    fn new(width: u32, height: u32, bits: usize, interlaced: bool) -> Result<Self, Failure> {
+        const ADAM7: [(usize, usize, usize, usize); 7] = [
+            (0, 0, 8, 8),
+            (4, 0, 8, 8),
+            (0, 4, 4, 8),
+            (2, 0, 4, 4),
+            (0, 2, 2, 4),
+            (1, 0, 2, 2),
+            (0, 1, 1, 2),
+        ];
+        let passes: &[_] = if interlaced { &ADAM7 } else { &[(0, 0, 1, 1)] };
+        let budget: usize = passes
+            .iter()
+            .map(|&(x, y, dx, dy)| {
+                let columns = (width as usize).saturating_sub(x).div_ceil(dx);
+                let rows = (height as usize).saturating_sub(y).div_ceil(dy);
+                if columns == 0 {
+                    0
+                } else {
+                    ((columns * bits).div_ceil(8) + 1) * rows
+                }
+            })
+            .sum();
+        if budget > MAX_PNG_BYTES {
+            return Err(Failure::new(413, "PNG scanline byte limit exceeded"));
+        }
+        Ok(Self {
+            decoder: InflateState::new_boxed(DataFormat::Zlib),
+            input: 0,
+            output: 0,
+            budget,
+            ended: false,
+        })
+    }
+
+    fn push(&mut self, mut input: &[u8]) -> Result<(), Failure> {
+        self.input = self.input.checked_add(input.len()).ok_or_else(invalid)?;
+        if self.input > MAX_PNG_BYTES {
+            return Err(Failure::new(413, "PNG compressed byte limit exceeded"));
+        }
+        if self.ended && !input.is_empty() {
+            return truncated();
+        }
+        let mut scratch = [0u8; 4096];
+        while !input.is_empty() {
+            let available = (self.budget - self.output + 1).min(scratch.len());
+            let decompressed = inflate(
+                &mut self.decoder,
+                input,
+                &mut scratch[..available],
+                MZFlush::None,
+            );
+            self.output += decompressed.bytes_written;
+            input = &input[decompressed.bytes_consumed..];
+            if self.output > self.budget {
+                return truncated();
+            }
+            match decompressed.status {
+                Ok(MZStatus::StreamEnd) if input.is_empty() => {
+                    self.ended = true;
+                    return Ok(());
+                }
+                Ok(MZStatus::Ok)
+                    if decompressed.bytes_consumed != 0 || decompressed.bytes_written != 0 => {}
+                Err(MZError::Buf) if input.is_empty() => return Ok(()),
+                _ => return truncated(),
+            }
+            // The decoder may buffer the final output after consuming all
+            // input. Drain that bounded backlog before inspecting another chunk.
+            if input.is_empty() && decompressed.bytes_written == available {
+                self.drain(&mut scratch)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn drain(&mut self, scratch: &mut [u8]) -> Result<(), Failure> {
+        loop {
+            let available = (self.budget - self.output + 1).min(scratch.len());
+            let result = inflate(
+                &mut self.decoder,
+                &[],
+                &mut scratch[..available],
+                MZFlush::None,
+            );
+            self.output += result.bytes_written;
+            if self.output > self.budget {
+                return truncated();
+            }
+            match result.status {
+                Ok(MZStatus::StreamEnd) => {
+                    self.ended = true;
+                    return Ok(());
+                }
+                Ok(MZStatus::Ok) if result.bytes_written == available => {}
+                Ok(MZStatus::Ok) | Err(MZError::Buf) => return Ok(()),
+                _ => return truncated(),
+            }
+        }
     }
 }
 
@@ -579,7 +743,9 @@ fn jpeg(bytes: &[u8]) -> Result<Inspection, Failure> {
                 scanning = true;
                 scanned = true;
             }
-            0xc4 | 0xdb | 0xdd => {}
+            0xc4 if huffman_tables(data) => {}
+            0xdb if quantization_tables(data) => {}
+            0xdd if data.len() == 2 => {}
             0xe1 => {
                 output.sensitive = true;
                 output.orientation = output.orientation.or_else(|| exif_orientation(data));
@@ -594,6 +760,62 @@ fn jpeg(bytes: &[u8]) -> Result<Inspection, Failure> {
         cursor = end;
     }
     truncated()
+}
+
+fn quantization_tables(mut table: &[u8]) -> bool {
+    let mut seen = 0;
+    while let Some((&header, rest)) = table.split_first() {
+        let index = header & 15;
+        let precision = header >> 4;
+        if index > 3 || precision > 1 || seen & (1 << index) != 0 {
+            return false;
+        }
+        seen |= 1 << index;
+        let width = usize::from(precision) + 1;
+        let Some((entries, tail)) = rest.split_at_checked(width * 64) else {
+            return false;
+        };
+        if entries
+            .chunks_exact(width)
+            .any(|entry| entry.iter().all(|byte| *byte == 0))
+        {
+            return false;
+        }
+        table = tail;
+    }
+    seen != 0
+}
+
+fn huffman_tables(mut table: &[u8]) -> bool {
+    let mut seen = 0;
+    while let Some(header) = table.first().copied() {
+        let index = header & 15;
+        let class = header >> 4;
+        let Some(counts) = table.get(1..17) else {
+            return false;
+        };
+        if index > 3 || class > 1 || seen & (1 << (class * 4 + index)) != 0 {
+            return false;
+        }
+        seen |= 1 << (class * 4 + index);
+        let mut remaining = 1i32;
+        let mut symbols = 0;
+        for &count in counts {
+            remaining = remaining * 2 - i32::from(count);
+            if remaining < 0 {
+                return false;
+            }
+            symbols += usize::from(count);
+        }
+        if !(1..=256).contains(&symbols) {
+            return false;
+        }
+        let Some(rest) = table.get(17 + symbols..) else {
+            return false;
+        };
+        table = rest;
+    }
+    seen != 0
 }
 
 fn mp4(bytes: &[u8]) -> Result<Inspection, Failure> {
@@ -738,7 +960,12 @@ mod tests {
         header.extend_from_slice(&1u32.to_be_bytes());
         header.extend_from_slice(&[8, 2, 0, 0, 0]);
         chunk(&mut buffer, b"IHDR", &header);
-        chunk(&mut buffer, b"IDAT", &[0x78, 0x9c, 0x03, 0, 0, 0, 0, 1]);
+        let scanline = vec![0; width as usize * 3 + 1];
+        chunk(
+            &mut buffer,
+            b"IDAT",
+            &miniz_oxide::deflate::compress_to_vec_zlib(&scanline, 1),
+        );
         chunk(&mut buffer, b"IEND", &[]);
         buffer
     }
@@ -761,6 +988,29 @@ mod tests {
         overflow[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
         assert!(inspect("image/png", &overflow).is_err());
         assert!(inspect("image/png", &fixture_png(8193)).is_err());
+    }
+
+    #[test]
+    fn png_inflate_backpressure_bomb_and_trailer_checks() {
+        let wide = fixture_png(2048);
+        let expected = inspect("image/png", &wide).unwrap();
+        let mut parser = Inspector::new("IMAGE/PNG");
+        for piece in wide.chunks(3) {
+            parser.push(piece).unwrap();
+        }
+        assert_eq!(parser.finish().unwrap(), expected);
+        let tiny = fixture_png(2);
+        let mut frame = tiny[..33].to_vec();
+        let bomb = miniz_oxide::deflate::compress_to_vec_zlib(&[0; 100_000], 1);
+        chunk(&mut frame, b"IDAT", &bomb);
+        chunk(&mut frame, b"IEND", &[]);
+        assert!(inspect("image/png", &frame).is_err());
+        frame.truncate(33);
+        let mut trailer = miniz_oxide::deflate::compress_to_vec_zlib(&[0; 7], 1);
+        trailer.extend_from_slice(b"private coordinates");
+        chunk(&mut frame, b"IDAT", &trailer);
+        chunk(&mut frame, b"IEND", &[]);
+        assert!(inspect("image/png", &frame).is_err());
     }
 
     #[test]

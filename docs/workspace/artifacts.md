@@ -160,9 +160,13 @@ not be authenticated as an empty archive.
 Single-envelope registration and streaming finalization inspect uploaded media
 before publication. Recognized PNG, JPEG, PCM WAV, and MP4 files require a
 matching MIME type or `application/octet-stream`. Inspection verifies container
-structure and reads scalar properties without decoding, inflating, executing,
-or fetching file content. PNG inspection checks chunk CRCs and processes bytes
-across archive chunk boundaries. JPEG, WAV, and MP4 structural inspection
+structure and reads scalar properties without invoking codecs, executing file
+content, or fetching URLs. PNG inspection checks chunk CRCs and validates the
+single exact zlib stream and checksum across archive chunk boundaries. A pure
+Rust inflater discards scanline data through a 4 KiB scratch buffer. The decoder
+cannot exceed the scanline count implied by the declared dimensions, depth,
+and interlace passes. Both the compressed stream and its inflated scanlines
+are capped at 64 MiB. No decoded pixels are exposed. JPEG, WAV, and MP4 structural inspection
 buffers at most 8 MiB. Images and video dimensions are capped at 8,192 per side
 and 33,554,432 pixels. MP4 nesting is capped at eight levels. PNG, JPEG, WAV,
 and MP4 each limit structural operations to 4,096 chunks, segments, or boxes.
@@ -172,8 +176,12 @@ orientation from supported JPEG EXIF records where present, and available
 container duration for PCM WAV and MP4. Unknown generic payloads report
 `unverified`. Unrecognized image, audio, and video MIME types, common
 unsupported media signatures, malformed containers, and MIME mismatches are
-rejected. Capture timestamps and coordinates are never extracted for display.
-The service does not verify pixel, sample, or codec-level correctness.
+rejected. Set `media_options.capture_time` with `retain_location` to record a
+valid JPEG EXIF DateTimeOriginal or MP4 container creation timestamp.
+`GET /artifacts/<id>/capture` returns that timestamp only to its owner with
+current catalog read access. EXIF time is local with no assumed time zone;
+MP4 creation time is UTC. Coordinates are never extracted for display.
+The service does not decode pixels, samples, or video frames.
 
 Media containing ancillary PNG metadata, optional JPEG metadata, extra WAV
 chunks, or an MP4 container is treated as potentially sensitive. Set
@@ -185,20 +193,26 @@ download the sensitive original as its owner with a current catalog read
 grant. Other readers can see the scalar inspection results. Location values
 remain inside opted-in originals and are never returned in catalog metadata
 or link replies. An artifact registered before inspection was introduced is
-inspected at single-envelope read time. Older streamed originals without a
-classification require a new upload to enable download.
+inspected at single-envelope read time. For an unclassified streamed original,
+its owner can call `POST /artifact-uploads/<id>/classify` with optional
+`media_options` while holding current catalog read and write grants. The host
+rereads the archived chunks, authenticates the original and its previously
+published digest, applies the current retention policy, and saves the
+classification. Downloads are blocked until classification succeeds.
 
 For a PNG preview, remove all chunks except IHDR, PLTE, IDAT, and IEND and
-submit the resulting valid PNG as a single-envelope upload with
+submit the resulting valid PNG as a single-envelope upload. For a JPEG
+preview, omit APP0 through APP15 and COM marker segments. Submit the preview
+with
 `media_options.source_id` and `media_options.source_sha256` set to the
 source's ID and byte digest. The service accepts the preview only if its
-digest matches the validated source's own metadata-free PNG digest. Preview
+digest matches the validated source's own metadata-free digest. Preview
 bytes live in the archive. Reads require current catalog access and an exact
 source binding. Preview registration also requires permission to read the
 source catalog and uses a separate per-project 32 MiB quota. The preview omits
-all ancillary PNG metadata, including EXIF/GPS and text. Omitted ancillary
-rendering hints, such as transparency or color profiles, can change its
-appearance. JPEG, WAV, and MP4 preview generation is unsupported.
+all ancillary PNG chunks or optional JPEG APP and COM metadata, including
+EXIF/GPS, XMP, and comments. Omitted rendering hints, such as transparency or
+color profiles, can change its appearance. WAV and MP4 previews are unsupported.
 
 Run `uv run qa/workspace_media.py` for SQLite or
 `uv run qa/workspace_media.py --workerd` for workerd with local R2.
