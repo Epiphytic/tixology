@@ -178,7 +178,8 @@ impl Project {
                 result.map(|snapshot| Response::from_json(&snapshot))
             } else if let Some((command, origin)) = &command {
                 let result = if let Some(origin) = origin {
-                    tixology_domain::iam_requests::dispatch(&db, command, origin)
+                    deployment_version(&db, &root, command.now)
+                        .and_then(|_| tixology_domain::iam_requests::dispatch(&db, command, origin))
                 } else {
                     dispatch_deployment(&db, command, &root)
                 };

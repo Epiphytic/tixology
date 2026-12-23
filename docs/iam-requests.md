@@ -4,6 +4,8 @@ In a deployment-authority installation, sign
 `POST /v1/deployment/requests` with the Nostr key that needs access. A key
 can submit an enrollment or elevation request before it has any project
 grants. Use the deployment's advertised origin in the signed URL and body.
+The deployment rejects requests signed by revoked keys, including replaced
+cold roots on the first request after rotation.
 
 The JSON body includes `operation_id`, `kind` (`enrollment` or
 `elevation`), `origin`, `project`, `principal`, `scope`, `permissions`,
@@ -39,7 +41,7 @@ authority comes from the reviewer's own live deployment grant.
 Within the authority transaction, recheck reviewer authority against the
 immutable request, then call `iam_requests::record_decision` with the
 reviewer's public key, the reviewed request digest and the handoff proof.
-The transition checks expiry at commit time and consumes both proof formats
-together. An approved transition must be coupled to the actual grant and audit
-writes in that same transaction. IAM03 supplies the state transition and
-leaves the decision endpoint and grant writes to IAM05.
+The transition checks expiry and rejects revoked requesters and reviewers
+before consuming both proof formats together. An approved transition must be
+coupled to the grant and audit writes in that same transaction. IAM03 supplies
+the state transition and leaves the decision endpoint and grant writes to IAM05.

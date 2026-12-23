@@ -41,6 +41,7 @@ def exercise(origin, signer):
     def send(method, suffix="", body=None, actor=2, expect=200):
         return signed(origin, signer, method, path + suffix, body, actor=actor, expect=expect)
 
+    signed(origin, signer, "GET", "/v1/deployment")
     enrollment = {
         "operation_id": "new-worker",
         "kind": "enrollment",
@@ -144,5 +145,12 @@ if __name__ == "__main__":
                     # while the fixture signature binds the stable advertised origin.
                     decided = exercise(listener, signer)
                 seed_terminal_projections(state, decided)
-                with launch(state, cold_root=COLD, advertised_origin=fixed_origin) as listener:
+                with launch(state, cold_root=REQUESTER, advertised_origin=fixed_origin) as listener:
+                    # This must be the first authority request after rotation.
+                    signed(listener, signer, "POST", "/v1/deployment/requests", {
+                        "operation_id": "replaced-root", "kind": "enrollment", "origin": fixed_origin,
+                        "project": "iam-fixture", "principal": COLD, "scope": "/task/example/",
+                        "permissions": ["read"], "duration_seconds": 600, "delegable": False,
+                        "reason": "A replaced cold root cannot request authority",
+                    }, actor=3, expect=403)
                     check_terminal_projections(listener, signer, decided)
