@@ -936,7 +936,9 @@ tx:lockedCiRunnerChange a tx:PullRequest ;
 tx:history tx:includes tx:ciCommandDriverChange .
 
 tx:ciCommandDriverChange a tx:PullRequest ;
-    tx:number 683 ; tx:state "open" ;
+    tx:number 683 ; tx:state "merged" ;
+    tx:mergeCommit commit:a33288dacd156a6f88938fee5c35c94d273b4289 ;
+    tx:mergedAt "2026-12-23T00:10:37Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/683> ;
     rdfs:label "feat(ci): drive enrolled command listeners and gate ticket completion" ;
     tx:workItem "CI-10" ;

@@ -4783,14 +4783,17 @@ tx:localChatGptConversationChange a tx:PullRequest ;
 
 tx:history tx:includes tx:isolatedCargoBuildChange .
 
-tx:isolatedCargoBuildChange a tx:Change ;
-    rdfs:label "Separate signed build execution from local subscription credentials" ;
+tx:isolatedCargoBuildChange a tx:PullRequest ;
+    tx:number 686 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/686> ;
+    rdfs:label "feat(agents): isolate signed Cargo jobs from local subscription sessions" ;
     tx:workItem "AUTH-07" ;
     tx:follows tx:localChatGptConversationChange ;
     tx:affects tx:managedCommandExecution, tx:isolatedCargoBuild, tx:localChatGptConversation, tx:repositoryOntologies ;
-    rdfs:comment "Pin the executor definition in the signed choice and enforce approved Cargo entry points at both boundaries. Serialize admission and scope journal identifiers to avoid cross-command recovery. Prevent late success after cancellation. Record the merges of PRs 681 and 682 and reuse the project runtime paragraph consolidation from PR 683." ;
+    rdfs:comment "Pin the executor definition in the signed choice and enforce approved Cargo entry points at both boundaries. Serialize admission and scope journal identifiers to avoid cross-command recovery. Prevent late success after cancellation. Record the merge of PR 683." ;
     tx:verification "26 broker and bridge tests and 14 executor tests passed, including synthetic credential markers and cancellation. No live subscription or remote build was exercised." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/7c3b6998e73fe81e970b6e5a358cc59012f84117/docs/chatgpt-local.md>,
-        <https://github.com/Epiphytic/tixology/blob/7c3b6998e73fe81e970b6e5a358cc59012f84117/crates/agent-command-cli/src/bridge/executor.rs>,
-        <https://github.com/Epiphytic/tixology/blob/7c3b6998e73fe81e970b6e5a358cc59012f84117/crates/agent-command-cli/src/bridge/tests.rs>,
-        <https://github.com/Epiphytic/tixology/blob/7c3b6998e73fe81e970b6e5a358cc59012f84117/crates/agent-exec/src/tests.rs> .
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/686>,
+        <https://github.com/Epiphytic/tixology/blob/e50276c910617d058938b5463db14f7dcb66be97/docs/chatgpt-local.md>,
+        <https://github.com/Epiphytic/tixology/blob/e50276c910617d058938b5463db14f7dcb66be97/crates/agent-command-cli/src/bridge/executor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e50276c910617d058938b5463db14f7dcb66be97/crates/agent-command-cli/src/bridge/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e50276c910617d058938b5463db14f7dcb66be97/crates/agent-exec/src/tests.rs> .

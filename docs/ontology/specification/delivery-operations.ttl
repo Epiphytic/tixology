@@ -1397,7 +1397,8 @@ tx:isolatedCargoBuild a tx:Capability ;
     tx:partOf tx:managedCommandExecution ;
     rdfs:seeAlso tx:localChatGptConversation, <https://github.com/Epiphytic/tixology/blob/main/docs/chatgpt-local.md#run-a-build-separately> ;
     rdfs:comment "With isolated_build enabled, require a named choice and the same definition digest in policy, signed payload and trusted file. Check the binding on recovery. Allow build, check or test through /usr/bin/cargo or /usr/local/cargo/bin/cargo. Start with a cleared environment and offline container. Keep subscription credentials on the local host. Return fixed signed status without build output." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-command-cli/src/bridge.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-exec/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-command-cli/src/bridge.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-command-cli/src/bridge/executor.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-exec/src/policy.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-command-cli/src/bridge/tests.rs>,
