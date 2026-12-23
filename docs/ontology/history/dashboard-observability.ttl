@@ -696,7 +696,9 @@ tx:linuxDevDashboardIsolationChange a tx:PullRequest ;
 tx:history tx:includes tx:browserPasskeyIdentityChange .
 
 tx:browserPasskeyIdentityChange a tx:PullRequest ;
-    tx:number 695 ; tx:state "open" ;
+    tx:number 695 ; tx:state "merged" ;
+    tx:mergeCommit commit:7de50ba099082a2cfa10d02e9fab4cf781783f06 ;
+    tx:mergedAt "2026-12-23T01:51:50Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/695> ;
     rdfs:label "feat(iam): bind browser passkeys to locally signed identities" ;
     tx:workItem "IAM-04" ;

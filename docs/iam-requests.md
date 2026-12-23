@@ -45,17 +45,47 @@ without returning handoff credentials. Sign
 object to cancel a pending request. Repeat cancellation returns the same
 receipt. Submission, preview and status reads leave grants unchanged.
 
-## Connect an authorized reviewer
+## Review and decide an access request
 
-The internal `iam_requests::pending_handoff` function returns the immutable
-request and digest from the link proof or code. Authenticate and authorize the
-reviewer before returning this data. The proof identifies a request. Approval
-authority comes from the reviewer's own live deployment grant.
+Sign each review request with the Nostr key that holds a live matching
+delegation grant in the project. Put the handoff proof in the body of
+`POST /v1/deployment/requests/preview`. The `proof` object has a
+`kind` of `code`, `link`, or `request_id` and a `value` containing
+the code, the link's `access` fragment value, or the request ID.
+An eligible reviewer can discover pending requests using a signed
+`POST /v1/deployment/requests/pending` with `project` and optional
+`after`. Pass the returned `next_after` as `after` for another page.
+Each page contains up to 32 eligible requests. Preview and listing leave
+the request and its credentials unchanged.
 
-Within the authority transaction, recheck reviewer authority against the
-immutable request, then call `iam_requests::record_decision` with the
-reviewer's public key, the reviewed request digest and the handoff proof.
-The transition checks expiry and rejects revoked requesters and reviewers
-before consuming both proof formats together. An approved transition must be
-coupled to the grant and audit writes in that same transaction. IAM03 supplies
-the state transition and leaves the decision endpoint and grant writes to IAM05.
+A handoff-only preview returns the immutable `request`, verified signing
+`requester`, their `current_access` in the project, and `eligible_parents`. Its
+`requested_delta` reports the permissions that lack coverage over the full
+requested scope, duration and delegation setting.
+Supply a `proposal` with `parent_id`, `scope`, `permissions`,
+`expires_at` (Unix seconds), and `delegable` for the exact intended grant.
+The proposal can narrow the requested access and must fit the reviewer's
+live parent grant. A successful preview returns `proposed_grant` and
+`review_digest`, plus `can_deny` for the selected parent. Missing or unavailable handoffs and previews by keys with
+insufficient rights return 404. A requester cannot decide their own request. A denial requires the selected
+parent grant to cover the full requested scope and permissions. A reviewer
+with narrower delegation can approve a proposal within that delegation.
+
+Sign `POST /v1/deployment/requests/decisions` with that same reviewer key.
+Send the proof, proposal, `review_digest`, a stable `operation_id` and
+`decision` set to `approved` or `denied`. The server rechecks the
+reviewer, requester, expiry, proposal and live grant lineage in the
+decision transaction. Approval issues the scoped grant and publishes a
+new deployment ledger version. Grant IDs starting with `iam-` are reserved
+for access-request approvals. Each decision consumes both handoff
+representations and appends an audit entry. The receipt contains
+`request`, `review_digest`, `operation_id`, `decision`, and `grant`
+(`null` for a denial). An exact signed retry can omit the proof and
+proposal and recover the same receipt with status 200.
+
+Requesters can sign
+`GET /v1/deployment/requests/{request_id}/effective` to check current
+access from an approved decision. It returns `{"grant":null}` when the
+request has no effective grant. The endpoint checks the current
+deployment generation, revocation, expiry and parent lineage before
+returning a grant. A revoked signing key cannot call this endpoint.

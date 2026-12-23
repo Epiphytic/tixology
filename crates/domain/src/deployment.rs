@@ -1,3 +1,6 @@
+#[path = "iam_decisions.rs"]
+pub(super) mod iam_decisions;
+
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -12,6 +15,7 @@ pub const DEPLOYMENT_MIGRATION: &str = include_str!("../../../migrations/deploym
 const MAX_GRANTS: i64 = 2048;
 const MAX_DEPTH: u8 = 32;
 const PREFIX: &str = "deployment-";
+const IAM_GRANT_PREFIX: &str = "iam-";
 const TREES: [(&str, &str, u8); 3] = [
     (
         "task",
@@ -374,6 +378,16 @@ fn insert(db: &dyn Db, grant: &mut DeploymentGrant, now: i64) -> Result<(), Fail
     advance(db)
 }
 
+fn validate_external_grant_id(id: &str) -> Result<(), Failure> {
+    validate_id(id)?;
+    if id.starts_with(IAM_GRANT_PREFIX) {
+        return Err(Failure::bad_request(
+            "grant ID prefix is reserved for IAM decisions",
+        ));
+    }
+    Ok(())
+}
+
 fn issue_epoch(
     operation: &Operation<'_>,
     generation: i64,
@@ -384,7 +398,7 @@ fn issue_epoch(
         return Err(Failure::forbidden());
     }
     let input: EpochRequest = operation.parse()?;
-    validate_id(&input.id)?;
+    validate_external_grant_id(&input.id)?;
     if !is_nostr_principal(&input.recipient) {
         return Err(Failure::bad_request(
             "expected a lowercase hex Nostr working key",
@@ -419,6 +433,7 @@ fn delegate(
     cold: &str,
 ) -> Result<DeploymentGrant, Failure> {
     let input: GrantRequest = operation.parse()?;
+    validate_external_grant_id(&input.id)?;
     let actions = branch_actions(&input)?;
     delegate_grant(operation, generation, cold, input, actions)
 }
@@ -547,6 +562,7 @@ fn ensure_superuser(operation: &Operation<'_>, generation: i64) -> Result<(), Fa
 
 fn enroll_role(operation: &Operation<'_>, generation: i64, cold: &str) -> Result<Reply, Failure> {
     let input: RoleRequest = operation.parse()?;
+    validate_external_grant_id(&input.id)?;
     let req = operation.req;
     if !is_nostr_principal(&input.recipient) {
         return Err(Failure::bad_request(
@@ -619,7 +635,6 @@ fn enroll_role(operation: &Operation<'_>, generation: i64, cold: &str) -> Result
         {
             return Err(Failure::forbidden());
         }
-        validate_id(&input.id)?;
         let previous = operation.query(
             "SELECT 1 FROM deployment_role_audit WHERE role = 'deployment-superuser' LIMIT 1",
             &[],
