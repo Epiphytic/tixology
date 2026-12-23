@@ -18,6 +18,10 @@ catalog read access to list and write access to attach or detach.
 See [grant setup](workspace-attachments.md#grant-cli-access-to-a-conversation)
 for supported files and the explicit sharing controls.
 
+Check `tix artifact chat-list --help` before using these commands. Tix v1.49.2
+predates the `artifact` command. Follow the [checkout CLI instructions](headless-artifacts.md)
+to use a checkout build alongside your stable installation.
+
 ```sh
 tix --origin "$origin" --project "$project" artifact chat-list "$grant"
 tix --origin "$origin" --project "$project" artifact chat-attach \
