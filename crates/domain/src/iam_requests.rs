@@ -17,7 +17,7 @@ const MAX_TTL_SECONDS: i64 = 900;
 const MAX_DURATION_SECONDS: i64 = 7 * 24 * 60 * 60;
 const REQUESTER_PENDING_LIMIT: i64 = 8;
 const REQUESTER_HOURLY_LIMIT: i64 = 32;
-const PROJECT_PENDING_LIMIT: i64 = 128;
+pub(super) const PROJECT_PENDING_LIMIT: i64 = 128;
 const DEPLOYMENT_HOURLY_LIMIT: i64 = 1024;
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -84,7 +84,7 @@ fn query(db: &dyn Db, sql: &str, args: &[Value]) -> Result<Vec<Value>, Failure> 
     db.query(sql, args).map_err(|_| Failure::internal())
 }
 
-fn hex_lower(text: &str, length: usize) -> bool {
+pub(super) fn hex_lower(text: &str, length: usize) -> bool {
     text.len() == length
         && text
             .bytes()
@@ -101,7 +101,7 @@ fn state(row: &Value, now: i64) -> Result<&str, Failure> {
     })
 }
 
-fn response(row: &Value, now: i64, handoff: bool) -> Result<Value, Failure> {
+pub(super) fn response(row: &Value, now: i64, handoff: bool) -> Result<Value, Failure> {
     let request: Value =
         serde_json::from_str(row["document"].as_str().ok_or_else(Failure::internal)?)
             .map_err(|_| Failure::internal())?;
@@ -156,7 +156,16 @@ pub fn dispatch_from(
         return Err(Failure::new(401, "authentication event expired"));
     }
     if !is_nostr_principal(&req.principal) || revoked(db, &req.principal)? {
-        return Err(Failure::forbidden());
+        return Err(
+            if matches!(
+                req.route.as_str(),
+                "/requests/preview" | "/requests/pending"
+            ) {
+                not_found()
+            } else {
+                Failure::forbidden()
+            },
+        );
     }
     let op = Operation::new(db, req, "", 0);
     let path = req.route.split('/').collect::<Vec<_>>();
@@ -170,7 +179,7 @@ pub fn dispatch_from(
             })
         }
         ("POST", ["", "requests", id, "cancel"]) if hex_lower(id, 48) => cancel(&op, origin, id),
-        _ => Err(not_found()),
+        _ => crate::deployment::iam_decisions::dispatch(&op, origin, &path),
     }
 }
 
@@ -357,10 +366,12 @@ fn cancel(op: &Operation<'_>, origin: &str, id: &str) -> Result<Reply, Failure> 
 pub enum Handoff<'a> {
     Link(&'a str),
     Code(&'a str),
+    RequestId(&'a str),
 }
 
 fn handoff_value(proof: Handoff<'_>) -> Result<(&'static str, String), Failure> {
     match proof {
+        Handoff::RequestId(value) if hex_lower(value, 48) => Ok(("request_id", value.into())),
         Handoff::Link(value) if hex_lower(value, 64) => Ok(("link_secret", value.into())),
         Handoff::Code(value)
             if value.len() == 24
@@ -403,7 +414,7 @@ pub enum Decision {
 }
 
 /// Consume both handoff representations and record a decision on the exact
-/// reviewed document. IAM05 must authorize the caller independently of the
+/// reviewed document. The caller must authorize the reviewer independently of the
 /// handoff and combine this CAS with grant creation and audit in one transaction.
 pub fn record_decision(
     db: &dyn Db,

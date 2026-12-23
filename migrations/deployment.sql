@@ -190,3 +190,37 @@ CREATE INDEX IF NOT EXISTS iam_requests_prunable
     ON deployment_iam_requests (
         CASE WHEN state='pending' THEN expires_at ELSE decided_at END
     ) WHERE state IN ('pending','cancelled');
+
+-- Reviewed requests consume their handoff and append exactly one audit entry.
+CREATE TABLE IF NOT EXISTS deployment_iam_decisions (
+    origin TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    operation_id TEXT NOT NULL,
+    request_id TEXT NOT NULL UNIQUE REFERENCES deployment_iam_requests(request_id),
+    event_id TEXT NOT NULL UNIQUE,
+    decision TEXT NOT NULL CHECK(decision IN ('approved','denied')),
+    review_digest TEXT NOT NULL,
+    proposal TEXT NOT NULL CHECK(json_valid(proposal)),
+    proof_sha256 TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    parent_id TEXT NOT NULL,
+    grant_id TEXT,
+    recipient TEXT NOT NULL,
+    project TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    parent_snapshot TEXT NOT NULL CHECK(json_valid(parent_snapshot)),
+    receipt TEXT NOT NULL CHECK(json_valid(receipt)),
+    PRIMARY KEY(origin, actor, operation_id),
+    CHECK ((decision='approved') = (grant_id IS NOT NULL))
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS iam_decision_no_update
+BEFORE UPDATE ON deployment_iam_decisions
+BEGIN
+    SELECT RAISE(ABORT,'IAM decision audit is immutable');
+END;
+CREATE TRIGGER IF NOT EXISTS iam_decision_no_delete
+BEFORE DELETE ON deployment_iam_decisions
+BEGIN
+    SELECT RAISE(ABORT,'IAM decision audit is immutable');
+END;

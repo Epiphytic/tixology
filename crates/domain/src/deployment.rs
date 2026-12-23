@@ -1,3 +1,6 @@
+#[path = "iam_decisions.rs"]
+pub(super) mod iam_decisions;
+
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
