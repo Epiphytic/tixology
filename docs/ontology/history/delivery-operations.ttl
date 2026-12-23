@@ -4824,7 +4824,9 @@ tx:localHumanSignupChange a tx:PullRequest ;
 tx:history tx:includes tx:accessRequestCliChange .
 
 tx:accessRequestCliChange a tx:PullRequest ;
-    tx:number 697 ; tx:state "open" ;
+    tx:number 697 ; tx:state "merged" ;
+    tx:mergeCommit commit:0b51375fb5770b12a837f06a03268ed40475e42a ;
+    tx:mergedAt "2026-12-23T02:03:00Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/697> ;
     rdfs:label "feat(cli): request and verify scoped access" ;
     tx:workItem "IAM-06" ;
@@ -4837,3 +4839,27 @@ tx:accessRequestCliChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/e45920d4f559cf6143776f6af3b23d6a3be804c4/crates/cli/README.md#request-deployment-access>,
         <https://github.com/Epiphytic/tixology/blob/e45920d4f559cf6143776f6af3b23d6a3be804c4/crates/cli/src/access_request.rs>,
         <https://github.com/Epiphytic/tixology/blob/e45920d4f559cf6143776f6af3b23d6a3be804c4/crates/cli/tests/access_request.rs> .
+
+tx:history tx:includes tx:accessAdminCliChange .
+
+tx:accessAdminCliChange a tx:PullRequest ;
+    tx:number 699 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/699> ;
+    rdfs:label "feat(cli): review requests and administer deployment grants" ;
+    tx:workItem "IAM-07" ;
+    tx:follows tx:accessRequestCliChange, tx:accessRequestDecisionChange ;
+    tx:affects tx:cli, tx:accessAdminCli, tx:accessRequestDecision, tx:deploymentAuthority, tx:repositoryOntologies ;
+    rdfs:comment "Bind confirmation to the reviewed proposal. Send the selected project with decisions and check it even when returning a saved receipt. Let confirmed retries bypass preview after the pending request closes. Escape control and directional characters in review and result output. Keep grant list, preview and commit routes private and restrict administrator commands to local signing identities. Record the merge of PR 697 and consolidate adjacent specification comments to recover 29 statements while preserving paragraphs and links." ;
+    tx:verification "Three CLI tests passed. The disposable Linux guest exercised project session rejection, mismatched identity pointer refusal, signed approval and denial, bootstrap delegation and scoped grant revocation against the final CLI and native server. Listing 34 grants in two pages took 0.009 seconds on SQLite and 0.013 seconds on workerd. The combined IAM-07 through IAM-09 guest passed requester and administrator CLI checks in 0.753 and 1.628 seconds respectively. Five CLI tests passed after replay changes. The guest returned identical receipts for repeated approvals and denials and rejected cross-project decisions on first submission and replay. Regression checks initially observed exit code 1 on HTTP 502 and a raw DEL character. Six CLI tests then passed, confirming exit code 3 for an uncertain decision and escaped DEL in pending output." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/699>,
+        <https://github.com/Epiphytic/tixology/blob/3b86121e4b14b1df4f9206df80be490137f30127/crates/cli/src/access_admin.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3b86121e4b14b1df4f9206df80be490137f30127/crates/cli/tests/access_request.rs>,
+        <https://github.com/Epiphytic/tixology/blob/20f64c1e08f0f39db8bf7641db1478c600779965/crates/domain/src/iam_decisions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/20f64c1e08f0f39db8bf7641db1478c600779965/crates/cli/src/access_admin.rs>,
+        <https://github.com/Epiphytic/tixology/blob/20f64c1e08f0f39db8bf7641db1478c600779965/crates/cli/tests/access_request.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f83872b7af395a60b572c4c19cb03c37d2b1c820/qa/iam_admin_cli.py>,
+        <https://github.com/Epiphytic/tixology/blob/3a525533523c6d2965083f8e18e44cca169da366/crates/cli/src/access_admin.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3a525533523c6d2965083f8e18e44cca169da366/crates/domain/src/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3a525533523c6d2965083f8e18e44cca169da366/crates/cli/tests/access_request.rs>,
+        <https://github.com/Epiphytic/tixology/blob/3a525533523c6d2965083f8e18e44cca169da366/qa/iam_requests.py>,
+        <https://github.com/Epiphytic/tixology/blob/3a525533523c6d2965083f8e18e44cca169da366/qa/iam_admin_cli.py> .

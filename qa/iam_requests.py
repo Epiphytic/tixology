@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import sqlite3
 from pathlib import Path
 import tempfile
-from time import sleep, time
+from time import perf_counter, sleep, time
 
 from run import native, suite_worker
 from signing import OPERATOR, authorize, build_signer
@@ -29,7 +29,11 @@ def signed(listener, signer, method, target, body=None, *, actor=1, expect=200, 
         connection.request(method, target, encoded, headers)
         response = connection.getresponse()
         reply = json.loads(response.read())
-        if target.startswith("/v1/deployment/requests") and response.status < 400:
+        if response.status < 400 and (
+            target.startswith("/v1/deployment/requests")
+            or target in {"/v1/deployment/grants/list", "/v1/deployment/grants/preview",
+                          "/v1/deployment/grants/commit"}
+        ):
             assert response.getheader("Cache-Control") == "private, no-store"
         assert response.status in (expect if isinstance(expect, tuple) else (expect,)), (target, response.status, reply)
         return (response.status, reply) if with_status else reply
@@ -423,13 +427,87 @@ def check_rollback_and_revocation(listener, signer, collision, proposal, stale, 
     signed(listener, signer, "POST", path + "/preview", {"proof": stale_command["proof"]}, expect=404)
 
 
+def exercise_administration(listener, signer):
+    base = "/v1/deployment/grants"
+    project = "iam-fixture"
+    expires_at = int(time()) + 600
+
+    def send(route, body, *, actor=1, expect=200):
+        return signed(listener, signer, "POST", base + route, body, actor=actor, expect=expect)
+
+    def change(action, value):
+        return {"project": project, "change": {"action": action, "input": value}}
+
+    def commit(payload, *, actor=1):
+        digest = send("/preview", payload, actor=actor)["review_digest"]
+        return send("/commit", {**payload, "review_digest": digest}, actor=actor,
+                    expect=200 if payload["change"]["action"] == "revoke" else 201)
+
+    target = urlsplit(listener)
+    with closing(http.client.HTTPConnection(target.hostname, target.port, timeout=10)) as connection:
+        connection.request("POST", base + "/list", json.dumps({"project": project}))
+        assert connection.getresponse().status == 401
+
+    bootstrap = change("role", {"id": "first", "recipient": OPERATOR,
+                                "role": "deployment-superuser"})
+    commit(bootstrap, actor=3)
+    grant = change("grant", {
+        "id": "read-example", "parent_id": "first", "recipient": REQUESTER, "project": project,
+        "branch": "/task/example/", "actions": ["read"], "expires_at": expires_at, "delegable": False,
+    })
+    send("/preview", grant, actor=2, expect=403)
+    review = send("/preview", grant)
+    assert review["current_grant"] is None
+    assert review["proposed_grant"]["permissions"] == ["read"]
+    send("/commit", {**grant, "review_digest": "0" * 64}, expect=409)
+    assert [item["id"] for item in send("/list", {"project": project})["grants"]] == ["first"]
+    commit(grant)
+    assert [item["id"] for item in send("/list", {"project": project}, actor=2)["grants"]] == ["read-example"]
+    assert [item["id"] for item in send("/list", {"project": "other"}, actor=2)["grants"]] == []
+    assert send("/list", {"project": project, "after": "first"})["grants"][0]["id"] == "read-example"
+
+    revoke = change("revoke", "read-example")
+    send("/preview", revoke, actor=2, expect=403)
+    send("/preview", {**revoke, "project": "other"}, expect=403)
+    old = send("/preview", revoke)["review_digest"]
+    delegate = change("role", {"id": "second", "parent_id": "first", "recipient": REQUESTER,
+                               "role": "deployment-superuser"})
+    commit(delegate)
+    send("/commit", {**revoke, "review_digest": old}, expect=409)
+    commit(revoke)
+    assert {item["id"] for item in send("/list", {"project": project}, actor=2)["grants"]} == {"first", "second"}
+    send("/preview", revoke, expect=409)
+    commit(change("revoke", "second"))
+    assert send("/list", {"project": project}, actor=2)["grants"] == []
+    for number in range(33):
+        signed(listener, signer, "POST", base, {
+            **grant["change"]["input"], "id": f"paging-{number:02}",
+        }, expect=201)
+    start = perf_counter()
+    first_page = send("/list", {"project": project})
+    second_page = send("/list", {"project": project, "after": first_page["next_after"]})
+    elapsed = perf_counter() - start
+    assert len(first_page["grants"]) == 32
+    assert [row["id"] for row in second_page["grants"]] == ["paging-31", "paging-32"]
+    assert second_page["next_after"] is None
+    print(f"Signed administration and two list pages for 34 grants verified in {elapsed:.3f}s",
+          flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", choices=["sqlite", "workerd"])
+    parser.add_argument("--admin-only", action="store_true")
     args = parser.parse_args()
     signer = build_signer()
     for name, launch in [("sqlite", native), ("workerd", suite_worker())]:
         if not args.host or args.host == name:
+            with tempfile.TemporaryDirectory() as directory:
+                with launch(Path(directory), cold_root=COLD, advertised_origin=ORIGIN) as listener:
+                    print(name, flush=True)
+                    exercise_administration(listener, signer)
+            if args.admin_only:
+                continue
             with tempfile.TemporaryDirectory() as directory:
                 state = Path(directory)
                 with launch(state, cold_root=COLD, advertised_origin=ORIGIN) as listener:

@@ -1,3 +1,6 @@
+#[path = "access_admin.rs"]
+mod admin;
+
 use std::{
     fs::{File, OpenOptions},
     io::{self, Read, Write},
@@ -71,6 +74,8 @@ pub(crate) enum Command {
     },
     /// Cancel a pending request
     Cancel(Follow),
+    #[command(flatten)]
+    Admin(admin::Command),
 }
 
 pub(crate) enum Action<'a> {
@@ -135,7 +140,15 @@ struct Handoff {
 }
 
 impl Action<'_> {
-    pub(crate) fn run(&self, options: &Options, explicit: bool) -> Result<(), CliError> {
+    pub(crate) fn run(
+        &self,
+        options: &Options,
+        explicit: bool,
+        explicit_target: bool,
+    ) -> Result<(), CliError> {
+        if let Self::Access(Command::Admin(command)) = self {
+            return command.run(options, explicit_target);
+        }
         if crate::session::active() || options.identity_file.is_some() || options.site.is_some() {
             return Err(input_error(
                 "access requires a local Nostr profile outside a signing session",
@@ -150,6 +163,7 @@ impl Action<'_> {
                 timeout_seconds,
             }) => follow_request(follow, options, Some(*timeout_seconds), false),
             Self::Access(Command::Cancel(follow)) => follow_request(follow, options, None, true),
+            Self::Access(Command::Admin(_)) => unreachable!(),
         }
     }
 }

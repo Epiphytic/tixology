@@ -1373,3 +1373,16 @@ tx:accessRequestCli a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_request_cli.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/access_request.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/access_request.rs> .
+
+tx:cli rdfs:seeAlso tx:accessAdminCli ;
+    rdfs:comment "Administer deployment access outside project signing sessions with explicit origin, project and a local signer." .
+
+tx:accessAdminCli a tx:Capability ;
+    rdfs:label "Review requests and administer deployment grants from the CLI" ;
+    tx:partOf tx:cli ;
+    rdfs:comment "Page through visible grants or pending requests with --after. Inspect a review link, code or request ID from private file or standard input. Reject links from another origin. Preview the proposal and confirm the review digest or type the interactive confirmation to approve or deny. Reinspect changed proposals. Interactive decisions show the operation ID and review digest before submission. Retry with the same project, decision, operation ID, digest, proof and proposal to recover the stored receipt without another preview. Reject project mismatches at submission and replay. Report an unknown decision outcome with exit code 3 on HTTP 502. Escape DEL and non-ASCII output including directional and C1 control characters. Preview and confirm direct grants and revocations. Bootstrap permanent deployment superuser authority from the cold root or delegate it from a named deployment superuser parent." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/access_admin.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/deployment.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_admin_cli.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/iam_requests.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/access_request.rs> .
