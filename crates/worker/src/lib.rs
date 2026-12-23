@@ -476,16 +476,16 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
         };
     }
     let internal = Request::new_with_init("https://project.internal/", &init)?;
-    let mut response = env
+    let response = env
         .durable_object("PROJECTS")?
         .id_from_name(project)?
         .get_stub()?
         .fetch_with_request(internal)
         .await?;
     if tixology_domain::is_human_home_project(project) || route.starts_with("workspace/mount/") {
-        response
-            .headers_mut()
-            .set("Cache-Control", "private, no-store")?;
+        let headers = response.headers().clone();
+        headers.set("Cache-Control", "private, no-store")?;
+        return Ok(response.with_headers(headers));
     }
     Ok(response)
 }
