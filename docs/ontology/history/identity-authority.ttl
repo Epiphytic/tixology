@@ -1039,3 +1039,16 @@ tx:boundedAgentSessionsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/a5b0afea8eed1bc1897cd38fb6a58db2b666f1d6/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/a5b0afea8eed1bc1897cd38fb6a58db2b666f1d6/qa/iam_agent_sessions.py>,
         <https://github.com/Epiphytic/tixology/blob/a5b0afea8eed1bc1897cd38fb6a58db2b666f1d6/docs/agent-sessions.md> .
+
+tx:history tx:includes tx:humanCodingRunsChange .
+
+tx:humanCodingRunsChange a tx:Change ;
+    rdfs:label "feat(agent): authorize and launch bounded human coding runs" ;
+    tx:workItem "HAC-04" ;
+    tx:follows tx:boundedAgentSessionsChange ;
+    tx:affects tx:boundedAgentSessions, tx:humanCodingRuns, tx:repositoryOntologies ;
+    rdfs:comment "Use live session checks for run control. Keep local execution behind a private Unix socket and hold uncertain dispatches to prevent a retry from launching the same work twice. Record the merges of PRs 712 and 713." ;
+    tx:verification "The signed run fixture checks reservation replay, wrong worker and project denial, duplicate dispatch, idle renewal, recovery, stale epoch rejection and retirement." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/b6b1ee60ef35802f6da0b50a6b87d452e171c8ae/crates/domain/src/iam_human_runs.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b6b1ee60ef35802f6da0b50a6b87d452e171c8ae/crates/cli/src/human_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/b6b1ee60ef35802f6da0b50a6b87d452e171c8ae/qa/iam_human_runs.py> .
