@@ -131,11 +131,17 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             loop {
                 interval.tick().await;
                 let store = maintenance.clone();
-                if tokio::task::spawn_blocking(move || store.maintain_conversation_attachments())
+                match tokio::task::spawn_blocking(move || store.maintain_conversation_attachments())
                     .await
-                    .is_err()
                 {
-                    break;
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => eprintln!(
+                        "conversation attachment maintenance failed: {}",
+                        error.status
+                    ),
+                    Err(error) => {
+                        eprintln!("conversation attachment maintenance interrupted: {error}")
+                    }
                 }
             }
         });
