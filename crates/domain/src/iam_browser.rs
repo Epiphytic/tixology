@@ -1,5 +1,5 @@
 /// Static assets for the deployment access page. The signed API remains separate.
-pub const CSP: &str = "default-src 'none'; script-src 'self' 'sha256-k98Qk+QmywG4ZtBojiyfL0a3hH/a3hX3NBZO40YdeTs='; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
+pub const CSP: &str = "default-src 'none'; script-src 'self' 'sha256-RZkQCCCEBzxsXaWFkGWRjm60nxbor3GRUT/Q42fTCMI='; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'";
 
 pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
     match path {
@@ -10,6 +10,10 @@ pub fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/v1/deployment/request.js" => Some((
             "text/javascript; charset=utf-8",
             include_str!("../assets/access-request.js"),
+        )),
+        "/v1/deployment/agent-chat.js" => Some((
+            "text/javascript; charset=utf-8",
+            include_str!("../assets/agent-chat.js"),
         )),
         "/v1/deployment/request.css" => Some((
             "text/css; charset=utf-8",
