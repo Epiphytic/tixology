@@ -24,6 +24,7 @@ pub use deployment::{
     require_legacy_authority, require_passkey_signer,
 };
 mod archive_consumers;
+pub mod artifact_links;
 mod claim_eligibility;
 mod dispatch_explanation;
 mod eligibility_policy;
@@ -344,6 +345,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0148_task_lease_release.sql"),
     include_str!("../../../migrations/0149_workspace_artifacts.sql"),
     include_str!("../../../migrations/0150_workspace_uploads.sql"),
+    include_str!("../../../migrations/0151_artifact_links.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -646,6 +648,9 @@ fn dispatch_route(
     transport: Option<SecretTransport<'_>>,
 ) -> Result<Reply, Failure> {
     let req = operation.req;
+    if artifact_links::private_route(path) {
+        return artifact_links::local(operation, parts);
+    }
     if workspace_artifacts::matches(&req.method, &req.route) {
         let Some(SecretTransport::Http { deployment }) = transport else {
             return Err(workspace_artifacts::unavailable());

@@ -111,6 +111,7 @@ fn mismatch() -> Failure {
 }
 
 enum Route {
+    List,
     Register,
     Metadata,
     Bytes,
@@ -118,6 +119,14 @@ enum Route {
 }
 
 fn route<'a>(method: &str, target: &'a str) -> Option<(Route, &'a str)> {
+    if method == "GET" {
+        if target == "/artifacts" {
+            return Some((Route::List, ""));
+        }
+        if let Some(after) = target.strip_prefix("/artifacts?after=") {
+            return Some((Route::List, after));
+        }
+    }
     let path = target.strip_prefix("/artifacts/")?;
     match (method, path.split_once('/')) {
         ("PUT", None) => Some((Route::Register, path)),
@@ -268,6 +277,20 @@ pub(super) fn authorize(operation: &Operation<'_>, action: u8) -> Result<(), Fai
     })
 }
 
+pub(super) fn link_metadata(
+    operation: &Operation<'_>,
+    id: &str,
+    linking: bool,
+) -> Result<Reply, Failure> {
+    authorize(operation, READ)?;
+    if linking {
+        authorize(operation, WRITE)?;
+    }
+    lookup(operation, id)?
+        .map(|stored| metadata_reply(&stored.metadata))
+        .ok_or_else(missing)
+}
+
 pub(super) fn operation<'a>(
     db: &'a dyn Db,
     req: &'a Request,
@@ -301,12 +324,43 @@ pub fn prepare(
     let (action, id) = route(&req.method, &req.route).ok_or_else(missing)?;
     authorize(
         &operation,
-        if matches!(action, Route::Metadata | Route::Bytes) {
+        if matches!(action, Route::List | Route::Metadata | Route::Bytes) {
             READ
         } else {
             WRITE
         },
     )?;
+    if matches!(action, Route::List) {
+        if !id.is_empty() && !id_valid(id) {
+            return Err(Failure::bad_request("invalid artifact cursor"));
+        }
+        let mut rows = operation.query(
+            "SELECT id,owner,origin,created_at,provenance,url,media_type,size,sha256,retention_policy
+             FROM workspace_artifacts WHERE id>?1
+             UNION ALL
+             SELECT id,owner,origin,created_at,provenance,NULL,media_type,size,sha256,retention_policy
+             FROM workspace_uploads WHERE id>?1 AND state='published'
+             ORDER BY id LIMIT 101",
+            &[json!(id)],
+        )?;
+        let more = rows.len() > 100;
+        rows.truncate(100);
+        let mut items = Vec::new();
+        for row in rows {
+            let metadata: Metadata =
+                serde_json::from_value(row).map_err(|_| Failure::internal())?;
+            items.push(metadata_reply(&metadata).body);
+        }
+        let next = if more {
+            items.last().map(|row| &row["id"])
+        } else {
+            None
+        };
+        return Ok(Prepared::Reply(Reply {
+            status: 200,
+            body: json!({"artifacts":items,"after":next}),
+        }));
+    }
     if !id_valid(id) {
         return Err(missing());
     }
@@ -321,7 +375,7 @@ pub fn prepare(
             body: json!({"iri": stored.metadata.iri()}),
         })),
         Route::Metadata => Ok(Prepared::Reply(metadata_reply(&stored.metadata))),
-        Route::Register => unreachable!("registration already returned"),
+        Route::Register | Route::List => unreachable!("collection operation already returned"),
         Route::Bytes => {
             let (Some(object_key), Some(key_version), Some(sha256), Some(size)) = (
                 stored.object_key,

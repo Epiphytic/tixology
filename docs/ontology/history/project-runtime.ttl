@@ -1804,10 +1804,32 @@ tx:workspaceArtifactsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/4f6838bb3380addcfc4096b048f425988bc3ceb9/qa/workspace_artifacts.py>,
         <https://github.com/Epiphytic/tixology/blob/0e0a67bde8adc12f0107110ab6852d2a7b545ab6/docs/workspace/artifacts.md> .
 
+tx:history tx:includes tx:workspaceArtifactLinksChange .
+
+tx:workspaceArtifactLinksChange a tx:PullRequest ;
+    tx:number 708 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/708> ;
+    rdfs:label "feat(artifacts): link catalog records across projects and ontology revisions" ;
+    tx:workItem "HAC-11" ;
+    tx:follows tx:workspaceArtifactsChange ;
+    tx:affects tx:workspaceArtifacts, tx:workspaceArtifactLinks, tx:repositoryOntologies ;
+    rdfs:comment "Store the attachment only in the destination to avoid synchronizing two independently written records. Keep graph attachments separate from RDF assertions and require the signed link API to check source authority. Page by visible results so inaccessible records cannot obscure later links. Require lease and revision checks when changing evidence on claimed tickets. Record the merges of PRs 705, 706 and 707." ;
+    tx:verification "Signed API and Chrome checks passed on SQLite and local workerd. The CLI fixture passed on SQLite. Both hosts passed signed checks for claimed tickets, retirement of inline revision 1 after publishing revision 2, and attachment, resolution and detachment of a finalized streamed upload. With 320 hidden and 101 visible links, reverse lookup returned 100 visible records followed by one. Attaching 64 links and checking overflow took 10.113 seconds on SQLite and 0.663 seconds on workerd. The next 32 resolutions and eight reverse lookups took 1.946 and 0.342 seconds respectively, including signing and HTTP." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/708>,
+        <https://github.com/Epiphytic/tixology/blob/ea887a69e0171ceca1b149873e0d87b46323a193/crates/domain/src/artifact_links.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ea887a69e0171ceca1b149873e0d87b46323a193/qa/artifact_links.py>,
+        <https://github.com/Epiphytic/tixology/blob/ea887a69e0171ceca1b149873e0d87b46323a193/qa/workspace_uploads.py>,
+        <https://github.com/Epiphytic/tixology/blob/ea887a69e0171ceca1b149873e0d87b46323a193/docs/workspace-artifact-links.md>,
+        <https://github.com/Epiphytic/tixology/blob/597066416063096e8c5a32934a807b649f9c82ed/crates/domain/src/artifact_links.rs>,
+        <https://github.com/Epiphytic/tixology/blob/597066416063096e8c5a32934a807b649f9c82ed/qa/artifact_links.py>,
+        <https://github.com/Epiphytic/tixology/blob/597066416063096e8c5a32934a807b649f9c82ed/docs/workspace-artifact-links.md> .
+
 tx:history tx:includes tx:workspaceArtifactUploadsChange .
 
 tx:workspaceArtifactUploadsChange a tx:PullRequest ;
-    tx:number 707 ; tx:state "open" ;
+    tx:number 707 ; tx:state "merged" ;
+    tx:mergeCommit commit:24fe832b116b027acebf340bd1e26a18f270f5e9 ;
+    tx:mergedAt "2026-12-23T06:26:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/707> ;
     rdfs:label "feat(archive): stream workspace artifact uploads" ;
     tx:workItem "HAC-10" ;
