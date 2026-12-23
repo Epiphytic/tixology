@@ -184,9 +184,9 @@ the original directory and keys before re-enabling the listener.
 
 Local measurements used ARM64, Cargo 1.100.1, a 6 GiB Podman VM and a
 4 GiB guest limit. The earlier 2 GiB VM stopped responding under concurrent
-load. Building 752 inputs from `a855969a0cef` took 75.957 seconds end to
-end on SQLite and 81.852 seconds with the reused image on workerd.
-These timings include separate clean compiles. A workerd sample during
-compilation reported 706 MB guest memory. This was not a peak measurement.
+load. Two preparations produced identical receipts. Building 854 inputs from
+`e871fe7da252` took 111.348 seconds end to end on SQLite and 178.161 seconds
+with the reused image on workerd.
+These timings include separate clean compiles.
 The SQLite archive fixture occupied 345430 bytes. The largest workerd
-admission checked 65 chunks totaling 326611 bytes in 51.1 ms.
+admission checked 65 chunks totaling 326611 bytes in 54.6 ms.
