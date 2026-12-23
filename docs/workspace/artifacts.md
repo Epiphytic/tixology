@@ -286,9 +286,11 @@ a `segments` array. Each segment has integer `start_ms`, integer `end_ms`, and
 nonempty `text`. The CLI checks the executable digest, source size, and source
 digest. It runs the named executable with an empty environment in a private
 temporary directory, with bounded stdout and the remaining job lease as its
-deadline. The CLI does not enforce network or filesystem isolation for the adapter.
-Use a trusted executable in an externally network-isolated environment
-when the data policy requires that boundary. The CLI performs recognition
+deadline. The CLI hashes the executable while copying it into that directory, then
+runs the verified copy. Its interpreter and linked libraries still need to
+be trusted. The CLI does not enforce network or filesystem isolation for
+the adapter. Use an externally network-isolated environment when the
+data policy requires that boundary. The CLI performs recognition
 only through that executable or the built-in fixture. The server checks
 ordered, nonoverlapping timestamps against the inspected duration and limits
 the serialized transcript to 128 KiB. Language tags support BCP 47 language,
@@ -298,21 +300,27 @@ Starting the same source, language, consent revision, and policy returns the
 same job. Jobs reserve source bytes and rounded-up seconds against the
 project-wide budget. Published transcripts continue to count against that
 budget. A job has up to three attempts. An abandoned lease can be reclaimed,
-and an adapter failure may release the current attempt for retry. Cancellation
-fences earlier generations. Use `tix transcription cancel JOB_ID` to cancel
-unpublished work. Use `tix transcription consent SOURCE_ID --revoke` to revoke
-consent. Policy changes or consent revocation prevent further delivery of
-affected transcripts and prevent stale attempts from publishing. A new
-consent revision can create new work under the current policy. These controls
-leave the source and its capture metadata available under the existing rules.
+and an adapter failure may release the current attempt for retry. Exhausted
+leases become failed and release their reservations. Cancellation fences
+earlier generations. Use `tix transcription cancel JOB_ID` to cancel
+unpublished work or `tix transcription restart JOB_ID` to reserve a new
+attempt cycle for a cancelled, failed, or superseded job. Restart requires
+current consent and policy capacity. Owners with source read access can
+revoke consent via `tix transcription consent SOURCE_ID --revoke` even if they
+lose write access. A policy edit fences earlier attempts. Budget and lease
+changes preserve published transcripts and their deduplication. Disabling
+transcription, changing to another engine digest, or revoking consent
+prevents transcript delivery. These controls leave the source and its capture
+metadata available under the existing rules.
 
 The transcript is a separate archived artifact. Its versioned JSON records
 the original artifact ID and digest, the configured engine digest, language,
 and segments. The server controls its `transcript_of` catalog metadata and
 inherits the source's owner, sensitivity, and retention label. Current
 catalog access, source access, policy, and consent govern delivery, including
-resolution of an attachment. No transcript bytes or provider credentials
-enter the job table.
+resolution of an attachment. An inaccessible source hides its transcript. Retention is a label in this implementation.
+It does not expire or delete archive bytes. Those operations are planned for HAC-16. No transcript bytes or provider
+credentials enter the job table.
 
 Attach the transcript explicitly to a ticket or ontology graph revision.
 Publication does not change either resource.

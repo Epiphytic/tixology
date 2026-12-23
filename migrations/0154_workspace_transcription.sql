@@ -32,7 +32,7 @@ CREATE TABLE workspace_transcription_jobs (
     attempts INTEGER NOT NULL CHECK (attempts BETWEEN 0 AND 3),
     reserved_seconds INTEGER NOT NULL CHECK (reserved_seconds > 0),
     reserved_bytes INTEGER NOT NULL CHECK (reserved_bytes > 0),
-    UNIQUE (source_id, source_digest, config_digest, consent_revision, language)
+    UNIQUE (source_id, source_digest, engine_digest, consent_revision, language)
 ) STRICT;
 
 ALTER TABLE workspace_artifacts ADD COLUMN transcript_job TEXT REFERENCES workspace_transcription_jobs(id);

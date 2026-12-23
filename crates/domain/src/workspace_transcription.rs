@@ -221,7 +221,9 @@ fn set_consent(op: &Operation<'_>, source_id: &str) -> Result<Value, Failure> {
         allow: bool,
     }
     let input: Input = op.parse()?;
-    artifacts::authorize(op, WRITE)?;
+    if input.allow {
+        artifacts::authorize(op, WRITE)?;
+    }
     let source = artifacts::transcription_source(op, source_id)?;
     if source.owner != op.req.principal {
         return Err(missing());
@@ -272,18 +274,29 @@ fn job_json(job: &Job) -> Value {
     json!(job)
 }
 
-fn check(
+fn current(
     op: &Operation<'_>,
     job: &Job,
-) -> Result<(Policy, artifacts::TranscriptionSource), Failure> {
-    let (policy, digest) = active_policy(op)?;
+) -> Result<(Policy, String, artifacts::TranscriptionSource), Failure> {
+    let (policy, config) = active_policy(op)?;
     let source = artifacts::transcription_source_access(op, &job.source_id)?;
-    if digest != job.config_digest
+    if policy.engine_digest != job.engine_digest
         || source.sha256 != job.source_digest
         || source.owner != job.requester
         || active_consent(op, &job.source_id, &source)?.revision != job.consent_revision
     {
         return Err(conflict("transcription authority changed"));
+    }
+    Ok((policy, config, source))
+}
+
+fn check(
+    op: &Operation<'_>,
+    job: &Job,
+) -> Result<(Policy, artifacts::TranscriptionSource), Failure> {
+    let (policy, config, source) = current(op, job)?;
+    if config != job.config_digest {
+        return Err(conflict("transcription attempt configuration changed"));
     }
     Ok((policy, source))
 }
@@ -303,36 +316,16 @@ fn start(op: &Operation<'_>) -> Result<Value, Failure> {
     let key = digest(&encoded(&(
         &input.source_id,
         &source.sha256,
-        &config,
+        &policy.engine_digest,
         consent.revision,
         &language,
     ))?);
     let id = &key[..32];
     if let Some(existing) = lookup(op, id)? {
-        return Ok(job_json(&existing));
+        return Ok(status(op, &existing));
     }
     let seconds = source.duration_ms.div_ceil(1000);
-    if source.size > MAX_SOURCE || seconds > policy.max_seconds || source.size > policy.max_bytes {
-        return Err(Failure::new(
-            413,
-            "transcription source exceeds policy limits",
-        ));
-    }
-    let totals = op.query(
-        "SELECT COALESCE(SUM(reserved_seconds),0) AS seconds, COALESCE(SUM(reserved_bytes),0) AS bytes
-         FROM workspace_transcription_jobs j
-         WHERE j.state='published' OR (j.config_digest=?1 AND j.state IN ('queued','running','retry')
-            AND (j.attempts<3 OR j.lease_until>?2)
-            AND EXISTS (SELECT 1 FROM workspace_transcription_consent c WHERE c.source_id=j.source_id
-               AND c.revision=j.consent_revision AND c.allowed=1))",
-        &[json!(config), json!(op.req.now)],
-    )?;
-    let totals = totals.first().ok_or_else(Failure::internal)?;
-    if totals["seconds"].as_u64().ok_or_else(Failure::internal)? + seconds > policy.max_seconds
-        || totals["bytes"].as_u64().ok_or_else(Failure::internal)? + source.size > policy.max_bytes
-    {
-        return Err(Failure::new(429, "transcription budget exhausted"));
-    }
+    reserve_budget(op, &policy, &config, id, seconds, source.size)?;
     let mut transcript = [0; 16];
     getrandom::fill(&mut transcript).map_err(|_| Failure::internal())?;
     let transcript = hex::encode(transcript);
@@ -359,6 +352,83 @@ fn start(op: &Operation<'_>) -> Result<Value, Failure> {
         ],
     )?;
     Ok(job_json(&owned(op, id)?))
+}
+
+fn reserve_budget(
+    op: &Operation<'_>,
+    policy: &Policy,
+    config: &str,
+    job: &str,
+    seconds: u64,
+    bytes: u64,
+) -> Result<(), Failure> {
+    if bytes > MAX_SOURCE || seconds > policy.max_seconds || bytes > policy.max_bytes {
+        return Err(Failure::new(
+            413,
+            "transcription source exceeds policy limits",
+        ));
+    }
+    op.query(
+        "UPDATE workspace_transcription_jobs SET state='failed', lease_until=NULL
+         WHERE state='running' AND attempts>=?1 AND lease_until<=?2",
+        &[json!(ATTEMPTS), json!(op.req.now)],
+    )?;
+    let totals = op.query(
+        "SELECT COALESCE(SUM(reserved_seconds),0) AS seconds, COALESCE(SUM(reserved_bytes),0) AS bytes
+         FROM workspace_transcription_jobs j
+         WHERE j.id<>?3 AND (j.state='published' OR (j.config_digest=?1 AND j.state IN ('queued','running','retry')
+            AND (j.attempts<3 OR j.lease_until>?2)
+            AND EXISTS (SELECT 1 FROM workspace_transcription_consent c WHERE c.source_id=j.source_id
+               AND c.revision=j.consent_revision AND c.allowed=1)))",
+        &[json!(config), json!(op.req.now), json!(job)],
+    )?;
+    let totals = totals.first().ok_or_else(Failure::internal)?;
+    if totals["seconds"].as_u64().ok_or_else(Failure::internal)? + seconds > policy.max_seconds
+        || totals["bytes"].as_u64().ok_or_else(Failure::internal)? + bytes > policy.max_bytes
+    {
+        return Err(Failure::new(429, "transcription budget exhausted"));
+    }
+    Ok(())
+}
+
+fn exhausted(op: &Operation<'_>, job: &Job) -> bool {
+    job.state == "running"
+        && job.attempts >= ATTEMPTS
+        && job.lease_until.is_some_and(|until| until <= op.req.now)
+}
+
+fn status(op: &Operation<'_>, job: &Job) -> Value {
+    let mut status = job_json(job);
+    if exhausted(op, job) {
+        status["state"] = json!("failed");
+        status["lease_until"] = Value::Null;
+    }
+    status
+}
+
+fn restart(op: &Operation<'_>, job: &Job) -> Result<Value, Failure> {
+    let (policy, config, _) = current(op, job)?;
+    if job.state == "published"
+        || !matches!(job.state.as_str(), "failed" | "cancelled")
+            && !exhausted(op, job)
+            && job.config_digest == config
+    {
+        return Err(conflict("transcription job is not restartable"));
+    }
+    reserve_budget(
+        op,
+        &policy,
+        &config,
+        &job.id,
+        job.reserved_seconds,
+        job.reserved_bytes,
+    )?;
+    op.query(
+        "UPDATE workspace_transcription_jobs SET state='queued', generation=generation+1,
+         attempts=0, lease_until=NULL, config_digest=?2 WHERE id=?1",
+        &[json!(job.id), json!(config)],
+    )?;
+    Ok(job_json(&owned(op, &job.id)?))
 }
 
 fn claim(op: &Operation<'_>, job: &Job) -> Result<Value, Failure> {
@@ -435,20 +505,21 @@ pub(super) fn dispatch(op: &Operation<'_>, parts: &[&str]) -> Option<Result<Repl
         }
         ("GET", ["transcription", "jobs", id]) => artifacts::authorize(op, READ)
             .and_then(|()| owned(op, id))
-            .map(|job| job_json(&job)),
+            .map(|job| status(op, &job)),
         (
             "POST",
             [
                 "transcription",
                 "jobs",
                 id,
-                action @ ("claim" | "fail" | "cancel" | "check"),
+                action @ ("claim" | "fail" | "cancel" | "check" | "restart"),
             ],
         ) => artifacts::authorize(op, WRITE)
             .and_then(|()| owned(op, id))
             .and_then(|job| match *action {
                 "claim" => claim(op, &job),
                 "fail" => fail(op, &job),
+                "restart" => restart(op, &job),
                 "check" => {
                     #[derive(Deserialize)]
                     #[serde(deny_unknown_fields)]
@@ -557,7 +628,7 @@ pub(super) fn authorize_read(op: &Operation<'_>, job: &str, artifact: &str) -> R
     let job = lookup(op, job)?
         .filter(|job| job.state == "published" && job.transcript_id == artifact)
         .ok_or_else(missing)?;
-    check(op, &job).map(|_| ()).map_err(|error| {
+    current(op, &job).map(|_| ()).map_err(|error| {
         if error.status == 500 {
             error
         } else {

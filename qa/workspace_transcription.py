@@ -7,6 +7,8 @@ import json
 import os
 import argparse
 import subprocess
+import shlex
+import signal
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 import struct
@@ -105,6 +107,12 @@ def exercise(origin, signer, cli=None):
     link = "/nodes/ticket/artifact-links/transcript"
     send("PUT", link, {"source_project":"transcription","artifact":job["transcript_id"],"relation":"references"}, expect=201)
     assert send("GET", link)["artifact"]["transcript_of"]["source_id"] == SOURCE
+    send("PUT", "/transcription/policy", {
+        "enabled": True, "engine_digest": ENGINE, "max_seconds": 4, "max_bytes": 200_000,
+        "lease_seconds": 30,
+    })
+    assert send("POST", jobs, request)["id"] == job["id"]
+    assert send("GET", target + "/bytes") == content
     send("PUT", consent_route, {"allow": False})
     send("GET", target + "/bytes", expect=404)
     send("GET", link, expect=404)
@@ -143,6 +151,22 @@ def exercise(origin, signer, cli=None):
         "retention_policy":"fixture","transcription":{"job":winner["id"],"generation":next_attempt},
     }, expect=409)
 
+    restarted = send("POST", winner_url + "/restart", {})
+    assert restarted["id"] == winner["id"] and restarted["state"] == "queued"
+    send("POST", winner_url + "/cancel", {})
+
+    reader_owner = "7"*32
+    for permission in ("read", "write"):
+        send("POST", "/grants", {"id":"source-owner-"+permission,"parent_id":"root-task",
+            "branch":"/task/","recipient":PrivateKey.from_int(2).public_key_xonly.format().hex(),
+            "actions":[permission],"delegable":False}, expect=201)
+    send("PUT", "/artifacts/" + reader_owner, {"data":b64encode(wave(2)).decode(),
+        "media_type":"audio/wav","provenance":"fixture","retention_policy":"workspace"}, actor=2)
+    reader_consent = "/artifacts/" + reader_owner + "/transcription-consent"
+    send("PUT", reader_consent, {"allow":True}, actor=2)
+    send("POST", "/grants/source-owner-write/revoke")
+    send("PUT", reader_consent, {"allow":False}, actor=2)
+
     # Failure and revocation must preserve an existing capture timestamp.
     video = "4"*32
     video_url = "/artifacts/" + video
@@ -176,14 +200,36 @@ def exercise(origin, signer, cli=None):
     send("GET", protected_url + "/bytes")
     assert send("GET", video_url + "/capture") == capture
 
+    policy(6, lease=1)
+    elapsed_source = "8"*32
+    audio(elapsed_source)
+    send("PUT", "/artifacts/" + elapsed_source + "/transcription-consent", {"allow":True})
+    elapsed_job = send("POST", jobs, {"source_id":elapsed_source,"language":"en"})
+    elapsed_url = jobs + "/" + elapsed_job["id"]
+    for retry in range(3):
+        attempt = send("POST", elapsed_url + "/claim", {})
+        sleep(max(0, attempt["lease_until"] - time() + .1))
+    # The exhausted attempt releases budget even before its owner observes it.
+    free = "a"*32
+    audio(free)
+    send("PUT", "/artifacts/" + free + "/transcription-consent", {"allow":True})
+    reused = send("POST", jobs, {"source_id":free,"language":"en"})
+    assert send("GET", elapsed_url)["state"] == "failed"
+    send("POST", jobs + "/" + reused["id"] + "/cancel", {})
+    assert send("POST", elapsed_url + "/restart", {})["state"] == "queued"
+    assert send("POST", jobs, {"source_id":elapsed_source,"language":"en"})["id"] == elapsed_job["id"]
+    send("POST", elapsed_url + "/cancel", {})
+    send("GET", protected_url + "/bytes")
+
     if cli:
         env = {**os.environ, "TIXOLOGY_ORIGIN":origin, "TIXOLOGY_PROJECT":"transcription",
                "TIXOLOGY_SECRET_KEY":f"{1:064x}"}
         cli = cli.resolve()
         def command(*words):
             with TemporaryDirectory() as directory:
+                isolated = {**env, "HOME":directory, "XDG_STATE_HOME":directory, "XDG_CONFIG_HOME":directory}
                 return subprocess.check_output(
-                    [str(cli), "transcription", *words], cwd=directory, env=env, text=True,
+                    [str(cli), "transcription", *words], cwd=directory, env=isolated, text=True,
                 ).strip()
 
         policy(12, command("fixture-digest"))
@@ -200,6 +246,7 @@ def exercise(origin, signer, cli=None):
             adapter.write_text(
                 "#!/bin/sh\n"
                 'test -z "$TIXOLOGY_SECRET_KEY" || exit 1\n'
+                f'test "$0" != {shlex.quote(str(adapter))} || exit 1\n'
                 "/bin/cat >/dev/null || exit 1\n"
                 f"printf '%s' '{local_output}'\n"
             )
@@ -212,6 +259,36 @@ def exercise(origin, signer, cli=None):
             result = json.loads(command("run", external_job["id"], "--adapter", str(adapter)))
             assert json.loads(command("read", result["id"]))["segments"][0]["text"] == "Local adapter test."
 
+
+            started = Path(temporary) / "pid"
+            blocker = Path(temporary) / "blocker"
+            blocker.write_text("#!/bin/sh\n" + f'echo "$$" > {shlex.quote(str(started))}\n' +
+                               "/bin/sleep 25\n")
+            blocker.chmod(0o700)
+            policy(20, sha256(blocker.read_bytes()).hexdigest(), lease=30)
+            interrupt_source = "9"*32
+            audio(interrupt_source)
+            command("consent", interrupt_source, "--allow")
+            interrupted_job = json.loads(command("start", interrupt_source, "--language", "en"))
+            isolated = {**env, "HOME":temporary, "XDG_STATE_HOME":temporary, "XDG_CONFIG_HOME":temporary}
+            with subprocess.Popen([str(cli), "transcription", "run", interrupted_job["id"],
+                    "--adapter", str(blocker)], cwd=temporary, env=isolated,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as invocation:
+                until = time() + 8
+                while not started.exists() and time() < until and invocation.poll() is None:
+                    sleep(.02)
+                assert started.exists(), "adapter did not start"
+                adapter_pid = int(started.read_text())
+                invocation.send_signal(signal.SIGINT)
+                assert invocation.wait(timeout=5) != 0
+                until = time() + 3
+                while True:
+                    try:
+                        os.kill(adapter_pid, 0)
+                    except ProcessLookupError:
+                        break
+                    assert time() < until, "interrupted CLI orphaned adapter"
+                    sleep(.05)
 
 
 if __name__ == "__main__":

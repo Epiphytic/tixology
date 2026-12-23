@@ -849,6 +849,7 @@ mod tests {
             include_str!("../../../migrations/0150_workspace_uploads.sql"),
             include_str!("../../../migrations/0152_workspace_media.sql"),
             include_str!("../../../migrations/0153_build_evidence.sql"),
+            include_str!("../../../migrations/0154_workspace_transcription.sql"),
             "INSERT INTO ticket_ci_runs VALUES ('run');"
         ))
         .unwrap();
@@ -880,6 +881,10 @@ mod tests {
             retention_policy: Some("fixture".into()),
             media: None,
             media_options: None,
+            transcript_job: None,
+            transcript_generation: None,
+            transcript_source: None,
+            transcript_source_digest: None,
         };
         let pointer = ObjectReference {
             key: "fixture".into(),

@@ -42,6 +42,8 @@ pub(crate) enum Command {
     },
     /// View the state of a job you own
     Status { job: String },
+    /// Restart a failed, cancelled, or superseded job with current consent
+    Restart { job: String },
     /// Cancel an unpublished job and fence the active attempt
     Cancel { job: String },
     /// Claim a job, run an explicitly selected local adapter, and publish
@@ -185,11 +187,14 @@ impl Connection<'_> {
         let route = format!("/transcription/jobs/{}", id(job)?);
         // Check the selected local engine before taking the lease.
         let status = self.json(Request::new(Method::GET, &route, None), 64 * 1024)?;
-        let selected = match (adapter, fixture) {
-            (Some(path), false) => executable_digest(path)?,
-            (None, true) => fixture_digest(),
+        let adapter = match (adapter, fixture) {
+            (Some(path), false) => Some(VerifiedAdapter::copy(path)?),
+            (None, true) => None,
             _ => return Err("select one local transcription adapter".into()),
         };
+        let selected = adapter
+            .as_ref()
+            .map_or_else(fixture_digest, |adapter| adapter.digest.clone());
         if status["engine_digest"] != selected {
             return Err("local adapter does not match the transcription policy".into());
         }
@@ -209,8 +214,8 @@ impl Connection<'_> {
                 ),
                 64 * 1024,
             )?;
-            let output = match adapter {
-                Some(path) => local(path, &bytes, &claim)?,
+            let output = match &adapter {
+                Some(adapter) => local(adapter, &bytes, &claim)?,
                 None => json!({"segments":[{"start_ms":0,"end_ms":claim.source.duration_ms,
                     "text":"Synthetic transcript from offline fixture."}]}),
             };
@@ -234,25 +239,94 @@ impl Connection<'_> {
     }
 }
 
-fn executable_digest(path: &Path) -> Result<String> {
-    if !path.is_absolute() || !path.metadata()?.is_file() {
-        return Err(
-            "transcription adapter must be an absolute path to a regular executable".into(),
-        );
-    }
-    let mut file = std::fs::File::open(path)?;
-    if file.metadata()?.len() > 64 * 1024 * 1024 {
-        return Err("transcription adapter exceeds executable byte limit".into());
-    }
-    let mut hash = Sha256::new();
-    std::io::copy(&mut file, &mut hash)?;
-    Ok(hex::encode(hash.finalize()))
+struct VerifiedAdapter {
+    directory: tempfile::TempDir,
+    path: PathBuf,
+    digest: String,
 }
 
-fn local(path: &Path, bytes: &[u8], claim: &Claim) -> Result<Value> {
-    if executable_digest(path)? != claim.engine_digest {
-        return Err("local adapter changed after claim".into());
+impl VerifiedAdapter {
+    fn copy(path: &Path) -> Result<Self> {
+        const MAX_EXECUTABLE: u64 = 64 * 1024 * 1024;
+        if !path.is_absolute() {
+            return Err(
+                "transcription adapter must be an absolute path to a regular executable".into(),
+            );
+        }
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+        let source = options.open(path)?;
+        let metadata = source.metadata()?;
+        if !metadata.is_file() || metadata.len() > MAX_EXECUTABLE {
+            return Err(
+                "transcription adapter must be a regular file within the executable byte limit"
+                    .into(),
+            );
+        }
+        let directory = tempfile::tempdir()?;
+        let mut copy = tempfile::NamedTempFile::new_in(directory.path())?;
+        let mut bounded = source.take(MAX_EXECUTABLE + 1);
+        let mut buffer = [0; 8192];
+        let mut hash = Sha256::new();
+        loop {
+            let count = bounded.read(&mut buffer)?;
+            if count == 0 {
+                break;
+            }
+            if bounded.limit() == 0 {
+                return Err("transcription adapter exceeds executable byte limit".into());
+            }
+            copy.write_all(&buffer[..count])?;
+            hash.update(&buffer[..count]);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            copy.as_file()
+                .set_permissions(std::fs::Permissions::from_mode(0o500))?;
+        }
+        let path = directory.path().join(if cfg!(windows) {
+            "adapter.exe"
+        } else {
+            "adapter"
+        });
+        copy.persist(&path)?;
+        Ok(Self {
+            directory,
+            path,
+            digest: hex::encode(hash.finalize()),
+        })
     }
+}
+
+struct RunningAdapter(Option<std::process::Child>);
+
+impl RunningAdapter {
+    fn stop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            #[cfg(unix)]
+            // The adapter was spawned into its own process group.
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for RunningAdapter {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn local(adapter: &VerifiedAdapter, bytes: &[u8], claim: &Claim) -> Result<Value> {
     let now = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)?
         .as_secs_f64();
@@ -261,13 +335,13 @@ fn local(path: &Path, bytes: &[u8], claim: &Claim) -> Result<Value> {
         return Err("transcription lease expired".into());
     }
     let deadline = Instant::now() + Duration::from_secs_f64(seconds.min(1800.0));
-    let directory = tempfile::tempdir()?;
+    let directory = &adapter.directory;
     // An anonymous, private file avoids a pipe deadlock when the adapter
     // produces output before it has consumed all of its input.
     let mut source = tempfile::tempfile_in(directory.path())?;
     source.write_all(bytes)?;
     source.rewind()?;
-    let mut program = Process::new(path);
+    let mut program = Process::new(&adapter.path);
     program
         .env_clear()
         .current_dir(directory.path())
@@ -283,10 +357,13 @@ fn local(path: &Path, bytes: &[u8], claim: &Claim) -> Result<Value> {
         use std::os::unix::process::CommandExt;
         program.process_group(0);
     }
-    let mut child = program.spawn()?;
+    #[cfg(unix)]
+    let _signals = crate::session::SignalHandler::install().map_err(|(_, error)| error)?;
+    let mut child = RunningAdapter(Some(program.spawn()?));
     let output = child
-        .stdout
-        .take()
+        .0
+        .as_mut()
+        .and_then(|child| child.stdout.take())
         .ok_or("local adapter output unavailable")?;
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     let reader = std::thread::spawn(move || {
@@ -297,30 +374,37 @@ fn local(path: &Path, bytes: &[u8], claim: &Claim) -> Result<Value> {
         let _ = sender.send(result.map(|_| bytes));
     });
     loop {
-        if let Some(status) = child.try_wait()? {
-            // Close any inherited stdout handles before collecting the result.
+        let interrupted = {
             #[cfg(unix)]
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            {
+                crate::session::SignalHandler::interrupted()
             }
+            #[cfg(not(unix))]
+            {
+                false
+            }
+        };
+        if interrupted || Instant::now() >= deadline {
+            child.stop();
+            if receiver.recv_timeout(Duration::from_secs(1)).is_ok() {
+                let _ = reader.join();
+            }
+            return Err(if interrupted {
+                "local adapter interrupted"
+            } else {
+                "local adapter exceeded the transcription lease"
+            }
+            .into());
+        }
+        if let Some(status) = child.0.as_mut().expect("adapter running").try_wait()? {
+            // Close any inherited stdout handles before collecting the result.
+            child.stop();
             let bytes = receiver.recv_timeout(Duration::from_secs(1))??;
             let _ = reader.join();
             if !status.success() || bytes.len() > MAX_TRANSCRIPT {
                 return Err("local adapter failed or exceeded transcript limit".into());
             }
             return Ok(serde_json::from_slice(&bytes)?);
-        }
-        if Instant::now() >= deadline {
-            #[cfg(unix)]
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
-            }
-            let _ = child.kill();
-            let _ = child.wait();
-            if receiver.recv_timeout(Duration::from_secs(1)).is_ok() {
-                let _ = reader.join();
-            }
-            return Err("local adapter exceeded the transcription lease".into());
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -369,6 +453,13 @@ pub(crate) fn run(
                     Method::GET,
                     format!("/transcription/jobs/{}", id(&job)?),
                     None,
+                ),
+                limit,
+            ),
+            Command::Restart { job } => connection.json(
+                Request::post(
+                    format!("/transcription/jobs/{}/restart", id(&job)?),
+                    json!({}),
                 ),
                 limit,
             ),
