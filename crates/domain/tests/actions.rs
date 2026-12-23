@@ -488,7 +488,7 @@ fn task_status_projects_only_the_unexpired_active_claim() {
     assert_eq!(
         status,
         json!({
-            "id":"task", "path":"/task/task/", "status":"claimed",
+            "id":"task", "path":"/task/task/", "status":"claimed", "dependency_blocked":false,
             "claimant":OPERATOR, "generation":binding["generation"], "expires_at":NOW+3600
         })
     );
