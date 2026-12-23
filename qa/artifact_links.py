@@ -339,46 +339,47 @@ def exercise_browser(origin, signer, paged, work):
         })();
         """.replace("ACCOUNT", json.dumps(OPERATOR)))
         assert page.goto(origin + "/v1/artifact-links").ok
-        page.get_by_label("Source project").fill("source")
-        page.get_by_label("Artifact ID").fill("f" * 32)
-        page.get_by_label("HTTPS URL").fill("https://example.invalid/browser")
-        page.get_by_label("Provenance").fill("Browser fixture")
-        page.get_by_label("Project", exact=True).fill("destination")
-        page.get_by_label("Node ID").fill("ticket")
-        page.get_by_label("Link ID").fill("browser")
+        legacy = page.locator("#artifacts")
+        legacy.get_by_label("Source project", exact=True).fill("source")
+        legacy.get_by_label("Artifact ID").fill("f" * 32)
+        legacy.get_by_label("HTTPS URL").fill("https://example.invalid/browser")
+        legacy.get_by_label("Provenance").fill("Browser fixture")
+        legacy.get_by_label("Project", exact=True).fill("destination")
+        legacy.get_by_label("Node ID").fill("ticket")
+        legacy.get_by_label("Link ID").fill("browser")
         for operation in ("Create artifact", "Inspect artifact", "Attach", "Resolve", "Detach"):
-            page.get_by_role("button", name=operation, exact=True).click()
-            expect(page.get_by_role("status")).to_have_text("Request completed.")
-        page.get_by_role("button", name="Resolve", exact=True).click()
-        expect(page.get_by_role("status")).to_have_text("artifact or link not found")
+            legacy.get_by_role("button", name=operation, exact=True).click()
+            expect(page.locator("#status")).to_have_text("Request completed.")
+        legacy.get_by_role("button", name="Resolve", exact=True).click()
+        expect(page.locator("#status")).to_have_text("artifact or link not found")
 
         if work:
             revision, token = work
-            page.get_by_label("Node ID").fill("claimed")
-            page.get_by_label("Link ID").fill("browser-claim")
-            page.get_by_label("Claimed ticket revision").fill(str(revision))
-            page.get_by_label("Claim lease token").fill(token)
-            page.get_by_role("button", name="Attach", exact=True).click()
-            expect(page.get_by_role("status")).to_have_text("Request completed.")
-            expect(page.get_by_label("Claim lease token")).to_be_empty()
+            legacy.get_by_label("Node ID").fill("claimed")
+            legacy.get_by_label("Link ID").fill("browser-claim")
+            legacy.get_by_label("Claimed ticket revision").fill(str(revision))
+            legacy.get_by_label("Claim lease token").fill(token)
+            legacy.get_by_role("button", name="Attach", exact=True).click()
+            expect(page.locator("#status")).to_have_text("Request completed.")
+            expect(legacy.get_by_label("Claim lease token")).to_be_empty()
             attached = json.loads(page.locator("#result").inner_text())
             assert attached["work_revision"] > revision and token not in json.dumps(attached)
-            page.get_by_label("Claimed ticket revision").fill(str(attached["work_revision"]))
-            page.get_by_label("Claim lease token").fill(token)
-            page.get_by_role("button", name="Detach", exact=True).click()
-            expect(page.get_by_role("status")).to_have_text("Request completed.")
+            legacy.get_by_label("Claimed ticket revision").fill(str(attached["work_revision"]))
+            legacy.get_by_label("Claim lease token").fill(token)
+            legacy.get_by_role("button", name="Detach", exact=True).click()
+            expect(page.locator("#status")).to_have_text("Request completed.")
         if paged:
             for first, next_page, key in [
                 ("List artifacts", "Next catalog page", "artifacts"),
                 ("Find destination links", "Next links page", "links"),
             ]:
-                page.get_by_label("Artifact ID").fill("1" * 32)
-                page.get_by_role("button", name=first, exact=True).click()
-                expect(page.get_by_role("status")).to_have_text("Request completed.")
+                legacy.get_by_label("Artifact ID").fill("1" * 32)
+                legacy.get_by_role("button", name=first, exact=True).click()
+                expect(page.locator("#status")).to_have_text("Request completed.")
                 first_page = json.loads(page.locator("#result").inner_text())
                 assert len(first_page[key]) == 100 and first_page["after"]
-                page.get_by_role("button", name=next_page, exact=True).click()
-                expect(page.get_by_role("status")).to_have_text("Request completed.")
+                legacy.get_by_role("button", name=next_page, exact=True).click()
+                expect(page.locator("#status")).to_have_text("Request completed.")
                 second_page = json.loads(page.locator("#result").inner_text())
                 assert second_page[key] and second_page[key] != first_page[key]
 
