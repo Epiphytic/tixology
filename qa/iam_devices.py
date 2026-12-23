@@ -72,8 +72,11 @@ def exercise_rotation(listener, signer):
     owner = fixture_principal(signer, 1)
     revoked_device = fixture_principal(signer, 2)
     replacement = fixture_principal(signer, 9)
+    promoted_device = fixture_principal(signer, 6)
     signed(listener, signer, "POST", "/v1/deployment/epochs",
-           {"id": "human", "recipient": owner}, actor=8, expect=201)
+           {"id": "human", "recipient": owner}, actor=6, expect=201)
+    signed(listener, signer, "POST", f"{DEVICES}/{promoted_device}/revoke", {}, actor=1, expect=403)
+    assert not signed(listener, signer, "GET", "/v1/deployment", actor=6)["cold_revoked"]
     before = signed(listener, signer, "GET", DEVICES, actor=1)["devices"]
     retired = next(row for row in before if row["device"] == revoked_device)
     assert retired["revoked"] and retired["revoked_by"] == owner and retired["revocation_event_id"]
@@ -110,7 +113,7 @@ if __name__ == "__main__":
                 options["config"] = Path(args.worker_config)
             with launch(Path(directory), **options) as listener:
                 exercise(listener, signer)
-            options["cold_root"] = fixture_principal(signer, 8)
+            options["cold_root"] = fixture_principal(signer, 6)
             with launch(Path(directory), **options) as listener:
                 exercise_rotation(listener, signer)
             print(name, "device lifecycle and root rotation passed", flush=True)

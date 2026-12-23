@@ -182,6 +182,7 @@ conformance-native:
 	PATH="$$out:$$PATH" TIX_GUIDE_NATIVE="$$out/tixology-native" python3 -B -m unittest discover -s qa -p test_supervisor_guide.py
 	python3 qa/deployment.py native
 	PYTHONPATH=crates/native/scripts python3 -B qa/iam_requests.py --host sqlite
+	PYTHONPATH=crates/native/scripts python3 -B qa/iam_devices.py --host sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_stream.py sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_commands.py sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_supervisor.py sqlite
@@ -213,6 +214,7 @@ conformance-worker:
 	PYTHONPATH=crates/native/scripts python3 -B qa/ticket_archive_projection.py
 	python3 qa/deployment.py worker
 	PYTHONPATH=crates/native/scripts python3 -B qa/iam_requests.py --host workerd
+	PYTHONPATH=crates/native/scripts python3 -B qa/iam_devices.py --host workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_stream.py workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_commands.py workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_supervisor.py workerd

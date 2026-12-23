@@ -307,6 +307,9 @@ fn revoke_device(
 ) -> Result<Reply, Failure> {
     let req = operation.req;
     operation.parse_empty()?;
+    if device == cold {
+        return Err(Failure::forbidden());
+    }
     let owned = operation.query(
         "SELECT owner FROM deployment_devices WHERE device=?1 AND owner=?2",
         &[json!(device), json!(req.principal)],
