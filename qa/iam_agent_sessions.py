@@ -397,6 +397,8 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
                 assert receipt == second_reply.result()
             assert send("POST", run_thread + "/agent-events", reply, actor=22) == receipt
             send("POST", run_thread + "/agent-events", {**reply,"text":"Changed"}, actor=22, status=409)
+            send("POST", run_thread + "/agent-events",
+                 {**reply,"id":"invalid","reasoning":"Private fixture reasoning"}, actor=22, status=400)
             events = send("POST", run_thread + "/events", {"after":0})["events"]
             assert [event["kind"] for event in events].count("agent_message") == 1
             execute = f"/projects/work/agent-session/{write}/conversations/run-thread/actions/"
