@@ -120,6 +120,19 @@ pub fn authorize_model_read(
     })
 }
 
+/// Admit a single signed read. Consume the event only in deployment storage.
+/// Finishing the same read uses `authorize_model_read` without a second receipt.
+pub fn begin_model_read(
+    db: &dyn Db,
+    req: &PasskeyRequest,
+    cold: &str,
+) -> Result<ModelRead, Failure> {
+    let authorized = authorize_model_read(db, req, cold)?;
+    let request = verified_worker(req)?;
+    Operation::new(db, &request, "", 0).consume_event()?;
+    Ok(authorized)
+}
+
 pub(crate) fn control(
     db: &dyn Db,
     req: &PasskeyRequest,
