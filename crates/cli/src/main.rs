@@ -559,6 +559,8 @@ produce draft JSON. Use tix add to create a task."#)]
     Access(access_request::Command),
     /// Open the private project for the authenticated human
     Home(human_home::Args),
+    /// Sign the reviewed agent-session manifest with the worker profile
+    WorkerProof { manifest: std::path::PathBuf },
     /// Confirm a browser passkey registration with a local Nostr signing profile
     #[command(subcommand)]
     Passkey(passkey::Command),
@@ -1017,6 +1019,44 @@ fn canonical_origin(origin: &str) -> Result<(&str, Url)> {
     tixology_identity::client::canonical_origin(origin).map_err(Into::into)
 }
 
+fn agent_session_proof(
+    manifest: &Path,
+    origin: Option<&str>,
+    profile: Option<&str>,
+) -> std::result::Result<(), CliError> {
+    let origin = origin.ok_or_else(|| input_error("worker-proof requires explicit --origin"))?;
+    let (canonical, base) = canonical_origin(origin).map_err(input_error)?;
+    let profile =
+        profile.ok_or_else(|| input_error("worker-proof requires a distinct --profile"))?;
+    let credentials = Credentials::from_env(Some(profile))?;
+    let mut bytes = Vec::new();
+    File::open(manifest)
+        .map_err(failure)?
+        .take(16 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(failure)?;
+    if bytes.len() > 16 * 1024 {
+        return Err(input_error("reviewed manifest is too large"));
+    }
+    let reviewed: serde_json::Value = serde_json::from_slice(&bytes).map_err(input_error)?;
+    let worker = credentials.public_key().map_err(input_error)?;
+    if reviewed["origin"] != canonical
+        || reviewed["worker"] != worker
+        || reviewed["human"] == worker
+        || reviewed["device"] == worker
+    {
+        return Err(input_error(
+            "reviewed manifest does not match this worker and origin",
+        ));
+    }
+    let url = base
+        .join("/v1/passkeys/agent-sessions/proof")
+        .map_err(input_error)?;
+    let signature = credentials.sign_nostr(&url, "POST", &bytes)?;
+    println!("{}", signature.as_str());
+    Ok(())
+}
+
 fn nostr_public_key(key: &str) -> Result<()> {
     if key.contains(':') {
         return Err("expected a valid Nostr public key".into());
@@ -1394,6 +1434,7 @@ impl Command {
             | Self::Access(_)
             | Self::Passkey(_)
             | Self::Home(_)
+            | Self::WorkerProof { .. }
             | Self::Key(_)
             | Self::Login
             | Self::Logout
@@ -2318,6 +2359,21 @@ fn main() -> ExitCode {
             &options,
             access_target_explicit && ci_profile_explicit,
             access_target_explicit,
+        ) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                ExitCode::from(code)
+            }
+        };
+    }
+    if let Command::WorkerProof { manifest } = &options.command {
+        #[cfg(target_os = "macos")]
+        keystore::configure_interaction(io::stdin().is_terminal() && io::stderr().is_terminal());
+        return match agent_session_proof(
+            manifest,
+            options.origin.as_deref().filter(|_| origin_explicit),
+            options.profile.as_deref().filter(|_| ci_profile_explicit),
         ) {
             Ok(()) => ExitCode::SUCCESS,
             Err((code, error)) => {

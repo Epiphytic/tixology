@@ -294,3 +294,47 @@ CREATE TABLE IF NOT EXISTS deployment_agent_grants (
     CHECK ((principal IS NOT NULL AND project IS NULL AND minimum_role IS NULL)
         OR (principal IS NULL AND project IS NOT NULL AND minimum_role IS NOT NULL AND minimum_role BETWEEN 1 AND 4))
 );
+
+CREATE TABLE IF NOT EXISTS deployment_agent_sessions (
+    id TEXT PRIMARY KEY NOT NULL,
+    generation INTEGER NOT NULL,
+    origin TEXT NOT NULL,
+    human TEXT NOT NULL,
+    device TEXT NOT NULL,
+    login TEXT NOT NULL,
+    worker TEXT UNIQUE NOT NULL,
+    agent TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    manifest TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    human_proof TEXT NOT NULL,
+    worker_proof TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS deployment_agent_session_reviews (
+    id TEXT PRIMARY KEY NOT NULL,
+    login TEXT NOT NULL,
+    device TEXT NOT NULL,
+    manifest TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS deployment_agent_session_reviews_expiry
+    ON deployment_agent_session_reviews(expires_at);
+
+CREATE TABLE IF NOT EXISTS deployment_agent_session_cancellations (
+    session TEXT PRIMARY KEY NOT NULL REFERENCES deployment_agent_sessions(id),
+    event TEXT NOT NULL,
+    proof TEXT NOT NULL,
+    cancelled_at INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS deployment_agent_session_audit (
+    event TEXT PRIMARY KEY NOT NULL,
+    session TEXT NOT NULL REFERENCES deployment_agent_sessions(id),
+    operation TEXT NOT NULL,
+    project TEXT NOT NULL,
+    proof TEXT NOT NULL,
+    observed_at INTEGER NOT NULL
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS deployment_agent_session_audit_session ON deployment_agent_session_audit(session);

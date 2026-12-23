@@ -66,6 +66,18 @@ pub(super) fn applicable_grant(
     path: &str,
     action: u8,
 ) -> Result<Option<String>, Failure> {
+    applicable_grant_with_delegation(db, now, principal, tree, path, action, false)
+}
+
+pub(super) fn applicable_grant_with_delegation(
+    db: &dyn Db,
+    now: i64,
+    principal: &str,
+    tree: &str,
+    path: &str,
+    action: u8,
+    delegable: bool,
+) -> Result<Option<String>, Failure> {
     db.query(
         LIVE_GRANTS,
         &[
@@ -75,7 +87,7 @@ pub(super) fn applicable_grant(
             json!(action),
             json!(path),
             Value::Null,
-            json!(0),
+            json!(i64::from(delegable)),
         ],
     )
     .map_err(|_| Failure::internal())?

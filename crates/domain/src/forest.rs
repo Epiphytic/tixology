@@ -134,7 +134,6 @@ pub(super) fn not_found() -> Failure {
 
 enum NewTaskAcceptance {
     Standalone,
-    #[cfg(feature = "workflow-role-preview")]
     Explicit,
     Plan,
 }
@@ -197,6 +196,19 @@ impl Operation<'_> {
             task_id,
             lease_token,
             NewTaskAcceptance::Standalone,
+        )
+    }
+
+    pub(super) fn insert_session_node(&self, node: Node) -> Result<Value, Failure> {
+        validated(&node)?;
+        self.require_mutation(&node.path)?;
+        self.insert_validated_node_with_acceptance(
+            json!({}),
+            node,
+            DEFAULT_TASK_PRIORITY,
+            None,
+            None,
+            NewTaskAcceptance::Explicit,
         )
     }
 

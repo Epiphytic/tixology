@@ -15,6 +15,10 @@ pub use dashboard_invitations::{
 };
 mod context;
 mod deployment;
+pub use deployment::iam_sessions::{
+    AgentSessionAccess, agent_session_route, authorize_agent_session,
+    dispatch_agent_session_project,
+};
 pub use deployment::{
     DEPLOYMENT_MIGRATION, DeploymentProgress, DeploymentSnapshot, DeploymentVersion,
     applied_deployment_version, apply_deployment_page, authorize_deployment_bootstrap,
@@ -383,6 +387,7 @@ pub fn pending_project_migrations(
 
 /// Hosts populate the principal, replay ID, and inclusive replay deadline
 /// after authentication. The relative route contains the verified resource path.
+#[derive(Clone)]
 pub struct Request {
     pub method: String,
     pub route: String,
@@ -2303,7 +2308,7 @@ fn parse_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, Failure> {
 mod passkeys;
 pub use passkeys::{
     PASSKEY_ASSET, PASSKEY_CSP, PASSKEY_MIGRATION, PasskeyRequest, PasskeyResponse,
-    dispatch_passkey,
+    dispatch_passkey, dispatch_passkey_with_deployment,
 };
 
 #[cfg(test)]

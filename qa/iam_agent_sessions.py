@@ -1,0 +1,263 @@
+"""Qualify passkey-bound worker sessions with synthetic independent signing keys."""
+import argparse
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+import os
+import socket
+import json
+from functools import partial
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter, sleep, time
+from urllib.parse import urlsplit
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from playwright.sync_api import expect, sync_playwright
+
+from iam_browser import fetch, install_browser_signer, principal, register_passkey, signature
+from iam_passkeys import local_origin
+from run import native, suite_worker, worker
+from signing import build_signer
+
+SESSION = "/v1/passkeys/agent-sessions"
+DEPLOYMENT = "/v1/deployment"
+
+
+@contextmanager
+def watch_creation(origin, listener, signer, project, node):
+    address = urlsplit(listener)
+    path = f"/projects/{project}/watch?branch=/task/allowed/"
+    auth = signature(signer, origin, "GET", path, None, 3)
+    key = base64.b64encode(os.urandom(16)).decode()
+    with socket.create_connection((address.hostname, address.port), timeout=5) as sock:
+        sock.sendall((
+            f"GET {path} HTTP/1.1\r\nHost: {urlsplit(origin).netloc}\r\n"
+            f"Authorization: {auth}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        ).encode())
+        with sock.makefile("rb") as stream:
+            status = stream.readline()
+            assert status.split()[1] == b"101", status
+            while (header := stream.readline()) != b"\r\n":
+                assert header, "incomplete watch upgrade"
+            yield
+            opcode, length = stream.read(2)
+            assert opcode == 0x81
+            if length == 126:
+                length = int.from_bytes(stream.read(2), "big")
+            assert json.loads(stream.read(length))["id"] == node
+
+
+def exercise(browser, origin, listener, signer, profile=False):
+    with browser.new_context() as context:
+        page = context.new_page()
+        human = principal(signer, origin, 2)
+        directory = principal(signer, origin, 3)
+
+        def send(method, path, data=None, actor=2, status=200):
+            return fetch(context, signer, origin, method, path, data, actor=actor, status=status)
+
+        send("POST", DEPLOYMENT + "/epochs", {"id": "directory", "recipient": directory}, 1, 201)
+        for project in ("work", "second", "hidden"):
+            send("POST", f"/projects/{project}/bootstrap", actor=3, status=201)
+            send("POST", f"/projects/{project}/nodes", {
+                "id": "record", "title": project, "path": "/task/allowed/",
+                "document": {"description": "Document visible through the regular human API"},
+            }, 3, 201)
+        send("POST", "/projects/work/nodes", {
+            "id": "outside", "title": "outside", "path": "/task/excluded/",
+        }, 3, 201)
+        for project in ("work", "second"):
+            for role in ("viewer", "contributor"):
+                send("POST", DEPLOYMENT + "/roles", {
+                    "id": f"{project}-{role}", "parent_id": "directory", "recipient": human,
+                    "role": role, "project": project,
+                }, 3, 201)
+        send("POST", DEPLOYMENT + "/agents", {"id": "assistant", "name": "Assistant"}, 3, 201)
+        send("POST", DEPLOYMENT + "/agents/assistant/grants", {
+            "id": "can-use", "principal": human, "actions": ["converse"],
+        }, 3, 201)
+        send("POST", SESSION + "/review", {}, status=403)
+        register_passkey(page, context, signer, origin, human)
+        install_browser_signer(page, signer, origin, human, 2, SESSION)
+        assert page.goto(origin + "/v1/deployment/request").ok
+        page.locator("#account").fill(human)
+        page.get_by_role("button", name="Sign in with a passkey").click()
+        expect(page.locator("#session")).to_contain_text(human)
+        page.get_by_role("button", name="Connect browser signer").click()
+
+        def manifest(actor, projects, mode=None):
+            data = {
+                "origin": origin, "human": human, "device": human, "worker": principal(signer, origin, actor),
+                "agent": "assistant", "nonce": f"manifest-{actor}",
+                "expires_at": int(time()) + 240, "projects": projects,
+            }
+            if mode:
+                data["mode"] = mode
+            return data
+
+        def open_session(actor, projects, mode=None):
+            review = send("POST", SESSION + "/review", manifest(actor, projects, mode))
+            proof = signature(signer, origin, "POST", SESSION + "/proof", review["manifest"].encode(), actor)
+            control = {"review": review["review"], "worker_proof": proof}
+            opened = send("POST", SESSION + "/open", control)
+            send("POST", SESSION + "/open", control, status=403)
+            return opened["session"]
+
+        # Use the browser controls for the default read-only session.
+        page.get_by_text("Delegate an agent session", exact=True).click()
+        form = page.locator("#agent-session-review")
+        form.locator("[name=agent]").fill("assistant")
+        form.locator("[name=worker]").fill(principal(signer, origin, 20))
+        form.get_by_role("button", name="Find accessible projects").click()
+        expect(form.locator("[name=project] option")).to_have_count(2)
+        assert form.locator("[name=project] option").all_text_contents() == ["second", "work"]
+        form.locator("[name=project]").select_option("work")
+        form.get_by_role("button", name="Review exact access").click()
+        expect(page.locator("#agent-session-open")).to_be_visible()
+        assert set(json.loads(page.locator("#agent-session-manifest").input_value())["projects"]) == {"work"}
+        form.locator("[name=selection]").select_option("all")
+        form.get_by_role("button", name="Review exact access").click()
+        expect(page.locator("#agent-session-open")).to_be_visible()
+        assert set(json.loads(page.locator("#agent-session-manifest").input_value())["projects"]) == {"work", "second"}
+        form.locator("[name=selection]").select_option("custom")
+        form.locator("[name=projects]").fill("work /task/allowed/")
+        form.get_by_role("button", name="Review exact access").click()
+        expect(page.locator("#agent-session-open")).to_be_visible()
+        reviewed = page.locator("#agent-session-manifest").input_value()
+        assert json.loads(reviewed)["mode"] == "read-only"
+        assert json.loads(reviewed)["projects"] == {"work": ["/task/allowed/"]}
+        page.locator("#agent-session-open [name=proof]").fill(
+            signature(signer, origin, "POST", SESSION + "/proof", reviewed.encode(), 20))
+        page.get_by_role("button", name="Confirm and open session").click()
+        expect(page.locator("#agent-session-active")).to_be_visible()
+        read = page.locator("#agent-session-id").input_value()
+        target = f"/projects/work/agent-session/{read}/nodes/record"
+        assert send("GET", target, actor=20)["title"] == "work"
+        send("GET", target, actor=21, status=403)
+        send("GET", target.replace("/work/", "/second/"), actor=20, status=403)
+        outside = send("GET", target.replace("record", "outside"), actor=20, status=404)
+        assert outside == send("GET", target.replace("record", "missing"), actor=20, status=404)
+        send("PATCH", target, {"expected_version": 1, "title": "blocked"}, 20, 403)
+        send("GET", f"/projects/work/agent-session/{read}/secrets", actor=20, status=403)
+        send("GET", "/projects/work/nodes/record", actor=20, status=403)
+        send("POST", DEPLOYMENT + "/grants", {}, 20, 403)
+        page.get_by_role("button", name="Cancel session").click()
+        expect(page.locator("#agent-session-active")).to_be_hidden()
+        send("GET", target, actor=20, status=403)
+
+        send("POST", SESSION + "/review", manifest(21, {"work": ["/task/"]}, "admin"), status=403)
+        send("POST", SESSION + "/review", manifest(21, {"hidden": ["/task/"]}), status=403)
+        encoded = json.dumps(manifest(21, {"work": ["/task/allowed/"]}), separators=(",", ":")).encode()
+        review_headers = {"Authorization":signature(signer, origin, "POST", SESSION + "/review", encoded, 2),
+                          "Content-Type":"application/json"}
+        original = context.request.post(origin + SESSION + "/review", data=encoded, headers=review_headers)
+        assert original.status == 200
+        altered = original.json()
+        sleep(1.1)
+        replay = context.request.post(origin + SESSION + "/review", data=encoded, headers=review_headers)
+        assert replay.status == 409
+        wrong = signature(signer, origin, "POST", SESSION + "/proof", b"{}", 21)
+        send("POST", SESSION + "/open", {"review": altered["review"], "worker_proof": wrong}, status=403)
+
+        write = open_session(22, {"work": ["/task/allowed/"], "second": ["/task/allowed/"]}, "read-write")
+        lane = f"/projects/work/agent-session/{write}"
+        second = lane.replace("/work/", "/second/")
+        with watch_creation(origin, listener, signer, "work", "new"):
+            send("POST", lane + "/nodes", {"id": "new", "path": "/task/allowed/new/", "title": "New"}, 22, 201)
+        ready = send("GET", "/projects/work/tasks/ready", actor=3)
+        assert "new" not in {row["id"] for row in ready}, ready
+        send("POST", "/projects/work/tasks/new/accept", {}, actor=3)
+        assert "new" in {row["id"] for row in send("GET", "/projects/work/tasks/ready", actor=3)}
+        send("PATCH", second + "/nodes/record", {"expected_version": 1, "title": "Edited"}, 22)
+        send("PATCH", lane + "/nodes/record", {
+            "expected_version": 1, "title": "Smuggled", "document": {"workflow": "unsafe"},
+        }, 22, 400)
+        send("PUT", lane + "/priority/record", {"expected_version": 1, "priority": 2}, 22, 403)
+
+        raw_signature = signature(signer, origin, "GET", lane + "/nodes/record", None, 22)
+        headers = {"Authorization": raw_signature}
+        response = context.request.get(origin + lane + "/nodes/record", headers=headers)
+        assert response.status == 200 and "document" not in response.json()
+        response = context.request.get(origin + lane + "/nodes/record", headers=headers)
+        assert response.status == 409
+
+        if profile:
+            start = perf_counter()
+            for _ in range(30):
+                send("GET", lane + "/nodes/record", actor=22)
+            print(f"30 authorized session reads: {perf_counter() - start:.3f}s", flush=True)
+
+        send("POST", DEPLOYMENT + "/grants/work-contributor/revoke", {}, 3)
+        send("PATCH", lane + "/nodes/record", {"expected_version": 1, "title": "Downgraded"}, 22, 403)
+        send("GET", lane + "/nodes/record", actor=22)
+        send("POST", DEPLOYMENT + "/grants/work-viewer/revoke", {}, 3)
+        send("GET", lane + "/nodes/record", actor=22, status=403)
+        send("GET", second + "/nodes/record", actor=22)
+
+        revoked = open_session(23, {"second": ["/task/allowed/"]})
+        another = f"/projects/second/agent-session/{revoked}/nodes/record"
+        # A request racing revocation may be admitted before the revocation.
+        with ThreadPoolExecutor(max_workers=2) as concurrent:
+            def worker_read():
+                request = Request(origin + another, headers={
+                    "Authorization": signature(signer, origin, "GET", another, None, 23),
+                })
+                try:
+                    with urlopen(request, timeout=5) as response:
+                        return response.status
+                except HTTPError as error:
+                    with error:
+                        return error.code
+            pending = concurrent.submit(worker_read)
+            send("POST", DEPLOYMENT + f"/keys/{principal(signer, origin, 23)}/revoke", {}, 1)
+            assert pending.result() in (200, 403)
+        send("GET", another, actor=23, status=403)
+        send("POST", DEPLOYMENT + "/roles", {
+            "id":"second-admin", "parent_id":"directory", "recipient":human,
+            "role":"project-administrator", "project":"second",
+        }, 3, 201)
+        admin = open_session(26, {"second":["/task/allowed/"]}, "admin")
+        admin_route = f"/projects/second/agent-session/{admin}"
+        node = send("GET", admin_route + "/nodes/record", actor=26)
+        priority = send("PUT", admin_route + "/priority/record",
+                        {"expected_version":node["version"], "priority":2}, 26)
+        assert priority["priority"] == 2
+
+        device = principal(signer, origin, 24)
+        send("POST", DEPLOYMENT + "/devices/prepare", {"device":device}, status=201)
+        send("POST", DEPLOYMENT + "/devices/prove", {"owner":human}, 24)
+        send("POST", DEPLOYMENT + "/devices/" + device + "/enroll", {
+            "id":"second-device", "parent_id":"second-admin", "recipient":device,
+            "project":"second", "branch":"/task/allowed/", "actions":["read"],
+        }, status=201)
+        device_manifest = manifest(25, {"second":["/task/allowed/"]})
+        device_manifest["device"] = device
+        review = send("POST", SESSION + "/review", device_manifest, 24)
+        device_proof = signature(signer, origin, "POST", SESSION + "/proof", review["manifest"].encode(), 25)
+        opened = send("POST", SESSION + "/open", {"review":review["review"], "worker_proof":device_proof}, 24)
+        device_route = f"/projects/second/agent-session/{opened['session']}/nodes/record"
+        send("GET", device_route, actor=25)
+        send("POST", DEPLOYMENT + f"/devices/{device}/revoke", {})
+        send("GET", device_route, actor=25, status=403)
+
+        assert context.request.post(origin + "/v1/passkeys/logout").status == 200
+        send("GET", second + "/nodes/record", actor=22, status=403)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--host", choices=["sqlite", "workerd"], required=True)
+    parser.add_argument("--native", type=Path)
+    parser.add_argument("--worker-config", type=Path)
+    parser.add_argument("--profile", action="store_true")
+    args = parser.parse_args()
+    host = partial(native, executable=args.native) if args.host == "sqlite" else (
+        partial(worker, config=args.worker_config) if args.worker_config else suite_worker())
+    signer = build_signer()
+    with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
+        with TemporaryDirectory() as temp, local_origin(host, Path(temp), with_listener=True) as (origin, listener):
+            exercise(browser, origin, listener, signer, args.profile)
+    print(f"{args.host}: signed worker session lifecycle passed", flush=True)

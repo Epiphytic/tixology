@@ -131,6 +131,7 @@ impl Project {
         let mut command = None;
         let mut snapshot_request = None;
         let mut home_access = None;
+        let mut session_access = None;
         match path.as_str() {
             "/authority" => {
                 let input = request.json::<AuthenticatedRequest>().await?;
@@ -157,6 +158,9 @@ impl Project {
                 command = Some((input.into_domain(now), origin, source));
             }
             "/home-access" => home_access = Some(request.json::<HomeAccess>().await?),
+            "/agent-session-access" => {
+                session_access = Some(request.json::<AuthenticatedRequest>().await?)
+            }
             "/authority-snapshot" => {
                 snapshot_request = Some(request.json::<SnapshotRequest>().await?)
             }
@@ -165,7 +169,31 @@ impl Project {
         let outcome = RefCell::new(None);
         let commit = transaction_sync(&self.storage, || {
             let db = Sqlite(&sql);
-            let reply = if let Some(request) = &home_access {
+            let reply = if let Some(input) = &session_access {
+                let requested = input.to_domain(unix_seconds());
+                let project_suffix = format!("/projects/{}", input.project);
+                let result = input
+                    .project_url
+                    .strip_suffix(&project_suffix)
+                    .zip(tixology_domain::agent_session_route(&requested.route))
+                    .filter(|_| input.mechanism() == tixology_identity::CredentialMechanism::Nostr)
+                    .ok_or_else(|| Failure {
+                        status: 403,
+                        body: serde_json::json!({"error":"permission denied"}),
+                    })
+                    .and_then(|(origin, (session, _))| {
+                        tixology_domain::authorize_agent_session(
+                            &db,
+                            &root,
+                            origin,
+                            &input.project,
+                            &requested,
+                            session,
+                            input.session_signature.as_deref().unwrap_or_default(),
+                        )
+                    });
+                result.map(|access| Response::from_json(&access))
+            } else if let Some(request) = &home_access {
                 tixology_domain::authorize_human_home(
                     &db,
                     &root,

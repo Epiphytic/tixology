@@ -22,7 +22,7 @@ from signing import OPERATOR, authorize, build_signer
 
 
 @contextmanager
-def local_origin(launch, root):
+def local_origin(launch, root, *, with_listener=False):
     # Keep the advertised origin fixed across startup and all browser requests.
     class Bridge(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -44,6 +44,8 @@ def local_origin(launch, root):
                 self.wfile.write(data)
 
         do_POST = do_GET
+        do_PATCH = do_GET
+        do_PUT = do_GET
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Bridge) as proxy:
         origin = f"http://localhost:{proxy.server_port}"
@@ -52,7 +54,7 @@ def local_origin(launch, root):
             thread = Thread(target=proxy.serve_forever, daemon=True)
             thread.start()
             try:
-                yield origin
+                yield (origin, address) if with_listener else origin
             finally:
                 proxy.shutdown()
                 thread.join()
