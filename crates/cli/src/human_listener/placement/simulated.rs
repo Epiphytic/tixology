@@ -98,6 +98,11 @@ fn guard(check: &mut impl FnMut() -> bool) -> crate::Result<()> {
 }
 
 impl Profile {
+    pub(in crate::human_listener) fn offered_project(root: &Path, origin: &str) -> Option<String> {
+        let profile: Self = load(&root.join("simulator/profile.json")).ok()?;
+        (profile.origin == origin).then_some(profile.provider.project)
+    }
+
     pub(in crate::human_listener) fn init(
         root: &Path,
         engine: &Path,

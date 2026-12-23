@@ -439,3 +439,39 @@ CREATE TABLE IF NOT EXISTS deployment_human_run_conversation_messages (
 
 CREATE INDEX IF NOT EXISTS deployment_run_conversation_message
     ON deployment_human_run_conversation_messages (conversation,message);
+
+CREATE TABLE IF NOT EXISTS deployment_listener_pairings (
+    id TEXT PRIMARY KEY,
+    origin TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    login TEXT NOT NULL,
+    human TEXT NOT NULL,
+    device TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    simulator_project TEXT,
+    intent TEXT,
+    manifest TEXT,
+    worker TEXT UNIQUE,
+    review TEXT,
+    worker_proof TEXT,
+    stopped INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS deployment_listener_pairings_expiry
+    ON deployment_listener_pairings(expires_at);
+CREATE INDEX IF NOT EXISTS deployment_listener_pairings_human
+    ON deployment_listener_pairings(human,expires_at);
+
+CREATE TABLE IF NOT EXISTS deployment_listener_jobs (
+    pairing TEXT NOT NULL REFERENCES deployment_listener_pairings(id) ON DELETE CASCADE,
+    request TEXT NOT NULL,
+    session TEXT NOT NULL,
+    project TEXT NOT NULL,
+    conversation TEXT NOT NULL,
+    message TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('queued','picked','done','held')),
+    PRIMARY KEY(pairing,request),
+    UNIQUE(pairing,conversation,message)
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS deployment_listener_job_active
+    ON deployment_listener_jobs(pairing) WHERE state IN ('queued','picked');

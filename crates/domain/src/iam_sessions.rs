@@ -87,7 +87,12 @@ pub(super) fn proof(
     .map_err(|_| Failure::forbidden())
 }
 
-fn live_login(db: &dyn Db, login: &str, origin: &str, now: i64) -> Result<(String, i64), Failure> {
+pub(super) fn live_login(
+    db: &dyn Db,
+    login: &str,
+    origin: &str,
+    now: i64,
+) -> Result<(String, i64), Failure> {
     let row = query(
         db,
         "SELECT account, expires_at FROM passkey_sessions
@@ -324,36 +329,44 @@ fn discover(
     let mut caller = request.clone();
     caller.principal = human.to_owned();
     let mut projects = BTreeMap::new();
+    let mut exclusions = 0;
+    let mut scope_limited = false;
     for project in rows.iter().take(64) {
         let project = project["project"].as_str().ok_or_else(Failure::internal)?;
         match super::require_agent_conversation(db, &caller, cold, &input.agent, Some(project)) {
             Ok(()) => {}
-            Err(failure) if matches!(failure.status, 403 | 404) => continue,
+            Err(failure) if matches!(failure.status, 403 | 404) => {
+                exclusions += 1;
+                continue;
+            }
             Err(failure) => return Err(failure),
         }
         let mut candidates = Vec::from(["/task/".to_owned(), "/spec/".to_owned()]);
         if input.mode == Mode::ReadOnly {
             candidates.push("/history/".to_owned());
         }
-        candidates.extend(
-            query(
-                db,
-                &format!(
-                    "{LIVE_DEPLOYMENT}
+        let explicit = query(
+            db,
+            &format!(
+                "{LIVE_DEPLOYMENT}
              SELECT DISTINCT branch FROM live WHERE branch IS NOT NULL
               AND (project IS NULL OR project=?2) AND (recipient=?4 OR recipient=?5)
              ORDER BY branch LIMIT 65"
-                ),
-                &[
-                    json!(generation),
-                    json!(project),
-                    json!(request.now),
-                    json!(human),
-                    json!(device),
-                ],
-            )?
-            .into_iter()
-            .filter_map(|row| row["branch"].as_str().map(str::to_owned)),
+            ),
+            &[
+                json!(generation),
+                json!(project),
+                json!(request.now),
+                json!(human),
+                json!(device),
+            ],
+        )?;
+        scope_limited |= explicit.len() > 64;
+        candidates.extend(
+            explicit
+                .into_iter()
+                .take(64)
+                .filter_map(|row| row["branch"].as_str().map(str::to_owned)),
         );
         candidates.sort_unstable();
         let mut scopes: Vec<String> = Vec::new();
@@ -391,12 +404,35 @@ fn discover(
         }
         if !scopes.is_empty() {
             projects.insert(project.to_owned(), scopes);
+        } else {
+            exclusions += 1;
         }
     }
     let complete = !catalogue_limited
+        && !scope_limited
         && projects.len() <= 16
         && projects.values().all(|scopes| scopes.len() <= 16);
-    Ok(json!({"projects":projects,"fits_session":complete}))
+    let nonenumerable = human == cold
+        || device == cold
+        || !query(
+            db,
+            &format!(
+                "{LIVE_DEPLOYMENT} SELECT 1 FROM live WHERE project IS NULL
+             AND recipient IN (?4,?5) LIMIT 1"
+            ),
+            &[
+                json!(generation),
+                Value::Null,
+                json!(request.now),
+                json!(human),
+                json!(device),
+            ],
+        )?
+        .is_empty();
+    Ok(json!({"projects":projects,"fits_session":complete,
+        "exclusions":{"ineligible_project_count":exclusions,
+            "catalogue_limited":catalogue_limited,"scope_limited":scope_limited,
+            "outside_catalogue_requires_explicit_selection":nonenumerable}}))
 }
 
 pub(super) fn conversation_signer(
@@ -541,12 +577,23 @@ pub(crate) fn control(
                 &request.principal,
                 req.now,
             )?;
-            let worker = proof(
-                req,
-                &input.worker_proof,
-                "/agent-sessions/proof",
-                raw.as_bytes(),
-            )?;
+            let pairing = query(db,
+                "SELECT stopped,review,worker_proof,expires_at FROM deployment_listener_pairings WHERE worker=?1",
+                &[json!(manifest.worker)])?.pop();
+            if let Some(pairing) = &pairing
+                && (pairing["stopped"] != 0
+                    || pairing["review"] != input.review
+                    || pairing["worker_proof"] != input.worker_proof
+                    || number(pairing, "expires_at")? <= req.now)
+            {
+                return Err(Failure::forbidden());
+            }
+            let proof_route = if pairing.is_some() {
+                format!("/agent-sessions/proof/{}", input.review)
+            } else {
+                "/agent-sessions/proof".into()
+            };
+            let worker = proof(req, &input.worker_proof, &proof_route, raw.as_bytes())?;
             if worker.principal != manifest.worker
                 || revoked(db, &worker.principal)?
                 || !query(
