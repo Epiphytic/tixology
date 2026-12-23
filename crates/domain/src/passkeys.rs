@@ -34,7 +34,7 @@ pub struct PasskeyResponse {
 
 impl PasskeyRequest {
     pub fn verified_account(&mut self, authorization: Option<&str>) {
-        if self.route == "/register/finish" {
+        if matches!(self.route.as_str(), "/register/finish" | "/revoke") {
             self.signed_account = authorization.and_then(|header| {
                 tixology_identity::verify(
                     header,
@@ -199,6 +199,7 @@ fn finish(
     req: &PasskeyRequest,
     rp: &RelyingParty,
     purpose: &str,
+    admit: &impl Fn(&str) -> Result<(), Failure>,
 ) -> Result<PasskeyResponse, Failure> {
     let input: Finish = serde_json::from_slice(&req.body)
         .map_err(|_| Failure::bad_request("invalid passkey response"))?;
@@ -207,6 +208,7 @@ fn finish(
     {
         return Err(Failure::forbidden());
     }
+    admit(&input.account)?;
     if query(
         db,
         "DELETE FROM passkey_challenges
@@ -229,7 +231,8 @@ fn finish(
         let capacity = query(
             db,
             "SELECT 1 WHERE (SELECT count(*) FROM passkey_credentials) < 16384
-              AND (SELECT count(*) FROM passkey_credentials WHERE origin=?1 AND account=?2) < 16",
+              AND (SELECT count(*) FROM passkey_credentials WHERE origin=?1 AND account=?2 AND credential<>'') < 16
+              AND (SELECT count(*) FROM passkey_credentials WHERE account=?2) < 32",
             &[json!(req.origin), json!(input.account)],
         )?;
         if capacity.is_empty() {
@@ -267,7 +270,7 @@ fn finish(
     let id = base64url(&from_base64url(&response.id).map_err(|_| Failure::forbidden())?);
     let rows = query(
         db,
-        "SELECT credential FROM passkey_credentials WHERE id=?1 AND origin=?2 AND account=?3",
+        "SELECT credential FROM passkey_credentials WHERE id=?1 AND origin=?2 AND account=?3 AND credential<>''",
         &[json!(id), json!(req.origin), json!(input.account)],
     )?;
     let mut credential: Credential = serde_json::from_str(
@@ -322,8 +325,59 @@ fn digest(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Revoke {
+    account: String,
+    credential_id: String,
+}
+
+fn revoke(
+    db: &dyn Db,
+    req: &PasskeyRequest,
+    admit: &impl Fn(&str) -> Result<(), Failure>,
+) -> Result<PasskeyResponse, Failure> {
+    let input: Revoke = serde_json::from_slice(&req.body)
+        .map_err(|_| Failure::bad_request("invalid passkey revocation"))?;
+    if !is_nostr_principal(&input.account)
+        || req.signed_account.as_deref() != Some(input.account.as_str())
+    {
+        return Err(Failure::forbidden());
+    }
+    admit(&input.account)?;
+    let id = from_base64url(&input.credential_id)
+        .map_err(|_| Failure::bad_request("invalid passkey credential ID"))?;
+    if query(
+        db,
+        "UPDATE passkey_credentials SET credential=''
+         WHERE id=?1 AND origin=?2 AND account=?3 AND credential<>'' RETURNING id",
+        &[
+            json!(base64url(&id)),
+            json!(req.origin),
+            json!(input.account),
+        ],
+    )?
+    .is_empty()
+    {
+        return Err(Failure::new(404, "passkey credential not found"));
+    }
+    query(
+        db,
+        "DELETE FROM passkey_sessions WHERE origin=?1 AND account=?2",
+        &[json!(req.origin), json!(input.account)],
+    )?;
+    Ok(PasskeyResponse {
+        body: json!({"revoked":true}),
+        cookie: None,
+    })
+}
+
 /// Call inside a serialized transaction. Commit only successful operations.
-pub fn dispatch_passkey(db: &dyn Db, req: &PasskeyRequest) -> Result<PasskeyResponse, Failure> {
+pub fn dispatch_passkey(
+    db: &dyn Db,
+    req: &PasskeyRequest,
+    admit: impl Fn(&str) -> Result<(), Failure>,
+) -> Result<PasskeyResponse, Failure> {
     if req.body.len() > MAX_BODY_BYTES {
         return Err(Failure::new(413, "request body too large"));
     }
@@ -331,8 +385,9 @@ pub fn dispatch_passkey(db: &dyn Db, req: &PasskeyRequest) -> Result<PasskeyResp
     match (req.method.as_str(), req.route.as_str()) {
         ("POST", "/register/begin") => begin(db, req, &rp, "register"),
         ("POST", "/login/begin") => begin(db, req, &rp, "login"),
-        ("POST", "/register/finish") => finish(db, req, &rp, "register"),
-        ("POST", "/login/finish") => finish(db, req, &rp, "login"),
+        ("POST", "/register/finish") => finish(db, req, &rp, "register", &admit),
+        ("POST", "/login/finish") => finish(db, req, &rp, "login", &admit),
+        ("POST", "/revoke") => revoke(db, req, &admit),
         ("POST", "/logout") if req.body.is_empty() => {
             if let Some(token) = &req.session {
                 query(
@@ -350,6 +405,7 @@ pub fn dispatch_passkey(db: &dyn Db, req: &PasskeyRequest) -> Result<PasskeyResp
             let token = req.session.as_ref().ok_or_else(Failure::forbidden)?;
             let body = query(db, "SELECT account,expires_at FROM passkey_sessions WHERE token_digest=?1 AND origin=?2 AND expires_at>?3",
                 &[json!(digest(token)),json!(req.origin),json!(req.now)])?.pop().ok_or_else(Failure::forbidden)?;
+            admit(body["account"].as_str().ok_or_else(Failure::internal)?)?;
             Ok(PasskeyResponse { body, cookie: None })
         }
         _ => Err(Failure::new(404, "route not found")),

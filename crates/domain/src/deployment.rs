@@ -752,6 +752,30 @@ fn revoke_key(
     Ok(json!({"principal": key, "revoked": true}))
 }
 
+pub fn require_passkey_signer(
+    db: &dyn Db,
+    cold: &str,
+    principal: &str,
+    now: i64,
+) -> Result<(), Failure> {
+    let generation = configure(db, cold, now)?;
+    if !is_nostr_principal(principal) || revoked(db, cold)? || revoked(db, principal)? {
+        return Err(Failure::forbidden());
+    }
+    if principal == cold
+        || !query(
+            db,
+            &format!("{LIVE_DEPLOYMENT} SELECT 1 FROM live WHERE recipient=?4 LIMIT 1"),
+            &[json!(generation), Value::Null, json!(now), json!(principal)],
+        )?
+        .is_empty()
+    {
+        Ok(())
+    } else {
+        Err(Failure::forbidden())
+    }
+}
+
 pub(super) fn has_live_project_grant(
     db: &dyn Db,
     principal: &str,

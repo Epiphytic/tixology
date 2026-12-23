@@ -973,3 +973,24 @@ requests by the socket IPv4 address or IPv6 /64, and the Worker groups them by C
 and edge location metadata. Clients behind the same proxy or network can share
 a quota. The server accepts up to 16 passkeys per account and 16,384 across
 the installation, and up to 32 active sessions per account.
+
+Passkeys can sign in only while their account holds current deployment
+authority. On a standalone server, only the configured operator can register
+and sign in. Revoking a passkey signs out every browser session for that
+account at the current origin. Supply the credential's base64url ID from the
+registration handoff's `credential.id` field, rather than its displayed
+fingerprint. Use a Nostr authorization over the exact JSON body and URL. For
+example, with the local `tixology-sign` helper configured for the account:
+
+```sh
+printf '%s' '{"account":"<account-public-key>","credential_id":"<credential-id>"}' > revoke.json
+url=https://tix.example.org/v1/passkeys/revoke
+authorization=$(tixology-sign sign POST "$url" < revoke.json)
+curl --fail-with-body -H "Authorization: $authorization" \
+  -H 'Content-Type: application/json' --data-binary @revoke.json "$url"
+```
+
+Revocation deletes the credential's verification material and retains its ID
+to prevent rebinding. Retired IDs count toward the lifetime limits of 32 per
+account and 16,384 per installation. An account can have at most 16 active
+passkeys at one origin.

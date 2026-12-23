@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS passkey_credentials (
     credential TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS passkey_credentials_account ON passkey_credentials(origin, account);
+CREATE INDEX IF NOT EXISTS passkey_credentials_lifetime_account ON passkey_credentials(account);
 CREATE TABLE IF NOT EXISTS passkey_sessions (
     token_digest TEXT PRIMARY KEY,
     origin TEXT NOT NULL,

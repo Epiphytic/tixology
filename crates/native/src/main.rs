@@ -300,8 +300,10 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
         if parts.headers.get_all("cookie").iter().count() <= 1 {
             request.read_cookie(header("cookie"));
         }
-        return match tokio::task::spawn_blocking(move || server.store.passkey_request(&request))
-            .await
+        return match tokio::task::spawn_blocking(move || {
+            server.store.passkey_request(&request, &server.operator)
+        })
+        .await
         {
             Ok(Ok(Ok(reply))) => {
                 let mut response = axum::Json(reply.body).into_response();
