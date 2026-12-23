@@ -73,8 +73,13 @@ def exercise_rotation(listener, signer):
     revoked_device = fixture_principal(signer, 2)
     replacement = fixture_principal(signer, 9)
     promoted_device = fixture_principal(signer, 6)
+    signer_epoch = fixture_principal(signer, 8)
     signed(listener, signer, "POST", "/v1/deployment/epochs",
-           {"id": "human", "recipient": owner}, actor=6, expect=201)
+           {"id": "epoch", "recipient": signer_epoch}, actor=6, expect=201)
+    signed(listener, signer, "POST", "/v1/deployment/grants", {
+        "id": "human", "parent_id": "epoch", "recipient": owner,
+        "project": "device-test", "branch": "/task/", "actions": ["read"], "delegable": True,
+    }, actor=8, expect=201)
     signed(listener, signer, "POST", f"{DEVICES}/{promoted_device}/revoke", {}, actor=1, expect=403)
     assert not signed(listener, signer, "GET", "/v1/deployment", actor=6)["cold_revoked"]
     before = signed(listener, signer, "GET", DEVICES, actor=1)["devices"]
@@ -88,6 +93,15 @@ def exercise_rotation(listener, signer):
         "id": "fresh-generation-device", "parent_id": "human", "recipient": replacement,
         "project": "device-test", "branch": "/task/", "actions": ["read"],
     }, actor=1, expect=201)
+    signed(listener, signer, "POST", "/v1/deployment/epochs",
+           {"id": "device-promoted-epoch", "recipient": replacement}, actor=6, expect=201)
+    signed(listener, signer, "POST", f"/v1/deployment/keys/{replacement}/revoke", {}, actor=1, expect=403)
+    signed(listener, signer, "POST", f"{DEVICES}/{replacement}/revoke", {}, actor=1, expect=403)
+    signed(listener, signer, "POST", "/v1/deployment/roles", {
+        "id": "device-promoted-administrator", "role": "deployment-superuser", "recipient": replacement,
+    }, actor=6, expect=201)
+    signed(listener, signer, "POST", f"/v1/deployment/keys/{replacement}/revoke", {}, actor=1, expect=403)
+    signed(listener, signer, "POST", f"{DEVICES}/{replacement}/revoke", {}, actor=1, expect=403)
     after = signed(listener, signer, "GET", DEVICES, actor=1)["devices"]
     current = next(row for row in after if row["device"] == replacement)
     assert current["live"] and current["generation"] > retired["generation"]

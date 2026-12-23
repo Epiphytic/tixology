@@ -722,14 +722,13 @@ fn revoke_grant(
     })
 }
 
-fn revoke_key(
+fn require_key_revocation(
     operation: &Operation<'_>,
     generation: i64,
     cold: &str,
     key: &str,
-) -> Result<Value, Failure> {
+) -> Result<(), Failure> {
     let req = operation.req;
-    operation.parse_empty()?;
     validate_principal(key)?;
     if req.principal != cold
         && (key == cold
@@ -759,6 +758,19 @@ fn revoke_key(
     {
         return Err(Failure::forbidden());
     }
+    Ok(())
+}
+
+fn revoke_key(
+    operation: &Operation<'_>,
+    generation: i64,
+    cold: &str,
+    key: &str,
+) -> Result<Value, Failure> {
+    let req = operation.req;
+    operation.parse_empty()?;
+    require_key_revocation(operation, generation, cold, key)?;
+    operation.consume_event()?;
     if !revoked(operation.db, key)? {
         revoke(operation.db, generation, cold, key, req.now)?;
         // The configured cold root can intentionally shut down its whole generation.
@@ -881,13 +893,17 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
     if cold_revoked || revoked(db, &req.principal)? || !is_nostr_principal(&req.principal) {
         return Err(Failure::forbidden());
     }
-    operation.consume_event()?;
     let segments: Vec<_> = req
         .route
         .strip_prefix('/')
         .unwrap_or_default()
         .split('/')
         .collect();
+    if let ["keys", key, "revoke"] = segments.as_slice() {
+        return revoke_key(&operation, generation, cold, key)
+            .map(|body| Reply { status: 200, body });
+    }
+    operation.consume_event()?;
     let mut grant = match segments.as_slice() {
         [
             "secrets",
@@ -901,10 +917,6 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
         ["grants"] => delegate(&operation, generation, cold)?,
         ["roles"] => return enroll_role(&operation, generation, cold),
         ["grants", id, "revoke"] => return revoke_grant(&operation, generation, cold, id),
-        ["keys", key, "revoke"] => {
-            return revoke_key(&operation, generation, cold, key)
-                .map(|body| Reply { status: 200, body });
-        }
         _ => return Err(Failure::new(404, "route not found")),
     };
     insert(db, &mut grant, req.now)?;

@@ -307,9 +307,6 @@ fn revoke_device(
 ) -> Result<Reply, Failure> {
     let req = operation.req;
     operation.parse_empty()?;
-    if device == cold {
-        return Err(Failure::forbidden());
-    }
     let owned = operation.query(
         "SELECT owner FROM deployment_devices WHERE device=?1 AND owner=?2",
         &[json!(device), json!(req.principal)],
@@ -318,6 +315,7 @@ fn revoke_device(
         return Err(crate::forest::not_found());
     }
     require_owner(operation, generation, &req.principal)?;
+    require_key_revocation(operation, generation, cold, device)?;
     operation.consume_event()?;
     if !revoked(operation.db, device)? {
         revoke(operation.db, generation, cold, device, req.now)?;
