@@ -35,6 +35,10 @@ pub(super) fn key(node: Option<&str>, id: &str) -> String {
 }
 
 pub(super) fn source(op: &Operation<'_>, action: &str) -> Result<Reply, Failure> {
+    source_with_access(op, action, true)
+}
+
+pub(super) fn source_with_access(op: &Operation<'_>, action: &str, linking: bool) -> Result<Reply, Failure> {
     let hold: Identity = op.parse()?;
     hold.validate()?;
     let args = &[
@@ -44,8 +48,9 @@ pub(super) fn source(op: &Operation<'_>, action: &str) -> Result<Reply, Failure>
     ];
     match action {
         "reserve" => {
-            crate::workspace_artifacts::link_metadata(op, &hold.artifact, true)?;
+            let metadata = crate::workspace_artifacts::link_metadata(op, &hold.artifact, linking)?;
             reserve(op, args)?;
+            return Ok(metadata);
         }
         "confirmed" => {
             op.query(

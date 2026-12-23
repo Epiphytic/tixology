@@ -854,6 +854,8 @@ pub(super) fn local(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Failure
             })
         }
         ("POST", ["_artifact-links", "hold", action]) => holds::source(op, action),
+        ("POST", ["_artifact-links", "conversation-hold", "reserve"]) =>
+            holds::source_with_access(op, "reserve", false),
         ("POST" | "PUT", ["_artifact-links", "outbox", key]) => holds::outbox(op, key),
         ("PUT" | "DELETE", ["_artifact-links", "node", node, id]) => {
             linked_write(op, Some(node), id)
