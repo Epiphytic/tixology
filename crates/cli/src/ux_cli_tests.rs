@@ -359,3 +359,36 @@ fn node_read_aliases_accept_explicit_json() {
         assert!(help.contains("--json"));
     }
 }
+
+#[test]
+fn bare_resume_points_to_detached_review() {
+    let error = cli_matches(["tix", "resume", "demo-17"].map(Into::into).into()).unwrap_err();
+    assert_eq!(error.exit_code(), 2);
+    let hint = parse_hint(&error).unwrap();
+    assert!(hint.find("tix review inspect ID").unwrap() < hint.find("tix review resume").unwrap());
+}
+
+#[test]
+fn graph_and_resume_help_describe_eligibility() {
+    for (args, expected) in [
+        (
+            vec!["tix", "review", "resume", "--help"],
+            vec!["next_owner", "handoff", "requeues"],
+        ),
+        (
+            vec!["tix", "graph", "suggest", "--help"],
+            vec!["unleased", "HTTP 409"],
+        ),
+        (
+            vec!["tix", "graph", "check", "--help"],
+            vec!["requires --expected-revision"],
+        ),
+    ] {
+        let error = Options::try_parse_from(args).err().unwrap();
+        assert_eq!(error.kind(), clap::error::ErrorKind::DisplayHelp);
+        let help = error.to_string();
+        for text in expected {
+            assert!(help.contains(text), "{help}");
+        }
+    }
+}

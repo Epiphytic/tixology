@@ -369,6 +369,7 @@ enum PhaseCommand {
         after_help = r#"Find the registered phase ID and match the phase path to the ticket's canonical path.
   tix phase list --json | jq -r '.items[] | [.id, .path] | @tsv'
   tix list --phase PHASE --json --include-completed
+  tix phase status PHASE --json | jq '.stages.build.ready'
   tix read TASK
   tix graph dependencies --task TASK"#
     )]
@@ -2162,6 +2163,8 @@ fn cli_matches(
     parser.try_get_matches_from(arguments)
 }
 
+const RESUME_HINT: &str = "Run tix review inspect ID to read the held review. Then use tix review resume --help to requeue the ticket.";
+
 fn parse_hint(error: &clap::Error) -> Option<&'static str> {
     use clap::error::{ContextKind, ContextValue, ErrorKind};
 
@@ -2175,6 +2178,9 @@ fn parse_hint(error: &clap::Error) -> Option<&'static str> {
             Some(
                 "Run tix credentials workspace in the linked Git worktree to inspect its binding. To enroll it for a task, run tix init --worktree --task ID there from an operator shell outside a signing session. See tix init --help for other scopes.",
             )
+        }
+        (ErrorKind::InvalidSubcommand, Some(ContextValue::String(name))) if name == "resume" => {
+            Some(RESUME_HINT)
         }
         (ErrorKind::InvalidSubcommand, Some(ContextValue::String(name))) if name == "closeout" => {
             Some("Use tix review closeout --help for detached review closeout.")
@@ -2253,7 +2259,24 @@ fn main() -> ExitCode {
         if trace_store::TraceStore::might_be_enabled() {
             execution_trace::parse_exit(clock, &error);
         }
-        if let Some(hint) = parse_hint(&error).or_else(|| nested_parse_hint(&error, &arguments)) {
+        let hint = parse_hint(&error);
+        if hint == Some(RESUME_HINT)
+            && (1..arguments.len()).any(|index| {
+                arguments[index] == "resume"
+                    && Options::command()
+                        .subcommand_required(false)
+                        .arg_required_else_help(false)
+                        .try_get_matches_from(&arguments[..index])
+                        .is_ok_and(|matches| matches.subcommand_name().is_none())
+            })
+        {
+            eprintln!("Unrecognized command 'resume'. {RESUME_HINT}");
+            std::process::exit(error.exit_code());
+        }
+        if let Some(hint) = hint
+            .filter(|hint| *hint != RESUME_HINT)
+            .or_else(|| nested_parse_hint(&error, &arguments))
+        {
             let _ = error.print();
             eprintln!("{hint}");
             std::process::exit(error.exit_code());

@@ -45,6 +45,9 @@ mod tests {
             "same enrolled reviewer",
             "operation key",
             "before retrying",
+            "next_owner",
+            "handoff_operation_id",
+            "requeues",
         ] {
             assert!(help.contains(guide), "{help}");
         }

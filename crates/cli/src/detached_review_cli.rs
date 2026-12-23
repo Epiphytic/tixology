@@ -21,6 +21,10 @@ pub(crate) enum Command {
     /// Complete an independently accepted detached handoff
     Closeout(CloseoutArgs),
     /// Release a held detached review and requeue the ticket
+    ///
+    /// Inspect the hold with tix review inspect ID. The designated next_owner
+    /// submits the hold's handoff_operation_id and a new operation ID. This
+    /// requeues the ticket for a new claim.
     Resume(ResumeArgs),
     /// Independently authorize retirement with a completed ticket or exact Git replacement
     RetireAuthorize {
@@ -43,10 +47,10 @@ pub(crate) enum Command {
 #[derive(Args)]
 pub(crate) struct ResumeArgs {
     id: String,
-    /// Exact hold operation ID from review inspect
+    /// The hold's handoff_operation_id from tix review inspect ID
     #[arg(long)]
     handoff_operation_id: String,
-    /// Distinct operation ID retained for signed receipt readback
+    /// New operation ID to keep for signed receipt readback
     #[arg(long)]
     operation_id: String,
     /// Evidence that the hold can be released

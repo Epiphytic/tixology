@@ -158,8 +158,6 @@ class PluginDiscovery(unittest.TestCase):
             installation = subprocess.run(["codex", "plugin", "add", "agent-turn@tixology", "--json"],
                                           cwd=directory, env=env, check=True, capture_output=True, timeout=30)
             installed = Path(json.loads(installation.stdout)["installedPath"])
-            subprocess.run(["diff", "-qr", "-x", "__pycache__", PLUGIN, installed],
-                           check=True, capture_output=True, timeout=10)
             subprocess.run(["diff", "-qr", "-x", "__pycache__", PLUGIN, installed], check=True)
             detail = asyncio.run(asyncio.wait_for(read_skills(directory, env), timeout=30))
 
