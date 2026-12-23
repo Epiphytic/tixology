@@ -108,3 +108,27 @@ grant still apply, including after a replacement lease.
 Signed `GET /tasks/{id}/workflow/dispatch-repair` returns `repairs` and
 `truncated` to task readers. The latest 64 receipts include the reason,
 signer, timestamp, and exact lease witness.
+
+## Release a task lease
+
+The owner of an ordinary unfinished task lease can release it with
+`tix release TICKET_ID --revision WORK_REVISION`. Use the original signer
+and turn binding. With an explicit token file, also supply
+`--generation LEASE_GENERATION`. Pass `--token-file -` to read the token
+from standard input. Use the acknowledged work revision from the claim or
+its latest acknowledgment.
+
+Use the review handoff when a claim review controls the lease. Ordinary
+release leaves the ticket open and preserves its assignee and any pending
+revision. It stops the current lease and publishes the ordinary task watch
+update. An eligible worker can claim the ticket again under the existing
+assignment and queue rules.
+
+Retry with the same signer, revision, generation and operation ID if the
+response is lost. The CLI uses the generation as the operation ID unless
+`--operation-id` is supplied. It removes the matching local lease credential
+after verifying the receipt. For direct API use, submit `token`,
+`claim_id`, `generation`, `revision` and `operation_id` to signed
+`POST /tasks/{ticket}/release`. Use signed
+`GET /tasks/{ticket}/release/{operation_id}` to recover the token-free
+receipt as the original signer.

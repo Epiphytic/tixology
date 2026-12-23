@@ -294,21 +294,48 @@ fn watch(connection: &Connection<'_>, route: &str, timeout: u64, interval: u64) 
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct Trust {
-    check_id: String,
+pub(crate) struct Trust {
+    pub(crate) check_id: String,
     request_sha256: String,
-    attempt: i32,
+    pub(crate) attempt: i32,
     listener_key: String,
     generation: i32,
     image: String,
     devcontainer: Devcontainer,
     issued_at_ms: u64,
     expires_at_ms: u64,
-    admitted_at_ms: u64,
-    independent_reviewer: bool,
-    error_tail_limit: usize,
+    pub(crate) admitted_at_ms: u64,
+    pub(crate) independent_reviewer: bool,
+    pub(crate) error_tail_limit: usize,
+}
+
+impl Trust {
+    pub(crate) fn authenticate<'a>(
+        &self,
+        request: &checks::Request,
+        run_id: &str,
+        bytes: &'a [u8],
+    ) -> Output<checks::VerifiedRun<'a>> {
+        let expected = checks::Assignment {
+            request,
+            check_id: &self.check_id,
+            request_sha256: &self.request_sha256,
+            run_id,
+            attempt: self.attempt,
+            listener_key: &self.listener_key,
+            generation: self.generation,
+            image: &self.image,
+            devcontainer: &self.devcontainer,
+            issued_at_ms: self.issued_at_ms,
+            expires_at_ms: self.expires_at_ms,
+            independent_reviewer: self.independent_reviewer,
+            error_tail_limit: self.error_tail_limit,
+        };
+        checks::authenticate_run(bytes, &expected, self.admitted_at_ms)
+            .map_err(|_| failure("CI receipt could not be independently authenticated"))
+    }
 }
 
 fn verify(
@@ -328,23 +355,7 @@ fn verify(
     }
     let receipt = connection.get(run(ticket, id, run_id)?)?;
     let bytes = serde_json::to_vec(envelope(&receipt)?).map_err(failure)?;
-    let expected = checks::Assignment {
-        request: &request,
-        check_id: &trust.check_id,
-        request_sha256: &trust.request_sha256,
-        run_id,
-        attempt: trust.attempt,
-        listener_key: &trust.listener_key,
-        generation: trust.generation,
-        image: &trust.image,
-        devcontainer: &trust.devcontainer,
-        issued_at_ms: trust.issued_at_ms,
-        expires_at_ms: trust.expires_at_ms,
-        independent_reviewer: trust.independent_reviewer,
-        error_tail_limit: trust.error_tail_limit,
-    };
-    let verified = checks::authenticate_run(&bytes, &expected, trust.admitted_at_ms)
-        .map_err(|_| failure("CI receipt could not be independently authenticated"))?;
+    let verified = trust.authenticate(&request, run_id, &bytes)?;
     print(&json!({"verification":"signature_and_assignment","run":verified.run()}))
 }
 

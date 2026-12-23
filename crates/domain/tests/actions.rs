@@ -926,3 +926,46 @@ fn signed_status_identifies_dependencies_without_replacing_open() {
     assert_ne!(status["status"], "blocked");
     assert!(!status.to_string().contains("Prerequisite"));
 }
+
+#[test]
+fn workflow_pinned_ticket_cannot_use_ordinary_lease_release() {
+    let (mut host, binding) = Host::new();
+    let token: String = host
+        .conn
+        .query_row(
+            "SELECT token FROM task_leases WHERE task_id='task'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    use sha2::{Digest, Sha256};
+    let claim = hex::encode(Sha256::digest(token.as_bytes()));
+    host.conn
+        .execute_batch(
+            "INSERT INTO workflow_packages(digest,workflow_id,version,turtle)
+         VALUES ('release-fixture','urn:fixture:workflow','1','');
+         INSERT INTO task_workflow_pins(task_id,digest,state)
+         VALUES ('task','release-fixture','fixture');",
+        )
+        .unwrap();
+    let response = host.call(
+        "POST",
+        "/tasks/task/release",
+        json!({
+            "token":token, "claim_id":claim, "generation":binding["generation"], "revision":1,
+            "operation_id":"workflow-release",
+        }),
+        409,
+    );
+    assert_eq!(response["error"], "workflow controls lease release");
+    assert_eq!(
+        host.conn
+            .query_row(
+                "SELECT token FROM task_leases WHERE task_id='task'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap(),
+        token
+    );
+}

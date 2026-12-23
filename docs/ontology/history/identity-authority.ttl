@@ -828,3 +828,17 @@ tx:stableHumanConditionReplay a tx:Decision ;
     rdfs:comment "A replacement proof can outlive the original expiry. Identify the intended operation by condition, audience and challenge so a new signature or revision cannot reset its consumption record." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/b68231724c04f0a2b2a799d57eec9faa707d9088/crates/identity/src/human_condition.rs>,
         <https://github.com/Epiphytic/tixology/blob/b68231724c04f0a2b2a799d57eec9faa707d9088/docs/human-workflows/conditions.md> .
+
+tx:history tx:includes tx:revocationJournalReportingChange .
+
+tx:revocationJournalReportingChange a tx:PullRequest ;
+    tx:number 690 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/690> ;
+    rdfs:label "fix(secrets): report revocation journal outages once per operation" ;
+    tx:workItem "UX-03" ;
+    tx:follows tx:delegatedCredentialHelperChange ;
+    tx:affects tx:delegatedCredentialHelper, tx:secretDelivery, tx:repositoryOntologies ;
+    rdfs:comment "Keep retry state per operation in the helper so repeated failures do not flood the audit stream. Report stage recovery and retry only cleanup after revocation succeeds. Record the merges of PRs 684, 685 and 686." ;
+    tx:verification "18 manager tests passed, including distinct operations, repeated outages after recovery and cleanup with the helper command unavailable." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/690>,
+        <https://github.com/Epiphytic/tixology/blob/e433cd14b068f0e370d0c1df7d3409510b393843/crates/cli/src/secrets_runtime/delegated.rs> .

@@ -330,3 +330,248 @@ fn scoped_task_status_tracks_claimant_reassignment_and_expiry() {
     p.check(1, "POST", "/grants/viewer/revoke", Some(json!({})), 200);
     p.check(3, "GET", "/tasks/parser/status", None, 404);
 }
+
+#[test]
+fn owner_release_is_replayable_and_cannot_remove_a_reclaimed_lease() {
+    let p = Project::new();
+    p.bootstrap();
+    task(&p, "release");
+    let path = "/tasks/release/release";
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"releaser-peer","parent_id":"root-task","recipient":pubkey(2),
+            "branch":"/task/release/","actions":["read","claim"]
+        })),
+        201,
+    );
+    let mut watch = Watch::connect(&p, 1, "/watch?task=release");
+    let lease = p.check(
+        1,
+        "POST",
+        "/tasks/release/claim",
+        Some(json!({"lease_seconds":60})),
+        200,
+    );
+    assert_eq!(watch.event()["status"], "claimed");
+    let input = json!({"token":lease["token"],"claim_id":lease["claim_id"],"generation":lease["generation"],
+        "revision":lease["revision"],"operation_id":"release-fixture"});
+    p.check(2, "POST", path, Some(input.clone()), 409);
+    let mut stale = input.clone();
+    stale["revision"] = json!(999);
+    p.check(1, "POST", path, Some(stale), 409);
+    let mut stale = input.clone();
+    stale["token"] = json!("bad");
+    p.check(1, "POST", path, Some(stale), 409);
+    let wire = input.to_string();
+    let signed = p.signed(1, "POST", path, wire.as_bytes());
+    let (code, response) = p.send("POST", path, wire.as_bytes(), Some(&signed));
+    assert_eq!(code, 200, "{response}");
+    let receipt: serde_json::Value = serde_json::from_str(&response).unwrap();
+    assert!(receipt.get("token").is_none());
+    assert_eq!(receipt["status"], "released");
+    assert_eq!(watch.event()["status"], "open");
+    let next = p.check(
+        2,
+        "POST",
+        "/tasks/release/claim",
+        Some(json!({"lease_seconds":30})),
+        200,
+    );
+    assert_ne!(next["generation"], lease["generation"]);
+    assert_eq!(watch.event()["status"], "claimed");
+    assert_eq!(
+        p.check(
+            1,
+            "GET",
+            "/tasks/release/release/release-fixture",
+            None,
+            200
+        ),
+        receipt
+    );
+    p.check(
+        2,
+        "GET",
+        "/tasks/release/release/release-fixture",
+        None,
+        404,
+    );
+    let (code, response) = p.send("POST", path, wire.as_bytes(), Some(&signed));
+    assert_eq!(code, 200, "{response}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&response).unwrap(),
+        receipt
+    );
+    assert_eq!(
+        p.check(2, "GET", "/tasks/release/status", None, 200)["generation"],
+        next["generation"]
+    );
+}
+
+#[test]
+fn owner_release_preserves_assignment_and_pending_revision() {
+    let p = Project::new();
+    p.bootstrap();
+    task(&p, "assigned");
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"assigned-worker","parent_id":"root-task","recipient":pubkey(2),
+            "branch":"/task/assigned/","actions":["read","claim"]
+        })),
+        201,
+    );
+    p.check(
+        1,
+        "POST",
+        "/tasks/assigned/reassign",
+        Some(json!({"assignee":pubkey(2)})),
+        200,
+    );
+    let lease = p.check(
+        2,
+        "POST",
+        "/tasks/assigned/claim",
+        Some(json!({"lease_seconds":60})),
+        200,
+    );
+    let renewal = p.check(
+        2,
+        "POST",
+        "/tasks/assigned/heartbeat",
+        Some(json!({
+            "token":lease["token"],"lease_seconds":1
+        })),
+        200,
+    );
+    assert_eq!(renewal["expires_at"], lease["expires_at"]);
+    let proposal = p.check(
+        1,
+        "PATCH",
+        "/nodes/assigned",
+        Some(json!({
+            "revision":lease["revision"],"title":"Pending revision"
+        })),
+        200,
+    );
+    assert!(!proposal["pending_revision"]["revision"].is_null());
+    let before = p.check(1, "GET", "/tasks/assigned/why", None, 200);
+    p.check(
+        2,
+        "POST",
+        "/tasks/assigned/release",
+        Some(json!({
+            "token":lease["token"],"claim_id":lease["claim_id"],"generation":lease["generation"],
+            "revision":lease["revision"],"operation_id":"assigned-release"
+        })),
+        200,
+    );
+    let after = p.check(1, "GET", "/tasks/assigned/why", None, 200);
+    assert_eq!(after["work_revision"], before["work_revision"]);
+    assert_eq!(after["pending_revision"], before["pending_revision"]);
+    let status = p.check(1, "GET", "/tasks/assigned/status", None, 200);
+    p.check(
+        1,
+        "POST",
+        "/tasks/assigned/claim",
+        Some(json!({"lease_seconds":30})),
+        409,
+    );
+    let reclaimed = p.check(
+        2,
+        "POST",
+        "/tasks/assigned/claim",
+        Some(json!({"lease_seconds":30})),
+        200,
+    );
+    assert_eq!(reclaimed["task"]["assignee"], pubkey(2));
+    assert_eq!(status["status"], "open");
+}
+
+#[test]
+fn owner_release_rejects_an_expired_claim_and_races_a_reclaim() {
+    let p = Project::new();
+    p.bootstrap();
+    task(&p, "expiring");
+    let mut watch = Watch::connect(&p, 1, "/watch?task=expiring");
+    let expired = p.check(
+        1,
+        "POST",
+        "/tasks/expiring/claim",
+        Some(json!({"lease_seconds":1})),
+        200,
+    );
+    assert_eq!(watch.event()["status"], "claimed");
+    assert_eq!(watch.event()["status"], "open");
+    p.check(1, "POST", "/tasks/expiring/release", Some(json!({
+        "token":expired["token"],"claim_id":expired["claim_id"],"generation":expired["generation"],
+        "revision":expired["revision"],"operation_id":"expired"
+    })), 409);
+    p.check(1, "GET", "/tasks/expiring/release/expired", None, 404);
+
+    task(&p, "race-release");
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id":"race-peer","parent_id":"root-task","recipient":pubkey(2),
+            "branch":"/task/race-release/","actions":["read","claim"]
+        })),
+        201,
+    );
+    let lease = p.check(
+        1,
+        "POST",
+        "/tasks/race-release/claim",
+        Some(json!({"lease_seconds":60})),
+        200,
+    );
+    let input = json!({"token":lease["token"],"claim_id":lease["claim_id"],"generation":lease["generation"],
+        "revision":lease["revision"],"operation_id":"race"});
+    let barrier = std::sync::Barrier::new(2);
+    let (receipt, contender) = std::thread::scope(|scope| {
+        let release = scope.spawn(|| {
+            barrier.wait();
+            p.check(
+                1,
+                "POST",
+                "/tasks/race-release/release",
+                Some(input.clone()),
+                200,
+            )
+        });
+        let contender = scope.spawn(|| {
+            let path = "/tasks/race-release/claim";
+            let payload = br#"{"lease_seconds":60}"#;
+            let signature = p.signed(2, "POST", path, payload);
+            barrier.wait();
+            p.send("POST", path, payload, Some(&signature))
+        });
+        (release.join().unwrap(), contender.join().unwrap())
+    });
+    let new_lease: serde_json::Value = match contender.0 {
+        200 => serde_json::from_str(&contender.1).unwrap(),
+        409 => p.check(
+            2,
+            "POST",
+            "/tasks/race-release/claim",
+            Some(json!({"lease_seconds":60})),
+            200,
+        ),
+        status => panic!("unexpected contender response {status}: {}", contender.1),
+    };
+    assert_eq!(
+        p.check(1, "POST", "/tasks/race-release/release", Some(input), 200),
+        receipt
+    );
+    assert_eq!(
+        p.check(2, "GET", "/tasks/race-release/status", None, 200)["generation"],
+        new_lease["generation"]
+    );
+}

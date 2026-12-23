@@ -108,7 +108,7 @@ def write(fixture, name, value):
     (fixture / f"{name}.json").write_text(json.dumps(value))
 
 
-def run_case(host, signer, cli, scenario):
+def run_case(host, signer, cli, scenario, qualify=None):
     task = "conditional-merge"
     with tempfile.TemporaryDirectory(prefix=f"workflow-conditional-{scenario}-") as path, ExitStack() as lifetime:
         state = Path(path)
@@ -196,6 +196,46 @@ def run_case(host, signer, cli, scenario):
         assert not (fixture / "state/tixology/github-merge").exists()
         pin = ("--protection-sha256", preflight["protection_sha256"])
 
+        if qualify:
+            trust = qualify(send,task,revision,artifact,objects,repo)
+            run(*pin,error="CI")
+            assert put_count()==0
+            approved = trust.read_bytes()
+            changed = json.loads(approved)
+            for run_trust in changed["runs"].values():
+                run_trust["independent_reviewer"] = False
+            trust.write_text(json.dumps(changed))
+            run(*pin,"--ci-trust",str(trust),error="CI")
+            assert put_count()==0
+            trust.write_bytes(approved)
+            run("--check","--ci-trust",str(trust))
+            receipt = run(*pin,"--ci-trust",str(trust))
+            assert put_count()==1 and receipt["proof"]["merge_commit"]==objects["merge_commit"]
+            print("Exact-head command and review verified. One simulated PUT.")
+            return
+
+        if scenario == "ci-after-preflight":
+            # A newly required check must fence the previously authorized PUT.
+            ci = PROJECT + "/tasks/" + task + "/ci/requests"
+            execution = dict(approval="f"*64,image="sha256:"+"e"*64,error_tail_limit=10,
+                             devcontainer=dict(repository="example/ci",commit="c"*40,
+                                               version="1",platform="linux/arm64"))
+            plan = send("POST",PROJECT+"/ci/plans",dict(
+                repository=TARGET["owner"]+"/"+TARGET["repository"],head=artifact["head"],
+                tree=objects["reviewed_head_tree"],execution=execution,execution_sha256="d"*64,
+                policy_sha256="e"*64,checks=[dict(check_id="build",kind="command",
+                                                  version="1",argv=["cargo","check"])]))
+            request = send("POST",ci,dict(revision=revision,plan_sha256=plan["plan_sha256"],
+                                           check_ids=["build"]))
+            policy = send("GET",ci+"/merge-policy",actor=8)
+            assert policy == dict(profile_required=True,request=request)
+            for options in (("--check",),pin):
+                run(*options,error="CI")
+                assert put_count()==0
+                assert not list((fixture / "state/tixology/github-merge").glob("*.json"))
+            print("CI required after preflight: no journal or merge PUT")
+            return
+
         if scenario == "kill-after-put":
             write(fixture, "protection", {**protection, "extra_policy": "changed"})
             run(*pin, error="protection changed since the reviewed preflight")
@@ -278,10 +318,10 @@ if __name__ == "__main__":
     parser.add_argument("host_config", nargs="?", type=Path)
     parser.add_argument("--cli", required=True, type=Path)
     parser.add_argument("--scenario", action="append",
-                        choices=("kill-after-put", "conflict", "unavailable", "wrong-tree", "base-race", "wrong-ack"))
+                        choices=("kill-after-put", "conflict", "unavailable", "wrong-tree", "base-race", "wrong-ack", "ci-after-preflight"))
     args = parser.parse_args()
     config = args.host_config.resolve() if args.host_config else None
     host = (partial(native, executable=config, workflow_role_preview=True) if args.host == "native"
             else partial(suite_worker(), config=config, workflow_role_preview=True))
-    for scenario in args.scenario or ("kill-after-put", "conflict", "unavailable", "wrong-tree", "base-race", "wrong-ack"):
+    for scenario in args.scenario or ("kill-after-put", "conflict", "unavailable", "wrong-tree", "base-race", "wrong-ack", "ci-after-preflight"):
         run_case(host, args.signer.resolve(), args.cli.resolve(), scenario)
