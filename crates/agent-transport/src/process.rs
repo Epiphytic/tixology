@@ -47,9 +47,40 @@ struct Process {
 }
 
 impl ProcessIdentity {
+    /// Record the kernel identity of an owned child started as its group leader.
+    pub fn capture_child(child: &Child) -> Result<Self> {
+        let scope = Scope::current()?;
+        let leader = child.id();
+        let entry = process(group_id(leader)?, scope.uid)?.ok_or(Error::IdentityMismatch)?;
+        if entry.parent != std::process::id() || entry.group != leader {
+            return Err(Error::IdentityMismatch);
+        }
+        Ok(Self {
+            schema: 1,
+            scope,
+            leader,
+            birth: entry.birth,
+        })
+    }
+
     /// The process group leader observed at native launch.
     pub fn leader_pid(&self) -> u32 {
         self.leader
+    }
+
+    /// Check a listener-owned identity after restart. A changed host boot
+    /// proves that a prior process exited when the PID namespace type and UID match.
+    pub fn verify_stopped_after_restart(&self) -> Result<bool> {
+        let current = Scope::current()?;
+        if self.schema != 1 || self.birth.seconds_or_ticks == 0 || self.scope.uid != current.uid {
+            return Err(Error::IdentityMismatch);
+        }
+        if self.scope.boot != current.boot
+            && self.scope.pid_namespace.is_some() == current.pid_namespace.is_some()
+        {
+            return Ok(true);
+        }
+        self.verify_stopped()
     }
 
     /// Test whether the recorded group is absent in the same kernel scope.

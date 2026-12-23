@@ -23,7 +23,8 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 const CONTROL: &str = "control.sock";
-const MAX_FRAME: u64 = 16 * 1024;
+const MAX_INPUT: u64 = 16 * 1024;
+const MAX_FRAME: u64 = 128 * 1024;
 const RUN_API: &str = "/v1/deployment/agent-runs";
 
 #[derive(clap::Args)]
@@ -175,6 +176,9 @@ fn write_private(path: &Path, bytes: &[u8]) -> crate::Result<()> {
         .open(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
+    if let Some(parent) = path.parent() {
+        File::open(parent)?.sync_all()?;
+    }
     Ok(())
 }
 
@@ -390,8 +394,17 @@ fn print_reply(reply: Value) -> crate::Result<()> {
 fn send(root: &Path, message: &Message) -> crate::Result<Value> {
     let mut socket = UnixStream::connect(root.join(CONTROL))?;
     socket.set_read_timeout(Some(Duration::from_secs(40)))?;
-    socket.write_all(&serde_json::to_vec(message)?)?;
-    socket.shutdown(std::net::Shutdown::Write)?;
+    let encoded = serde_json::to_vec(message)?;
+    if encoded.len() as u64 > MAX_FRAME {
+        return Err(why("listener request frame exceeds the limit"));
+    }
+    socket
+        .write_all(&(encoded.len() as u32).to_be_bytes())
+        .map_err(|err| why(&format!("listener request header: {err}")))?;
+    socket
+        .write_all(&encoded)
+        .map_err(|err| why(&format!("listener request body: {err}")))?;
+
     Ok(serde_json::from_slice(&bounded(socket)?)?)
 }
 
@@ -420,7 +433,12 @@ fn serve(root: PathBuf, config: Config) -> crate::Result<()> {
         draining: AtomicBool::new(false),
         clients: AtomicUsize::new(0),
     });
+    let mut next_cleanup = Instant::now();
     let exit = loop {
+        if Instant::now() >= next_cleanup && local.clients.load(Ordering::Acquire) == 0 {
+            let _ = reap_expired(&local.root);
+            next_cleanup = Instant::now() + Duration::from_secs(5);
+        }
         if local.draining.load(Ordering::Acquire) && local.clients.load(Ordering::Acquire) == 0 {
             break Ok(());
         }
@@ -448,11 +466,101 @@ fn serve(root: PathBuf, config: Config) -> crate::Result<()> {
 
 use std::os::fd::AsRawFd;
 
+fn reap_expired(root: &Path) -> crate::Result<()> {
+    let cutoff = now()?.saturating_sub(30);
+    for entry in fs::read_dir(root.join("keys"))? {
+        let entry = entry?;
+        let Some(worker) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        let Ok(key) = key_dir(root, &worker) else {
+            continue;
+        };
+        let Ok(bytes) = read_private(&key.join("manifest.json")) else {
+            continue;
+        };
+        let Ok(manifest) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        let Some(expires) = manifest["expires_at"].as_i64() else {
+            continue;
+        };
+        if manifest["worker"] != worker {
+            continue;
+        }
+        let expired = expires <= cutoff;
+        let runs = root.join("runs").join(&worker);
+        if runs.exists() {
+            private_dir(&runs, false)?;
+            let (_, secret) = prepared(root, &worker)?;
+            let origin = manifest["origin"]
+                .as_str()
+                .ok_or_else(|| why("invalid worker origin"))?;
+            if !retire_requests(&runs, origin, &secret, expired)? {
+                continue;
+            }
+            if expired {
+                fs::remove_dir_all(&runs)?;
+            }
+        }
+        if expired {
+            fs::remove_dir_all(key)?;
+        }
+    }
+    Ok(())
+}
+
+fn retire_requests(runs: &Path, origin: &str, secret: &str, expired: bool) -> crate::Result<bool> {
+    let mut all_retired = true;
+    for project in fs::read_dir(runs)? {
+        for request in fs::read_dir(private_dir(&project?.path(), false)?)? {
+            let request = private_dir(&request?.path(), false)?;
+            let control = request.join("control.json");
+            let marked = request.join("cleanup-needed");
+            if !control.exists() || (!expired && !marked.exists()) {
+                continue;
+            }
+            let reconciled = (|| -> crate::Result<()> {
+                if request.join("supervisor-intent").exists()
+                    && !engine::verified_stopped(&request)?
+                {
+                    return Err(why("sandbox still holds the run"));
+                }
+                let control = serde_json::from_slice(&read_private(&control)?)?;
+                authority(origin, secret, "retire", &control)?;
+                retire_workspace(&request)?;
+                if marked.exists() {
+                    fs::remove_file(marked)?;
+                }
+                Ok(())
+            })();
+            all_retired &= reconciled.is_ok();
+        }
+    }
+    Ok(all_retired)
+}
+
+fn mark_cleanup(path: &Path) -> crate::Result<()> {
+    match write_private(&path.join("cleanup-needed"), b"retirement required") {
+        Err(_) if path.join("cleanup-needed").exists() => Ok(()),
+        result => result,
+    }
+}
+
 fn handle(local: &Local, mut socket: UnixStream) {
     let result = (|| -> crate::Result<Value> {
+        socket.set_nonblocking(false)?;
         socket.set_read_timeout(Some(Duration::from_secs(2)))?;
         socket.set_write_timeout(Some(Duration::from_secs(2)))?;
-        match serde_json::from_slice::<Message>(&bounded(&mut socket)?)? {
+        let mut size = [0; 4];
+        socket.read_exact(&mut size)?;
+        let size = u32::from_be_bytes(size);
+        if u64::from(size) > MAX_FRAME {
+            return Err(why("listener request frame exceeds the limit"));
+        }
+        let mut encoded = vec![0; size as usize];
+        socket.read_exact(&mut encoded)?;
+        match serde_json::from_slice::<Message>(&encoded)? {
             Message::Status => Ok(json!({"ready":!local.draining.load(Ordering::Acquire),
                                           "active_requests":local.clients.load(Ordering::Acquire).saturating_sub(1)})),
             Message::Drain => {
@@ -480,7 +588,9 @@ fn handle(local: &Local, mut socket: UnixStream) {
     })();
     let reply =
         result.unwrap_or_else(|_| json!({"error":"local run or authorization unavailable"}));
-    let _ = serde_json::to_writer(socket, &reply);
+    if let Ok(bytes) = serde_json::to_vec(&reply) {
+        let _ = socket.write_all(&bytes);
+    }
 }
 
 fn authority(origin: &str, secret: &str, verb: &str, payload: &Value) -> crate::Result<Value> {
@@ -556,16 +666,26 @@ fn cancel(local: &Local, worker: &str, project: &str, request: &str) -> crate::R
     let reply = match authority(origin, &secret, "cancel", &control) {
         Ok(reply) => reply,
         Err(error) => {
-            let reply = authority(origin, &secret, "status", &control)?;
+            let reply = match authority(origin, &secret, "status", &control) {
+                Ok(reply) => reply,
+                Err(_) if engine::verified_stopped(&path)? => {
+                    retire_workspace(&path)?;
+                    return authority(origin, &secret, "retire", &control);
+                }
+                Err(_) => return Err(error),
+            };
             if !matches!(reply["state"].as_str(), Some("held" | "cancelled")) {
                 return Err(error);
             }
             reply
         }
     };
-    if reply["state"] == "held" && path.join("supervisor-stopped").exists() {
-        retire_workspace(&path)?;
-        return authority(origin, &secret, "retire", &control);
+    if reply["state"] == "held" {
+        mark_cleanup(&path)?;
+        if engine::verified_stopped(&path)? {
+            retire_workspace(&path)?;
+            return authority(origin, &secret, "retire", &control);
+        }
     }
     Ok(reply)
 }
@@ -584,6 +704,9 @@ fn run(
     for value in [session, project, request] {
         identifier(value)?;
     }
+    if input.len() as u64 > MAX_INPUT {
+        return Err(why("coding input exceeds the limit"));
+    }
     let (manifest, secret) = prepared(&local.root, worker)?;
     let origin = manifest["origin"]
         .as_str()
@@ -601,14 +724,16 @@ fn run(
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path.join("request.lock"))?;
-    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-        return Ok(json!({"state":"running","request":request}));
-    }
     let input_digest = hex::encode(sha2::Sha256::digest(input.as_bytes()));
-    if path.join("input-digest").exists() {
-        if read_private(&path.join("input-digest"))? != input_digest.as_bytes() {
+    let digest_path = path.join("input-digest");
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        if read_private(&digest_path)? != input_digest.as_bytes() {
             return Err(why("request identifier was used with different input"));
         }
+        return Ok(json!({"state":"running","request":request}));
+    }
+    if digest_path.exists() && read_private(&digest_path)? != input_digest.as_bytes() {
+        return Err(why("request identifier was used with different input"));
     }
     let reserve = authority(
         origin,
@@ -623,14 +748,21 @@ fn run(
     },"listener":local.config.listener,"request":request});
     if reserve["state"] == "running" {
         authority(origin, &secret, "recover", &control)?;
+        if !path.join("supervisor-intent").exists() || engine::verified_stopped(&path)? {
+            retire_workspace(&path)?;
+            return authority(origin, &secret, "retire", &control);
+        }
         return Ok(
             json!({"state":"held","request":request,"reason":"previous dispatch outcome is uncertain"}),
         );
     }
-    if reserve["state"] == "finished" {
-        return Ok(serde_json::from_slice(&read_private(
-            &path.join("result.json"),
-        )?)?);
+    if reserve["state"] == "finished" || reserve["state"] == "held" {
+        let pending = path.join("result.json");
+        if pending.exists() {
+            let result = serde_json::from_slice(&read_private(&pending)?)?;
+            return confirmed_reply(&reserve, result);
+        }
+        return Ok(reserve);
     }
     if reserve["state"] != "queued" {
         return Ok(reserve);
@@ -645,7 +777,20 @@ fn run(
         authority(origin, &secret, "drain", &control)?;
         return Err(why("listener is draining"));
     }
-    authority(origin, &secret, "dispatch", &control)?;
+    if path.join("supervisor-intent").exists() {
+        return Err(why("previous launch needs reconciliation"));
+    }
+    let obsolete_stop = path.join("supervisor-stopped");
+    if obsolete_stop.exists() {
+        fs::remove_file(obsolete_stop)?;
+        File::open(&path)?.sync_all()?;
+    }
+    if let Err(error) = authority(origin, &secret, "dispatch", &control) {
+        // No local supervisor has been launched. Retire any remote reservation
+        // that accepted dispatch before the connection was interrupted.
+        let _ = authority(origin, &secret, "retire", &control);
+        return Err(error);
+    }
     let outcome = engine::execute(local, &path, input, writable, || {
         authority(origin, &secret, "guard", &control).is_ok()
     });
@@ -653,24 +798,51 @@ fn run(
         Ok(output) => ("succeeded", Some(output)),
         Err(_) => ("uncertain", None),
     };
-    let mut finished = control.clone();
-    finished["outcome"] = json!(label);
-    // execute only returns after the supervisor has reaped the sandbox.
-    retire_workspace(&path)?;
-    let receipt = match authority(origin, &secret, "result", &finished) {
-        Ok(receipt) => receipt,
-        Err(error) if label == "uncertain" => {
-            let _ = authority(origin, &secret, "retire", &control);
-            return Err(error);
-        }
-        Err(error) => return Err(error),
-    };
-    let reply = json!({
-        "state":receipt["state"],"run":receipt["run"],"epoch":receipt["epoch"],
+    if label == "uncertain" {
+        mark_cleanup(&path)?;
+    }
+    let pending = json!({
+        "state":if label == "succeeded" { "finished" } else { "held" },
+        "run":reserve["run"],"epoch":reserve["epoch"],"session":session,"project":project,
         "request":request,"outcome":label,"output":output,
     });
-    write_private(&path.join("result.json"), &serde_json::to_vec(&reply)?)?;
-    Ok(reply)
+    // Persist before publishing the result. A retry exposes local bytes only
+    // after a fresh live read confirms the immutable remote disposition.
+    write_private(&path.join("result.json"), &serde_json::to_vec(&pending)?)?;
+    let mut finished = control.clone();
+    finished["outcome"] = json!(label);
+    let stopped = !path.join("supervisor-intent").exists() || engine::verified_stopped(&path)?;
+    if stopped {
+        retire_workspace(&path)?;
+    }
+    let receipt = match authority(origin, &secret, "result", &finished) {
+        Ok(receipt) => receipt,
+        Err(error) => match authority(origin, &secret, "status", &control) {
+            Ok(current) if current["state"] == pending["state"] => current,
+            _ => {
+                if stopped {
+                    let _ = authority(origin, &secret, "retire", &control);
+                }
+                return Err(error);
+            }
+        },
+    };
+    if label == "uncertain" && stopped && receipt["state"] == "held" {
+        return authority(origin, &secret, "retire", &control);
+    }
+    confirmed_reply(&receipt, pending)
+}
+
+fn confirmed_reply(receipt: &Value, pending: Value) -> crate::Result<Value> {
+    if [
+        "state", "run", "epoch", "session", "project", "request", "outcome",
+    ]
+    .iter()
+    .any(|key| receipt[*key] != pending[*key])
+    {
+        return Err(why("delivery outcome needs reconciliation"));
+    }
+    Ok(pending)
 }
 
 use sha2::Digest;
