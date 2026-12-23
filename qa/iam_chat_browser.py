@@ -79,18 +79,16 @@ printf '%s\n' '{"text":"Signed adapter response"}'
             try:
                 link = process.stdout.readline().strip()
                 assert link.startswith(origin + deployment + "/request#listener="), link
-                if scope == "one":
-                    link, compare = link.rsplit("&code=", 1)
-                    response = page.goto(link)
-                    assert response is None or response.ok
-                    code_box = page.get_by_role("textbox", name="Listener code")
-                    expect(code_box).to_have_value("")
-                    code_box.fill(compare)
-                else:
-                    response = page.goto(link)
-                    assert response is None or response.ok
-                    expect(page.get_by_role("textbox", name="Listener code")).to_have_value(
-                        re.compile(r"^[0-9a-f]{32}$"))
+                assert "&code=" not in link
+                printed = process.stderr.readline().strip()
+                assert printed.startswith("Listener comparison code: ")
+                compare = printed.removeprefix("Listener comparison code: ")
+                assert re.fullmatch(r"[0-9a-f]{32}", compare)
+                response = page.goto(link)
+                assert response is None or response.ok
+                code_box = page.get_by_role("textbox", name="Listener code")
+                expect(code_box).to_have_value("")
+                code_box.fill(compare)
                 assert "#listener" not in page.url
                 if scope == "personal":
                     page.locator("#account").fill(human)
@@ -121,6 +119,12 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     expect(page.locator("#chat-review-projects")).to_contain_text("second")
                     page.get_by_role("button", name="Approve and start chat").click()
                     expect(page.get_by_role("alert")).to_contain_text("Confirm administrative access")
+                    assert not any((local / "runs").iterdir())
+                    page.locator("#chat-admin-confirm").check()
+                    page.route("**/listener-pairings/confirm", lambda route: route.fulfill(status=404), times=1)
+                    page.get_by_role("button", name="Approve and start chat").click()
+                    expect(page.locator("#chat-status")).to_contain_text("refreshed manifest")
+                    expect(page.locator("#chat-admin-confirm")).not_to_be_checked()
                     assert not any((local / "runs").iterdir())
                     page.locator("#chat-admin-confirm").check()
                 page.get_by_role("button", name="Approve and start chat").click()
@@ -155,12 +159,28 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     page.get_by_role("button", name="Send message").click()
                     expect(page.locator("html")).to_have_attribute(
                         "data-chat-test-pending", "/listener-pairings/enqueue")
+                    page.route("**/listener-pairings/stop", lambda route: route.fulfill(status=503), times=1)
+                    stop.click()
+                    expect(page.get_by_role("alert")).to_contain_text("503")
+                    expect(stop).to_be_visible()
+                    expect(page.get_by_role("heading", name="Conversation", exact=True)).to_be_hidden()
                     stop.click()
                     expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
                     page.evaluate("window.resumeChatResponse()")
                     expect(page.get_by_role("heading", name="Conversation", exact=True)).to_be_hidden()
                     assert page.evaluate("sessionStorage.getItem('tix-agent-chat')") is None
                 else:
+                    suspend_response(page, "/listener-pairings/enqueue", {"state":"queued"})
+                    composer.fill("Message being sent")
+                    page.get_by_role("button", name="Send message").click()
+                    expect(page.locator("html")).to_have_attribute(
+                        "data-chat-test-pending", "/listener-pairings/enqueue")
+                    expect(page.locator("#chat-target")).to_be_disabled()
+                    expect(page.locator("#chat-branch")).to_be_disabled()
+                    composer.fill("A later draft")
+                    page.evaluate("window.resumeChatResponse()")
+                    expect(page.locator("#chat-target")).to_be_enabled()
+                    expect(composer).to_have_value("A later draft")
                     stop.click()
                     expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
             finally:
@@ -180,7 +200,8 @@ printf '%s\n' '{"text":"Signed adapter response"}'
         # Browser response fencing is verified independently of backend admission.
         page.get_by_role("button", name="Connect browser signer").click()
         page.evaluate("location.hash = 'listener=' + 'a'.repeat(64) + '&ticket=fixture&code=' + 'b'.repeat(32)")
-        expect(page.get_by_role("textbox", name="Listener code")).to_have_value("b" * 32)
+        expect(page.get_by_role("textbox", name="Listener code")).to_have_value("")
+        page.get_by_role("textbox", name="Listener code").fill("b" * 32)
         suspend_response(page, "/listener-pairings/claim", {"state":"paired","expires_at":4102444800})
         page.get_by_role("button", name="Confirm matching code").click()
         expect(page.locator("html")).to_have_attribute(
@@ -188,6 +209,7 @@ printf '%s\n' '{"text":"Signed adapter response"}'
         page.route("**/passkeys/logout", lambda route: route.fulfill(status=503), times=1)
         page.get_by_role("button", name="Sign out").click()
         expect(page.get_by_role("textbox", name="Listener code")).to_be_hidden()
+        expect(page.locator("#message")).to_contain_text("503")
         page.evaluate("window.resumeChatResponse()")
         expect(page.get_by_role("button", name="Stop chat")).to_be_hidden()
         assert page.evaluate("sessionStorage.getItem('tix-agent-chat')") is None

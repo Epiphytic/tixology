@@ -53,6 +53,7 @@ if (location.hash) history.replaceState(null, "", "/v1/deployment/request");
       <label>Placement<select id="chat-placement"><option value="local">Local listener</option><option value="cloud" disabled>Cloud (unavailable)</option></select></label>
       <button type="submit">Review chat access</button>
     </form>
+    <p id="chat-exclusions" hidden></p>
   </div>
   <section id="chat-review" aria-labelledby="chat-review-heading" hidden>
     <h3 id="chat-review-heading">Confirm session access</h3>

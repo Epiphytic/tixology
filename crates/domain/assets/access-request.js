@@ -111,10 +111,10 @@ async function jsonResponse(path, options) {
     const body = await response.json();
     throw Object.assign(new Error(body.error), {status: 410, resumeAfter: body.resume_after});
   }
-  if (response.status === 404) throw new Error("Request unavailable. Check the handoff and your access.");
+  if (response.status === 404) throw Object.assign(new Error("Request unavailable. Check the handoff and your access."), {status: 404});
   if (response.status === 403) throw new Error("This account does not have permission for that action.");
   if (response.status === 401) throw new Error("The signature was not accepted. Sign the exact request again.");
-  if (response.status === 409) throw new Error("The request or your access changed. Load it again before deciding.");
+  if (response.status === 409) throw Object.assign(new Error("The request or your access changed. Load it again before deciding."), {status: 409});
   if (response.status === 429) throw new Error("Request limit reached. Try again later.");
   throw new Error("The request failed (" + response.status + "). Check the fields and try again.");
 }

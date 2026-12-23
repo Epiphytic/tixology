@@ -10,9 +10,8 @@
     const link = new URLSearchParams(value);
     const pairing = link.get("listener");
     const ticket = link.get("ticket");
-    const code = link.get("code") || "";
     if (!/^[0-9a-f]{64}$/.test(pairing || "") || !/^[A-Za-z0-9_-]{1,4096}$/.test(ticket || "")) return null;
-    return {pairing, ticket, code: /^[0-9a-f]{32}$/.test(code) ? code : ""};
+    return {pairing, ticket};
   }
   let invitation = invitationFrom(listenerFragment);
   listenerFragment = "";
@@ -21,6 +20,8 @@
   let options;
   let manifest;
   let reviewed;
+  let expiryTimer;
+  let stopping = false;
   let pendingMessage;
   let generation = 0;
   let cursor = 0;
@@ -45,9 +46,21 @@
     return result;
   }
   const pairing = (action, data = {}) => signed(pairingApi + action, {pairing: state.pairing, ...data});
+  function remaining() {
+    const deadlines = [state?.expires, state?.pairingExpires].filter(Number.isSafeInteger);
+    return deadlines.length ? Math.min(...deadlines) * 1000 - Date.now() : Infinity;
+  }
   function save() {
-    if (state) sessionStorage.setItem(storage, JSON.stringify(state));
-    else sessionStorage.removeItem(storage);
+    clearTimeout(expiryTimer);
+    if (state) {
+      sessionStorage.setItem(storage, JSON.stringify(state));
+      const left = remaining();
+      if (Number.isFinite(left)) {
+        expiryTimer = setTimeout(() => clear("Chat session expired. Pair again to continue."), Math.max(0, left));
+      }
+    } else {
+      sessionStorage.removeItem(storage);
+    }
   }
   function resetHistory(clearDraft = true) {
     cursor = 0;
@@ -60,6 +73,11 @@
     clearTimeout(poll);
     busy = false;
     polling = undefined;
+    stopping = false;
+    byId("chat-stop").disabled = false;
+    byId("chat-target").disabled = byId("chat-branch").disabled = false;
+    byId("chat-exclusions").hidden = true;
+    byId("chat-exclusions").textContent = "";
     disconnected = false;
     state = options = manifest = reviewed = invitation = null;
     byId("chat-code").hidden = byId("chat-code-label").hidden = byId("chat-pair").hidden = true;
@@ -105,9 +123,10 @@
   }
   function schedule(delay = 1800) {
     clearTimeout(poll);
-    if (!state || panel.hidden) return;
+    if (!state || state.stopping || panel.hidden) return;
     const version = generation;
     poll = setTimeout(async () => {
+      if (remaining() <= 0) { clear("Chat session expired. Pair again to continue."); return; }
       if (busy || polling === version) return schedule();
       polling = version;
       let next = 1800;
@@ -150,6 +169,18 @@
     const found = await signed(sessionApi + "projects", {agent, mode});
     if (byId("chat-agent").value !== agent || byId("chat-mode").value !== mode) throw obsolete;
     options = found;
+    const excluded = options.exclusions;
+    const details = [];
+    if (excluded) {
+      details.push(excluded.ineligible_project_count + " discovered projects excluded by current access.");
+      if (excluded.catalogue_limited) details.push("The project catalogue reached its discovery limit.");
+      if (excluded.scope_limited) details.push("Some branch scopes exceed the session limit.");
+      if (excluded.outside_catalogue_requires_explicit_selection) {
+        details.push("Projects outside the catalogue require explicit selection.");
+      }
+    }
+    byId("chat-exclusions").textContent = details.join(" ");
+    byId("chat-exclusions").hidden = !details.length;
     setOptions("chat-project", Object.keys(options.projects || {}).map(id => [id, id]), byId("chat-project").value);
     byId("chat-project-label").hidden = byId("chat-scope").value !== "one";
   }
@@ -231,6 +262,16 @@
     save();
     showActive();
   }
+  async function reviewManifest(proposed) {
+    requireExactManifest(proposed);
+    const started = Date.now();
+    const approval = await signed(sessionApi + "review", proposed);
+    const exact = JSON.parse(approval.manifest);
+    requireExactManifest(exact);
+    if (exact.worker !== proposed.worker) throw new Error("The reviewed worker identity changed.");
+    reviewed = {...approval, validUntil: started + 60_000};
+    showReview(exact);
+  }
   async function refresh(version) {
     const expiry = state.expires || state.pairingExpires;
     if (expiry && Date.now() >= expiry * 1000) {
@@ -255,6 +296,13 @@
     }
     if (current.state === "pending") status("Waiting for the local listener.");
     const proposed = typeof current.manifest === "string" ? JSON.parse(current.manifest) : current.manifest;
+    if (current.review_required && !state.session && state.review) {
+      state.review = undefined;
+      state.expires = undefined;
+      reviewed = undefined;
+      byId("chat-admin-confirm").checked = false;
+      save();
+    }
     if (current.review && proposed && !state.review && !state.session) {
       requireExactManifest(proposed);
       state.review = current.review;
@@ -264,14 +312,7 @@
       byId("chat-review").hidden = true;
     }
     if (current.state === "review" && !state.review && !reviewed) {
-      requireExactManifest(proposed);
-      const approval = await signed(sessionApi + "review", proposed);
-      if (version !== generation) return;
-      const exact = JSON.parse(approval.manifest);
-      requireExactManifest(exact);
-      if (exact.worker !== proposed.worker) throw new Error("The reviewed worker identity changed.");
-      reviewed = approval;
-      showReview(exact);
+      await reviewManifest(proposed);
     }
     if (state.session && current.state === "ready" && !current.session) {
       clear("Chat session ended. Pair again to continue.");
@@ -351,6 +392,7 @@
   for (const id of ["chat-scope", "chat-mode", "chat-agent"]) {
     byId(id).addEventListener("change", () => {
       options = null;
+      byId("chat-exclusions").hidden = true;
       byId("chat-project-label").hidden = byId("chat-scope").value !== "one";
     });
   }
@@ -408,10 +450,22 @@
     schedule(0);
   }));
   byId("chat-approve").addEventListener("click", act(async () => {
-    if (!manifest) return;
+    if (!manifest || !reviewed) return;
+    if (Date.now() >= reviewed.validUntil) {
+      await reviewManifest(manifest);
+      status("The review expired. Check the refreshed manifest and confirm again.");
+      return;
+    }
     const acknowledge = manifest.mode === "admin" && byId("chat-admin-confirm").checked;
     if (manifest.mode === "admin" && !acknowledge) throw new Error("Confirm administrative access before continuing.");
-    await pairing("confirm", {review: reviewed.review, ...(acknowledge ? {acknowledge_admin: true} : {})});
+    try {
+      await pairing("confirm", {review: reviewed.review, ...(acknowledge ? {acknowledge_admin: true} : {})});
+    } catch (error) {
+      if (![404, 409].includes(error.status)) throw error;
+      await reviewManifest(manifest);
+      status("The review changed. Check the refreshed manifest and confirm again.");
+      return;
+    }
     state.review = reviewed.review;
     state.projects = manifest.projects;
     state.expires = manifest.expires_at;
@@ -426,25 +480,45 @@
     const text = box.value;
     const project = byId("chat-target").value;
     const branch = byId("chat-branch").value;
-    await ensureThread(project, branch);
-    if (!pendingMessage || pendingMessage.text !== text) pendingMessage = {id: crypto.randomUUID(), text};
-    await signed(conversations + state.thread + "/messages", pendingMessage);
-    await pairing("enqueue", {session: state.session, project, conversation: state.thread, message: pendingMessage.id});
-    pendingMessage = undefined;
-    box.value = "";
-    status("Waiting for the agent’s reply.");
-    schedule(0);
+    const version = generation;
+    byId("chat-target").disabled = byId("chat-branch").disabled = true;
+    try {
+      await ensureThread(project, branch);
+      if (!pendingMessage || pendingMessage.text !== text) pendingMessage = {id: crypto.randomUUID(), text};
+      await signed(conversations + state.thread + "/messages", pendingMessage);
+      await pairing("enqueue", {session: state.session, project, conversation: state.thread, message: pendingMessage.id});
+      pendingMessage = undefined;
+      if (box.value === text) box.value = "";
+      status("Waiting for the agent’s reply.");
+      schedule(0);
+    } finally {
+      if (version === generation) byId("chat-target").disabled = byId("chat-branch").disabled = false;
+    }
   }));
   byId("chat-stop").addEventListener("click", async () => {
-    if (!state) return;
-    const {pairing: id, account} = state;
+    if (!state || stopping) return;
+    const {pairing: id, account, pairingExpires, expires} = state;
     clear("Stopping chat.");
+    state = {pairing: id, account, pairingExpires, expires, stopping: true};
+    save();
+    byId("chat-config").hidden = true;
+    byId("chat-stop").hidden = false;
+    byId("chat-stop").disabled = true;
+    stopping = true;
     const version = generation;
     try {
       await signed(pairingApi + "stop", {pairing: id}, account);
-      if (version === generation) status("Chat stopped. Open a new pairing link to change session scope.");
+      if (version === generation) clear("Chat stopped. Open a new pairing link to change session scope.");
     } catch (error) {
-      if (version === generation && error !== obsolete) errorMessage(error);
+      if (version === generation && error !== obsolete) {
+        errorMessage(error);
+        status("Stop could not be confirmed. Retry Stop chat.");
+      }
+    } finally {
+      if (version === generation) {
+        stopping = false;
+        byId("chat-stop").disabled = false;
+      }
     }
   });
   window.addEventListener("tix-chat-reset", () => clear());
@@ -462,14 +536,18 @@
       const saved = JSON.parse(sessionStorage.getItem(storage));
       if (saved?.account !== sessionAccount) return;
       state = saved;
-      if (state.session) showActive();
+      save();
+      if (state.stopping) {
+        byId("chat-config").hidden = true;
+        status("Stop could not be confirmed. Retry Stop chat.");
+      } else if (state.session) showActive();
       byId("chat-stop").hidden = false;
       show(true);
     } catch { clear(); }
   });
   function showInvitation() {
     if (!invitation) return;
-    byId("chat-compare-code").value = invitation.code;
+    byId("chat-compare-code").value = "";
     byId("chat-code").hidden = byId("chat-pair").hidden = byId("chat-code-label").hidden = false;
     show(true);
   }
