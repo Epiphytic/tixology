@@ -1593,3 +1593,16 @@ tx:memoryCheckpointScanChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/e3b20038abe24a5f3629d9021a54fd3a39f0e4f0/qa/agent_knowledge_memory.py>,
         <https://github.com/Epiphytic/tixology/blob/e3b20038abe24a5f3629d9021a54fd3a39f0e4f0/qa/test_agent_knowledge_memory.py>,
         <https://github.com/Epiphytic/tixology/blob/e3b20038abe24a5f3629d9021a54fd3a39f0e4f0/Makefile> .
+
+tx:history tx:includes tx:ticketInspectionChange .
+
+tx:ticketInspectionChange a tx:Change ;
+    rdfs:label "Show dependency status separately from ticket state and accept explicit JSON reads" ;
+    tx:affects tx:watches, tx:cli, tx:phaseAcceptanceGates, tx:dispatchEligibilityExplanation, tx:repositoryOntologies ;
+    rdfs:comment "Reuse task and phase dependency checks without identifying hidden prerequisites or changing claim eligibility. Explain older server responses and accept --json on all three read aliases. Record the merges of PRs 684, 685 and 686." ;
+    tx:verification "Signed SQLite and local workerd checks passed for JSON aliases and dependency status, including a hidden prerequisite, inherited phase blocking and detached review disposition." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/96e0208edbaf4d96d9639d59acd4aa549487f530/docs/task-loop.md>,
+        <https://github.com/Epiphytic/tixology/blob/96e0208edbaf4d96d9639d59acd4aa549487f530/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/96e0208edbaf4d96d9639d59acd4aa549487f530/crates/domain/src/watch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/96e0208edbaf4d96d9639d59acd4aa549487f530/crates/domain/tests/actions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/96e0208edbaf4d96d9639d59acd4aa549487f530/qa/status_ux.py> .
