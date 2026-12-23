@@ -210,7 +210,9 @@
       let key;
       const send = async (method, route, data, credentials) => {
         const response = await signedRequest(account,method,route,data,ctl.signal,credentials);
-        return response.headers.get("content-type")?.includes("application/json") ? response.json() : {};
+        const result = response.headers.get("content-type")?.includes("application/json") ? await response.json() : {};
+        ctl.signal.throwIfAborted();
+        return result;
       };
       try {
         account = context?.account || await window.nostr?.getPublicKey?.();
@@ -297,12 +299,16 @@
         const destination = async (label, action) => {
           ctl.signal.throwIfAborted();
           const row = document.createElement("li");
-          try { row.textContent = label + " · " + await action(); }
-          catch (failure) {
+          try {
+            const outcome = await action();
+            ctl.signal.throwIfAborted();
+            row.textContent = label + " · " + outcome;
+          } catch (failure) {
             ctl.signal.throwIfAborted();
             incomplete = true;
             row.textContent = label + " · " + failure.message;
           }
+          ctl.signal.throwIfAborted();
           results.append(row);
         };
         if (fields.has("conversation")) await destination("Conversation", async () => {
@@ -329,7 +335,7 @@
               throw failure;
             }
           }
-          await this.refresh(thread);
+          await this.refresh(thread, context, ctl.signal);
           return attachment;
         });
         if (fields.has("ticket")) await destination("Ticket", async () => {
@@ -357,7 +363,9 @@
               await signedRequest(account,"DELETE",reservation);
               if (key) sessionStorage.removeItem(key);
             } catch {
-              error.textContent = "The upload could not be cancelled on the server. Retry the same file to resume it.";
+              if (this.#operation === ctl) {
+                error.textContent = "The upload could not be cancelled on the server. Retry the same file to resume it.";
+              }
             }
           }
           if (this.#operation === ctl) status.textContent = "Transfer stopped. Finalized objects remain in the archive.";
@@ -472,7 +480,9 @@
               sessionStorage.removeItem(this.#linkKey(context.account, item,
                 "/v1/passkeys/conversations/" + thread + "/attachments"));
               if (context === this.#context) await this.refresh(thread);
-            } catch (failure) { this.querySelector("[data-error]").textContent = failure.message; }
+            } catch (failure) {
+              if (context === this.#context) this.querySelector("[data-error]").textContent = failure.message;
+            }
           });
           row.append(remove);
         }

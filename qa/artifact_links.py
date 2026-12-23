@@ -339,7 +339,7 @@ def exercise_browser(origin, signer, paged, work):
         })();
         """.replace("ACCOUNT", json.dumps(OPERATOR)))
         assert page.goto(origin + "/v1/artifact-links").ok
-        page.get_by_label("Source project").fill("source")
+        page.locator("#artifacts").get_by_label("Source project", exact=True).fill("source")
         page.get_by_label("Artifact ID").fill("f" * 32)
         page.get_by_label("HTTPS URL").fill("https://example.invalid/browser")
         page.get_by_label("Provenance").fill("Browser fixture")

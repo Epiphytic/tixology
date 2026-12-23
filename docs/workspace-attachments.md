@@ -41,9 +41,9 @@ media stay available for authorized human viewing.
 
 ```sh
 export PYTHONPATH="$PWD/crates/native/scripts"
-uv run --no-project --with playwright==1.66.1 --with coincurve --with bech32 --with jsonschema \\
+uv run --no-project --with playwright==1.66.1 --with coincurve --with bech32 --with jsonschema \
   python -B qa/iam_chat_attachments.py --host sqlite --profile
-uv run --no-project --with playwright==1.66.1 --with coincurve --with bech32 --with jsonschema \\
+uv run --no-project --with playwright==1.66.1 --with coincurve --with bech32 --with jsonschema \
   python -B qa/iam_chat_attachments.py --host workerd --profile
 ```
 

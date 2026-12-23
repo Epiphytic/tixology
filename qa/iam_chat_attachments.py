@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
 
 from iam_browser import fetch, install_browser_signer, principal, register_passkey
+from iam_chat_browser import suspend_response
 from iam_passkeys import local_origin
 from run import native, worker
 from signing import build_signer
@@ -213,6 +214,14 @@ esac
                     expect(panel.get_by_label("Share with the model on my next message")).not_to_be_checked()
                     request("GET", f"/projects/{home}/artifacts/{artifact}", actor=3, status=404)
                     assert request("GET", f"/projects/{home}/tasks/ready") == []
+                    share = panel.get_by_label("Share with the model on my next message")
+                    share.check()
+                    page.route("**/attachments/attach", lambda route: route.fulfill(status=409), times=1)
+                    page.get_by_role("textbox", name="Message", exact=True).fill("Fixture prompt")
+                    page.get_by_role("button", name="Send message").click()
+                    expect(page.locator("#chat-error")).to_contain_text("access changed")
+                    share.uncheck()
+                    page.route("**/attachments/*/detach", lambda route: route.fulfill(status=404), times=1)
                     for model in (False, True):
                         if model:
                             panel.get_by_label("Share with the model on my next message").check()
@@ -223,6 +232,17 @@ esac
                     panel.get_by_role("button", name="Remove attachment").click()
                     expect(panel.get_by_label("Share with the model on my next message")).to_have_count(0)
                     assert request("GET", f"/projects/{home}/artifacts/{artifact}")["id"] == artifact
+                    suspend_response(page, "/attachments/list", {"attachments":[{"artifact":"stale-private-fixture"}]})
+                    panel.get_by_role("button", name="Attach object").click()
+                    expect(page.locator("html")).to_have_attribute("data-chat-test-pending", "/attachments/list")
+                    page.get_by_role("button", name="Stop chat").click()
+                    expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
+                    page.evaluate("window.resumeChatResponse()")
+                    lists = page.locator("#chat-attachments ul")
+                    for listing in lists.all():
+                        expect(listing).not_to_contain_text("stale-private-fixture")
+                        expect(listing.get_by_role("listitem", include_hidden=True)).to_have_count(0)
+                    continue
                 else:
                     expect(panel.get_by_role("alert")).to_contain_text("read-only session")
                     expect(panel.get_by_label("Ticket", exact=True)).to_be_disabled()
