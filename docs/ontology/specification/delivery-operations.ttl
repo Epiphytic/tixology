@@ -1390,13 +1390,13 @@ tx:localChatGptConversation a tx:Capability ;
 tx:cliReleasePublication rdfs:comment "Include crates/agent-transport/Cargo.toml and crates/agent-transport/src in the CLI release inputs." .
 
 tx:managedCommandExecution rdfs:seeAlso tx:isolatedCargoBuild ;
-    rdfs:comment "Serialize bridge admission per executor state directory. Scope new journal identifiers to command authority, operation, payload and execution policy. Recover pre-upgrade commands with their original invocation and operation identifier. A pending cancellation prevents a successful outcome." .
+    rdfs:comment "Serialize bridge admission per executor state directory. Scope journal identifiers to command authority, operation and payload. Keep identifiers stable across executor definition changes. Require offline reconciliation of legacy records keyed only by operation. Refuse a new start when its journal exists. A pending cancellation prevents a successful outcome." .
 
 tx:isolatedCargoBuild a tx:Capability ;
     rdfs:label "Run a signed Cargo choice separately from a local subscription session" ;
     tx:partOf tx:managedCommandExecution ;
     rdfs:seeAlso tx:localChatGptConversation, <https://github.com/Epiphytic/tixology/blob/main/docs/chatgpt-local.md#run-a-build-separately> ;
-    rdfs:comment "With isolated_build enabled, require a named choice and the same definition digest in policy, signed payload and trusted file. Check the binding on recovery. Allow build, check or test through /usr/bin/cargo or /usr/local/cargo/bin/cargo. Start with a cleared environment and offline container. Keep subscription credentials on the local host. Return fixed signed status without build output." ;
+    rdfs:comment "With isolated_build enabled, require a named choice and the same definition digest in policy, signed payload and trusted file at launch. Recover only from the exact scoped journal, even after definition rotation. Require an owner-only regular file with mode 0600 and one link. Allow build, check or test through /usr/bin/cargo or /usr/local/cargo/bin/cargo. Start with a cleared environment and offline container. Keep subscription credentials on the local host. Return fixed signed status without build output." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-exec/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-command-cli/src/bridge.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-command-cli/src/bridge/executor.rs>,
