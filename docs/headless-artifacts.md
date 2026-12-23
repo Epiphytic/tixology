@@ -1,5 +1,15 @@
 # Work with project artifacts from the CLI
 
+Check `tix artifact --help` for `upload` and `download`. Older releases,
+including 1.49.2, lack these commands. To use this checkout without
+replacing your installed CLI, run the following commands in a subshell.
+
+```sh
+cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix
+export PATH="$(cargo metadata --no-deps --format-version 1 --manifest-path crates/cli/Cargo.toml | jq -r .target_directory)/debug:$PATH"
+tix artifact --help
+```
+
 Use the project signer's ordinary Tix credentials and select the intended
 deployment and project. The same commands work for humans and agents using
 authorized project credentials. The server checks source and destination
@@ -83,3 +93,10 @@ no-clobber publication, and ticket link reconciliation.
 On the macOS development host, this workload took 1.456 s to upload and
 0.274 s to download on SQLite. With local workerd it took 0.465 s and
 0.090 s, respectively.
+
+To check independent signers, substitute `qa/iam_artifact_exchange.py` in
+the same command. One signer uploads 1,048,613 bytes and links the file to
+a ticket and a graph revision. A second signer finds and verifies the bytes,
+reuses the file and loses access when the source grant is revoked. Upload
+and download took 1.017 s and 0.262 s on SQLite, and 0.354 s and 0.095 s
+on local workerd.
