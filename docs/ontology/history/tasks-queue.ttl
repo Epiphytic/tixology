@@ -1431,7 +1431,9 @@ tx:scopedWorkerProvisionHelpChange a tx:PullRequest ;
 tx:history tx:includes tx:ownerLeaseReleaseChange .
 
 tx:ownerLeaseReleaseChange a tx:PullRequest ;
-    tx:number 691 ; tx:state "open" ;
+    tx:number 691 ; tx:state "merged" ;
+    tx:mergeCommit commit:34115812a765aa72285b0dc84cda75622ffdbc2e ;
+    tx:mergedAt "2026-12-23T00:56:03Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/691> ;
     rdfs:label "feat(tasks): release unfinished leases with recoverable owner receipts" ;
     tx:affects tx:leaseRecovery, tx:ownerLeaseRelease, tx:cli, tx:watches, tx:migrations, tx:repositoryOntologies ;
