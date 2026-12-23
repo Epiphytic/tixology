@@ -794,12 +794,14 @@ tx:phaseStatusSnapshot a tx:Capability ;
 
 tx:scopedAgentQueueGuidance a tx:Capability ;
     rdfs:label "Select the scoped unfinished-work read for routine queue questions" ;
-    rdfs:comment "For routine queue questions, use tix list --json and include blocked, deferred, claimed, held and review work. Use the named phase, branch or exact IDs when the request identifies a batch. Follow the cursor with the same filters when all pages are required. Report read limits. Reserve tix ready for dispatch and require explicit authorization before claiming. For a successful completion audit, use tix list --completed-only --json.\n\nStart an exact dependency question with the scoped dependency command. Use the read-only graph check to preview a proposed change. Exit 5 means the preview contains an infeasible milestone. Recheck after an authorized repair and retain valid alternative routes. Forest export is for authorized audits that require evidence beyond scoped reads." ;
+    rdfs:comment "For routine queue questions, use tix list --json and include blocked, deferred, claimed, held and review work. Use the named phase, branch or exact IDs when the request identifies a batch. Follow the cursor with the same filters when all pages are required. Report read limits. Reserve tix ready for dispatch and require explicit authorization before claiming. For a successful completion audit, use tix list --completed-only --json.\n\nUse graph dependencies --task with depth one to inspect direct blocking depends_on edges. Keep visibility, truncated and next_cursor alongside the filtered blockers. An empty scoped result may hide blockers. Continue with the same filters and --cursor until next_cursor is null. If truncated is true, report incomplete results even after the last page. Read .stages.build.ready from phase status for the build count. Suggest dependencies before claim on open, unassigned, unleased ordinary tasks outside managed workflows and registered phases. Preserve a claim on HTTP 409. Phase prerequisites lock after member review. Leased or completed members restrict additions to integrated prerequisites. Pair --findings-offset with --expected-revision for graph check pages and restart the report on HTTP 409. Use the read-only graph check to preview a proposed change. Exit 5 means the preview contains an infeasible milestone. Recheck after an authorized repair and retain valid alternative routes. Forest export is for authorized audits that require evidence beyond scoped reads." ;
     tx:partOf tx:queue ;
     rdfs:seeAlso tx:queueRecoveryGuidance, tx:scopedGraphDependencies, tx:graphSolvabilityReport, tx:scopedAgentQueueGuidanceChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#choose-a-queue-read>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/graph_check.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#choose-a-queue-read>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agent-queue-guidance.md>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/agent-queue-guidance.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/agent_queue_guidance.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_queue_guidance.py> .
 

@@ -96,3 +96,25 @@ fn standard_help_and_errors_keep_their_cli_behavior() {
         assert!(!output.stderr.is_empty());
     }
 }
+
+#[test]
+fn bare_resume_has_only_the_detached_review_hint() {
+    let binary = env!("CARGO_BIN_EXE_tix");
+    for args in [
+        &["resume", "demo-17"][..],
+        &["--project", "resume", "resume", "demo-17"],
+    ] {
+        let output = help(binary, args);
+        assert_eq!(output.status.code(), Some(2));
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains("tix review inspect ID"), "{error}");
+        assert!(error.contains("tix review resume"), "{error}");
+        assert!(!error.contains("similar subcommand"), "{error}");
+    }
+
+    let output = help(binary, &["actions", "resume"]);
+    assert_eq!(output.status.code(), Some(2));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains("tix actions list TASK"), "{error}");
+    assert!(!error.contains("tix review resume"), "{error}");
+}
