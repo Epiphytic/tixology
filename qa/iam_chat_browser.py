@@ -203,9 +203,12 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     if simulated:
                         assert process.wait(timeout=10) == 0
             finally:
-                if process.poll() is None:
+                already_exited = process.poll()
+                if already_exited is None:
                     process.terminate()
-                process.communicate(timeout=10)
+                _, diagnostic = process.communicate(timeout=10)
+                if already_exited:
+                    print(f"Listener exited during {scope}: {diagnostic.strip()}", flush=True)
 
         page.evaluate("""account => sessionStorage.setItem('tix-agent-chat', JSON.stringify({
           account, pairing: 'a'.repeat(64), session: 'expired-session', expires: 1,
