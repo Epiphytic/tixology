@@ -102,14 +102,18 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };
+    let archive_directory = std::env::var_os("TIXOLOGY_LOCAL_CI_ARCHIVE_DIR");
     let x509 = match std::env::var("TIXOLOGY_X509_CONFIG") {
-        Ok(config) => Some(x509::Listener::new(&config).await?),
+        Ok(config) => Some(x509::Listener::new(&config, archive_directory.is_some()).await?),
         Err(std::env::VarError::NotPresent) => None,
         Err(error) => return Err(error.into()),
     };
-    let archive = std::env::var_os("TIXOLOGY_LOCAL_CI_ARCHIVE_DIR")
+    let archive = archive_directory
         .map(|path| {
-            if scheme != "http" || !matches!(uri.host(), Some("localhost" | "127.0.0.1")) {
+            if !address.ip().is_loopback()
+                || scheme != "http"
+                || !matches!(uri.host(), Some("localhost" | "127.0.0.1"))
+            {
                 return Err(std::io::Error::other(
                     "local CI archive requires a loopback HTTP origin",
                 ));

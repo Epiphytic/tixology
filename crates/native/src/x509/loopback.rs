@@ -113,7 +113,7 @@ impl Fixture {
                 "server_key": key_file.path(),
                 "trust_domains": { TRUST_DOMAIN: bundle }
             });
-            let listener = Listener::new(&config.to_string()).await.unwrap();
+            let listener = Listener::new(&config.to_string(), true).await.unwrap();
             let address = listener.address().unwrap();
             let app = Router::new()
                 .route(PRIMARY_ROUTE, get(identity))
