@@ -4947,7 +4947,9 @@ tx:interactiveWorkerCleanupChange a tx:PullRequest ;
 tx:history tx:includes tx:managedSigningIdentityChange .
 
 tx:managedSigningIdentityChange a tx:PullRequest ;
-    tx:number 737 ; tx:state "open" ;
+    tx:number 737 ; tx:state "merged" ;
+    tx:mergeCommit commit:35a1a556d106f0cbc43666591a9d4c343693b398 ;
+    tx:mergedAt "2026-12-23T17:55:48Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/737> ;
     rdfs:label "feat(cli): reuse a managed signing identity across worker restarts" ;
     tx:follows tx:interactiveWorkerCleanupChange ;
@@ -4962,3 +4964,18 @@ tx:managedSigningIdentityChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/154e29c8cb5938f75dcb690cd8f7b123c6e8ecb4/crates/cli/src/lifecycle.rs>,
         <https://github.com/Epiphytic/tixology/blob/154e29c8cb5938f75dcb690cd8f7b123c6e8ecb4/crates/cli/src/lifecycle/cleanup.rs>,
         <https://github.com/Epiphytic/tixology/blob/d3c4b17f873b11df4ebcf9f2a2af0dcfc693d05c/integrations/agent-turn/skills/manage-agents/SKILL.md> .
+
+tx:history tx:includes tx:phaseRelease1500 .
+
+tx:phaseRelease1500 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.50.0" ;
+    tx:number 738 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/738> ;
+    tx:workItem "release-35a1a556" ;
+    tx:follows tx:phaseRelease1492, tx:managedSigningIdentityChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare the v1.50.0 candidate through the merge of PR 737. Track the generated notes separately from tag creation and publication." ;
+    tx:verification "Preparation run 51420404011 succeeded at 35a1a556. The 76 entries in fb22203c match the first-parent commit IDs and subjects since v1.49.2 in chronological order." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51420404011>,
+        <https://github.com/Epiphytic/tixology/blob/fb22203cbbd843b551593ec0bc7ccfd59e16bf41/releases/v1.50.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.49.2...35a1a556d106f0cbc43666591a9d4c343693b398> .
