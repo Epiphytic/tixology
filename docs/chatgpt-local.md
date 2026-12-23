@@ -60,6 +60,8 @@ result contains a fixed status message. Build output and subscription
 credentials stay outside the broker result.
 
 Resolve outstanding commands before upgrading the executor bridge.
-The bridge uses a scope-specific name for new executor journal records.
-For recovery of commands started before the upgrade, use the original
-executor invocation and operation identifier.
+The bridge finds new journal records by command scope. The journal name
+stays the same when the definition changes. A start still requires the
+signed definition digest. Recovery requires the exact journal record.
+The bridge stops if it finds a legacy record named by the operation
+identifier alone. Reconcile that record offline before retrying.

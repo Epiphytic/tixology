@@ -414,13 +414,11 @@ fn pinned_build_definition_is_checked_again_at_the_executor() {
     let request = read_request(&mut Cursor::new(frame(&payload.to_string()))).unwrap();
     let valid = Definition::parse(&data).unwrap();
     assert!(valid.select(&request).is_ok());
-    assert!(valid.check_recovery_binding(&request).is_ok());
 
     input["commands"]["probe"]["argv"] = json!(["/usr/bin/env", "cargo", "test"]);
     let replacement = serde_json::to_vec(&input).unwrap();
     let replaced = Definition::parse(&replacement).unwrap();
     assert!(replaced.select(&request).is_err());
-    assert!(replaced.check_recovery_binding(&request).is_err());
     let payload =
         json!({"choice":"quick","definition_sha256":format!("{:x}", Sha256::digest(&replacement))});
     let request = read_request(&mut Cursor::new(frame(&payload.to_string()))).unwrap();

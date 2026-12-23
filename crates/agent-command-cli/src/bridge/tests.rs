@@ -127,6 +127,19 @@ esac
             poll: Duration::from_millis(200),
             cleanup: Duration::from_millis(500),
         };
+        if recover {
+            if let Some(value) = replies.first() {
+                let record = serde_json::from_value(value.clone()).unwrap();
+                let operation = executor::scoped_operation(&broker.policy, &record);
+                write(
+                    &prepared
+                        .state
+                        .join(format!("tix-exec-{}.json", digest(&operation))),
+                    b"{}",
+                    0o600,
+                );
+            }
+        }
         Self {
             _scratch: scratch,
             broker,
@@ -202,7 +215,7 @@ fn unknown_run_receipt_never_launches_executor() {
 #[test]
 fn recover_from_projected_fence_loss_can_only_launch_recovery() {
     let payload = r#"{"choice":"removed-choice"}"#;
-    let f = Fixture::new(
+    let mut f = Fixture::new(
         r#"test "$5" = --recover || exit 1
 read -r input
 printf '%s\n' "$input" >"$4/recovered"
@@ -220,6 +233,8 @@ printf '%s\n' '{"event":"result","outcome":"unknown","detail":"sensitive"}'
         ],
         true,
     );
+    f.broker.policy.executor_definition_sha256 = Some(digest("rotated definition"));
+    f.broker.policy.isolated_build = true;
     assert_eq!(f.run().unwrap().state, State::OutcomeUnknown);
     assert!(f.prepared.state.join("recovered").exists());
     assert!(
@@ -403,7 +418,7 @@ printf '%s\n' "$input" >"$4/cleanup-attempt"
 }
 
 #[test]
-fn executor_operation_namespace_fences_project_lease_and_definition_reuse() {
+fn executor_operation_namespace_fences_project_and_lease_but_survives_definition_rotation() {
     let mut fixture = Fixture::new("exit 1", &[], false);
     let mut record: Record = serde_json::from_value(record("running", 3, None)).unwrap();
     let original = executor::scoped_operation(&fixture.broker.policy, &record);
@@ -427,7 +442,8 @@ fn executor_operation_namespace_fences_project_lease_and_definition_reuse() {
     );
     record.generation = GENERATION.into();
     fixture.broker.policy.executor_definition_sha256 = Some("b".repeat(64));
-    assert_ne!(
+    fixture.broker.policy.isolated_build = true;
+    assert_eq!(
         executor::scoped_operation(&fixture.broker.policy, &record),
         original
     );
@@ -518,4 +534,49 @@ printf '%s\n' '{"event":"result","outcome":"succeeded","detail":"private-child-l
     let proof: Value =
         serde_json::from_slice(&fs::read(fixture.prepared.state.join("body-5")).unwrap()).unwrap();
     assert_eq!(proof["result"], "executor succeeded");
+}
+
+#[test]
+fn missing_recovery_journal_never_changes_broker_state() {
+    let fixture = Fixture::new("exit 1", &[record("running", 3, None)], true);
+    let record = serde_json::from_value(record("running", 3, None)).unwrap();
+    let operation = executor::scoped_operation(&fixture.broker.policy, &record);
+    fs::remove_file(
+        fixture
+            .prepared
+            .state
+            .join(format!("tix-exec-{}.json", digest(&operation))),
+    )
+    .unwrap();
+    let error = fixture.run().unwrap_err();
+    assert!(
+        error.to_string().contains("recovery journal is missing"),
+        "{error}"
+    );
+    assert_eq!(
+        fixture.requests(),
+        "GET /tasks/task/managed-commands/operation\n"
+    );
+}
+
+#[test]
+fn existing_legacy_journal_blocks_start_and_recovery() {
+    for recover in [false, true] {
+        let state = if recover { "running" } else { "accepted" };
+        let fixture = Fixture::new("exit 1", &[record(state, 3, None)], recover);
+        let legacy = fixture
+            .prepared
+            .state
+            .join(format!("tix-exec-{}.json", digest("operation")));
+        write(&legacy, b"{}", 0o600);
+        let error = fixture.run().unwrap_err();
+        assert!(
+            error.to_string().contains("legacy executor journal"),
+            "{error}"
+        );
+        assert_eq!(
+            fixture.requests(),
+            "GET /tasks/task/managed-commands/operation\n"
+        );
+    }
 }

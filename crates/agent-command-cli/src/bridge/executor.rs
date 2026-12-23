@@ -148,6 +148,29 @@ impl Prepared {
         Ok(file)
     }
 
+    pub(super) fn check_journal(&self, policy: &Policy, record: &Record) -> Result<()> {
+        if journal_metadata(&self.state, &record.operation)?.is_some() {
+            return Err(invalid(
+                "legacy executor journal requires offline reconciliation",
+            ));
+        }
+        match journal_metadata(&self.state, &scoped_operation(policy, record))? {
+            Some(_) if !self.recover => {
+                Err(invalid("executor journal already exists; use recovery"))
+            }
+            Some(metadata)
+                if !metadata.is_file()
+                    || metadata.uid() != crate::policy::uid()
+                    || metadata.nlink() != 1
+                    || metadata.mode() & 0o7777 != 0o600 =>
+            {
+                Err(invalid("unsafe executor recovery journal"))
+            }
+            None if self.recover => Err(invalid("executor recovery journal is missing")),
+            _ => Ok(()),
+        }
+    }
+
     pub(super) fn allows_choice(&self, policy: &Policy, payload: &str) -> bool {
         payload.trim_start().starts_with('{')
             && serde_json::from_str::<Choice>(payload).is_ok_and(|choice| {
@@ -290,6 +313,15 @@ impl Prepared {
     }
 }
 
+fn journal_metadata(state: &Path, operation: &str) -> Result<Option<fs::Metadata>> {
+    let filename = format!("tix-exec-{:x}.json", Sha256::digest(operation.as_bytes()));
+    match fs::symlink_metadata(state.join(filename)) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
 pub(super) fn scoped_operation(policy: &Policy, record: &Record) -> String {
     let scope = json!([
         "tixology/executor-operation/v1",
@@ -305,8 +337,6 @@ pub(super) fn scoped_operation(policy: &Policy, record: &Record) -> String {
         record.operation,
         record.expires_at,
         record.digest,
-        policy.executor_definition_sha256,
-        policy.isolated_build,
     ]);
     format!("{:x}", Sha256::digest(scope.to_string()))
 }

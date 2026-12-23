@@ -54,6 +54,7 @@ pub(crate) fn execute(
 fn execute_prepared(broker: &Broker, operation: &str, prepared: &Prepared) -> Result<Record> {
     let _admission = prepared.lock_admission()?;
     let mut current = read_result(broker, operation)?;
+    prepared.check_journal(&broker.policy, &current)?;
     if prepared.recover {
         if !matches!(
             current.state,
@@ -113,6 +114,9 @@ fn execute_prepared(broker: &Broker, operation: &str, prepared: &Prepared) -> Re
         return completed
             .map(|_| current)
             .ok_or_else(|| invalid("executor recovery did not complete"));
+    }
+    if prepared.recover && completed.is_none() {
+        return Err(invalid("executor recovery did not complete"));
     }
     let outcome = completed.unwrap_or(Outcome::Unknown);
     current = refresh(broker, &fence_record)?;

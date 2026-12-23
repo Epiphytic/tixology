@@ -144,10 +144,6 @@ impl Definition {
         Ok(choice)
     }
 
-    pub(crate) fn check_recovery_binding(&self, request: &Request) -> Result<()> {
-        self.choice(request).map(drop)
-    }
-
     pub(crate) fn select(&self, request: &Request) -> Result<Selection<'_>> {
         let choice = self.choice(request)?;
         let command = self
