@@ -49,6 +49,7 @@ mod knowledge_memory;
 mod ticket_ci;
 pub mod workspace_artifacts;
 mod workspace_media;
+mod workspace_transcription;
 pub mod workspace_uploads;
 pub use knowledge_memory::{MEMORY_LIFECYCLE_SCHEMA_VERSION, next_memory_deadline, reap_memory};
 pub use ticket_ci::read as ticket_ci_read;
@@ -355,6 +356,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0151_artifact_links.sql"),
     include_str!("../../../migrations/0152_workspace_media.sql"),
     include_str!("../../../migrations/0153_build_evidence.sql"),
+    include_str!("../../../migrations/0154_workspace_transcription.sql"),
     include_str!("../../../migrations/0155_conversation_actions.sql"),
 ];
 
@@ -667,6 +669,9 @@ fn dispatch_route(
     }
     if artifact_links::private_route(path) {
         return artifact_links::local(operation, parts);
+    }
+    if let Some(reply) = workspace_transcription::dispatch(operation, parts) {
+        return reply;
     }
     if workspace_artifacts::matches(&req.method, &req.route) {
         let Some(SecretTransport::Http { deployment }) = transport else {

@@ -342,7 +342,9 @@ impl<'a> Context<'a> {
             }
             return Err(conflict("artifact upload identifier already registered"));
         }
-        if artifacts::lookup(&self.operation, id)?.is_some() {
+        if artifacts::lookup(&self.operation, id)?.is_some()
+            || crate::workspace_transcription::reserved(&self.operation, id)?
+        {
             return Err(conflict("artifact identifier already registered"));
         }
         let quota = self.quota(limits)?;
