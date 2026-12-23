@@ -22,7 +22,9 @@ def suspend_response(page, endpoint, body):
         if (!url.endsWith(endpoint)) return send(url, options);
         window.fetch = send;
         return new Promise(resolve => {
+          document.documentElement.dataset.chatTestPending = endpoint;
           window.resumeChatResponse = () => {
+            delete document.documentElement.dataset.chatTestPending;
             delete window.resumeChatResponse;
             resolve(new Response(JSON.stringify(body), {headers: {"Content-Type": "application/json"}}));
           };
@@ -151,7 +153,8 @@ printf '%s\n' '{"text":"Signed adapter response"}'
                     suspend_response(page, "/listener-pairings/enqueue", {"state":"queued"})
                     composer.fill("This queued send is stalled")
                     page.get_by_role("button", name="Send message").click()
-                    page.wait_for_function("typeof window.resumeChatResponse === 'function'")
+                    expect(page.locator("html")).to_have_attribute(
+                        "data-chat-test-pending", "/listener-pairings/enqueue")
                     stop.click()
                     expect(page.locator("#chat-status")).to_contain_text("Chat stopped")
                     page.evaluate("window.resumeChatResponse()")
@@ -180,7 +183,8 @@ printf '%s\n' '{"text":"Signed adapter response"}'
         expect(page.get_by_role("textbox", name="Listener code")).to_have_value("b" * 32)
         suspend_response(page, "/listener-pairings/claim", {"state":"paired","expires_at":4102444800})
         page.get_by_role("button", name="Confirm matching code").click()
-        page.wait_for_function("typeof window.resumeChatResponse === 'function'")
+        expect(page.locator("html")).to_have_attribute(
+            "data-chat-test-pending", "/listener-pairings/claim")
         page.route("**/passkeys/logout", lambda route: route.fulfill(status=503), times=1)
         page.get_by_role("button", name="Sign out").click()
         expect(page.get_by_role("textbox", name="Listener code")).to_be_hidden()
