@@ -1,7 +1,8 @@
 # Agent chat in the workspace
 
-Start your trusted local coding listener and open its pairing link in the
-browser. Tix removes the one-time pairing material from the address bar.
+Start your trusted [local coding listener](human-listener.md) and open its pairing
+link in the browser. Tix removes the one-time pairing material from the address
+bar. Reopen the link if you reload before claiming the pairing.
 Enter the one-time code printed in your listener terminal before confirming it. Sign in
 with a passkey and connect a browser Nostr signer for the same account.
 
