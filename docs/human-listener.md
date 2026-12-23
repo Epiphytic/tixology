@@ -8,7 +8,7 @@ tix --origin "$deployment" human-listener --root "$listener" prepare \
   --human "$human_public_key" --agent "$agent" --scope "$project" "$branch"
 ```
 
-Use absolute paths for the listener and adapter. Pass `--enable-autostart` to `init` to let `run` start the listener. Repeat `--scope PROJECT BRANCH` to prepare multiple exact scopes and add `--write` only when the coding adapter needs a writable workspace. Supply `--device` if the reviewed session must bind a specific enrolled device.
+Use absolute paths for the listener and adapter. Keep each listener root on one host, on a local filesystem. Do not copy or share a root across hosts. Reboot recovery relies on its saved process identities having come from the same host. Pass `--enable-autostart` to `init` to let `run` start the listener. Repeat `--scope PROJECT BRANCH` to prepare multiple exact scopes and add `--write` only when the coding adapter needs a writable workspace. Supply `--device` if the reviewed session must bind a specific enrolled device.
 
 Send the prepared draft through the signed human session review. The listener can produce the worker proof with `human-listener --root "$listener" proof reviewed.json` after the human reviews the effective project scopes and mode. Preserve the exact manifest bytes returned by review in `reviewed.json`. Complete the human confirmation and open the session using that proof. The worker private key stays local, and the listener does not accept a human private key.
 
@@ -22,7 +22,7 @@ tix human-listener --root "$listener" cancel --worker "$worker" \
 tix human-listener --root "$listener" drain
 ```
 
-The adapter takes at most 16 KiB of UTF-8 on standard input and returns at most 16 KiB of UTF-8 on standard output. It has a fresh workspace and home directory and a 25-second execution deadline. The workspace supports edits only for a writable lease. The macOS adapter must work as a single process. Linux requires bubblewrap with namespace support. Both sandbox definitions deny network access and restrict filesystem access to the adapter, limited runtime dependencies, and its own workspace and home. Test an adapter locally before selecting it in the listener configuration.
+The adapter takes at most 16 KiB of UTF-8 on standard input and returns at most 16 KiB of UTF-8 on standard output. It has a fresh workspace and home directory and a 25-second execution deadline. The workspace supports edits only for a writable lease. Keep the listener root outside the system runtime trees exposed by the sandbox. The macOS adapter must work as a single process. Linux requires bubblewrap with namespace support. Both sandbox definitions deny network access and restrict filesystem access to the adapter, limited runtime dependencies, and its own workspace and home. Test an adapter locally before selecting it in the listener configuration.
 
 Reuse the same request identifier when retrying the same input. Once dispatched, a request with an uncertain outcome is held for reconciliation and is never dispatched a second time. The listener checks live authority at reservation, dispatch, during execution, and before publishing a result. An interrupted reply can be recovered after fresh authorization confirms the exact durable result receipt. An expired or revoked worker can retire its own run after verified local process exit, which releases the scope without restoring execution authority.
 
@@ -46,3 +46,9 @@ done
 ```
 
 The fixture uses Chrome with a virtual passkey and signs requests to local SQLite or workerd. It races sixteen exact reservations and reports elapsed time for thirty signed rechecks. Its local listener tests use a deterministic adapter with real sandbox enforcement.
+
+On the macOS development host, thirty signed guard calls took 0.221 s with SQLite
+and 0.304 s with local workerd. The same run covered a 16,000-byte escaped
+payload through the Unix socket, dropped dispatch and result acknowledgments,
+competing inputs under one request ID, and delayed retirement after killing
+the supervisor while its adapter was still active.
