@@ -1,0 +1,676 @@
+//! Local transport for the signed human run lease.
+use std::{
+    collections::BTreeMap,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    os::unix::{
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+        net::{UnixListener, UnixStream},
+        process::CommandExt,
+    },
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use zeroize::Zeroizing;
+
+const CONTROL: &str = "control.sock";
+const MAX_FRAME: u64 = 16 * 1024;
+const RUN_API: &str = "/v1/deployment/agent-runs";
+
+#[derive(clap::Args)]
+pub(crate) struct Args {
+    #[arg(long)]
+    root: PathBuf,
+    #[command(subcommand)]
+    command: Control,
+}
+
+#[derive(clap::Subcommand)]
+enum Control {
+    /// Create a private listener configuration for a trusted local coding adapter
+    Init {
+        #[arg(long)]
+        engine: PathBuf,
+        #[arg(long)]
+        enable_autostart: bool,
+    },
+    /// Generate a new isolated worker and print a session manifest for human review
+    Prepare {
+        #[arg(long)]
+        human: String,
+        #[arg(long)]
+        device: Option<String>,
+        #[arg(long)]
+        agent: String,
+        #[arg(long = "scope", required = true, value_names = ["PROJECT", "BRANCH"], num_args = 2)]
+        scopes: Vec<String>,
+        #[arg(long)]
+        write: bool,
+    },
+    /// Sign the exact reviewed manifest with the prepared worker
+    Proof { manifest: PathBuf },
+    /// Start the local listener explicitly
+    Serve,
+    #[command(hide = true)]
+    Supervise {
+        directory: PathBuf,
+        #[arg(long)]
+        write: bool,
+    },
+    /// Check listener availability without launching it
+    Status,
+    /// Run an authorized request with a bounded input file
+    Run {
+        #[arg(long)]
+        worker: String,
+        #[arg(long)]
+        session: String,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        request: String,
+        #[arg(long)]
+        input: PathBuf,
+    },
+    /// Cancel the local run for this worker and request
+    Cancel {
+        #[arg(long)]
+        worker: String,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        request: String,
+    },
+    /// Stop accepting work and retire the listener when active work returns
+    Drain,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Config {
+    listener: String,
+    engine: PathBuf,
+    auto: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Message {
+    Status,
+    Drain,
+    Run {
+        worker: String,
+        session: String,
+        project: String,
+        request: String,
+        input: String,
+    },
+    Cancel {
+        worker: String,
+        project: String,
+        request: String,
+    },
+}
+
+struct Local {
+    root: PathBuf,
+    config: Config,
+    draining: AtomicBool,
+    clients: AtomicUsize,
+}
+
+fn why(message: &str) -> Box<dyn std::error::Error> {
+    message.to_owned().into()
+}
+
+fn random() -> crate::Result<String> {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).map_err(|_| why("local randomness unavailable"))?;
+    Ok(hex::encode(bytes))
+}
+
+fn now() -> crate::Result<i64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)?
+        .as_secs()
+        .try_into()?)
+}
+
+fn identifier(value: &str) -> crate::Result<()> {
+    tixology::validate_id(value).map_err(Into::into)
+}
+
+fn private_dir(path: &Path, create: bool) -> crate::Result<PathBuf> {
+    if !path.is_absolute() {
+        return Err(why("listener path must be absolute"));
+    }
+    if create {
+        fs::DirBuilder::new().mode(0o700).create(path)?;
+    }
+    let checked = path.canonicalize()?;
+    let meta = fs::symlink_metadata(path)?;
+    if checked != path
+        || !meta.is_dir()
+        || meta.mode() & 0o077 != 0
+        || meta.uid() != unsafe { libc::geteuid() }
+    {
+        return Err(why("listener path must be a private owned directory"));
+    }
+    Ok(checked)
+}
+
+fn write_private(path: &Path, bytes: &[u8]) -> crate::Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    Ok(())
+}
+
+fn read_private(path: &Path) -> crate::Result<Vec<u8>> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file()
+        || meta.mode() & 0o077 != 0
+        || meta.nlink() != 1
+        || meta.uid() != unsafe { libc::geteuid() }
+    {
+        return Err(why("listener file must be private and owned"));
+    }
+    bounded(file)
+}
+
+fn bounded(input: impl Read) -> crate::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    input.take(MAX_FRAME + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_FRAME {
+        return Err(why("listener input exceeds the limit"));
+    }
+    Ok(bytes)
+}
+
+fn peer_root(root: &Path) -> crate::Result<Config> {
+    Ok(serde_json::from_slice(&read_private(
+        &root.join("listener.json"),
+    )?)?)
+}
+
+fn key_dir(root: &Path, worker: &str) -> crate::Result<PathBuf> {
+    crate::nostr_public_key(worker)?;
+    private_dir(&root.join("keys").join(worker), false)
+}
+
+fn prepared(root: &Path, worker: &str) -> crate::Result<(Value, Zeroizing<String>)> {
+    let key = key_dir(root, worker)?;
+    let manifest: Value = serde_json::from_slice(&read_private(&key.join("manifest.json"))?)?;
+    let secret = Zeroizing::new(String::from_utf8(read_private(&key.join("key"))?)?);
+    if tixology_identity::public_key(&secret)? != worker {
+        return Err(why("worker material does not match its review"));
+    }
+    Ok((manifest, secret))
+}
+
+impl Args {
+    pub(crate) fn run(&self, origin: Option<&str>) -> crate::Result<()> {
+        if let Control::Init {
+            engine,
+            enable_autostart,
+        } = &self.command
+        {
+            let engine = engine.canonicalize()?;
+            if !engine.is_file() || engine.metadata()?.permissions().mode() & 0o111 == 0 {
+                return Err(why("coding adapter must be an executable file"));
+            }
+            let root = private_dir(&self.root, true)?;
+            private_dir(&root.join("keys"), true)?;
+            private_dir(&root.join("runs"), true)?;
+            return write_private(
+                &root.join("listener.json"),
+                &serde_json::to_vec(&Config {
+                    listener: random()?,
+                    engine,
+                    auto: *enable_autostart,
+                })?,
+            );
+        }
+        let root = private_dir(&self.root, false)?;
+        let config = peer_root(&root)?;
+        match &self.command {
+            Control::Init { .. } => unreachable!(),
+            Control::Prepare {
+                human,
+                device,
+                agent,
+                scopes,
+                write,
+            } => {
+                let origin =
+                    origin.ok_or_else(|| why("prepare requires an explicit deployment origin"))?;
+                let (origin, _) = crate::canonical_origin(origin)?;
+                crate::nostr_public_key(human)?;
+                let device = device.as_deref().unwrap_or(human);
+                crate::nostr_public_key(device)?;
+                identifier(agent)?;
+                let mut projects = BTreeMap::<String, Vec<String>>::new();
+                for pair in scopes.chunks_exact(2) {
+                    identifier(&pair[0])?;
+                    tixology::validate_path(&pair[1])?;
+                    projects
+                        .entry(pair[0].clone())
+                        .or_default()
+                        .push(pair[1].clone());
+                }
+                if projects.is_empty()
+                    || projects.len() > 16
+                    || projects.values().any(|items| items.len() > 16)
+                {
+                    return Err(why("invalid project scope count"));
+                }
+                let secret = Zeroizing::new(random()?);
+                let worker = tixology_identity::public_key(&secret)?;
+                let manifest = json!({
+                    "origin": origin, "human":human,"device":device,"worker":worker,"agent":agent,
+                    "nonce":random()?, "expires_at":now()?+480, "projects":projects,
+                    "mode":if *write { "read-write" } else { "read-only" },
+                });
+                let key = private_dir(&root.join("keys").join(&worker), true)?;
+                write_private(&key.join("key"), secret.as_bytes())?;
+                write_private(&key.join("manifest.json"), &serde_json::to_vec(&manifest)?)?;
+                println!("{manifest}");
+                Ok(())
+            }
+            Control::Proof { manifest } => {
+                let raw = bounded(File::open(manifest)?)?;
+                let reviewed: Value = serde_json::from_slice(&raw)?;
+                let worker = reviewed["worker"]
+                    .as_str()
+                    .ok_or_else(|| why("review has no worker"))?;
+                let (expected, secret) = prepared(&root, worker)?;
+                if expected != reviewed || reviewed["expires_at"].as_i64().unwrap_or(0) <= now()? {
+                    return Err(why("review is stale or changed the prepared manifest"));
+                }
+                let origin = reviewed["origin"]
+                    .as_str()
+                    .ok_or_else(|| why("review has no origin"))?;
+                let url = format!("{origin}/v1/passkeys/agent-sessions/proof");
+                println!(
+                    "{}",
+                    tixology_identity::sign(&secret, &url, "POST", &raw, now()?, &random()?)?
+                );
+                Ok(())
+            }
+            Control::Serve => serve(root, config),
+            Control::Supervise { directory, write } => {
+                let directory = private_dir(directory, false)?;
+                if !directory.starts_with(root.join("runs")) {
+                    return Err(why("invalid supervisor workspace"));
+                }
+                engine::supervise(&config.engine, &directory, *write)
+            }
+            Control::Status => {
+                let status = send(&root, &Message::Status)
+                    .unwrap_or_else(|_| json!({"ready":false,"auto_start":config.auto}));
+                println!("{status}");
+                Ok(())
+            }
+            Control::Drain => print_reply(send(&root, &Message::Drain)?),
+            Control::Cancel {
+                worker,
+                project,
+                request,
+            } => print_reply(send(
+                &root,
+                &Message::Cancel {
+                    worker: worker.clone(),
+                    project: project.clone(),
+                    request: request.clone(),
+                },
+            )?),
+            Control::Run {
+                worker,
+                session,
+                project,
+                request,
+                input,
+            } => {
+                let message = Message::Run {
+                    worker: worker.clone(),
+                    session: session.clone(),
+                    project: project.clone(),
+                    request: request.clone(),
+                    input: String::from_utf8(bounded(File::open(input)?)?)?,
+                };
+                if config.auto && UnixStream::connect(root.join(CONTROL)).is_err() {
+                    Command::new(std::env::current_exe()?)
+                        .args(["human-listener", "--root"])
+                        .arg(&root)
+                        .arg("serve")
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .env_clear()
+                        .process_group(0)
+                        .spawn()?;
+                    let deadline = Instant::now() + Duration::from_secs(3);
+                    while UnixStream::connect(root.join(CONTROL)).is_err() {
+                        if Instant::now() >= deadline {
+                            return Err(why("listener did not become ready"));
+                        }
+                        thread::sleep(Duration::from_millis(25));
+                    }
+                }
+                print_reply(send(&root, &message)?)
+            }
+        }
+    }
+}
+
+fn print_reply(reply: Value) -> crate::Result<()> {
+    if let Some(error) = reply["error"].as_str() {
+        return Err(why(error));
+    }
+    println!("{reply}");
+    Ok(())
+}
+
+fn send(root: &Path, message: &Message) -> crate::Result<Value> {
+    let mut socket = UnixStream::connect(root.join(CONTROL))?;
+    socket.set_read_timeout(Some(Duration::from_secs(40)))?;
+    socket.write_all(&serde_json::to_vec(message)?)?;
+    socket.shutdown(std::net::Shutdown::Write)?;
+    Ok(serde_json::from_slice(&bounded(socket)?)?)
+}
+
+fn serve(root: PathBuf, config: Config) -> crate::Result<()> {
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(root.join("listener.lock"))?;
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(why("listener already owns this root"));
+    }
+    let path = root.join(CONTROL);
+    if path.exists() {
+        fs::remove_file(&path)?;
+    }
+    let listener = UnixListener::bind(&path)?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+    listener.set_nonblocking(true)?;
+    let local = Arc::new(Local {
+        root,
+        config,
+        draining: AtomicBool::new(false),
+        clients: AtomicUsize::new(0),
+    });
+    let exit = loop {
+        if local.draining.load(Ordering::Acquire) && local.clients.load(Ordering::Acquire) == 0 {
+            break Ok(());
+        }
+        match listener.accept() {
+            Ok((socket, _)) => {
+                if local.clients.fetch_add(1, Ordering::AcqRel) >= 16 {
+                    local.clients.fetch_sub(1, Ordering::AcqRel);
+                    continue;
+                }
+                let shared = Arc::clone(&local);
+                thread::spawn(move || {
+                    handle(&shared, socket);
+                    shared.clients.fetch_sub(1, Ordering::AcqRel);
+                });
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(25))
+            }
+            Err(error) => break Err(error.into()),
+        }
+    };
+    fs::remove_file(path)?;
+    exit
+}
+
+use std::os::fd::AsRawFd;
+
+fn handle(local: &Local, mut socket: UnixStream) {
+    let result = (|| -> crate::Result<Value> {
+        socket.set_read_timeout(Some(Duration::from_secs(2)))?;
+        socket.set_write_timeout(Some(Duration::from_secs(2)))?;
+        match serde_json::from_slice::<Message>(&bounded(&mut socket)?)? {
+            Message::Status => Ok(json!({"ready":!local.draining.load(Ordering::Acquire),
+                                          "active_requests":local.clients.load(Ordering::Acquire).saturating_sub(1)})),
+            Message::Drain => {
+                local.draining.store(true, Ordering::Release);
+                Ok(json!({"draining":true}))
+            }
+            Message::Run {
+                worker,
+                session,
+                project,
+                request,
+                input,
+            } => {
+                if local.draining.load(Ordering::Acquire) {
+                    return Err(why("listener is draining"));
+                }
+                run(local, &worker, &session, &project, &request, &input)
+            }
+            Message::Cancel {
+                worker,
+                project,
+                request,
+            } => cancel(local, &worker, &project, &request),
+        }
+    })();
+    let reply =
+        result.unwrap_or_else(|_| json!({"error":"local run or authorization unavailable"}));
+    let _ = serde_json::to_writer(socket, &reply);
+}
+
+fn authority(origin: &str, secret: &str, verb: &str, payload: &Value) -> crate::Result<Value> {
+    let raw = serde_json::to_vec(payload)?;
+    let url = format!("{origin}{RUN_API}/{verb}");
+    let proof = tixology_identity::sign(secret, &url, "POST", &raw, now()?, &random()?)?;
+    let client = crate::http_agent(&url::Url::parse(&url)?, Duration::from_secs(3));
+    let mut response = client
+        .post(&url)
+        .header("Authorization", proof)
+        .header("Content-Type", "application/json")
+        .send(raw)?;
+    if !response.status().is_success() {
+        return Err(why("deployment denied the run"));
+    }
+    Ok(serde_json::from_slice(&bounded(
+        response.body_mut().as_reader(),
+    )?)?)
+}
+
+fn request_dir(
+    local: &Local,
+    worker: &str,
+    project: &str,
+    request: &str,
+) -> crate::Result<PathBuf> {
+    crate::nostr_public_key(worker)?;
+    identifier(project)?;
+    identifier(request)?;
+    let worker_path = local.root.join("runs").join(worker);
+    ensure_dir(&worker_path)?;
+    let parent = worker_path.join(project);
+    ensure_dir(&parent)?;
+    let path = parent.join(request);
+    if !path.exists() {
+        let _ = fs::DirBuilder::new().mode(0o700).create(&path);
+    }
+    private_dir(&path, false)
+}
+
+fn ensure_dir(path: &Path) -> crate::Result<()> {
+    if !path.exists() {
+        let _ = fs::DirBuilder::new().mode(0o700).create(path);
+    }
+    private_dir(path, false)?;
+    Ok(())
+}
+
+fn retire_workspace(path: &Path) -> crate::Result<()> {
+    for name in ["workspace", "home"] {
+        let item = path.join(name);
+        if item.exists() {
+            private_dir(&item, false)?;
+            fs::remove_dir_all(item)?;
+        }
+    }
+    for name in ["engine-in", "engine-out"] {
+        let item = path.join(name);
+        if item.exists() {
+            fs::remove_file(item)?;
+        }
+    }
+    Ok(())
+}
+
+fn cancel(local: &Local, worker: &str, project: &str, request: &str) -> crate::Result<Value> {
+    let (manifest, secret) = prepared(&local.root, worker)?;
+    let origin = manifest["origin"]
+        .as_str()
+        .ok_or_else(|| why("invalid local worker"))?;
+    let path = request_dir(local, worker, project, request)?;
+    let control: Value = serde_json::from_slice(&read_private(&path.join("control.json"))?)?;
+    let reply = match authority(origin, &secret, "cancel", &control) {
+        Ok(reply) => reply,
+        Err(error) => {
+            let reply = authority(origin, &secret, "status", &control)?;
+            if !matches!(reply["state"].as_str(), Some("held" | "cancelled")) {
+                return Err(error);
+            }
+            reply
+        }
+    };
+    if reply["state"] == "held" && path.join("supervisor-stopped").exists() {
+        retire_workspace(&path)?;
+        return authority(origin, &secret, "retire", &control);
+    }
+    Ok(reply)
+}
+
+#[path = "human_listener/engine.rs"]
+mod engine;
+
+fn run(
+    local: &Local,
+    worker: &str,
+    session: &str,
+    project: &str,
+    request: &str,
+    input: &str,
+) -> crate::Result<Value> {
+    for value in [session, project, request] {
+        identifier(value)?;
+    }
+    let (manifest, secret) = prepared(&local.root, worker)?;
+    let origin = manifest["origin"]
+        .as_str()
+        .ok_or_else(|| why("invalid local worker"))?;
+    let writable = manifest["mode"] == "read-write";
+    if manifest["projects"].get(project).is_none() {
+        return Err(why("project outside the prepared manifest"));
+    }
+    let path = request_dir(local, worker, project, request)?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path.join("request.lock"))?;
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Ok(json!({"state":"running","request":request}));
+    }
+    let input_digest = hex::encode(sha2::Sha256::digest(input.as_bytes()));
+    if path.join("input-digest").exists() {
+        if read_private(&path.join("input-digest"))? != input_digest.as_bytes() {
+            return Err(why("request identifier was used with different input"));
+        }
+    }
+    let reserve = authority(
+        origin,
+        &secret,
+        "reserve",
+        &json!({
+            "session":session,"project":project,"request":request,"listener":local.config.listener,"write":writable,
+        }),
+    )?;
+    let control = json!({"binding":{
+        "run":reserve["run"], "epoch":reserve["epoch"], "session":session,"project":project,
+    },"listener":local.config.listener,"request":request});
+    if reserve["state"] == "running" {
+        authority(origin, &secret, "recover", &control)?;
+        return Ok(
+            json!({"state":"held","request":request,"reason":"previous dispatch outcome is uncertain"}),
+        );
+    }
+    if reserve["state"] == "finished" {
+        return Ok(serde_json::from_slice(&read_private(
+            &path.join("result.json"),
+        )?)?);
+    }
+    if reserve["state"] != "queued" {
+        return Ok(reserve);
+    }
+    if !path.join("input-digest").exists() {
+        write_private(&path.join("input-digest"), input_digest.as_bytes())?;
+    }
+    if !path.join("control.json").exists() {
+        write_private(&path.join("control.json"), &serde_json::to_vec(&control)?)?;
+    }
+    if local.draining.load(Ordering::Acquire) {
+        authority(origin, &secret, "drain", &control)?;
+        return Err(why("listener is draining"));
+    }
+    authority(origin, &secret, "dispatch", &control)?;
+    let outcome = engine::execute(local, &path, input, writable, || {
+        authority(origin, &secret, "guard", &control).is_ok()
+    });
+    let (label, output) = match outcome {
+        Ok(output) => ("succeeded", Some(output)),
+        Err(_) => ("uncertain", None),
+    };
+    let mut finished = control.clone();
+    finished["outcome"] = json!(label);
+    // execute only returns after the supervisor has reaped the sandbox.
+    retire_workspace(&path)?;
+    let receipt = match authority(origin, &secret, "result", &finished) {
+        Ok(receipt) => receipt,
+        Err(error) if label == "uncertain" => {
+            let _ = authority(origin, &secret, "retire", &control);
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
+    let reply = json!({
+        "state":receipt["state"],"run":receipt["run"],"epoch":receipt["epoch"],
+        "request":request,"outcome":label,"output":output,
+    });
+    write_private(&path.join("result.json"), &serde_json::to_vec(&reply)?)?;
+    Ok(reply)
+}
+
+use sha2::Digest;

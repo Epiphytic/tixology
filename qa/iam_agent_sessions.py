@@ -51,7 +51,7 @@ def watch_creation(origin, listener, signer, project, node_path):
             assert json.loads(stream.read(length))["path"] == node_path
 
 
-def exercise(browser, origin, listener, signer, profile=False):
+def exercise(browser, origin, listener, signer, profile=False, run_fixture=None):
     with browser.new_context() as context:
         page = context.new_page()
         human = principal(signer, origin, 2)
@@ -272,6 +272,8 @@ def exercise(browser, origin, listener, signer, profile=False):
         send("POST", SESSION + "/open", {"review": altered["review"], "worker_proof": wrong}, status=403)
 
         write = open_session(22, {"work": ["/task/allowed/"], "second": ["/task/allowed/"]}, "read-write")
+        if run_fixture:
+            run_fixture(send, write, origin, signer)
         lane = f"/projects/work/agent-session/{write}"
         second = lane.replace("/work/", "/second/")
         one = {"path": "/task/allowed/new/", "title": "outside"}

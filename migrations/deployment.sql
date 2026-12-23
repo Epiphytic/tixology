@@ -395,3 +395,35 @@ CREATE TABLE IF NOT EXISTS deployment_conversation_actions (
     state TEXT NOT NULL CHECK (state IN ('pending','ready','finished','held')),
     PRIMARY KEY (thread,id)
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS deployment_human_agent_runs (
+    run TEXT PRIMARY KEY NOT NULL,
+    generation INTEGER NOT NULL,
+    human TEXT NOT NULL,
+    agent TEXT NOT NULL,
+    worker TEXT NOT NULL,
+    session TEXT NOT NULL REFERENCES deployment_agent_sessions(id),
+    project TEXT NOT NULL,
+    listener TEXT NOT NULL,
+    scopes TEXT NOT NULL,
+    writable INTEGER NOT NULL CHECK(writable IN (0, 1)),
+    epoch INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('queued','running','held','finished','cancelled')),
+    current_request TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    idle_until INTEGER NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS deployment_human_agent_run_active_scope
+    ON deployment_human_agent_runs(generation,human,agent,project)
+    WHERE state IN ('queued','running','held');
+
+CREATE TABLE IF NOT EXISTS deployment_human_agent_run_requests (
+    run TEXT NOT NULL REFERENCES deployment_human_agent_runs(run),
+    request TEXT NOT NULL,
+    epoch INTEGER NOT NULL,
+    enqueued_event TEXT NOT NULL,
+    dispatched_event TEXT,
+    result_event TEXT,
+    outcome TEXT,
+    PRIMARY KEY(run, request)
+) STRICT;
