@@ -1,11 +1,11 @@
-#[path = "iam_pairings.rs"]
-pub(crate) mod iam_pairings;
 #[path = "iam_agents.rs"]
 mod iam_agents;
 #[path = "iam_conversations.rs"]
 pub(crate) mod iam_conversations;
 #[path = "iam_human_runs.rs"]
 pub(super) mod iam_human_runs;
+#[path = "iam_pairings.rs"]
+pub(crate) mod iam_pairings;
 #[path = "iam_sessions.rs"]
 pub(super) mod iam_sessions;
 pub use iam_agents::require_agent_conversation;
