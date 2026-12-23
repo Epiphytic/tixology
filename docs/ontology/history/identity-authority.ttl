@@ -867,14 +867,17 @@ tx:deploymentAccessRequestsChange a tx:PullRequest ;
 
 tx:history tx:includes tx:accessRequestDecisionChange .
 
-tx:accessRequestDecisionChange a tx:Change ;
-    rdfs:label "Review access requests and commit decisions with grant and audit records" ;
+tx:accessRequestDecisionChange a tx:PullRequest ;
+    tx:number 696 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/696> ;
+    rdfs:label "feat(iam): review and decide signed access requests" ;
     tx:workItem "IAM-05" ;
     tx:follows tx:deploymentAccessRequestsChange, tx:scopedDeploymentRolesChange ;
     tx:affects tx:deploymentAccessRequests, tx:accessRequestDecision, tx:deploymentAuthority, tx:repositoryOntologies ;
     rdfs:comment "Use the reviewer's own live authority to discover requests and narrow proposals. Couple proof consumption, grant issuance and immutable audit records so retries can recover the same outcome. Query current grant coverage separately from historical decisions. Record the merge of PR 694." ;
-    tx:verification "The signed fixture checks four concurrent approvals for one grant and identical receipts, denial, expiry, revocation, rollback and audit immutability." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/10d5f3d5d6a17bcfb93c45978ab762de014bcd45/crates/domain/src/iam_decisions.rs>,
+    tx:verification "Signed SQLite and workerd checks passed. Four concurrent approvals produced one grant and identical receipts. Denial, expiry, revocation, rollback and audit immutability checks passed, along with 27 action tests and eight split QA tests." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/696>,
+        <https://github.com/Epiphytic/tixology/blob/10d5f3d5d6a17bcfb93c45978ab762de014bcd45/crates/domain/src/iam_decisions.rs>,
         <https://github.com/Epiphytic/tixology/blob/10d5f3d5d6a17bcfb93c45978ab762de014bcd45/migrations/deployment.sql>,
         <https://github.com/Epiphytic/tixology/blob/10d5f3d5d6a17bcfb93c45978ab762de014bcd45/docs/iam-requests.md>,
         <https://github.com/Epiphytic/tixology/blob/10d5f3d5d6a17bcfb93c45978ab762de014bcd45/qa/iam_requests.py> .
