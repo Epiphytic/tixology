@@ -151,8 +151,15 @@ def exercise(browser, origin):
             assert not any("/artifact-uploads/" in url for url in urls)
         consent.check()
         if not visual:
-            page.route("**/artifact-uploads/*/chunks/0", lambda route: route.fulfill(status=503), times=1)
-            panel.get_by_role("button",name="Attach object").click()
+            pending = []
+            page.route("**/artifact-uploads/*/chunks/0", pending.append, times=1)
+            with page.expect_request("**/artifact-uploads/*/chunks/0"):
+                panel.get_by_role("button",name="Attach object").click()
+            page.wait_for_function("document.querySelector('workspace-attachments progress').hidden === false")
+            expect(panel.get_by_label("Source type")).to_be_disabled(timeout=1000)
+            page.locator("workspace-attachments").evaluate("(component) => component.closeCapture()")
+            assert pending
+            pending.pop().fulfill(status=503)
             expect(panel.get_by_role("alert")).to_contain_text("503")
             expect(preview).to_be_visible()
             assert preview.get_attribute("src") == blob_url
@@ -179,6 +186,19 @@ def exercise(browser, origin):
         expect(preview).to_be_hidden()
         assert page.evaluate("(url) => window.revokedPreviews.includes(url)", blob_url)
         print(f"{'video+audio' if visual else 'audio'}: {metadata['size']} bytes in {perf_counter()-started:.3f}s")
+
+    panel.get_by_label("Source type").select_option("file")
+    panel.get_by_label("File",exact=True).set_input_files({
+        "name":"retry.txt", "mimeType":"text/plain", "buffer": b"regular file retry",
+    })
+    pending = []
+    page.route("**/artifact-uploads/*/chunks/0", pending.append, times=1)
+    with page.expect_request("**/artifact-uploads/*/chunks/0"):
+        panel.get_by_role("button",name="Attach object").click()
+    page.evaluate("dispatchEvent(new PageTransitionEvent('pagehide'))")
+    assert pending
+    pending.pop().continue_()
+    expect(panel.locator("[data-progress]")).to_contain_text("Attached archive object")
 
     # Reveal the chat workspace without launching a listener. Exercise the real
     # close button and the reset event used by logout and expiration.

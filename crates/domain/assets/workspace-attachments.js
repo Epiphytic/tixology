@@ -51,8 +51,9 @@
     #capture;
     #captureFile;
     #captureUrl;
+    #recordingTransfer;
     #navigation = () => {
-      this.#operation?.abort();
+      this.#recordingTransfer?.abort();
       this.#discardCapture();
     };
 
@@ -207,7 +208,9 @@
       this.#navigation();
     }
 
-    closeCapture() { this.#discardCapture(); }
+    closeCapture() {
+      if (!this.#recordingTransfer) this.#discardCapture();
+    }
 
     #captureControls(message) {
       const section = this.querySelector('[data-kind="recording"]');
@@ -344,6 +347,7 @@
       access.querySelector("[data-cli-result]").textContent = "";
       this.#operation?.abort();
       this.#operation = undefined;
+      this.#recordingTransfer = undefined;
       this.#selected.clear();
       this.#rows.replaceChildren();
       this.querySelector('[aria-label="Destination results"]').replaceChildren();
@@ -420,7 +424,7 @@
     }
 
     #busy(active) {
-      this.querySelector("[type=submit]").disabled = active;
+      this.querySelector('[name="kind"]').disabled = active;
       this.querySelector("[data-cancel]").hidden = !active;
       this.querySelector("progress").hidden = !active;
       this.#captureControls();
@@ -431,6 +435,9 @@
       const ctl = new AbortController();
       const context = this.#context;
       const capture = this.#captureFile;
+      const fields = new FormData(form);
+      const kind = fields.get("kind");
+      if (kind === "recording") this.#recordingTransfer = ctl;
       this.#operation = ctl;
       this.#busy(true);
       const error = this.querySelector("[data-error]");
@@ -450,7 +457,6 @@
       };
       try {
         account = context?.account || await window.nostr?.getPublicKey?.();
-        const fields = new FormData(form);
         const source = id(fields.get("source")?.trim(), "source project");
         if (!["conversation","ticket","ontology"].some(name => fields.has(name))) throw new Error("Choose at least one destination.");
         if (context?.projectWrites === false && (fields.has("ticket") || fields.has("ontology"))) {
@@ -458,7 +464,6 @@
         }
         let artifact;
         let metadata;
-        const kind = fields.get("kind");
         if (context?.projectWrites === false && kind !== "archive"
           && (!context.personal || source !== context.source || !/^home-[0-9a-f]{32}$/.test(source))) {
           throw new Error("A read-only session can attach existing archive objects or upload to its own private home.");
@@ -618,6 +623,7 @@
       } finally {
         if (this.#operation === ctl) {
           this.#operation = undefined;
+          this.#recordingTransfer = undefined;
           this.#busy(false);
         }
       }
