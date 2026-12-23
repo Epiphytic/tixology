@@ -1094,16 +1094,20 @@ tx:simulatedCodingPlacementChange a tx:PullRequest ;
     rdfs:label "feat(listener): exercise cold and warm worker placement offline" ;
     tx:workItem "HAC-07" ;
     tx:follows tx:scopedAgentConversationsChange ;
-    tx:affects tx:boundedAgentSessions, tx:humanCodingRuns, tx:scopedAgentConversations, tx:managedCapacityProviders, tx:managedInstanceSimulator, tx:managedSimulatorBudget, tx:repositoryOntologies ;
-    rdfs:comment "Keep local execution as the default and require explicit simulator placement. Separate the signed human run from the capacity lease. Pin the deployment, project, adapter digest and simulator image. Bind warm use to the exact borrower so recovery can drain the loan without replacing the owner. Keep custody during uncertain creation and retirement. Record the merge of PR 715." ;
-    tx:verification "The signed qa/iam_agent_sessions.py --conversation-cli --profile fixture passed on SQLite and local workerd. One cold prompt including lost create reply recovery took 558 ms and 464 ms respectively. One warm prompt took 462 ms and 437 ms. The fixture checked unavailable warm capacity, delayed creation, isolated homes, local execution after simulator faults and interrupted warm cleanup after thread deletion. Provider, cloud simulator and CLI listener tests passed, including interrupted retirement at Ready, Draining and Absent. The profile_32_signed_simulator_lifecycles test took 7.91 seconds." ;
+    tx:affects tx:boundedAgentSessions, tx:humanCodingRuns, tx:scopedAgentConversations, tx:managedCapacityProviders, tx:managedInstanceSimulator, tx:managedSimulatorBudget, tx:cliReleasePublication, tx:localCiQualification, tx:repositoryOntologies ;
+    rdfs:comment "Keep local execution as the default and require explicit simulator placement. Separate the signed human run from the capacity lease. Pin the deployment, project, adapter digest and simulator image. Bind warm use to the exact borrower so recovery can drain the loan without replacing the owner. Keep custody during uncertain creation and retirement. Publish simulator receipts atomically. Recover unrecorded holds by exact owner while retaining dispatched reservations for reconciliation. Include both new CLI path dependencies in the qualification snapshot and release input checks. Record the merge of PR 715." ;
+    tx:verification "At 8fd1e639 the signed qa/iam_agent_sessions.py --conversation-cli --profile fixture passed on SQLite and local workerd. The earlier profile measured one cold prompt including lost create reply recovery at 558 ms and 464 ms respectively. One warm prompt took 462 ms and 437 ms. The fixture checked unavailable warm capacity, delayed creation, isolated homes, local execution after simulator faults and interrupted warm cleanup after thread deletion. Provider, cloud simulator and CLI listener tests passed, including interrupted retirement at Ready, Draining and Absent. The profile_32_signed_simulator_lifecycles test took 7.91 seconds. Five listener tests passed at ff1a878c including recovery before receipt publication. The snapshot test and both release input tests passed at 3a5eaf52." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/716>,
         <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/crates/cli/src/human_listener.rs>,
-        <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/crates/cli/src/human_listener/placement/simulated.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ff1a878c29bb71c1059081fc50e10acfad8a1b8a/crates/cli/src/human_listener/placement/simulated.rs>,
         <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/crates/agent-cloud/src/simulator.rs>,
-        <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/crates/agent-cloud/src/budget.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ff1a878c29bb71c1059081fc50e10acfad8a1b8a/crates/agent-cloud/src/budget.rs>,
         <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/crates/agent-provider/src/operations.rs>,
         <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/crates/agent-provider/src/store.rs>,
-        <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/crates/agent-cloud/tests/simulator.rs>,
-        <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/qa/iam_agent_sessions.py>,
-        <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/docs/agent-sessions.md> .
+        <https://github.com/Epiphytic/tixology/blob/ff1a878c29bb71c1059081fc50e10acfad8a1b8a/crates/agent-cloud/tests/simulator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/8fd1e63922b3d5116c436f3715e79c5f64ce5804/qa/iam_agent_sessions.py>,
+        <https://github.com/Epiphytic/tixology/blob/7bfa880c565904dab38e356f4dbd00b317e654fc/docs/agent-sessions.md>,
+        <https://github.com/Epiphytic/tixology/blob/3a5eaf52e108d24d75503cc0804d219e4b3446ab/qa/ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/3a5eaf52e108d24d75503cc0804d219e4b3446ab/qa/test_ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/3a5eaf52e108d24d75503cc0804d219e4b3446ab/.github/scripts/release.py>,
+        <https://github.com/Epiphytic/tixology/blob/3a5eaf52e108d24d75503cc0804d219e4b3446ab/.github/scripts/test_release_inputs.py> .

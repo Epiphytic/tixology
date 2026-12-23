@@ -501,6 +501,7 @@ tx:boundedAgentSessions tx:verifiedBy <https://github.com/Epiphytic/tixology/blo
 tx:boundedAgentSessions rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/agent-sessions.md#offline-placement-simulator> .
 
 tx:humanCodingRuns a tx:Capability ;
+    rdfs:comment "Publish complete simulator receipts atomically without replacing an existing receipt. Recover a missing create receipt by checking the exact owner’s budget holds before releasing capacity." ;
     rdfs:seeAlso tx:managedInstanceSimulator, <https://github.com/Epiphytic/tixology/blob/main/docs/agent-sessions.md#offline-placement-simulator> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_listener/placement.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_listener/placement/simulated.rs> ;
