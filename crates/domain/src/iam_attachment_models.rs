@@ -64,6 +64,13 @@ fn attached(db: &dyn Db, key: &Value, id: &str, message: &str) -> Result<Value, 
     .ok_or_else(hidden)
 }
 
+fn eligible(row: &Value) -> bool {
+    row["media_type"] == "text/plain"
+        && row["size_bytes"]
+            .as_u64()
+            .is_some_and(|size| size > 0 && size <= MAX_MODEL_ATTACHMENT_BYTES as u64)
+}
+
 fn verified_worker(req: &PasskeyRequest) -> Result<Request, Failure> {
     let header = req
         .session_authorization
@@ -89,7 +96,8 @@ pub fn authorize_model_read(
     let input: Read = op.parse()?;
     let (run, row) = running_delivery(&op, cold, &req.origin, thread, &input.delivery)?;
     let attachment = attached(db, &row["key"], &input.attachment, &input.delivery.message)?;
-    if attachment["source_project"] != run.binding.project
+    if !eligible(&attachment)
+        || attachment["source_project"] != run.binding.project
         || attachment["owner"] != run.human
         || query(
             db,
@@ -152,13 +160,15 @@ pub(crate) fn control(
                ON a.conversation=g.conversation AND a.id=g.attachment
              WHERE g.conversation=?1 AND g.session=?2 AND g.message=?3 AND a.message=g.message
                AND a.detached=0 AND a.sha256=g.digest AND a.revision=g.revision
-               AND a.owner=?4 AND a.source_project=?5 ORDER BY a.id LIMIT 4",
+               AND a.owner=?4 AND a.source_project=?5 AND a.media_type='text/plain'
+               AND a.size_bytes BETWEEN 1 AND ?6 ORDER BY a.id LIMIT 4",
             &[
                 row["key"].clone(),
                 json!(run.binding.session),
                 json!(delivery.message),
                 json!(run.human),
                 json!(run.binding.project),
+                json!(MAX_MODEL_ATTACHMENT_BYTES),
             ],
         )?;
         return reply(json!({"attachments":attachments}));
@@ -217,6 +227,9 @@ pub(crate) fn control(
     )?;
     op.consume_event()?;
     if action == "grant" {
+        if !eligible(&attachment) {
+            return Err(Failure::forbidden());
+        }
         if query(
             db,
             "INSERT INTO deployment_attachment_model_grants
