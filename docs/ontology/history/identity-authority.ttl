@@ -1016,14 +1016,21 @@ tx:liveAgentIssuerChange a tx:PullRequest ;
 
 tx:history tx:includes tx:boundedAgentSessionsChange .
 
-tx:boundedAgentSessionsChange a tx:Change ;
+tx:boundedAgentSessionsChange a tx:PullRequest ;
+    tx:number 712 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/712> ;
     rdfs:label "feat(iam): delegate bounded human agent sessions" ;
     tx:workItem "HAC-03" ;
     tx:follows tx:liveAgentIssuerChange ;
     tx:affects tx:boundedAgentSessions, tx:deploymentAuthority, tx:agentDirectoryAccess, tx:repositoryOntologies ;
-    rdfs:comment "Keep human credentials on the client. Require worker proof over a fixed project and branch list so later workspace changes cannot widen access. Record authorized attempts at deployment admission and check the binding and local rights in the project transaction. Keep worker keys off ordinary routes and require human acceptance before queueing new work. Record the merges of PRs 707 and 709." ;
-    tx:verification "Signed SQLite and browser checks covered one-project and all-project review, scoped operations, watch delivery, human acceptance, replay and denial on ordinary routes. CLI proof checks passed. Thirty authorized reads took 1.924 seconds on SQLite. An earlier session lifecycle check passed on local workerd." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/a5b0afea8eed1bc1897cd38fb6a58db2b666f1d6/crates/domain/src/iam_sessions.rs>,
+    rdfs:comment "Keep human credentials on the client. Require worker proof over a fixed project and branch list so later workspace changes cannot widen access. Record authorized attempts at deployment admission and check the binding and local rights in the project transaction. Keep worker keys off ordinary routes and require human acceptance before queueing new work. Generate node IDs in the project and avoid scanning all human branches for worker-visible duplicates so a worker cannot infer hidden nodes. Record the merges of PRs 707 and 709." ;
+    tx:verification "Signed SQLite and browser checks covered one-project and all-project review, scoped operations, watch delivery, human acceptance, replay and denial on ordinary routes. CLI proof checks passed. Before the creation and scope fixes, thirty authorized reads took 1.924 seconds on SQLite and 0.659 seconds on local workerd. The expanded fixture compares hidden and missing IDs, checks identical policy refusals for matching and unrelated titles and checks cancellation during a new review." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/712>,
+        <https://github.com/Epiphytic/tixology/blob/874b941fcf326ec416320daffade882e34499f09/crates/domain/src/forest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/874b941fcf326ec416320daffade882e34499f09/crates/domain/src/iam_sessions.rs>,
+        <https://github.com/Epiphytic/tixology/blob/874b941fcf326ec416320daffade882e34499f09/crates/domain/assets/access-request.js>,
+        <https://github.com/Epiphytic/tixology/blob/874b941fcf326ec416320daffade882e34499f09/qa/iam_agent_sessions.py>,
+        <https://github.com/Epiphytic/tixology/blob/a5b0afea8eed1bc1897cd38fb6a58db2b666f1d6/crates/domain/src/iam_sessions.rs>,
         <https://github.com/Epiphytic/tixology/blob/a5b0afea8eed1bc1897cd38fb6a58db2b666f1d6/crates/cli/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/a5b0afea8eed1bc1897cd38fb6a58db2b666f1d6/qa/iam_agent_sessions.py>,
         <https://github.com/Epiphytic/tixology/blob/a5b0afea8eed1bc1897cd38fb6a58db2b666f1d6/docs/agent-sessions.md> .
