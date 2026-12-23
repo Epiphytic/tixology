@@ -168,6 +168,11 @@ lint:
 
 runtime: conformance-native conformance-worker
 
+.PHONY: conformance-iam-browser
+conformance-iam-browser:
+	PYTHONPATH=crates/native/scripts CARGO_BUILD_JOBS=2 uv run --no-project --with playwright==1.66.1 python -B qa/iam_passkeys.py
+	PYTHONPATH=crates/native/scripts CARGO_BUILD_JOBS=2 uv run --no-project --with playwright==1.66.1 python -B qa/iam_browser.py
+
 conformance-native:
 	python3 qa/run.py --host native
 	PYTHONPATH=crates/native/scripts python3 -B qa/managed_claim_admission.py --host native

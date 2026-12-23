@@ -58,8 +58,7 @@ fn list(operation: &Operation<'_>, generation: i64) -> Result<Reply, Failure> {
     let mut devices = operation.query(
         &format!(
             "{LIVE_DEPLOYMENT}
-             SELECT d.*, EXISTS(SELECT 1 FROM live g WHERE g.generation=d.generation
-                 AND g.id=d.grant_id AND g.recipient=d.device) AS live,
+             SELECT d.*, EXISTS(SELECT 1 FROM live g WHERE g.recipient=d.device) AS live,
                  (revocation.principal IS NOT NULL OR EXISTS (
                      SELECT 1 FROM deployment_anchors a
                      WHERE a.principal=d.device AND a.revoked_at IS NOT NULL

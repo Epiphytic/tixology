@@ -722,7 +722,9 @@ tx:browserPasskeyIdentityChange a tx:PullRequest ;
 tx:history tx:includes tx:ownerSigningDevicesChange .
 
 tx:ownerSigningDevicesChange a tx:PullRequest ;
-    tx:number 698 ; tx:state "open" ;
+    tx:number 698 ; tx:state "merged" ;
+    tx:mergeCommit commit:8db4b9d2921ddb2bafec9eb15dc4686e3e53d90f ;
+    tx:mergedAt "2026-12-23T02:31:53Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/698> ;
     rdfs:label "feat(iam): bind signing devices to durable owners and revoke selectively" ;
     tx:workItem "IAM-09" ;

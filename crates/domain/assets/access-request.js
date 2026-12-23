@@ -357,6 +357,9 @@ form("request-form", async fields => {
     permissions: permissions(fields.get("permissions")), duration_seconds: Number(fields.get("duration")),
     delegable: fields.has("delegable"), reason: fields.get("reason").trim(),
   };
+  if (encoder.encode(data.reason).length > 2048) {
+    throw new Error("Reason must be at most 2048 UTF-8 bytes.");
+  }
   if (fields.get("ticket").trim()) data.ticket = fields.get("ticket").trim();
   if (fields.get("agent").trim()) data.agent_identity = fields.get("agent").trim();
   const draft = JSON.stringify(data);
@@ -547,9 +550,17 @@ async function decide(decision) {
   const {digest, proposal} = confirmation;
   const key = digest + "/" + decision;
   if (decisionAttempt?.key !== key) decisionAttempt = {key, id: crypto.randomUUID()};
-  const result = await authorized("POST", requests + "/decisions", {
-    proof: reviewProof, proposal, review_digest: digest, decision, operation_id: decisionAttempt.id,
-  }, review.account);
+  const activeReview = review;
+  let result;
+  try {
+    result = await authorized("POST", requests + "/decisions", {
+      proof: reviewProof, proposal, review_digest: digest, decision, operation_id: decisionAttempt.id,
+    }, activeReview.account);
+  } catch (error) {
+    if (review !== activeReview) return;
+    throw error;
+  }
+  if (review !== activeReview) return;
   proof = undefined;
   byId("link-ready").hidden = true;
   resetReview();
