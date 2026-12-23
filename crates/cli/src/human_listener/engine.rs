@@ -304,6 +304,11 @@ mod tests {
         fs::write(&intent, serde_json::to_vec(&foreign)?)?;
         assert!(!verified_stopped(temporary.path())?);
 
+        let mut malformed = prior.clone();
+        malformed["boot"] = json!("bad");
+        fs::write(&intent, serde_json::to_vec(&malformed)?)?;
+        assert!(!verified_stopped(temporary.path())?);
+
         foreign = prior;
         foreign["pid_namespace"] = if cfg!(target_os = "linux") {
             Value::Null

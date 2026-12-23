@@ -296,7 +296,8 @@ fn group_id(pid: u32) -> Result<libc::pid_t> {
 
 impl Scope {
     fn confirms_reboot(&self, current: &Self) -> bool {
-        !self.boot.is_empty()
+        valid_boot_id(&self.boot)
+            && valid_boot_id(&current.boot)
             && !self.boot.eq_ignore_ascii_case(&current.boot)
             && self.uid == current.uid
             && self.pid_namespace.is_some() == current.pid_namespace.is_some()
@@ -312,6 +313,14 @@ impl Scope {
             uid,
         })
     }
+}
+
+fn valid_boot_id(boot: &str) -> bool {
+    boot.len() == 36
+        && boot.bytes().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        })
 }
 
 type KernelScope = (String, Option<(u64, u64)>);
