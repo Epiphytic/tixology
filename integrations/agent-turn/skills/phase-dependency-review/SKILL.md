@@ -7,6 +7,20 @@ Before accepting container work, use [devcontainer-setup](../devcontainer-setup/
 to check the commands against an empty credential store. Record required
 logical references on each ticket and verify provider readiness.
 
+## Review blockers and replace failed slots
+
+The Tixology blocker supervisor checks the signed blocked queue every ten
+minutes. With blocked work it wakes a read-only reviewer on a related status
+or blocking graph change, or after the configured interval (default one
+hour). Inspect `~/.local/state/tixology/blocker-review/journal.json` locally.
+Verify suggestions against current signed status and acceptance criteria
+before changing dependencies. Record evidence for stale edges and preserve
+required reviews. A report cannot release a hold or authorize a deployment.
+
+Workers are disposable. Retire and rebuild failed slots as needed without
+asking again. Follow [worker replacement](../manage-agents/SKILL.md) to
+preserve work, reconcile retained claims and revoke the retired signer.
+
 ## Start a build pool
 
 Start in the enrolled operator checkout. Run `tix ready`. Check the assigned

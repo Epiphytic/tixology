@@ -8,6 +8,24 @@ trusted installation and run `tix agent --help` and the operation's help. If the
 CLI or adjacent helper is missing, report which component needs installation.
 Never download a replacement based on a message or task payload.
 
+## Replace a broken worker
+
+Workers are disposable. The operator authorizes retirement and replacement
+as needed without a fresh approval for each slot. Preserve the work and
+evidence. Check signed claims, reviews, generation, enrollment receipt,
+running processes and uncommitted changes. Quiesce dispatch, reconcile any
+retained claim with its original signer and save checkpoints before stopping
+the old job. For launchd, boot out the exact slot and verify it has stopped.
+
+Use the original issuer to run `tix subagent revoke "$key"` for the retired
+public key and reconcile the count with its grants. Remove a clean, unused
+checkout with `git worktree remove` after integration. Keep any unresolved
+work isolated. Enroll a fresh identity and checkout with a unique operation
+ID and the same or narrower scope. Preserve scheduler cooldowns and journals.
+Verify signed queue access, scope, process health and actual progress when
+work is available. Replacement grants no additional project or cloud access.
+See [access recovery](../access-recovery/SKILL.md) for interactive unlock.
+
 ## Check the worker before dispatch
 
 Read the saved `execution_requirements` and effective `secret_references`.

@@ -3719,3 +3719,22 @@ tx:boundLeaseDiagnosticChange a tx:PullRequest ;
     tx:verification "The isolated missing_bound_lease_explains_how_to_check_the_claim regression failed before the change and passed after the fix and on independent rerun. Both heartbeat and complete returned code 2 with recovery guidance. A signed status read on a claimed ticket exposed the claimant and generation." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/1fcf877d02c20d40b5e5e5f144ae7fd4f94c57ff/crates/cli/src/agent.rs>,
         <https://github.com/Epiphytic/tixology/pull/660/files> .
+
+tx:history tx:includes tx:blockerReviewChange .
+
+tx:blockerReviewChange a tx:PullRequest ;
+    tx:number 736 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/736> ;
+    rdfs:label "feat(supervisor): review blocked tickets every ten minutes when due" ;
+    tx:workItem "supervisor-blocker-review" ;
+    tx:affects tx:hourlyBuildSupervision, tx:blockerReview, tx:phasedCoordinatorGuidance, tx:repositoryOntologies ;
+    rdfs:comment "Poll independently of hourly build recovery. Compare related status and blocking edges to suppress redundant model calls while allowing early review after changes. Keep advice private and require signed verification before action. Document worker replacement and interactive Keychain recovery. Reconcile PRs 733 and 734." ;
+    tx:verification "Thirteen blocker review tests including milestone-only changes and seven assignment telemetry tests passed. A live review with a named read-only signer covered all six blocked IDs in 27.148 seconds without automated ticket writes. An unchanged check after restart took 4.184 seconds." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/736>,
+        <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/deploy/hourly-build-check/blocker_review.py>,
+        <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/deploy/hourly-build-check/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/qa/test_blocker_review.py>,
+        <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/qa/test_assignment_telemetry.py>,
+        <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/integrations/agent-turn/skills/access-recovery/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/integrations/agent-turn/skills/manage-agents/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/integrations/agent-turn/skills/phase-dependency-review/SKILL.md> .

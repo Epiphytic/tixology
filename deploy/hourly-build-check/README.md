@@ -295,3 +295,62 @@ or an unexpected watchdog command or schedule.
 Run `/usr/bin/python3 -B qa/hourly_watchdog.py` to test the schedule
 changes and retry times with private crontab files and a fake
 `launchctl`.
+
+## Blocker review on macOS
+
+This independent supervisor wake runs at login and at minutes 00, 10,
+20, 30, 40 and 50 of each hour in the logged-in GUI session. Launchd
+coalesces missed wakes during sleep. Each check reads the signed Tixology
+blocked queue, blocking dependencies and related task statuses. It starts
+Claude Opus only for nonempty work on first observation, after an observed
+empty queue, on changes to that snapshot, or once the cooldown expires.
+Transitions that revert between polls may be invisible. The graph covers up to eight upstream levels per blocked ticket. Changes
+to a gating phase's milestone, stage counts or next action can trigger a
+review. Title edits and statuses outside the observed graph do not. The reviewer receives bounded task
+text through stdin with tools disabled. It cannot change tickets.
+
+From the enrolled checkout, use a fresh private directory and a unique
+named profile outside the temporary worker sweep. Confirm the enrollment is read-only and keep its receipt private.
+Run with trusted tix and claude executables on PATH and a working local
+Claude login. The installer records their absolute paths.
+
+```bash
+set -e
+umask 077
+state="$HOME/.local/state/tixology/blocker-review"
+label=org.epiphytic.tixology.blocker-review
+plist="$HOME/Library/LaunchAgents/$label.plist"
+mkdir -p "$(dirname "$state")" "$(dirname "$plist")"
+mkdir -m 700 "$state"
+profile="blocker-$(date +%s)"
+tix key generate --profile "$profile"
+key=$(tix pubkey --profile "$profile")
+# Set parent to a trusted delegable task-read grant of the issuing account.
+jq -cn --arg recipient "$key" --arg parent "${parent:?set issuer grant ID}" \
+  --arg id "$profile" '{id:$id,parent_id:$parent,recipient:$recipient,branch:"/task/",actions:["read"],delegable:false}' | \
+  tix delegate - > "$state/read-grant.json"
+python3 -I -B deploy/hourly-build-check/blocker_review.py --install "$state" \
+  --profile "$profile" --signer "$key" --cooldown 3600
+plutil -lint "$state/worker.plist"
+test ! -e "$plist"
+install -m 600 "$state/worker.plist" "$plist"
+launchctl bootstrap "gui/$(id -u)" "$plist"
+launchctl print "gui/$(id -u)/$label"
+```
+
+Read `supervisor.log` for ten-minute slot start times in epoch seconds and outcomes. Inspect
+`jq '{checked,reviewed,advice}' "$state/journal.json"` privately. Verify
+recommendations before acting. Partial reads, drift during collection,
+or incomplete model reports leave the last successful review intact.
+Failed model attempts back off for ten minutes. Checks share a nonblocking
+lock. The signed read budget is 270 seconds and the model budget is 240
+seconds. Investigate repeated failures, including missing permissions,
+truncated graphs or input over 240000 bytes.
+
+To reconfigure, wait for idle and run
+`launchctl bootout "gui/$(id -u)/$label"`. Repeat the installer with another
+positive cooldown in seconds, replace the same owned plist and bootstrap
+again. Preserve the journal and enrollment. To uninstall, boot out the job,
+remove its plist, read the grant ID from `read-grant.json` and run
+`tix request POST "/grants/$id/revoke" --json - <<< '{}'`
+as the issuing operator and retire private state after evidence review.
