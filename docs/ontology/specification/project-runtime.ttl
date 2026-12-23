@@ -1305,6 +1305,7 @@ tx:ticketArchiveObjects rdfs:seeAlso tx:workspaceArtifacts ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/src/objects.rs> .
 
 tx:workspaceArtifacts a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_media.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/artifact_links.py> ;
     rdfs:label "Register and resolve reusable project artifacts" ;
     tx:partOf tx:ticketArchiveObjects ;
@@ -1334,7 +1335,7 @@ tx:workspaceArtifactUploads a tx:Capability ;
     rdfs:label "Resume and publish authenticated artifact uploads" ;
     tx:partOf tx:workspaceArtifacts ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/workspace/artifacts.md#streaming-uploads> ;
-    rdfs:comment "Reserve the declared size against the project streaming quota. Report the owner's next position. Accept ordered raw chunks of 1 MiB with a shorter final chunk when needed. Count incoming bytes even without a declared length. Accept identical retries and reject conflicting bytes at the same position with HTTP 409. Authenticate each chunk in order and verify file size and SHA-256 before publishing catalog metadata. Recheck authority before publication and before returning each authenticated chunk. Retire abandoned or expired uploads for cleanup and prevent publication or reuse of retired identifiers. Replace retired chunks with zero-byte markers in batches of at most eight keys per upload. Keep the full reservation charged until storage confirms all markers. Reject late conditional writes and reject markers as archive content." ;
+    rdfs:comment "Reserve the declared size against the project streaming quota. Report the owner's next position. Accept ordered raw chunks of 1 MiB with a shorter final chunk when needed. Count incoming bytes even without a declared length. Accept identical retries and reject conflicting bytes at the same position with HTTP 409. Authenticate each chunk in order and verify file size and SHA-256 before publishing catalog metadata. Inspect media before publication. Block downloads of unclassified legacy streams until classification or owner recovery succeeds. Recheck authority before publication and before returning each authenticated chunk. Retire abandoned or expired uploads for cleanup and prevent publication or reuse of retired identifiers. Replace retired chunks with zero-byte markers in batches of at most eight keys per upload. Keep the full reservation charged until storage confirms all markers. Reject late conditional writes and reject markers as archive content." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_uploads.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0150_workspace_uploads.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/ci_archive/streaming.rs>,
@@ -1342,3 +1343,15 @@ tx:workspaceArtifactUploads a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_uploads.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/ci_archive/streaming.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_uploads.py> .
+
+tx:workspaceMedia a tx:Capability ;
+    rdfs:label "Inspect uploaded media and control access to sensitive originals" ;
+    tx:partOf tx:workspaceArtifacts ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/workspace/artifacts.md#media-inspection-and-location-controls> ;
+    rdfs:comment "Inspect PNG, JPEG, PCM WAV and MP4 at registration or streaming finalization. Reject malformed structures, mismatched MIME types and known unsupported signatures. Report available dimensions, orientation and duration without publishing coordinates. Check binary header fields before treating Olympus RAW, ID3 or RIFF prefixes as media. Reject RIFF forms AVI and AVIX even with malformed binary lengths. For a text-like length field, require the declared length plus eight to match the total byte count before identifying the input as AVI or AVIX. Preserve ordinary multiline text with media-like prefixes on registration and legacy reads. Mark unknown generic content unverified. Require opt-in to retain sensitive originals and separate display consent for owner downloads with current read access. Restrict optional capture timestamps to the owner with read access. Accept PNG and JPEG previews only when bound to the exact source and matching its metadata-free digest, subject to a separate 32 MiB project quota. For legacy recovery require ownership, current read and write grants and both consent flags. Authenticate streamed content against the original manifest before permitting access to a recovered sensitive, unverified original." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_media.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_artifacts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0152_workspace_media.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_media.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_media.py> .

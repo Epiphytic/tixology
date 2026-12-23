@@ -26,6 +26,10 @@ pub(super) struct Metadata {
     size: Option<usize>,
     sha256: Option<String>,
     retention_policy: Option<String>,
+    #[serde(skip_serializing)]
+    media: Option<String>,
+    #[serde(skip_serializing)]
+    media_options: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -42,6 +46,7 @@ struct UploadInput {
     media_type: String,
     provenance: String,
     retention_policy: String,
+    media_options: Option<crate::workspace_media::Options>,
 }
 
 #[derive(Deserialize)]
@@ -58,6 +63,7 @@ pub struct Read {
     id: String,
     digest: [u8; 32],
     size: usize,
+    legacy_media_type: Option<String>,
     pub reference: ObjectReference,
 }
 
@@ -115,6 +121,8 @@ enum Route {
     Register,
     Metadata,
     Bytes,
+    Capture,
+    Recover,
     Link,
 }
 
@@ -132,7 +140,9 @@ fn route<'a>(method: &str, target: &'a str) -> Option<(Route, &'a str)> {
         ("PUT", None) => Some((Route::Register, path)),
         ("GET", None) => Some((Route::Metadata, path)),
         ("GET", Some((id, "bytes"))) => Some((Route::Bytes, id)),
+        ("GET", Some((id, "capture"))) => Some((Route::Capture, id)),
         ("POST", Some((id, "link"))) => Some((Route::Link, id)),
+        ("POST", Some((id, "recover"))) => Some((Route::Recover, id)),
         _ => None,
     }
 }
@@ -202,10 +212,10 @@ fn public_url(input: &str) -> Result<String, Failure> {
 pub(super) fn lookup(operation: &Operation<'_>, id: &str) -> Result<Option<Stored>, Failure> {
     operation
         .query(
-            "SELECT id,owner,origin,created_at,provenance,url,media_type,size,sha256,retention_policy,object_key,key_version
+            "SELECT id,owner,origin,created_at,provenance,url,media_type,size,sha256,retention_policy,object_key,key_version,media,media_options
              FROM workspace_artifacts WHERE id=?1
              UNION ALL
-             SELECT id,owner,origin,created_at,provenance,NULL,media_type,size,sha256,retention_policy,NULL,NULL
+             SELECT id,owner,origin,created_at,provenance,NULL,media_type,size,sha256,retention_policy,NULL,NULL,media,media_options
              FROM workspace_uploads WHERE id=?1 AND state='published'",
             &[json!(id)],
         )?
@@ -217,6 +227,18 @@ pub(super) fn lookup(operation: &Operation<'_>, id: &str) -> Result<Option<Store
 
 pub(super) fn metadata_reply(metadata: &Metadata) -> Reply {
     let mut body = json!(metadata);
+    if let Some(media) = &metadata.media {
+        let mut public: Value = serde_json::from_str(media).unwrap_or(Value::Null);
+        if let Some(fields) = public.as_object_mut() {
+            fields.remove("capture_time");
+        }
+        body["media"] = public;
+    }
+    if let Ok(options) = media_options(metadata)
+        && let Some(source_id) = options.source_id
+    {
+        body["source"] = json!({"id":source_id,"sha256":options.source_sha256});
+    }
     body["iri"] = json!(metadata.iri());
     body["kind"] = json!(if metadata.url.is_some() {
         "external_url"
@@ -230,6 +252,12 @@ fn same_registration(current: &Metadata, requested: &Metadata) -> bool {
     let mut requested = requested.clone();
     requested.created_at = current.created_at;
     requested.origin.clone_from(&current.origin);
+    if current.media.is_none()
+        && media_options(&requested).is_ok_and(|options| options == Default::default())
+    {
+        requested.media = None;
+        requested.media_options.clone_from(&current.media_options);
+    }
     *current == requested
 }
 
@@ -249,14 +277,14 @@ fn insert(
     }
     operation.query(
         "INSERT INTO workspace_artifacts
-         (id, owner, origin, created_at, provenance, url, media_type, size, sha256, retention_policy, object_key, key_version)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         (id, owner, origin, created_at, provenance, url, media_type, size, sha256, retention_policy, object_key, key_version, media, media_options)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
          ON CONFLICT(id) DO NOTHING",
         &[
             json!(metadata.id), json!(metadata.owner), json!(metadata.origin), json!(metadata.created_at),
             json!(metadata.provenance), json!(metadata.url), json!(metadata.media_type),
             json!(metadata.size), json!(metadata.sha256), json!(metadata.retention_policy),
-            json!(pointer.map(|p| &p.key)), json!(pointer.map(|p| p.key_version)),
+            json!(pointer.map(|p| &p.key)), json!(pointer.map(|p| p.key_version)), json!(metadata.media), json!(metadata.media_options),
         ],
     )?;
     let current = lookup(operation, &metadata.id)?.ok_or_else(Failure::internal)?;
@@ -324,7 +352,10 @@ pub fn prepare(
     let (action, id) = route(&req.method, &req.route).ok_or_else(missing)?;
     authorize(
         &operation,
-        if matches!(action, Route::List | Route::Metadata | Route::Bytes) {
+        if matches!(
+            action,
+            Route::List | Route::Metadata | Route::Bytes | Route::Capture
+        ) {
             READ
         } else {
             WRITE
@@ -335,10 +366,10 @@ pub fn prepare(
             return Err(Failure::bad_request("invalid artifact cursor"));
         }
         let mut rows = operation.query(
-            "SELECT id,owner,origin,created_at,provenance,url,media_type,size,sha256,retention_policy
+            "SELECT id,owner,origin,created_at,provenance,url,media_type,size,sha256,retention_policy,media,media_options
              FROM workspace_artifacts WHERE id>?1
              UNION ALL
-             SELECT id,owner,origin,created_at,provenance,NULL,media_type,size,sha256,retention_policy
+             SELECT id,owner,origin,created_at,provenance,NULL,media_type,size,sha256,retention_policy,media,media_options
              FROM workspace_uploads WHERE id>?1 AND state='published'
              ORDER BY id LIMIT 101",
             &[json!(id)],
@@ -375,8 +406,25 @@ pub fn prepare(
             body: json!({"iri": stored.metadata.iri()}),
         })),
         Route::Metadata => Ok(Prepared::Reply(metadata_reply(&stored.metadata))),
+        Route::Recover => recover(&operation, stored),
+        Route::Capture => {
+            if req.principal != stored.metadata.owner
+                || !media_options(&stored.metadata)?.capture_time
+            {
+                return Err(missing());
+            }
+            let capture_time = inspection(&stored.metadata)?
+                .and_then(|media| media.capture_time)
+                .ok_or_else(missing)?;
+            Ok(Prepared::Reply(Reply {
+                status: 200,
+                body: json!({"capture_time": capture_time}),
+            }))
+        }
         Route::Register | Route::List => unreachable!("collection operation already returned"),
         Route::Bytes => {
+            check_media_read(&operation, &stored)?;
+
             let (Some(object_key), Some(key_version), Some(sha256), Some(size)) = (
                 stored.object_key,
                 stored.key_version,
@@ -392,6 +440,11 @@ pub fn prepare(
                 id: id.into(),
                 digest,
                 size,
+                legacy_media_type: if stored.metadata.media.is_none() {
+                    stored.metadata.media_type
+                } else {
+                    None
+                },
                 reference: ObjectReference {
                     key: object_key,
                     key_version,
@@ -417,6 +470,8 @@ fn register(operation: &Operation<'_>, id: &str, project_url: &str) -> Result<Pr
         size: None,
         sha256: None,
         retention_policy: None,
+        media: None,
+        media_options: None,
     };
     if body.get("url").is_some() {
         let input: ExternalInput = serde_json::from_value(body).map_err(|_| invalid())?;
@@ -438,11 +493,25 @@ fn register(operation: &Operation<'_>, id: &str, project_url: &str) -> Result<Pr
     if bytes.len() > MAX_PAYLOAD {
         return Err(Failure::new(413, "artifact payload too large"));
     }
+    let mut inspection = crate::workspace_media::inspect(&input.media_type, &bytes)?;
+    let options = input.media_options.unwrap_or_default();
+    options.validate()?;
+    options.permit(&inspection)?;
+    if !options.capture_time {
+        inspection.capture_time = None;
+    }
+    metadata.media = Some(serde_json::to_string(&inspection).map_err(|_| Failure::internal())?);
+    metadata.media_options =
+        Some(serde_json::to_string(&options).map_err(|_| Failure::internal())?);
     metadata.size = Some(bytes.len());
     metadata.sha256 = Some(hex::encode(Sha256::digest(&bytes)));
     metadata.provenance = input.provenance;
     metadata.media_type = Some(input.media_type);
     metadata.retention_policy = Some(input.retention_policy);
+    validate_derivative(operation, &metadata, &options, &inspection)?;
+    if options.source_id.is_some() {
+        preview_capacity(operation, &metadata.id, bytes.len())?;
+    }
     if let Some(current) = lookup(operation, id)? {
         if same_registration(&current.metadata, &metadata) {
             return Ok(Prepared::Reply(metadata_reply(&current.metadata)));
@@ -477,8 +546,120 @@ impl Write {
     ) -> Result<Reply, Failure> {
         let operation = operation(db, req, &self.project, now_micros, expiry)?;
         authorize(&operation, WRITE)?;
+        let options = media_options(&self.metadata)?;
+        let inspection = inspection(&self.metadata)?.ok_or_else(Failure::internal)?;
+        validate_derivative(&operation, &self.metadata, &options, &inspection)?;
+        if options.source_id.is_some() {
+            preview_capacity(&operation, &self.metadata.id, self.bytes.len())?;
+        }
         insert(&operation, &self.metadata, Some(reference))
     }
+}
+
+fn preview_capacity(operation: &Operation<'_>, id: &str, bytes: usize) -> Result<(), Failure> {
+    let used = operation.query(
+        "SELECT COALESCE(SUM(size),0) AS bytes FROM workspace_artifacts
+         WHERE json_extract(media_options,'$.source_id') IS NOT NULL AND id<>?1",
+        &[json!(id)],
+    )?;
+    if used
+        .first()
+        .and_then(|row| row["bytes"].as_u64())
+        .ok_or_else(Failure::internal)?
+        + bytes as u64
+        > 32 * 1024 * 1024
+    {
+        return Err(Failure::new(429, "artifact preview quota exhausted"));
+    }
+    Ok(())
+}
+
+fn recover(operation: &Operation<'_>, mut stored: Stored) -> Result<Prepared, Failure> {
+    use crate::workspace_media::{Options, private_unverified};
+
+    authorize(operation, READ)?;
+    if stored.object_key.is_none() || operation.req.principal != stored.metadata.owner {
+        return Err(missing());
+    }
+    let options = Options::recovery(&operation.req.body)?;
+    let private = private_unverified();
+    if let Some(existing) = inspection(&stored.metadata)? {
+        if existing == private && media_options(&stored.metadata)? == options {
+            return Ok(Prepared::Reply(metadata_reply(&stored.metadata)));
+        }
+        return Err(mismatch());
+    }
+    stored.metadata.media = Some(serde_json::to_string(&private).map_err(|_| Failure::internal())?);
+    stored.metadata.media_options =
+        Some(serde_json::to_string(&options).map_err(|_| Failure::internal())?);
+    operation.query(
+        "UPDATE workspace_artifacts SET media=?2, media_options=?3 WHERE id=?1 AND media IS NULL",
+        &[
+            json!(stored.metadata.id),
+            json!(stored.metadata.media),
+            json!(stored.metadata.media_options),
+        ],
+    )?;
+    Ok(Prepared::Reply(metadata_reply(&stored.metadata)))
+}
+
+fn inspection(metadata: &Metadata) -> Result<Option<crate::workspace_media::Inspection>, Failure> {
+    metadata
+        .media
+        .as_deref()
+        .map(|media| serde_json::from_str(media).map_err(|_| Failure::internal()))
+        .transpose()
+}
+
+fn media_options(metadata: &Metadata) -> Result<crate::workspace_media::Options, Failure> {
+    metadata
+        .media_options
+        .as_deref()
+        .map(|value| serde_json::from_str(value).map_err(|_| Failure::internal()))
+        .transpose()
+        .map(Option::unwrap_or_default)
+}
+
+fn validate_derivative(
+    operation: &Operation<'_>,
+    metadata: &Metadata,
+    options: &crate::workspace_media::Options,
+    media: &crate::workspace_media::Inspection,
+) -> Result<(), Failure> {
+    let Some(source_id) = &options.source_id else {
+        return Ok(());
+    };
+    authorize(operation, READ)?;
+    let source = lookup(operation, source_id)?.ok_or_else(missing)?;
+    if metadata.id == *source_id
+        || source.metadata.sha256 != options.source_sha256
+        || media_options(&source.metadata)?.source_id.is_some()
+        || media.sensitive
+        || !matches!(media.format.as_str(), "image/png" | "image/jpeg")
+        || inspection(&source.metadata)?.and_then(|value| value.preview_sha256) != metadata.sha256
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+pub(super) fn classified(stored: &Stored) -> bool {
+    stored.metadata.media.is_some()
+}
+
+pub(super) fn check_media_read(operation: &Operation<'_>, stored: &Stored) -> Result<(), Failure> {
+    let options = media_options(&stored.metadata)?;
+    if let Some(media) = inspection(&stored.metadata)? {
+        if media.sensitive
+            && !(options.retain_location
+                && options.display_location
+                && operation.req.principal == stored.metadata.owner)
+        {
+            return Err(missing());
+        }
+        validate_derivative(operation, &stored.metadata, &options, &media)?;
+    }
+    Ok(())
 }
 
 impl Read {
@@ -490,6 +671,13 @@ impl Read {
     pub fn reply(&self, bytes: Vec<u8>) -> Result<Reply, Failure> {
         if bytes.len() != self.size {
             return Err(unavailable());
+        }
+        if let Some(declared) = &self.legacy_media_type {
+            let inspected =
+                crate::workspace_media::inspect(declared, &bytes).map_err(|_| missing())?;
+            if inspected.sensitive {
+                return Err(missing());
+            }
         }
         Ok(Reply {
             status: 200,
