@@ -1851,7 +1851,9 @@ tx:workspaceArtifactUploadsChange a tx:PullRequest ;
 tx:history tx:includes tx:workspaceMediaChange .
 
 tx:workspaceMediaChange a tx:PullRequest ;
-    tx:number 710 ; tx:state "open" ;
+    tx:number 710 ; tx:state "merged" ;
+    tx:mergeCommit commit:a8e5d9f3822191473c11154221795dee800b9228 ;
+    tx:mergedAt "2026-12-23T07:08:50Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/710> ;
     rdfs:label "feat(archive): inspect workspace media and protect sensitive originals" ;
     tx:workItem "HAC-13" ;
