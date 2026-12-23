@@ -3748,3 +3748,38 @@ fn passkey_challenges_are_bound_to_exact_account_origin_and_ceremony() {
     req.now = 400;
     assert_eq!(dispatch_passkey(&db, &req).err().unwrap().status, 403);
 }
+
+#[test]
+fn passkey_nostr_proof_binds_the_exact_registration_body_and_route() {
+    use tixology_domain::PasskeyRequest;
+    let key = format!("{:064x}", 2);
+    let account = tixology_identity::public_key(&key).unwrap();
+    let mut request = PasskeyRequest {
+        method: "POST".into(),
+        route: "/register/finish".into(),
+        body: serde_json::to_vec(&json!({"account":account,"challenge":"fixture","credential":{}}))
+            .unwrap(),
+        origin: "https://tix.test".into(),
+        now: 100,
+        signed_account: None,
+        session: None,
+    };
+    let proof = tixology_identity::sign(
+        &key,
+        "https://tix.test/v1/passkeys/register/finish",
+        "POST",
+        &request.body,
+        request.now,
+        "passkey-test",
+    )
+    .unwrap();
+    request.verified_account(Some(&proof));
+    assert_eq!(request.signed_account.as_deref(), Some(account.as_str()));
+    request.body.push(b' ');
+    request.verified_account(Some(&proof));
+    assert!(request.signed_account.is_none());
+    request.body.pop();
+    request.origin = "https://other.test".into();
+    request.verified_account(Some(&proof));
+    assert!(request.signed_account.is_none());
+}
