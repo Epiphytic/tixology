@@ -662,3 +662,20 @@ tx:ticketCiSurface a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_commands.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard_ci.mjs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/dashboard/http/tests.rs> .
+
+tx:cliWorkflowConditionalMerge rdfs:seeAlso tx:profiledMergeGate ;
+    rdfs:comment "Require the merge-policy route for every new merge, including unprofiled tickets. Once a ticket has a profiled request, check the latest request during preflight and before journaling a new merge attempt. A later unprofiled request cannot remove the check. Recheck provider protection, authority and CI state after verification. The provider enforces the expected head but the remote base can still move before submission." .
+
+tx:profiledMergeGate a tx:Capability ;
+    rdfs:label "Verify required CI and independent review before conditional merge" ;
+    tx:partOf tx:cliWorkflowConditionalMerge ;
+    rdfs:seeAlso tx:prReviewEvidence, tx:ticketCiSurface ;
+    rdfs:comment "Use independent plan, policy and per-run assignment pins from a private operator file supplied with --ci-trust. Refuse a late change to operator trust, selected runs or merge policy. Require verified passes, admission within each execution lease and complete authenticated archives for all required checks. Require an independent review bound to the repository, PR, base, head, tree and Git diff. Accept pinned numeric Claude Opus versions. Neon remains unavailable until the harness proves exact model identity." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge/ci_gate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/git.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge/ci_gate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ci_merge_gate.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workflow_conditional_merge.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/receipt/tests.rs> .

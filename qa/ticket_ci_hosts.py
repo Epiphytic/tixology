@@ -307,7 +307,7 @@ def ci_claim(assignment, assignment_signer, listener):
 
     def signature(actor, principal):
         request = {"actor": principal, "permission": "execute",
-                   "grant_digest": list(sha256(b"ci-fixture").digest()),
+                   "grant_digest": list(sha256(assignment["binding"]["project"].encode()).digest()),
                    "envelope_digest": list(digest)}
         return json.loads(subprocess.check_output(
             [assignment_signer, str(actor)], input=json.dumps(request).encode(),

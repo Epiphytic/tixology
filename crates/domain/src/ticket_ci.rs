@@ -205,6 +205,23 @@ impl Operation<'_> {
         let body = match (self.req.method.as_str(), rest) {
             ("POST", ["requests"]) if exact => self.create_ci_request(task)?,
             ("GET", ["requests"]) => self.list_ci_requests(task)?,
+            ("GET", ["requests", "merge-policy"]) if exact => {
+                let row = self.query(
+                    "SELECT EXISTS(
+                         SELECT 1 FROM ticket_ci_requests q JOIN ticket_ci_plans p ON p.digest=q.plan_digest
+                         WHERE q.task_id=?1 AND json_type(p.document,'$.execution')='object'
+                     ) AS profile_required,
+                     (SELECT document FROM ticket_ci_requests WHERE task_id=?1 ORDER BY sequence DESC LIMIT 1)
+                     AS document",
+                    &[json!(task)],
+                )?.pop().ok_or_else(Failure::internal)?;
+                let request = if row["document"].is_null() {
+                    Value::Null
+                } else {
+                    document(&row)?
+                };
+                json!({"profile_required":row["profile_required"] == 1,"request":request})
+            }
             ("GET", ["requests", "latest"]) if exact => self.query(
                 "SELECT document FROM ticket_ci_requests WHERE task_id=?1 ORDER BY sequence DESC LIMIT 1",
                 &[json!(task)],

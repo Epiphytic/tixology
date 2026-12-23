@@ -806,7 +806,7 @@ impl Operation<'_> {
         Ok(json!({"handoff": handoff}))
     }
 
-    fn check_handoff_lease<'a>(
+    pub(super) fn check_handoff_lease<'a>(
         &self,
         id: &str,
         claim: &str,

@@ -123,7 +123,8 @@ fn sqlite_admission_requires_verified_archive_and_current_lease_and_replays_exac
         "INSERT INTO ticket_ci_plans(digest,document) VALUES (?1,?2)",
         params![
             check_request.plan_sha256,
-            json!({"execution": {"image": image, "devcontainer": dev}}).to_string(),
+            json!({"execution":{"devcontainer":dev,"image":image,"error_tail_limit":1}})
+                .to_string()
         ],
     )
     .unwrap();
@@ -343,4 +344,30 @@ fn sqlite_admission_requires_verified_archive_and_current_lease_and_replays_exac
     assert_eq!(prepare_receipt(&request).err().unwrap().status, 409);
     request.principal = "0".repeat(64);
     assert_eq!(prepare_receipt(&request).err().unwrap().status, 403);
+    read.route = "/tasks/ticket/ci/requests/merge-policy".into();
+    let read_policy = || {
+        crate::dispatch_project(&db, &read, "example", NOW * 1_000_000)
+            .unwrap()
+            .body
+    };
+    assert_eq!(read_policy()["profile_required"], true);
+    assert_eq!(read_policy()["request"]["request_id"], "req-1");
+
+    let unprofiled_digest = "1".repeat(64);
+    let mut unprofiled = check_request.clone();
+    unprofiled.request_id = "req-2".into();
+    unprofiled.plan_sha256 = unprofiled_digest.clone();
+    db.0.execute(
+        "INSERT INTO ticket_ci_plans VALUES (?1,'{}')",
+        [&unprofiled_digest],
+    )
+    .unwrap();
+    db.0.execute(
+        "INSERT INTO ticket_ci_requests(request_id,task_id,revision,repository,head,tree,plan_digest,document)
+         VALUES ('req-2','ticket',1,?1,?2,?3,?4,?5)",
+        params![unprofiled.repository,unprofiled.head,unprofiled.tree,unprofiled_digest,
+                serde_json::to_string(&unprofiled).unwrap()],
+    ).unwrap();
+    assert_eq!(read_policy()["profile_required"], true);
+    assert_eq!(read_policy()["request"]["request_id"], "req-2");
 }

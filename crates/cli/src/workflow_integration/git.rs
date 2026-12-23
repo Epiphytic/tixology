@@ -104,6 +104,43 @@ impl<'a> LocalGit<'a> {
         command
     }
 
+    pub(super) fn reviewed_diff_sha256(&self, base: &str, head: &str) -> Result<String> {
+        use sha2::{Digest, Sha256};
+
+        checked_oid(base)?;
+        checked_oid(head)?;
+        let (status, bytes) = process_output(
+            self.command().args([
+                "diff",
+                "--binary",
+                "--full-index",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "--diff-algorithm=myers",
+                "--indent-heuristic",
+                "--find-renames=50%",
+                "--no-relative",
+                "-U3",
+                "--inter-hunk-context=0",
+                "-O/dev/null",
+                "--submodule=short",
+                "--ignore-submodules=none",
+                base,
+                head,
+                "--",
+            ]),
+            512 * 1024,
+            self.deadline,
+        )?;
+        if !status.success() || bytes.is_empty() {
+            return Err("could not recompute the exact reviewed Git diff".into());
+        }
+        Ok(format!("{:x}", Sha256::digest(&bytes)))
+    }
+
     fn line(&self, args: &[&str]) -> Result<String> {
         let (status, bytes) =
             process_output(self.command().args(args), MAX_METADATA, self.deadline)?;
