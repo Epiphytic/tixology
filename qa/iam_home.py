@@ -38,7 +38,8 @@ def exercise(launch, directory, options, signer):
         check = project + f"/workspace/mount/{grant}?scope=/task/"
         signed(listener, signer, "GET", check, actor=1)
         signed(listener, signer, "GET", check, actor=7, expect=404)
-        send(listener, project + "/bootstrap", 3, expect=404)
+        denied = send(listener, project + "/bootstrap", 3, expect=404)
+        assert denied == send(listener, "/projects/home-" + "0" * 32 + "/bootstrap", 3, expect=404)
         send(listener, "/v1/deployment/grants", 1, {
             "id": "other", "parent_id": "human", "recipient": other, "project": "other-project",
             "branch": "/task/", "actions": ["read"],

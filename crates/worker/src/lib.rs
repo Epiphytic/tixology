@@ -110,7 +110,21 @@ fn configured_jwt(env: &Env) -> std::result::Result<Option<JwtConfig>, ()> {
 #[event(fetch)]
 async fn fetch(request: Request, env: Env, _ctx: Context) -> Result<Response> {
     let url = request.url()?;
-    if !tixology_domain::is_dashboard_web_target(url.path()) {
+    let path = url.path();
+    let private_project = path
+        .strip_prefix("/projects/")
+        .and_then(|suffix| suffix.split_once('/'))
+        .is_some_and(|(project, route)| {
+            tixology_domain::is_human_home_project(project) || route.starts_with("workspace/mount/")
+        });
+    if private_project || path == "/v1/deployment/home" || path.starts_with("/v1/deployment/home/")
+    {
+        let response = fetch_request(request, env).await?;
+        let headers = response.headers().clone();
+        headers.set("Cache-Control", "private, no-store")?;
+        return Ok(response.with_headers(headers));
+    }
+    if !tixology_domain::is_dashboard_web_target(path) {
         return fetch_request(request, env).await;
     }
     let response = if request.method() != Method::Post || url.query().is_some() {
@@ -476,18 +490,11 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
         };
     }
     let internal = Request::new_with_init("https://project.internal/", &init)?;
-    let response = env
-        .durable_object("PROJECTS")?
+    env.durable_object("PROJECTS")?
         .id_from_name(project)?
         .get_stub()?
         .fetch_with_request(internal)
-        .await?;
-    if tixology_domain::is_human_home_project(project) || route.starts_with("workspace/mount/") {
-        let headers = response.headers().clone();
-        headers.set("Cache-Control", "private, no-store")?;
-        return Ok(response.with_headers(headers));
-    }
-    Ok(response)
+        .await
 }
 
 fn error_response(message: &str, status: u16) -> Result<Response> {

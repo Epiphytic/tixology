@@ -4,6 +4,7 @@ PYTHONPATH=crates/native/scripts uv run --no-project --with playwright==1.66.1 p
 """
 import argparse
 import base64
+from functools import partial
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,7 +13,7 @@ from time import sleep, time
 from playwright.sync_api import expect, sync_playwright
 
 from iam_passkeys import local_origin
-from run import native, suite_worker
+from run import native, suite_worker, worker
 from signing import authorize, build_signer
 
 PAGE = "/v1/deployment/request"
@@ -354,10 +355,12 @@ def exercise(browser, origin, signer):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", choices=["sqlite", "workerd"])
+    parser.add_argument("--worker-config", type=Path)
     args = parser.parse_args()
+    worker_host = partial(worker, config=args.worker_config) if args.worker_config else suite_worker()
     signer = build_signer()
     with sync_playwright() as pw, pw.chromium.launch(channel="chrome") as browser:
-        for name, host in [("sqlite", native), ("workerd", suite_worker())]:
+        for name, host in [("sqlite", native), ("workerd", worker_host)]:
             if args.host and args.host != name:
                 continue
             with TemporaryDirectory() as state, local_origin(host, Path(state)) as origin:

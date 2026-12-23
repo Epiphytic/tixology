@@ -74,3 +74,25 @@ remain flat, including when a mount points back to the home. Remote manifests
 are never loaded. A device may store up to 128 local references. The private home
 project is durable on the deployment. These optional mount manifests are local
 to a device and do not synchronize through the deployment.
+
+## Local qualification
+
+From the repository root, build the CLI and run the signed fixtures against both
+local hosts. The browser fixture uses an installed Chrome and a synthetic
+WebAuthn authenticator.
+
+```sh
+export CARGO_TARGET_DIR="$PWD/target"
+export PYTHONPATH="$PWD/crates/native/scripts"
+export PYTHONDONTWRITEBYTECODE=1
+cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix
+cargo build --locked --manifest-path crates/native/Cargo.toml
+python3 qa/iam_home.py --host sqlite --native "$CARGO_TARGET_DIR/debug/tixology-native" --cli "$CARGO_TARGET_DIR/debug/tix"
+python3 qa/iam_home.py --host workerd --cli "$CARGO_TARGET_DIR/debug/tix"
+uv run --no-project --with playwright==1.66.1 python -B qa/iam_browser.py
+cargo test --locked --manifest-path crates/cli/Cargo.toml --lib human_workspace
+```
+
+The signed fixture reports elapsed wall time for sixteen first and repeated
+opens across eight concurrent clients. The workspace unit checks cover the
+configured 128-mount limit and writes from stale manifest instances.
