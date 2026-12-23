@@ -443,6 +443,30 @@ impl Registry {
     }
 }
 
+/// Verify both signatures against the listener enrollment on the trusted host.
+pub(crate) fn verify_review_assignment(
+    root: &crate::files::Root,
+    signed: &SignedAssignment,
+) -> Result<()> {
+    let assignment = &signed.assignment;
+    let config = root.config()?;
+    let listener = config
+        .agents
+        .iter()
+        .find(|agent| agent.id == assignment.listener)
+        .and_then(|agent| agent.ci.as_ref())
+        .ok_or("unknown CI listener")?;
+    if assignment.actor != listener.npub
+        || assignment.audience != listener.audience
+        || !listener.bindings.contains(&assignment.binding)
+        || !reservation_is_current(root.path(), assignment)?
+    {
+        return Err("CI review reservation is stale or differs".into());
+    }
+    verify_signature(&signed.issuer, assignment, &listener.issuer_npub)?;
+    verify_signature(&signed.listener, assignment, &listener.npub)
+}
+
 /// Check the exact reserved assignment in the daemon's private durable checkpoint.
 /// Supervisors must also check current issuer authorization and source refs.
 pub fn reservation_is_current(root: &std::path::Path, assignment: &Assignment) -> Result<bool> {

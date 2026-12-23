@@ -9,7 +9,7 @@ use std::{
         },
     },
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     thread,
     time::Duration,
 };
@@ -73,12 +73,14 @@ pub(super) fn stage_binary(approved: &Approved<'_>, directory: &Path) -> Result<
     Ok(staged)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     executable: &Path,
     work: &Path,
     model: &str,
     credential: &str,
     prompt: &str,
+    status: &mut Option<ExitStatus>,
     mut still_live: impl FnMut() -> Result<()>,
     mut visit: impl FnMut(&[u8]) -> Result<()>,
 ) -> Result<()> {
@@ -139,8 +141,11 @@ pub(super) fn run(
         });
     }
     still_live()?;
-    let mut child = Running(Some(command.spawn().map_err(|_| Error::Process)?));
-    let process = child.0.as_mut().ok_or(Error::Process)?;
+    let mut child = Running {
+        child: Some(command.spawn().map_err(|_| Error::Process)?),
+        status,
+    };
+    let process = child.child.as_mut().ok_or(Error::Process)?;
     let mut stdin = process.stdin.take();
     let mut stdout = process.stdout.take().ok_or(Error::Process)?;
     nonblocking(stdin.as_ref().ok_or(Error::Process)?)?;
@@ -189,9 +194,10 @@ pub(super) fn run(
             }
         }
         if stdout_closed {
-            let process = child.0.as_mut().ok_or(Error::Process)?;
+            let process = child.child.as_mut().ok_or(Error::Process)?;
             if let Some(status) = process.try_wait().map_err(|_| Error::Process)? {
-                child.0 = None;
+                child.child = None;
+                *child.status = Some(status);
                 return if status.success() && unwritten.is_empty() && buffered.is_empty() {
                     Ok(())
                 } else {
@@ -205,15 +211,18 @@ pub(super) fn run(
     }
 }
 
-struct Running(Option<Child>);
+struct Running<'a> {
+    child: Option<Child>,
+    status: &'a mut Option<ExitStatus>,
+}
 
-impl Drop for Running {
+impl Drop for Running<'_> {
     fn drop(&mut self) {
-        if let Some(child) = &mut self.0 {
+        if let Some(child) = &mut self.child {
             // SAFETY: The owned child was started as leader of a new group and
             // has not been reaped. Signal only that process group.
             unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
-            let _ = child.wait();
+            *self.status = child.wait().ok();
         }
     }
 }

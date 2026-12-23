@@ -107,6 +107,9 @@ for frame in frames:
     if frame["type"] == "result" and os.path.exists("../../simulate-long-turn"):
         time.sleep(30)
     print(json.dumps(dict(frame,session_id="fixture-session")), flush=True)
+if os.path.exists("../../simulate-exit"):
+    print("synthetic-private-stderr", file=sys.stderr)
+    sys.exit(7)
 "#;
     fs::write(&executable, script).unwrap();
     fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
@@ -270,6 +273,21 @@ for frame in frames:
     assert!(!events.join("\n").contains("private reasoning"));
     assert!(!events.join("\n").contains("internal-progress-marker"));
     assert!(!events.join("\n").contains("synthetic-review-credential"));
+    approved.attempt = 2;
+    assert_eq!(
+        run(
+            &assignment,
+            &approved,
+            &credential,
+            &input,
+            &journal,
+            |_| Lease::Current,
+            |_| {}
+        )
+        .unwrap_err(),
+        Error::Duplicate
+    );
+    approved.attempt = 1;
     assignment.run = "run-two".into();
     assert_eq!(
         run(
@@ -357,6 +375,125 @@ for frame in frames:
             Error::Output,
         );
         fs::remove_file(marker).unwrap();
+    }
+    let enrolled = json!({"npub":reviewer,"issuer_npub":author,"audience":"fixture-host",
+        "capacity":1,"bindings":[assignment.binding]});
+    let config = journal.join("config.json");
+    fs::write(
+        &config,
+        json!({"agents":[{"id":"reviewer","ci":enrolled}]}).to_string(),
+    )
+    .unwrap();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
+    let live_path = journal.join("live.json");
+    for (number, failure) in [(6, false), (7, true)] {
+        use std::{
+            io::Write,
+            process::{Command, Stdio},
+        };
+        use tixology_identity::{managed_authority::sign_request, public_key};
+
+        assignment.run = format!("supervised-{number}");
+        let checkpoint_value = json!({"generation":1,"listeners":{"reviewer":{
+            "listener":enrolled, "state":{"generation":1,"mode":"ready","sequence":1,
+            "operations":{(assignment.run.clone()):assignment}}}}});
+        fs::write(&checkpoint, checkpoint_value.to_string()).unwrap();
+        let until = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+            + 5000;
+        fs::write(
+            &live_path,
+            json!({
+                "run_id":assignment.run,"request_sha256":assignment.request_sha256,
+                "check_id":"review","attempt":number,"generation":1,"head":request_head,
+                "base":request_base,"state":"current","valid_until_ms":until
+            })
+            .to_string(),
+        )
+        .unwrap();
+        fs::set_permissions(&live_path, fs::Permissions::from_mode(0o600)).unwrap();
+        if failure {
+            fs::write(journal.join("simulate-exit"), []).unwrap();
+        }
+        let sign = |n| {
+            let secret = format!("{n:064x}");
+            sign_request(
+                &secret,
+                assignment
+                    .signing_request(&public_key(&secret).unwrap())
+                    .unwrap(),
+            )
+            .unwrap()
+        };
+        let frame = json!({
+            "signed":{"assignment":assignment,"listener":sign(1),"issuer":sign(2)},
+            "approved":{"author_npub":author,"reviewer_npub":reviewer,"author_account":"github/1",
+                "reviewer_account":"github/2","head":request_head,"base":request_base,"attempt":number,
+                "native_executable":executable,"executable_sha256":binary_sha,"test_evidence_sha256":evidence_sha},
+            "credential":{"account":credential.account,"oauth_token":credential.oauth_token},
+            "input":{"request":std::str::from_utf8(&request).unwrap(),"diff":std::str::from_utf8(diff).unwrap(),
+                "instructions":instructions,"test_evidence":std::str::from_utf8(&evidence).unwrap()},
+            "admitted_tests":[{"check_id":"unit","head":request_head,"tree":tree,"manifest_sha256":"e".repeat(64),
+                "receipt_sha256":"9".repeat(64)}],
+            "journal":journal,"live_state":live_path,
+        });
+        let invoke = |frame: serde_json::Value| {
+            let mut child = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+                .arg("--root")
+                .arg(&journal)
+                .arg("review-run")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(frame.to_string().as_bytes())
+                .unwrap();
+            child.wait_with_output().unwrap()
+        };
+        let mut wrong_signature = frame.clone();
+        wrong_signature["signed"]["issuer"] = json!(sign(3));
+        let rejected = invoke(wrong_signature);
+        assert!(!rejected.status.success());
+        assert!(rejected.stdout.is_empty());
+        let result = invoke(frame);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(result.stderr.is_empty());
+        let output = String::from_utf8(result.stdout).unwrap();
+        assert!(!output.contains("synthetic-private-stderr"));
+        assert!(!output.contains("synthetic-review-credential"));
+        let events: Vec<serde_json::Value> = output
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(events[0]["kind"], "verified_test");
+        assert_eq!(events[1]["kind"], "started");
+        assert_eq!(events[2]["kind"], "observed");
+        assert_eq!(
+            events[3]["kind"],
+            if failure { "diagnostic" } else { "completed" }
+        );
+        assert_eq!(events[4]["kind"], "outcome");
+        assert_eq!(
+            events[4]["result_code"],
+            if failure {
+                "infrastructure_error"
+            } else {
+                "passed"
+            }
+        );
+        assert_eq!(events[4]["exit_code"], if failure { 7 } else { 0 });
+        assert_eq!(events[4]["decision"].is_null(), failure);
     }
     assignment.expires_at = now;
     assert_eq!(

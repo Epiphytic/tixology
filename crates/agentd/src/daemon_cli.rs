@@ -42,6 +42,8 @@ enum Command {
     LifecycleControl,
     /// Apply a host CI listener operation supplied as JSON on stdin.
     CiListener { id: String },
+    /// Execute one reserved review using private JSON input on stdin.
+    ReviewRun,
     /// Stop an unmanaged foreground listener. Use service-stop for a managed listener.
     Stop,
     /// Print a service definition without changing OS manager state.
@@ -101,6 +103,7 @@ fn execute(cli: Cli) -> Result<()> {
             id,
             operation: read_signed_stdin()?,
         },
+        Command::ReviewRun => return crate::ci_review::supervise::entry(&root),
         Command::Reload => Request::Reload,
         Command::Stop => Request::Stop,
     };
