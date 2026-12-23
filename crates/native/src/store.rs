@@ -3613,17 +3613,33 @@ mod scheduler_tests {
 mod native_ci_archive_opt_in_tests {
     use std::{fs, os::unix::fs::PermissionsExt};
 
+    use crate::ci_archive::{Archive, private_test_tempdir};
+
     #[test]
     fn test_archive_requires_a_separate_private_directory() {
-        let parent = tempfile::tempdir().unwrap();
+        let parent = private_test_tempdir();
         let project = parent.path().join("projects");
         let archive = parent.path().join("logs");
         fs::create_dir(&project).unwrap();
         fs::create_dir(&archive).unwrap();
         fs::set_permissions(&archive, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(crate::ci_archive::Archive::open(&archive, &project).is_err());
+        assert!(Archive::open(&archive, &project).is_err());
         fs::set_permissions(&archive, fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(crate::ci_archive::Archive::open(&archive, &archive).is_err());
-        assert!(crate::ci_archive::Archive::open(&archive, &project).is_ok());
+        assert!(Archive::open(&archive, &archive).is_err());
+        assert!(Archive::open(&archive, &project).is_ok());
+    }
+
+    #[test]
+    fn test_archive_rejects_group_writable_nonsticky_parent() {
+        let parent = private_test_tempdir();
+        let project = parent.path().join("projects");
+        let archive = parent.path().join("logs");
+        fs::create_dir(&project).unwrap();
+        fs::create_dir(&archive).unwrap();
+        fs::set_permissions(&archive, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(parent.path(), fs::Permissions::from_mode(0o770)).unwrap();
+
+        let error = Archive::open(&archive, &project).err().unwrap();
+        assert_eq!(error.to_string(), "unsafe CI archive directory ancestry");
     }
 }
