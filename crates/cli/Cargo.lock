@@ -2779,6 +2779,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "tixology-agent-cloud"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror",
+ "tixology-agent-provider",
+ "tixology-identity",
+]
+
+[[package]]
 name = "tixology-agent-host"
 version = "0.1.0"
 dependencies = [
@@ -2799,6 +2814,32 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tixology-workflow",
+]
+
+[[package]]
+name = "tixology-agent-provider"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "hex",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror",
+ "tixology-identity",
+]
+
+[[package]]
+name = "tixology-agent-transport"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "libc",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -2828,17 +2869,6 @@ dependencies = [
  "tixology-agent-upgrade",
  "tixology-identity",
  "tokio",
-]
-
-[[package]]
-name = "tixology-agent-transport"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.4.3",
- "libc",
- "serde",
- "serde_json",
- "thiserror",
 ]
 
 [[package]]
@@ -2877,6 +2907,8 @@ dependencies = [
  "tempfile",
  "time",
  "tixology",
+ "tixology-agent-cloud",
+ "tixology-agent-provider",
  "tixology-agent-transport",
  "tixology-agentd",
  "tixology-identity",

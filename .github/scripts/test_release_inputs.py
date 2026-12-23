@@ -55,6 +55,8 @@ class ReleaseInputs(unittest.TestCase):
                      "crates/agentd/Cargo.toml", "crates/agentd/src/lib.rs",
                      "crates/agent-host/Cargo.toml", "crates/agent-host/src/lib.rs",
                      "crates/agent-journal/Cargo.toml", "crates/agent-journal/src/lib.rs",
+                     "crates/agent-cloud/Cargo.toml", "crates/agent-cloud/src/lib.rs",
+                     "crates/agent-provider/Cargo.toml", "crates/agent-provider/src/lib.rs",
                      "crates/agent-upgrade/Cargo.toml", "crates/agent-upgrade/src/lib.rs",
                      "crates/workflow/Cargo.toml", "crates/workflow/src/lib.rs",
                      "crates/workflow/packages/predetermined-tree.ttl",
