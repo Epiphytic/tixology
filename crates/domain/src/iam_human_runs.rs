@@ -51,6 +51,8 @@ struct Reserve {
     request: String,
     #[serde(default)]
     write: bool,
+    conversation: Option<String>,
+    message: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -69,8 +71,9 @@ fn stale() -> Failure {
 fn row(db: &dyn Db, id: &str) -> Result<Value, Failure> {
     query(
         db,
-        "SELECT r.*, q.outcome FROM deployment_human_agent_runs r
+        "SELECT r.*, q.outcome, m.conversation, m.message FROM deployment_human_agent_runs r
          LEFT JOIN deployment_human_agent_run_requests q ON q.run=r.run AND q.request=r.current_request
+         LEFT JOIN deployment_human_run_conversation_messages m ON m.run=q.run AND m.request=q.request
          WHERE r.run=?1",
         &[json!(id)],
     )?
@@ -166,6 +169,27 @@ fn reserve(
         &input.session,
         Some(input.write),
     )?;
+    match (&input.conversation, &input.message) {
+        (Some(thread), Some(message)) => super::iam_conversations::require_run_message(
+            db,
+            cold,
+            origin,
+            access.generation,
+            &access.human,
+            &access.agent,
+            &input.project,
+            &access.scopes,
+            thread,
+            message,
+            request.now,
+        )?,
+        (None, None) => {}
+        _ => {
+            return Err(Failure::bad_request(
+                "conversation and message are required together",
+            ));
+        }
+    }
     let scope = [
         json!(access.generation),
         json!(access.human),
@@ -232,10 +256,9 @@ fn reserve(
             return Err(stale());
         }
         if record["current_request"] == input.request {
-            return Ok(json!(verified(&row(
-                db,
-                record["run"].as_str().ok_or_else(Failure::internal)?
-            )?)?));
+            let record = row(db, record["run"].as_str().ok_or_else(Failure::internal)?)?;
+            require_same_message(&record, &input)?;
+            return Ok(json!(verified(&record)?));
         }
         return Err(stale());
     }
@@ -261,10 +284,9 @@ fn reserve(
         {
             return Err(stale());
         }
-        return Ok(json!(verified(&row(
-            db,
-            record["run"].as_str().ok_or_else(Failure::internal)?
-        )?)?));
+        let record = row(db, record["run"].as_str().ok_or_else(Failure::internal)?)?;
+        require_same_message(&record, &input)?;
+        return Ok(json!(verified(&record)?));
     }
     let record = query(
         db,
@@ -288,22 +310,38 @@ fn reserve(
     )?
     .pop()
     .ok_or_else(Failure::internal)?;
-    insert_request(db, &record["run"], &input.request, 1, &request.event_id)?;
+    insert_request(db, &record["run"], &input, &request.event_id)?;
     Ok(json!(verified(&record)?))
 }
 
-fn insert_request(
-    db: &dyn Db,
-    run: &Value,
-    request: &str,
-    epoch: i64,
-    event: &str,
-) -> Result<(), Failure> {
+fn require_same_message(record: &Value, input: &Reserve) -> Result<(), Failure> {
+    if record["conversation"] != json!(input.conversation)
+        || record["message"] != json!(input.message)
+    {
+        return Err(stale());
+    }
+    Ok(())
+}
+
+fn insert_request(db: &dyn Db, run: &Value, input: &Reserve, event: &str) -> Result<(), Failure> {
     query(
         db,
-        "INSERT INTO deployment_human_agent_run_requests(run,request,epoch,enqueued_event) VALUES (?1,?2,?3,?4)",
-        &[run.clone(), json!(request), json!(epoch), json!(event)],
+        "INSERT INTO deployment_human_agent_run_requests
+           (run,request,epoch,enqueued_event) VALUES (?1,?2,1,?3)",
+        &[run.clone(), json!(input.request), json!(event)],
     )?;
+    if let (Some(thread), Some(message)) = (&input.conversation, &input.message) {
+        query(
+            db,
+            "INSERT INTO deployment_human_run_conversation_messages VALUES (?1,?2,?3,?4)",
+            &[
+                run.clone(),
+                json!(input.request),
+                json!(thread),
+                json!(message),
+            ],
+        )?;
+    }
     Ok(())
 }
 
@@ -414,6 +452,28 @@ pub fn dispatch_human_run(
         Ok(_) => return Err(stale()),
         Err(failure) => return Err(failure),
     };
+    if matches!(
+        req.route.as_str(),
+        "/agent-runs/dispatch" | "/agent-runs/guard"
+    ) {
+        if let (Some(thread), Some(message)) =
+            (record["conversation"].as_str(), record["message"].as_str())
+        {
+            super::iam_conversations::require_run_message(
+                db,
+                cold,
+                origin,
+                access.generation,
+                &access.human,
+                &access.agent,
+                &current.binding.project,
+                &access.scopes,
+                thread,
+                message,
+                req.now,
+            )?;
+        }
+    }
     let exact = true;
     if req.route == "/agent-runs/guard" && current.state == HumanRunState::Running {
         op.consume_event()?;

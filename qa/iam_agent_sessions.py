@@ -274,6 +274,51 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None)
         write = open_session(22, {"work": ["/task/allowed/"], "second": ["/task/allowed/"]}, "read-write")
         if run_fixture:
             run_fixture(send, write, origin, signer)
+        if os.environ.get("TIX_CONVERSATIONS"):
+            run_thread = conversation + "/run-thread"
+            send("POST", conversation + "/open", {
+                "id":"run-thread","agent":"assistant","project":"work","scope":"/task/allowed/","retention_seconds":3600,
+            })
+            send("POST", run_thread + "/messages", {"id":"prompt","text":"Read record"})
+            read_action = send("POST", run_thread + "/actions", {
+                "id":"read","action":{"kind":"read_ticket","id":"record"},
+            })
+            edit_action = send("POST", run_thread + "/actions", {"id":"edit","action":{
+                "kind":"edit_ticket_title","id":"record","expected_version":1,"title":"Scoped edit",
+            }})
+            runs = "/v1/deployment/agent-runs"
+            reserve = {"session":write,"project":"work","listener":"qa","request":"conversation",
+                       "conversation":"run-thread","message":"prompt","write":True}
+            admitted = send("POST", runs + "/reserve", reserve, actor=22)
+            assert send("POST", runs + "/reserve", reserve, actor=22) == admitted
+            binding = {key:admitted[key] for key in ("run","epoch","session","project")}
+            delivery = {"binding":binding,"request":reserve["request"],"message":"prompt"}
+            control = {"binding":binding,"request":reserve["request"],"listener":"qa"}
+            send("POST", run_thread + "/deliver", delivery, actor=22, status=409)
+            send("POST", runs + "/dispatch", control, actor=22)
+            send("POST", run_thread + "/deliver", delivery, actor=21, status=403)
+            send("POST", run_thread + "/deliver", {**delivery,"message":"missing"}, actor=22, status=404)
+            assert send("POST", run_thread + "/deliver", delivery, actor=22)["text"] == "Read record"
+            reply = {"delivery":delivery,"id":"reply","text":"Read complete"}
+            receipt = send("POST", run_thread + "/agent-events", reply, actor=22)
+            assert send("POST", run_thread + "/agent-events", reply, actor=22) == receipt
+            send("POST", run_thread + "/agent-events", {**reply,"text":"Changed"}, actor=22, status=409)
+            events = send("POST", run_thread + "/events", {"after":0})["events"]
+            assert [event["kind"] for event in events].count("agent_message") == 1
+            execute = f"/projects/work/agent-session/{write}/conversations/run-thread/actions/"
+            read_input = {"delivery":delivery,"digest":read_action["digest"]}
+            assert send("POST", execute + "read", read_input, actor=22)["result"]["title"] == "work"
+            edit_input = {"delivery":delivery,"digest":edit_action["digest"]}
+            send("POST", execute + "edit", edit_input, actor=22, status=404)
+            send("POST", run_thread + "/actions/edit/approve", {"digest":edit_action["digest"]})
+            edited = send("POST", execute + "edit", edit_input, actor=22)
+            assert send("POST", execute + "edit", edit_input, actor=22) == edited
+            assert send("GET", "/projects/work/nodes/record", actor=3)["title"] == "Scoped edit"
+            send("POST", run_thread + "/cancel", {})
+            send("POST", run_thread + "/deliver", delivery, actor=22, status=404)
+            send("POST", run_thread + "/agent-events", reply, actor=22, status=404)
+            send("POST", execute + "read", read_input, actor=22, status=404)
+            send("POST", runs + "/result", {**control,"outcome":"succeeded"}, actor=22)
         lane = f"/projects/work/agent-session/{write}"
         second = lane.replace("/work/", "/second/")
         one = {"path": "/task/allowed/new/", "title": "outside"}

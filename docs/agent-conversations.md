@@ -1,0 +1,93 @@
+# Scoped agent conversations
+
+Conversation history lives in the deployment ledger. A thread belongs to one
+deployment origin, authority generation, human account, and agent. Each human
+chooses a client ID independently. A thread carries either a private personal
+context or exactly one project and branch. A new login can resume the existing
+history after the account and signer pass current authorization.
+
+## Human API
+
+Sign each POST with the account key or an eligible enrolled device and include
+the active passkey login cookie. Routes below are relative to
+`/v1/passkeys/conversations`.
+
+| Route | Request and result |
+| --- | --- |
+| `/open` | `id`, `agent`, `retention_seconds` and optional paired `project` and `scope`. An exact retry returns the existing thread. |
+| `/{thread}/info` | An empty object. Returns the thread context, expiry and stream position. |
+| `/{thread}/messages` | `id` and `text`. Returns the assigned sequence. |
+| `/{thread}/events` | `after` and optional `limit`. Returns ordered events, a continuation cursor and `more`. Use `after: 0` to start polling. |
+| `/{thread}/prune` | `through`. Removes event bodies through that sequence. The response identifies the retained cursor. |
+| `/{thread}/cancel` | An empty object. Stops new messages, deliveries, replies and actions. Retained history remains readable until expiry. |
+| `/{thread}/actions` | `id` and a typed `action`. Returns the canonical action digest, expiry and approval state. |
+| `/{thread}/actions/{action}/approve` | `digest`. Confirms the exact pending intent before its expiry. |
+
+Poll with a fresh signature. Polling does not consume a write audit slot. An
+expired thread returns HTTP 410. A cursor within a pruned range returns HTTP 410
+with `resume_after`. Replaying a retained message ID with the same text returns
+its original sequence. A conflicting reuse returns HTTP 409.
+
+Retention can be set from one minute through thirty days. Successful thread
+open operations purge content for up to eight expired threads, including event
+bodies, intent bodies and replay receipts. They preserve private tombstones.
+The inventory allows 64 active threads and reclaims slots from cancelled or
+expired threads. Each thread permits 4,096 events and 64 typed action intents.
+Event pages contain up to 64 events and each visible message is up to 8 KiB.
+
+## Worker API
+
+Reserve a bounded worker run with `conversation` and `message` in
+`POST /v1/deployment/agent-runs/reserve`. Both IDs are required as a pair. This
+also requires the exact reviewed worker session, project, listener and request
+ID. For a personal thread, the run's project must be the human's authorized
+private home. The queue persists only the opaque thread and message IDs.
+
+After dispatch the exact worker signs `POST /{thread}/deliver` with an object
+containing `binding`, `request` and `message`. The run binding contains
+`run`, `epoch`, `session` and `project`. To append a visible reply, sign
+`POST /{thread}/agent-events` with the previous delivery object under
+`delivery` and include a stable reply `id` and bounded `text`. These
+endpoints accept the worker signature independently of the human cookie. They
+recheck the human's original login and effective authorization on every call.
+They confirm the dispatched request and epoch and authorize the current thread
+and message in the same deployment transaction as the prompt read or reply
+append. The event records the worker, run and epoch. Send only user-visible,
+final replies through this endpoint. The API has no field for private
+reasoning, environment variables, tool transcripts or secret inputs.
+
+## Typed project actions
+
+The supported action kinds are `read_ticket`, `read_ontology`,
+`edit_ticket_title`, and `propose_ontology_patch`. Reads accept a node
+`id`. The title edit accepts a node `id`, `expected_version` and `title`.
+An ontology patch accepts `destination`, `source`, `expected_version`,
+`add` and `retract`. Mutations need an exact digest approval and a run
+reserved with `write: true`. The intent expires after at most ten minutes.
+
+The admitted worker signs
+`POST /projects/{project}/agent-session/{session}/conversations/{thread}/actions/{action}`
+with `delivery` and the action `digest`. The deployment checks the exact run,
+project, session, thread, branch, action digest and expiry. The project
+transaction checks the actual affected paths and current project authority.
+The mutation and its result receipt commit together. A permitted retry returns
+the original receipt after independently checking current permissions. An
+ontology patch enters the existing ontology proposal review workflow and
+requires its ordinary project approval before application. Ticket mutations
+use the ordinary ticket update policy and expected version check.
+
+## Local verification
+
+```sh
+export PYTHONPATH="$PWD/crates/native/scripts"
+export TIX_CONVERSATIONS=1
+uv run --no-project --with playwright==1.66.1 python -B qa/iam_agent_sessions.py --host sqlite --profile
+uv run --no-project --with playwright==1.66.1 python -B qa/iam_agent_sessions.py --host workerd --profile
+```
+
+The signed fixture writes 31 follow-up messages and checks paging, pruning,
+ownership isolation, grant withdrawal, logout and reconnect. It also checks
+delivery before dispatch, worker and message mismatches, reply replay, approved
+title edits with stable receipts, and cancellation. On the local development
+host, writing and paging the messages took 0.501 seconds on Native SQLite and
+0.384 seconds on workerd.

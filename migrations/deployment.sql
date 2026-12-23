@@ -427,3 +427,12 @@ CREATE TABLE IF NOT EXISTS deployment_human_agent_run_requests (
     outcome TEXT,
     PRIMARY KEY(run, request)
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS deployment_human_run_conversation_messages (
+    run TEXT NOT NULL,
+    request TEXT NOT NULL,
+    conversation TEXT NOT NULL,
+    message TEXT NOT NULL,
+    PRIMARY KEY(run,request),
+    FOREIGN KEY(run,request) REFERENCES deployment_human_agent_run_requests(run,request)
+) STRICT;

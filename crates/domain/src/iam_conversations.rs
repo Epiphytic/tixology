@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::iam_sessions::{conversation_scope, conversation_signer};
+use super::iam_human_runs::{HumanRunRef, HumanRunState, VerifiedHumanRun, require_human_run};
+use super::iam_sessions::{conversation_scope, conversation_signer, domain_request, proof};
 use crate::{Db, Failure, Operation, PasskeyRequest, PasskeyResponse, validate_id};
 
 const MAX_THREADS: i64 = 64;
@@ -509,6 +510,27 @@ pub(crate) fn control(
     if req.body.len() > 16 * 1024 {
         return Err(Failure::new(413, "conversation request too large"));
     }
+    let parts: Vec<_> = req.route.split('/').collect();
+    if let [
+        "",
+        "conversations",
+        thread,
+        action @ ("deliver" | "agent-events"),
+    ] = parts.as_slice()
+    {
+        if req.method != "POST" {
+            return Err(hidden());
+        }
+        let header = req
+            .session_authorization
+            .as_deref()
+            .ok_or_else(Failure::forbidden)?;
+        let verified = proof(req, header, &req.route, &req.body)?;
+        let request = domain_request(req, verified);
+        let op = Operation::new(db, &request, "", 0);
+        let body = worker_control(&op, cold, &req.origin, thread, action)?;
+        return Ok(PasskeyResponse { body, cookie: None });
+    }
     let (request, owner, generation) = conversation_signer(db, req, cold)?;
     let human = Human {
         op: Operation::new(db, &request, "", 0),
@@ -518,7 +540,6 @@ pub(crate) fn control(
         generation,
     };
     let op = &human.op;
-    let parts: Vec<_> = req.route.split('/').collect();
     let body = match parts.as_slice() {
         ["", "conversations", "open"] => open(&human)?,
         ["", "conversations", id, "info"] => {
@@ -563,6 +584,230 @@ pub(crate) fn control(
         _ => return Err(hidden()),
     };
     Ok(PasskeyResponse { body, cookie: None })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Delivery {
+    binding: HumanRunRef,
+    request: String,
+    message: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AgentEvent {
+    delivery: Delivery,
+    id: String,
+    text: String,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn require_run_message(
+    db: &dyn Db,
+    cold: &str,
+    origin: &str,
+    generation: i64,
+    human: &str,
+    agent: &str,
+    project: &str,
+    scopes: &[String],
+    thread: &str,
+    message: &str,
+    now: i64,
+) -> Result<(), Failure> {
+    let key = thread_key(origin, human, generation, thread);
+    let row = super::query(
+        db,
+        "SELECT project FROM deployment_conversations WHERE key=?1",
+        &[json!(key)],
+    )?
+    .pop()
+    .ok_or_else(hidden)?;
+    let project = if row["project"].is_null() {
+        super::authorize_human_home(db, cold, project, human, now).map_err(|_| hidden())?;
+        None
+    } else {
+        Some(project)
+    };
+    require_queued_message(
+        db, thread, message, origin, human, agent, project, scopes, generation, now,
+    )
+}
+
+fn running_delivery(
+    op: &Operation<'_>,
+    cold: &str,
+    origin: &str,
+    thread: &str,
+    delivery: &Delivery,
+) -> Result<(VerifiedHumanRun, Value), Failure> {
+    let binding = &delivery.binding;
+    let run = require_human_run(op.db, cold, op.req, origin, binding, HumanRunState::Running)?;
+    if run.request != delivery.request
+        || op
+            .query(
+                "SELECT 1 FROM deployment_human_agent_run_requests q
+         JOIN deployment_human_run_conversation_messages m USING (run,request)
+         WHERE q.run=?1 AND q.request=?2 AND q.epoch=?3 AND q.dispatched_event IS NOT NULL
+           AND q.result_event IS NULL AND m.conversation=?4 AND m.message=?5",
+                &[
+                    json!(binding.run),
+                    json!(run.request),
+                    json!(binding.epoch),
+                    json!(thread),
+                    json!(delivery.message),
+                ],
+            )?
+            .is_empty()
+    {
+        return Err(hidden());
+    }
+    require_run_message(
+        op.db,
+        cold,
+        origin,
+        run.generation,
+        &run.human,
+        &run.agent,
+        &binding.project,
+        &run.scopes,
+        thread,
+        &delivery.message,
+        op.req.now,
+    )?;
+    let row = op
+        .query(
+            "SELECT * FROM deployment_conversations WHERE key=?1",
+            &[json!(thread_key(
+                origin,
+                &run.human,
+                run.generation,
+                thread
+            ))],
+        )?
+        .pop()
+        .ok_or_else(hidden)?;
+    Ok((run, row))
+}
+
+fn worker_control(
+    op: &Operation<'_>,
+    cold: &str,
+    origin: &str,
+    thread: &str,
+    action: &str,
+) -> Result<Value, Failure> {
+    if action == "deliver" {
+        let delivery: Delivery = op.parse()?;
+        let (_, row) = running_delivery(op, cold, origin, thread, &delivery)?;
+        let prompt = op
+            .query(
+                "SELECT e.body FROM deployment_conversation_receipts r
+             JOIN deployment_conversation_events e ON e.thread=r.thread AND e.seq=r.seq
+             WHERE r.thread=?1 AND r.id=?2",
+                &[row["key"].clone(), json!(delivery.message)],
+            )?
+            .pop()
+            .ok_or_else(hidden)?;
+        let body: Value = serde_json::from_str(required_string(&prompt, "body")?)
+            .map_err(|_| Failure::internal())?;
+        return Ok(json!({"conversation":thread,"message":delivery.message,"text":body["text"]}));
+    }
+
+    let event: AgentEvent = op.parse()?;
+    let (run, row) = running_delivery(op, cold, origin, thread, &event.delivery)?;
+    if !bounded(&event.text, 8192) {
+        return Err(Failure::bad_request("invalid agent reply"));
+    }
+    append(
+        op,
+        &row,
+        &event.id,
+        "agent_message",
+        &run.worker,
+        &json!({
+            "text":event.text,"run":run.binding.run,"epoch":run.binding.epoch,"message":event.delivery.message
+        }),
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Execution {
+    delivery: Delivery,
+    digest: String,
+}
+
+pub(super) fn action_route(route: &str) -> Option<(&str, &str)> {
+    let mut parts = route.split('/');
+    match (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) {
+        (Some("conversations"), Some(thread), Some("actions"), Some(id), None)
+            if validate_id(thread).is_ok() && validate_id(id).is_ok() =>
+        {
+            Some((thread, id))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn authorize_action(
+    op: &Operation<'_>,
+    cold: &str,
+    origin: &str,
+    project: &str,
+    session: &str,
+    thread: &str,
+    id: &str,
+) -> Result<(ProjectAction, bool), Failure> {
+    let input: Execution = op.parse()?;
+    if input.delivery.binding.project != project || input.delivery.binding.session != session {
+        return Err(hidden());
+    }
+    let (run, row) = running_delivery(op, cold, origin, thread, &input.delivery)?;
+    let scope = row["scope"].as_str().ok_or_else(hidden)?;
+    let action = op
+        .query(
+            "SELECT * FROM deployment_conversation_actions
+         WHERE thread=?1 AND id=?2 AND digest=?3 AND state='ready' AND expires_at>?4",
+            &[
+                row["key"].clone(),
+                json!(id),
+                json!(input.digest),
+                json!(op.req.now),
+            ],
+        )?
+        .pop()
+        .ok_or_else(hidden)?;
+    let intent: Action = serde_json::from_str(required_string(&action, "intent")?)
+        .map_err(|_| Failure::internal())?;
+    let write = intent.mutation();
+    if write && !run.writable {
+        return Err(Failure::forbidden());
+    }
+    Ok((
+        ProjectAction {
+            thread: required_string(&row, "key")?.into(),
+            public_thread: thread.into(),
+            id: id.into(),
+            digest: input.digest,
+            scope: scope.into(),
+            run: run.binding.run,
+            epoch: run.binding.epoch,
+            authorized_until: run
+                .idle_until
+                .min(run.expires_at)
+                .min(number(&action, "expires_at")?),
+            intent,
+        },
+        write,
+    ))
 }
 
 /// Check a queued message after the host has independently authenticated the
@@ -618,6 +863,7 @@ pub fn require_queued_message(
 #[derive(Deserialize, Serialize)]
 pub(super) struct ProjectAction {
     pub(super) thread: String,
+    public_thread: String,
     pub(super) id: String,
     pub(super) digest: String,
     pub(super) scope: String,
@@ -759,7 +1005,7 @@ pub(super) fn execute(
             json!({"proposal":proposal["id"],"destination":destination,"source":source,"expected_version":expected_version})
         }
     };
-    let body = json!({"thread":permit.thread,"id":permit.id,"digest":permit.digest,
+    let body = json!({"thread":permit.public_thread,"id":permit.id,"digest":permit.digest,
         "run":permit.run,"epoch":permit.epoch,"human":access.human,"worker":access.worker,"project":op.project,"result":result});
     op.query(
         "INSERT INTO conversation_action_receipts

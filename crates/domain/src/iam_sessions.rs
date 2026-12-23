@@ -71,7 +71,7 @@ pub struct AgentSessionAccess {
     pub(super) conversation_action: Option<super::iam_conversations::ProjectAction>,
 }
 
-fn proof(
+pub(super) fn proof(
     req: &PasskeyRequest,
     header: &str,
     route: &str,
@@ -276,7 +276,10 @@ fn admit_manifest(
     Ok(())
 }
 
-fn domain_request(req: &PasskeyRequest, verified: tixology_identity::Verified) -> Request {
+pub(super) fn domain_request(
+    req: &PasskeyRequest,
+    verified: tixology_identity::Verified,
+) -> Request {
     Request {
         principal: verified.principal,
         event_id: verified.event_id,
@@ -652,7 +655,18 @@ pub fn authorize_agent_session(
     if signed.principal != req.principal || signed.event_id != req.event_id {
         return Err(Failure::forbidden());
     }
-    let access = live_session_access(db, cold, origin, project, req, session, None)?;
+    let (permit, write) = if let Some((thread, id)) = super::iam_conversations::action_route(route)
+    {
+        let op = Operation::new(db, req, "", 0);
+        let (permit, write) = super::iam_conversations::authorize_action(
+            &op, cold, origin, project, session, thread, id,
+        )?;
+        (Some(permit), Some(write))
+    } else {
+        (None, None)
+    };
+    let mut access = live_session_access(db, cold, origin, project, req, session, write)?;
+    access.conversation_action = permit;
     let operation = format!("{} {}", req.method, req.route);
     query(
         db,
@@ -771,6 +785,9 @@ pub fn agent_session_route(route: &str) -> Option<(&str, &str)> {
 fn allowed_operation(method: &str, route: &str) -> bool {
     match (method, route.split_once('/')) {
         ("POST", None) => route == "nodes",
+        ("POST", Some(("conversations", _))) => {
+            super::iam_conversations::action_route(route).is_some()
+        }
         ("GET" | "PATCH", Some(("nodes", id))) => validate_id(id).is_ok(),
         ("PUT", Some(("priority", id))) => validate_id(id).is_ok(),
         _ => false,
