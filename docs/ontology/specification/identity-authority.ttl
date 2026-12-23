@@ -430,7 +430,7 @@ tx:deploymentAccessRequests rdfs:seeAlso tx:crossClientAccessQualification .
 tx:crossClientAccessQualification a tx:Capability ;
     rdfs:label "Qualify signed browser and CLI access across hosts" ;
     tx:partOf tx:deploymentAccessRequests ;
-    rdfs:comment "Exercise independent requesters and reviewers on SQLite and local workerd. Relay signed fixture calls from a network-disabled Linux guest over Podman standard I/O. Decode the browser QR and inspect and approve through the CLI. Verify access only to the authorized ticket during the active grant, preserve the last independent administrator and scan stopped fixture files and backups for literal handoff secrets." ;
+    rdfs:comment "Exercise independent requesters and reviewers on SQLite and local workerd. Relay signed fixture calls from a network-disabled Linux guest over Podman standard I/O. Decode the browser QR and inspect and approve through the CLI. Verify access only to the authorized ticket during the active grant, preserve the last independent administrator and scan stopped fixture files and backups after decisions for raw link tokens and both displayed and compact uppercase codes. Verify detection across a 64 KiB boundary. Pending requests retain proofs for recovery until consumption." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/iam-qualification.md> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_cross.py>,
