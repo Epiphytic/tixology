@@ -263,7 +263,7 @@ def exercise(origin, signer, profile, cli, browser, regression=None):
         run("destination", "attach", "ticket", "cli", "source", artifact)
         assert run("destination", "resolve", "ticket", "cli")["link"]["id"] == "cli"
         run("destination", "detach", "ticket", "cli")
-        run("destination", "attach-graph", "cli-graph", "source", artifact, "/spec/links/", "research", "1")
+        run("destination", "attach-graph", "cli-graph", "source", artifact, "/spec/links/", "published", "1")
         assert run("destination", "resolve-graph", "cli-graph")["link"]["graph_version"] == 1
         run("destination", "detach-graph", "cli-graph")
         if regression == "claimed":
