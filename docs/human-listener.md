@@ -88,7 +88,9 @@ extends outside the enumerable catalogue.
 
 The listener makes outbound HTTPS requests to the deployment. The local harness
 may use HTTP on localhost. The browser does not connect to a socket or HTTP port
-on the listener. The pairing queue carries only message identifiers and the
+on the listener. An offline simulator initialized with `--simulator-project PROJECT`
+offers cold and warm selection only for that exact project. The browser signs
+the chosen simulator mode with its intent. Local execution remains the default. The pairing queue carries only message identifiers and the
 listener reads the prompt through the existing signed, scoped conversation
 delivery. Messages and replies use the retained conversation stream. Closing
 the browser tab keeps the login active until logout or expiry. Stopping a

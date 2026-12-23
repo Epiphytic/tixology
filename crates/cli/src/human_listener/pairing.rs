@@ -59,7 +59,8 @@ pub(super) fn pair(
     let issued_at = now()?;
     let until = issued_at + 600;
     let claim_expiry = issued_at + 60;
-    let offer = json!({"pairing":pairing,"compare_digest":compare,"expires_at":until,"claim_expires_at":claim_expiry});
+    let simulator_project = placement::Profile::offered_project(&local.root, origin);
+    let offer = json!({"pairing":pairing,"compare_digest":compare,"expires_at":until,"claim_expires_at":claim_expiry,"simulator_project":simulator_project});
     let offer_proof = tixology_identity::sign(
         &secret,
         &format!("{origin}{API}/ticket"),
@@ -189,6 +190,12 @@ pub(super) fn pair(
                             conversation: field(&job, "conversation")?.into(),
                             message: field(&job, "message")?.into(),
                         };
+                        let selected: placement::Placement =
+                            serde_json::from_value(poll["placement"].clone())?;
+                        let simulated = match selected {
+                            placement::Placement::Local => None,
+                            placement::Placement::Simulated { mode } => Some(mode),
+                        };
                         let result = run(
                             &local,
                             key,
@@ -196,6 +203,7 @@ pub(super) fn pair(
                             field(&job, "project")?,
                             request,
                             RunInput::Conversation(&message),
+                            simulated,
                         );
                         let state = if result.is_ok_and(|receipt| receipt["outcome"] == "succeeded")
                         {

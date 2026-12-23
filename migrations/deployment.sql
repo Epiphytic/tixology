@@ -448,6 +448,7 @@ CREATE TABLE IF NOT EXISTS deployment_listener_pairings (
     human TEXT NOT NULL,
     device TEXT NOT NULL,
     generation INTEGER NOT NULL,
+    simulator_project TEXT,
     intent TEXT,
     manifest TEXT,
     worker TEXT UNIQUE,
