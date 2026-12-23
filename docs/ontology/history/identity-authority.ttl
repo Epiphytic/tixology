@@ -1139,14 +1139,17 @@ tx:pairedAgentChatChange a tx:PullRequest ;
 
 tx:history tx:includes tx:conversationAttachmentsChange .
 
-tx:conversationAttachmentsChange a tx:Change ;
-    rdfs:label "Choose workspace attachments and grant model access for one message" ;
+tx:conversationAttachmentsChange a tx:PullRequest ;
+    tx:number 719 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/719> ;
+    rdfs:label "feat(workspace): attach archive objects to conversations and approve text per message" ;
     tx:workItem "HAC-12" ;
     tx:follows tx:artifactSourceHoldsChange, tx:pairedAgentChatChange ;
     tx:affects tx:conversationAttachments, tx:scopedAgentConversations, tx:humanCodingRuns, tx:pairedAgentChat, tx:workspaceArtifactLinks, tx:repositoryOntologies ;
     rdfs:comment "Separate attachment visibility, retention authority and consent to model input. Capture the selected text grants when sending. Keep conversation-only attachments independent of ticket and graph mutations. Retry release from the deployment after a source outage. Record the merge of PR 718. Remove 61 redundant parent links where an inverse partOf path preserves navigation." ;
-    tx:verification "Signed session, model, chat attachment and browser artifact link fixtures cover SQLite and local workerd. The browser tests isolate legacy controls and check stale state reset and opt-in rejection. The archive view uploaded 1,048,593 bytes in two chunks, linked the object to a ticket and a graph revision and reconciled a lost reply in 3.353 seconds on SQLite and 0.297 seconds on warm local workerd. The documented SPARQL query returned the same 3,058 navigation pairs before and after removing redundant links." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/crates/domain/src/iam_conversation_attachments.rs>,
+    tx:verification "Signed session, model, chat attachment and browser artifact link fixtures cover SQLite and local workerd. The browser tests isolate legacy controls and check stale state reset and opt-in rejection. The archive view uploaded 1,048,593 bytes in two chunks, linked the object to a ticket and a graph revision and reconciled a lost reply in 3.353 seconds on SQLite and 0.297 seconds on warm local workerd. At 24c276e7 the browser fixture waited one animation frame before checking for stale attachments after stopping chat. Both hosts passed, with the same transfer and reconciliation taking 2.810 seconds on SQLite and 0.821 seconds on local workerd. The documented SPARQL query returned the same 3,058 navigation pairs before and after removing redundant links." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/719>,
+        <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/crates/domain/src/iam_conversation_attachments.rs>,
         <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/crates/domain/src/iam_attachment_models.rs>,
         <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/crates/domain/assets/workspace-attachments.js>,
         <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/crates/domain/assets/agent-chat.js>,
@@ -1155,7 +1158,7 @@ tx:conversationAttachmentsChange a tx:Change ;
         <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/crates/worker/src/conversation_attachments.rs>,
         <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/qa/iam_agent_sessions.py>,
         <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/qa/iam_attachment_models.py>,
-        <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/qa/iam_chat_attachments.py>,
+        <https://github.com/Epiphytic/tixology/blob/24c276e7e3b15e4802ed1f4b143c9a1bb2ae01be/qa/iam_chat_attachments.py>,
         <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/qa/artifact_links.py>,
         <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/docs/workspace-attachments.md>,
         <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/docs/agent-conversations.md#conversation-attachments>,
