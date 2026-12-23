@@ -942,11 +942,12 @@ tx:ciCommandDriverChange a tx:PullRequest ;
     tx:workItem "CI-10" ;
     tx:follows tx:ciReceiptAdmissionChange, tx:lockedCiRunnerChange ;
     tx:affects tx:ticketCheckContract, tx:ticketCiState, tx:ciCommandDriver, tx:ciReceiptAdmission, tx:cliReleasePublication, tx:migrations, tx:repositoryOntologies ;
-    rdfs:comment "Journal the reserved attempt and signed receipt so recovery can resume delivery without repeating a command. Acknowledge cancellation after guest cleanup. Require verified passes for successful completion and allow authorized retries of failed checks. Include daemon dependencies in release input checks. Record the merges of PRs 681 and 682. Combine comments on the same subjects to recover 100 specification statements while preserving each paragraph and link." ;
-    tx:verification "36 driver and runner tests including cancellation acknowledgement, 21 domain action tests and the agentd listener and library checks passed. Release dep-info verification passed. The Podman run took 0.790 seconds. The signed local workerd fixture ran with Podman and agentd using a disposable QA signer in place of the OS profile signer." ;
+    rdfs:comment "Journal the reserved attempt and signed receipt so recovery can resume delivery without repeating a command. Acknowledge cancellation after guest cleanup. Sign a retryable timeout when the lease reserve stops execution. Require verified passes for successful completion and allow authorized retries of failed checks. Include daemon dependencies in release input checks. Record the merges of PRs 681 and 682. Combine comments on the same subjects to recover 100 specification statements while preserving each paragraph and link." ;
+    tx:verification "37 driver and runner tests including cancellation acknowledgement, 21 domain action tests and the agentd listener and library checks passed. Release dep-info verification passed. The Podman run took 0.790 seconds. The signed local workerd fixture ran with Podman and agentd using a disposable QA signer in place of the OS profile signer." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/683>,
-        <https://github.com/Epiphytic/tixology/blob/61a13a35276e48e7f00df3786a25630561435f66/.devcontainer/tix-ci/driver.py>,
-        <https://github.com/Epiphytic/tixology/blob/61a13a35276e48e7f00df3786a25630561435f66/docs/checks/local-signing.md>,
-        <https://github.com/Epiphytic/tixology/blob/61a13a35276e48e7f00df3786a25630561435f66/migrations/0147_ticket_ci_completion.sql>,
-        <https://github.com/Epiphytic/tixology/blob/61a13a35276e48e7f00df3786a25630561435f66/qa/ticket_ci_receipts.py>,
-        <https://github.com/Epiphytic/tixology/blob/61a13a35276e48e7f00df3786a25630561435f66/.github/scripts/test_release_inputs.py> .
+        <https://github.com/Epiphytic/tixology/blob/6082e9ee28c4624f69956c73e00ca31a7ad0aed9/.devcontainer/tix-ci/driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/6082e9ee28c4624f69956c73e00ca31a7ad0aed9/.devcontainer/tix-ci/test_driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/6082e9ee28c4624f69956c73e00ca31a7ad0aed9/docs/checks/local-signing.md>,
+        <https://github.com/Epiphytic/tixology/blob/6082e9ee28c4624f69956c73e00ca31a7ad0aed9/migrations/0147_ticket_ci_completion.sql>,
+        <https://github.com/Epiphytic/tixology/blob/6082e9ee28c4624f69956c73e00ca31a7ad0aed9/qa/ticket_ci_receipts.py>,
+        <https://github.com/Epiphytic/tixology/blob/6082e9ee28c4624f69956c73e00ca31a7ad0aed9/.github/scripts/test_release_inputs.py> .
