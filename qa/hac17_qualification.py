@@ -91,12 +91,22 @@ def marked_processes(pids, marker):
 
 
 def same_birth(pid, birth):
-    try:
-        value = subprocess.run(["ps", "-p", str(pid), "-o", "lstart="], text=True,
-                               capture_output=True, timeout=2)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return " ".join(value.stdout.split()) == birth
+    for _ in range(3):
+        try:
+            value = subprocess.run(["ps", "-p", str(pid), "-o", "lstart="], text=True,
+                                   capture_output=True, timeout=2, env={**os.environ, "LC_ALL":"C"})
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if value.returncode == 0:
+            return " ".join(value.stdout.split()) == birth
+        if value.returncode == 1 and not value.stdout and not value.stderr:
+            return False
+    raise RuntimeError("could not verify fixture process identity")
+
+
+def group_members(group):
+    output = subprocess.check_output(["ps", "-ax", "-o", "pid=,pgid="], text=True, timeout=5)
+    return {pid for pid, pgid in (map(int, line.split()) for line in output.splitlines()) if pgid == group}
 
 
 def bounded(command, env, directory, timeout, *, cwd=ROOT):
@@ -119,6 +129,9 @@ def bounded(command, env, directory, timeout, *, cwd=ROOT):
                 live.add(pid)
             if inspect_orphans:
                 candidates = {pid for pid, row in table.items() if pid not in existing and row.rss > 0}
+                live |= group_members(child.pid) & candidates
+                # A fast detached child can only be recovered if ancestry was
+                # observed or the OS exposes its inherited fixture marker.
                 live |= marked_processes(candidates - live, marker)
             while True:
                 descendants = {pid for pid, row in table.items() if row.parent in live}
@@ -162,18 +175,34 @@ def bounded(command, env, directory, timeout, *, cwd=ROOT):
             def remaining():
                 nonlocal sample_failed
                 child.poll()
-                try:
-                    return sample(inspect_orphans=True)
-                except (OSError, ValueError, subprocess.SubprocessError):
-                    sample_failed = True
-                    return {pid for pid, birth in seen.items() if same_birth(pid, birth)}
+                for _ in range(3):
+                    try:
+                        return sample(inspect_orphans=True)
+                    except (OSError, ValueError, subprocess.SubprocessError):
+                        sample_failed = True
+                        if child.poll() is None:
+                            try:
+                                os.killpg(child.pid, signal.SIGINT)
+                            except ProcessLookupError:
+                                pass
+                        sleep(.05)
+                verified = set()
+                for pid, birth in seen.items():
+                    try:
+                        if same_birth(pid, birth):
+                            verified.add(pid)
+                    except RuntimeError:
+                        # The result stays failed. Continue cleaning identities
+                        # that can still be verified.
+                        pass
+                return verified
 
             found = remaining()
             leaked = bool(found) and not interrupted and child.returncode == 0
             for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
                 # The fixture owns a new process group. Keep that cleanup
                 # available when the process information sampler fails.
-                if child.poll() is None or sample_failed:
+                if child.poll() is None:
                     try:
                         os.killpg(child.pid, sig)
                     except ProcessLookupError:
@@ -303,7 +332,11 @@ def build_inputs(args, stack, tools):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog=("A detached child can escape identification if its ancestry was never sampled "
+                "and its inherited fixture marker is hidden by the OS or cleared by the child."),
+    )
     for option in ("native", "cli", "broker", "conversation-cli"):
         parser.add_argument("--" + option, type=executable)
     parser.add_argument("--worker-config", type=lambda path: str(Path(path).resolve(strict=True)))

@@ -4,6 +4,8 @@ from io import StringIO
 from pathlib import Path
 from subprocess import TimeoutExpired
 from unittest.mock import patch
+import os
+import signal
 import sys
 import tempfile
 import unittest
@@ -72,6 +74,57 @@ Path(sys.argv[1]).write_text(" ".join(str(process.pid) for process in processes)
                         os.kill(pid, signal.SIGKILL)
             for pid in map(int, record.read_text().split()):
                 self.assertNotIn(pid, snapshot())
+
+    def test_fast_exit_same_group_without_visible_marker(self):
+        with tempfile.TemporaryDirectory(prefix="h17-", dir="/tmp") as temp:
+            root = Path(temp)
+            record = root / "child"
+            try:
+                with patch("hac17_qualification.marked_processes", return_value=set()):
+                    with self.assertRaisesRegex(RuntimeError, "live descendant"):
+                        bounded(["/bin/sh", "-c", '/bin/sleep 60 & printf "%s" "$!" > "$1"',
+                                 "fixture", str(record)], fixture_environment(root), root, 10)
+                self.assertFalse(int(record.read_text()) in snapshot(), "fixture child is still alive")
+            finally:
+                if record.exists() and (pid := int(record.read_text())) in snapshot():
+                    os.kill(pid, signal.SIGKILL)
+
+    def test_single_final_snapshot_timeout_retries_detached_discovery(self):
+        with tempfile.TemporaryDirectory(prefix="h17-", dir="/tmp") as temp:
+            root = Path(temp)
+            record = root / "child"
+            code = """
+from pathlib import Path
+import subprocess, sys
+child = subprocess.Popen([sys.executable, "-c", "from time import sleep; sleep(60)"], start_new_session=True)
+Path(sys.argv[1]).write_text(str(child.pid))
+"""
+            original = snapshot()
+            failed = False
+
+            def late_snapshot():
+                nonlocal failed
+                if record.exists() and not failed:
+                    failed = True
+                    raise TimeoutExpired("ps", 5)
+                return snapshot() if failed else original
+
+            try:
+                with patch("hac17_qualification.snapshot", side_effect=late_snapshot):
+                    with self.assertRaises(RuntimeError):
+                        bounded([sys.executable, "-c", code, str(record)], fixture_environment(root), root, 10)
+                self.assertFalse(int(record.read_text()) in snapshot(), "fixture child is still alive")
+            finally:
+                if record.exists() and (pid := int(record.read_text())) in snapshot():
+                    os.kill(pid, signal.SIGKILL)
+
+    def test_same_birth_retries_timeout(self):
+        from hac17_qualification import same_birth
+        with patch("hac17_qualification.subprocess.run", side_effect=[
+            TimeoutExpired("ps", 2), SimpleNamespace(returncode=0, stdout="fixture birth", stderr=""),
+        ]) as ps:
+            self.assertTrue(same_birth(123, "fixture birth"))
+            self.assertEqual(ps.call_count, 2)
 
     def test_snapshot_timeout_does_not_skip_cleanup(self):
         with tempfile.TemporaryDirectory(prefix="h17-", dir="/tmp") as temp:
