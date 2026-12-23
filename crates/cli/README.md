@@ -1071,10 +1071,14 @@ the installation, and up to 32 active sessions per account.
 
 Passkeys can sign in only while their account holds current deployment
 authority. On a standalone server, only the configured operator can register
-and sign in. Revoking a passkey signs out every browser session for that
-account at the current origin. Supply the credential's base64url ID from the
-registration handoff's `credential.id` field, rather than its displayed
-fingerprint. Use a Nostr authorization over the exact JSON body and URL. For
+and sign in. Revoking a passkey ends sessions started with that credential
+and any sessions for the same account and origin that predate credential
+attribution. Use the base64url credential ID from the registration handoff's
+`credential.id` field. If the handoff is unavailable, sign
+`POST /v1/passkeys/inventory` with `{"account":"<account-public-key>"}` to find
+the ID. See [device enrollment and recovery](../../docs/iam-devices.md) for
+inventory fields and device-wide revocation. Use a Nostr authorization over
+the exact JSON body and URL. For
 example, with the local `tixology-sign` helper configured for the account:
 
 ```sh

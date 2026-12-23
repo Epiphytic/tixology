@@ -224,3 +224,32 @@ BEFORE DELETE ON deployment_iam_decisions
 BEGIN
     SELECT RAISE(ABORT,'IAM decision audit is immutable');
 END;
+
+-- A device proof contains only public principals and a consumed signed event ID.
+CREATE TABLE IF NOT EXISTS deployment_device_proofs (
+    device TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    generation INTEGER NOT NULL REFERENCES deployment_anchors(generation),
+    event_id TEXT,
+    expires_at INTEGER NOT NULL,
+    PRIMARY KEY(device, owner)
+) STRICT;
+CREATE INDEX IF NOT EXISTS deployment_device_proofs_expiry ON deployment_device_proofs(expires_at);
+CREATE INDEX IF NOT EXISTS deployment_device_proofs_owner ON deployment_device_proofs(owner, expires_at);
+
+-- Device identity is never reused across deployment generations.
+CREATE TABLE IF NOT EXISTS deployment_devices (
+    device TEXT PRIMARY KEY,
+    owner TEXT NOT NULL CHECK(owner <> device),
+    generation INTEGER NOT NULL,
+    grant_id TEXT NOT NULL,
+    proof_event_id TEXT NOT NULL,
+    enrolled_at INTEGER NOT NULL,
+    enrolled_by TEXT NOT NULL,
+    enrollment_event_id TEXT NOT NULL,
+    revoked_at INTEGER,
+    revoked_by TEXT,
+    revocation_event_id TEXT,
+    FOREIGN KEY(generation, grant_id) REFERENCES deployment_grants(generation, id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS deployment_devices_owner ON deployment_devices(owner, enrolled_at);

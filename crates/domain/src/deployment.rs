@@ -1,5 +1,7 @@
 #[path = "iam_decisions.rs"]
 pub(super) mod iam_decisions;
+#[path = "iam_devices.rs"]
+mod iam_devices;
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -759,14 +761,31 @@ fn commit_revocation(
     })
 }
 
-fn revoke_key(
+fn protected_revocation_target(
     operation: &Operation<'_>,
     generation: i64,
     cold: &str,
     key: &str,
-) -> Result<Value, Failure> {
+) -> Result<bool, Failure> {
+    Ok(key == cold
+        || !operation
+            .query(
+                &format!(
+                    "SELECT 1 FROM deployment_grants g WHERE g.generation=?1 AND g.recipient=?2
+             AND (g.parent_id IS NULL OR ({NAMED_SUPERUSER})) LIMIT 1"
+                ),
+                &[json!(generation), json!(key)],
+            )?
+            .is_empty())
+}
+
+fn require_key_revocation(
+    operation: &Operation<'_>,
+    generation: i64,
+    cold: &str,
+    key: &str,
+) -> Result<(), Failure> {
     let req = operation.req;
-    operation.parse_empty()?;
     validate_principal(key)?;
     if req.principal != cold
         && (key == cold
@@ -796,11 +815,25 @@ fn revoke_key(
     {
         return Err(Failure::forbidden());
     }
+    Ok(())
+}
+
+fn revoke_key(
+    operation: &Operation<'_>,
+    generation: i64,
+    cold: &str,
+    key: &str,
+) -> Result<Value, Failure> {
+    let req = operation.req;
+    operation.parse_empty()?;
+    require_key_revocation(operation, generation, cold, key)?;
+    operation.consume_event()?;
     if !revoked(operation.db, key)? {
         revoke(operation.db, generation, cold, key, req.now)?;
         // The configured cold root can intentionally shut down its whole generation.
         if key != cold {
             ensure_superuser(operation, generation)?;
+            iam_devices::record_revocation(operation, key)?;
         }
     }
     Ok(json!({"principal": key, "revoked": true}))
@@ -902,19 +935,32 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
             body: json!({"cold_root": cold, "cold_revoked": cold_revoked, "epoch": epoch, "epoch_initialized": epoch_initialized}),
         });
     }
+    if req.route == "/devices" || req.route.starts_with("/devices/") {
+        if req.now > req.valid_until {
+            return Err(Failure::new(401, "authentication event expired"));
+        }
+        if cold_revoked || revoked(db, &req.principal)? || !is_nostr_principal(&req.principal) {
+            return Err(Failure::forbidden());
+        }
+        return iam_devices::dispatch(&operation, generation, cold);
+    }
     if req.method != "POST" {
         return Err(Failure::new(404, "route not found"));
     }
     if cold_revoked || revoked(db, &req.principal)? || !is_nostr_principal(&req.principal) {
         return Err(Failure::forbidden());
     }
-    operation.consume_event()?;
     let segments: Vec<_> = req
         .route
         .strip_prefix('/')
         .unwrap_or_default()
         .split('/')
         .collect();
+    if let ["keys", key, "revoke"] = segments.as_slice() {
+        return revoke_key(&operation, generation, cold, key)
+            .map(|body| Reply { status: 200, body });
+    }
+    operation.consume_event()?;
     let mut grant = match segments.as_slice() {
         [
             "secrets",
@@ -931,10 +977,6 @@ pub fn dispatch_deployment(db: &dyn Db, req: &Request, cold: &str) -> Result<Rep
         ["grants"] => delegate(&operation, generation, cold)?,
         ["roles"] => return enroll_role(&operation, generation, cold),
         ["grants", id, "revoke"] => return revoke_grant(&operation, generation, cold, id),
-        ["keys", key, "revoke"] => {
-            return revoke_key(&operation, generation, cold, key)
-                .map(|body| Reply { status: 200, body });
-        }
         _ => return Err(Failure::new(404, "route not found")),
     };
     insert(db, &mut grant, req.now)?;

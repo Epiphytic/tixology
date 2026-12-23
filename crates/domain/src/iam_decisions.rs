@@ -139,7 +139,9 @@ impl Ledger<'_> {
         let request = iam::pending_handoff(op.db, self.origin, proof.handoff(), op.req.now)?;
         let requested: Requested =
             serde_json::from_value(request["request"].clone()).map_err(|_| Failure::internal())?;
-        if requested.principal == op.req.principal || revoked(op.db, &requested.principal)? {
+        if iam_devices::same_owner(op, &op.req.principal, &requested.principal)?
+            || revoked(op.db, &requested.principal)?
+        {
             return Err(not_found());
         }
         let mask = action_mask(&requested.permissions)?;
@@ -389,7 +391,9 @@ impl Ledger<'_> {
         let rows = op.query(
             "SELECT request_id,request_sha256,document,state,created_at,expires_at,decided_at,principal
              FROM deployment_iam_requests WHERE origin=?1 AND project=?2 AND state='pending'
-             AND request_id>?3 AND expires_at>?4 AND principal<>?5
+             AND request_id>?3 AND expires_at>?4
+             AND coalesce((SELECT owner FROM deployment_devices WHERE device=principal),principal)
+                 <>coalesce((SELECT owner FROM deployment_devices WHERE device=?5),?5)
              ORDER BY request_id LIMIT ?6",
             &[json!(self.origin), json!(input.project), json!(input.after.unwrap_or_default()),
               json!(op.req.now), json!(op.req.principal), json!(iam::PROJECT_PENDING_LIMIT)],

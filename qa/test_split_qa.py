@@ -126,6 +126,7 @@ class SplitQA(unittest.TestCase):
             self.assertEqual(ordinary.count("qa/run.py --host " + host), 1)
             self.assertEqual(ordinary.count("qa/deployment.py " + host), 1)
             self.assertEqual(ordinary.count("qa/iam_requests.py --host " + engine), 1)
+            self.assertEqual(ordinary.count("qa/iam_devices.py --host " + engine), 1)
             for fixture in ("fixture_overlap.py", "local.py"):
                 self.assertEqual(ordinary.count("crates/worker/tests/" + fixture), int(host == "worker"))
             self.assertEqual(commands("preview-" + host).strip().splitlines(), [
