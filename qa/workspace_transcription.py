@@ -289,6 +289,7 @@ def exercise(origin, signer, cli=None):
                         break
                     assert time() < until, "interrupted CLI orphaned adapter"
                     sleep(.05)
+                assert json.loads(command("status", interrupted_job["id"]))["state"] == "retry"
 
 
 if __name__ == "__main__":
