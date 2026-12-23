@@ -54,12 +54,14 @@ A worker signs only the following operations under
 | Mode | Operation | Request |
 | --- | --- | --- |
 | Any | `GET /nodes/{id}` | Read scoped node metadata |
-| Read/write or admin | `POST /nodes` | Create a task or specification with `id`, `path` and `title` |
+| Read/write or admin | `POST /nodes` | Create a task or specification with `path` and `title` |
 | Read/write or admin | `PATCH /nodes/{id}` | Change `title` using `expected_version` |
 | Admin | `PUT /priority/{id}` | Change task `priority` using `expected_version` |
 
-Worker-created tasks require human acceptance before they can enter the ready
-queue. The API excludes ordinary project mutations and keeps the worker outside
+The project assigns node IDs for worker creation. Worker-created tasks require
+human acceptance before they can enter the ready queue. If a signed project
+policy requires duplicate reconciliation, task creation goes through human
+review instead of exposing duplicate candidates to the session. The API excludes ordinary project mutations and keeps the worker outside
 uploads, secrets, CI, workflow operations, grants, and lease actions. Out-of-scope
 nodes have the same response as missing nodes. Project and role permissions are
 checked independently for the human and any enrolled device. An admin-mode
@@ -99,3 +101,6 @@ uv run --no-project --with playwright==1.66.1 python -B qa/iam_agent_sessions.py
 The fixture uses a synthetic Chrome passkey and distinct fixture signing keys.
 It covers review, proof, confirmation, scope isolation, pending task creation,
 watch delivery, cancellation, replay, downgrade, revocation, and logout.
+
+On the local development host, 30 signed session reads took 1.070 seconds on
+debug Native SQLite and 0.479 seconds on release workerd with the final fixture.

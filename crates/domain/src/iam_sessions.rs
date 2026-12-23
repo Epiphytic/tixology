@@ -600,7 +600,7 @@ pub fn authorize_agent_session(
     let needed = match req.method.as_str() {
         "GET" => Mode::ReadOnly,
         "PUT" if manifest.mode == Mode::Admin => Mode::Admin,
-        "POST" | "PATCH" if manifest.mode != Mode::ReadOnly => Mode::ReadWrite,
+        "POST" | "PATCH" if manifest.mode != Mode::ReadOnly => manifest.mode,
         _ => return Err(Failure::forbidden()),
     };
     require_device(db, generation, &human, &manifest.device, req.now)?;
@@ -687,7 +687,6 @@ fn allowed_operation(method: &str, route: &str) -> bool {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CreateTitle {
-    id: String,
     path: String,
     title: String,
 }
@@ -724,7 +723,7 @@ fn check_project_scope(
             tree,
             path,
             action,
-            op.req.method == "PUT",
+            op.req.method != "GET" && access.mode == Mode::Admin,
         )?
         .ok_or_else(Failure::forbidden)?;
         if access.human == access.device {
@@ -782,8 +781,13 @@ pub fn dispatch_agent_session_project(
                 return Err(Failure::forbidden());
             }
             check_project_scope(&op, access, &body.path, WRITE)?;
+            let id = op
+                .query("SELECT 'session-' || lower(hex(randomblob(16))) AS id", &[])?
+                .pop()
+                .and_then(|row| row["id"].as_str().map(str::to_owned))
+                .ok_or_else(Failure::internal)?;
             op.insert_session_node(tixology::Node {
-                id: body.id,
+                id,
                 path: body.path,
                 title: body.title,
             })

@@ -424,19 +424,19 @@ impl Store {
         let session = session.to_owned();
         let path = self.path(project);
         if !path.try_exists()? {
-            return Ok(Err(project_failure(404, "project not found")));
+            return Ok(Err(missing_project(&request.method)));
         }
         let mut connection = open_project(&path, OPEN_PROJECT)?;
         self.migrate_project(&mut connection, &path)?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        match self.reconcile_project(&Sqlite(&transaction), project) {
+        let projection = match self.reconcile_project(&Sqlite(&transaction), project) {
             Ok(Projection::Pending) => {
                 transaction.commit()?;
                 return Ok(Err(synchronization_pending()));
             }
             Err(failure) => return Ok(Err(failure)),
-            _ => {}
-        }
+            Ok(projection) => projection,
+        };
         let result = self.authority_transaction(|ledger| {
             request.now = crate::unix_seconds();
             let access = tixology_domain::authorize_agent_session(
@@ -452,7 +452,11 @@ impl Store {
         });
         match result {
             Ok(Ok(reply)) => {
-                self.commit_changes(transaction, &path)?;
+                if request.method != "GET" || projection == Projection::Changed {
+                    self.commit_changes(transaction, &path)?;
+                } else {
+                    transaction.commit()?;
+                }
                 Ok(Ok(reply))
             }
             Ok(Err(failure)) | Err(failure) => Ok(Err(failure)),

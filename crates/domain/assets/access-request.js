@@ -309,13 +309,17 @@ async function authorized(method, path, data, account, credentials = "omit") {
   });
 }
 
-function clearAgentSession() {
+function clearAgentReview() {
   agentSessionReview = undefined;
-  activeAgentSession = undefined;
   byId("agent-session-open").reset();
   byId("agent-session-manifest").value = "";
-  byId("agent-session-id").value = "";
   byId("agent-session-open").hidden = true;
+}
+
+function clearAgentSession() {
+  clearAgentReview();
+  activeAgentSession = undefined;
+  byId("agent-session-id").value = "";
   byId("agent-session-active").hidden = true;
 }
 
@@ -366,7 +370,7 @@ form("agent-session-review", async data => {
     }
   }
   if (Object.keys(projects).length === 0) throw new Error("Select at least one project.");
-  clearAgentSession();
+  clearAgentReview();
   const version = homeAccountVersion;
   const reviewed = await authorized("POST", "/v1/passkeys/agent-sessions/review", {
     origin: location.origin, human: account, device: account, worker,
@@ -381,6 +385,7 @@ form("agent-session-review", async data => {
 });
 
 form("agent-session-open", async data => {
+  if (activeAgentSession) throw new Error("Cancel the active session before opening another.");
   if (!agentSessionReview) throw new Error("Review the session access first.");
   const version = homeAccountVersion;
   const opened = await authorized("POST", "/v1/passkeys/agent-sessions/open", {

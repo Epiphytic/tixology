@@ -26,7 +26,7 @@ DEPLOYMENT = "/v1/deployment"
 
 
 @contextmanager
-def watch_creation(origin, listener, signer, project, node):
+def watch_creation(origin, listener, signer, project, node_path):
     address = urlsplit(listener)
     path = f"/projects/{project}/watch?branch=/task/allowed/"
     auth = signature(signer, origin, "GET", path, None, 3)
@@ -47,7 +47,7 @@ def watch_creation(origin, listener, signer, project, node):
             assert opcode == 0x81
             if length == 126:
                 length = int.from_bytes(stream.read(2), "big")
-            assert json.loads(stream.read(length))["id"] == node
+            assert json.loads(stream.read(length))["path"] == node_path
 
 
 def exercise(browser, origin, listener, signer, profile=False):
@@ -144,6 +144,10 @@ def exercise(browser, origin, listener, signer, profile=False):
         send("GET", f"/projects/work/agent-session/{read}/secrets", actor=20, status=403)
         send("GET", "/projects/work/nodes/record", actor=20, status=403)
         send("POST", DEPLOYMENT + "/grants", {}, 20, 403)
+        form.get_by_role("button", name="Review exact access").click()
+        expect(page.locator("#agent-session-open")).to_be_visible()
+        expect(page.locator("#agent-session-cancel")).to_be_visible()
+        assert page.locator("#agent-session-id").input_value() == read
         page.get_by_role("button", name="Cancel session").click()
         expect(page.locator("#agent-session-active")).to_be_hidden()
         send("GET", target, actor=20, status=403)
@@ -165,12 +169,19 @@ def exercise(browser, origin, listener, signer, profile=False):
         write = open_session(22, {"work": ["/task/allowed/"], "second": ["/task/allowed/"]}, "read-write")
         lane = f"/projects/work/agent-session/{write}"
         second = lane.replace("/work/", "/second/")
-        with watch_creation(origin, listener, signer, "work", "new"):
-            send("POST", lane + "/nodes", {"id": "new", "path": "/task/allowed/new/", "title": "New"}, 22, 201)
+        one = {"path": "/task/allowed/new/", "title": "outside"}
+        hidden_id = send("POST", lane + "/nodes", {**one, "id":"outside"}, 22, 400)
+        assert hidden_id == send("POST", lane + "/nodes", {**one, "id":"missing"}, 22, 400)
+        send("POST", lane.replace("/work/", "/never-initialized/") + "/nodes", one, 22, 403)
+        with watch_creation(origin, listener, signer, "work", one["path"]):
+            created = send("POST", lane + "/nodes", one, 22, 201)
+            assert created["id"].startswith("session-")
+            assert "duplicates" not in created and "document" not in created
+        new = created["id"]
         ready = send("GET", "/projects/work/tasks/ready", actor=3)
-        assert "new" not in {row["id"] for row in ready}, ready
-        send("POST", "/projects/work/tasks/new/accept", {}, actor=3)
-        assert "new" in {row["id"] for row in send("GET", "/projects/work/tasks/ready", actor=3)}
+        assert new not in {row["id"] for row in ready}, ready
+        send("POST", f"/projects/work/tasks/{new}/accept", {}, actor=3)
+        assert new in {row["id"] for row in send("GET", "/projects/work/tasks/ready", actor=3)}
         send("PATCH", second + "/nodes/record", {"expected_version": 1, "title": "Edited"}, 22)
         send("PATCH", lane + "/nodes/record", {
             "expected_version": 1, "title": "Smuggled", "document": {"workflow": "unsafe"},
@@ -242,6 +253,21 @@ def exercise(browser, origin, listener, signer, profile=False):
         send("GET", device_route, actor=25)
         send("POST", DEPLOYMENT + f"/devices/{device}/revoke", {})
         send("GET", device_route, actor=25, status=403)
+
+        send("POST", "/projects/second/nodes", {
+            "id":"hidden-policy", "path":"/task/excluded/policy/", "title":"Hidden policy duplicate",
+        }, 3, 201)
+        send("POST", "/projects/second/rules/guard/promote", {
+            "expected_revision":0, "selector":{"project":"second"},
+            "lifecycle":{"block_duplicate_submission":True},
+        }, 3, 201)
+        blocked = send("POST", second + "/nodes", {
+            "path":"/task/allowed/blocked/", "title":"Hidden policy duplicate",
+        }, 22, 409)
+        assert blocked == send("POST", second + "/nodes", {
+            "path":"/task/allowed/blocked/", "title":"Different proposed title",
+        }, 22, 409)
+        assert blocked == {"error":"project policy requires human review before submission"}
 
         assert context.request.post(origin + "/v1/passkeys/logout").status == 200
         send("GET", second + "/nodes/record", actor=22, status=403)
