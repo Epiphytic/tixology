@@ -52,6 +52,15 @@ def fixture_environment(directory):
                PYTHONPATH=str(ROOT / "crates/native/scripts"))
     for key in ("XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"):
         env[key] = str(directory / key.lower())
+    if sys.platform == "darwin":
+        worker_cache = Path.home() / "Library/Caches/worker-build"
+        fixture_cache = directory / "Library/Caches/worker-build"
+    else:
+        worker_cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "worker-build"
+        fixture_cache = Path(env["XDG_CACHE_HOME"]) / "worker-build"
+    if worker_cache.is_dir():
+        fixture_cache.parent.mkdir(parents=True)
+        fixture_cache.symlink_to(worker_cache.resolve(), target_is_directory=True)
     return env
 
 
