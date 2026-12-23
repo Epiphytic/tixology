@@ -70,6 +70,7 @@
     }
     for (const id of ["chat-review-mode", "chat-expiry"]) byId(id).textContent = "";
     byId("chat-start").reset();
+    byId("chat-project-label").hidden = true;
     resetHistory();
     save();
     for (const id of ["chat-start", "chat-review", "chat-active", "chat-stop", "chat-access"]) byId(id).hidden = true;
@@ -146,7 +147,9 @@
   async function listProjects() {
     const agent = byId("chat-agent").value;
     const mode = byId("chat-mode").value;
-    options = await signed(sessionApi + "projects", {agent, mode});
+    const found = await signed(sessionApi + "projects", {agent, mode});
+    if (byId("chat-agent").value !== agent || byId("chat-mode").value !== mode) throw obsolete;
+    options = found;
     setOptions("chat-project", Object.keys(options.projects || {}).map(id => [id, id]), byId("chat-project").value);
     byId("chat-project-label").hidden = byId("chat-scope").value !== "one";
   }
@@ -211,6 +214,8 @@
     const target = byId("chat-target").value;
     const branch = byId("chat-branch").value;
     if (state.target === target && state.branch === branch) return;
+    generation += 1;
+    busy = false;
     resetHistory();
     state.target = target;
     state.branch = branch;
