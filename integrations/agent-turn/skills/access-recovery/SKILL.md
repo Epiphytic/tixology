@@ -5,6 +5,25 @@ description: Recover Tix deployment access when a worker must enroll or lacks a 
 
 # Recover Tix access
 
+## Prompt for macOS Keychain access
+
+When a local signer reports a locked login Keychain, use the interactive
+unlock in the operator's logged-in GUI session before asking them to act.
+Check the selected Keychain with `security default-keychain`. For the login
+Keychain run `security unlock-keychain -u "$HOME/Library/Keychains/login.keychain-db"`.
+Tell the operator to enter their password only in the macOS dialog. Never
+request a password in chat or pass it on the command line. Success can be
+silent. Retry the signed read. Unlocking does not grant item access.
+
+For retired workers inspect `tix credentials cleanup-status` and
+`tix credentials gc --dry-run`. Check `tix credentials gc --help` for
+`--interactive`. Run `tix credentials gc --interactive` in a foreground
+operator terminal outside a signing session to request access to audited
+pending items. Verify the requesting binary and item before approving.
+A one-time approval can still leave the second check denied. Preserve
+denied records, check cleanup status again and verify live signing. Never
+broaden Keychain permissions or delete unknown items to clear a warning.
+
 ## Identify the missing access
 
 Use the assignment, target origin, project, and original worker identity.
