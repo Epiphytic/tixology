@@ -66,7 +66,7 @@ def install_browser_signer(page, signer, origin, key, actor, prefix=REQUESTS):
         signed.append(method)
         assert url.startswith(origin + prefix)
         header = signature(signer, origin, method, url.removeprefix(origin),
-                           body.encode() if body is not None else None, actor)
+                           base64.b64decode(body) if body is not None else None, actor)
         return json.loads(base64.b64decode(header.split()[1]))
 
     page.expose_function("fixtureSignRequest", sign_event)
@@ -77,7 +77,12 @@ def install_browser_signer(page, signer, origin, key, actor, prefix=REQUESTS):
       crypto.subtle.digest = async (algorithm, bytes) => {
         const result = await digest(algorithm, bytes);
         const hex = Array.from(new Uint8Array(result), value => value.toString(16).padStart(2, "0")).join("");
-        bodies.set(hex, new TextDecoder().decode(bytes));
+        const data = new Uint8Array(bytes);
+        let binary = "";
+        for (let offset = 0; offset < data.length; offset += 16384) {
+          binary += String.fromCharCode(...data.subarray(offset, offset + 16384));
+        }
+        bodies.set(hex, btoa(binary));
         return result;
       };
       window.nostr = {

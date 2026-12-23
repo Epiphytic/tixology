@@ -1949,6 +1949,30 @@ tx:projectArtifactTransferChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/docs/headless-artifacts.md>,
         <https://github.com/Epiphytic/tixology/blob/6a73422df7da4b49591ff382a3d7259b9ff2c9e6/docs/workspace-artifact-links.md> .
 
+tx:history tx:includes tx:browserRecordingChange .
+
+tx:browserRecordingChange a tx:PullRequest ;
+    tx:number 722 ; tx:state "merged" ;
+    tx:mergeCommit commit:e79b6674a59d4a295036365830b920aa97942908 ;
+    tx:mergedAt "2026-12-23T10:19:02Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/722> ;
+    rdfs:label "feat(workspace): record and attach private audio and video clips" ;
+    tx:workItem "HAC-14" ;
+    tx:follows tx:workspaceMediaChange, tx:conversationAttachmentsChange ;
+    tx:affects tx:browserRecording, tx:workspaceMedia, tx:conversationAttachments, tx:workspaceArtifactLinks, tx:repositoryOntologies ;
+    rdfs:comment "Keep capture and preview local until explicit consent. Reuse signed upload and attachment permissions for both recording modes. Preserve the original request bytes in the browser signing fixture. Isolate recording cleanup from ordinary file retries and keep the active upload preview available after panel close. Record the merge of PR 721." ;
+    tx:verification "After the recording fixture initially failed, Chrome checks at db2a4b19 passed on SQLite and local workerd. The fixture recorded a synthetic tone alone and with Chromium’s fake camera for 1.2 seconds each. It checked permission denial, device loss, oversize rejection, consent and retry after HTTP 503. Both clips were marked sensitive. A second reader saw limited metadata and HTTP 404 on chunk access. The uploader verified the downloaded digest. At 12c326c5 all three interruption regressions passed after initially failing. The browser locked source selection during upload, preserved the preview after panel close and a failed transfer, and kept an ordinary file transfer active on pagehide. Both Makefile Chrome checks passed. From capture start through download verification, SQLite took 2.496 seconds for 5,817 audio bytes and 2.372 seconds for 40,697 audiovisual bytes. Local workerd took 1.780 seconds for 5,817 audio bytes and 1.872 seconds for 39,686 audiovisual bytes." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/722>,
+        <https://github.com/Epiphytic/tixology/blob/12c326c51f61705cd3f820dbad0a1964bf58da95/crates/domain/assets/workspace-attachments.js>,
+        <https://github.com/Epiphytic/tixology/blob/12c326c51f61705cd3f820dbad0a1964bf58da95/qa/iam_browser_recording.py>,
+        <https://github.com/Epiphytic/tixology/blob/db2a4b19e9c55da578b51a075700913f5ef0f06e/crates/domain/assets/workspace-attachments.js>,
+        <https://github.com/Epiphytic/tixology/blob/db2a4b19e9c55da578b51a075700913f5ef0f06e/crates/domain/assets/agent-chat.js>,
+        <https://github.com/Epiphytic/tixology/blob/db2a4b19e9c55da578b51a075700913f5ef0f06e/crates/domain/src/iam_browser.rs>,
+        <https://github.com/Epiphytic/tixology/blob/db2a4b19e9c55da578b51a075700913f5ef0f06e/qa/iam_browser_recording.py>,
+        <https://github.com/Epiphytic/tixology/blob/db2a4b19e9c55da578b51a075700913f5ef0f06e/qa/iam_browser.py>,
+        <https://github.com/Epiphytic/tixology/blob/db2a4b19e9c55da578b51a075700913f5ef0f06e/docs/workspace-attachments.md#record-a-clip>,
+        <https://github.com/Epiphytic/tixology/blob/c76eaf2c35a78732db32b601af30fc6c931ed3e8/Makefile> .
+
 tx:history tx:includes tx:workspaceRetentionPreviewChange .
 
 tx:workspaceRetentionPreviewChange a tx:Change ;
@@ -1957,8 +1981,8 @@ tx:workspaceRetentionPreviewChange a tx:Change ;
     tx:follows tx:buildEvidenceChange ;
     tx:supersedes tx:artifactSourceHoldsChange ;
     tx:affects tx:workspaceRetentionPreview, tx:workspaceArtifacts, tx:workspaceArtifactUploads, tx:buildEvidence, tx:repositoryOntologies ;
-    rdfs:comment "A local scan cannot establish the absence of remote references. Replace automatic collection after the last hold with a preview, preserving source holds and access checks. Distinguish staged uploads from published evidence by the publication media record. Continue reclaiming eligible unfinished uploads. Record the merge of PR 721. Remove 18 parent links duplicated by inverse partOf paths." ;
-    tx:verification "Earlier signed qa/workspace_artifacts.py preview checks passed on SQLite and local workerd. The fixture exercises inherited defaults, overrides, pinning, explicit use, resolution, reopening and 30 signed previews. The media fixture checks derivative protection and the CI fixture checks retained storage with expired read access after the final detach. The documented SPARQL query preserved all 3,071 navigation pairs during link removal." ;
+    rdfs:comment "A local scan cannot establish the absence of remote references. Replace automatic collection after the last hold with a preview, preserving source holds and access checks. Distinguish staged uploads from published evidence by the publication media record. Continue reclaiming eligible unfinished uploads. Record the merge of PR 722. Remove 18 parent links duplicated by inverse partOf paths." ;
+    tx:verification "At 5b712ef9 the signed artifact, media and CI receipt fixtures passed on SQLite and local workerd. The fixture exercises inherited defaults, overrides, pinning, explicit use, resolution, reopening and 30 signed previews. Thirty signed previews took 1,079 ms on SQLite and 267 ms on local workerd. The media fixture checked derivative protection. For a signed 65-chunk, 326,611-byte CI receipt, the restart and deadline phase including deliberate waits took 26.61 and 26.71 seconds respectively. After final detach the expired evidence remained stored but reads returned HTTP 404. The documented SPARQL query preserved all 3,071 navigation pairs during link removal." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/crates/domain/src/workspace_retention.rs>,
         <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/crates/domain/src/workspace_artifacts.rs>,
         <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/crates/domain/src/workspace_uploads.rs>,
@@ -1969,5 +1993,5 @@ tx:workspaceRetentionPreviewChange a tx:Change ;
         <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/qa/workspace_artifacts.py>,
         <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/qa/workspace_media.py>,
         <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/qa/ticket_ci_receipts.py>,
-        <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/docs/workspace-artifact-retention.md>,
+        <https://github.com/Epiphytic/tixology/blob/d9b4b606cfed5b144424bf22164512eb93976616/docs/workspace-artifact-retention.md>,
         <https://github.com/Epiphytic/tixology/blob/5b712ef93b6a97562fe0cea674d7a737db9c747d/docs/ontology/README.md#find-child-capabilities> .

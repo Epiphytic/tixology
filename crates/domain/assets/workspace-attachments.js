@@ -2,6 +2,10 @@
 
 (() => {
   const limit = 16 * 1024 * 1024;
+  const captureLimit = 8 * 1024 * 1024;
+  const captureDuration = 60_000;
+  const captureType = "video/mp4";
+  const stopTracks = stream => stream?.getTracks().forEach(track => track.stop());
   const chunk = 1024 * 1024;
   const encoder = new TextEncoder();
   const hex = bytes => Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -44,17 +48,37 @@
     #selected = new Map();
     #catalog;
     #delegation;
+    #capture;
+    #captureFile;
+    #captureUrl;
+    #recordingTransfer;
+    #navigation = () => {
+      this.#recordingTransfer?.abort();
+      this.#discardCapture();
+    };
 
     connectedCallback() {
+      window.addEventListener("pagehide", this.#navigation);
       if (this.querySelector("section")) return;
       this.innerHTML = `
         <section aria-label="Attachments">
           <h3>Attachments</h3>
           <form>
             <label>Source project<input name="source" required></label>
-            <label>Source type<select name="kind"><option value="file">File</option><option value="url">HTTPS URL reference</option><option value="archive">Existing archive object</option></select></label>
+            <label>Source type<select name="kind"><option value="file">File</option><option value="recording">Record in browser</option><option value="url">HTTPS URL reference</option><option value="archive">Existing archive object</option></select></label>
             <label data-kind="file">File<input name="file" type="file"></label>
             <p data-kind="file">Files up to 16 MiB. Reselect the same file to resume interrupted uploads.</p>
+            <fieldset data-kind="recording" hidden>
+              <legend>Browser recording</legend>
+              <p>Choose a recording type, then grant permission when prompted. Recordings are limited to 60 seconds and 8 MiB.</p>
+              <label>Recording type<select name="captureType"><option value="audio">Microphone only</option><option value="video">Camera and microphone</option></select></label>
+              <button type="button" data-record>Start recording</button>
+              <button type="button" data-stop-record hidden>Stop recording</button>
+              <button type="button" data-discard-record hidden>Discard recording</button>
+              <p role="status" data-record-status></p>
+              <video controls playsinline preload="metadata" aria-label="Recording preview" hidden></video>
+              <label><input name="retainLocation" type="checkbox">Keep the original recording and allow only my signing key to view it, including any sensitive metadata such as location.</label>
+            </fieldset>
             <label data-kind="url" hidden>HTTPS URL<input name="url" type="url"></label>
             <label data-kind="archive" hidden>Archive object ID<input name="archive"></label>
             <div data-kind="archive" hidden>
@@ -103,10 +127,14 @@
       this.#rows = this.querySelector('[aria-label="Attachment previews"]');
       const form = this.querySelector("form");
       form.addEventListener("change", event => {
+        if (event.target === form.elements.kind && event.target.value !== "recording") this.#discardCapture();
         if (event.target === form.elements.catalog && event.target.value) form.elements.archive.value = event.target.value;
         if (event.target === form.elements.source) this.#resetCatalog();
         this.#fields();
       });
+      this.querySelector("[data-record]").addEventListener("click", () => this.#startCapture());
+      this.querySelector("[data-stop-record]").addEventListener("click", () => this.#stopCapture());
+      this.querySelector("[data-discard-record]").addEventListener("click", () => this.#discardCapture("Recording discarded."));
       this.querySelector("[data-browse]").addEventListener("click", () => this.#browse(false));
       this.querySelector("[data-more]").addEventListener("click", () => this.#browse(true));
       form.addEventListener("submit", event => {
@@ -175,6 +203,127 @@
       }
     }
 
+    disconnectedCallback() {
+      window.removeEventListener("pagehide", this.#navigation);
+      this.#navigation();
+    }
+
+    closeCapture() {
+      if (!this.#recordingTransfer) this.#discardCapture();
+    }
+
+    #captureControls(message) {
+      const section = this.querySelector('[data-kind="recording"]');
+      if (message !== undefined) section.querySelector("[data-record-status]").textContent = message;
+      const active = this.#capture;
+      const busy = Boolean(this.#operation);
+      section.querySelector("[data-record]").disabled = busy || !!active || !!this.#captureFile || section.hidden;
+      section.querySelector('[name="captureType"]').disabled = busy || !!active || !!this.#captureFile || section.hidden;
+      section.querySelector("[data-stop-record]").hidden = !active?.recorder || active.stopping;
+      section.querySelector("[data-discard-record]").hidden = !active && !this.#captureFile;
+      section.querySelector("[data-discard-record]").disabled = busy;
+      this.querySelector("[type=submit]").disabled = busy || (!section.hidden && !this.#captureFile);
+    }
+
+    #discardCapture(message = "") {
+      const active = this.#capture;
+      this.#capture = undefined;
+      if (active) {
+        clearTimeout(active.timer);
+        if (active.recorder?.state === "recording") active.recorder.stop();
+        stopTracks(active.stream);
+      }
+      this.#captureFile = undefined;
+      const preview = this.querySelector("video");
+      preview.pause();
+      preview.removeAttribute("src");
+      preview.load();
+      preview.hidden = true;
+      if (this.#captureUrl) URL.revokeObjectURL(this.#captureUrl);
+      this.#captureUrl = undefined;
+      this.querySelector('[name="retainLocation"]').checked = false;
+      this.#captureControls(message);
+    }
+
+    #stopCapture() {
+      const active = this.#capture;
+      if (active?.recorder?.state !== "recording" || active.stopping) return;
+      active.stopping = true;
+      clearTimeout(active.timer);
+      active.recorder.stop();
+      stopTracks(active.stream);
+      this.#captureControls("Preparing recording preview…");
+    }
+
+    async #startCapture() {
+      if (this.#operation || this.#capture || this.#captureFile) return;
+      if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder?.isTypeSupported?.(captureType)) {
+        this.#captureControls("This browser cannot record MP4. Choose File to attach an existing recording.");
+        return;
+      }
+      const video = this.querySelector('[name="captureType"]').value === "video";
+      const active = {chunks:[], size:0};
+      this.#capture = active;
+      this.#captureControls("Waiting for browser permission…");
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({audio:true,video});
+        if (this.#capture !== active) {
+          stopTracks(stream);
+          return;
+        }
+        active.stream = stream;
+        const tracks = stream.getTracks();
+        if (!stream.getAudioTracks().some(track => track.readyState === "live") ||
+            (video && !stream.getVideoTracks().some(track => track.readyState === "live"))) {
+          throw new Error("The selected recording devices are unavailable.");
+        }
+        const codec = video ? 'video/mp4;codecs="avc1.42001f,mp4a.40.2"' : 'video/mp4;codecs="mp4a.40.2"';
+        const recorder = new MediaRecorder(stream,{
+          mimeType:MediaRecorder.isTypeSupported(codec) ? codec : captureType,
+          audioBitsPerSecond:96_000, videoBitsPerSecond:800_000,
+        });
+        active.recorder = recorder;
+        for (const track of tracks) track.addEventListener("ended", () => {
+          if (this.#capture === active && !active.stopping) this.#discardCapture("Recording discarded because a device became unavailable.");
+        }, {once:true});
+        recorder.addEventListener("dataavailable", event => {
+          if (this.#capture !== active || !event.data.size) return;
+          active.size += event.data.size;
+          if (active.size > captureLimit) {
+            this.#discardCapture("Recording exceeded 8 MiB. Try a shorter recording.");
+            return;
+          }
+          active.chunks.push(event.data);
+        });
+        recorder.addEventListener("error", () => {
+          if (this.#capture === active) this.#discardCapture("Recording failed. Try recording again or choose File.");
+        });
+        recorder.addEventListener("stop", () => {
+          if (this.#capture !== active) return;
+          clearTimeout(active.timer);
+          stopTracks(stream);
+          this.#capture = undefined;
+          if (!active.size) {
+            this.#captureControls("The recording was empty. Try recording again.");
+            return;
+          }
+          this.#captureFile = new Blob(active.chunks,{type:captureType});
+          this.#captureUrl = URL.createObjectURL(this.#captureFile);
+          const preview = this.querySelector("video");
+          preview.src = this.#captureUrl;
+          preview.hidden = false;
+          this.#captureControls("Preview ready. Attach or discard this recording.");
+        });
+        recorder.start(250);
+        active.timer = setTimeout(() => this.#stopCapture(), captureDuration);
+        this.#captureControls(video ? "Recording camera and microphone." : "Recording microphone.");
+      } catch (failure) {
+        if (this.#capture === active) this.#discardCapture(failure.name === "NotAllowedError"
+          ? "Recording permission was denied. Check browser permissions or choose File."
+          : "The recording devices could not start. Try again or choose File.");
+      }
+    }
+
     configure(context) {
       this.#context = context;
       this.querySelector("[data-cli-access]").hidden = !context?.thread;
@@ -184,6 +333,7 @@
     }
 
     reset() {
+      this.#discardCapture();
       this.#delegation?.abort();
       this.#delegation = undefined;
       const access = this.querySelector("[data-cli-access]");
@@ -197,6 +347,7 @@
       access.querySelector("[data-cli-result]").textContent = "";
       this.#operation?.abort();
       this.#operation = undefined;
+      this.#recordingTransfer = undefined;
       this.#selected.clear();
       this.#rows.replaceChildren();
       this.querySelector('[aria-label="Destination results"]').replaceChildren();
@@ -223,6 +374,7 @@
         fields.hidden = !form.elements[name].checked;
         for (const control of fields.querySelectorAll("input")) control.disabled = fields.hidden;
       }
+      this.#captureControls();
     }
 
     #resetCatalog() {
@@ -272,20 +424,26 @@
     }
 
     #busy(active) {
-      this.querySelector("[type=submit]").disabled = active;
+      this.querySelector('[name="kind"]').disabled = active;
       this.querySelector("[data-cancel]").hidden = !active;
       this.querySelector("progress").hidden = !active;
+      this.#captureControls();
     }
 
     async #submit(form) {
       if (this.#operation) return;
       const ctl = new AbortController();
       const context = this.#context;
+      const capture = this.#captureFile;
+      const fields = new FormData(form);
+      const kind = fields.get("kind");
+      if (kind === "recording") this.#recordingTransfer = ctl;
       this.#operation = ctl;
       this.#busy(true);
       const error = this.querySelector("[data-error]");
       const status = this.querySelector("[data-progress]");
       error.textContent = "";
+      status.textContent = "";
       this.querySelector("progress").value = 0;
       let reservation;
       let finalized = false;
@@ -299,7 +457,6 @@
       };
       try {
         account = context?.account || await window.nostr?.getPublicKey?.();
-        const fields = new FormData(form);
         const source = id(fields.get("source")?.trim(), "source project");
         if (!["conversation","ticket","ontology"].some(name => fields.has(name))) throw new Error("Choose at least one destination.");
         if (context?.projectWrites === false && (fields.has("ticket") || fields.has("ontology"))) {
@@ -307,7 +464,6 @@
         }
         let artifact;
         let metadata;
-        const kind = fields.get("kind");
         if (context?.projectWrites === false && kind !== "archive"
           && (!context.personal || source !== context.source || !/^home-[0-9a-f]{32}$/.test(source))) {
           throw new Error("A read-only session can attach existing archive objects or upload to its own private home.");
@@ -316,7 +472,15 @@
         let mediaType;
         let url;
         let hash;
-        if (kind === "file") {
+        let mediaOptions;
+        if (kind === "recording") {
+          if (!fields.has("retainLocation")) throw new Error("Consent to retain and view the original recording before attaching it.");
+          mediaOptions = {retain_location:true,display_location:true};
+          if (!(capture?.size > 0 && capture.size <= captureLimit)) throw new Error("Finish a recording before attaching it.");
+          mediaType = capture.type;
+          bytes = await capture.arrayBuffer();
+          hash = await digest(bytes);
+        } else if (kind === "file") {
           const file = fields.get("file");
           if (!(file?.size > 0 && file.size <= limit)) throw new Error("Choose a file from 1 byte to 16 MiB.");
           mediaType = file.type || "application/octet-stream";
@@ -332,7 +496,7 @@
         if (kind === "archive") {
           artifact = id(fields.get("archive"), "archive object ID");
         } else {
-          key = JSON.stringify(["artifact-transfer", account, source, kind, hash, mediaType]);
+          key = JSON.stringify(["artifact-transfer", account, source, kind, hash, mediaType, ...(mediaOptions ? [mediaOptions] : [])]);
           artifact = sessionStorage.getItem(key) || freshId();
           sessionStorage.setItem(key, artifact);
         }
@@ -362,7 +526,7 @@
             }
             if (!snapshot) snapshot = await send("POST", reservation, {
               size:bytes.byteLength,sha256:hash,media_type:mediaType,
-              provenance:"workspace attachment",retention_policy:"workspace",
+              provenance:"workspace attachment",retention_policy:"workspace",media_options:mediaOptions,
             });
             for (let position = snapshot.next_position ?? 0;
                  position * chunk < bytes.byteLength; position += 1) {
@@ -370,7 +534,7 @@
               this.querySelector("progress").value = Math.min(bytes.byteLength,(position+1)*chunk) / bytes.byteLength;
               status.textContent = "Uploaded " + Math.min(bytes.byteLength,(position+1)*chunk) + " of " + bytes.byteLength + " bytes.";
             }
-            metadata = await send("POST", reservation + "/finalize", {});
+            metadata = await send("POST", reservation + "/finalize", mediaOptions ? {media_options:mediaOptions} : {});
           }
           if (metadata.sha256 !== hash) throw new Error("The archived object does not match the selected file.");
         }
@@ -439,6 +603,7 @@
         status.textContent = (incomplete ? "Archived object " : "Attached archive object ") + artifact
           + (incomplete ? ". Retry unfinished destinations." : ".");
         form.elements.lease.value = "";
+        if (kind === "recording" && !incomplete && this.#captureFile === capture) this.#discardCapture("Recording attached.");
       } catch (failure) {
         if (ctl.signal.aborted) {
           if (reservation && !finalized && this.#operation === ctl) {
@@ -458,6 +623,7 @@
       } finally {
         if (this.#operation === ctl) {
           this.#operation = undefined;
+          this.#recordingTransfer = undefined;
           this.#busy(false);
         }
       }
