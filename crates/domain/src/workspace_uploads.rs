@@ -404,6 +404,10 @@ impl<'a> Context<'a> {
         }
         let mut reply = session.progress();
         reply["state"] = json!(&session.state);
+        reply["sha256"] = json!(&session.expected.sha256);
+        reply["media_type"] = json!(&session.expected.media_type);
+        reply["provenance"] = json!(&session.expected.provenance);
+        reply["retention_policy"] = json!(&session.expected.retention_policy);
         reply["next_position"] = json!(self.next_position(&session)?);
         Ok(reply)
     }
@@ -511,7 +515,7 @@ impl<'a> Context<'a> {
         }
         let lookup =
             artifacts::lookup(&self.operation, &session.id)?.ok_or_else(Failure::internal)?;
-        Ok(Some(artifacts::metadata_reply(&lookup.metadata).body))
+        Ok(Some(artifacts::downloadable(&lookup).body))
     }
 
     fn classification_options(&self) -> Result<crate::workspace_media::Options, Failure> {

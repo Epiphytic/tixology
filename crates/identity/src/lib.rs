@@ -313,6 +313,99 @@ pub fn sign(
     NostrSigner(signing_key(secret_hex)?).sign(url, method, body, now, nonce, &auxiliary)
 }
 
+/// Sign a prehashed artifact chunk within an exact project signing scope.
+/// The archive endpoint validates the chunk length and hashes the received bytes.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sign_artifact_chunk(
+    secret_hex: &str,
+    project: &url::Url,
+    target: &url::Url,
+    sha256: [u8; 32],
+    now: i64,
+    nonce: &str,
+) -> Result<String, Error> {
+    if !artifact_chunk_target(project, target) {
+        return Err(Error::Request);
+    }
+    let mut auxiliary = Zeroizing::new([0; 32]);
+    getrandom::fill(auxiliary.as_mut()).map_err(|_| Error::Randomness)?;
+    NostrSigner(signing_key(secret_hex)?).sign_payload(
+        target.as_str(),
+        "PUT",
+        Some(hex::encode(sha256)),
+        now,
+        nonce,
+        &auxiliary,
+    )
+}
+
+/// Check the canonical route allowed for prehashed signing.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn artifact_chunk_target(project: &url::Url, target: &url::Url) -> bool {
+    let Some(project_id) = project
+        .path()
+        .strip_prefix("/projects/")
+        .and_then(|path| path.strip_suffix('/'))
+    else {
+        return false;
+    };
+    if project_id.is_empty()
+        || project_id.contains('/')
+        || target.origin() != project.origin()
+        || target.query().is_some()
+        || target.fragment().is_some()
+        || !target.username().is_empty()
+        || target.password().is_some()
+    {
+        return false;
+    }
+    let Some(path) = target
+        .path()
+        .strip_prefix(project.path())
+        .and_then(|path| path.strip_prefix("artifact-uploads/"))
+    else {
+        return false;
+    };
+    let Some((id, index)) = path.split_once("/chunks/") else {
+        return false;
+    };
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|byte| matches!(byte,b'0'..=b'9' | b'a'..=b'f'))
+        && index
+            .parse::<usize>()
+            .is_ok_and(|value| value < 256 && value.to_string() == index)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn artifact_chunk_digest_proof_matches_only_its_exact_body_and_target() {
+    let project = url::Url::parse("https://example.com/projects/artifacts/").unwrap();
+    let route = "artifact-uploads/0123456789abcdef0123456789abcdef/chunks/1";
+    let target = project.join(route).unwrap();
+    let key = format!("{:064x}", 1);
+    let body = vec![7; 1024 * 1024];
+    let digest = Sha256::digest(&body).into();
+    let proof =
+        sign_artifact_chunk(&key, &project, &target, digest, 100, "artifact-chunk-proof").unwrap();
+    assert!(verify(&proof, target.as_str(), "PUT", &body, 100).is_ok());
+    assert!(verify(&proof, target.as_str(), "PUT", b"altered", 100).is_err());
+    assert!(verify(&proof, target.as_str(), "POST", &body, 100).is_err());
+    let ordinary = project.join("nodes/report").unwrap();
+    assert!(
+        sign_artifact_chunk(
+            &key,
+            &project,
+            &ordinary,
+            digest,
+            100,
+            "artifact-chunk-proof"
+        )
+        .is_err()
+    );
+}
+
 /// A Nostr signing key with no key serialization or raw-signing API.
 /// The platform supplies cryptographic auxiliary randomness per request.
 pub struct NostrSigner(SigningKey);
@@ -337,6 +430,19 @@ impl NostrSigner {
         nonce: &str,
         auxiliary: &[u8; 32],
     ) -> Result<String, Error> {
+        let payload = (!body.is_empty()).then(|| hex::encode(Sha256::digest(body)));
+        self.sign_payload(url, method, payload, now, nonce, auxiliary)
+    }
+
+    fn sign_payload(
+        &self,
+        url: &str,
+        method: &str,
+        payload: Option<String>,
+        now: i64,
+        nonce: &str,
+        auxiliary: &[u8; 32],
+    ) -> Result<String, Error> {
         event_expiry(now)?;
         if url.len() > MAX_HEADER_BYTES || method.len() > MAX_HEADER_BYTES || !valid_nonce(nonce) {
             return Err(Error::Request);
@@ -346,8 +452,8 @@ impl NostrSigner {
             vec!["method".into(), method.into()],
             vec!["nonce".into(), nonce.into()],
         ];
-        if !body.is_empty() {
-            tags.push(vec!["payload".into(), hex::encode(Sha256::digest(body))]);
+        if let Some(digest) = payload {
+            tags.push(vec!["payload".into(), digest]);
         }
         let event = sign_event_with_auxiliary(&self.0, KIND, tags, String::new(), now, auxiliary)?;
         let encoded = NOSTR_BASE64.encode(serde_json::to_vec(&event).map_err(|_| Error::Event)?);

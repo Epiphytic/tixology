@@ -25,6 +25,7 @@ const SOCKET: &str = "TIXOLOGY_SESSION_SOCKET";
 const CAPABILITY: &str = "TIXOLOGY_SESSION_CAPABILITY";
 pub(crate) const INVENTORY: &str = "TIXOLOGY_SESSION_INVENTORY";
 pub(crate) const MAX_LEASES: usize = 128;
+pub(crate) const ARTIFACT_CHUNK: usize = 1024 * 1024;
 const FRAME_LIMIT: usize = MAX_BODY * 5 + 16 * 1024;
 
 #[derive(Subcommand)]
@@ -96,6 +97,10 @@ enum Action {
         url: String,
         method: String,
         body: Vec<u8>,
+    },
+    SignArtifactChunk {
+        url: String,
+        sha256: [u8; 32],
     },
     ReadLease(String),
     RecoveryLease {
@@ -182,6 +187,15 @@ impl Signer {
         method: &str,
         body: &[u8],
     ) -> std::result::Result<Zeroizing<String>, CliError> {
+        if body.len() > MAX_BODY && method == "PUT" && body.len() <= ARTIFACT_CHUNK {
+            use sha2::{Digest, Sha256};
+            return self
+                .exchange(&Action::SignArtifactChunk {
+                    url: url.to_string(),
+                    sha256: Sha256::digest(body).into(),
+                })?
+                .ok_or_else(unavailable);
+        }
         self.exchange(&Action::Sign {
             url: url.to_string(),
             method: method.to_owned(),
@@ -239,7 +253,10 @@ impl Signer {
             )
             && matches!(
                 action,
-                Action::Sign { .. } | Action::Check { .. } | Action::PublicKey
+                Action::Sign { .. }
+                    | Action::SignArtifactChunk { .. }
+                    | Action::Check { .. }
+                    | Action::PublicKey
             )
             && let Some(identity) = endpoint
             && !crate::recovery_budget::duration().is_zero()
@@ -520,6 +537,7 @@ impl<'a> Broker<'a> {
             Action::PublicKey
             | Action::Check { .. }
             | Action::Sign { .. }
+            | Action::SignArtifactChunk { .. }
             | Action::RecoveryLease { .. } => request.profile.as_deref() != Some(self.profile),
             Action::AttachWorker { .. } => request
                 .profile
@@ -622,6 +640,24 @@ impl<'a> Broker<'a> {
                 self.credentials
                     .sign_nostr(&url, method.as_str(), body)
                     .map(Some)
+            }
+            Action::SignArtifactChunk { url, sha256 } => {
+                let target = Url::parse(url).map_err(input_error)?;
+                let Credentials::Nostr(secret) = &self.credentials else {
+                    return Err(unavailable());
+                };
+                let (now, nonce) = crate::auth::signing_inputs()?;
+                tixology_identity::sign_artifact_chunk(
+                    secret,
+                    &self.target.url,
+                    &target,
+                    *sha256,
+                    now,
+                    &nonce,
+                )
+                .map(Zeroizing::new)
+                .map(Some)
+                .map_err(input_error)
             }
             Action::ReadLease(entry) => Ok(self.leases.get(entry).map(|lease| lease.token.clone())),
             Action::RecoveryLease {
@@ -806,6 +842,37 @@ impl Target {
             project: project.to_owned(),
             url,
         })
+    }
+}
+
+#[cfg(test)]
+mod artifact_chunk_tests {
+    use super::*;
+    use tixology_identity::artifact_chunk_target;
+
+    #[test]
+    fn large_frames_sign_only_exact_project_upload_chunks() {
+        let project = Url::parse("https://example.com/projects/work/").unwrap();
+        let id = "0123456789abcdef0123456789abcdef";
+        let route = format!("artifact-uploads/{id}/chunks/0");
+        assert!(artifact_chunk_target(
+            &project,
+            &project.join(&route).unwrap()
+        ));
+        for wrong in [
+            format!("{route}?other=1"),
+            format!("{route}/extra"),
+            format!("{route}0"),
+            format!("artifact-uploads/{id}/chunks/256"),
+            format!("/projects/work2/{route}"),
+            format!("artifacts/{id}/chunks/0"),
+            "artifact-uploads/%2ftask/chunks/0".into(),
+        ] {
+            assert!(
+                !artifact_chunk_target(&project, &project.join(&wrong).unwrap()),
+                "{wrong}"
+            );
+        }
     }
 }
 

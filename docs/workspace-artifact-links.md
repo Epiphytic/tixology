@@ -46,15 +46,29 @@ Graph links bind an exact graph revision. They appear in reverse results while t
 | `GET /artifacts` | Discover source catalog records |
 | `PUT /artifacts/{id}` | Register an artifact in the selected catalog |
 | `GET /artifacts/{id}` | Inspect an artifact |
+| `GET /nodes/{node}/artifact-links` | List visible links on one node |
 | `PUT /nodes/{node}/artifact-links/{link}` | Attach to a ticket or specification node |
 | `GET /nodes/{node}/artifact-links/{link}` | Resolve a node attachment |
 | `POST /nodes/{node}/artifact-links/{link}/reconcile` | Reconcile an interrupted node attachment |
 | `DELETE /nodes/{node}/artifact-links/{link}` | Detach from a node |
+| `GET /ontology-artifact-links?destination=…&graph_source=…&graph_version=…` | List visible links on one exact graph revision |
 | `PUT /ontology-artifact-links/{link}` | Attach to an ontology graph revision |
 | `GET /ontology-artifact-links/{link}` | Resolve a graph attachment |
 | `POST /ontology-artifact-links/{link}/reconcile` | Reconcile an interrupted graph attachment |
 | `DELETE /ontology-artifact-links/{link}` | Detach from a graph |
 | `GET /artifacts/{id}/reverse-links/{destination-project}` | List accessible reverse links in one destination |
+
+Each node or graph page contains up to 16 visible entries under `links`.
+Pass the opaque `after` value as a query parameter with the same target
+until the response returns `null`. Encode each parameter separately.
+Every page checks current source and destination permissions. If the
+destination changes during a read (409), restart listing from the first
+page. If a source is unavailable (503), retry the same page before
+assuming the list is complete.
+
+For [headless file transfers](headless-artifacts.md), repeat the original
+upload reservation with the same media options before resuming. The status
+response alone cannot confirm capture-time and location settings.
 
 A node attachment body is `{"source_project":"source","artifact":"…","relation":"cites"}`. A graph attachment wraps the same body as `artifact_link` and adds `graph`, such as `{"destination":"/spec/research/","graph_source":"notes","graph_version":1}`. Supported relations are `references`, `cites`, `tracked-as`, and `related-to`.
 
