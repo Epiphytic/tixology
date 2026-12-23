@@ -216,3 +216,10 @@ color profiles, can change its appearance. WAV and MP4 previews are unsupported.
 
 Run `uv run qa/workspace_media.py` for SQLite or
 `uv run qa/workspace_media.py --workerd` for workerd with local R2.
+
+On one macOS arm64 local run, the signed fixture finalized a 1,048,759-byte
+PNG split across two archive chunks in 243.9 ms on SQLite with a debug build
+and 18.9 ms on workerd with a release build and local R2. The fixture exercises
+PNG and JPEG preview verification, retention and capture permissions,
+QuickTime/AVI/RAF rejection, inflated output limits, authenticated legacy
+reclassification, and idempotent replay.
