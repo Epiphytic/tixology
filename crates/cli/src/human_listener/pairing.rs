@@ -225,7 +225,7 @@ pub(super) fn pair(
         if let Some(worker) = worker {
             let (_, secret) = prepared(&local.root, &worker)?;
             let runs = local.root.join("runs").join(&worker);
-            if !runs.exists() || retire_requests(&runs, &origin, &secret, true)? {
+            if !runs.exists() || retire_requests(&local.root, &runs, &origin, &secret, true)? {
                 if runs.exists() {
                     fs::remove_dir_all(runs)?;
                 }
