@@ -785,7 +785,9 @@ fn worker_control(
             .ok_or_else(hidden)?;
         let body: Value = serde_json::from_str(required_string(&prompt, "body")?)
             .map_err(|_| Failure::internal())?;
-        return Ok(json!({"conversation":thread,"message":delivery.message,"text":body["text"]}));
+        return Ok(
+            json!({"conversation":thread,"message":delivery.message,"text":body["text"],"attachment_model_version":1}),
+        );
     }
 
     let event: AgentEvent = op.parse()?;

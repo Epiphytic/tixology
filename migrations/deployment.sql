@@ -484,6 +484,9 @@ CREATE TABLE IF NOT EXISTS deployment_conversation_attachments (
     sha256 TEXT,
     media_type TEXT,
     size_bytes INTEGER,
+    sensitive INTEGER,
+    retained INTEGER NOT NULL DEFAULT 0 CHECK (retained IN (0,1)),
+    prepared_until INTEGER,
     owner TEXT NOT NULL,
     revision INTEGER NOT NULL DEFAULT 1,
     detached INTEGER NOT NULL DEFAULT 0 CHECK (detached IN (0,1)),
@@ -494,3 +497,5 @@ CREATE TABLE IF NOT EXISTS deployment_conversation_attachments (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS deployment_conversation_attachments_release
     ON deployment_conversation_attachments(release_at) WHERE release_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS deployment_conversation_attachments_prepare
+    ON deployment_conversation_attachments(prepared_until) WHERE prepared_until IS NOT NULL AND detached=0;
