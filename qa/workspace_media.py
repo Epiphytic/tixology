@@ -137,6 +137,24 @@ def exercise(origin, signer):
     assert safe == png(b"") and b"eXIf" not in safe and GPS not in safe
     assert upload("3", "image/png", png(b""), derivative) == preview
 
+    source_report = "/artifact-retention/" + "1"*32
+    preview_report = "/artifact-retention/" + "3"*32
+    # Retain-only originals have normal catalog metadata, but disallow bytes.
+    assert "pinned" in send("PUT", source_report, {
+        "finished_days":None,"unused_months":None,"pinned":True,
+    })["blockers"]
+    send("POST", source_report + "/use", {})
+    private = send("GET", preview_report, actor=2)
+    assert private == {"id":"3"*32,"kind":"archive_upload","eligible_at":None,
+                       "blockers":["unverified_inventory","derivative"]}
+    send("POST", "/nodes", {"id":"preview-ticket","path":"/task/preview/","title":"Preview"}, expect=201)
+    preview_link = "/nodes/preview-ticket/artifact-links/preview"
+    send("PUT", preview_link, {"source_project":"media","artifact":"3"*32,"relation":"references"},
+         expect=201)
+    report = send("GET", source_report)
+    assert {"unfinished_ticket","source_hold","pinned"}.issubset(report["blockers"]),report
+    assert send("GET", preview_report, actor=2) == private
+
     captured = {"retain_location": True, "capture_time": True}
     photo = upload("7", "image/jpeg", jpeg(), captured)
     capture = "/artifacts/" + "7"*32 + "/capture"

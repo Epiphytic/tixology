@@ -124,6 +124,8 @@ async fn fetch(request: Request, env: Env, _ctx: Context) -> Result<Response> {
             tixology_domain::is_human_home_project(project)
                 || route.starts_with("workspace/mount/")
                 || route.starts_with("agent-session/")
+                || route == "artifact-retention"
+                || route.starts_with("artifact-retention/")
         });
     if private_project
         || path

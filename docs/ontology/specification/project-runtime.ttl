@@ -1320,7 +1320,7 @@ tx:workspaceArtifactUploads a tx:Capability ;
     rdfs:label "Resume and publish authenticated artifact uploads" ;
     tx:partOf tx:workspaceArtifacts ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/workspace/artifacts.md#streaming-uploads> ;
-    rdfs:comment "Reserve the declared size against the project streaming quota. Report the owner's next position. Accept ordered raw chunks of 1 MiB with a shorter final chunk when needed. Count incoming bytes even without a declared length. Accept identical retries and reject conflicting bytes at the same position with HTTP 409. Authenticate each chunk in order and verify file size and SHA-256 before publishing catalog metadata. Inspect media before publication. Block downloads of unclassified legacy streams until classification or owner recovery succeeds. Recheck authority before publication and before returning each authenticated chunk. Skip collection of published build files until both source and legacy hold tables exist. Preserve published build files with legacy, reserved or confirmed attachment holds. Retire eligible abandoned or expired uploads for cleanup and prevent publication or reuse of retired identifiers. Replace retired chunks with zero-byte markers in batches of at most eight keys per upload. Keep the full reservation charged until storage confirms all markers. Reject late conditional writes and reject markers as archive content." ;
+    rdfs:comment "Reserve the declared size against the project streaming quota. Report the owner's next position. Accept ordered raw chunks of 1 MiB with a shorter final chunk when needed. Count incoming bytes even without a declared length. Accept identical retries and reject conflicting bytes at the same position with HTTP 409. Authenticate each chunk in order and verify file size and SHA-256 before publishing catalog metadata. Inspect media before publication. Block downloads of unclassified legacy streams until classification or owner recovery succeeds. Recheck authority before publication and before returning each authenticated chunk. Pause collection of all published build files. Keep previously retired evidence with a publication record charged and outside cleanup. If the schema cannot distinguish uncommitted evidence from published files, protect all reserved evidence. Retire eligible abandoned or expired uploads for cleanup and prevent publication or reuse of retired identifiers. Replace retired chunks with zero-byte markers in batches of at most eight keys per upload. Keep the full reservation charged until storage confirms all markers. Reject late conditional writes and reject markers as archive content." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_uploads.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0150_workspace_uploads.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/ci_archive/streaming.rs>,
@@ -1367,3 +1367,23 @@ tx:browserRecording a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_browser.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_browser_recording.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_browser.py> .
+
+tx:workspaceArtifacts tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_retention.rs> .
+
+tx:workspaceRetentionPreview a tx:Capability ;
+    rdfs:label "Preview artifact retention without authorizing collection" ;
+    tx:partOf tx:workspaceArtifacts ;
+    rdfs:seeAlso tx:buildEvidence, tx:workspaceArtifactUploads, <https://github.com/Epiphytic/tixology/blob/main/docs/workspace-artifact-retention.md> ;
+    rdfs:comment "Allow administrators to set project defaults of 1–365 days after local ticket completion and 1–36 calendar months after use, initially seven days and three months. Catalog writers who own the artifact or administer the project may override either window or pin it. Start the use clock at creation and advance it only on explicit signed use by a writer. Require current read authority to inspect the report." ;
+    rdfs:comment "Project the latest applicable completion, use and evidence deadline including live evidence pins. Include preview and transcript references in the source calculation. Report inherited protection on derivatives without exposing source policy or allowing separate edits. Report unfinished or reopened tickets, source holds, legacy inventory and pins as applicable. Always return null eligible_at and the unverified_inventory blocker until cross-project references can be verified." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_retention.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_artifacts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/build_evidence.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0157_artifact_retention_preview.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_artifacts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_media.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_receipts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_retention.rs> .

@@ -746,6 +746,7 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
     let private_archive_response = !deployment
         && (ci_archive::Archive::matches(&request)
             || tixology_domain::is_build_evidence_route(&request.route)
+            || tixology_domain::is_artifact_retention_route(&request.route)
             || tixology_domain::workspace_artifacts::matches(&request.method, &request.route));
     match tokio::task::spawn_blocking(move || {
         if deployment {
