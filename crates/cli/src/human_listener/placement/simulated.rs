@@ -587,6 +587,9 @@ impl Backend {
                     .as_ref()
                     .ok_or_else(|| why("missing simulated owner"))?;
                 self.release_cold(shortage, row, create, warm_ready)?;
+            } else if captured.is_none() {
+                self.budget
+                    .retire_undispatched_owner(&row.fence, clock()?)?;
             }
         }
         if let Some(create) = captured.as_ref() {
@@ -710,6 +713,61 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_closes_a_budget_hold_created_before_the_receipt() -> crate::Result<()> {
+        let temporary = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()?;
+        let root = temporary.path().canonicalize()?;
+        Profile::init(
+            &root,
+            Path::new("/bin/sh"),
+            "http://127.0.0.1:12345",
+            "demo",
+        )?;
+        let mut backend = Backend::open(&root)?;
+        let path = private_dir(&root.join("turn"), true)?;
+        let shortage = "interrupted";
+        let now = clock()?;
+        let demand = Demand {
+            shortage: shortage.into(),
+            units: 1,
+            capabilities: backend.profile.budget.definition.capabilities.clone(),
+            host_key: tixology_identity::public_key(&backend.keys.host)?,
+        };
+        let reserve = backend.authorization(shortage, Action::Reserve(demand), now)?;
+        let row = backend.ledger.reserve_cold(&reserve, now)?;
+        let pending = Pending {
+            shortage: shortage.into(),
+            profile: backend.profile.digest()?,
+            warm: None,
+        };
+        save(&path.join(PENDING), &pending)?;
+        let auth = backend.authorization(shortage, Action::Create, now)?;
+        let request = BudgetRequest {
+            token: auth.operation_key()?,
+            owner: row.fence,
+            principal: backend.profile.budget.owner.clone(),
+            units: 1,
+            model_micros: 1,
+        };
+        backend.budget.reserve(&request, now)?;
+        assert_eq!(backend.budget.status(now)?.active, 1);
+        drop(backend);
+
+        assert!(Run::released(&root, &path)?);
+        let mut reopened = Backend::open(&root)?;
+        let now = clock()?;
+        let status = reopened.budget.status(now)?;
+        assert_eq!(
+            (status.active, status.infra_micros, status.model_micros),
+            (0, 0, 0)
+        );
+        assert!(reopened.budget.reserve(&request, now).is_err());
+        assert!(path.join(RELEASED).exists());
+        Ok(())
+    }
 
     #[test]
     fn sweeper_recovers_each_interrupted_retirement_phase() -> crate::Result<()> {

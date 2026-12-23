@@ -140,7 +140,7 @@ Concurrent and daily budgets charge synthetic infrastructure and model units
 once per simulated instance. Warm turns reuse that reservation and do not
 incur a separate model charge. The reply identifies a simulated placement
 with `placement.provider` set to `simulator` and `placement.mode` set to
-`cold` or `warm`. A warm instance is held for up to two minutes of idle time, and fresh
+`cold` or `warm`. Warm reuse is available for up to two minutes after host enrollment. Fresh
 provisioning expires one hour after initialization. The same signed worker
 run authority guards both placements. Simulator creation and cleanup use
 exact instance ownership and durable operation tokens. If a launch or
