@@ -125,7 +125,7 @@ fn supervise_adapter(engine: &Path, directory: &Path, writable: bool) -> crate::
     let mut length = [0; 4];
     stdin.read_exact(&mut length)?;
     let length = u32::from_be_bytes(length);
-    if u64::from(length) > MAX_INPUT {
+    if length as usize > model_attachments::MAX_MODEL_ENVELOPE {
         return Err(why("coding adapter input exceeds the limit"));
     }
     let mut input = vec![0; length as usize];

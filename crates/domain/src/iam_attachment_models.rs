@@ -13,6 +13,8 @@ pub struct ModelRead {
     pub sha256: String,
     pub revision: i64,
     pub human: String,
+    pub device: String,
+    pub scopes: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +99,7 @@ pub fn authorize_model_read(
     let (run, row) = running_delivery(&op, cold, &req.origin, thread, &input.delivery)?;
     let attachment = attached(db, &row["key"], &input.attachment, &input.delivery.message)?;
     if !eligible(&attachment)
+        || !run.scopes.iter().any(|scope| scope == "/task/")
         || attachment["source_project"] != run.binding.project
         || attachment["owner"] != run.human
         || query(
@@ -117,6 +120,13 @@ pub fn authorize_model_read(
     {
         return Err(hidden());
     }
+    let session = query(
+        db,
+        "SELECT device FROM deployment_agent_sessions WHERE id=?1 AND worker=?2",
+        &[json!(run.binding.session), json!(run.worker)],
+    )?
+    .pop()
+    .ok_or_else(hidden)?;
     Ok(ModelRead {
         source_project: string(&attachment, "source_project")?.into(),
         artifact: string(&attachment, "artifact")?.into(),
@@ -125,6 +135,8 @@ pub fn authorize_model_read(
             .as_i64()
             .ok_or_else(Failure::internal)?,
         human: run.human,
+        device: string(&session, "device")?.into(),
+        scopes: run.scopes,
     })
 }
 
@@ -180,6 +192,25 @@ pub(crate) fn control(
     let op = Operation::new(db, &request, "", 0);
     let input: Permission = op.parse()?;
     let key = json!(thread_key(&req.origin, &human, generation, thread));
+    if action == "revoke" {
+        op.consume_event()?;
+        query(
+            db,
+            "DELETE FROM deployment_attachment_model_grants
+          WHERE conversation=?1 AND attachment=?2 AND session=?3 AND message=?4 AND digest=?5",
+            &[
+                key,
+                json!(input.attachment),
+                json!(input.session),
+                json!(input.message),
+                json!(input.digest),
+            ],
+        )?;
+        return reply(
+            json!({"attachment":input.attachment,"session":input.session,"message":input.message,
+                   "digest":input.digest,"model_access":false}),
+        );
+    }
     let attachment = attached(db, &key, &input.attachment, &input.message)?;
     let project = string(&attachment, "source_project")?;
     if attachment["owner"] != human || attachment["sha256"] != input.digest {
@@ -212,6 +243,9 @@ pub(crate) fn control(
         &input.session,
         Some(false),
     )?;
+    if !access.scopes.iter().any(|scope| scope == "/task/") {
+        return Err(Failure::forbidden());
+    }
     require_run_message(
         db,
         cold,
@@ -226,47 +260,23 @@ pub(crate) fn control(
         &request,
     )?;
     op.consume_event()?;
-    if action == "grant" {
-        if !eligible(&attachment) {
-            return Err(Failure::forbidden());
-        }
-        if query(
-            db,
-            "INSERT INTO deployment_attachment_model_grants
-           SELECT ?1,?2,?3,?4,?5,?6 WHERE
-           (SELECT count(*) FROM deployment_attachment_model_grants
-             WHERE conversation=?1 AND session=?3 AND message=?4 AND attachment<>?2)<4
-           ON CONFLICT DO UPDATE SET digest=excluded.digest,revision=excluded.revision
-           RETURNING attachment",
-            &[
-                key,
-                json!(input.attachment),
-                json!(input.session),
-                json!(input.message),
-                json!(input.digest),
-                attachment["revision"].clone(),
-            ],
-        )?
-        .is_empty()
-        {
-            return Err(Failure::new(409, "attachment model limit reached"));
-        }
-    } else {
-        query(
-            db,
-            "DELETE FROM deployment_attachment_model_grants
-          WHERE conversation=?1 AND attachment=?2 AND session=?3 AND message=?4 AND digest=?5",
-            &[
-                key,
-                json!(input.attachment),
-                json!(input.session),
-                json!(input.message),
-                json!(input.digest),
-            ],
-        )?;
+    if !eligible(&attachment) {
+        return Err(Failure::forbidden());
+    }
+    if query(db,"INSERT INTO deployment_attachment_model_grants
+       SELECT ?1,?2,?3,?4,?5,?6 WHERE
+       (SELECT count(*) FROM deployment_attachment_model_grants g
+         JOIN deployment_conversation_attachments a ON a.conversation=g.conversation AND a.id=g.attachment
+         WHERE g.conversation=?1 AND g.session=?3 AND g.message=?4 AND g.attachment<>?2
+           AND a.detached=0 AND a.message=g.message AND a.sha256=g.digest AND a.revision=g.revision)<4
+       ON CONFLICT DO UPDATE SET digest=excluded.digest,revision=excluded.revision
+       RETURNING attachment",
+       &[key,json!(input.attachment),json!(input.session),json!(input.message),
+         json!(input.digest),attachment["revision"].clone()])?.is_empty() {
+        return Err(Failure::new(409,"attachment model limit reached"));
     }
     reply(
         json!({"attachment":input.attachment,"session":input.session,"message":input.message,
-                "digest":input.digest,"model_access":action == "grant"}),
+                "digest":input.digest,"model_access":true}),
     )
 }
