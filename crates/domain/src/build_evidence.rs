@@ -558,6 +558,16 @@ pub(super) fn require_linkable_file(op: &Operation<'_>, id: &str) -> Result<(), 
     Ok(())
 }
 
+pub(super) fn retention_visible(op: &Operation<'_>, id: &str) -> Result<(), Failure> {
+    if let Some(item) = evidence(op, id)? {
+        let row = binding(op, text(&item, "run_id")?)?;
+        if !can_read(op, &item, &row)? {
+            return Err(hidden());
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn upload_access(op: &Operation<'_>, id: &str, write: bool) -> Result<bool, Failure> {
     let Some(item) = evidence(op, id)? else {
         return Ok(false);
@@ -670,7 +680,7 @@ mod tests {
     }
 
     #[test]
-    fn published_payload_retires_only_after_the_last_live_pin() {
+    fn evidence_deadline_includes_live_pins_while_payload_cleanup_is_paused() {
         let db = Sqlite(Connection::open_in_memory().unwrap());
         db.0.execute_batch(concat!(
             "CREATE TABLE ticket_ci_runs(run_id TEXT PRIMARY KEY);",
@@ -685,19 +695,27 @@ mod tests {
               ('item','run','owner','manifest','iri','digest',1,'predicate','proof',1,10);
              INSERT INTO build_evidence_pins VALUES ('item','one','first',20,0),('item','two','second',30,0);"
         )).unwrap();
-        assert_eq!(workspace_uploads::next_deadline(&db).unwrap(), Some(30));
+        let deadline = || {
+            db.0.query_row(
+                &format!(
+                    "SELECT {} FROM build_evidence e WHERE id='item'",
+                    super::upload_deadline_sql()
+                ),
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(deadline(), 30);
         assert!(workspace_uploads::retire_due(&db, 20).unwrap().is_empty());
         db.0.execute(
             "UPDATE build_evidence_pins SET revoked=1 WHERE id='two'",
             [],
         )
         .unwrap();
-        assert_eq!(workspace_uploads::next_deadline(&db).unwrap(), Some(20));
+        assert_eq!(deadline(), 20);
+        assert_eq!(workspace_uploads::next_deadline(&db).unwrap(), None);
         assert!(workspace_uploads::retire_due(&db, 19).unwrap().is_empty());
-        assert_eq!(
-            workspace_uploads::retire_due(&db, 20).unwrap(),
-            vec![("generation".into(), vec!["v1/key".into()])]
-        );
         assert!(workspace_uploads::retire_due(&db, 20).unwrap().is_empty());
     }
 }

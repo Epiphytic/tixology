@@ -306,7 +306,6 @@ tx:verification a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_policy.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_access.py> ;
     rdfs:seeAlso tx:scheduledArchiveQualification ;
-    rdfs:seeAlso tx:offlineColdArchiveQualification ;
     rdfs:seeAlso tx:managedTaskCommands ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/managed_commands.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/managed_control.py>,
@@ -315,18 +314,13 @@ tx:verification a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/agentd_launchd.py>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon_crash_tests.rs> ;
     rdfs:seeAlso tx:managedWorkflowEvaluation, <https://github.com/Epiphytic/tixology/blob/main/docs/managed-services/milestone-01.md> ;
-    rdfs:seeAlso tx:crossHostUpgradeMatrix ;
-    rdfs:seeAlso tx:agentCliBaseline, tx:matchedAgentWorkflowBenchmark ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/tests/authority/knowledge_policy.rs> ;
-    rdfs:seeAlso tx:assignmentUpgradeQualification ;
-    rdfs:seeAlso tx:agentKnowledgeTrials ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_trials.py> ;
     rdfs:seeAlso tx:scopedKnowledgeGuidance ;
     rdfs:seeAlso tx:knowledgeCli ;
     rdfs:seeAlso tx:signedPathPolicy ;
     rdfs:seeAlso tx:previousWorkSearch ;
-    rdfs:seeAlso tx:agentKnowledgeInvariants ;
     rdfs:seeAlso tx:verifiedBriefDelivery ;
     rdfs:seeAlso tx:unifiedKnowledgeSearch ;
     rdfs:seeAlso tx:agentMemoryLifecycle ;
@@ -540,7 +534,6 @@ tx:matchedAgentWorkflowBenchmark a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/agent-workflow-benchmark-guided-samples.jsonl> .
 
 tx:offlineColdArchiveQualification a tx:Capability ;
-    rdfs:seeAlso tx:scheduledArchiveQualification ;
     rdfs:label "Qualify reversible cold storage in a disposable Unix fixture" ;
     tx:partOf tx:verification ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/qa/r2-archive/README.md> ;
