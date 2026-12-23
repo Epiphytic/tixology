@@ -5,6 +5,7 @@ mod agent;
 mod agent_cli;
 mod auth;
 mod bounded_process;
+mod chatgpt;
 mod ci_sign;
 mod claim_commands;
 mod codex_release;
@@ -544,6 +545,9 @@ produce draft JSON. Use tix add to create a task."#)]
     Key(KeyCommand),
     /// Sign into a named OIDC profile using the system browser
     Login,
+    /// Authorize a local Codex client for an explicit ChatGPT account
+    #[command(subcommand)]
+    Chatgpt(chatgpt::Action),
     /// Remove the named OIDC profile session from native credential storage
     Logout,
     /// Derive a project principal from an exact JWT issuer and subject
@@ -1119,7 +1123,8 @@ impl Request {
 impl Command {
     fn request(self, credentials: &Credentials) -> Result<Request> {
         Ok(match self {
-            Self::Ci(_)
+            Self::Chatgpt(_)
+            | Self::Ci(_)
             | Self::Agent(_)
             | Self::Add(_)
             | Self::Resolve(_)
@@ -2227,6 +2232,17 @@ fn main() -> ExitCode {
         execution_trace::finish_recovery(clock, u8::try_from(error.exit_code()).unwrap_or(2), true);
         error.exit()
     });
+    if let Command::Chatgpt(action) = &options.command {
+        #[cfg(target_os = "macos")]
+        keystore::configure_interaction(io::stdin().is_terminal() && io::stderr().is_terminal());
+        return match action.run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                ExitCode::from(code)
+            }
+        };
+    }
     if let Command::Ci(action) = &options.command {
         #[cfg(target_os = "macos")]
         keystore::configure_interaction(io::stdin().is_terminal() && io::stderr().is_terminal());

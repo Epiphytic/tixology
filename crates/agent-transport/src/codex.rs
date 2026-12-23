@@ -7,7 +7,9 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::{
-    Error, Launch, Result, StartupReceipt, TurnOutcome, native_id,
+    Error, Launch, Result, StartupReceipt, TurnOutcome,
+    chatgpt::{ChatGpt, PROVIDER},
+    native_id,
     wire::{Budget, Wire},
 };
 
@@ -15,6 +17,9 @@ use crate::{
 pub(crate) struct Codex {
     next_request: u64,
     early_completion: Option<Value>,
+    chatgpt: bool,
+    output: String,
+    output_scope: Option<(String, String)>,
 }
 
 impl Codex {
@@ -44,13 +49,20 @@ impl Codex {
         budget: &mut Budget,
         launch: &Launch,
         manifests: &[PathBuf],
+        chatgpt: Option<&ChatGpt>,
     ) -> Result<StartupReceipt> {
+        self.chatgpt = chatgpt.is_some();
+        let client = if self.chatgpt {
+            json!({"name":"tix","title":"Tix","version":"1"})
+        } else {
+            json!({"name":"tix-agent-transport","version":"1"})
+        };
         let initialized = self.request(
             wire,
             budget,
             "initialize",
             json!({
-                "clientInfo":{"name":"tix-agent-transport","version":"1"},
+                "clientInfo":client,
                 "capabilities":{"experimentalApi":true}
             }),
         )?;
@@ -89,15 +101,23 @@ impl Codex {
                 return Err(Error::IdentityMismatch);
             }
         }
-        let receipt = self.request(
-            wire,
-            budget,
-            "thread/start",
-            json!({
-                "cwd":launch.worktree, "approvalPolicy":"never", "sandbox":"workspace-write",
-                "model":launch.model, "ephemeral":true
-            }),
-        )?;
+        let mut params = json!({
+            "cwd":launch.worktree, "approvalPolicy":"never",
+            "sandbox":if chatgpt.is_some() {"read-only"} else {"workspace-write"},
+            "model":launch.model,
+        });
+        let method = match chatgpt.and_then(ChatGpt::resume) {
+            Some(thread) => {
+                params["threadId"] = json!(thread);
+                params["excludeTurns"] = json!(true);
+                "thread/resume"
+            }
+            None => {
+                params["ephemeral"] = json!(chatgpt.is_none());
+                "thread/start"
+            }
+        };
+        let receipt = self.request(wire, budget, method, params)?;
         let model = receipt["model"].as_str().ok_or(Error::IdentityMismatch)?;
         let sandbox = &receipt["sandbox"];
         if model != launch.model
@@ -106,18 +126,29 @@ impl Codex {
                 .is_some_and(|thread_model| thread_model.as_str() != Some(model))
             || reported_path(&receipt["cwd"]).as_ref() != Some(&launch.worktree)
             || receipt["approvalPolicy"] != "never"
-            || sandbox["type"] != "workspaceWrite"
-            || sandbox["networkAccess"] != false
-            || sandbox["excludeSlashTmp"] != true
-            || sandbox["excludeTmpdirEnvVar"] != true
-            || !sandbox["writableRoots"]
-                .as_array()
-                .is_some_and(Vec::is_empty)
+            || if chatgpt.is_some() {
+                sandbox["type"] != "readOnly"
+                    || sandbox["networkAccess"].as_bool().unwrap_or(false)
+                    || receipt["thread"]["ephemeral"] != false
+                    || receipt["modelProvider"] != PROVIDER
+            } else {
+                sandbox["type"] != "workspaceWrite"
+                    || sandbox["networkAccess"] != false
+                    || sandbox["excludeSlashTmp"] != true
+                    || sandbox["excludeTmpdirEnvVar"] != true
+                    || !sandbox["writableRoots"]
+                        .as_array()
+                        .is_some_and(Vec::is_empty)
+            }
             || (launch.loopback.is_some() && receipt["modelProvider"] != "tix_loopback")
         {
             return Err(Error::IdentityMismatch);
         }
-        let plugins = self.inventory(wire, budget, &launch.worktree)?;
+        let plugins = if self.chatgpt {
+            BTreeSet::new()
+        } else {
+            self.inventory(wire, budget, &launch.worktree)?
+        };
         let expected = launch
             .plugins
             .iter()
@@ -170,6 +201,8 @@ impl Codex {
         session: &str,
         prompt: &str,
     ) -> Result<String> {
+        self.output.clear();
+        self.output_scope = None;
         let reply = self.request(
             wire,
             budget,
@@ -181,7 +214,37 @@ impl Codex {
         if reply["turn"]["status"] != "inProgress" {
             return Err(Error::Protocol);
         }
-        native_id(&reply["turn"]["id"])
+        let turn = native_id(&reply["turn"]["id"])?;
+        self.check_output_scope(session, &turn)?;
+        Ok(turn)
+    }
+
+    pub(crate) fn output(&self) -> &str {
+        &self.output
+    }
+
+    fn check_output_scope(&self, session: &str, turn: &str) -> Result<()> {
+        if self
+            .output_scope
+            .as_ref()
+            .is_some_and(|(s, t)| s != session || t != turn)
+        {
+            return Err(Error::Protocol);
+        }
+        Ok(())
+    }
+
+    fn append_output(&mut self, params: &Value) -> Result<()> {
+        let session = native_id(&params["threadId"])?;
+        let turn = native_id(&params["turnId"])?;
+        self.check_output_scope(&session, &turn)?;
+        let delta = params["delta"].as_str().ok_or(Error::Protocol)?;
+        if self.output.len() + delta.len() > crate::MAX_PROMPT {
+            return Err(Error::Protocol);
+        }
+        self.output_scope = Some((session, turn));
+        self.output.push_str(delta);
+        Ok(())
     }
 
     pub(crate) fn wait(
@@ -200,6 +263,10 @@ impl Codex {
                 return Err(Error::Protocol);
             }
             let method = frame["method"].as_str().ok_or(Error::Protocol)?;
+            if method == "item/agentMessage/delta" && self.chatgpt {
+                self.append_output(&frame["params"])?;
+                self.check_output_scope(session, turn)?;
+            }
             if method == "turn/completed" {
                 return completion(&frame["params"], session, turn);
             }
@@ -235,6 +302,9 @@ impl Codex {
                     self.early_completion = Some(frame);
                 }
                 "turn/completed" => return Err(Error::Protocol),
+                "item/agentMessage/delta" if self.chatgpt && method == "turn/start" => {
+                    self.append_output(&frame["params"])?;
+                }
                 _ => {}
             }
         }

@@ -20,6 +20,7 @@ BREAKING_FOOTER = re.compile(r"(?m)^BREAKING[ -]CHANGE: \S")
 RELEASE_INPUTS = (
     "src", "crates/cli/src", "crates/identity/src", "crates/workflow/src",
     "crates/ontology/Cargo.toml", "crates/ontology/src",
+    "crates/agent-transport/Cargo.toml", "crates/agent-transport/src",
     "integrations/agent-turn/plugin.json", "integrations/agent-turn/hooks/hooks.json",
     "integrations/agent-turn/scripts/codex_release_launch.py",
     "integrations/agent-turn/scripts/codex_release_registry.py",

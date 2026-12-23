@@ -2825,6 +2825,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tixology-agent-transport"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "libc",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "tixology-cli"
 version = "0.1.0"
 dependencies = [
@@ -2858,6 +2869,7 @@ dependencies = [
  "tempfile",
  "time",
  "tixology",
+ "tixology-agent-transport",
  "tixology-agentd",
  "tixology-identity",
  "tixology-ontology",
