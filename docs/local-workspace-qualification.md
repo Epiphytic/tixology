@@ -86,3 +86,23 @@ The harness builds the host and CLI, selects the broker test executable and
 prepares a temporary Worker configuration. Check the per-host measurements
 and require the final suite result. Running an individual browser fixture
 without a paired worker can exercise only the sign-in page.
+
+The runner requires a signed grace audit, collection receipt and quota
+release on each host. It advances timestamps only in stopped, disposable
+stores. The [collection checks](workspace-artifact-retention.md#collection)
+cover an unfinished remote ticket, a pin that invalidates a notice, recovery
+after an interrupted attempt and a two-chunk upload. An HTTP success alone
+does not qualify a scenario. The runner checks for the expected evidence
+and exits on the first failed stage.
+
+Read each JSON result as a separate sample. Elapsed time includes fixture
+setup and shutdown. Peak RSS sums resident memory across observed processes
+and can count shared pages more than once. Sampled scratch bytes cover the
+temporary fixture directory and exclude the shared build target and external
+caches. Brief peaks can fall between samples.
+
+Run trusted fixtures only. The supervisor checks process ancestry, group
+membership and an inherited run identifier. A child that detaches before
+the first sample can escape detection if it clears the identifier or the OS
+hides it. If a run is interrupted, check for remaining fixture processes
+before removing storage. Preserve any unresolved worker state for review.
