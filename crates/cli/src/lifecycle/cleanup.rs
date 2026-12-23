@@ -99,6 +99,15 @@ impl Reason {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn is_keychain_denial(error: &CliError) -> bool {
+    let message = error.1.to_string();
+    let reason = message
+        .rsplit_once(": ")
+        .map_or(message.as_str(), |(_, reason)| reason);
+    reason == "macOS Keychain locked or access denied"
+}
+
 impl Pending {
     #[cfg(any(target_os = "macos", test))]
     pub(super) fn denied_worker(&self) -> Option<&str> {

@@ -891,22 +891,51 @@ pub(crate) fn collect_interactive() -> Result<serde_json::Value> {
             input_error("credential inventory needs an absolute XDG_STATE_HOME or HOME")
         })?;
         let initial = cleanup::read_inventory(&path)?;
-        let mut removed = 0;
         keystore::configure_interaction(true);
-        for (name, worker) in &initial.workers {
-            if !interactive_candidate(&initial, name, &worker.public_key, now()?)? {
-                continue;
+        let workers = initial.workers.iter().filter(|(name, _)| {
+            initial
+                .cleanup_pending
+                .iter()
+                .any(|row| row.denied_worker() == Some(name))
+        });
+        Ok(run_interactive_retries(workers, |(name, worker)| {
+            let current = cleanup::read_inventory(&path)?;
+            if !interactive_candidate(&current, name, &worker.public_key, now()?)? {
+                return Ok(false);
             }
             let remove = keystore::inspect_worker(name, &worker.public_key)?;
-            let outcome = inventory(false, |inv, _| {
+            inventory(false, |inv, _| {
                 Ok(retry_worker(inv, name, &worker.public_key, now()?, remove))
-            })?;
-            if outcome.transpose()?.unwrap_or(false) {
-                removed += 1;
+            })?
+            .transpose()
+            .map(Option::unwrap_or_default)
+        }))
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn run_interactive_retries<T>(
+    workers: impl IntoIterator<Item = T>,
+    mut retry: impl FnMut(T) -> Result<bool>,
+) -> serde_json::Value {
+    let (mut removed, mut skipped, mut failed) = (0, 0, 0);
+    let mut stopped = None;
+    for worker in workers {
+        match retry(worker) {
+            Ok(true) => removed += 1,
+            Ok(false) => skipped += 1,
+            Err(error) => {
+                failed += 1;
+                if cleanup::is_keychain_denial(&error) {
+                    stopped = Some("locked_or_denied");
+                    break;
+                }
             }
         }
-        Ok(serde_json::json!({"removed": removed}))
     }
+    serde_json::json!({
+        "removed": removed, "skipped": skipped, "failed": failed, "stopped": stopped,
+    })
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -940,7 +969,11 @@ fn retry_worker(
     if !interactive_candidate(inv, name, pinned, time)? {
         return Ok(false);
     }
-    let result = remove_eligible_worker(name, &inv.workers[name], remove);
+    let mut removal_started = false;
+    let result = remove_eligible_worker(name, &inv.workers[name], || {
+        removal_started = true;
+        remove()
+    });
     match result {
         Ok(false) => Ok(false),
         Ok(true) => {
@@ -949,13 +982,14 @@ fn retry_worker(
                 .retain(|row| row.denied_worker() != Some(name));
             Ok(true)
         }
-        Err((stage, error)) => {
+        Err((stage, error)) if removal_started => {
             inv.cleanup_pending
                 .retain(|row| row.denied_worker() != Some(name));
             inv.cleanup_pending
                 .push(cleanup::Pending::worker(name, stage).with_error(&error));
             Err(error)
         }
+        Err((_, error)) => Err(error),
     }
 }
 
@@ -1147,6 +1181,56 @@ mod worktree_tests {
             .unwrap()
         );
         assert!(inv.workers.contains_key(&name));
+    }
+
+    #[test]
+    fn interactive_batch_reports_partial_success_and_stops_after_denial() {
+        let mut visited = Vec::new();
+        let report = run_interactive_retries(0..5, |index| {
+            visited.push(index);
+            match index {
+                0 => Err(failure("refusing to remove a replaced signing identity")),
+                1 => Ok(false),
+                2 => Ok(true),
+                3 => Err(keystore::profile_error(
+                    "worker",
+                    "macOS Keychain locked or access denied",
+                )),
+                _ => panic!("attempt after denial"),
+            }
+        });
+        assert_eq!(visited, [0, 1, 2, 3]);
+        assert_eq!(
+            report,
+            serde_json::json!({
+                "removed": 1, "skipped": 1, "failed": 2, "stopped": "locked_or_denied"
+            })
+        );
+    }
+
+    #[test]
+    fn busy_registration_preserves_denied_retry_record() {
+        let directory = TestDirectory::new();
+        let worktree = directory.worktree();
+        fs::remove_dir_all(&worktree.git_dir).unwrap();
+        let name = format!("tree-{:024x}", 1);
+        let denied = || {
+            cleanup::Pending::worker(&name, cleanup::Stage::WorkerRemoval)
+                .with_error(&failure("macOS Keychain locked or access denied"))
+        };
+        let mut inv = Inventory::default();
+        inv.workers
+            .insert(name.clone(), test_worker("pinned", Some(worktree.clone())));
+        inv.cleanup_pending.push(denied());
+        let held = worktree.lock_registration().unwrap().unwrap();
+        assert!(
+            retry_worker(&mut inv, &name, "pinned", LAUNCH_WINDOW + 1, || {
+                panic!("registration was busy")
+            })
+            .is_err()
+        );
+        assert_eq!(inv.cleanup_pending, [denied()]);
+        drop(held);
     }
 
     #[test]

@@ -472,8 +472,14 @@ If you selected a separate Keychain, supply its path instead.
 Run `tix credentials gc --interactive` from that terminal for pending
 `locked_or_denied` worker removals. Inspect and respond to the system prompts
 there. This command rechecks retirement and the pinned public key for
-each worker before deletion. It leaves lease credentials for the regular
-sweep. Run `tix credentials cleanup-status` again to check what remains.
+each worker before deletion. A one-time **Allow** can be exhausted by the
+first read, in which case the noninteractive recheck leaves the credential
+in place. A canceled or denied prompt stops the pass. Other per-worker
+errors leave the worker in place and allow later workers to be checked.
+The JSON response reports removed, skipped and failed counts, and
+`stopped` records a denial when one occurs. Failures return a nonzero exit
+status. Lease credentials stay in the regular sweep. Run
+`tix credentials cleanup-status` again to check what remains.
 Background cleanup runs without Keychain prompts.
 
 Inside a signing session, GC

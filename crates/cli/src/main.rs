@@ -2610,10 +2610,12 @@ fn main() -> ExitCode {
             ..
         })
     ) {
-        return match lifecycle::collect_interactive()
-            .and_then(|report| writeln!(io::stdout().lock(), "{report}").map_err(failure))
-        {
-            Ok(()) => ExitCode::SUCCESS,
+        return match lifecycle::collect_interactive().and_then(|report| {
+            writeln!(io::stdout().lock(), "{report}").map_err(failure)?;
+            Ok(report["failed"].as_u64().unwrap_or_default() > 0)
+        }) {
+            Ok(true) => ExitCode::FAILURE,
+            Ok(false) => ExitCode::SUCCESS,
             Err((code, error)) => {
                 eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
                 ExitCode::from(code)
