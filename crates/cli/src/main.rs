@@ -888,6 +888,8 @@ To pin the current eligibility-policy revision, supply its number with --eligibi
         #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
         lease_seconds: u64,
     },
+    /// Voluntarily release an ordinary task lease you own
+    Release(agent::release::Args),
     /// Complete a task using its lease
     Complete {
         id: String,
@@ -1594,7 +1596,7 @@ impl Command {
                     Some(lease_seconds),
                 )?
             }
-            Self::Complete { .. } => unreachable!("completion handled by lease lifecycle"),
+            Self::Complete { .. } | Self::Release(_) => unreachable!("handled by lease lifecycle"),
             Self::Reassign { id, assignee } => {
                 validate_id(&id)?;
                 check_principal(&assignee)?;
