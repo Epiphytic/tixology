@@ -375,7 +375,7 @@ fn claim(op: &Operation<'_>, job: &Job) -> Result<Value, Failure> {
     )?;
     let mut result = job_json(&owned(op, &job.id)?);
     result["source"] = json!({"id":job.source_id,"sha256":job.source_digest,"size":source.size,
-        "duration_ms":source.duration_ms,"media_type":source.format});
+        "duration_ms":source.duration_ms,"media_type":source.format,"streamed":source.streamed});
     Ok(result)
 }
 
@@ -442,13 +442,26 @@ pub(super) fn dispatch(op: &Operation<'_>, parts: &[&str]) -> Option<Result<Repl
                 "transcription",
                 "jobs",
                 id,
-                action @ ("claim" | "fail" | "cancel"),
+                action @ ("claim" | "fail" | "cancel" | "check"),
             ],
         ) => artifacts::authorize(op, WRITE)
             .and_then(|()| owned(op, id))
             .and_then(|job| match *action {
                 "claim" => claim(op, &job),
                 "fail" => fail(op, &job),
+                "check" => {
+                    #[derive(Deserialize)]
+                    #[serde(deny_unknown_fields)]
+                    struct Input {
+                        generation: i64,
+                    }
+                    let input: Input = op.parse()?;
+                    check(op, &job)?;
+                    if !leased(&job, input.generation, op.req.now) {
+                        return Err(conflict("transcription attempt changed"));
+                    }
+                    Ok(job_json(&job))
+                }
                 _ => cancel(op, &job),
             }),
         _ => return None,

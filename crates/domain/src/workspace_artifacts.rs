@@ -338,9 +338,9 @@ pub(super) fn link_metadata(
     if linking {
         authorize(operation, WRITE)?;
     }
-    lookup(operation, id)?
-        .map(|stored| metadata_reply(&stored.metadata))
-        .ok_or_else(missing)
+    let stored = lookup(operation, id)?.ok_or_else(missing)?;
+    authorize_transcript(operation, &stored.metadata)?;
+    Ok(metadata_reply(&stored.metadata))
 }
 
 pub(super) fn operation<'a>(
@@ -743,6 +743,7 @@ pub(super) struct TranscriptionSource {
     pub retention: String,
     pub options: crate::workspace_media::Options,
     pub sensitive: bool,
+    pub streamed: bool,
 }
 
 fn transcription_source_metadata(stored: &Stored) -> Result<TranscriptionSource, Failure> {
@@ -767,6 +768,7 @@ fn transcription_source_metadata(stored: &Stored) -> Result<TranscriptionSource,
         retention: metadata.retention_policy.clone().ok_or_else(missing)?,
         options: media_options(metadata)?,
         sensitive: media.sensitive,
+        streamed: stored.object_key.is_none(),
     })
 }
 
