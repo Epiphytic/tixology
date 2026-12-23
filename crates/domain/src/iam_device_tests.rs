@@ -115,3 +115,64 @@ fn device_needs_owner_approval_and_revocation_fences_the_child() {
     );
     call(device, "GET", "/devices", Value::Null, 403);
 }
+
+#[test]
+fn legacy_passkey_sessions_invalidate_only_within_the_revoked_account_and_origin() {
+    use crate::passkeys::{PASSKEY_MIGRATION, PasskeyRequest, dispatch_passkey};
+    let db = Sqlite(Connection::open_in_memory().unwrap());
+    db.0.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+    let old = PASSKEY_MIGRATION
+        .split_once("-- Existing sessions")
+        .unwrap()
+        .0;
+    db.0.execute_batch(old).unwrap();
+    let account = tixology_identity::public_key(&format!("{:064x}", 1)).unwrap();
+    let origin = "https://fixture.example";
+    db.0.execute_batch(&format!(
+        "INSERT INTO passkey_credentials VALUES
+            ('AQ','{origin}','{account}','fixture'),
+            ('Ag','{origin}','{account}','fixture');
+         INSERT INTO passkey_sessions VALUES
+            ('legacy','{origin}','{account}',200),
+            ('separate-origin','https://elsewhere.example','{account}',200),
+            ('separate-account','{origin}','unrelated',200);"
+    ))
+    .unwrap();
+    db.0.execute_batch(PASSKEY_MIGRATION).unwrap();
+    db.0.execute_batch(&format!(
+        "INSERT INTO passkey_sessions VALUES
+            ('selected','{origin}','{account}',200),
+            ('other-credential','{origin}','{account}',200);
+         INSERT INTO passkey_session_credentials VALUES
+            ('selected','AQ'),('other-credential','Ag');"
+    ))
+    .unwrap();
+    let req = PasskeyRequest {
+        method: "POST".into(),
+        route: "/revoke".into(),
+        body: json!({"account":account,"credential_id":"AQ"})
+            .to_string()
+            .into_bytes(),
+        origin: origin.into(),
+        now: 100,
+        signed_account: Some(account.clone()),
+        session: None,
+        client: None,
+    };
+    assert_eq!(
+        dispatch_passkey(&db, &req, |_| Ok(())).unwrap().body["revoked"],
+        true
+    );
+    let mut query =
+        db.0.prepare("SELECT token_digest FROM passkey_sessions ORDER BY token_digest")
+            .unwrap();
+    let remaining = query
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(
+        remaining,
+        ["other-credential", "separate-account", "separate-origin"]
+    );
+}
