@@ -436,7 +436,7 @@
           row.append(preview,content);
         }
         if (thread && !item.message && context?.source === item.source_project && item.media_type === "text/plain"
-          && item.size > 0 && item.size <= 4096 && /^[a-f0-9]{64}$/.test(item.sha256)) {
+          && item.kind === "archive_upload" && item.media?.sensitive !== true && item.size > 0 && item.size <= 4096 && /^[a-f0-9]{64}$/.test(item.sha256)) {
           const label = document.createElement("label");
           label.className = "check";
           const choice = document.createElement("input");
@@ -445,6 +445,11 @@
           const selected = {source_project:item.source_project,artifact:item.artifact,digest:item.sha256};
           if (choice.checked) this.#selected.set(item.id, selected);
           choice.addEventListener("change", () => {
+            if (choice.checked && this.#selected.size >= 4) {
+              choice.checked = false;
+              this.querySelector("[data-error]").textContent = "Select at most four attachments for one message.";
+              return;
+            }
             if (choice.checked) this.#selected.set(item.id, selected);
             else this.#selected.delete(item.id);
           });
