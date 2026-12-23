@@ -20,6 +20,7 @@
 <section id="handoff-panel" hidden>
 <h2>Confirm registration in Tix</h2>
 <p>Download the public handoff and pass it to <code>tix passkey register-finish</code> with your explicit profile and this site's origin.</p>
+<p>Credential fingerprint <output id="fingerprint"></output></p>
 <label for="handoff">Registration handoff</label>
 <textarea id="handoff" rows="7" cols="60" readonly></textarea>
 <button id="download" type="button">Download handoff</button>
@@ -34,10 +35,10 @@ const panel = element("handoff-panel");
 const status = element("status");
 const controls = ["register", "login", "logout"].map(element);
 
-async function api(path, body) {
+async function api(path, body, method = body === undefined ? "GET" : "POST") {
   const options = body === undefined
-    ? {method: "GET"}
-    : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
+    ? {method}
+    : {method, headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
   const response = await fetch("/v1/passkeys/" + path, {
     ...options, credentials: "same-origin", redirect: "error", cache: "no-store"
   });
@@ -86,7 +87,14 @@ function action(button, run) {
 action("register", async () => {
   handoff.value = "";
   panel.hidden = true;
-  handoff.value = JSON.stringify(await ceremony("register"));
+  const registration = await ceremony("register");
+  const raw = registration.credential.rawId.replace(/-/g, "+").replace(/_/g, "/");
+  const bytes = Uint8Array.from(atob(raw), character => character.charCodeAt(0));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  element("fingerprint").textContent = Array.from(
+    new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")
+  ).join("");
+  handoff.value = JSON.stringify(registration);
   panel.hidden = false;
   status.textContent = "Passkey created. Confirm registration in Tix.";
 });
@@ -107,7 +115,7 @@ action("login", async () => {
 });
 
 action("logout", async () => {
-  await api("logout", {});
+  await api("logout", undefined, "POST");
   handoff.value = "";
   panel.hidden = true;
   status.textContent = "Signed out.";
