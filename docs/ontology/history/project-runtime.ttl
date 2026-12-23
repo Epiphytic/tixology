@@ -1807,7 +1807,9 @@ tx:workspaceArtifactsChange a tx:PullRequest ;
 tx:history tx:includes tx:workspaceArtifactLinksChange .
 
 tx:workspaceArtifactLinksChange a tx:PullRequest ;
-    tx:number 708 ; tx:state "open" ;
+    tx:number 708 ; tx:state "merged" ;
+    tx:mergeCommit commit:41046726bba6eb375d44cb0ec2612411b72da06c ;
+    tx:mergedAt "2026-12-23T06:38:44Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/708> ;
     rdfs:label "feat(artifacts): link catalog records across projects and ontology revisions" ;
     tx:workItem "HAC-11" ;

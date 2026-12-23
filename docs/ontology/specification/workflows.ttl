@@ -605,7 +605,7 @@ tx:ciLogArchive a tx:Capability ;
     rdfs:label "Archive and verify scoped CI logs" ;
     tx:partOf tx:ticketArchiveObjects ;
     rdfs:seeAlso tx:ticketCheckContract ;
-    rdfs:comment "Redact supplied secret literals across input boundaries before storing output, tool and diagnostic streams. Bind the manifest to project, task revision, run, attempt, policy and retention deadline. Require caller authorization and unexpired retention before retrieval. Complete verification requires the completion marker and successful validation of every ordered chunk. Receipt admission remains separate." ;
+    rdfs:comment "Redact supplied secret literals across input boundaries before storing output, tool and diagnostic streams. Bind the manifest to project, task revision, run, attempt, policy and retention deadline. Require caller authorization and an unexpired effective deadline before retrieval. Build evidence can extend access while retaining the original authenticated scope. Complete verification requires the completion marker and successful validation of every ordered chunk. Receipt admission remains separate." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/src/ci_log.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/src/r2.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/tests/ci_log.rs>,
@@ -677,4 +677,18 @@ tx:localCiQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/native/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_driver_fixture.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_receipts.py> .
+
+tx:workspaceArtifacts tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_receipts.py> .
+
+tx:buildEvidence a tx:Capability ;
+    rdfs:label "Publish signed build evidence with independent retention" ;
+    tx:partOf tx:workspaceArtifacts ;
+    rdfs:seeAlso tx:ciLogArchive, tx:workspaceArtifactUploads, <https://github.com/Epiphytic/tixology/blob/main/docs/workspace/build-evidence.md> ;
+    rdfs:comment "Verify the request and signed predicate against the assigned listener, project, run, attempt, revision, head, tree, artifact IRI, size and digest. Accept exact retries and reject substitutions. Allow scoped uploads under a live assignment and expose only finalized files. Recheck run reader grants on file reads. Reference verified CI logs in their existing archive and require current source ticket access. Retain uploads for at least two days, logs for seven, manifests for 30 and provenance for 90. Honor the original log deadline and all active pins. Check pins before retiring file content." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/build_evidence.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/read.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0153_build_evidence.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_uploads.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_receipts.py> .

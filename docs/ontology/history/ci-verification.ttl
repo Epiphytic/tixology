@@ -1252,3 +1252,17 @@ tx:profiledMergeGateChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/185fd82dc911f9108423dbbc8f1f466b7725eaf3/crates/cli/src/workflow_integration/merge/ci_gate.rs>,
         <https://github.com/Epiphytic/tixology/blob/185fd82dc911f9108423dbbc8f1f466b7725eaf3/qa/ci_merge_gate.py>,
         <https://github.com/Epiphytic/tixology/blob/185fd82dc911f9108423dbbc8f1f466b7725eaf3/qa/workflow_conditional_merge.py> .
+
+tx:history tx:includes tx:buildEvidenceChange .
+
+tx:buildEvidenceChange a tx:Change ;
+    rdfs:label "feat(archive): publish scoped build evidence with independent retention" ;
+    tx:workItem "HAC-15" ;
+    tx:follows tx:workspaceArtifactUploadsChange ;
+    tx:affects tx:buildEvidence, tx:ciLogArchive, tx:workspaceArtifacts, tx:workspaceArtifactUploads, tx:repositoryOntologies ;
+    rdfs:comment "Bind evidence to the assigned listener and exact run so publication needs no project-wide write grant. Keep the original log scope for archive authentication and calculate its access deadline separately. Store a reference to the verified run to avoid copying encrypted chunks. Record the merges of PRs 708 and 709." ;
+    tx:verification "Signed checks counted the same number of archived log objects before and after evidence publication. For 65 chunks totaling 326,611 bytes, receipt admission took 106.4 ms on SQLite and 26.6 ms on local workerd. The fixture checks predicate substitution, exact retries, run reader withdrawal, pins and restart." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/7117379dca3f686b6fe52e4c35961b22b8db5eec/crates/domain/src/build_evidence.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7117379dca3f686b6fe52e4c35961b22b8db5eec/crates/domain/src/ticket_ci/read.rs>,
+        <https://github.com/Epiphytic/tixology/blob/7117379dca3f686b6fe52e4c35961b22b8db5eec/qa/ticket_ci_receipts.py>,
+        <https://github.com/Epiphytic/tixology/blob/7117379dca3f686b6fe52e4c35961b22b8db5eec/docs/workspace/build-evidence.md> .
