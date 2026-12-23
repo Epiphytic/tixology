@@ -1237,7 +1237,9 @@ tx:ticketCiSurfaceChange a tx:PullRequest ;
 tx:history tx:includes tx:profiledMergeGateChange .
 
 tx:profiledMergeGateChange a tx:PullRequest ;
-    tx:number 687 ; tx:state "open" ;
+    tx:number 687 ; tx:state "merged" ;
+    tx:mergeCommit commit:ffda13c892f7c6d2ae8436488ec0a84eda8eca79 ;
+    tx:mergedAt "2026-12-23T00:43:43Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/687> ;
     rdfs:label "feat(ci): gate profiled merges on current signed review evidence" ;
     tx:workItem "PR-04" ;

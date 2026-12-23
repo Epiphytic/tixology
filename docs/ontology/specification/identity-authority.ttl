@@ -378,3 +378,10 @@ tx:privatePolicyEvaluation a tx:Capability ;
     rdfs:comment "Compare a priority baseline and five planning goals over the same fixture mornings. Make dependents eligible on the turn after parent completion. Count children unlocked separately from those finished. Report aggregate deadline misses, project switches, declines and time and affordability violations. The comparison does not measure production behavior." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/evaluation.mjs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/clients/human/evaluation.test.mjs> .
+
+tx:cli rdfs:comment "Local signup and whoami return profile, public_key in canonical hexadecimal form and npub as JSON. Neither command grants project access or creates a server backup." .
+
+tx:signingProfiles rdfs:comment "Signup requires an explicit local profile outside managed signing sessions and rejects environment credentials. Generate or reuse the signer without replacing a key. Accept an import only through redirected standard input. Match an optional npub or canonical hex public key before writing. An expected key alone requires an existing signer. Fail on an unavailable store. Whoami follows ordinary Nostr signer selection, including checkout pins, explicit profile precedence and session restrictions, without requiring a server origin." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_identity.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_identity_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/human_identity.rs> .
