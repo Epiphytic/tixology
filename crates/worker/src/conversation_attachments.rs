@@ -44,23 +44,18 @@ async fn reply(mut response: Response) -> std::result::Result<Reply, Failure> {
     }
 }
 
-#[allow(dead_code, reason = "connected by the source retirement coordinator")]
-pub(super) async fn protects_source(
+pub(super) async fn observe_source(
     env: &Env,
     project: &str,
     artifact: &str,
     now: i64,
-) -> std::result::Result<bool, Failure> {
+) -> std::result::Result<core::SourceObservation, Failure> {
     let internal = request("/attachment-source-protection", &(project, artifact, now))
         .map_err(|_| unavailable())?;
     let response = deployment_fetch(env, internal)
         .await
         .map_err(|_| unavailable())?;
-    reply(response)
-        .await?
-        .body
-        .as_bool()
-        .ok_or_else(unavailable)
+    serde_json::from_value(reply(response).await?.body).map_err(|_| unavailable())
 }
 
 async fn command(
@@ -255,11 +250,14 @@ impl Project {
         {
             return error_response("route not found", 404);
         }
+        if cold_root(&self.env)?.is_none() {
+            return error_response("deployment authority unavailable", 503);
+        }
         let (project, artifact, now): (String, String, i64) = req.json().await?;
         let _order = self.transaction_order.lock().await;
         let sql = self.storage.sql();
         sql.exec(tixology_domain::DEPLOYMENT_MIGRATION, None)?;
-        match core::protects_source(&Sqlite(&sql), &project, &artifact, now.min(unix_seconds())) {
+        match core::observe_source(&Sqlite(&sql), &project, &artifact, now.min(unix_seconds())) {
             Ok(protected) => Response::from_json(&protected),
             Err(error) => Ok(Response::from_json(&error.body)?.with_status(error.status)),
         }

@@ -55,6 +55,7 @@ pub(super) fn attest(op: &Operation<'_>, family: &Family) -> Result<Reply, Failu
             &[],
         )?
         .is_empty()
+        && crate::applied_deployment_version(op.db)?.is_none()
     {
         return Err(Failure::new(503, "reference inventory unavailable"));
     }

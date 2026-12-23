@@ -144,10 +144,20 @@ pub(super) fn dispatch(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Fail
 }
 
 pub(super) fn destination_scan(op: &Operation<'_>, id: &str) -> Result<Reply, Failure> {
-    let report = dispatch(op, &["artifact-retention", id])?.body;
+    if !artifacts::id_valid(id) {
+        return Err(Failure::new(404, "artifact not found"));
+    }
+    artifacts::authorize(op, READ)?;
+    let target = artifacts::retention_target(op, id)?;
+    let report = if target.source.is_some() {
+        json!({"id":id,"kind":target.kind,"eligible_at":null,"blockers":["unverified_inventory","derivative"]})
+    } else {
+        preview(op, id, &target)?
+    };
     let mut family = Vec::new();
     let mut projects = Vec::new();
     let mut limited = false;
+    let mut ambiguous = false;
     if report["policy"].is_object() {
         let rows = op.query(
             "SELECT ?1 AS id UNION SELECT id FROM workspace_artifacts WHERE transcript_source=?1
@@ -167,14 +177,14 @@ pub(super) fn destination_scan(op: &Operation<'_>, id: &str) -> Result<Reply, Fa
             )?;
             // Legacy chat reservations share this string with a valid project
             // name. A project result cannot prove anything about chat.
-            limited = rows.len() > 16
-                || !op
-                    .query(
-                        "SELECT 1 FROM artifact_source_holds WHERE destination='conversations'
+            limited = rows.len() > 16;
+            ambiguous = !op
+                .query(
+                    "SELECT 1 FROM artifact_source_holds WHERE destination='conversations'
                  AND artifact IN (SELECT value FROM json_each(?1)) AND state!='released' LIMIT 1",
-                        &[json!(json!(family).to_string())],
-                    )?
-                    .is_empty();
+                    &[json!(json!(family).to_string())],
+                )?
+                .is_empty();
             for row in rows.into_iter().take(16) {
                 projects.push(row["destination"].clone());
             }
@@ -182,7 +192,7 @@ pub(super) fn destination_scan(op: &Operation<'_>, id: &str) -> Result<Reply, Fa
     }
     Ok(Reply {
         status: 200,
-        body: json!({"report":report,"family":family,"projects":projects,"limited":limited}),
+        body: json!({"report":report,"family":family,"projects":projects,"limited":limited,"ambiguous":ambiguous}),
     })
 }
 
