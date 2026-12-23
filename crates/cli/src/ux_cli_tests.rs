@@ -346,3 +346,16 @@ fn ux_stage_help_explains_preview_requirement_and_standard_phase_reads() {
         assert!(help.contains(hint), "missing {hint}");
     }
 }
+
+#[test]
+fn node_read_aliases_accept_explicit_json() {
+    for alias in ["show", "get", "read"] {
+        let parsed = Options::try_parse_from(["tix", alias, "ticket", "--json"]).unwrap();
+        assert!(matches!(parsed.command, Command::Read { id, .. } if id == "ticket"));
+        let help = Options::try_parse_from(["tix", alias, "--help"])
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(help.contains("--json"));
+    }
+}

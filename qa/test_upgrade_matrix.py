@@ -9,6 +9,14 @@ import upgrade_matrix as matrix
 
 
 class UpgradeMatrixTests(unittest.TestCase):
+    def test_retained_claim_adds_only_dependency_state(self):
+        old = {"status": "claimed", "generation": "same", "expires_at": 42}
+        upgraded = old | {"dependency_blocked": False}
+        self.assertEqual(matrix.retained_claim(old, upgraded), upgraded)
+        for change in ({"dependency_blocked": True}, {"generation": "other"}, {"extra": 1}):
+            with self.assertRaises(AssertionError):
+                matrix.retained_claim(old, upgraded | change)
+
     def test_current_configuration_cannot_start_a_worker_build(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
