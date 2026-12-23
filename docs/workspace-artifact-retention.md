@@ -133,3 +133,15 @@ reservation and reuse of prior hold identities for locked or retired families.
 The retirement coordinator must acquire that fence before repeating exact
 confirmed-reference checks and keep it until the retirement intent is durable.
 A released receipt cannot stand in for a live reservation.
+
+
+A derivative audit reports a null projected deadline because its policy belongs
+to the source family. Audit the source artifact to inspect that family's
+deadline. If an ontology revision has retired but its attachment still holds
+the source, explicitly detach the link to release the hold. Revision absence
+alone does not supply the exact link proof required by the audit.
+
+At activation, acquire the source-family lock before rechecking both project
+and chat revisions and reference results. Check those revisions again while the
+lock remains held immediately before committing retirement. Any changed or
+unavailable revision must prevent the commit.

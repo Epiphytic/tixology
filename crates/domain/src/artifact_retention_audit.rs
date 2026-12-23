@@ -53,7 +53,7 @@ struct Snapshot {
     family: Family,
     holds: Vec<Hold>,
     blockers: BTreeSet<String>,
-    deadline: i64,
+    deadline: Option<i64>,
     finished_days: i64,
 }
 
@@ -71,7 +71,7 @@ enum Status {
 struct Decision {
     status: Status,
     blockers: BTreeSet<String>,
-    projected_deadline: i64,
+    projected_deadline: Option<i64>,
     notice_at: Option<i64>,
     grace_at: Option<i64>,
 }
@@ -82,7 +82,7 @@ struct Commit {
     snapshot: String,
     fingerprint: String,
     blockers: BTreeSet<String>,
-    deadline: i64,
+    deadline: Option<i64>,
 }
 
 pub enum AuditStep {
@@ -178,9 +178,10 @@ where
                 blockers.insert(label.into());
             }
         }
-        if let Some(finished) = observation.latest_finished_at {
-            deadline =
-                deadline.max(finished.saturating_add(baseline.finished_days.saturating_mul(DAY)));
+        if let (Some(current), Some(finished)) = (deadline.as_mut(), observation.latest_finished_at)
+        {
+            *current =
+                (*current).max(finished.saturating_add(baseline.finished_days.saturating_mul(DAY)));
         }
         for hold in baseline
             .holds
@@ -304,9 +305,7 @@ fn snapshot(op: &Operation<'_>, id: &str) -> Result<Snapshot, Failure> {
         family,
         holds: parse(json!(holds))?,
         blockers,
-        deadline: scan["report"]["projected_deadline"]
-            .as_i64()
-            .unwrap_or(i64::MAX),
+        deadline: scan["report"]["projected_deadline"].as_i64(),
         finished_days: scan["report"]["policy"]["finished_days"]
             .as_i64()
             .unwrap_or(0),
@@ -376,6 +375,7 @@ pub(super) fn commit(op: &Operation<'_>, id: &str) -> Result<Reply, Failure> {
     let snapshot = snapshot(op, id)?;
     if hash(&snapshot)? != audit.snapshot
         || !snapshot.blockers.is_subset(&audit.blockers)
+        || audit.deadline.is_some() != snapshot.deadline.is_some()
         || audit.deadline < snapshot.deadline
     {
         return Err(Failure::new(409, "artifact reference inventory changed"));
@@ -385,14 +385,13 @@ pub(super) fn commit(op: &Operation<'_>, id: &str) -> Result<Reply, Failure> {
     let mut result = Decision {
         status: Status::Blocked,
         blockers: audit.blockers,
-        projected_deadline: crate::artifact_reference_attestation::public_remote_deadline(
-            audit.deadline,
-            0,
-        ),
+        projected_deadline: audit.deadline.map(|deadline| {
+            crate::artifact_reference_attestation::public_remote_deadline(deadline, 0)
+        }),
         notice_at: None,
         grace_at: None,
     };
-    if !result.blockers.is_empty() || audit.deadline > now {
+    if !result.blockers.is_empty() || audit.deadline.is_none_or(|deadline| deadline > now) {
         op.query(
             "DELETE FROM artifact_retention_notices WHERE artifact=?1",
             &[json!(id)],
