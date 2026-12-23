@@ -117,7 +117,9 @@ pub(super) fn response(row: &Value, now: i64, handoff: bool) -> Result<Value, Fa
         let code = row["human_code"].as_str().ok_or_else(Failure::internal)?;
         let code = code
             .as_bytes()
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|chunk| std::str::from_utf8(chunk).map_err(|_| Failure::internal()))
             .collect::<Result<Vec<_>, _>>()?
             .join("-");

@@ -772,13 +772,14 @@ pub async fn read_log_page_until(
     let entries = manifest
         .strip_prefix(header.as_slice())
         .ok_or(ArchiveError::Integrity)?;
-    if entries.len() % ENTRY_BYTES != 0 || entries.len() / ENTRY_BYTES > MAX_CHUNKS {
+    let (entries, remainder) = entries.as_chunks::<ENTRY_BYTES>();
+    if !remainder.is_empty() || entries.len() > MAX_CHUNKS {
         return Err(ArchiveError::Integrity.into());
     }
-    let next = (range.end < entries.len() / ENTRY_BYTES).then_some(range.end);
+    let next = (range.end < entries.len()).then_some(range.end);
     let reads = stream::iter(
         entries
-            .chunks_exact(ENTRY_BYTES)
+            .iter()
             .enumerate()
             .skip(range.start)
             .take(range.len()),

@@ -691,54 +691,6 @@ pub fn decode_model_bytes(value: &Value) -> Result<Vec<u8>, Failure> {
     STANDARD.decode(encoded).map_err(|_| hidden())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::authority::rdf_validation_tests::Sqlite;
-    use rusqlite::Connection;
-
-    #[test]
-    fn maintenance_fences_only_authorized_source_attempts_and_retries_exact_release() {
-        let db = Sqlite(Connection::open_in_memory().unwrap());
-        db.0.execute_batch(crate::DEPLOYMENT_MIGRATION).unwrap();
-        db.0.execute_batch(
-            "PRAGMA foreign_keys=OFF;
-             INSERT INTO deployment_conversations
-               (key,id,origin,generation,human,agent,expires_at,retention_seconds)
-             VALUES ('thread','thread','fixture',1,'human','agent',100,60);
-             INSERT INTO deployment_conversation_attachments
-               (conversation,id,source_project,artifact,owner,retained,prepared_until)
-             VALUES
-               ('thread','read-only','unrelated','a','human',0,20),
-               ('thread','reserved','source','b','human',1,20),
-               ('thread','fresh','source','c','human',1,100);",
-        )
-        .unwrap();
-        assert_eq!(deadline(&db).unwrap(), Some(20));
-        let release = due(&db, 20).unwrap();
-        assert_eq!(release.len(), 1);
-        assert_eq!(release[0].artifact, "b");
-        assert_eq!(
-            load(&db, "thread", "read-only").unwrap().unwrap()["detached"],
-            1
-        );
-        assert_eq!(
-            load(&db, "thread", "reserved").unwrap().unwrap()["detached"],
-            1
-        );
-        assert_eq!(
-            load(&db, "thread", "fresh").unwrap().unwrap()["detached"],
-            0
-        );
-        assert!(due(&db, 79).unwrap().is_empty());
-        let repeated = due(&db, 80).unwrap();
-        assert_eq!(repeated[0].key(), release[0].key());
-        acknowledge(&db, &repeated[0]).unwrap();
-        assert_eq!(deadline(&db).unwrap(), Some(100));
-        assert_eq!(due(&db, 100).unwrap()[0].artifact, "c");
-    }
-}
-
 pub fn retirement_fence(
     db: &dyn Db,
     project: &str,
@@ -785,4 +737,52 @@ pub fn retirement_fence(
         _ => return Err(Failure::bad_request("invalid chat retirement fence action")),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::authority::rdf_validation_tests::Sqlite;
+    use rusqlite::Connection;
+
+    #[test]
+    fn maintenance_fences_only_authorized_source_attempts_and_retries_exact_release() {
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        db.0.execute_batch(crate::DEPLOYMENT_MIGRATION).unwrap();
+        db.0.execute_batch(
+            "PRAGMA foreign_keys=OFF;
+             INSERT INTO deployment_conversations
+               (key,id,origin,generation,human,agent,expires_at,retention_seconds)
+             VALUES ('thread','thread','fixture',1,'human','agent',100,60);
+             INSERT INTO deployment_conversation_attachments
+               (conversation,id,source_project,artifact,owner,retained,prepared_until)
+             VALUES
+               ('thread','read-only','unrelated','a','human',0,20),
+               ('thread','reserved','source','b','human',1,20),
+               ('thread','fresh','source','c','human',1,100);",
+        )
+        .unwrap();
+        assert_eq!(deadline(&db).unwrap(), Some(20));
+        let release = due(&db, 20).unwrap();
+        assert_eq!(release.len(), 1);
+        assert_eq!(release[0].artifact, "b");
+        assert_eq!(
+            load(&db, "thread", "read-only").unwrap().unwrap()["detached"],
+            1
+        );
+        assert_eq!(
+            load(&db, "thread", "reserved").unwrap().unwrap()["detached"],
+            1
+        );
+        assert_eq!(
+            load(&db, "thread", "fresh").unwrap().unwrap()["detached"],
+            0
+        );
+        assert!(due(&db, 79).unwrap().is_empty());
+        let repeated = due(&db, 80).unwrap();
+        assert_eq!(repeated[0].key(), release[0].key());
+        acknowledge(&db, &repeated[0]).unwrap();
+        assert_eq!(deadline(&db).unwrap(), Some(100));
+        assert_eq!(due(&db, 100).unwrap()[0].artifact, "c");
+    }
 }

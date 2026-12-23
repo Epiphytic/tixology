@@ -609,15 +609,15 @@ where
                 .await
                 {
                     Ok(reply) => {
-                        if let Ok(metadata) = safe_metadata(&reply.body) {
-                            if metadata["sha256"] == row["sha256"] {
-                                visible.push(minimal(
-                                    field(row, "id")?,
-                                    artifact,
-                                    &metadata,
-                                    row["revision"].as_i64().ok_or_else(Failure::internal)?,
-                                ));
-                            }
+                        if let Ok(metadata) = safe_metadata(&reply.body)
+                            && metadata["sha256"] == row["sha256"]
+                        {
+                            visible.push(minimal(
+                                field(row, "id")?,
+                                artifact,
+                                &metadata,
+                                row["revision"].as_i64().ok_or_else(Failure::internal)?,
+                            ));
                         }
                     }
                     Err(error) if matches!(error.status, 403 | 404 | 410) => {}

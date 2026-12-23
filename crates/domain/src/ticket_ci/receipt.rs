@@ -36,7 +36,7 @@ pub struct PendingReceipt {
 
 pub enum Preparation {
     Replay(Reply),
-    Read(PendingReceipt),
+    Read(Box<PendingReceipt>),
 }
 
 pub fn is_route(method: &str, route: &str) -> bool {
@@ -293,7 +293,7 @@ impl Operation<'_> {
         {
             return Err(bad_receipt());
         }
-        Ok(Preparation::Read(PendingReceipt {
+        Ok(Preparation::Read(Box::new(PendingReceipt {
             scope: RunScope {
                 project: request.project.clone(),
                 ticket: request.ticket.clone(),
@@ -317,7 +317,7 @@ impl Operation<'_> {
             error_tail: run.error_tail.clone(),
             truncated: run.truncated,
             outcome: outcome_name(run.result_code),
-        }))
+        })))
     }
 }
 

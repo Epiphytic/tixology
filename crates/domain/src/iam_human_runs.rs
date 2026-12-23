@@ -498,24 +498,22 @@ pub fn dispatch_human_run(
     if matches!(
         req.route.as_str(),
         "/agent-runs/dispatch" | "/agent-runs/guard"
-    ) {
-        if let (Some(thread), Some(message)) =
-            (record["conversation"].as_str(), record["message"].as_str())
-        {
-            super::iam_conversations::require_run_message(
-                db,
-                cold,
-                origin,
-                access.generation,
-                &access.human,
-                &access.agent,
-                &current.binding.project,
-                &access.scopes,
-                thread,
-                message,
-                req,
-            )?;
-        }
+    ) && let (Some(thread), Some(message)) =
+        (record["conversation"].as_str(), record["message"].as_str())
+    {
+        super::iam_conversations::require_run_message(
+            db,
+            cold,
+            origin,
+            access.generation,
+            &access.human,
+            &access.agent,
+            &current.binding.project,
+            &access.scopes,
+            thread,
+            message,
+            req,
+        )?;
     }
     let exact = true;
     if req.route == "/agent-runs/guard" && current.state == HumanRunState::Running {

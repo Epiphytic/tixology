@@ -157,8 +157,7 @@ fn require_scope(
     cold: &str,
     generation: i64,
     caller: &str,
-    project: &str,
-    scope: &str,
+    (project, scope): (&str, &str),
     mode: Mode,
     now: i64,
 ) -> Result<(), Failure> {
@@ -259,8 +258,7 @@ fn admit_manifest(
                 cold,
                 generation,
                 &manifest.human,
-                project,
-                scope,
+                (project, scope),
                 manifest.mode,
                 request.now,
             )?;
@@ -270,8 +268,7 @@ fn admit_manifest(
                     cold,
                     generation,
                     &manifest.device,
-                    project,
-                    scope,
+                    (project, scope),
                     manifest.mode,
                     request.now,
                 )?;
@@ -379,8 +376,7 @@ fn discover(
                 cold,
                 generation,
                 human,
-                project,
-                &scope,
+                (project, &scope),
                 input.mode,
                 request.now,
             )
@@ -390,8 +386,7 @@ fn discover(
                     cold,
                     generation,
                     device,
-                    project,
-                    &scope,
+                    (project, &scope),
                     input.mode,
                     request.now,
                 )
@@ -486,8 +481,7 @@ pub(super) fn conversation_scope(
                 cold,
                 generation,
                 actor,
-                project,
-                scope,
+                (project, scope),
                 mode,
                 operation.req.now,
             )?;
@@ -784,7 +778,13 @@ pub(super) fn live_session_access(
         .ok_or_else(Failure::forbidden)?
     {
         let permission = require_scope(
-            db, cold, generation, &human, project, scope, needed, req.now,
+            db,
+            cold,
+            generation,
+            &human,
+            (project, scope),
+            needed,
+            req.now,
         )
         .and_then(|()| {
             require_scope(
@@ -792,8 +792,7 @@ pub(super) fn live_session_access(
                 cold,
                 generation,
                 &manifest.device,
-                project,
-                scope,
+                (project, scope),
                 needed,
                 req.now,
             )
