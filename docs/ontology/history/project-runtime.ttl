@@ -1895,3 +1895,22 @@ tx:workspaceTranscriptionChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/ff2c94e5c4537d920b0766415e4658ca83699cc9/crates/cli/src/transcription.rs>,
         <https://github.com/Epiphytic/tixology/blob/ff2c94e5c4537d920b0766415e4658ca83699cc9/docs/workspace/artifacts.md#local-transcription>,
         <https://github.com/Epiphytic/tixology/blob/ff2c94e5c4537d920b0766415e4658ca83699cc9/qa/workspace_transcription.py> .
+
+tx:history tx:includes tx:artifactSourceHoldsChange .
+
+tx:artifactSourceHoldsChange a tx:Change ;
+    rdfs:label "Retain streamed build files across ticket and ontology attachments" ;
+    tx:workItem "HAC-12a" ;
+    tx:follows tx:buildEvidenceChange ;
+    tx:supersedes tx:workspaceArtifactLinksChange ;
+    tx:affects tx:workspaceArtifacts, tx:workspaceArtifactLinks, tx:workspaceArtifactUploads, tx:buildEvidence, tx:repositoryOntologies ;
+    rdfs:comment "Replace destination-only retention with a source hold per attachment. The link remains in the destination. Commit confirmation and release messages there so callers can retry across project outages. Preserve unresolved reservations until explicit reconciliation. Protect previously published build files during migration because source projects lack a complete inventory of legacy remote links. Allow destination-authorized detachment after source access loss. Record the merge of PR 716." ;
+    tx:verification "Signed qa/artifact_links.py checks for 64 attachments and one rejected overflow took 34.507 seconds on SQLite and 1.767 seconds on local workerd. Forty signed reads took 1.976 and 0.419 seconds respectively. With TIX_CI_BUILD_EVIDENCE=1 and TIX_CI_SOURCE_HOLDS=1, qa/ticket_ci_receipts.py verified on both hosts that an expired file survived restart and remote detach, then reached completed storage cleanup and HTTP 404 after the final local detach. At fc498178 the domain suite passed 143 tests with four ignored." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/648e58baec7fa5a3c6c10264acae7d76ba08dacf/crates/domain/src/artifact_links.rs>,
+        <https://github.com/Epiphytic/tixology/blob/648e58baec7fa5a3c6c10264acae7d76ba08dacf/crates/domain/src/artifact_links/holds.rs>,
+        <https://github.com/Epiphytic/tixology/blob/648e58baec7fa5a3c6c10264acae7d76ba08dacf/crates/domain/src/build_evidence.rs>,
+        <https://github.com/Epiphytic/tixology/blob/648e58baec7fa5a3c6c10264acae7d76ba08dacf/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/648e58baec7fa5a3c6c10264acae7d76ba08dacf/migrations/0156_artifact_source_holds.sql>,
+        <https://github.com/Epiphytic/tixology/blob/648e58baec7fa5a3c6c10264acae7d76ba08dacf/qa/artifact_links.py>,
+        <https://github.com/Epiphytic/tixology/blob/648e58baec7fa5a3c6c10264acae7d76ba08dacf/qa/ticket_ci_receipts.py>,
+        <https://github.com/Epiphytic/tixology/blob/648e58baec7fa5a3c6c10264acae7d76ba08dacf/docs/workspace/artifacts.md#attachment-retention> .

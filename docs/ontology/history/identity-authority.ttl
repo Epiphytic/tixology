@@ -1089,7 +1089,9 @@ tx:humanCodingRunsChange a tx:PullRequest ;
 tx:history tx:includes tx:simulatedCodingPlacementChange .
 
 tx:simulatedCodingPlacementChange a tx:PullRequest ;
-    tx:number 716 ; tx:state "open" ;
+    tx:number 716 ; tx:state "merged" ;
+    tx:mergeCommit commit:c6db8d95c3c981f4130dab50baf460ef23ab25a4 ;
+    tx:mergedAt "2026-12-23T08:34:56Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/716> ;
     rdfs:label "feat(listener): exercise cold and warm worker placement offline" ;
     tx:workItem "HAC-07" ;
