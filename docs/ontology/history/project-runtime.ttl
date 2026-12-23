@@ -1763,3 +1763,17 @@ tx:googleComputeCapacityChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/1d45dbf4cd5eac7c5a3a9a0218e0eff280f35223/crates/agent-cloud/src/gcp.rs>,
         <https://github.com/Epiphytic/tixology/blob/1d45dbf4cd5eac7c5a3a9a0218e0eff280f35223/crates/agent-cloud/tests/gcp_http.rs>,
         <https://github.com/Epiphytic/tixology/blob/1d45dbf4cd5eac7c5a3a9a0218e0eff280f35223/crates/agent-cloud/examples/gcp_smoke.rs> .
+
+tx:history tx:includes tx:scopedDeploymentRolesChange .
+
+tx:scopedDeploymentRolesChange a tx:Change ;
+    rdfs:label "Delegate deployment roles and guard revocation of the last permanent superuser" ;
+    tx:workItem "IAM-02" ;
+    tx:affects tx:deploymentAuthority, tx:scopedDeploymentRoles, tx:deploymentRecovery, tx:repositoryOntologies ;
+    rdfs:comment "Keep signer custody with the recipient. Audit cold-root bootstrap, recovery and delegated enrollment. Revoke individual grant lineages while preserving independent authority. Count surviving superusers in the same transaction to prevent concurrent revocations from removing all of them. Record the merge of PR 687." ;
+    tx:verification "Eleven deployment domain tests, scoped native checks and local workerd concurrency checks passed. With 2048 grants and 100000 revocations the snapshot took 54.2 ms and projection took 500.9 ms across 196 pages." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ed5dbf14b9a5b38fae7b77fc73f99a5865ff2b06/docs/authority.md#deployment-roles>,
+        <https://github.com/Epiphytic/tixology/blob/ed5dbf14b9a5b38fae7b77fc73f99a5865ff2b06/crates/domain/src/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ed5dbf14b9a5b38fae7b77fc73f99a5865ff2b06/migrations/deployment.sql>,
+        <https://github.com/Epiphytic/tixology/blob/ed5dbf14b9a5b38fae7b77fc73f99a5865ff2b06/crates/native/tests/http.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ed5dbf14b9a5b38fae7b77fc73f99a5865ff2b06/crates/worker/tests/local.py> .
