@@ -6,6 +6,7 @@ CREATE TABLE artifact_links (
     relation TEXT NOT NULL CHECK (relation IN ('references','cites','tracked-as','related-to')),
     owner TEXT NOT NULL,
     node_version INTEGER NOT NULL,
+    work_revision INTEGER CHECK (work_revision > 0),
     detached INTEGER NOT NULL DEFAULT 0 CHECK (detached IN (0,1)),
     PRIMARY KEY (node,id)
 ) STRICT;

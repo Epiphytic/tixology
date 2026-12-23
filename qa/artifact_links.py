@@ -220,15 +220,35 @@ def exercise(origin, signer, profile, cli, browser, regression=None):
         assert len({(row["node"], row["id"]) for row in entries}) == 101
         assert all(row["node"].startswith("visible-") for row in entries)
 
+    if regression == "claimed":
+        send("POST", dest + "/nodes", {"id": "claimed", "path": "/task/claimed/", "title": "Claimed"}, 201)
+        claim = send("POST", dest + "/tasks/claimed/claim", {"lease_seconds": 120})
+        token, revision = claim["token"], claim["revision"]
+        claimed = dest + "/nodes/claimed/artifact-links/work"
+        send("PUT", claimed, intent, status=409)
+        send("PUT", claimed, {**intent, "revision": revision, "lease_token": "stale"}, status=409)
+        grant(source, "non-holder-source", ["read", "write"], actor=6)
+        grant(dest, "non-holder-destination", ["read", "write", "claim"], actor=6)
+        send("PUT", claimed, {**intent, "revision": revision, "lease_token": token}, status=409, actor=6)
+        attached = send("PUT", claimed, {**intent, "revision": revision, "lease_token": token}, status=201)
+        assert attached["work_revision"] > revision
+        assert token not in json.dumps(attached)
+        assert token not in json.dumps(send("GET", claimed))
+        send("DELETE", claimed, status=409)
+        send("DELETE", claimed, {"revision": revision, "lease_token": token}, status=409)
+        removed = send("DELETE", claimed, {"revision": attached["work_revision"], "lease_token": token})
+        assert removed["detached"] == 1 and token not in json.dumps(removed)
+        send("GET", claimed, status=404)
+
     if cli:
-        def run(project, *args, actor=1):
+        def run(project, *args, actor=1, input_data=None):
             with TemporaryDirectory() as cwd:
                 env = {key: value for key, value in os.environ.items() if not key.startswith("TIXOLOGY_")}
                 env.update(HOME=cwd, XDG_CONFIG_HOME=cwd, XDG_DATA_HOME=cwd, XDG_STATE_HOME=cwd,
                            TIXOLOGY_SECRET_KEY=f"{actor:064x}")
                 return json.loads(subprocess.check_output(
                     [cli.resolve(), "--origin", origin, "--project", project, "artifact", *args],
-                    env=env, cwd=cwd, timeout=15,
+                    env=env, cwd=cwd, timeout=15, input=input_data,
                 ))
         listed = run("source", "list")
         if regression == "reverse":
@@ -246,6 +266,13 @@ def exercise(origin, signer, profile, cli, browser, regression=None):
         run("destination", "attach-graph", "cli-graph", "source", artifact, "/spec/links/", "research", "1")
         assert run("destination", "resolve-graph", "cli-graph")["link"]["graph_version"] == 1
         run("destination", "detach-graph", "cli-graph")
+        if regression == "claimed":
+            active = send("GET", dest + "/nodes/claimed")["revision"]
+            attach = run("destination", "attach", "claimed", "cli-claim", "source", artifact,
+                         "--revision", str(active), "--lease-stdin", input_data=(token + "\n").encode())
+            assert token not in json.dumps(attach)
+            run("destination", "detach", "claimed", "cli-claim", "--revision",
+                str(attach["work_revision"]), "--lease-stdin", input_data=token.encode())
     if profile:
         send("POST", dest + "/nodes", {"id": "profile", "path": "/task/profile/", "title": "Profile"}, 201)
         directory = dest + "/nodes/profile/artifact-links/"
@@ -262,10 +289,11 @@ def exercise(origin, signer, profile, cli, browser, regression=None):
         print(f"64 attachments and overflow in {attach_time:.3f}s, 40 signed reads in {perf_counter() - start:.3f}s")
 
     if browser:
-        exercise_browser(origin, signer, regression == "reverse")
+        work = (send("GET", dest + "/nodes/claimed")["revision"], token) if regression == "claimed" else None
+        exercise_browser(origin, signer, regression == "reverse", work)
 
 
-def exercise_browser(origin, signer, paged):
+def exercise_browser(origin, signer, paged, work):
     from playwright.sync_api import expect, sync_playwright
 
     def sign_event(method, url, body):
@@ -310,6 +338,21 @@ def exercise_browser(origin, signer, paged):
         page.get_by_role("button", name="Resolve", exact=True).click()
         expect(page.get_by_role("status")).to_have_text("artifact or link not found")
 
+        if work:
+            revision, token = work
+            page.get_by_label("Node ID").fill("claimed")
+            page.get_by_label("Link ID").fill("browser-claim")
+            page.get_by_label("Claimed ticket revision").fill(str(revision))
+            page.get_by_label("Claim lease token").fill(token)
+            page.get_by_role("button", name="Attach", exact=True).click()
+            expect(page.get_by_role("status")).to_have_text("Request completed.")
+            expect(page.get_by_label("Claim lease token")).to_be_empty()
+            attached = json.loads(page.locator("#result").inner_text())
+            assert attached["work_revision"] > revision and token not in json.dumps(attached)
+            page.get_by_label("Claimed ticket revision").fill(str(attached["work_revision"]))
+            page.get_by_label("Claim lease token").fill(token)
+            page.get_by_role("button", name="Detach", exact=True).click()
+            expect(page.get_by_role("status")).to_have_text("Request completed.")
         if paged:
             for first, next_page, key in [
                 ("List artifacts", "Next catalog page", "artifacts"),
@@ -334,7 +377,7 @@ if __name__ == "__main__":
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--cli", type=Path)
     parser.add_argument("--browser", action="store_true")
-    parser.add_argument("--regression", choices=["reverse", "stale"])
+    parser.add_argument("--regression", choices=["reverse", "stale", "claimed"])
     args = parser.parse_args()
     signer = build_signer()
     with TemporaryDirectory() as state:

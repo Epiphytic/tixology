@@ -1,6 +1,10 @@
-use clap::Subcommand;
+use std::io::{self, Read};
+
+use clap::{Args, Subcommand};
+use serde::Serialize;
 use serde_json::json;
 use ureq::http::Method;
+use zeroize::Zeroizing;
 
 use crate::{Request, Result, validate_id};
 
@@ -27,11 +31,18 @@ pub(crate) enum Command {
         artifact: String,
         #[arg(long, default_value = "references", value_parser = ["references", "cites", "tracked-as", "related-to"])]
         relation: String,
+        #[command(flatten)]
+        claim: Claim,
     },
     /// Resolve an attachment with current source and destination access
     Resolve { node: String, link: String },
     /// Detach an artifact from the node
-    Detach { node: String, link: String },
+    Detach {
+        node: String,
+        link: String,
+        #[command(flatten)]
+        claim: Claim,
+    },
     /// Attach an artifact to an exact ontology graph revision
     AttachGraph {
         link: String,
@@ -54,6 +65,56 @@ pub(crate) enum Command {
         #[arg(long)]
         after: Option<String>,
     },
+}
+
+#[derive(Args)]
+pub(crate) struct Claim {
+    /// Current work revision of a claimed ticket
+    #[arg(long, requires = "lease_stdin", value_parser = clap::value_parser!(i64).range(1..))]
+    revision: Option<i64>,
+    /// Read the current lease token from stdin
+    #[arg(long, requires = "revision")]
+    lease_stdin: bool,
+}
+
+#[derive(Serialize)]
+struct ClaimBody<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lease_token: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct AttachBody<'a> {
+    source_project: String,
+    artifact: String,
+    relation: String,
+    #[serde(flatten)]
+    claim: ClaimBody<'a>,
+}
+
+impl Claim {
+    fn token(&self) -> Result<Option<Zeroizing<String>>> {
+        if !self.lease_stdin {
+            return Ok(None);
+        }
+        let mut token = Zeroizing::new(String::new());
+        io::stdin().lock().take(513).read_to_string(&mut token)?;
+        let length = token.trim_end_matches(['\r', '\n']).len();
+        if length == 0 || length > 512 || token[..length].chars().any(char::is_whitespace) {
+            return Err("expected a nonempty lease token from stdin".into());
+        }
+        token.truncate(length);
+        Ok(Some(token))
+    }
+
+    fn body<'a>(&self, token: &'a Option<Zeroizing<String>>) -> ClaimBody<'a> {
+        ClaimBody {
+            revision: self.revision,
+            lease_token: token.as_ref().map(|token| token.as_str()),
+        }
+    }
 }
 
 fn artifact(id: &str) -> Result<String> {
@@ -105,19 +166,33 @@ impl Command {
                 source_project,
                 artifact,
                 relation,
+                claim,
             } => {
                 validate_id(&source_project)?;
                 validate_id(&artifact)?;
-                Request::new(
-                    Method::PUT,
-                    link(&node, &id)?,
-                    Some(json!({"source_project":source_project,"artifact":artifact,"relation":relation})
-                        .to_string().into_bytes()),
-                )
+                let route = link(&node, &id)?;
+                let token = claim.token()?;
+                let body = AttachBody {
+                    source_project,
+                    artifact,
+                    relation,
+                    claim: claim.body(&token),
+                };
+                Request::new(Method::PUT, route, Some(serde_json::to_vec(&body)?))
             }
             Self::Resolve { node, link: id } => Request::new(Method::GET, link(&node, &id)?, None),
-            Self::Detach { node, link: id } => {
-                Request::new(Method::DELETE, link(&node, &id)?, None)
+            Self::Detach {
+                node,
+                link: id,
+                claim,
+            } => {
+                let route = link(&node, &id)?;
+                let token = claim.token()?;
+                let body = token
+                    .as_ref()
+                    .map(|_| serde_json::to_vec(&claim.body(&token)))
+                    .transpose()?;
+                Request::new(Method::DELETE, route, body)
             }
             Self::AttachGraph {
                 link,

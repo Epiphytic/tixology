@@ -14,6 +14,19 @@ tix --project destination artifact detach ticket review
 
 Create uses the existing artifact catalog. Supply a 32-character lowercase hexadecimal ID. The CLI and browser create external HTTPS records. The catalog's existing archive upload API also supports bytes. Listing requires read access to the artifact catalog and returns up to 100 records. Use **Next catalog page** in the browser or pass the returned `after` value to `tix artifact list --after`.
 
+## Claimed tickets
+
+On a claimed ticket, only the current lease holder can add or detach evidence. Provide the current work revision and lease token, in addition to the source and destination permissions. The mutation creates a new work revision and respects pending and detached review holds. An attachment records the resulting work revision.
+
+```sh
+tix --project destination artifact attach ticket review source "$ARTIFACT" \
+  --revision 4 --lease-stdin < lease-token
+tix --project destination artifact detach ticket review \
+  --revision 5 --lease-stdin < lease-token
+```
+
+The browser accepts the token in a password field and clears it when submitting. The API accepts `revision` and `lease_token` in the node attachment or detachment body. The token is used to verify the lease and is omitted from link records and receipts.
+
 ## Ontology revisions
 
 To write structured data without creating a ticket, submit an `ontology_patch` proposal with a destination branch, source, expected version, and RDF additions or retractions. Use `tix suggest change.json` and have a second authorized account review it with `tix approve PROPOSAL`. Schema validation and review apply as usual. Larger ontology publications can use the signed RDF stage API.
@@ -58,6 +71,6 @@ PYTHONPATH=crates/native/scripts uv run --no-project --with playwright==1.66.1 \
   python -B qa/artifact_links.py --browser --cli /path/to/tix
 ```
 
-The fixture uses synthetic identities and disposable storage. The profile fills one node's lifetime 64-link inventory, checks overflow, then measures 32 resolutions and eight reverse lookups. Use `--regression reverse` to exercise pages with 320 inaccessible links ahead of 101 visible links, and `--regression stale` to check retry and detachment after a graph advances.
+The fixture uses synthetic identities and disposable storage. The profile fills one node's lifetime 64-link inventory, checks overflow, then measures 32 resolutions and eight reverse lookups. Use `--regression reverse` to exercise pages with 320 inaccessible links ahead of 101 visible links, `--regression stale` to check retry and detachment after a graph advances, and `--regression claimed` to exercise holder, stale revision, and non-holder checks.
 
 On the local macOS development host, native SQLite took 10.113 s to attach 64 links and verify overflow, and 1.946 s for the 40 signed reads. Local workerd took 0.663 s and 0.342 s respectively. Both timings include fixture signing and HTTP.

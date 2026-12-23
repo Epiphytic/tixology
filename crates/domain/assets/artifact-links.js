@@ -58,6 +58,13 @@ function command(fields, action) {
       ? dest + `/ontology-artifact-links/${id("link")}`
       : dest + `/nodes/${id("node")}/artifact-links/${id("link")}`;
   };
+  const claim = () => {
+    const revision = fields.get("revision").trim();
+    const lease_token = fields.get("lease_token");
+    if (!revision && !lease_token) return undefined;
+    if (!revision || !lease_token) throw new Error("Enter the current revision and lease token together.");
+    return {revision: Number(revision), lease_token};
+  };
   switch (action) {
     case "list":
     case "list-next":
@@ -73,7 +80,7 @@ function command(fields, action) {
       const artifact_link = {
         source_project: id("source"), artifact: id("artifact"), relation: fields.get("relation"),
       };
-      if (!graphTarget) return send("PUT", link(), artifact_link);
+      if (!graphTarget) return send("PUT", link(), {...artifact_link, ...claim()});
       const graph = {
         destination: fields.get("graph_destination").trim(),
         graph_source: fields.get("graph_source").trim(),
@@ -81,7 +88,7 @@ function command(fields, action) {
       };
       return send("PUT", link(), {artifact_link, graph});
     }
-    case "detach": return send("DELETE", link());
+    case "detach": return send("DELETE", link(), graphTarget ? undefined : claim());
     case "resolve": return send("GET", link());
     default: throw new Error("Select an artifact operation.");
   }
@@ -101,6 +108,7 @@ form.addEventListener("submit", async event => {
   event.preventDefault();
   const buttons = form.querySelectorAll("button");
   const fields = new FormData(form);
+  form.elements.lease_token.value = "";
   buttons.forEach(button => { button.disabled = true; });
   result.textContent = "";
   status.textContent = "Waiting for signature and response.";

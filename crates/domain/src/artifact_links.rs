@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use crate::{
     Failure, Operation, Reply, Request,
     authority::{READ, WRITE},
-    forest::{self, UpdateNode},
+    forest::{self, StoredNode, UpdateNode},
     validate_id,
 };
 
@@ -23,6 +23,15 @@ struct Intent {
     source_project: String,
     artifact: String,
     relation: Relation,
+    revision: Option<i64>,
+    lease_token: Option<String>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkFence {
+    revision: Option<i64>,
+    lease_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -232,7 +241,7 @@ where
         write.body = request.body.clone();
         return dispatch(write).await;
     }
-    if !request.body.is_empty() {
+    if !request.body.is_empty() && (method != "DELETE" || node.is_none()) {
         return Err(Failure::bad_request("unexpected link request body"));
     }
     let lookup_route = if node.is_none() && method == "DELETE" {
@@ -251,7 +260,9 @@ where
     )
     .await?;
     if method == "DELETE" {
-        dispatch(Step::new(destination, "DELETE", internal)).await
+        let mut write = Step::new(destination, "DELETE", internal);
+        write.body = request.body.clone();
+        dispatch(write).await
     } else if lookup.body["detached"] == 0 {
         Ok(Reply {
             status: 200,
@@ -356,6 +367,11 @@ fn graph_link(op: &Operation<'_>, id: &str, for_detach: bool) -> Result<Reply, F
         let graph = input.graph;
         let intent = input.artifact_link;
         validate_source(&intent.source_project, &intent.artifact)?;
+        if intent.revision.is_some() || intent.lease_token.is_some() {
+            return Err(Failure::bad_request(
+                "ontology links do not accept a task lease",
+            ));
+        }
         let access = graph_access(op, &graph, true)?;
         if access == GraphAccess::Hidden {
             return Err(hidden());
@@ -437,37 +453,59 @@ fn graph_link(op: &Operation<'_>, id: &str, for_detach: bool) -> Result<Reply, F
 fn lookup(op: &Operation<'_>, node: &str, id: &str) -> Result<Option<Value>, Failure> {
     Ok(op
         .query(
-            "SELECT node,id,source_project,artifact,relation,owner,node_version,detached
+            "SELECT node,id,source_project,artifact,relation,owner,node_version,work_revision,detached
          FROM artifact_links WHERE node=?1 AND id=?2",
             &[json!(node), json!(id)],
         )?
         .pop())
 }
 
-fn node_write(op: &Operation<'_>, node: &str) -> Result<i64, Failure> {
-    let current = op.load_node(node)?;
-    let tree = forest::tree(&current.path);
-    if tree == "history"
-        || !op.permitted(tree, &current.path, READ)?
-        || !op.permitted(tree, &current.path, WRITE)?
-    {
-        return Err(op.denied_node_mutation(&current.path)?);
-    }
-    let version = current.version;
-    let result = op.write_validated_node(
-        node,
-        UpdateNode {
-            title: None,
-            document: None,
-            expected_version: version,
-            priority: None,
-            revision: None,
-            lease_token: None,
-            task_id: None,
-        },
-        current,
-    )?;
-    result["version"].as_i64().ok_or_else(Failure::internal)
+fn node_write(
+    op: &Operation<'_>,
+    current: StoredNode,
+    revision: Option<i64>,
+    token: Option<&str>,
+) -> Result<(i64, Option<i64>), Failure> {
+    let result = match (revision, token) {
+        (Some(revision), Some(token)) if forest::tree(&current.path) == "task" && revision > 0 => {
+            if op.detached_review_blocks_claim(&current.id)? {
+                return Err(Failure::new(
+                    409,
+                    "task revision is held for detached review",
+                ));
+            }
+            // Verify the holder explicitly. The general revision path also
+            // supports non-holder proposals, which cannot publish this link.
+            op.check_lease(&current.id, token)?;
+            op.revise_claimed_content(&current, Some(revision), Some(token), |_| Ok(()))?
+        }
+        (None, None) => {
+            let id = current.id.clone();
+            let version = current.version;
+            op.write_validated_node(
+                &id,
+                UpdateNode {
+                    title: None,
+                    document: None,
+                    expected_version: version,
+                    priority: None,
+                    revision: None,
+                    lease_token: None,
+                    task_id: None,
+                },
+                current,
+            )?
+        }
+        _ => {
+            return Err(Failure::bad_request(
+                "supply the task revision and current lease token together",
+            ));
+        }
+    };
+    Ok((
+        result["version"].as_i64().ok_or_else(Failure::internal)?,
+        result["revision"].as_i64().filter(|_| revision.is_some()),
+    ))
 }
 
 fn mutate(op: &Operation<'_>, node: &str, id: &str) -> Result<Reply, Failure> {
@@ -512,12 +550,13 @@ fn mutate(op: &Operation<'_>, node: &str, id: &str) -> Result<Reply, Failure> {
                 return Err(Failure::new(409, "artifact link inventory is full"));
             }
             op.consume_event()?;
-            let version = node_write(op, node)?;
+            let (version, work_revision) =
+                node_write(op, current, input.revision, input.lease_token.as_deref())?;
             op.query(
-                "INSERT INTO artifact_links (node,id,source_project,artifact,relation,owner,node_version)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                "INSERT INTO artifact_links (node,id,source_project,artifact,relation,owner,node_version,work_revision)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
                 &[json!(node),json!(id),json!(input.source_project),json!(input.artifact),
-                  relation,json!(op.req.principal),json!(version)],
+                  relation,json!(op.req.principal),json!(version),json!(work_revision)],
             )?;
             201
         }
@@ -529,8 +568,13 @@ fn mutate(op: &Operation<'_>, node: &str, id: &str) -> Result<Reply, Failure> {
                     body: existing,
                 });
             }
+            let fence = if op.req.body.is_empty() {
+                WorkFence::default()
+            } else {
+                op.parse()?
+            };
             op.consume_event()?;
-            node_write(op, node)?;
+            node_write(op, current, fence.revision, fence.lease_token.as_deref())?;
             op.query(
                 "UPDATE artifact_links SET detached=1 WHERE node=?1 AND id=?2",
                 &[json!(node), json!(id)],
@@ -624,7 +668,7 @@ fn reverse_page(
                 _ => ("", ""),
             };
             op.query(
-                "SELECT a.node,a.id,a.relation,a.node_version FROM artifact_links a
+                "SELECT a.node,a.id,a.relation,a.node_version,a.work_revision FROM artifact_links a
                  JOIN nodes n ON n.id=a.node WHERE a.source_project=?1 AND a.artifact=?2
                    AND a.detached=0 AND (a.node,a.id)>(?3,?4)
                    AND EXISTS (SELECT 1 FROM json_each(?5) b WHERE substr(n.path,1,length(b.value))=b.value)
