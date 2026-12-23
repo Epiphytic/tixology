@@ -149,6 +149,37 @@ fn identifier(value: &str) -> crate::Result<()> {
     tixology::validate_id(value).map_err(Into::into)
 }
 
+fn validate_listener_root(path: &Path) -> crate::Result<()> {
+    if [
+        "/usr",
+        "/bin",
+        "/lib",
+        "/lib64",
+        "/System",
+        "/dev",
+        "/proc",
+        "/private/var/db/dyld",
+    ]
+    .iter()
+    .any(|runtime| path.starts_with(runtime))
+    {
+        return Err(why("listener state must be outside sandbox runtime paths"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn listener_keys_stay_outside_adapter_runtime_paths() {
+        assert!(validate_listener_root(Path::new("/usr/local/agent-state")).is_err());
+        assert!(validate_listener_root(Path::new("/System/Library/agent-state")).is_err());
+        assert!(validate_listener_root(Path::new("/private/var/folders/agent-state")).is_ok());
+    }
+}
+
 fn private_dir(path: &Path, create: bool) -> crate::Result<PathBuf> {
     if !path.is_absolute() {
         return Err(why("listener path must be absolute"));
@@ -230,6 +261,7 @@ fn prepared(root: &Path, worker: &str) -> crate::Result<(Value, Zeroizing<String
 
 impl Args {
     pub(crate) fn run(&self, origin: Option<&str>) -> crate::Result<()> {
+        validate_listener_root(&self.root)?;
         if let Control::Init {
             engine,
             enable_autostart,
