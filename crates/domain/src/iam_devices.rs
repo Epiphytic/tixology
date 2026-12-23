@@ -60,7 +60,10 @@ fn list(operation: &Operation<'_>, generation: i64) -> Result<Reply, Failure> {
             "{LIVE_DEPLOYMENT}
              SELECT d.*, EXISTS(SELECT 1 FROM live g WHERE g.generation=d.generation
                  AND g.id=d.grant_id AND g.recipient=d.device) AS live,
-                 (revocation.principal IS NOT NULL) AS revoked
+                 (revocation.principal IS NOT NULL OR EXISTS (
+                     SELECT 1 FROM deployment_anchors a
+                     WHERE a.principal=d.device AND a.revoked_at IS NOT NULL
+                 )) AS revoked
              FROM deployment_devices d LEFT JOIN deployment_revocations revocation
                  ON revocation.principal=d.device
              WHERE d.owner=?4 ORDER BY d.enrolled_at,d.device LIMIT {MAX_DEVICES_PER_OWNER}"

@@ -139,4 +139,11 @@ if __name__ == "__main__":
             options["cold_root"] = fixture_principal(signer, 6)
             with launch(Path(directory), **options) as listener:
                 exercise_rotation(listener, signer)
+            options["cold_root"] = fixture_principal(signer, 11)
+            with launch(Path(directory), **options) as listener:
+                inventory = signed(listener, signer, "GET", DEVICES, actor=1)["devices"]
+                former_root = fixture_principal(signer, 6)
+                retired = next(row for row in inventory if row["device"] == former_root)
+                assert retired["revoked"] and not retired["live"], retired
+                signed(listener, signer, "GET", DEVICES, actor=6, expect=403)
             print(name, "device lifecycle and root rotation passed", flush=True)
