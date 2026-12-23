@@ -236,11 +236,20 @@ def recover_dispatch(origin, signer, assignment_signer, recovery):
         send("POST", "/ci/update", {"run_id": run, "state": "infrastructure_error",
                                      "generation": 2}, actor=2)
 
+    dispatch = f"/tasks/{offer['request']['ticket']}/ci/requests/{offer['request']['request_id']}/dispatch"
+
+    def status_of(attempt_offer):
+        return next(check for check in send("GET", dispatch)["checks"]
+                    if check["run_id"] == attempt_offer["assignment"]["run"])
+
     fail(retry["assignment"]["run"])
+    assert status_of(retry)["retry_exhausted"] is False
     last = send("POST", "/ci/ready", next_ready, actor=2)
     assert last["operation_id"] == offer["operation_id"] and last["attempt"] == 3
     send("POST", "/ci/claim", ci_claim(last["assignment"], assignment_signer, listener), actor=2)
     fail(last["assignment"]["run"])
+    terminal = status_of(last)
+    assert terminal["state"] == "infrastructure_error" and terminal["retry_exhausted"] is True
     send("POST", "/ci/update", {"run_id": retry["assignment"]["run"], "state": "infrastructure_error",
                                  "generation": 2}, actor=2, expect=409)
     assert send("POST", "/ci/ready", next_ready, actor=2)["assignment"] is None

@@ -131,6 +131,18 @@ def exercise(cli, location):
                     {"check_id": "unit", "required": True, "state": state, "retry_authorized": False}
                 ]}
                 assert json.loads(cli_ci("watch", ticket, key, "--timeout-seconds", "1", expected=1)) == lookup[f"{detail}/dispatch"]
+            for state in ("timeout", "infrastructure_error", "expired"):
+                lookup[f"{detail}/dispatch"] = {"state": "blocked", "checks": [
+                    {"check_id": "unit", "required": True, "state": state,
+                     "attempt": 3, "retry_exhausted": True}
+                ]}
+                assert json.loads(cli_ci("watch", ticket, key, "--timeout-seconds", "1", expected=1)) == lookup[f"{detail}/dispatch"]
+            auto_retry_wait = {"state": "blocked", "checks": [
+                {"check_id": "unit", "required": True, "state": "timeout", "attempt": 2, "retry_exhausted": False}
+            ]}
+            lookup[f"{detail}/dispatch"] = [auto_retry_wait, {"state": "passed", "checks": []}]
+            updates = cli_ci("watch", ticket, key, "--timeout-seconds", "3", "--interval-seconds", "1")
+            assert [json.loads(line)["state"] for line in updates.splitlines()] == ["blocked", "passed"]
             rerun_wait = {"state": "blocked", "checks": [
                 {"check_id": "unit", "required": 1, "state": "failed", "retry_authorized": 1}
             ]}
