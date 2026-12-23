@@ -69,6 +69,7 @@ mod secrets;
 mod task_claim_review;
 mod task_detached_review;
 mod task_handoffs;
+mod task_lease_release;
 mod task_priority;
 mod task_progress;
 mod task_resolution;
@@ -334,6 +335,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0145_ticket_ci.sql"),
     include_str!("../../../migrations/0146_ticket_ci_dispatch.sql"),
     include_str!("../../../migrations/0147_ticket_ci_completion.sql"),
+    include_str!("../../../migrations/0148_task_lease_release.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1375,6 +1377,11 @@ fn dispatch_route(
                 .change_task_deferral(id, *action == "defer")
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["tasks", id, "release", operation_id]) if req.route == path => {
+            return operation
+                .read_lease_release(id, operation_id)
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["tasks", id, "resolution"]) if req.route == path => {
             return operation
                 .read_task_resolution(id)
@@ -1760,6 +1767,7 @@ fn dispatch_route(
         ("POST", ["tasks", "claim-admission", _, "acquire" | "cancel"]) if req.route == path => {
             false
         }
+        ("POST", ["tasks", _, "release"]) if req.route == path => false,
         (
             "POST",
             ["tasks", "claim-next"]
@@ -1798,7 +1806,7 @@ fn dispatch_route(
             | ["registry", "publish" | "revoke"]
             | ["registry", "mirror", "import"]
             | ["registry", "mirror", "checkpoint", "register" | "import"]
-            | ["tasks", _, "complete"]
+            | ["tasks", _, "complete" | "release"]
             | [
                 "tasks",
                 _,
@@ -2142,6 +2150,7 @@ fn dispatch_route(
         ["tasks", id, "withdraw"] => operation.withdraw_work_revision(id),
         ["tasks", id, "comment"] => operation.comment_task(id),
         ["tasks", id, "heartbeat"] => operation.heartbeat(id),
+        ["tasks", id, "release"] => operation.release_task_lease(id),
         ["tasks", id, "complete"] => operation.complete_task(id),
         ["tasks", id, "reassign"] => operation.reassign_task(id),
         _ => unreachable!("route matched above"),
