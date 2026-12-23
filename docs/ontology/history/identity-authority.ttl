@@ -1235,7 +1235,9 @@ tx:conversationSourceProtectionChange a tx:PullRequest ;
 tx:history tx:includes tx:pairedSimulatorReadinessChange .
 
 tx:pairedSimulatorReadinessChange a tx:PullRequest ;
-    tx:number 734 ; tx:state "open" ;
+    tx:number 734 ; tx:state "merged" ;
+    tx:mergeCommit commit:faafc066244a46cd82d5c8f8ab91e9f8711ff8fd ;
+    tx:mergedAt "2026-12-23T12:09:02Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/734> ;
     rdfs:label "fix(agent): check paired simulator availability before dispatch" ;
     tx:workItem "UX-06" ;

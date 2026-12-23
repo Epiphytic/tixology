@@ -1481,7 +1481,9 @@ tx:dependencyResumeGuidanceChange a tx:PullRequest ;
 tx:history tx:includes tx:phaseAppendDependenciesChange .
 
 tx:phaseAppendDependenciesChange a tx:PullRequest ;
-    tx:number 733 ; tx:state "open" ;
+    tx:number 733 ; tx:state "merged" ;
+    tx:mergeCommit commit:de909023b36c59da2bf1db660d8adca61776d316 ;
+    tx:mergedAt "2026-12-23T12:12:05Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/733> ;
     rdfs:label "feat(cli): append phase tasks with dependencies and clarify recovery" ;
     tx:workItem "UX-06" ;
