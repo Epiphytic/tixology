@@ -53,6 +53,8 @@ struct AuthenticatedRequest {
     credential_expires_at: Option<i64>,
     operator: String,
     upgrade: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    iam_source: Option<u32>,
     #[cfg(feature = "storage-probe")]
     probe: bool,
     #[cfg(feature = "storage-probe")]
@@ -366,7 +368,13 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
             .headers()
             .get("upgrade")?
             .is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
+    let iam_source = if deployment {
+        request.cf().and_then(|metadata| metadata.asn())
+    } else {
+        None
+    };
     let payload = AuthenticatedRequest {
+        iam_source,
         project: project.to_owned(),
         project_url: format!("{origin}/projects/{project}"),
         method,
