@@ -138,7 +138,11 @@ def exercise(origin, signer, profile, cli, browser, regression=None):
         assert send("PUT", graph_path, graph_intent)["graph_version"] == 1
         assert send("DELETE", graph_path)["detached"] == 1
     else:
-        assert send("DELETE", graph_path, actor=3)["detached"] == 1
+        send("POST", dest + "/grants", {
+            "id":"ontology-detacher", "parent_id":"root-spec", "recipient":key(5),
+            "branch":graph["destination"], "actions":["read","write"],
+        }, status=201)
+        assert send("DELETE", graph_path, actor=5)["detached"] == 1
     send("DELETE", graph_path)
     send("GET", graph_path, status=404)
 
