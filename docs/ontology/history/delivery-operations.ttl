@@ -4932,12 +4932,12 @@ tx:interactiveWorkerCleanupChange a tx:PullRequest ;
     tx:follows tx:credentialCleanupAuditChange ;
     tx:affects tx:workerCredentialLifecycle, tx:credentialCleanupAudit, tx:repositoryOntologies ;
     rdfs:comment "Unlocking the login Keychain can leave individual worker items inaccessible. Separate foreground inspection from deletion so prompts do not hold the inventory lock. Recheck eligibility and the identity before deleting and retain pending failures. Record the merges of PRs 733 and 734." ;
-    tx:verification "Fifteen lifecycle tests and nine credential UX tests passed. Strict CLI Clippy passed. Fixtures verify retry, restored checkouts, changed pins, leases and rejection of nonterminal and signing-session callers. These checks do not establish live Keychain removal." ;
+    tx:verification "Seventeen lifecycle tests and nine credential UX tests passed. Strict CLI Clippy passed. Fixtures verify partial progress, a stop on denial, retry after registration contention, restored checkouts, changed pins, leases and rejection of nonterminal and signing-session callers. These checks do not establish live Keychain removal." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/735>,
-        <https://github.com/Epiphytic/tixology/blob/189084793908df416e2ff102962895691cd8fca3/crates/cli/src/lifecycle.rs>,
-        <https://github.com/Epiphytic/tixology/blob/189084793908df416e2ff102962895691cd8fca3/crates/cli/src/lifecycle/cleanup.rs>,
-        <https://github.com/Epiphytic/tixology/blob/189084793908df416e2ff102962895691cd8fca3/crates/cli/src/main.rs>,
-        <https://github.com/Epiphytic/tixology/blob/189084793908df416e2ff102962895691cd8fca3/crates/cli/src/keystore.rs>,
-        <https://github.com/Epiphytic/tixology/blob/189084793908df416e2ff102962895691cd8fca3/crates/cli/src/keystore/macos.rs>,
-        <https://github.com/Epiphytic/tixology/blob/189084793908df416e2ff102962895691cd8fca3/crates/cli/tests/credential_ux.rs>,
-        <https://github.com/Epiphytic/tixology/blob/189084793908df416e2ff102962895691cd8fca3/crates/cli/README.md> .
+        <https://github.com/Epiphytic/tixology/blob/dd61025364848ebea61713d80dab6cb217e77344/crates/cli/src/lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/dd61025364848ebea61713d80dab6cb217e77344/crates/cli/src/lifecycle/cleanup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/dd61025364848ebea61713d80dab6cb217e77344/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/dd61025364848ebea61713d80dab6cb217e77344/crates/cli/src/keystore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/dd61025364848ebea61713d80dab6cb217e77344/crates/cli/src/keystore/macos.rs>,
+        <https://github.com/Epiphytic/tixology/blob/dd61025364848ebea61713d80dab6cb217e77344/crates/cli/tests/credential_ux.rs>,
+        <https://github.com/Epiphytic/tixology/blob/dd61025364848ebea61713d80dab6cb217e77344/crates/cli/README.md> .
