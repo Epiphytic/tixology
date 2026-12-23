@@ -1017,7 +1017,9 @@ tx:liveAgentIssuerChange a tx:PullRequest ;
 tx:history tx:includes tx:boundedAgentSessionsChange .
 
 tx:boundedAgentSessionsChange a tx:PullRequest ;
-    tx:number 712 ; tx:state "open" ;
+    tx:number 712 ; tx:state "merged" ;
+    tx:mergeCommit commit:58ccf76f080b01718bd530b713c2df83e1789732 ;
+    tx:mergedAt "2026-12-23T07:24:46Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/712> ;
     rdfs:label "feat(iam): delegate bounded human agent sessions" ;
     tx:workItem "HAC-03" ;
