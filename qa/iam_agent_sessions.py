@@ -329,6 +329,7 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
                 send("POST", thread + "/prune", {"through":message["seq"]})
                 assert send("POST", thread + "/attachments/list", {}) == {"attachments":[]}
                 assert send("GET", readonly)["url"] == public_url
+                send("POST", DEPLOYMENT + "/grants/attachment-viewer-role/revoke", {}, actor=3)
                 thread = ordinary_thread
             send("POST", thread + "/events", {"after":0}, 3, 403)
             with browser.new_context() as outsider:

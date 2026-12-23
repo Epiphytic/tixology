@@ -270,7 +270,9 @@ impl Store {
                 &binding.source_project,
                 make_request(route),
                 None,
-                None,
+                Some(SecretTransport::Http {
+                    deployment: &req.origin,
+                }),
                 None,
                 CredentialMechanism::Nostr,
             )
