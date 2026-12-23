@@ -372,7 +372,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0157_artifact_retention_preview.sql"),
     include_str!("../../../migrations/0158_artifact_reference_attestations.sql"),
     include_str!("../../../migrations/0159_artifact_retention_audits.sql"),
-    include_str!("../../../migrations/0158_workspace_retirement.sql"),
+    include_str!("../../../migrations/0160_workspace_retirement.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON

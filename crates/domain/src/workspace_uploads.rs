@@ -1123,7 +1123,7 @@ mod tests {
             include_str!("../../../migrations/0152_workspace_media.sql"),
             include_str!("../../../migrations/0153_build_evidence.sql"),
             include_str!("../../../migrations/0154_workspace_transcription.sql"),
-            include_str!("../../../migrations/0158_workspace_retirement.sql"),
+            include_str!("../../../migrations/0160_workspace_retirement.sql"),
         ))
         .unwrap();
         db.0.execute_batch(
