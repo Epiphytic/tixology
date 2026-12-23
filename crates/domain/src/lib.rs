@@ -1,3 +1,4 @@
+pub use deployment::iam_attachment_delegations;
 use std::{cell::RefCell, collections::BTreeSet};
 
 use serde::{Deserialize, de::DeserializeOwned};

@@ -1237,7 +1237,12 @@ impl Command {
                 unreachable!("task command uses a signed dispatcher")
             }
             Self::Accept(args) => args.request()?,
-            Self::Artifact(command) => command.request()?,
+            Self::Artifact(command) => {
+                if command.is_delegated_chat() && !credentials.is_nostr() {
+                    return Err("chat attachment delegation requires a Nostr project signer".into());
+                }
+                command.request()?
+            }
             Self::Transcription(_) => unreachable!("transcription dispatches locally"),
             Self::Phase(PhaseCommand::List { after, .. }) => {
                 let route = if let Some(after) = after {

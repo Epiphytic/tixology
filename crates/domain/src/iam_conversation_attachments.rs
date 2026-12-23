@@ -58,7 +58,7 @@ impl Release {
         ))
     }
 
-    fn body(&self) -> Vec<u8> {
+    pub(super) fn body(&self) -> Vec<u8> {
         json!({"artifact":self.artifact,"destination":DESTINATION,"key":self.key()})
             .to_string()
             .into_bytes()
@@ -117,7 +117,7 @@ pub(super) fn mark_detached(
     Ok(())
 }
 
-fn digest(artifact: &Value) -> Result<String, Failure> {
+pub(super) fn digest(artifact: &Value) -> Result<String, Failure> {
     if let Some(digest) = artifact["sha256"]
         .as_str()
         .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))

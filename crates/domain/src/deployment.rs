@@ -1,5 +1,7 @@
 #[path = "iam_agents.rs"]
 mod iam_agents;
+#[path = "iam_attachment_delegations.rs"]
+pub mod iam_attachment_delegations;
 #[path = "iam_attachment_models.rs"]
 pub mod iam_attachment_models;
 #[path = "iam_conversation_attachments.rs"]

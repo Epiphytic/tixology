@@ -499,3 +499,37 @@ CREATE INDEX IF NOT EXISTS deployment_conversation_attachments_release
     ON deployment_conversation_attachments(release_at) WHERE release_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS deployment_conversation_attachments_prepare
     ON deployment_conversation_attachments(prepared_until) WHERE prepared_until IS NOT NULL AND detached=0;
+
+CREATE TABLE IF NOT EXISTS deployment_attachment_delegations (
+    id TEXT PRIMARY KEY NOT NULL,
+    conversation TEXT NOT NULL REFERENCES deployment_conversations(key),
+    project TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    human TEXT NOT NULL,
+    device TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    login TEXT NOT NULL,
+    ttl INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0,1))
+) STRICT;
+CREATE INDEX IF NOT EXISTS deployment_attachment_delegations_thread
+    ON deployment_attachment_delegations(conversation,expires_at);
+
+CREATE TABLE IF NOT EXISTS deployment_delegated_attachments (
+    conversation TEXT NOT NULL,
+    attachment TEXT NOT NULL,
+    delegation TEXT NOT NULL REFERENCES deployment_attachment_delegations(id),
+    attached_by TEXT NOT NULL,
+    PRIMARY KEY (conversation, attachment),
+    FOREIGN KEY (conversation,attachment) REFERENCES deployment_conversation_attachments(conversation,id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS deployment_delegation_shared_attachments (
+    delegation TEXT NOT NULL REFERENCES deployment_attachment_delegations(id),
+    attachment TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    PRIMARY KEY (delegation,attachment)
+) STRICT;

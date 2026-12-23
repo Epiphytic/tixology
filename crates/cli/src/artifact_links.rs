@@ -13,6 +13,16 @@ pub(crate) mod transfer;
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Attach a project artifact to a conversation using a delegation
+    ChatAttach {
+        grant: String,
+        id: String,
+        artifact: String,
+    },
+    /// List the conversation references visible through a delegation
+    ChatList { grant: String },
+    /// Detach a conversation reference created by this delegation
+    ChatDetach { grant: String, id: String },
     /// Stream a file into a reusable archive object, resuming its exact upload
     Upload(transfer::Upload),
     /// Verify and save archived bytes to a new local file
@@ -184,9 +194,50 @@ fn graph_link(id: &str) -> Result<String> {
     Ok(format!("/ontology-artifact-links/{id}"))
 }
 
+fn chat_id(value: &str) -> Result<()> {
+    if value.len() != 32
+        || !value
+            .bytes()
+            .all(|byte| matches!(byte,b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Err("expected a 32-character lowercase hexadecimal identifier".into());
+    }
+    Ok(())
+}
+
+fn chat_request(grant: &str, operation: &str, body: serde_json::Value) -> Result<Request> {
+    chat_id(grant)?;
+    Ok(Request::new(
+        Method::POST,
+        format!("/conversation-attachments/{grant}/{operation}"),
+        Some(serde_json::to_vec(&body)?),
+    ))
+}
+
 impl Command {
+    pub(crate) fn is_delegated_chat(&self) -> bool {
+        matches!(
+            self,
+            Self::ChatAttach { .. } | Self::ChatList { .. } | Self::ChatDetach { .. }
+        )
+    }
+
     pub(crate) fn request(self) -> Result<Request> {
         Ok(match self {
+            Self::ChatAttach {
+                grant,
+                id,
+                artifact,
+            } => {
+                validate_id(&id)?;
+                chat_id(&artifact)?;
+                chat_request(&grant, "attach", json!({"id":id,"artifact":artifact}))?
+            }
+            Self::ChatList { grant } => chat_request(&grant, "list", json!({}))?,
+            Self::ChatDetach { grant, id } => {
+                validate_id(&id)?;
+                chat_request(&grant, "detach", json!({"id":id}))?
+            }
             Self::Upload(_) | Self::Download { .. } => {
                 unreachable!("artifact transfer handled by the client")
             }
@@ -371,7 +422,35 @@ impl Command {
 
 #[cfg(test)]
 mod transfer_contract {
+    use super::*;
     use clap::Parser;
+
+    #[test]
+    fn chat_commands_use_only_the_exact_delegated_project_routes() {
+        let grant = "0".repeat(32);
+        let parsed = crate::Options::try_parse_from([
+            "tix",
+            "artifact",
+            "chat-attach",
+            &grant,
+            "note",
+            "11111111111111111111111111111111",
+        ])
+        .unwrap();
+        let crate::Command::Artifact(command) = parsed.command else {
+            panic!("expected artifact command")
+        };
+        let request = command.request().unwrap();
+        assert_eq!(request.method, Method::POST);
+        assert_eq!(
+            request.route,
+            format!("/conversation-attachments/{grant}/attach")
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(request.body.as_deref().unwrap()).unwrap(),
+            json!({"id":"note","artifact":"11111111111111111111111111111111"})
+        );
+    }
 
     #[test]
     fn parses_resumable_upload_and_verified_download() {

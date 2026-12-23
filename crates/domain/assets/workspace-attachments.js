@@ -43,6 +43,7 @@
     #rows;
     #selected = new Map();
     #catalog;
+    #delegation;
 
     connectedCallback() {
       if (this.querySelector("section")) return;
@@ -86,6 +87,18 @@
           <p role="alert" data-error></p>
           <ul aria-label="Destination results"></ul>
           <ul aria-label="Attachment previews"></ul>
+          <fieldset data-cli-access hidden>
+            <legend>CLI attachment access</legend>
+            <p>Allow one signing key to attach, list and remove its own attachments in this conversation. To share existing attachments with that key, select them individually above.</p>
+            <label>Recipient<select name="recipientType"><option value="self">My account key</option><option value="agent">Dedicated agent key</option></select></label>
+            <label data-cli-recipient hidden>Agent public key<input name="recipient" autocomplete="off" spellcheck="false"></label>
+            <label>Access duration (seconds)<input name="ttl" type="number" min="1" max="300" value="120"></label>
+            <button type="button" data-cli-refresh>Refresh conversation attachments</button>
+            <button type="button" data-cli-issue>Grant CLI attachment access</button>
+            <label>CLI grant ID<input name="delegation" autocomplete="off" spellcheck="false"></label>
+            <button type="button" data-cli-revoke>Revoke CLI attachment access</button>
+            <p aria-live="polite" data-cli-result></p>
+          </fieldset>
         </section>`;
       this.#rows = this.querySelector('[aria-label="Attachment previews"]');
       const form = this.querySelector("form");
@@ -101,17 +114,87 @@
         this.#submit(event.currentTarget);
       });
       this.querySelector("[data-cancel]").addEventListener("click", () => this.#operation?.abort());
+      const access = this.querySelector("[data-cli-access]");
+      access.querySelector('[name="recipientType"]').addEventListener("change", () => {
+        access.querySelector("[data-cli-recipient]").hidden = access.querySelector('[name="recipientType"]').value !== "agent";
+        access.querySelector('[name="recipient"]').value = "";
+      });
+      for (const action of ["issue", "revoke", "refresh"]) {
+        access.querySelector("[data-cli-" + action + "]").addEventListener("click", () => this.#changeDelegation(access, action));
+      }
       this.#fields();
+    }
+
+    async #changeDelegation(access, action) {
+      const context = this.#context;
+      const result = access.querySelector("[data-cli-result]");
+      if (!context?.thread || this.#delegation) return;
+      const controller = new AbortController();
+      this.#delegation = controller;
+      access.disabled = true;
+      result.textContent = "";
+      const input = name => access.querySelector('[name="' + name + '"]');
+      try {
+        if (action === "refresh") {
+          const thread = await context.thread();
+          if (context === this.#context && !controller.signal.aborted) await this.refresh(thread);
+          if (context === this.#context && !controller.signal.aborted) result.textContent = "Conversation attachments refreshed.";
+          return;
+        }
+        let grant = input("delegation").value.trim();
+        let body = {};
+        if (action === "issue") {
+          grant = freshId();
+          const recipient = input("recipientType").value === "self" ? context.account : input("recipient").value.trim();
+          if (!/^[a-f0-9]{64}$/.test(recipient)) throw new Error("Enter a 64-character hexadecimal public key.");
+          const ttl = Number(input("ttl").value);
+          if (!Number.isInteger(ttl) || ttl < 1 || ttl > 300) throw new Error("Enter an access duration between 1 and 300 seconds.");
+          const attachments = Array.from(this.#rows.querySelectorAll("[data-cli-share]:checked"), choice => choice.value);
+          body = {id:grant,recipient,ttl_seconds:ttl,attachments};
+        } else if (!/^[a-f0-9]{32}$/.test(grant)) {
+          throw new Error("Enter the 32-character grant ID.");
+        }
+        const thread = await context.thread();
+        const base = "/v1/passkeys/conversations/" + id(thread,"conversation") + "/attachment-delegations/";
+        const url = base + (action === "issue" ? "issue" : grant + "/revoke");
+        if (this.#context !== context) return;
+        if (action === "issue") input("delegation").value = grant;
+        const response = await signedRequest(context.account,"POST",url,body,controller.signal,"same-origin");
+        const reply = await response.json();
+        if (controller.signal.aborted || this.#context !== context) return;
+        result.textContent = action === "issue"
+          ? "CLI grant issued for project " + reply.project + ". Expires " + new Date(reply.expires_at * 1000).toLocaleTimeString() + "."
+          : "CLI grant revoked.";
+      } catch (failure) {
+        if (!controller.signal.aborted && this.#context === context) result.textContent = failure.message;
+      } finally {
+        if (this.#delegation === controller) {
+          this.#delegation = undefined;
+          access.disabled = false;
+        }
+      }
     }
 
     configure(context) {
       this.#context = context;
+      this.querySelector("[data-cli-access]").hidden = !context?.thread;
       if (context?.source) this.querySelector('input[name="source"]').value = context.source;
       this.querySelector("[data-conversation]").hidden = !context?.thread;
       this.#fields();
     }
 
     reset() {
+      this.#delegation?.abort();
+      this.#delegation = undefined;
+      const access = this.querySelector("[data-cli-access]");
+      access.hidden = true;
+      access.disabled = false;
+      access.querySelector('[name="recipientType"]').value = "self";
+      access.querySelector("[data-cli-recipient]").hidden = true;
+      access.querySelector('[name="recipient"]').value = "";
+      access.querySelector('[name="ttl"]').value = "120";
+      access.querySelector('[name="delegation"]').value = "";
+      access.querySelector("[data-cli-result]").textContent = "";
       this.#operation?.abort();
       this.#operation = undefined;
       this.#selected.clear();
@@ -425,6 +508,18 @@
         const url = item.url ? " · " + item.url : "";
         text.textContent = [item.artifact, item.source_project, item.media_type, Number.isFinite(item.size) ? item.size + " bytes" : ""].filter(Boolean).join(" · ") + url;
         row.append(text);
+        const shareable = item.kind === "external_url" || (item.kind === "archive_upload" && item.media?.sensitive === false
+          && ["image/png", "image/jpeg", "audio/wav", "video/mp4"].includes(item.media.format));
+        if (thread && item.id && item.source_project === context?.source && shareable && /^[a-f0-9]{64}$/.test(item.sha256)) {
+          const share = document.createElement("label");
+          share.className = "check";
+          const choice = document.createElement("input");
+          choice.type = "checkbox";
+          choice.value = item.id;
+          choice.dataset.cliShare = "";
+          share.append(choice, "Share this attachment with the CLI recipient");
+          row.append(share);
+        }
         if (item.media_type === "text/plain" && item.size <= 4096) {
           const preview = document.createElement("button");
           const content = document.createElement("pre");

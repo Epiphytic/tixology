@@ -339,6 +339,41 @@ impl Store {
         attachments::model_reply(req, &binding, bytes, storage.0)
     }
 
+    pub(crate) fn attachment_delegation_step(
+        &self,
+        origin: &str,
+        project: &str,
+        request: &Request,
+        step: tixology_domain::iam_attachment_delegations::Step,
+    ) -> Result<Reply, Failure> {
+        use tixology_domain::iam_attachment_delegations::{Step, phase};
+        let cold = self
+            .cold_root
+            .as_deref()
+            .ok_or_else(|| project_failure(404, "route not found"))?;
+        match step {
+            Step::Authority(command) => self.authority_transaction(|db| {
+                let mut fresh = request.clone();
+                fresh.now = crate::unix_seconds();
+                phase(db, &fresh, cold, origin, project, command)
+            }),
+            Step::Project(request) => {
+                if tixology_domain::is_human_home_project(project) {
+                    self.authorize_home(project, &request.principal)?;
+                }
+                self.bound_request(
+                    project,
+                    request,
+                    None,
+                    None,
+                    None,
+                    CredentialMechanism::Nostr,
+                )
+                .map_err(|_| project_failure(503, "attachment source unavailable"))?
+            }
+        }
+    }
+
     pub(crate) fn attachment_step(
         &self,
         req: &tixology_domain::PasskeyRequest,
