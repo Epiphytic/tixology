@@ -1175,7 +1175,9 @@ tx:conversationAttachmentsChange a tx:PullRequest ;
 tx:history tx:includes tx:chatAttachmentDelegationChange .
 
 tx:chatAttachmentDelegationChange a tx:PullRequest ;
-    tx:number 721 ; tx:state "open" ;
+    tx:number 721 ; tx:state "merged" ;
+    tx:mergeCommit commit:a936cac543deb85e14ac4bab283d4104cc35e63f ;
+    tx:mergedAt "2026-12-23T10:02:08Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/721> ;
     rdfs:label "feat(chat): delegate attachment exchange to scoped project signers" ;
     tx:follows tx:projectArtifactTransferChange, tx:conversationAttachmentsChange ;
