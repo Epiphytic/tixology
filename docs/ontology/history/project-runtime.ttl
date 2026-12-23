@@ -1951,14 +1951,17 @@ tx:projectArtifactTransferChange a tx:PullRequest ;
 
 tx:history tx:includes tx:browserRecordingChange .
 
-tx:browserRecordingChange a tx:Change ;
-    rdfs:label "Capture and attach browser audio and video" ;
+tx:browserRecordingChange a tx:PullRequest ;
+    tx:number 722 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/722> ;
+    rdfs:label "feat(workspace): record and attach private audio and video clips" ;
     tx:workItem "HAC-14" ;
     tx:follows tx:workspaceMediaChange, tx:conversationAttachmentsChange ;
     tx:affects tx:browserRecording, tx:workspaceMedia, tx:conversationAttachments, tx:workspaceArtifactLinks, tx:repositoryOntologies ;
     rdfs:comment "Keep capture and preview local until explicit consent. Reuse signed upload and attachment permissions for both recording modes. Preserve the original request bytes in the browser signing fixture. Isolate recording cleanup from ordinary file retries and keep the active upload preview available after panel close. Record the merge of PR 721." ;
-    tx:verification "After the recording fixture initially failed, Chrome checks at db2a4b19 passed on SQLite and local workerd. The fixture recorded microphone and camera with microphone for 1.2 seconds each, checked permission denial, device loss, oversize rejection, consent and retry after HTTP 503. Both clips were marked sensitive. A second reader saw limited metadata and HTTP 404 on chunk access. The uploader verified the downloaded digest. The browser conformance target includes both hosts." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/12c326c51f61705cd3f820dbad0a1964bf58da95/crates/domain/assets/workspace-attachments.js>,
+    tx:verification "After the recording fixture initially failed, Chrome checks at db2a4b19 passed on SQLite and local workerd. The fixture recorded a synthetic tone alone and with Chromium’s fake camera for 1.2 seconds each. It checked permission denial, device loss, oversize rejection, consent and retry after HTTP 503. Both clips were marked sensitive. A second reader saw limited metadata and HTTP 404 on chunk access. The uploader verified the downloaded digest. At 12c326c5 all three interruption regressions passed after initially failing. The browser locked source selection during upload, preserved the preview after panel close and a failed transfer, and kept an ordinary file transfer active on pagehide. Both Makefile Chrome checks passed. From capture start through download verification, SQLite took 2.496 seconds for 5,817 audio bytes and 2.372 seconds for 40,697 audiovisual bytes. Local workerd took 1.780 seconds for 5,817 audio bytes and 1.872 seconds for 39,686 audiovisual bytes." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/722>,
+        <https://github.com/Epiphytic/tixology/blob/12c326c51f61705cd3f820dbad0a1964bf58da95/crates/domain/assets/workspace-attachments.js>,
         <https://github.com/Epiphytic/tixology/blob/12c326c51f61705cd3f820dbad0a1964bf58da95/qa/iam_browser_recording.py>,
         <https://github.com/Epiphytic/tixology/blob/db2a4b19e9c55da578b51a075700913f5ef0f06e/crates/domain/assets/workspace-attachments.js>,
         <https://github.com/Epiphytic/tixology/blob/db2a4b19e9c55da578b51a075700913f5ef0f06e/crates/domain/assets/agent-chat.js>,
