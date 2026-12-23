@@ -32,9 +32,10 @@ pub(super) enum Command {
     /// Submit a reviewed dependency edit for independent approval
     ///
     /// Preview with tix graph check --proposed FILE --json and copy dependency_revision.
-    /// Supply 1 to 100 distinct depends_on changes for one open, unassigned native task
-    /// outside managed workflows and phases. A separate writer with approval rights
-    /// reviews the proposal and runs tix approve ID.
+    /// Supply 1 to 100 distinct depends_on changes for one ordinary open, unassigned,
+    /// unleased task outside managed workflows and phases. Set dependencies before
+    /// claim. A dependency edit on a claimed task returns HTTP 409. A separate writer
+    /// with approval rights reviews the proposal and runs tix approve ID.
     Suggest {
         /// Same changes file as graph check, or - for standard input
         #[arg(long)]
@@ -52,7 +53,8 @@ pub(super) enum Command {
         #[arg(long)]
         proposed: Option<PathBuf>,
         /// Skip N findings in each assessment (64 per page). Visibility refers to
-        /// read scope. Repeat against an unchanged graph using next_findings_offset.
+        /// read scope. Paging requires --expected-revision. Repeat against an
+        /// unchanged graph using next_findings_offset.
         #[arg(long, requires = "expected_revision")]
         findings_offset: Option<u32>,
         /// Copy findings_revision from the preceding page. On HTTP 409 restart

@@ -1446,3 +1446,32 @@ tx:ownerLeaseReleaseChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/837b37ec57ad8f93c9c0eb2d6628bb3ea2da1c9f/crates/cli/src/agent/release.rs>,
         <https://github.com/Epiphytic/tixology/blob/837b37ec57ad8f93c9c0eb2d6628bb3ea2da1c9f/migrations/0148_task_lease_release.sql>,
         <https://github.com/Epiphytic/tixology/blob/837b37ec57ad8f93c9c0eb2d6628bb3ea2da1c9f/qa/tests/watch.rs> .
+
+tx:history tx:includes tx:dependencyResumeGuidanceChange .
+
+tx:dependencyResumeGuidanceChange a tx:PullRequest ;
+    tx:number 703 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/703> ;
+    rdfs:label "fix(cli): guide held review resumption and dependency checks" ;
+    tx:workItem "UX-04" ;
+    tx:follows tx:cliRoleHelpChange, tx:scopedAgentQueueGuidanceChange ;
+    tx:affects tx:cli, tx:cliRoleHelp, tx:queue, tx:scopedAgentQueueGuidance, tx:repositoryOntologies ;
+    rdfs:comment "Direct bare resume attempts to inspect the hold before the designated owner requeues work. Explain claim conflicts, phase locks, readiness and revision-bound graph pagination. Preserve visibility and truncation in the blocker example so an empty scoped page does not imply readiness. Register agent-turn 0.35.3 in both plugin manifests and remove a duplicate installation comparison. Record the merges of PRs 698 and 701." ;
+    tx:verification "New resume, help and dependency guidance regressions initially failed. Passing suites covered 19 CLI UX tests, two role unit tests, four role integration tests, five queue guidance tests, nine plugin discovery tests and seven assignment telemetry tests. All five guidance tests passed again after correcting the pagination guidance. They check visibility and hidden blockers, cursor exhaustion and incomplete results after a truncated scan." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/703>,
+        <https://github.com/Epiphytic/tixology/blob/c3b00809399c96fc0da594b3e637c7c6de220341/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/c3b00809399c96fc0da594b3e637c7c6de220341/qa/test_agent_queue_guidance.py>,
+        <https://github.com/Epiphytic/tixology/blob/bafe152594f467ef1ce2354540434ae2e042ce67/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/bafe152594f467ef1ce2354540434ae2e042ce67/qa/test_agent_queue_guidance.py>,
+        <https://github.com/Epiphytic/tixology/blob/e091063540941ebae585856e12b84c2ac3e73e82/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e091063540941ebae585856e12b84c2ac3e73e82/crates/cli/src/detached_review_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e091063540941ebae585856e12b84c2ac3e73e82/crates/cli/src/graph_check.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e091063540941ebae585856e12b84c2ac3e73e82/crates/cli/src/role_help/reviewer.txt>,
+        <https://github.com/Epiphytic/tixology/blob/e091063540941ebae585856e12b84c2ac3e73e82/crates/cli/src/ux_cli_tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e091063540941ebae585856e12b84c2ac3e73e82/crates/cli/tests/role_help.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e091063540941ebae585856e12b84c2ac3e73e82/integrations/agent-turn/plugin.json>,
+        <https://github.com/Epiphytic/tixology/blob/e091063540941ebae585856e12b84c2ac3e73e82/integrations/agent-turn/.claude-plugin/plugin.json>,
+        <https://github.com/Epiphytic/tixology/blob/e091063540941ebae585856e12b84c2ac3e73e82/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/e091063540941ebae585856e12b84c2ac3e73e82/qa/test_agent_queue_guidance.py>,
+        <https://github.com/Epiphytic/tixology/blob/e091063540941ebae585856e12b84c2ac3e73e82/qa/plugin_discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/e091063540941ebae585856e12b84c2ac3e73e82/qa/test_assignment_telemetry.py> .

@@ -153,13 +153,40 @@ use `tix list --completed-only --json`.
 
 ## Check one dependency
 
-Start with `tix graph dependencies --task demo-17` for a known tix.
+An open tix can still have blockers. For one known tix, check direct
+blocking task prerequisites with a bounded read:
+
+```sh
+tix graph dependencies --task demo-17 --depth 1 --limit 25 --json |
+  jq '{visibility, truncated, blockers: [.rows[] | select(.kind == "depends_on" and .blocking)], next_cursor}'
+```
+
+With `scoped` visibility, hidden blockers may exist even if the list is empty.
+Continue with the same filters and `--cursor` until `next_cursor` is null.
+If `truncated` is true, report the result as incomplete even after the last page. Use
+`tix phase status PHASE --json | jq '.stages.build.ready'` for the phase
+build count. If visibility is incomplete, report the gap. Use the
+dispatch queue to select a specific eligible tix.
+
+Set task dependencies before claim. Use `tix graph suggest` for one
+ordinary open, unassigned, unleased tix outside managed workflows and
+registered phases. The server returns HTTP 409 for dependency edits on
+a claimed tix. Keep the claim intact and report the conflict to the
+coordinator. Phase-level prerequisites use the phase approval workflow.
+They lock after member review. A claim alone does not impose that lock.
+A phase with leased or completed members can add only an integrated
+prerequisite.
+
 Use `tix graph check` to check the visible graph. A conditional result needs
 evidence for its waits. If the result is unknown, identify the missing evidence.
 For a cycle, find the incorrect prerequisite. Preview the proposed change with
 `tix graph check --proposed plan.json` before an authorized repair. Exit code 5 means
 the graph has an infeasible milestone. Read the report. The preview changes
 no edges. Repeat the check after the repair. Preserve valid alternative routes.
+If more findings are needed, pass the returned `next_findings_offset`
+as `--findings-offset` and `findings_revision` as `--expected-revision`.
+Keep the same proposed change and scope. On HTTP 409, restart the report
+without paging flags.
 
 If the installed CLI lacks a command, check its help and the installed version.
 Upgrade with the standard verified stable installer. Preserve the workspace
