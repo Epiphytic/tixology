@@ -202,9 +202,17 @@ class Review(unittest.TestCase):
 
     def test_install_is_pinned(self):
         key = "a" * 64
-        (self.root / "identity.json").write_text(json.dumps({"public_key": key}))
+        grant = {
+            "recipient": key,
+            "actions": ["read"],
+            "branch": "/task/",
+            "tree": "task",
+            "delegable": False,
+            "revoked_at": None,
+        }
+        (self.root / "read-grant.json").write_text(json.dumps(grant))
         with patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
-            br.install(self.root, key, 7200, "/bin/sh", "/bin/sh")
+            br.install(self.root, "supervisor", key, 7200, "/bin/sh", "/bin/sh")
         config = json.loads((self.root / "config.json").read_text())
         self.assertEqual(key, config["signer"])
         self.assertEqual(7200, config["cooldown"])
@@ -218,7 +226,12 @@ class Review(unittest.TestCase):
             ),
         )
         with self.assertRaises(ValueError):
-            br.install(self.root, "b" * 64, 3600, "/bin/sh", "/bin/sh")
+            br.install(self.root, "supervisor", "b" * 64, 3600, "/bin/sh", "/bin/sh")
+
+        grant["delegable"] = True
+        (self.root / "read-grant.json").write_text(json.dumps(grant))
+        with self.assertRaises(ValueError):
+            br.install(self.root, "supervisor", key, 3600, "/bin/sh", "/bin/sh")
 
     def test_partial_report_rejected(self):
         result = {
@@ -231,3 +244,26 @@ class Review(unittest.TestCase):
             self.assertRaises(ValueError),
         ):
             br.review("/bin/claude", {"queue": {"blocked": ["child", "second"]}})
+
+    def test_phase_and_task_can_share_id(self):
+        self.edge.update(
+            kind="inherited_phase_gate",
+            producer={"kind": "phase", "id": "child", "completed": False},
+        )
+        active = [0]
+
+        def read(*a):
+            if a[:2] == ("phase", "status"):
+                return {
+                    "phase": a[2],
+                    "visibility": "complete",
+                    "stages": {"build": {"active": active[0]}},
+                    "next_action": "inspect",
+                }
+            return self.read(*a)
+
+        self.assertEqual("reviewed", br.tick(self.root, read, self.model, 1200, 3600))
+        self.assertEqual(["child"], list(self.model.call_args.args[0]["tasks"]))
+        self.assertIn("child", self.model.call_args.args[0]["queue"]["phases"])
+        active[0] = 1
+        self.assertEqual("reviewed", br.tick(self.root, read, self.model, 1800, 3600))
