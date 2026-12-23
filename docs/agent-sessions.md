@@ -159,3 +159,15 @@ PYTHONPATH=crates/native/scripts uv run --no-project --with playwright==1.66.1 p
 PYTHONPATH=crates/native/scripts uv run --no-project --with playwright==1.66.1 python -B \
   qa/iam_agent_sessions.py --host workerd --conversation-cli crates/cli/target/debug/tix --profile
 ```
+
+A local profile run measured 558 ms for the cold turn, including recovery of
+the lost create reply, and 462 ms for the warm turn on SQLite. With local
+workerd the same turns took 464 ms and 437 ms. The adapter answered one
+fixture prompt per turn. The provider and simulator charged two capacity
+slots at most. A separate signed simulator profile exercised 32 lifecycles in
+7.91 s.
+
+```sh
+cargo test --locked --manifest-path crates/agent-cloud/Cargo.toml --test simulator \
+  profile_32_signed_simulator_lifecycles -- --ignored --nocapture
+```
