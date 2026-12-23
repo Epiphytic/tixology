@@ -400,6 +400,7 @@ impl Store {
                 request,
                 credential_expires_at,
                 mechanism,
+                transport,
             );
         }
 

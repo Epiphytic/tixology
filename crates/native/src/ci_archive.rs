@@ -12,7 +12,7 @@ use std::{
 use rusqlite::Connection;
 use tixology_domain::{
     Failure, Reply, Request, ticket_ci_read as read, ticket_ci_receipt as receipt,
-    ticket_ci_upload as upload,
+    ticket_ci_upload as upload, workspace_artifacts as artifacts,
 };
 use tixology_identity::CredentialMechanism;
 use tixology_ticket_archive::{ArchiveKeyRing, ArchiveKeys, ci_log::verify_log};
@@ -44,7 +44,8 @@ impl Archive {
     }
 
     pub(crate) fn matches(request: &Request) -> bool {
-        receipt::is_log_route(&request.method, &request.route)
+        artifacts::archive_route(&request.method, &request.route)
+            || receipt::is_log_route(&request.method, &request.route)
             || receipt::is_route(&request.method, &request.route)
             || read::is_route(&request.method, &request.route)
     }
@@ -59,6 +60,7 @@ impl Archive {
         mut request: Request,
         credential_expiry: Option<i64>,
         mechanism: CredentialMechanism,
+        transport: Option<tixology_domain::SecretTransport<'_>>,
     ) -> StoreResult<Reply> {
         // Project and authority locks are acquired independently for each
         // phase. Never execute filesystem archive I/O inside the closure.
@@ -75,6 +77,59 @@ impl Archive {
                 match $result {
                     Ok(result) => result,
                     Err(error) => return Ok(Err(error)),
+                }
+            };
+        }
+        if artifacts::archive_route(&request.method, &request.route) {
+            let Some(tixology_domain::SecretTransport::Http { deployment }) = transport else {
+                return Ok(Err(artifacts::unavailable()));
+            };
+            use tixology_ticket_archive::{
+                MAX_PAYLOAD,
+                objects::{put_verified, read_object},
+            };
+
+            let write = request.method == "PUT";
+            let prepared = require!(phase!(write, |db, now| {
+                artifacts::prepare(db, &request, project, deployment, now, credential_expiry)
+            }));
+            let store = self.directory.artifacts();
+            return match prepared {
+                artifacts::Prepared::Reply(reply) => Ok(Ok(reply)),
+                artifacts::Prepared::Write(pending) => {
+                    let record = require!(pending.record());
+                    let reference = require!(
+                        ready(put_verified(&store, &self.keys, &record, &pending.bytes))
+                            .and_then(|result| result.map_err(|_| artifacts::unavailable()))
+                    );
+                    Ok(phase!(true, |db, now| {
+                        pending.commit(db, &request, now, credential_expiry, &reference)
+                    }))
+                }
+                artifacts::Prepared::Read(pointer) => {
+                    let record = require!(pointer.record());
+                    let output = ready(read_object(
+                        &store,
+                        &self.keys,
+                        &record,
+                        &pointer.reference,
+                        MAX_PAYLOAD,
+                    ))
+                    .and_then(|result| result.map_err(|_| artifacts::unavailable()));
+                    require!(phase!(false, |db, now| {
+                        match artifacts::prepare(
+                            db,
+                            &request,
+                            project,
+                            deployment,
+                            now,
+                            credential_expiry,
+                        )? {
+                            artifacts::Prepared::Read(fresh) if fresh == pointer => Ok(()),
+                            _ => Err(artifacts::unavailable()),
+                        }
+                    }));
+                    Ok(output.and_then(|bytes| pointer.reply(bytes)))
                 }
             };
         }

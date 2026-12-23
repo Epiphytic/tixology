@@ -5,7 +5,11 @@ use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{ArchiveError, ArchiveKeyRing, ArchiveRecord, ObjectReference};
+pub use crate::objects::ObjectStore as LogStore;
+use crate::{
+    ArchiveError, ArchiveKeyRing, ArchiveRecord, ObjectReference,
+    objects::{put_verified, read_object},
+};
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum LogError {
@@ -113,16 +117,6 @@ impl RunScope {
         record.ci_log = true;
         Ok(record)
     }
-}
-
-/// Storage must provide atomic insert-if-absent and durable reads. Values are
-/// encrypted archive envelopes. Implementations must bound reads to the
-/// supplied limit before collecting response bytes.
-#[allow(async_fn_in_trait)]
-pub trait LogStore {
-    async fn put_if_absent(&self, key: &str, envelope: Vec<u8>) -> Result<(), ArchiveError>;
-    async fn get(&self, key: &str, limit: usize) -> Result<Vec<u8>, ArchiveError>;
-    async fn delete(&self, key: &str) -> Result<(), ArchiveError>;
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -594,24 +588,6 @@ impl<'a, S: LogStore> LogWriter<'a, S> {
     }
 }
 
-async fn read_object(
-    store: &impl LogStore,
-    keys: &ArchiveKeyRing,
-    record: &ArchiveRecord,
-    reference: &ObjectReference,
-    limit: usize,
-) -> Result<Vec<u8>, ArchiveError> {
-    let key = keys.read_key(reference)?;
-    if key.object_reference(&record.binding(key.version)?) != *reference {
-        return Err(ArchiveError::Integrity);
-    }
-    let envelope = store.get(&reference.key, limit + crate::OVERHEAD).await?;
-    if envelope.len() > limit + crate::OVERHEAD {
-        return Err(ArchiveError::Integrity);
-    }
-    key.open(record, reference, &envelope)
-}
-
 async fn read_chunk(
     store: &impl LogStore,
     keys: &ArchiveKeyRing,
@@ -694,20 +670,6 @@ pub async fn finish_redacted(
         },
         summary.finish(),
     ))
-}
-
-async fn put_verified(
-    store: &impl LogStore,
-    keys: &ArchiveKeyRing,
-    record: &ArchiveRecord,
-    bytes: &[u8],
-) -> Result<ObjectReference, ArchiveError> {
-    let (reference, envelope) = keys.seal(record, bytes)?;
-    store.put_if_absent(&reference.key, envelope).await?;
-    if read_object(store, keys, record, &reference, bytes.len()).await? != bytes {
-        return Err(ArchiveError::Integrity);
-    }
-    Ok(reference)
 }
 
 fn encode_manifest(
