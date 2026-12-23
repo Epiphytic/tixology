@@ -66,15 +66,18 @@ Supply a `proposal` with `parent_id`, `scope`, `permissions`,
 `expires_at` (Unix seconds), and `delegable` for the exact intended grant.
 The proposal can narrow the requested access and must fit the reviewer's
 live parent grant. A successful preview returns `proposed_grant` and
-`review_digest`. Missing or unavailable handoffs and previews by keys with
-insufficient rights return 404. A requester cannot decide their own request.
+`review_digest`, plus `can_deny` for the selected parent. Missing or unavailable handoffs and previews by keys with
+insufficient rights return 404. A requester cannot decide their own request. A denial requires the selected
+parent grant to cover the full requested scope and permissions. A reviewer
+with narrower delegation can approve a proposal within that delegation.
 
 Sign `POST /v1/deployment/requests/decisions` with that same reviewer key.
 Send the proof, proposal, `review_digest`, a stable `operation_id` and
 `decision` set to `approved` or `denied`. The server rechecks the
 reviewer, requester, expiry, proposal and live grant lineage in the
 decision transaction. Approval issues the scoped grant and publishes a
-new deployment ledger version. Each decision consumes both handoff
+new deployment ledger version. Grant IDs starting with `iam-` are reserved
+for access-request approvals. Each decision consumes both handoff
 representations and appends an audit entry. The receipt contains
 `request`, `review_digest`, `operation_id`, `decision`, and `grant`
 (`null` for a denial). An exact signed retry can omit the proof and

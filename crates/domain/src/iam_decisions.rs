@@ -83,6 +83,7 @@ struct Review {
     body: Value,
     grant: Option<DeploymentGrant>,
     parent: Option<Value>,
+    can_deny: bool,
 }
 
 fn string<'a>(value: &'a Value, field: &str) -> Result<&'a str, Failure> {
@@ -184,6 +185,7 @@ impl Ledger<'_> {
             body: Value::Null,
             grant: None,
             parent: None,
+            can_deny: false,
         };
         if let Some(proposal) = proposal {
             let parent = parents
@@ -199,7 +201,7 @@ impl Ledger<'_> {
                 return Err(Failure::bad_request("proposal exceeds requested access"));
             }
             let input = GrantRequest {
-                id: format!("iam-{}", string(&request, "request_id")?),
+                id: format!("{IAM_GRANT_PREFIX}{}", string(&request, "request_id")?),
                 parent_id: proposal.parent_id.clone(),
                 recipient: requested.principal,
                 project: Some(requested.project),
@@ -218,6 +220,11 @@ impl Ledger<'_> {
                     }
                 },
             )?;
+            review.can_deny = parent
+                .branch
+                .as_ref()
+                .is_none_or(|scope| requested.scope.starts_with(scope))
+                && parent.actions.is_none_or(|actions| actions & mask == mask);
             let proposed = grant_view(&grant);
             let parent = grant_view(parent);
             body["review_digest"] = json!(digest(&json!({
@@ -227,6 +234,7 @@ impl Ledger<'_> {
                 "current_access": body["current_access"],
             }))?);
             body["proposed_grant"] = proposed;
+            body["can_deny"] = json!(review.can_deny);
             review.parent = Some(parent);
             review.grant = Some(grant);
         }
@@ -285,6 +293,9 @@ impl Ledger<'_> {
         })?;
         if review.body["review_digest"] != input.review_digest {
             return Err(conflict());
+        }
+        if input.decision == Outcome::Denied && !review.can_deny {
+            return Err(Failure::forbidden());
         }
         let mut grant = review.grant.ok_or_else(Failure::internal)?;
         let request = &review.body["request"];
