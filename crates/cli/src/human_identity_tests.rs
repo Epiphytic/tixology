@@ -61,6 +61,14 @@ impl Fixture {
         Self { root }
     }
 
+    fn corrupt_inventory(&self) {
+        use sha2::{Digest, Sha256};
+        let directory = self.root.path().join("tixology/credentials");
+        std::fs::create_dir_all(&directory).unwrap();
+        let namespace = hex::encode(Sha256::digest(b""));
+        std::fs::write(directory.join(format!("{namespace}.json")), "{").unwrap();
+    }
+
     fn call(&self, args: &[&str], input: Option<&str>) -> Output {
         let mut child = Command::new(std::env::current_exe().unwrap())
             .env_clear()
@@ -219,7 +227,19 @@ fn explicit_whoami_profile_takes_precedence_over_the_pinned_checkout() {
             .status
             .success()
     );
+    fixture.corrupt_inventory();
     assert_eq!(checkout, fixture.success(&["whoami"], None));
+    assert_eq!(
+        human,
+        fixture.success(&["--profile", "human", "whoami"], None)
+    );
+}
+
+#[test]
+fn explicit_whoami_ignores_malformed_inventory_outside_checkout() {
+    let fixture = Fixture::new();
+    let human = fixture.success(&["--profile", "human", "signup"], None);
+    fixture.corrupt_inventory();
     assert_eq!(
         human,
         fixture.success(&["--profile", "human", "whoami"], None)
