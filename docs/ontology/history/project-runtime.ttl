@@ -1785,13 +1785,16 @@ tx:scopedDeploymentRolesChange a tx:PullRequest ;
 
 tx:history tx:includes tx:workspaceArtifactsChange .
 
-tx:workspaceArtifactsChange a tx:Change ;
-    rdfs:label "feat(archive): register reusable workspace artifacts" ;
+tx:workspaceArtifactsChange a tx:PullRequest ;
+    tx:number 704 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/704> ;
+    rdfs:label "feat(archive): register reusable workspace artifacts and URL references" ;
     tx:workItem "HAC-09" ;
     tx:affects tx:ticketArchiveObjects, tx:workspaceArtifacts, tx:repositoryOntologies ;
     rdfs:comment "Give artifacts a project catalog independent of tickets. Persist the project URL at registration so references survive restarts and distinguish identical IDs at different origins. Keep link issuance separate from read permission. Share conditional writes and authenticated reads with CI archives. Recheck authorization around object I/O even though an interrupted write can leave an unreferenced encrypted object. Record the merges of PRs 702 and 703." ;
-    tx:verification "The signed SQLite and local workerd fixture exercises 4 KiB and 1 MiB uploads, overflow, concurrent conflicts, authorization, restart and origin isolation. Native checks also scan for plaintext and corrupt an archived object. All 17 ticket archive tests and the native CI archive test passed." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/4f6838bb3380addcfc4096b048f425988bc3ceb9/crates/domain/src/workspace_artifacts.rs>,
+    tx:verification "Signed checks passed on SQLite and local workerd with local R2, including restart, authorization, two origins and concurrent registrations with one winner. Both hosts rejected a 1 MiB plus one byte upload with HTTP 413. At 4 KiB and 1 MiB respectively, SQLite uploads took 66.3 and 637.4 ms and reads took 30.8 and 291.1 ms. Worker uploads took 31.6 and 145.6 ms and reads took 11.5 and 24.8 ms. Native checks also scan for plaintext and corrupt an archived object. All 17 ticket archive tests and the native CI archive test passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/704>,
+        <https://github.com/Epiphytic/tixology/blob/4f6838bb3380addcfc4096b048f425988bc3ceb9/crates/domain/src/workspace_artifacts.rs>,
         <https://github.com/Epiphytic/tixology/blob/4f6838bb3380addcfc4096b048f425988bc3ceb9/crates/ticket-archive/src/objects.rs>,
         <https://github.com/Epiphytic/tixology/blob/4f6838bb3380addcfc4096b048f425988bc3ceb9/qa/workspace_artifacts.py>,
-        <https://github.com/Epiphytic/tixology/blob/4f6838bb3380addcfc4096b048f425988bc3ceb9/docs/workspace/artifacts.md> .
+        <https://github.com/Epiphytic/tixology/blob/0e0a67bde8adc12f0107110ab6852d2a7b545ab6/docs/workspace/artifacts.md> .
