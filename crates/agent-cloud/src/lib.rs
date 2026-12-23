@@ -259,6 +259,10 @@ impl<A: CloudApi> Cloud<A> {
         ledger.reserve(auth, now_ms)
     }
 
+    pub fn api_mut(&mut self) -> &mut A {
+        &mut self.api
+    }
+
     pub fn into_api(self) -> A {
         self.api
     }

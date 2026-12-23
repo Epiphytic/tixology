@@ -1,0 +1,649 @@
+use super::{super::*, Mode};
+use tixology_agent_cloud::{
+    Cloud, CloudApi, Create, Definition, Evidence, Identity, Lookup, LookupKey, LookupMode,
+    budget::{BudgetLedger, BudgetPolicy, BudgetRequest},
+    simulator::{Config as SimulatorConfig, Simulator},
+};
+use tixology_agent_provider::{
+    Action, Allocation, Authorization, Demand, Enrollment, Fence, Intent, Ledger, Phase, Policy,
+};
+use tixology_identity::managed_authority::{Grant, Permission, sign_grant, sign_request};
+
+const SLOT_LIFETIME: u64 = 120_000;
+const IO_LIMIT: Duration = Duration::from_secs(2);
+const PROVIDER: &str = "simulator";
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(in crate::human_listener) struct Profile {
+    origin: String,
+    engine: String,
+    provider: Policy,
+    budget: BudgetPolicy,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Keys {
+    operator: String,
+    provisioner: String,
+    host: String,
+    access: [u8; 32],
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Host {
+    fence: Fence,
+    create_token: String,
+    id: String,
+}
+
+impl Host {
+    fn identity(&self) -> Identity {
+        Identity {
+            fence: self.fence.clone(),
+            create_token: self.create_token.clone(),
+            id: self.id.clone(),
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Pending {
+    shortage: String,
+    profile: String,
+    warm: Option<Host>,
+}
+
+fn clock() -> crate::Result<u64> {
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)?
+        .as_millis()
+        .try_into()?)
+}
+
+fn pin_engine(path: &Path) -> crate::Result<String> {
+    let mut engine = File::open(path)?;
+    let mut digest = sha2::Sha256::new();
+    std::io::copy(&mut engine, &mut digest)?;
+    Ok(hex::encode(digest.finalize()))
+}
+
+fn save(path: &Path, value: &impl Serialize) -> crate::Result<()> {
+    write_private(path, &serde_json::to_vec(value)?)?;
+    File::open(path.parent().ok_or_else(|| why("invalid simulator path"))?)?.sync_all()?;
+    Ok(())
+}
+
+fn load<T: serde::de::DeserializeOwned>(path: &Path) -> crate::Result<T> {
+    Ok(serde_json::from_slice(&read_private(path)?)?)
+}
+
+fn deadline() -> Instant {
+    Instant::now() + IO_LIMIT
+}
+
+fn guard(check: &mut impl FnMut() -> bool) -> crate::Result<()> {
+    if !check() {
+        return Err(why("simulated placement authority ended"));
+    }
+    Ok(())
+}
+
+impl Profile {
+    pub(in crate::human_listener) fn init(
+        root: &Path,
+        engine: &Path,
+        origin: &str,
+        project: &str,
+    ) -> crate::Result<()> {
+        identifier(project)?;
+        let (origin, _) = crate::canonical_origin(origin)?;
+        let dir = private_dir(&root.join("simulator"), true)?;
+        let mut keys = Keys {
+            operator: random()?,
+            provisioner: random()?,
+            host: random()?,
+            access: [0; 32],
+        };
+        getrandom::fill(&mut keys.access).map_err(|_| why("simulator randomness unavailable"))?;
+        let engine = pin_engine(engine)?;
+        let now = clock()?;
+        let definition = Definition {
+            provider: PROVIDER.into(),
+            account: "dev-simulator".into(),
+            image: format!("interactive-{engine}"),
+            region: "offline".into(),
+            machines: [(1, "isolated-turn".into())].into(),
+            capabilities: ["egress-none".into(), "fresh-home-workspace".into()].into(),
+            unit_cost: 1,
+            max_instance_cost: 1,
+            max_total_cost: 2,
+            max_concurrency: 2,
+            provision_until_ms: now + 60 * 60 * 1000,
+            instance_expiry_ms: now + 65 * 60 * 1000,
+            resize: false,
+        };
+        let profile = Self {
+            origin: origin.into(),
+            engine,
+            provider: Policy {
+                project: project.into(),
+                operator: tixology_identity::public_key(&keys.operator)?,
+                generation: 1,
+                providers: [(PROVIDER.into(), definition.provider()?)].into(),
+                statics: vec![],
+            },
+            budget: BudgetPolicy {
+                project: project.into(),
+                owner: "interactive-simulator".into(),
+                definition,
+                daily_infra_micros: 64,
+                daily_model_micros: 64,
+                max_model_per_launch_micros: 1,
+                max_concurrent: 2,
+                max_lifetime_ms: SLOT_LIFETIME,
+                idle_ms: SLOT_LIFETIME,
+            },
+        };
+        let paths = Paths::new(dir);
+        Ledger::create(&paths.provider, &profile.provider)?;
+        BudgetLedger::create(&paths.budget, &profile.budget)?;
+        Simulator::create_store(&paths.simulator, profile.config(&paths, &keys))?;
+        save(&paths.dir.join("keys.json"), &keys)?;
+        save(&paths.dir.join("profile.json"), &profile)
+    }
+
+    fn config<'a>(&'a self, paths: &'a Paths, keys: &'a Keys) -> SimulatorConfig<'a> {
+        SimulatorConfig {
+            budget_path: &paths.budget,
+            budget: &self.budget,
+            provider_path: &paths.provider,
+            provider: &self.provider,
+            access_key: &keys.access,
+        }
+    }
+
+    fn digest(&self) -> crate::Result<String> {
+        Ok(hex::encode(sha2::Sha256::digest(serde_json::to_vec(self)?)))
+    }
+}
+
+struct Paths {
+    dir: PathBuf,
+    provider: PathBuf,
+    budget: PathBuf,
+    simulator: PathBuf,
+}
+
+impl Paths {
+    fn new(dir: PathBuf) -> Self {
+        Self {
+            provider: dir.join("provider.db"),
+            budget: dir.join("budget.db"),
+            simulator: dir.join("instances.db"),
+            dir,
+        }
+    }
+}
+
+struct Backend {
+    paths: Paths,
+    profile: Profile,
+    keys: Keys,
+    ledger: Ledger,
+    budget: BudgetLedger,
+    cloud: Cloud<Simulator>,
+    _lock: File,
+}
+
+impl Backend {
+    fn open(root: &Path) -> crate::Result<Self> {
+        let paths = Paths::new(private_dir(&root.join("simulator"), false)?);
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(paths.dir.join("turn.lock"))?;
+        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err(why("simulated placement busy"));
+        }
+        let profile: Profile = load(&paths.dir.join("profile.json"))?;
+        let keys: Keys = load(&paths.dir.join("keys.json"))?;
+        let operator = tixology_identity::public_key(&keys.operator)?;
+        let provisioner = tixology_identity::public_key(&keys.provisioner)?;
+        let host = tixology_identity::public_key(&keys.host)?;
+        if operator != profile.provider.operator
+            || operator == provisioner
+            || operator == host
+            || provisioner == host
+            || !profile.provider.statics.is_empty()
+            || profile.provider.providers.len() != 1
+        {
+            return Err(why("simulator identity or provider mismatch"));
+        }
+        let ledger = Ledger::open(&paths.provider, &profile.provider)?;
+        let budget = BudgetLedger::open(&paths.budget, &profile.budget)?;
+        let api = Simulator::open(&paths.simulator, profile.config(&paths, &keys))?;
+        let cloud = Cloud::new(profile.budget.definition.clone(), api)?;
+        Ok(Self {
+            paths,
+            profile,
+            keys,
+            ledger,
+            budget,
+            cloud,
+            _lock: lock,
+        })
+    }
+
+    fn authorization(
+        &self,
+        shortage: &str,
+        action: Action,
+        now: u64,
+    ) -> crate::Result<Authorization> {
+        let intent = Intent {
+            provider: PROVIDER.into(),
+            shortage: shortage.into(),
+            nonce: random()?,
+            issued_at: now,
+            expires_at: now + 5_000,
+            action,
+        };
+        let policy = &self.profile.provider;
+        let grant = sign_grant(
+            &self.keys.operator,
+            Grant {
+                issuer: policy.operator.clone(),
+                recipient: tixology_identity::public_key(&self.keys.provisioner)?,
+                scope: intent.scope(&policy.project, policy.generation),
+                permissions: [Permission::Provision].into(),
+                issued_at: now,
+                expires_at: now + 5_000,
+                parent: None,
+            },
+        )
+        .map_err(|_| why("simulator operator could not sign"))?;
+        let signed = sign_request(&self.keys.provisioner, intent.request(&grant)?)
+            .map_err(|_| why("simulator provisioner could not sign"))?;
+        Ok(Authorization {
+            intent,
+            signed,
+            grant,
+        })
+    }
+
+    fn lifecycle(&mut self, shortage: &str, action: Action) -> crate::Result<Allocation> {
+        let now = clock()?;
+        let auth = self.authorization(shortage, action, now)?;
+        Ok(self.ledger.lifecycle(&auth, now)?)
+    }
+
+    fn reconcile(&mut self, shortage: &str) -> crate::Result<Allocation> {
+        let now = clock()?;
+        let auth = self.authorization(shortage, Action::Reconcile, now)?;
+        Ok(self.ledger.reconcile(&auth, now, &mut self.cloud)?)
+    }
+}
+
+const PENDING: &str = "provider-intent";
+const CREATE: &str = "provider-create";
+const RELEASED: &str = "provider-released";
+const READY: &str = "warm-owner";
+
+pub(in crate::human_listener) struct Run {
+    backend: Backend,
+    pending: Pending,
+    host: Host,
+    borrower: Option<Fence>,
+}
+
+impl Run {
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::human_listener) fn start(
+        local: &Local,
+        path: &Path,
+        origin: &str,
+        project: &str,
+        control: &Value,
+        mode: Mode,
+        mut authorized: impl FnMut() -> bool,
+    ) -> crate::Result<Self> {
+        let mut backend = Backend::open(&local.root)?;
+        // Explicit simulator selection cannot target another project, origin,
+        // image or engine, even if a separate run credential is valid there.
+        if backend.profile.origin != origin
+            || backend.profile.provider.project != project
+            || backend.profile.engine != pin_engine(&local.config.engine)?
+        {
+            return Err(why("run does not match the pinned simulator profile"));
+        }
+        guard(&mut authorized)?;
+        let now = clock()?;
+        backend.sweep(now)?;
+        let warm = match mode {
+            Mode::Cold => None,
+            Mode::Warm => Some(load::<Host>(&backend.paths.dir.join(READY))?),
+        };
+        let pending = Pending {
+            shortage: hex::encode(sha2::Sha256::digest(serde_json::to_vec(control)?)),
+            profile: backend.profile.digest()?,
+            warm,
+        };
+        // This record survives a process exit before any simulator response.
+        save(&path.join(PENDING), &pending)?;
+        let demand = Demand {
+            shortage: pending.shortage.clone(),
+            capabilities: backend.profile.budget.definition.capabilities.clone(),
+            units: 1,
+            host_key: tixology_identity::public_key(&backend.keys.host)?,
+        };
+        let now = clock()?;
+        let reserve = backend.authorization(&pending.shortage, Action::Reserve(demand), now)?;
+        guard(&mut authorized)?;
+        let (host, borrower) = if let Some(host) = &pending.warm {
+            if host.fence.host_key != tixology_identity::public_key(&backend.keys.host)? {
+                return Err(why("warm host identity did not match its pin"));
+            }
+            let lease = backend.ledger.reserve_warm(&reserve, now, &host.fence)?;
+            guard(&mut authorized)?;
+            backend.cloud.api_mut().advance_to(clock()?)?;
+            backend
+                .cloud
+                .api_mut()
+                .resume_warm(&host.identity(), &lease.fence, deadline())
+                .ok_or_else(|| why("simulator could not verify warm isolation"))?;
+            (host.clone(), Some(lease.fence))
+        } else {
+            let row = backend.ledger.reserve_cold(&reserve, now)?;
+            let now = clock()?;
+            let create = backend.authorization(&pending.shortage, Action::Create, now)?;
+            let instance = backend.budget.reserve(
+                &BudgetRequest {
+                    token: create.operation_key()?,
+                    owner: row.fence,
+                    principal: backend.profile.budget.owner.clone(),
+                    units: 1,
+                    model_micros: 1,
+                },
+                now,
+            )?;
+            save(&path.join(CREATE), &instance)?;
+            guard(&mut authorized)?;
+            backend.cloud.api_mut().advance_to(clock()?)?;
+            let row = match backend.ledger.provision(&create, now, &mut backend.cloud) {
+                Ok(row) => row,
+                Err(tixology_agent_provider::Error::Unknown) => {
+                    backend.reconcile(&pending.shortage)?
+                }
+                Err(error) => return Err(error.into()),
+            };
+            let host = Host {
+                fence: row.fence,
+                create_token: instance.token,
+                id: row
+                    .resource
+                    .ok_or_else(|| why("simulator returned no exact instance"))?
+                    .id,
+            };
+            guard(&mut authorized)?;
+            let now = clock()?;
+            let enroll = backend.authorization(&pending.shortage, Action::Enroll, now)?;
+            let enrollment = Enrollment {
+                fence: host.fence.clone(),
+                resource_id: host.id.clone(),
+                capabilities: row.demand.capabilities,
+                expires_at: (now + SLOT_LIFETIME).min(instance.placement.expires_at_ms),
+            };
+            let proof = sign_request(&backend.keys.host, enrollment.request()?)
+                .map_err(|_| why("simulator host could not sign"))?;
+            backend
+                .ledger
+                .enroll_initial(&enroll, now, &enrollment, &proof)?;
+            guard(&mut authorized)?;
+            backend.lifecycle(&pending.shortage, Action::Verify)?;
+            (host, None)
+        };
+        let mut run = Self {
+            backend,
+            pending,
+            host,
+            borrower,
+        };
+        guard(&mut authorized)?;
+        if !run.authorizes_use() {
+            return Err(why("simulator placement is no longer live"));
+        }
+        Ok(run)
+    }
+
+    pub(in crate::human_listener) fn authorizes_use(&mut self) -> bool {
+        let mut check = || -> crate::Result<bool> {
+            let now = clock()?;
+            self.backend.budget.touch(&self.host.create_token, now)?;
+            let api = self.backend.cloud.api_mut();
+            api.advance_to(now)?;
+            let identity = self.host.identity();
+            Ok(match &self.borrower {
+                Some(lease) => api.warm_instance(&identity, lease, deadline()).is_some(),
+                None => api.enrolled_instance(&identity, deadline()).is_some(),
+            })
+        };
+        check().unwrap_or(false)
+    }
+
+    pub(in crate::human_listener) fn settle(
+        self,
+        path: &Path,
+        warm_ready: bool,
+    ) -> crate::Result<()> {
+        self.backend.settle(path, self.pending, warm_ready)
+    }
+
+    pub(in crate::human_listener) fn released(root: &Path, path: &Path) -> crate::Result<bool> {
+        if !path.join(PENDING).exists() || path.join(RELEASED).exists() {
+            return Ok(true);
+        }
+        let pending = load(&path.join(PENDING))?;
+        Backend::open(root)?.settle(path, pending, false)?;
+        Ok(true)
+    }
+
+    pub(in crate::human_listener) fn sweep(root: &Path) -> crate::Result<()> {
+        if root.join("simulator").exists() {
+            let mut backend = Backend::open(root)?;
+            backend.sweep(clock()?)?;
+        }
+        Ok(())
+    }
+}
+
+impl Backend {
+    fn lookup(&self, host: &Host) -> Lookup {
+        let definition = &self.profile.budget.definition;
+        Lookup {
+            account: definition.account.clone(),
+            region: definition.region.clone(),
+            owner: host.fence.clone(),
+            key: LookupKey::Instance(host.id.clone()),
+            mode: LookupMode::Current,
+            operation: host.create_token.clone(),
+        }
+    }
+
+    fn sweep(&mut self, now: u64) -> crate::Result<()> {
+        self.cloud.api_mut().advance_to(now)?;
+        self.budget.sweep(self.cloud.api_mut(), now, deadline())?;
+        let ready = self.paths.dir.join(READY);
+        if !ready.exists() {
+            return Ok(());
+        }
+        let host: Host = load(&ready)?;
+        let lookup = self.lookup(&host);
+        if self
+            .cloud
+            .api_mut()
+            .lookup(&lookup, deadline())
+            .is_some_and(|snapshot| {
+                snapshot.lookup == lookup && snapshot.evidence == Evidence::Absent
+            })
+        {
+            self.lifecycle(&host.fence.shortage, Action::Drain)?;
+            self.reconcile(&host.fence.shortage)?;
+            fs::remove_file(ready)?;
+            File::open(&self.paths.dir)?.sync_all()?;
+        }
+        Ok(())
+    }
+
+    fn settle(mut self, path: &Path, pending: Pending, warm_ready: bool) -> crate::Result<()> {
+        if path.join(RELEASED).exists() {
+            return Ok(());
+        }
+        if self.profile.digest()? != pending.profile {
+            return Err(why("simulator profile changed during custody"));
+        }
+        let captured: Option<Create> = if path.join(CREATE).exists() {
+            Some(load(&path.join(CREATE))?)
+        } else {
+            None
+        };
+        let shortage = &pending.shortage;
+        if let Some(mut row) = self.ledger.allocation(shortage)? {
+            if row.phase == Phase::Reserved {
+                row = self.lifecycle(shortage, Action::Cancel)?;
+            }
+            if row.phase == Phase::Creating {
+                let create = captured
+                    .as_ref()
+                    .ok_or_else(|| why("missing exact simulated create"))?;
+                if !row.cancelled {
+                    self.lifecycle(shortage, Action::Cancel)?;
+                }
+                self.cloud
+                    .api_mut()
+                    .cancel_create(create, deadline())
+                    .ok_or_else(|| why("simulator create cancellation is uncertain"))?;
+                row = self.reconcile(shortage)?;
+            }
+            if let Some(host) = pending.warm {
+                self.release_warm(shortage, row, &host)?;
+            } else if row.phase != Phase::Absent {
+                let create = captured
+                    .as_ref()
+                    .ok_or_else(|| why("missing simulated owner"))?;
+                self.release_cold(shortage, row, create, warm_ready)?;
+            }
+        }
+        save(&path.join(RELEASED), &pending.profile)
+    }
+
+    fn release_warm(
+        &mut self,
+        shortage: &str,
+        mut row: Allocation,
+        host: &Host,
+    ) -> crate::Result<()> {
+        if row.reused_host.as_deref() != Some(&format!("managed:{}", host.fence.shortage)) {
+            return Err(why("warm provider lease changed"));
+        }
+        if row.phase == Phase::InUse {
+            row = self.lifecycle(shortage, Action::Drain)?;
+        }
+        if row.phase == Phase::Draining {
+            self.cloud.api_mut().advance_to(clock()?)?;
+            // A missing warm slot never marks a different instance drained.
+            // Reconciliation alone may still prove terminal absence.
+            self.cloud
+                .api_mut()
+                .drain_warm(&host.identity(), &row.fence, deadline());
+            row = self.reconcile(shortage)?;
+        }
+        if row.phase == Phase::Drained {
+            row = self.lifecycle(shortage, Action::Release)?;
+        }
+        if row.phase != Phase::Absent {
+            return Err(why("warm provider lease is still held"));
+        }
+        Ok(())
+    }
+
+    fn release_cold(
+        &mut self,
+        shortage: &str,
+        mut row: Allocation,
+        create: &Create,
+        warm_ready: bool,
+    ) -> crate::Result<()> {
+        if row.fence != create.owner || row.reused_host.is_some() {
+            return Err(why("cold provider owner changed"));
+        }
+        let ready = self.paths.dir.join(READY);
+        if row.phase == Phase::Ready && ready.exists() {
+            let previous: Host = load(&ready)?;
+            if previous.fence == row.fence {
+                return Ok(());
+            }
+        }
+        if matches!(
+            row.phase,
+            Phase::Created | Phase::Enrolled | Phase::Ready | Phase::InUse
+        ) {
+            row = self.lifecycle(shortage, Action::Drain)?;
+        }
+        if row.phase == Phase::Draining {
+            let host = Host {
+                fence: row.fence.clone(),
+                id: row
+                    .resource
+                    .as_ref()
+                    .ok_or_else(|| why("missing exact cold resource"))?
+                    .id
+                    .clone(),
+                create_token: create.token.clone(),
+            };
+            self.cloud.api_mut().drain(&host.identity(), deadline());
+            row = self.reconcile(shortage)?;
+        }
+        if row.phase == Phase::Drained && warm_ready && !row.cancelled && !ready.exists() {
+            let host = Host {
+                fence: row.fence.clone(),
+                id: row
+                    .resource
+                    .as_ref()
+                    .ok_or_else(|| why("missing exact settled resource"))?
+                    .id
+                    .clone(),
+                create_token: create.token.clone(),
+            };
+            save(&ready, &host)?;
+            self.lifecycle(shortage, Action::Release)?;
+            return Ok(());
+        }
+        if row.phase == Phase::Drained {
+            let now = clock()?;
+            let destroy = self.authorization(shortage, Action::Destroy, now)?;
+            row = match self.ledger.provision(&destroy, now, &mut self.cloud) {
+                Ok(row) => row,
+                Err(tixology_agent_provider::Error::Unknown) => self.reconcile(shortage)?,
+                Err(error) => return Err(error.into()),
+            };
+        }
+        if row.phase == Phase::Destroying {
+            row = self.reconcile(shortage)?;
+        }
+        if row.phase != Phase::Absent {
+            return Err(why("cold provider lease is still held"));
+        }
+        if ready.exists() && load::<Host>(&ready)?.fence == row.fence {
+            fs::remove_file(ready)?;
+        }
+        Ok(())
+    }
+}

@@ -11,9 +11,13 @@ pub(super) enum Placement {
     },
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, clap::ValueEnum, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum Mode {
     Cold,
     Warm,
 }
+
+#[path = "placement/simulated.rs"]
+mod simulated;
+pub(super) use simulated::{Profile, Run};

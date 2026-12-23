@@ -41,6 +41,8 @@ spiffe = { version = "0.19", features = ["workload-api"] }
 tokio = { version = "1", features = ["rt", "time", "net"] }
 socket2 = { version = "0.6.5", features = ["all"] }
 tixology = { path = "../..", features = ["rdf"] }
+tixology-agent-cloud = { path = "../agent-cloud" }
+tixology-agent-provider = { path = "../agent-provider" }
 tixology-agent-transport = { path = "../agent-transport" }
 tixology-agentd = { path = "../agentd" }
 tixology-identity = { path = "../identity", features = ["checks"] }
