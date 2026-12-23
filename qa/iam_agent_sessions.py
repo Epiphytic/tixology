@@ -290,6 +290,46 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
             }, status=409)
             thread = conversation + "/thread"
             assert send("POST", thread + "/attachments/list", {}) == {"attachments":[]}
+            if os.environ.get("TIX_CONVERSATION_ATTACHMENTS"):
+                send("POST", conversation + "/open", {"id":"attachment-thread","agent":"assistant",
+                    "project":"work","scope":"/task/allowed/","retention_seconds":3600})
+                ordinary_thread = thread
+                thread = conversation + "/attachment-thread"
+                artifact = "a" * 32
+                artifact_path = "/projects/work/artifacts/" + artifact
+                public_url = "https://example.invalid/attachment"
+                send("PUT", artifact_path, {"url":public_url,"provenance":"conversation fixture"})
+                before = send("GET", "/projects/work/nodes/record")
+                message = send("POST", thread + "/messages", {"id":"attachment-message","text":"See attachment"})
+                request = {"id":"reference","source_project":"work","artifact":artifact,"message":"attachment-message"}
+                created = send("POST", thread + "/attachments/attach", request)
+                assert created["model_access"] == "none"
+                assert send("POST", thread + "/attachments/attach", request) == created
+                attached = send("POST", thread + "/attachments/reference/inspect", {})
+                assert attached["url"] == public_url and attached["sha256"] == created["sha256"]
+                assert send("GET", "/projects/work/nodes/record") == before
+                send("POST", thread + "/attachments/list", {}, 3, 403)
+                send("POST", thread + "/attachments/attach", {**request,"id":"denied","source_project":"hidden"}, status=404)
+                viewer = "attachment-viewer"
+                send("POST", f"/projects/{viewer}/bootstrap", actor=3, status=201)
+                send("POST", DEPLOYMENT + "/roles", {
+                    "id":"attachment-viewer-role","parent_id":"directory","recipient":human,
+                    "role":"viewer","project":viewer,
+                }, 3, 201)
+                readonly = f"/projects/{viewer}/artifacts/{artifact}"
+                send("PUT", readonly, {"url":public_url,"provenance":"viewer fixture"}, actor=3)
+                send("PUT", readonly.replace(artifact,"b"*32), {"url":public_url,"provenance":"denied"},
+                     status=403)
+                reference = send("POST", thread + "/attachments/attach",
+                                 {**request,"id":"read-only","source_project":viewer})
+                assert reference["artifact"] == artifact
+                assert send("POST", thread + "/attachments/reference/detach", {}) == {"id":"reference","detached":1}
+                assert send("POST", thread + "/attachments/reference/detach", {}) == {"id":"reference","detached":1}
+                assert send("GET", artifact_path)["url"] == public_url
+                send("POST", thread + "/prune", {"through":message["seq"]})
+                assert send("POST", thread + "/attachments/list", {}) == {"attachments":[]}
+                assert send("GET", readonly)["url"] == public_url
+                thread = ordinary_thread
             send("POST", thread + "/events", {"after":0}, 3, 403)
             with browser.new_context() as outsider:
                 visitor = outsider.new_page()
