@@ -60,7 +60,7 @@ def bounded(command, env, directory, timeout, *, cwd=ROOT):
     peak_rss = peak_storage = 0
     started = monotonic()
     marker = str(directory).removeprefix("/private")
-    with tempfile.TemporaryFile() as log:
+    with tempfile.TemporaryFile(dir=directory) as log:
         child = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                  stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         def sample():

@@ -1,5 +1,6 @@
 """Guard the qualification runner against silent skips and detached processes."""
-import os
+from contextlib import redirect_stderr
+from io import StringIO
 from pathlib import Path
 import sys
 import tempfile
@@ -14,6 +15,17 @@ class QualificationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "omitted required"):
             require_markers("generic success\n", [r"^HAC17: paired chat$"])
         require_markers("HAC17: paired chat\n", [r"^HAC17: paired chat$"])
+
+    def test_failure_tail_redacts_fixture_keys(self):
+        with tempfile.TemporaryDirectory(prefix="h17-", dir="/tmp") as temp:
+            root = Path(temp)
+            diagnostics = StringIO()
+            key = f"{9:064x}"
+            with redirect_stderr(diagnostics), self.assertRaises(RuntimeError):
+                bounded([sys.executable, "-c", f"print('diagnostic {key}'); raise SystemExit(1)"],
+                        fixture_environment(root), root, 10)
+            self.assertIn("diagnostic [redacted]", diagnostics.getvalue())
+            self.assertNotIn(key, diagnostics.getvalue())
 
     def test_fast_clean_exit_with_detached_children_fails(self):
         with tempfile.TemporaryDirectory(prefix="h17-", dir="/tmp") as temp:
