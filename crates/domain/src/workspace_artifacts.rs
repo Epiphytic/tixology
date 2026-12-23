@@ -120,6 +120,7 @@ enum Route {
     Register,
     Metadata,
     Bytes,
+    Capture,
     Link,
 }
 
@@ -129,6 +130,7 @@ fn route<'a>(method: &str, target: &'a str) -> Option<(Route, &'a str)> {
         ("PUT", None) => Some((Route::Register, path)),
         ("GET", None) => Some((Route::Metadata, path)),
         ("GET", Some((id, "bytes"))) => Some((Route::Bytes, id)),
+        ("GET", Some((id, "capture"))) => Some((Route::Capture, id)),
         ("POST", Some((id, "link"))) => Some((Route::Link, id)),
         _ => None,
     }
@@ -215,7 +217,11 @@ pub(super) fn lookup(operation: &Operation<'_>, id: &str) -> Result<Option<Store
 pub(super) fn metadata_reply(metadata: &Metadata) -> Reply {
     let mut body = json!(metadata);
     if let Some(media) = &metadata.media {
-        body["media"] = serde_json::from_str(media).unwrap_or(Value::Null);
+        let mut public: Value = serde_json::from_str(media).unwrap_or(Value::Null);
+        if let Some(fields) = public.as_object_mut() {
+            fields.remove("capture_time");
+        }
+        body["media"] = public;
     }
     if let Ok(options) = media_options(metadata)
         && let Some(source_id) = options.source_id
@@ -315,7 +321,7 @@ pub fn prepare(
     let (action, id) = route(&req.method, &req.route).ok_or_else(missing)?;
     authorize(
         &operation,
-        if matches!(action, Route::Metadata | Route::Bytes) {
+        if matches!(action, Route::Metadata | Route::Bytes | Route::Capture) {
             READ
         } else {
             WRITE
@@ -335,6 +341,20 @@ pub fn prepare(
             body: json!({"iri": stored.metadata.iri()}),
         })),
         Route::Metadata => Ok(Prepared::Reply(metadata_reply(&stored.metadata))),
+        Route::Capture => {
+            if req.principal != stored.metadata.owner
+                || !media_options(&stored.metadata)?.capture_time
+            {
+                return Err(missing());
+            }
+            let capture_time = inspection(&stored.metadata)?
+                .and_then(|media| media.capture_time)
+                .ok_or_else(missing)?;
+            Ok(Prepared::Reply(Reply {
+                status: 200,
+                body: json!({"capture_time": capture_time}),
+            }))
+        }
         Route::Register => unreachable!("registration already returned"),
         Route::Bytes => {
             check_media_read(&operation, &stored)?;
@@ -407,10 +427,13 @@ fn register(operation: &Operation<'_>, id: &str, project_url: &str) -> Result<Pr
     if bytes.len() > MAX_PAYLOAD {
         return Err(Failure::new(413, "artifact payload too large"));
     }
-    let inspection = crate::workspace_media::inspect(&input.media_type, &bytes)?;
+    let mut inspection = crate::workspace_media::inspect(&input.media_type, &bytes)?;
     let options = input.media_options.unwrap_or_default();
     options.validate()?;
     options.permit(&inspection)?;
+    if !options.capture_time {
+        inspection.capture_time = None;
+    }
     metadata.media = Some(serde_json::to_string(&inspection).map_err(|_| Failure::internal())?);
     metadata.media_options =
         Some(serde_json::to_string(&options).map_err(|_| Failure::internal())?);
@@ -517,7 +540,7 @@ fn validate_derivative(
         || source.metadata.sha256 != options.source_sha256
         || media_options(&source.metadata)?.source_id.is_some()
         || media.sensitive
-        || media.format != "image/png"
+        || !matches!(media.format.as_str(), "image/png" | "image/jpeg")
         || inspection(&source.metadata)?.and_then(|value| value.preview_sha256) != metadata.sha256
     {
         return Err(invalid());

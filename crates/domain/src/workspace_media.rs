@@ -14,6 +14,7 @@ pub struct Inspection {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub orientation: Option<u16>,
+    pub capture_time: Option<String>,
     pub aspect_ratio: Option<String>,
     pub duration_ms: Option<u64>,
     pub sensitive: bool,
@@ -60,6 +61,7 @@ fn result(format: &'static str) -> Inspection {
         width: None,
         height: None,
         orientation: None,
+        capture_time: None,
         aspect_ratio: None,
         duration_ms: None,
         sensitive: false,
@@ -450,13 +452,65 @@ fn exif_orientation(exif: &[u8]) -> Option<u16> {
     })
 }
 
+fn exif_capture_time(exif: &[u8]) -> Option<String> {
+    let tiff = exif.strip_prefix(b"Exif\0\0")?;
+    let big_endian = match tiff.get(..4)? {
+        b"II*\0" => false,
+        b"MM\0*" => true,
+        _ => return None,
+    };
+    let u16_at = |bytes: &[u8]| {
+        let word = [bytes[0], bytes[1]];
+        if big_endian {
+            u16::from_be_bytes(word)
+        } else {
+            u16::from_le_bytes(word)
+        }
+    };
+    let u32_at = |bytes: &[u8]| {
+        let word = [bytes[0], bytes[1], bytes[2], bytes[3]];
+        if big_endian {
+            u32::from_be_bytes(word)
+        } else {
+            u32::from_le_bytes(word)
+        }
+    };
+    let row = |offset: usize, tag: u16| {
+        let bytes = tiff.get(offset..)?;
+        let count = usize::from(u16_at(bytes.get(..2)?));
+        if count > 256 {
+            return None;
+        }
+        bytes
+            .get(2..)?
+            .chunks_exact(12)
+            .take(count)
+            .find(|row| u16_at(row) == tag)
+    };
+    let exif_ifd = row(u32_at(tiff.get(4..8)?) as usize, 0x8769)?;
+    if u16_at(&exif_ifd[2..]) != 4 || u32_at(&exif_ifd[4..]) != 1 {
+        return None;
+    }
+    let date = row(u32_at(&exif_ifd[8..]) as usize, 0x9003)?;
+    if u16_at(&date[2..]) != 2 || u32_at(&date[4..]) != 20 {
+        return None;
+    }
+    let value = tiff.get(u32_at(&date[8..]) as usize..)?.get(..20)?;
+    let text = std::str::from_utf8(value.strip_suffix(b"\0")?).ok()?;
+    let parsed = chrono::NaiveDateTime::parse_from_str(text, "%Y:%m:%d %H:%M:%S").ok()?;
+    (parsed.format("%Y:%m:%d %H:%M:%S").to_string() == text).then_some(text.into())
+}
+
 fn jpeg(bytes: &[u8]) -> Result<Inspection, Failure> {
     let mut output = result("image/jpeg");
     let mut cursor = 2;
+    let mut preview = Sha256::new();
+    preview.update(&bytes[..2]);
     let mut scanning = false;
     let mut scanned = false;
     for _ in 0..MAX_FRAMES {
         if scanning {
+            let scan_start = cursor;
             loop {
                 let advance = bytes
                     .get(cursor..)
@@ -474,8 +528,10 @@ fn jpeg(bytes: &[u8]) -> Result<Inspection, Failure> {
                     break;
                 }
             }
+            preview.update(&bytes[scan_start..cursor]);
             scanning = false;
         }
+        let marker_start = cursor;
         if bytes.get(cursor) != Some(&0xff) {
             return truncated();
         }
@@ -485,11 +541,12 @@ fn jpeg(bytes: &[u8]) -> Result<Inspection, Failure> {
         let tag = *bytes.get(cursor).ok_or_else(invalid)?;
         cursor += 1;
         if tag == 0xd9 {
-            return if cursor == bytes.len() && scanned && output.width.is_some() {
-                Ok(output)
-            } else {
-                truncated()
-            };
+            if cursor != bytes.len() || !scanned || output.width.is_none() {
+                return truncated();
+            }
+            preview.update(&bytes[marker_start..cursor]);
+            output.preview_sha256 = Some(hex::encode(preview.finalize()));
+            return Ok(output);
         }
         if matches!(tag, 0 | 0xd0..=0xd8 | 1) {
             return truncated();
@@ -526,9 +583,13 @@ fn jpeg(bytes: &[u8]) -> Result<Inspection, Failure> {
             0xe1 => {
                 output.sensitive = true;
                 output.orientation = output.orientation.or_else(|| exif_orientation(data));
+                output.capture_time = output.capture_time.or_else(|| exif_capture_time(data));
             }
             0xe0..=0xef | 0xfe => output.sensitive = true,
             _ => return truncated(),
+        }
+        if !matches!(tag, 0xe0..=0xef | 0xfe) {
+            preview.update(&bytes[marker_start..end]);
         }
         cursor = end;
     }
@@ -549,19 +610,27 @@ fn mp4(bytes: &[u8]) -> Result<Inspection, Failure> {
             b"moov" if depth == 0 => movie = true,
             b"mdat" if depth == 0 && !data.is_empty() => media = true,
             b"mvhd" if depth == 1 => {
-                let (timescale, duration) = match data.first() {
-                    Some(0) if data.len() >= 100 => {
-                        (big(&data[12..16]), u64::from(big(&data[16..20])))
-                    }
+                let (timescale, duration, created) = match data.first() {
+                    Some(0) if data.len() >= 100 => (
+                        big(&data[12..16]),
+                        u64::from(big(&data[16..20])),
+                        u64::from(big(&data[4..8])),
+                    ),
                     Some(1) if data.len() >= 112 => (
                         big(&data[20..24]),
                         u64::from_be_bytes(data[24..32].try_into().unwrap()),
+                        u64::from_be_bytes(data[4..12].try_into().unwrap()),
                     ),
                     _ => return truncated(),
                 };
                 if timescale == 0 {
                     return truncated();
                 }
+                output.capture_time = created
+                    .checked_sub(2_082_844_800)
+                    .filter(|seconds| *seconds <= 253_402_300_799)
+                    .and_then(|seconds| chrono::DateTime::from_timestamp(seconds as i64, 0))
+                    .map(|date| date.format("%Y-%m-%dT%H:%M:%SZ").to_string());
                 output.duration_ms = duration.checked_mul(1000).map(|n| n / u64::from(timescale));
             }
             b"tkhd" if depth == 2 && data.len() >= 84 => {
@@ -620,6 +689,7 @@ fn boxes(
 pub(super) struct Options {
     pub retain_location: bool,
     pub display_location: bool,
+    pub capture_time: bool,
     pub source_id: Option<String>,
     pub source_sha256: Option<String>,
 }
@@ -635,13 +705,14 @@ impl Options {
     }
 
     pub fn validate(&self) -> Result<(), Failure> {
-        if self.display_location && !self.retain_location
+        if (self.display_location || self.capture_time) && !self.retain_location
             || self.source_id.is_some() != self.source_sha256.is_some()
             || self
                 .source_id
                 .as_deref()
                 .is_some_and(|id| !super::workspace_artifacts::id_valid(id))
-            || self.source_id.is_some() && (self.retain_location || self.display_location)
+            || self.source_id.is_some()
+                && (self.retain_location || self.display_location || self.capture_time)
         {
             return Err(invalid());
         }

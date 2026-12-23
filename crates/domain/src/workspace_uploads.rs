@@ -62,6 +62,7 @@ pub enum Route<'a> {
     Status(&'a str),
     Chunk(&'a str, usize),
     Finalize(&'a str),
+    Classify(&'a str),
     Read(&'a str, usize),
     Abort(&'a str),
     Quota,
@@ -81,6 +82,7 @@ pub fn route<'a>(method: &str, target: &'a str) -> Option<Route<'a>> {
             ("GET", "") => Some(Route::Status(id)),
             ("DELETE", "") => Some(Route::Abort(id)),
             ("POST", "finalize") => Some(Route::Finalize(id)),
+            ("POST", "classify") => Some(Route::Classify(id)),
             ("PUT", tail) => Some(Route::Chunk(id, position(tail)?)),
             _ => None,
         };
@@ -157,6 +159,7 @@ pub struct Session {
     pub expires_at: i64,
     state: String,
     media_options: Option<String>,
+    media: Option<String>,
     #[serde(flatten)]
     expected: Manifest,
     pub key_version: u32,
@@ -464,6 +467,10 @@ impl<'a> Context<'a> {
         if !session.active(self.operation.req.now) {
             return Err(conflict("artifact upload is no longer active"));
         }
+        self.complete_chunks(session)
+    }
+
+    fn complete_chunks(&self, session: &Session) -> Result<Vec<Chunk>, Failure> {
         let chunks: Vec<Chunk> = self.operation.query(
             "SELECT * FROM workspace_upload_chunks WHERE generation=?1 AND stored=1 ORDER BY position",
             &[json!(session.generation)],
@@ -483,37 +490,121 @@ impl<'a> Context<'a> {
         Ok(Some(artifacts::metadata_reply(&lookup.metadata).body))
     }
 
+    fn classification_options(&self) -> Result<crate::workspace_media::Options, Failure> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Input {
+            media_options: Option<crate::workspace_media::Options>,
+        }
+        artifacts::authorize(&self.operation, READ)?;
+        let input: Input = serde_json::from_slice(&self.operation.req.body)
+            .map_err(|_| Failure::bad_request("invalid media classification options"))?;
+        let options = input.media_options.unwrap_or_default();
+        options.validate()?;
+        if options.source_id.is_some() {
+            return Err(Failure::bad_request(
+                "reclassification cannot attach a preview",
+            ));
+        }
+        Ok(options)
+    }
+
+    fn classify_preparation(&self, id: &str) -> Result<Prepared, Failure> {
+        let options = self.classification_options()?;
+        let session = self.own(id)?;
+        if !session.published() {
+            return Err(conflict("artifact is unpublished"));
+        }
+        if self.reclassified_reply(&session, &options)?.is_some() {
+            return Ok(Prepared::Immediate(
+                self.published_reply(&session)?
+                    .ok_or_else(Failure::internal)?,
+            ));
+        }
+        let chunks = self.complete_chunks(&session)?;
+        Ok(Prepared::Verify(session, chunks, Verification::Reclassify))
+    }
+
+    fn reclassified_reply(
+        &self,
+        current: &Session,
+        options: &crate::workspace_media::Options,
+    ) -> Result<Option<Value>, Failure> {
+        if current.media.is_none() {
+            return Ok(None);
+        }
+        let recorded: crate::workspace_media::Options = current
+            .media_options
+            .as_deref()
+            .map(|value| serde_json::from_str(value).map_err(|_| Failure::internal()))
+            .transpose()?
+            .unwrap_or_default();
+        if recorded != *options {
+            return Err(conflict("artifact media policy is already recorded"));
+        }
+        self.published_reply(current)
+    }
+
     fn publish(
         &self,
         session: &Session,
         chunks: &[Chunk],
         size: usize,
         digest: String,
-        media: crate::workspace_media::Inspection,
+        mut media: crate::workspace_media::Inspection,
+        verification: Verification,
     ) -> Result<Value, Failure> {
         let current = self.own(&session.id)?;
-        if let Some(reply) = self.published_reply(&current)? {
-            return Ok(reply);
-        }
-        if &current != session || self.chunks(&current)? != chunks {
+        let options: crate::workspace_media::Options = match verification {
+            Verification::Publish => {
+                if let Some(reply) = self.published_reply(&current)? {
+                    return Ok(reply);
+                }
+                if !current.active(self.operation.req.now) {
+                    return Err(conflict("artifact upload is no longer active"));
+                }
+                session
+                    .media_options
+                    .as_deref()
+                    .map(|raw| serde_json::from_str(raw).map_err(|_| Failure::internal()))
+                    .transpose()?
+                    .unwrap_or_default()
+            }
+            Verification::Reclassify => {
+                let options = self.classification_options()?;
+                if !current.published() {
+                    return Err(conflict("artifact is unpublished"));
+                }
+                if let Some(reply) = self.reclassified_reply(&current, &options)? {
+                    return Ok(reply);
+                }
+                options
+            }
+        };
+        if &current != session || self.complete_chunks(&current)? != chunks {
             return Err(conflict("artifact upload reservation changed"));
         }
         if size != session.expected.size || digest != session.expected.sha256 {
             return Err(conflict("artifact upload does not match size or digest"));
         }
-        let options: crate::workspace_media::Options = session
-            .media_options
-            .as_deref()
-            .map(|raw| serde_json::from_str(raw).map_err(|_| Failure::internal()))
-            .transpose()?
-            .unwrap_or_default();
         options.permit(&media)?;
-        if artifacts::lookup(&self.operation, &session.id)?.is_some() {
+        if !options.capture_time {
+            media.capture_time = None;
+        }
+        if matches!(verification, Verification::Publish)
+            && artifacts::lookup(&self.operation, &session.id)?.is_some()
+        {
             return Err(conflict("artifact identifier already registered"));
         }
         self.operation.query(
-            "UPDATE workspace_uploads SET state='published', media=?3 WHERE id=?1 AND generation=?2",
-            &[json!(session.id), json!(session.generation), json!(serde_json::to_string(&media).map_err(|_| Failure::internal())?)],
+            "UPDATE workspace_uploads SET state='published', media=?3, media_options=?4
+             WHERE id=?1 AND generation=?2",
+            &[
+                json!(session.id),
+                json!(session.generation),
+                json!(serde_json::to_string(&media).map_err(|_| Failure::internal())?),
+                json!(serde_json::to_string(&options).map_err(|_| Failure::internal())?),
+            ],
         )?;
         self.published_reply(&self.own(&session.id)?)?
             .ok_or_else(Failure::internal)
@@ -635,10 +726,15 @@ pub fn next_deadline(db: &dyn Db) -> Result<Option<i64>, Failure> {
     Ok(rows.first().and_then(|row| row["deadline"].as_i64()))
 }
 
+pub enum Verification {
+    Publish,
+    Reclassify,
+}
+
 pub enum Prepared {
     Immediate(Value),
     Write(Session, Chunk),
-    Verify(Session, Vec<Chunk>),
+    Verify(Session, Vec<Chunk>, Verification),
     Read(Session, Chunk),
 }
 
@@ -646,7 +742,7 @@ impl Prepared {
     pub fn session(&self) -> Option<&Session> {
         match self {
             Self::Immediate(_) => None,
-            Self::Write(session, _) | Self::Verify(session, _) | Self::Read(session, _) => {
+            Self::Write(session, _) | Self::Verify(session, _, _) | Self::Read(session, _) => {
                 Some(session)
             }
         }
@@ -661,6 +757,7 @@ pub enum Archived {
         usize,
         String,
         crate::workspace_media::Inspection,
+        Verification,
     ),
     Read(Session, Chunk, Vec<u8>),
 }
@@ -701,8 +798,9 @@ pub fn prepare(
                 return Ok(Prepared::Immediate(reply));
             }
             let chunks = context.chunks(&session)?;
-            Ok(Prepared::Verify(session, chunks))
+            Ok(Prepared::Verify(session, chunks, Verification::Publish))
         }
+        Route::Classify(id) => context.classify_preparation(id),
         Route::Read(id, index) => {
             let (session, chunk) = context.read(id, index)?;
             Ok(Prepared::Read(session, chunk))
@@ -733,7 +831,7 @@ pub async fn archive(
             let bytes = archive_chunk(store, keys, &session, &chunk).await?;
             Ok(Archived::Read(session, chunk, bytes))
         }
-        Prepared::Verify(session, chunks) => {
+        Prepared::Verify(session, chunks, verification) => {
             let mut hash = Sha256::new();
             let mut size = 0;
             let mut inspector =
@@ -750,6 +848,7 @@ pub async fn archive(
                 size,
                 hex::encode(hash.finalize()),
                 inspector.finish()?,
+                verification,
             ))
         }
     }
@@ -781,8 +880,8 @@ pub fn finish(context: &Context<'_>, archived: Archived) -> Result<Output, Failu
         Archived::Stored(session, chunk) => {
             context.commit_chunk(&session, &chunk).map(Output::Metadata)
         }
-        Archived::Verified(session, chunks, size, digest, media) => context
-            .publish(&session, &chunks, size, digest, media)
+        Archived::Verified(session, chunks, size, digest, media, verification) => context
+            .publish(&session, &chunks, size, digest, media, verification)
             .map(Output::Metadata),
         Archived::Read(session, chunk, bytes) => {
             if context.read(&session.id, chunk.position)? != (session, chunk) {

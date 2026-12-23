@@ -6,6 +6,8 @@
 from base64 import b64encode, b64decode
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from contextlib import closing
+import sqlite3
 import struct
 import sys
 import zlib
@@ -34,6 +36,32 @@ def png(metadata=b"Location\0secret coordinates"):
             + (chunk(b"eXIf", GPS) + chunk(b"tEXt", metadata) if metadata else b"")
             + chunk(b"IDAT", zlib.compress(b"\0" + b"\x01\x02\x03" * 2))
             + chunk(b"IEND", b""))
+
+def jpeg(metadata=True):
+    def segment(tag, data):
+        return bytes([255, tag]) + struct.pack(">H", len(data) + 2) + data
+    date = b"2026:12:22 18:23:45\0"
+    tiff = (b"II*\0" + struct.pack("<I", 8)
+            + struct.pack("<HHHII", 1, 0x8769, 4, 1, 26) + struct.pack("<I", 0)
+            + struct.pack("<HHHII", 1, 0x9003, 2, len(date), 44) + struct.pack("<I", 0) + date)
+    frame = segment(0xc0, bytes([8,0,1,0,2,1,1,0x11,0]))
+    scan = segment(0xda, bytes([1,1,0,0,63,0])) + b"\x12\xff\x00\x34"
+    optional = segment(0xe1, b"Exif\0\0" + tiff) + segment(0xfe, b"private GPS comment") if metadata else b""
+    return b"\xff\xd8" + optional + frame + scan + b"\xff\xd9"
+
+
+def mp4():
+    def box(tag, data):
+        return struct.pack(">I", len(data) + 8) + tag + data
+    movie = bytearray(100)
+    movie[4:8] = struct.pack(">I", 3_782_844_800)
+    movie[12:20] = struct.pack(">II", 1000, 2000)
+    track = bytearray(84)
+    track[-8:] = struct.pack(">II", 640 << 16, 480 << 16)
+    return (box(b"ftyp", b"isom\0\0\0\0isom")
+            + box(b"moov", box(b"mvhd", movie) + box(b"trak", box(b"tkhd", track)))
+            + box(b"mdat", b"fixture container bytes"))
+
 
 def exercise(origin, signer):
     def send(method, path, data=None, **options):
@@ -78,6 +106,24 @@ def exercise(origin, signer):
     assert safe == png(b"") and b"eXIf" not in safe and GPS not in safe
     assert upload("3", "image/png", png(b""), derivative) == preview
 
+    captured = {"retain_location": True, "capture_time": True}
+    photo = upload("7", "image/jpeg", jpeg(), captured)
+    capture = "/artifacts/" + "7"*32 + "/capture"
+    assert send("GET", capture)["capture_time"] == "2026:12:22 18:23:45"
+    send("GET", capture, actor=2, expect=404)
+    assert "capture_time" not in send("GET", "/artifacts/" + "7"*32, actor=2)["media"]
+    upload("8", "image/jpeg", jpeg(False), {
+        "source_id": "7"*32, "source_sha256": photo["sha256"],
+    })
+    clean_jpeg = b64decode(send("GET", "/artifacts/" + "8"*32 + "/bytes", actor=2)["data"])
+    assert clean_jpeg == jpeg(False) and b"private GPS comment" not in clean_jpeg
+
+    video = upload("a", "video/mp4", mp4(), captured)
+    assert video["media"]["duration_ms"] == 2000
+    assert video["media"]["aspect_ratio"] == "4:3"
+    assert send("GET", "/artifacts/" + "a"*32 + "/capture")["capture_time"] == "2023-11-14T22:13:20Z"
+    send("GET", "/artifacts/" + "a"*32 + "/capture", actor=2, expect=404)
+
     stream = "/artifact-uploads/" + "4" * 32
     big = png(b"Location\0" + b"A" * CHUNK)
     send("POST", stream, {"size": len(big), "sha256": sha256(big).hexdigest(),
@@ -103,17 +149,61 @@ def exercise(origin, signer):
     send("POST", private + "/finalize", {}, expect=400)
     send("GET", "/artifacts/" + "6"*32, expect=404)
     send("DELETE", private)
+    start_legacy(origin, signer)
     print(f"{len(big)}-byte split PNG finalized in {elapsed:.1f} ms")
+
+
+LEGACY = "/artifact-uploads/" + "9"*32
+OLD_PAYLOAD = b"legacy generic archive"
+
+def start_legacy(origin, signer):
+    signed(origin, signer, "POST", PROJECT + LEGACY, {
+        "size": len(OLD_PAYLOAD), "sha256": sha256(OLD_PAYLOAD).hexdigest(),
+        "media_type": "application/octet-stream", "provenance": "old", "retention_policy": "fixture",
+    })
+    raw(origin, signer, "PUT", PROJECT + LEGACY + "/chunks/0", OLD_PAYLOAD)
+    signed(origin, signer, "POST", PROJECT + LEGACY + "/finalize", {})
+
+def forget_classification(state):
+    changed = 0
+    for path in Path(state).rglob("*"):
+        if path.suffix not in (".sqlite", ".sqlite3"):
+            continue
+        with closing(sqlite3.connect(path)) as db:
+            if not db.execute("SELECT 1 FROM sqlite_schema WHERE name='workspace_uploads'").fetchone():
+                continue
+            changed += db.execute(
+                "UPDATE workspace_uploads SET media=NULL, media_options=NULL WHERE id=?",
+                ("9"*32,),
+            ).rowcount
+            db.commit()
+    assert changed == 1
+
+def verify_legacy(origin, signer):
+    published = PROJECT + "/artifacts/" + "9"*32
+    raw(origin, signer, "GET", published + "/chunks/0", status=404)
+    signed(origin, signer, "POST", PROJECT + LEGACY + "/classify", {}, actor=2, expect=403)
+    reply = signed(origin, signer, "POST", PROJECT + LEGACY + "/classify", {})
+    assert reply["media"]["format"] == "unverified"
+    assert raw(origin, signer, "GET", published + "/chunks/0") == OLD_PAYLOAD
+    assert signed(origin, signer, "POST", PROJECT + LEGACY + "/classify", {}) == reply
 
 
 if __name__ == "__main__":
     signer = build_signer()
     with TemporaryDirectory() as state:
         if sys.argv[1:] == ["--workerd"]:
-            with workerd_config() as config, worker(Path(state), config=config) as origin:
-                exercise(origin, signer)
+            with workerd_config() as config:
+                with worker(Path(state), config=config) as origin:
+                    exercise(origin, signer)
+                forget_classification(state)
+                with worker(Path(state), config=config) as origin:
+                    verify_legacy(origin, signer)
         else:
-            with TemporaryDirectory() as archive, native(Path(state), environment={
-                "TIXOLOGY_LOCAL_CI_ARCHIVE_DIR": archive,
-            }) as origin:
-                exercise(origin, signer)
+            with TemporaryDirectory() as archive:
+                environment = {"TIXOLOGY_LOCAL_CI_ARCHIVE_DIR": archive}
+                with native(Path(state), environment=environment) as origin:
+                    exercise(origin, signer)
+                forget_classification(state)
+                with native(Path(state), environment=environment) as origin:
+                    verify_legacy(origin, signer)
