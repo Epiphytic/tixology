@@ -99,6 +99,8 @@ def exercise_model(send, _session, origin, signer, open_session, profile, cli):
     assert {row["attachment"] for row in send("POST",model + "/list",delivery,actor=36)["attachments"]} == {
         "quota-1","quota-2","quota-3","quota-4"}
     send("POST",RUNS + "/result",{**control,"outcome":"succeeded"},actor=36)
+    send("POST","/v1/passkeys/agent-sessions/cancel",{"session":session})
+    assert send("POST",model + "/revoke",{**grant,"attachment":"quota-4"})["model_access"] is False
     if cli:
         exercise_listener(cli,send,origin,principal(signer,origin,2),thread,file_id,digest)
 
