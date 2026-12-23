@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import subprocess
+from urllib.error import HTTPError
 from urllib.request import urlopen
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,6 +26,14 @@ def exercise(listener, signer, profile):
         assert "default-src 'none'" in page.headers["Content-Security-Policy"]
     with urlopen(listener + "/v1/deployment/agent-access.js", timeout=10) as script:
         assert b"window.nostr.signEvent" in script.read()
+
+    try:
+        with urlopen(listener + AGENTS, timeout=10):
+            raise AssertionError("unsigned directory request succeeded")
+    except HTTPError as denied:
+        with denied:
+            assert denied.code == 401
+            assert denied.headers.get("Cache-Control") == "private, no-store"
 
     send("POST", "/v1/deployment/epochs",
          {"id": "directory-owner", "recipient": fixture_principal(signer, 1)}, actor=3, expect=201)
@@ -103,6 +112,97 @@ def exercise(listener, signer, profile):
         print(f"256 agents + 256 grants in {setup:.3f}s, 30 signed reads in {perf_counter() - start:.3f}s")
 
 
+def exercise_issuer_authority(listener, signer):
+    def send(method, suffix, actor, body=None, expect=200):
+        return signed(listener, signer, method, "/v1/deployment" + suffix,
+                      body, actor=actor, expect=expect)
+
+    def key(actor):
+        return fixture_principal(signer, actor)
+
+    def admin(id, recipient, actor=3, parent=None):
+        body = {"id": id, "recipient": key(recipient), "role": "deployment-superuser"}
+        if parent:
+            body["parent_id"] = parent
+        send("POST", "/roles", actor, body, 201)
+
+    def grant(id, recipient, issuer, *actions):
+        send("POST", "/agents/recovery/grants", issuer,
+             {"id": id, "principal": key(recipient), "actions": list(actions)}, 201)
+
+    agent = "/agents/recovery"
+    admin("parent", 8)
+    admin("owner", 1, 8, "parent")
+    admin("independent", 9)
+    send("POST", "/agents", 1, {"id": "recovery", "name": "Recovery agent"}, 201)
+    send("GET", agent + "/converse", 1)
+    send("GET", agent + "/converse", 9, expect=404)
+    grant("dependent", 2, 1, "discover", "converse", "administer", "configure")
+    grant("withdrawn", 4, 1, "discover")
+    grant("independent", 5, 9, "discover", "converse")
+    send("POST", agent + "/grants/withdrawn/revoke", 1, {})
+    send("GET", agent + "/converse", 2)
+    send("POST", "/roles", 9, {
+        "id": "project-viewer", "parent_id": "independent", "recipient": key(4),
+        "role": "viewer", "project": "workspace",
+    }, 201)
+    send("POST", agent + "/grants", 1, {
+        "id": "dependent-project", "project": "workspace", "minimum_role": "viewer",
+        "actions": ["discover", "converse"],
+    }, 201)
+    project_route = agent + "/projects/workspace/converse"
+    send("GET", project_route, 4)
+
+    send("POST", "/grants", 9, {
+        "id": "legacy-unrestricted", "parent_id": "independent", "recipient": key(1),
+    }, 201)
+    send("POST", "/grants/parent/revoke", 3, {})
+    send("GET", project_route, 4, expect=404)
+    for actor in (1, 2):
+        hidden = send("GET", agent, actor, expect=404)
+        assert hidden == send("GET", "/agents/unknown", actor, expect=404)
+        assert send("GET", "/agents", actor)["agents"] == []
+        assert send("GET", "/agents/projects/workspace/directory", actor)["agents"] == []
+        send("GET", agent + "/converse", actor, expect=404)
+        send("GET", agent + "/grants", actor, expect=404)
+        send("POST", agent + "/configure", actor, {"name": "Unauthorized"}, 404)
+        send("POST", agent + "/grants/dependent/revoke", actor, {}, 404)
+        send("POST", agent + "/grants", actor,
+             {"id": "unauthorized", "principal": key(7), "actions": ["discover"]}, 404)
+        send("POST", "/agents", actor, {"id": "unauthorized", "name": "Unauthorized"}, 404)
+    send("GET", agent + "/converse", 5)
+
+    admin("replacement", 10)
+    send("POST", agent + "/configure", 10, {"name": "Recovered"})
+    send("GET", agent + "/converse", 10, expect=404)
+    send("GET", agent + "/converse", 2, expect=404)
+    grant("former-owner", 1, 10, "discover")
+    assert send("GET", agent, 1)["name"] == "Recovered"
+    send("GET", agent + "/converse", 1, expect=404)
+
+    admin("restored-owner", 1)
+    send("GET", agent + "/converse", 2)
+    send("GET", agent, 4, expect=404)
+    send("GET", project_route, 4)
+
+    expires = int(time()) + 4
+    send("POST", "/epochs", 3, {"id": "expiring", "recipient": key(6), "expires_at": expires}, 201)
+    grant("expiring", 7, 6, "discover", "converse")
+    send("POST", "/agents", 6, {"id": "expiring-owner", "name": "Expiring owner"}, 201)
+    send("GET", "/agents/expiring-owner/converse", 6)
+    send("GET", agent + "/converse", 7)
+    sleep(max(0, expires - time() + 0.1))
+    send("GET", "/agents/expiring-owner/converse", 6, expect=404)
+    assert send("GET", "/agents", 6)["agents"] == []
+    send("GET", agent + "/converse", 7, expect=404)
+    assert send("GET", "/agents", 7)["agents"] == []
+    send("GET", agent + "/converse", 5)
+
+    send("POST", "/grants/independent/revoke", 3, {})
+    send("GET", agent + "/converse", 5, expect=404)
+    send("GET", agent + "/converse", 2)
+
+
 def exercise_cli(listener, cli, signer):
     def command(actor, *args, denied=False):
         result = subprocess.run(
@@ -144,6 +244,10 @@ if __name__ == "__main__":
             with launch(Path(directory), **options) as listener:
                 exercise(listener, signer, args.profile)
             print(name, "agent grant lifecycle passed", flush=True)
+        with TemporaryDirectory() as directory:
+            with launch(Path(directory), **options) as listener:
+                exercise_issuer_authority(listener, signer)
+            print(name, "issuer authority lifecycle passed", flush=True)
     if args.cli:
         with TemporaryDirectory() as directory:
             with native(Path(directory), cold_root=COLD, executable=args.native) as listener:

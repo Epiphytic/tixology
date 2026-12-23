@@ -449,11 +449,14 @@ tx:agentDirectoryAccess a tx:Capability ;
     rdfs:label "Grant access to individual agents" ;
     tx:partOf tx:deploymentAuthority ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/iam-agents.md> ;
-    rdfs:comment "Use signed requests from the CLI or browser to manage up to 256 agents per deployment generation and 256 grants per agent, including expired and revoked records. Deployment administrators register agents. The registering owner and deployment administrators issue grants. Grant discover, converse, configure and administer independently to a key or to holders of a minimum live named role in the exact project. Administer permits inspecting and revoking grants. Hide inaccessible agents with HTTP 404. Recheck expiry, issuer and caller revocations and live roles on each use. Treat the conversation preflight as read-only. Hosts must call require_agent_conversation in the admission transaction before queueing work, allocating a worker or reserving funds. Directory grants confer no project data or spending rights." ;
+    rdfs:comment "Use signed requests from the CLI or browser to manage up to 256 agents per deployment generation and 256 grants per agent, including expired and revoked records. Only current directory administrators can register agents and issue grants. The registrant can converse without a grant only while still an administrator. All other callers need an explicit conversation grant. Suspend grants while the issuer lacks directory administrator authority. Restoring the same issuer restores otherwise valid grants. Grant discover, converse, configure and administer independently to a key or to holders of a minimum live named role in the exact project. Administer permits inspecting and revoking grants. Hide inaccessible agents with HTTP 404. Mark directory responses private, no-store even on denial. Recheck expiry, issuer and caller revocations and live roles on each use. Treat the conversation preflight as read-only. Hosts must call require_agent_conversation in the admission transaction before queueing work, allocating a worker or reserving funds. Directory grants confer no project data or spending rights." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_agents.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/deployment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/access_agents.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/assets/agent-access.js> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_agents.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_agents.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/iam_requests.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_agents_browser.py> .

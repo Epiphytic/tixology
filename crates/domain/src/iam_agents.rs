@@ -56,13 +56,22 @@ fn hidden() -> Failure {
     Failure::new(404, "route or agent not found")
 }
 
+fn directory_authority() -> String {
+    format!(
+        "{LIVE_DEPLOYMENT}, directory_admins AS (
+            SELECT g.recipient FROM live g WHERE g.project IS NULL
+              AND (g.parent_id IS NULL OR ({NAMED_SUPERUSER}))
+        )"
+    )
+}
+
 fn directory_admin(op: &Operation<'_>, generation: i64, cold: &str) -> Result<bool, Failure> {
     Ok(op.req.principal == cold
         || !op
             .query(
                 &format!(
-                    "{LIVE_DEPLOYMENT} SELECT 1 FROM live g WHERE recipient=?4 AND project IS NULL
-                 AND (parent_id IS NULL OR ({NAMED_SUPERUSER})) LIMIT 1"
+                    "{} SELECT 1 FROM directory_admins WHERE recipient=?4 LIMIT 1",
+                    directory_authority()
                 ),
                 &[
                     json!(generation),
@@ -88,7 +97,9 @@ const ACCESS_PREDICATE: &str = "
         SELECT 1 FROM deployment_agent_grants a
         WHERE a.generation=?1 AND a.agent=d.id AND (a.actions & ?5) != 0
           AND a.revoked_at IS NULL AND (a.expires_at IS NULL OR a.expires_at>?3)
-          AND a.issuer NOT IN (SELECT principal FROM deployment_revocations)
+          AND (a.issuer=?7 OR EXISTS (
+              SELECT 1 FROM directory_admins WHERE recipient=a.issuer
+          ))
           AND (a.principal=?4 OR (a.project=?2 AND EXISTS (
             SELECT 1 FROM live g JOIN deployment_role_audit r
               ON r.generation=g.generation AND r.grant_id=g.id
@@ -104,6 +115,7 @@ const ACCESS_PREDICATE: &str = "
 fn allowed(
     op: &Operation<'_>,
     generation: i64,
+    cold: &str,
     agent: &str,
     project: Option<&str>,
     action: i64,
@@ -111,9 +123,10 @@ fn allowed(
     Ok(!op
         .query(
             &format!(
-                "{LIVE_DEPLOYMENT}
+                "{}
              SELECT 1 FROM deployment_agents d
-             WHERE d.generation=?1 AND d.id=?6 AND {ACCESS_PREDICATE}"
+             WHERE d.generation=?1 AND d.id=?6 AND {ACCESS_PREDICATE}",
+                directory_authority()
             ),
             &[
                 json!(generation),
@@ -122,6 +135,7 @@ fn allowed(
                 json!(op.req.principal),
                 json!(action),
                 json!(agent),
+                json!(cold),
             ],
         )?
         .is_empty())
@@ -159,9 +173,8 @@ pub fn require_agent_conversation(
         )?
         .pop()
         .ok_or_else(hidden)?;
-    if row["owner"] == request.principal
-        || directory_admin(&op, generation, cold)?
-        || allowed(&op, generation, agent, project, CONVERSE)?
+    if (row["owner"] == request.principal && directory_admin(&op, generation, cold)?)
+        || allowed(&op, generation, cold, agent, project, CONVERSE)?
     {
         return Ok(());
     }
@@ -216,10 +229,11 @@ pub(super) fn dispatch(op: &Operation<'_>, generation: i64, cold: &str) -> Resul
         }
         let visible = op.query(
             &format!(
-                "{LIVE_DEPLOYMENT}
+                "{}
                  SELECT d.id,d.name FROM deployment_agents d
-                 WHERE d.generation=?1 AND (?6 OR d.owner=?4 OR {ACCESS_PREDICATE})
-                 ORDER BY d.id"
+                 WHERE d.generation=?1 AND (?6 OR {ACCESS_PREDICATE})
+                 ORDER BY d.id",
+                directory_authority()
             ),
             &[
                 json!(generation),
@@ -228,6 +242,7 @@ pub(super) fn dispatch(op: &Operation<'_>, generation: i64, cold: &str) -> Resul
                 json!(op.req.principal),
                 json!(DISCOVER),
                 json!(i64::from(admin)),
+                json!(cold),
             ],
         )?;
         return Ok(Reply {
@@ -255,21 +270,20 @@ pub(super) fn dispatch(op: &Operation<'_>, generation: i64, cold: &str) -> Resul
     }
     let row = op
         .query(
-            "SELECT name,owner FROM deployment_agents WHERE generation=?1 AND id=?2",
+            "SELECT name FROM deployment_agents WHERE generation=?1 AND id=?2",
             &[json!(generation), json!(agent)],
         )?
         .pop()
         .ok_or_else(hidden)?;
-    let manages = admin || row["owner"] == op.req.principal;
     let required = match (method, rest) {
         ("GET", []) => DISCOVER,
         ("POST", ["configure"]) => CONFIGURE,
         ("GET", ["grants"]) => ADMINISTER,
-        ("POST", ["grants"]) if manages && project.is_none() => ADMINISTER,
+        ("POST", ["grants"]) if admin && project.is_none() => ADMINISTER,
         ("POST", ["grants", _, "revoke"]) => ADMINISTER,
         _ => return Err(hidden()),
     };
-    if !manages && !allowed(op, generation, agent, project, required)? {
+    if !admin && !allowed(op, generation, cold, agent, project, required)? {
         return Err(hidden());
     }
     let keys = [json!(generation), json!(agent)];
@@ -399,6 +413,14 @@ mod tests {
             }
             Ok::<_, Failure>(())
         };
+        assert_eq!(dispatch().unwrap_err().status, 404);
+        db.0.execute(
+            "INSERT INTO deployment_agent_grants
+             (generation,agent,id,principal,actions,issuer,issued_at)
+             VALUES (1,'agent','inactive-issuer',?1,2,?1,100)",
+            [&user],
+        )
+        .unwrap();
         assert_eq!(dispatch().unwrap_err().status, 404);
         db.0.execute(
             "INSERT INTO deployment_agent_grants

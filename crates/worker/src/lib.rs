@@ -120,7 +120,10 @@ async fn fetch(request: Request, env: Env, _ctx: Context) -> Result<Response> {
         .is_some_and(|(project, route)| {
             tixology_domain::is_human_home_project(project) || route.starts_with("workspace/mount/")
         });
-    if private_project || path == "/v1/deployment/home" || path.starts_with("/v1/deployment/home/")
+    if private_project
+        || path
+            .strip_prefix("/v1/deployment")
+            .is_some_and(tixology_domain::iam_requests::is_private_route)
     {
         let response = match fetch_request(request, env).await {
             Ok(response) => response,
