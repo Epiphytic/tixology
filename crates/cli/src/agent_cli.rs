@@ -112,6 +112,9 @@ enum Action {
     /// Enable startup through the current user's manager.
     Persist(Local),
     /// List daemon listeners and current local state.
+    ///
+    /// Run tix agent list --root /absolute/private/daemon-root with tix-agentd
+    /// beside the CLI. Managed pool state is separate from this local daemon.
     List(Local),
     /// Read local environment placement status without changing provider state.
     PlacementStatus {

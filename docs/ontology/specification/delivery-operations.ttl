@@ -832,10 +832,7 @@ tx:workerCredentialLifecycle a tx:Capability ;
 tx:cliWorkflowIntegrationPreview a tx:Capability ;
     rdfs:label "Verify hosted classic merge evidence and sign scoped integration requests" ;
     rdfs:comment "Authorize and record perform bounded GitHub CLI GET requests using an explicitly selected github.com host and the pinned repository coordinates. It compares the repository numeric ID and name before and after observing the PR and exact branch ref. Authorize requires the observed PR to be open and unmerged. Record requires the exact merged PR from the authorization. Provider observations are made in separate requests and attest to the observed facts.\n\nThe CLI verifies local canonical SHA-1 objects, ordered parents, the reviewed base as an ancestor of the head, the equal head and merge trees, and ancestry from the provider-observed target tip to the merge. It rejects shallow and partial repositories, grafts, and alternate object stores, and disables replacement objects and lazy fetch. Only the authenticated CLI signer attests these checks to the relay. The relay validates the signed claims against local state. Authorize and record leave GitHub unchanged. The separate merge command can submit a conditional write and recover the signed receipt.\n\nThe opt-in tix workflow integration authorize and record commands use an exact tix, attempt, grant, operation key and pull request number. Record also takes the exact authorization event, lease generation and local repository. The CLI looks up the original scoped receipt before consulting mutable provider state. A genuine receipt miss permits new verification. Other lookup failures stop the command.\n\nThe preview.10 commands add read-only inspection under a designated integrator grant and a separate signed changed-head invalidation under a designated maintainer grant. Terminal closeout can read the accepted digest for preview.9 through preview.11." ;
-    rdfs:seeAlso tx:cliWorkflowConditionalMerge, tx:cliWorkflowChangedHeadPreview,
-        tx:cliWorkflowPhaseChildPreview,
-        tx:cliWorkflowReview,
-        tx:cliWorkflowTerminalCloseoutPreview,
+    rdfs:seeAlso tx:cliWorkflowReview,
         tx:w2cTaskIntegrationPreviewChange,
         tx:workflowTaskIntegrationPreview ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/workflow_integration/merge.rs>,
@@ -1073,14 +1070,8 @@ tx:cli a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/README.md#unattended-nostr-signing-sessions> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/session.rs> ;
     rdfs:label "Agent CLI and transport behavior" ;
-    rdfs:seeAlso tx:cliRegistryRehearsal, tx:cliRegistrySync, tx:cliWorkflowCatalog,
-        tx:cliWorkflowCatalogConsent,
+    rdfs:seeAlso tx:cliWorkflowCatalogConsent,
         tx:cliWorkflowProjectChoice,
-        tx:cliWorkflowPinMigration,
-        tx:cliWorkflowProjectActivation,
-        tx:cliWorkflowProjectPackageAdmission,
-        tx:cliWorkflowStatus,
-        tx:cliWorkflowValidation,
         tx:externalRecordReferences,
         tx:profileRoadmapExecution,
         tx:proposeWorkflowPackageConsent,
@@ -1364,3 +1355,17 @@ tx:accessAdminCli a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/access_request.rs> .
 
 tx:cliInstaller tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_hook_marketplace.py> .
+
+tx:cli rdfs:comment "Guide operators to select an authorized profile with --profile and check command availability by version. For phase status, treat null readiness as unknown and inspect visibility and reason." ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ux_cli_tests.rs> .
+
+tx:cliQueueEditing
+    rdfs:comment "Repeat --depends-on with phase append to submit up to 100 distinct prerequisite IDs in one POST /nodes. Reject invalid, duplicate and self references. Keep acceptance separate from creation. For interactive finding capture, preserve the JSON receipt and direct the user to status, acceptance or proposal approval as appropriate." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/agent/add.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/forest.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/phase_append_dependencies.py> .
+
+tx:cliHttpRecovery
+    rdfs:comment "For stale leases compare the effective signer with the claimant and check generation and expiry. Distinguish revision conflicts from graph suggestion failures. For claimed dependency edits direct authorized writers to POST /edges with the revision. Only the lease holder supplies the token. For missing enrolled profiles restore the original signer." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/keystore.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/retry.rs> .

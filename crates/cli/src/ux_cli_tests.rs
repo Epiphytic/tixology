@@ -392,3 +392,46 @@ fn graph_and_resume_help_describe_eligibility() {
         }
     }
 }
+
+#[test]
+fn ux_help_names_the_next_authorized_action() {
+    for (args, hint) in [
+        (
+            &["phase", "status"][..],
+            "[.visibility, .reason, .stages.build.ready]",
+        ),
+        (&["phase", "append"][..], "tix accept ID"),
+        (&["add"][..], "pending policy"),
+        (&["graph", "suggest"][..], "POST /edges with revision"),
+        (&["review", "resume"][..], "reassignment"),
+        (&["agent", "list"][..], "tix-agentd"),
+    ] {
+        let help = Options::try_parse_from(
+            ["tix"]
+                .into_iter()
+                .chain(args.iter().copied())
+                .chain(["--help"]),
+        )
+        .err()
+        .unwrap()
+        .to_string();
+        assert!(help.contains(hint), "{args:?}: {help}");
+    }
+}
+
+#[test]
+fn depends_on_is_repeatable_and_specific_to_phase_append() {
+    let flags = ["--depends-on", "first", "--depends-on", "second"];
+    assert!(
+        Options::try_parse_from(
+            ["tix", "phase", "append", "release", "task", "Title"]
+                .into_iter()
+                .chain(flags)
+        )
+        .is_ok()
+    );
+    assert!(
+        Options::try_parse_from(["tix", "create", "task", "Title"].into_iter().chain(flags))
+            .is_err()
+    );
+}

@@ -216,6 +216,31 @@ pub(super) fn run(client: &Client<'_>, args: CaptureArgs) -> Output<()> {
             .ok_or_else(|| failure("finding receipt has an invalid identity"))?;
         writeln!(io::stdout().lock(), "{id}").map_err(failure)
     } else {
-        print_json(&result)
+        print_json(&result)?;
+        if !args.dry_run && io::stdout().is_terminal() {
+            let next = match result["mode"].as_str() {
+                Some("create") if result["phase"].is_string() => {
+                    result["id"].as_str().map(|id| ("accept", id))
+                }
+                Some("suggest") => result["proposal_id"].as_str().map(|id| ("approve", id)),
+                _ => None,
+            };
+            if result["mode"] == "create"
+                && !result["phase"].is_string()
+                && let Some(id) = result["id"].as_str().filter(|id| validate_id(id).is_ok())
+            {
+                let _ = writeln!(
+                    io::stderr().lock(),
+                    "Check tix status {id}. If acceptance is pending, use the authorized signer to run tix accept {id}."
+                );
+            }
+            if let Some((command, id)) = next.filter(|(_, id)| validate_id(id).is_ok()) {
+                let _ = writeln!(
+                    io::stderr().lock(),
+                    "Next, use the authorized signer to run tix {command} {id}."
+                );
+            }
+        }
+        Ok(())
     }
 }

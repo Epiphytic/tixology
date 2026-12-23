@@ -34,7 +34,9 @@ pub(super) enum Command {
     /// Preview with tix graph check --proposed FILE --json and copy dependency_revision.
     /// Supply 1 to 100 distinct depends_on changes for one ordinary open, unassigned,
     /// unleased task outside managed workflows and phases. Set dependencies before
-    /// claim. A dependency edit on a claimed task returns HTTP 409. A separate writer
+    /// claim. A dependency edit on a claimed task returns HTTP 409 from graph suggest.
+    /// For an authorized claimed dependency edit, use POST /edges with revision. The lease
+    /// holder supplies token. An authorized delegation-chain writer omits token. A separate writer
     /// with approval rights reviews the proposal and runs tix approve ID.
     Suggest {
         /// Same changes file as graph check, or - for standard input
