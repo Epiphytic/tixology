@@ -214,7 +214,7 @@ fn advance(db: &dyn Db) -> Result<(), Failure> {
     Ok(())
 }
 
-fn revoked(db: &dyn Db, principal: &str) -> Result<bool, Failure> {
+pub(super) fn revoked(db: &dyn Db, principal: &str) -> Result<bool, Failure> {
     Ok(!query(
         db,
         "SELECT principal FROM deployment_revocations WHERE principal = ?1

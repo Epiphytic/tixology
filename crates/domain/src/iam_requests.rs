@@ -6,6 +6,7 @@ use crate::{
     Db, Failure, MAX_BODY_BYTES, Operation, Reply, Request, Value,
     actions::canonical_json,
     authority::{action_mask, is_nostr_principal},
+    deployment::revoked,
     forest::not_found,
     json, validate_id,
 };
@@ -153,15 +154,6 @@ pub fn dispatch(db: &dyn Db, req: &Request, origin: &str) -> Result<Reply, Failu
         ("POST", ["", "requests", id, "cancel"]) if hex_lower(id, 48) => cancel(&op, origin, id),
         _ => Err(not_found()),
     }
-}
-
-fn revoked(db: &dyn Db, principal: &str) -> Result<bool, Failure> {
-    Ok(!query(
-        db,
-        "SELECT 1 FROM deployment_revocations WHERE principal=?1",
-        &[json!(principal)],
-    )?
-    .is_empty())
 }
 
 fn owned(op: &Operation<'_>, origin: &str, id: &str) -> Result<Value, Failure> {
@@ -336,6 +328,28 @@ pub fn record_decision(
         return Err(Failure::bad_request("invalid reviewed request digest"));
     }
     let (column, value) = handoff_value(proof)?;
+    let requester = query(
+        db,
+        &format!(
+            "SELECT principal FROM deployment_iam_requests WHERE origin=?1 AND {column}=?2
+              AND state='pending' AND expires_at>?3 AND request_sha256=?4"
+        ),
+        &[
+            json!(origin),
+            json!(value),
+            json!(now),
+            json!(expected_digest),
+        ],
+    )?
+    .pop()
+    .ok_or_else(|| conflict("access request is unavailable or changed"))?;
+    let requester = requester["principal"]
+        .as_str()
+        .ok_or_else(Failure::internal)?;
+    if revoked(db, requester)? {
+        return Err(Failure::forbidden());
+    }
+
     let next = match decision {
         Decision::Approved => "approved",
         Decision::Denied => "denied",
@@ -346,7 +360,6 @@ pub fn record_decision(
             "UPDATE deployment_iam_requests SET state=?4,decided_by=?3,decided_at=?5,
             link_secret=NULL,human_code=NULL WHERE origin=?1 AND {column}=?2 AND principal<>?3
             AND state='pending' AND expires_at>?5 AND request_sha256=?6
-            AND principal NOT IN (SELECT principal FROM deployment_revocations)
          RETURNING *"
         ),
         &[

@@ -1065,3 +1065,80 @@ fn workflow_pinned_ticket_cannot_use_ordinary_lease_release() {
         token
     );
 }
+
+#[test]
+fn iam_revoked_anchor_cannot_request_or_participate_in_a_decision() {
+    use tixology_domain::{DEPLOYMENT_MIGRATION, iam_requests as iam};
+
+    let connection = Connection::open_in_memory().unwrap();
+    connection.execute_batch(DEPLOYMENT_MIGRATION).unwrap();
+    let db = Sqlite(&connection);
+    let origin = "https://fixture.example";
+    let alternate = "b".repeat(64);
+    let create =
+        |principal: &str, ordinal: u64| {
+            let request = Request {
+            method: "POST".into(),
+            route: "/requests".into(),
+            body: json!({
+                "operation_id":format!("replace-{ordinal}"),"kind":"enrollment",
+                "origin":origin,"project":"example","principal":principal,"scope":"/task/fixture/",
+                "permissions":["read"],"duration_seconds":600,"delegable":false,"reason":"Fixture",
+            }).to_string().into_bytes(),
+            principal: principal.into(),
+            event_id: format!("{ordinal:064x}"),
+            now: NOW,
+            valid_until: NOW + 60,
+            operator: String::new(),
+        };
+            iam::dispatch(&db, &request, origin)
+        };
+    let old_request = create(OPERATOR, 1).unwrap().body;
+    let current_request = create(&alternate, 2).unwrap().body;
+    connection
+        .execute(
+            "INSERT INTO deployment_anchors VALUES (1,?1,0,?2), (2,?3,1,NULL)",
+            (OPERATOR, NOW, &alternate),
+        )
+        .unwrap();
+
+    let new_request = create(OPERATOR, 3);
+    let decide = |request: &Value, actor: &str| {
+        let token = request["handoff"]["link"]
+            .as_str()
+            .unwrap()
+            .split_once("#access=")
+            .unwrap()
+            .1;
+        iam::record_decision(
+            &db,
+            origin,
+            iam::Handoff::Link(token),
+            actor,
+            request["request_sha256"].as_str().unwrap(),
+            iam::Decision::Approved,
+            NOW,
+        )
+    };
+    let revoked_actor = decide(&current_request, OPERATOR);
+    let revoked_requester = decide(&old_request, &alternate);
+
+    assert_eq!(
+        [
+            new_request.err().map(|e| e.status),
+            revoked_actor.err().map(|e| e.status),
+            revoked_requester.err().map(|e| e.status)
+        ],
+        [Some(403), Some(403), Some(403)]
+    );
+    for (result, owner) in [(&old_request, OPERATOR), (&current_request, &alternate)] {
+        let state: String = connection
+            .query_row(
+                "SELECT state FROM deployment_iam_requests WHERE request_id=?1 AND principal=?2",
+                (result["request_id"].as_str().unwrap(), owner),
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(state, "pending");
+    }
+}
