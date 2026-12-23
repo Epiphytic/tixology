@@ -1136,3 +1136,28 @@ tx:pairedAgentChatChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/299f039f6a70c08ad9c47bb6a95d920ee9ba69ea/qa/iam_chat_browser.py>,
         <https://github.com/Epiphytic/tixology/blob/a50bc9db2dda8f42ae221f4e41ce7c76d78d9bef/docs/agent-chat.md#local-browser-fixture>,
         <https://github.com/Epiphytic/tixology/blob/9e190fb77607d062ddb388254eefbc5fe93633a2/docs/human-listener.md#pair-with-the-browser-workspace> .
+
+tx:history tx:includes tx:conversationAttachmentsChange .
+
+tx:conversationAttachmentsChange a tx:Change ;
+    rdfs:label "Choose workspace attachments and grant model access for one message" ;
+    tx:workItem "HAC-12" ;
+    tx:follows tx:artifactSourceHoldsChange, tx:pairedAgentChatChange ;
+    tx:affects tx:conversationAttachments, tx:scopedAgentConversations, tx:humanCodingRuns, tx:pairedAgentChat, tx:workspaceArtifactLinks, tx:repositoryOntologies ;
+    rdfs:comment "Separate attachment visibility, retention authority and consent to model input. Capture the selected text grants when sending. Keep conversation-only attachments independent of ticket and graph mutations. Retry release from the deployment after a source outage. Record the merge of PR 718. Remove 61 redundant parent links where an inverse partOf path preserves navigation." ;
+    tx:verification "Signed session, model, chat attachment and browser artifact link fixtures cover SQLite and local workerd. The browser tests isolate legacy controls and check stale state reset and opt-in rejection. The archive view uploaded 1,048,593 bytes in two chunks, linked the object to a ticket and a graph revision and reconciled a lost reply in 3.353 seconds on SQLite and 0.297 seconds on warm local workerd. The documented SPARQL query returned the same 3,058 navigation pairs before and after removing redundant links." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/crates/domain/src/iam_conversation_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/crates/domain/src/iam_attachment_models.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/crates/domain/assets/workspace-attachments.js>,
+        <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/crates/domain/assets/agent-chat.js>,
+        <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/crates/cli/src/human_listener/model_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/crates/worker/src/conversation_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/qa/iam_agent_sessions.py>,
+        <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/qa/iam_attachment_models.py>,
+        <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/qa/iam_chat_attachments.py>,
+        <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/qa/artifact_links.py>,
+        <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/docs/workspace-attachments.md>,
+        <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/docs/agent-conversations.md#conversation-attachments>,
+        <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/docs/human-listener.md#model-access-to-an-attachment>,
+        <https://github.com/Epiphytic/tixology/blob/f5525284a8b7fa696a4b41dbedcf654a47488c78/docs/ontology/README.md#find-child-capabilities> .

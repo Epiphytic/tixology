@@ -148,7 +148,6 @@ tx:humanDaemonCustody a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_custody.rs> .
 
 tx:humanDeviceDelegation a tx:Capability ;
-    rdfs:seeAlso tx:humanDaemonCustody, tx:humanTicketEditIntent ;
     rdfs:label "Delegate a human contributor’s scoped project access to a device key" ;
     tx:partOf tx:delegation ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/delegation.md> ;
@@ -157,7 +156,6 @@ tx:humanDeviceDelegation a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/human_delegation.rs> .
 
 tx:delegation a tx:Capability ;
-    rdfs:seeAlso tx:humanDeviceDelegation ;
     rdfs:label "Root grants, delegation and revocation" ;
     rdfs:comment "In project-only mode, POST /bootstrap lets the configured Nostr operator issue the task, spec and history roots once to a Nostr, JWT or SPIFFE principal. POST /grants delegates through an existing live parent grant. Each grant carries a parent, issuer, recipient, tree, canonical branch, action set and optional deadline. Delegation defaults to enabled, permits equal scope or attenuation by path segment, actions and deadline, and is limited to 32 levels including the root. Roots of the task tree grant read, write, claim, suggest and approve. Spec roots grant read, write, suggest and approve. History roots grant read and append. Suggest and approve are distinct actions and delegating either requires the corresponding action in the issuing grant chain. Authorization checks live ancestry. An issuer, its authorizing ancestors or the operator can use POST /grants/{id}/revoke. In cold-root mode, bootstrap requires existing projected full-tree access for the caller and returns the caller’s live projected grants. Project grants can descend from projected grant IDs. The operator can disable a principal with POST /keys/{principal}/revoke and rotate roots with POST /roots/recover. Operator key revocation and root recovery are project-only operations. Retired lineages remain invalid and independent grants remain effective." ;
     rdfs:seeAlso tx:proposePoolReadGrants ;
@@ -171,7 +169,6 @@ tx:delegation a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/proposals.rs> .
 
 tx:authority a tx:Capability ;
-    rdfs:seeAlso tx:opaqueHumanCondition ;
     rdfs:label "Request authentication and delegated authority" ;
     rdfs:comment "Each host verifies credentials before dispatch and uses a configured external origin to check signed HTTP request targets, including query encoding and order. The 64 KiB body cap is enforced at the hosts and in domain dispatch. Project-local grants govern Nostr, JWT and SPIFFE principals. Credential validation alone conveys no grant. Claim session attestations supplement the current grants of the worker and session. An independent Nostr administrator attests the capabilities. Secret designation, checkout and readiness for required references use scoped Nostr authority. A readiness check grants no access. Deployments can configure a cold root to authorize working epochs and project grant projections across the site or retain project-only operator authority. Signed imports enforce current path mutation grants and reference visibility, including for policy skips." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/federated-auth.md>,
@@ -246,7 +243,6 @@ tx:humanHomeProject a tx:Capability ;
 
 tx:privateHumanWorkspace a tx:Capability ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/acceptance.md> ;
-    rdfs:seeAlso tx:privateDependencyOverlay ;
     rdfs:label "Compose principal-scoped project mounts in a private human workspace" ;
     tx:partOf tx:cli ;
     rdfs:seeAlso tx:humanDaemonCustody, tx:privateHumanTimeBudget, tx:humanWorkspaceSync, <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/workspace.md> ;
@@ -256,7 +252,6 @@ tx:privateHumanWorkspace a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_workspace.rs> .
 
 tx:privateHumanTimeBudget a tx:Capability ;
-    rdfs:seeAlso tx:privateHumanSessionPlanning ;
     rdfs:label "Serialize time commitments across devices for one person" ;
     tx:partOf tx:privateHumanWorkspace ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/time.md> ;
@@ -275,9 +270,6 @@ tx:humanWorkspaceSync a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_sync/tests.rs> .
 
 tx:privateHumanSessionPlanning a tx:Capability ;
-    rdfs:seeAlso tx:privatePolicyEvaluation ;
-    rdfs:seeAlso tx:privateAffordability ;
-    rdfs:seeAlso tx:privateTaskFeedback ;
     rdfs:label "Propose feasible private sessions and reserve time after consent" ;
     tx:partOf tx:privateHumanTimeBudget ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-workflows/session.md> ;
@@ -510,7 +502,7 @@ tx:humanCodingRuns a tx:Capability ;
     rdfs:label "Authorize local coding runs under a human session" ;
     tx:partOf tx:boundedAgentSessions ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/human-listener.md> ;
-    rdfs:comment "Allow one active run per generation, human, agent and project. Bind signed control requests to the worker, session, listener and request. Dispatch only queued work. The local listener checks authority before launch, during execution and before returning successful output. Renew the 90-second idle window only within live session authority. Recovery holds an uncertain dispatch and advances its epoch. Reject stale guards and results. Recover completed output only after fresh authorization confirms the receipt. Preserve the workspace and hold uncertain runs until the listener establishes process exit or confirms that no adapter started. The supervisor records setup failures before adapter launch intent as evidence that no adapter started. Record boot identity before supervisor launch. If interrupted before saving process identity, a confirmed reboot under the same effective user and PID namespace kind permits cleanup. Require distinct UUID-formatted boot IDs for that check. On the same boot require independent exit evidence. The worker can retire its own run after session expiry or revocation without gaining execution rights. Recovery requires a local listener root on the same host. Reject listener roots under system runtime paths exposed to the adapter. Pipe prompts to the adapter and capture its output in an unlinked file. Limit adapter input and output to 16 KiB each and execution to 25 seconds. macOS requires a single-process adapter. Linux requires bubblewrap with namespace support." ;
+    rdfs:comment "Allow one active run per generation, human, agent and project. Bind signed control requests to the worker, session, listener and request. Dispatch only queued work. The local listener checks authority before launch, during execution and before returning successful output. Renew the 90-second idle window only within live session authority. Recovery holds an uncertain dispatch and advances its epoch. Reject stale guards and results. Recover completed output only after fresh authorization confirms the receipt. Preserve the workspace and hold uncertain runs until the listener establishes process exit or confirms that no adapter started. The supervisor records setup failures before adapter launch intent as evidence that no adapter started. Record boot identity before supervisor launch. If interrupted before saving process identity, a confirmed reboot under the same effective user and PID namespace kind permits cleanup. Require distinct UUID-formatted boot IDs for that check. On the same boot require independent exit evidence. The worker can retire its own run after session expiry or revocation without gaining execution rights. Recovery requires a local listener root on the same host. Reject listener roots under system runtime paths exposed to the adapter. Pipe prompts to the adapter and capture its output in an unlinked file. Limit plain adapter input and output to 16 KiB each and execution to 25 seconds. Allow a separately bounded JSON input envelope for approved attachment text. macOS requires a single-process adapter. Linux requires bubblewrap with namespace support." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_human_runs.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-transport/src/process.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_listener.rs>,
@@ -537,3 +529,29 @@ tx:pairedAgentChat a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_listener_pairing.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_chat_browser.py> .
+
+tx:scopedAgentConversations tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_attachment_models.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/iam_chat_attachments.py> .
+tx:humanCodingRuns tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_attachment_models.py> .
+tx:pairedAgentChat tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_chat_attachments.py> .
+
+tx:conversationAttachments a tx:Capability ;
+    rdfs:label "Attach archive objects to conversations and approve text for one turn" ;
+    tx:partOf tx:scopedAgentConversations ;
+    rdfs:seeAlso tx:workspaceArtifactLinks, tx:pairedAgentChat, tx:humanCodingRuns, <https://github.com/Epiphytic/tixology/blob/main/docs/workspace-attachments.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/agent-conversations.md#conversation-attachments>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/human-listener.md#model-access-to-an-attachment> ;
+    rdfs:comment "Choose conversation, ticket and ontology destinations independently. Bind a conversation attachment to an optional message. Recheck source, conversation and signer access. Require source write access to reserve retention. Read-only references can expire. Limit each conversation to 64 active and 512 total entries. Fence incomplete preparations after 30 seconds. Reconcile abandoned attempts and retry releases after detach, message pruning, conversation deletion or expiry without removing other links or shared bytes." ;
+    rdfs:comment "Exclude attachments from worker input by default. Bind explicit consent to thread, message, session, attachment ID, revision and digest. Require the run project and catalogue scope. Check the live dispatch before and after reading, then verify the digest at the listener. Deliver at most four finalized UTF-8 text/plain objects of up to 4 KiB each as untrusted data in a versioned envelope. Keep URLs inert and exclude binary and sensitive media. Preserve plain input when nothing is approved." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_conversation_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/iam_attachment_models.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/assets/workspace-attachments.js>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/assets/agent-chat.js>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/human_listener/model_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/conversation_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment_attachment_models.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/iam_agent_sessions.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/iam_attachment_models.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/iam_chat_attachments.py> .
