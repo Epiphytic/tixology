@@ -5014,7 +5014,11 @@ tx:history tx:includes tx:phaseRelease1500AfterQualityFix .
 
 tx:phaseRelease1500AfterQualityFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.50.0" ;
-    tx:number 740 ; tx:state "open" ;
+    tx:number 740 ; tx:state "merged" ;
+    tx:mergeCommit commit:6007922b326a58695ba5d8033d5efdc243ee7f37 ;
+    tx:mergedAt "2026-12-23T21:23:07Z"^^xsd:dateTime ;
+    tx:verification "The Linux ARM64 unit job in release run 51441302799 reported 38 native tests passed, five failed and one ignored. Four archive fixtures reported unsafe CI archive directory ancestry. The archive opt-in test also failed to open its private directory." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51441302799/job/158959881165> ;
     tx:url <https://github.com/Epiphytic/tixology/pull/740> ;
     tx:follows tx:phaseRelease1500, tx:release1500LintAndReplayChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
@@ -5023,3 +5027,20 @@ tx:phaseRelease1500AfterQualityFix a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51440364743>,
         <https://github.com/Epiphytic/tixology/blob/4d005a5ea3c3048172b6b3b2b0efa266450e7291/releases/v1.50.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.49.2...1b86405e519d45a2d48f62375ae4e3a4aac7c3e8> .
+
+tx:history tx:includes tx:privateNativeArchiveFixturesChange .
+
+tx:privateNativeArchiveFixturesChange a tx:PullRequest ;
+    rdfs:label "fix(native): create private archive test parents under shared umasks" ;
+    tx:number 741 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/741> ;
+    tx:workItem "release-35a1a556" ;
+    tx:follows tx:phaseRelease1500AfterQualityFix ;
+    tx:affects tx:cli, tx:cliCompatibilityDoctor, tx:ciReceiptAdmission, tx:localCiQualification, tx:ticketArchiveObjects, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 740 and its failed native archive checks. Create test parents with explicit 0700 permissions so a shared umask cannot leave them group writable. Check that a nonsticky 0770 parent still fails. Create the offline doctor fixture configuration with mode 0600 so the same umask does not interfere with the Codex marketplace check. Production checks are unchanged." ;
+    tx:verification "Rust 1.100.1 with umask 0002 and RUST_TEST_THREADS=2 reproduced all five failures. After the fix cargo test --locked --manifest-path crates/native/Cargo.toml ci_archive passed six unit tests and one HTTP test. Archive startup maintenance and strict all-target native Clippy also passed. With umask 0002, cargo test --locked --manifest-path crates/cli/Cargo.toml --test doctor went from six passes and one failure to seven passes." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/588620e918e368fa32e38a58bae0f2c21213b103/crates/cli/tests/doctor.rs>,
+        <https://github.com/Epiphytic/tixology/actions/runs/51441302799/job/158959881165>,
+        <https://github.com/Epiphytic/tixology/blob/5a34f8be0104bc8255f0751f471192bb3db7ca45/crates/native/src/ci_archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5a34f8be0104bc8255f0751f471192bb3db7ca45/crates/native/src/ci_archive/streaming.rs>,
+        <https://github.com/Epiphytic/tixology/blob/5a34f8be0104bc8255f0751f471192bb3db7ca45/crates/native/src/store.rs> .

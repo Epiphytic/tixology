@@ -266,6 +266,16 @@ fn failure(status: u16, error: &'static str) -> Failure {
 }
 
 #[cfg(test)]
+pub(crate) fn private_test_tempdir() -> tempfile::TempDir {
+    use std::os::unix::fs::PermissionsExt;
+
+    tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     use std::{fs, os::unix::fs::PermissionsExt};
 
@@ -278,7 +288,7 @@ mod tests {
 
     #[test]
     fn archived_chunks_survive_reopen_and_stay_scoped_and_encrypted() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = private_test_tempdir();
         let project = temp.path().join("projects");
         let directory = temp.path().join("archive");
         fs::create_dir(&project).unwrap();

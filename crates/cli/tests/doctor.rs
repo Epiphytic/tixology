@@ -1,5 +1,8 @@
 use std::{
     fs,
+    io::Write,
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
     process::{Command, Output},
 };
 
@@ -61,6 +64,18 @@ fn code(data: &Value, expected: &str) -> bool {
         .any(|item| item["code"] == expected)
 }
 
+fn write_codex_config(path: &Path, contents: &str) {
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .unwrap()
+        .write_all(contents.as_bytes())
+        .unwrap();
+}
+
 #[test]
 fn offline_doctor_recommends_protection_only_for_canonical_enabled_codex_marketplace() {
     let home = tempfile::tempdir().unwrap();
@@ -82,7 +97,7 @@ fn offline_doctor_recommends_protection_only_for_canonical_enabled_codex_marketp
         (format!("{canonical}\nrev = \"abcdef\""), false),
         ("invalid [".to_owned(), false),
     ] {
-        fs::write(&path, &configuration).unwrap();
+        write_codex_config(&path, &configuration);
         let output = doctor()
             .arg("--offline")
             .env("CODEX_HOME", home.path())
@@ -109,7 +124,7 @@ fn offline_doctor_recommends_protection_only_for_canonical_enabled_codex_marketp
         assert_eq!(fs::read_to_string(&path).unwrap(), configuration);
     }
 
-    fs::write(&path, canonical).unwrap();
+    write_codex_config(&path, canonical);
     for options in [
         vec!["--plugin-version", "0.1.0"],
         vec!["--plugin-dir", home.path().to_str().unwrap()],
@@ -139,7 +154,7 @@ fn offline_doctor_recommends_protection_only_for_canonical_enabled_codex_marketp
     let fake_home = tempfile::tempdir().unwrap();
     let default_home = fake_home.path().join(".codex");
     fs::create_dir(&default_home).unwrap();
-    fs::write(default_home.join("config.toml"), canonical).unwrap();
+    write_codex_config(&default_home.join("config.toml"), canonical);
     let output = Command::new(env!("CARGO_BIN_EXE_tix"))
         .env_clear()
         .args(["doctor", "--offline"])

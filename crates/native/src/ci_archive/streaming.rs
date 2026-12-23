@@ -108,6 +108,7 @@ impl Archive {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ci_archive::private_test_tempdir;
     use std::{fs, os::unix::fs::PermissionsExt};
     use tixology_ticket_archive::{
         ArchiveError, ArchiveRecord,
@@ -116,7 +117,7 @@ mod tests {
 
     #[test]
     fn fencing_single_archive_preserves_same_key_in_upload_namespace() {
-        let root = tempfile::tempdir().unwrap();
+        let root = private_test_tempdir();
         let database = root.path().join("database");
         let directory = root.path().join("archive");
         fs::create_dir(&database).unwrap();
@@ -153,7 +154,7 @@ mod tests {
     #[test]
     fn durable_fences_survive_reopen_and_racing_writes() {
         use std::{sync::Barrier, thread};
-        let root = tempfile::tempdir().unwrap();
+        let root = private_test_tempdir();
         let database = root.path().join("database");
         let directory = root.path().join("archive");
         fs::create_dir(&database).unwrap();
@@ -223,7 +224,7 @@ mod tests {
 
     #[test]
     fn retired_marker_fences_late_put_and_is_not_an_empty_archive() {
-        let root = tempfile::tempdir().unwrap();
+        let root = private_test_tempdir();
         let database = root.path().join("database");
         let directory = root.path().join("archive");
         fs::create_dir(&database).unwrap();
