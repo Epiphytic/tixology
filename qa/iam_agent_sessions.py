@@ -316,6 +316,21 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
                     "id":"attachment-viewer-role","parent_id":"directory","recipient":human,
                     "role":"viewer","project":viewer,
                 }, 3, 201)
+                if os.environ.get("TIX_ATTACHMENT_DELEGATIONS"):
+                    temporary_writer = "attachment-temporary-writer"
+                    send("POST", DEPLOYMENT + "/roles", {
+                        "id":temporary_writer,"parent_id":"directory","recipient":human,
+                        "role":"contributor","project":viewer,
+                    }, 3, 201)
+                    delegated_thread = conversation + "/attachment-read-only"
+                    send("POST", conversation + "/open", {
+                        "id":"attachment-read-only","agent":"assistant","project":viewer,
+                        "scope":"/task/allowed/","retention_seconds":3600,
+                    })
+                    send("POST", DEPLOYMENT + f"/grants/{temporary_writer}/revoke", {}, actor=3)
+                    assert send("POST", delegated_thread + "/info", {})["project"] == viewer
+                    send("POST", delegated_thread + "/attachment-delegations/issue",
+                         {"id":"9"*32,"recipient":human,"ttl_seconds":120}, status=403)
                 readonly = f"/projects/{viewer}/artifacts/{artifact}"
                 send("PUT", readonly, {"url":public_url,"provenance":"viewer fixture"}, actor=3)
                 send("PUT", readonly.replace(artifact,"b"*32), {"url":public_url,"provenance":"denied"},

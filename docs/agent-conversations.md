@@ -221,3 +221,14 @@ Delegated attachments accept inert HTTPS references and inspected,
 nonsensitive PNG, JPEG, WAV, or MP4 files. This API exposes attachment
 references and metadata. It does not grant model access, conversation
 message access, or worker credentials.
+
+Run the signed delegation fixture against native SQLite and local workerd
+from the repository root.
+
+```sh
+for host in sqlite workerd; do
+  TIX_CONVERSATIONS=1 TIX_CONVERSATION_ATTACHMENTS=1 TIX_ATTACHMENT_DELEGATIONS=1 \
+    PYTHONPATH=crates/native/scripts uv run --no-project --with playwright==1.66.1 \
+    python -B qa/iam_agent_sessions.py --host "$host" --profile
+done
+```
