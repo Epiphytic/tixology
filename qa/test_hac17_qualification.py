@@ -30,6 +30,78 @@ class QualificationTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "omitted required"):
                     require_markers("generic success", markers)
 
+    def test_all_fixtures_require_positive_markers_on_each_host(self):
+        args = SimpleNamespace(native="native", cli="cli", conversation_cli="chat",
+                               broker="broker", worker_config="config")
+        for host in ("sqlite", "workerd"):
+            stages = list(fixtures(host, args))
+            self.assertEqual([stage[0] for stage in stages], [
+                "iam_chat_browser", "iam_chat_attachments", "iam_artifact_exchange",
+                "iam_agent_sessions", "iam_browser_recording", "artifact_retention_audit",
+                "workspace_collection_cleanup", "ticket_ci_receipts",
+            ])
+            for name, _, _, markers in stages:
+                with self.subTest(host=host, fixture=name):
+                    self.assertTrue(markers)
+                    self.assertTrue(all(marker.startswith("^") for marker in markers))
+                    with self.assertRaisesRegex(RuntimeError, "omitted required"):
+                        require_markers("generic success", markers)
+
+    def test_mac_marker_probe_stderr_fails_without_disclosing_output(self):
+        from hac17_qualification import marked_processes
+        result = SimpleNamespace(returncode=1, stdout="private content", stderr="private diagnostic")
+        with patch("hac17_qualification.sys.platform", "darwin"), patch(
+            "hac17_qualification.subprocess.run", return_value=result,
+        ):
+            with self.assertRaisesRegex(OSError, "^could not inspect fixture process markers$"):
+                marked_processes({123}, "fixture")
+
+    def test_failed_fallback_group_lookup_is_retried(self):
+        from hac17_qualification import group_members
+        with tempfile.TemporaryDirectory(prefix="h17-", dir="/tmp") as temp:
+            root = Path(temp)
+            record = root / "child"
+            existing = snapshot()
+
+            def unavailable():
+                if record.exists() and record.stat().st_size:
+                    raise TimeoutExpired("ps", 5)
+                return existing
+
+            first = True
+            def intermittently_unavailable(group):
+                nonlocal first
+                if first:
+                    first = False
+                    raise TimeoutExpired("ps group", 5)
+                return group_members(group)
+
+            try:
+                with patch("hac17_qualification.snapshot", side_effect=unavailable), patch(
+                    "hac17_qualification.group_members", side_effect=intermittently_unavailable,
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "process inventory"):
+                        bounded(["/bin/sh", "-c", '/bin/sleep 60 & printf "%s" "$!" > "$1"',
+                                 "fixture", str(record)], fixture_environment(root), root, 10)
+                self.assertFalse(int(record.read_text()) in snapshot(), "fixture child is still alive")
+            finally:
+                if record.exists() and (pid := int(record.read_text())) in snapshot():
+                    os.kill(pid, signal.SIGKILL)
+
+    def test_group_signal_permission_race_keeps_original_timeout(self):
+        with tempfile.TemporaryDirectory(prefix="h17-", dir="/tmp") as temp:
+            root = Path(temp)
+            record = root / "child"
+            try:
+                with patch("hac17_qualification.os.killpg", side_effect=PermissionError):
+                    with self.assertRaises(TimeoutError):
+                        bounded(["/bin/sh", "-c", 'printf "%s" "$$" > "$1"; exec /bin/sleep 60',
+                                 "fixture", str(record)], fixture_environment(root), root, .2)
+                self.assertFalse(int(record.read_text()) in snapshot(), "fixture child is still alive")
+            finally:
+                if record.exists() and (pid := int(record.read_text())) in snapshot():
+                    os.kill(pid, signal.SIGKILL)
+
     def test_requires_positive_scenario_markers(self):
         with self.assertRaisesRegex(RuntimeError, "omitted required"):
             require_markers("generic success\n", [r"^HAC17: paired chat$"])

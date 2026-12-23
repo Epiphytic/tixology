@@ -81,12 +81,14 @@ def marked_processes(pids, marker):
                 found.add(pid)
         return found
     if sys.platform == "darwin":
-        output = subprocess.run(
+        probe = subprocess.run(
             ["ps", "eww", "-p", ",".join(map(str, sorted(pids))), "-o", "pid=,command="],
             capture_output=True, text=True, errors="replace", timeout=5,
-        ).stdout
+        )
+        if probe.returncode and (probe.returncode != 1 or probe.stderr):
+            raise OSError("could not inspect fixture process markers")
         pattern = re.compile(r"(?<!\S)" + re.escape(field) + r"(?!\S)")
-        return {int(line.split(None, 1)[0]) for line in output.splitlines() if pattern.search(line)}
+        return {int(line.split(None, 1)[0]) for line in probe.stdout.splitlines() if pattern.search(line)}
     raise RuntimeError("qualification process tracking requires Linux or macOS")
 
 
@@ -196,12 +198,15 @@ def bounded(command, env, directory, timeout, *, cwd=ROOT):
                     except (OSError, ValueError, subprocess.SubprocessError):
                         sample_failed = True
                         sleep(.05)
-                try:
-                    # Group membership is sampled independently of the broad
-                    # inventory. Recheck it at every escalation step.
-                    verified = fixture_group_members()
-                except (OSError, ValueError, subprocess.SubprocessError):
-                    verified = set()
+                verified = set()
+                # Group membership is sampled independently of the broad
+                # inventory. Retry transient failures before escalating.
+                for _ in range(3):
+                    try:
+                        verified = fixture_group_members()
+                        break
+                    except (OSError, ValueError, subprocess.SubprocessError):
+                        sleep(.05)
                 for pid, birth in seen.items():
                     try:
                         if same_birth(pid, birth):
@@ -220,7 +225,7 @@ def bounded(command, env, directory, timeout, *, cwd=ROOT):
                 if child.poll() is None:
                     try:
                         os.killpg(child.pid, sig)
-                    except ProcessLookupError:
+                    except (ProcessLookupError, PermissionError):
                         pass
                 if not found and child.poll() is not None:
                     break
