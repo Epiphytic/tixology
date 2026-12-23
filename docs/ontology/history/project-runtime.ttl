@@ -2080,14 +2080,17 @@ tx:artifactRetentionAuditChange a tx:PullRequest ;
 
 tx:history tx:includes tx:workspaceRetirementChange .
 
-tx:workspaceRetirementChange a tx:Change ;
-    rdfs:label "Guard source families and account for outstanding archive cleanup" ;
+tx:workspaceRetirementChange a tx:PullRequest ;
+    tx:number 728 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/728> ;
+    rdfs:label "feat(archive): stage source retirement and track outstanding storage keys" ;
     tx:workItem "HAC-16" ;
     tx:follows tx:artifactRetentionAuditChange, tx:workspaceStorageFencesChange ;
     tx:affects tx:workspaceRetirement, tx:workspaceRetentionPreview, tx:workspaceArtifacts, tx:workspaceArtifactUploads, tx:repositoryOntologies ;
     rdfs:comment "Stage retirement internally with a temporary source lock and durable key inventory. Retain quota until cleanup acknowledgement so retries and older attempts cannot escape accounting. Keep published collection paused. Record the merge of PR 727 and remove 18 redundant parent links with equivalent inverse partOf paths." ;
     tx:verification "Signed retirement and grace audit fixtures passed on SQLite and local workerd. Two concurrent identical 1 MiB uploads converged on each host. For a 24-byte chunk the fixture staged lock and retirement directly between restarts. Two restarts and 11 requests per state took 1.51 s and 5.33 s respectively. Domain tests passed 164 with four ignored and 22 workspace tests passed. The documented SPARQL query retained all 3,082 navigation pairs during link removal." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/97f5aacb566e7cc0e282df888ec0afd48ccbdd27/crates/domain/src/artifact_links.rs>,
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/728>,
+        <https://github.com/Epiphytic/tixology/blob/97f5aacb566e7cc0e282df888ec0afd48ccbdd27/crates/domain/src/artifact_links.rs>,
         <https://github.com/Epiphytic/tixology/blob/97f5aacb566e7cc0e282df888ec0afd48ccbdd27/crates/domain/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/97f5aacb566e7cc0e282df888ec0afd48ccbdd27/crates/domain/src/workspace_artifacts.rs>,
         <https://github.com/Epiphytic/tixology/blob/97f5aacb566e7cc0e282df888ec0afd48ccbdd27/crates/domain/src/workspace_retention.rs>,
