@@ -1,12 +1,14 @@
 """Exercise the real outbound listener through signed SQLite and workerd hosts."""
 import argparse
+import base64
+import hashlib
 from functools import partial
 import json
 from pathlib import Path
 import selectors
 import subprocess
 from tempfile import TemporaryDirectory
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import sync_playwright
@@ -15,12 +17,23 @@ from iam_agent_sessions import SESSION, exercise
 from iam_passkeys import local_origin
 from run import native, suite_worker, worker
 from signing import build_signer
+from iam_browser import principal, signature
 
 PAIR = "/v1/passkeys/listener-pairings"
 CONVERSATION = "/v1/passkeys/conversations"
 
 
 def pair_fixture(send, _session, origin, _signer, _open, cli, profile):
+    code = "b" * 32
+    key = principal(_signer, origin, 35)
+    offer = {"claim_expires_at":int(time()) - 1,"compare_digest":hashlib.sha256(code.encode()).hexdigest(),
+             "expires_at":int(time()) + 300,"pairing":key}
+    raw = json.dumps(offer, separators=(",", ":"), sort_keys=True).encode()
+    ticket = base64.urlsafe_b64encode(json.dumps(
+        {"offer":offer,"proof":signature(_signer,origin,"POST",PAIR + "/ticket",raw,35)},
+        separators=(",", ":")).encode()).decode().rstrip("=")
+    send("POST",PAIR + "/claim",{"pairing":key,"ticket":ticket,"code":code},status=410)
+
     with TemporaryDirectory() as temp:
         root = Path(temp).resolve()
         engine = root / "adapter"
@@ -39,7 +52,10 @@ printf '%s\\n' '{"text":"paired response"}'
                 link = urlsplit(process.stdout.readline().strip())
             assert link.path == "/v1/deployment/request"
             fragment = parse_qs(link.fragment)
-            return {key:fragment[key][0] for key in ("listener","code","ticket")}
+            assert "code" not in fragment
+            code = process.stderr.readline().strip().removeprefix("Listener comparison code: ")
+            assert len(code) == 32
+            return {"listener":fragment["listener"][0],"ticket":fragment["ticket"][0],"code":code}
 
         with subprocess.Popen([*command, "pair", "--print-url"], text=True,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE) as denied:
@@ -94,6 +110,15 @@ printf '%s\\n' '{"text":"paired response"}'
                 assert call("confirm", {"review":review["review"]})["state"] == "review"
                 assert call("confirm", {"review":review["review"]})["state"] == "review"
                 ready = until(lambda: expected("ready"))
+                retired_review, retired_proof = review["review"], ready["worker_proof"]
+                sleep(61)
+                stale = call("status")
+                assert stale["state"] == "review" and stale["review_required"] and not stale.get("worker_proof")
+                review = send("POST", SESSION + "/review", offer["manifest"])
+                assert call("confirm", {"review":review["review"]})["state"] == "review"
+                ready = until(lambda: expected("ready"))
+                send("POST", SESSION + "/open", {"review":retired_review,"worker_proof":retired_proof},status=403)
+                send("POST", SESSION + "/open", {"review":review["review"],"worker_proof":retired_proof},status=403)
                 opened = send("POST", SESSION + "/open", {"review":review["review"],"worker_proof":ready["worker_proof"]})
                 session = opened["session"]
                 assert call("status")["session"] == session

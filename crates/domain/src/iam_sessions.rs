@@ -577,21 +577,23 @@ pub(crate) fn control(
                 &request.principal,
                 req.now,
             )?;
-            if let Some(pairing) = query(db,
+            let pairing = query(db,
                 "SELECT stopped,review,worker_proof,expires_at FROM deployment_listener_pairings WHERE worker=?1",
-                &[json!(manifest.worker)])?.pop()
-                && (pairing["stopped"] != 0 || pairing["review"] != input.review
+                &[json!(manifest.worker)])?.pop();
+            if let Some(pairing) = &pairing
+                && (pairing["stopped"] != 0
+                    || pairing["review"] != input.review
                     || pairing["worker_proof"] != input.worker_proof
-                    || number(&pairing, "expires_at")? <= req.now)
+                    || number(pairing, "expires_at")? <= req.now)
             {
                 return Err(Failure::forbidden());
             }
-            let worker = proof(
-                req,
-                &input.worker_proof,
-                "/agent-sessions/proof",
-                raw.as_bytes(),
-            )?;
+            let proof_route = if pairing.is_some() {
+                format!("/agent-sessions/proof/{}", input.review)
+            } else {
+                "/agent-sessions/proof".into()
+            };
+            let worker = proof(req, &input.worker_proof, &proof_route, raw.as_bytes())?;
             if worker.principal != manifest.worker
                 || revoked(db, &worker.principal)?
                 || !query(

@@ -625,6 +625,53 @@ impl BudgetLedger {
         })
     }
 
+    /// Request settlement of this exact retired simulator reservation.
+    /// An undispatched hold is permanently closed against future dispatch.
+    pub fn retire(&mut self, create: &Create, now: u64) -> Result<()> {
+        self.mutate(now, |state, policy| {
+            let entry = state
+                .entries
+                .get_mut(&create.token)
+                .ok_or(BudgetError::Conflict)?;
+            if entry.create(policy)? != *create {
+                return Err(BudgetError::Conflict);
+            }
+            entry.sweeping = true;
+            if !entry.dispatched {
+                entry.terminal = true;
+            }
+            Ok(())
+        })
+    }
+
+    /// Recover a simulator reservation when the caller lost the create receipt.
+    /// The exact owner must have no unsettled dispatch. Closing the hold and
+    /// checking the dispatch flag share the same transaction as create admission.
+    pub fn retire_undispatched_owner(&mut self, owner: &Fence, now: u64) -> Result<()> {
+        self.mutate(now, |state, _| {
+            for entry in state
+                .entries
+                .values_mut()
+                .filter(|entry| !entry.terminal && entry.request.owner == *owner)
+            {
+                if entry.dispatched {
+                    return Err(BudgetError::Conflict);
+                }
+                entry.sweeping = true;
+                entry.terminal = true;
+                entry.actual = CostUpdate {
+                    infra_micros: Some(0),
+                    model_micros: Some(0),
+                };
+                entry.finalized_at_ms = CostUpdate {
+                    infra_micros: Some(now),
+                    model_micros: Some(now),
+                };
+            }
+            Ok(())
+        })
+    }
+
     pub fn touch(&mut self, token: &str, now: u64) -> Result<()> {
         self.mutate(now, |state, policy| {
             let entry = state.entries.get_mut(token).ok_or(BudgetError::Conflict)?;

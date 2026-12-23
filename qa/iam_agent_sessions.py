@@ -62,7 +62,9 @@ case "$prompt" in
   interrupted-*)
     printf 'started' > "$HOME/in-flight"
     while :; do :; done ;;
-  "Only the signed delivery can read this") ;;
+  "Only the signed delivery can read this")
+    test ! -e "$HOME/previous" || exit 1
+    printf 'fresh turn' > "$HOME/previous" ;;
   *) exit 1 ;;
 esac
 printf '%s\n' '{"text":"Private fixture reply"}'
@@ -79,7 +81,7 @@ printf '%s\n' '{"text":"Private fixture reply"}'
             assert process.returncode == 0, (args[0], process.stderr)
             return process.stdout.strip()
 
-        command("init", "--engine", adapter)
+        command("init", "--engine", adapter, "--simulator-project", "second")
         manifest = json.loads(command("prepare", "--human", human, "--agent", "assistant",
                                       "--scope", "second", "/task/allowed/"))
         reviewed = send("POST", SESSION + "/review", manifest)
@@ -125,6 +127,57 @@ printf '%s\n' '{"text":"Private fixture reply"}'
             files = data / "runs" / manifest["worker"] / "second" / "conversation-cli"
             assert not (files / "engine-in").exists()
             assert "Private fixture reply" not in (files / "result.json").read_text()
+            simulator = data / "simulator"
+            instances = simulator / "instances.db"
+            def simulated_request(name, mode):
+                send("POST", conversation + "/cli/messages", {"id":name,"text":preface})
+                return [*run[:-6], "--request", name, "--conversation", "cli",
+                        "--message", name, "--simulated", mode]
+
+            def arm_fault(number):
+                with closing(sqlite3.connect(instances)) as db, db:
+                    assert db.execute("UPDATE metadata SET fault=? WHERE fault IS NULL", (number,)).rowcount == 1
+
+            unavailable = json.loads(command(*simulated_request("no-warm", "warm")))
+            assert unavailable["outcome"] == "uncertain", unavailable
+            assert not (files.parent / "no-warm" / "supervisor-intent").exists()
+
+            arm_fault(1)  # Lose the first create reply. Reconcile the exact instance.
+            cold = simulated_request("cold", "cold")
+            started = perf_counter()
+            cold_reply = json.loads(command(*cold))
+            assert cold_reply["outcome"] == "succeeded"
+            assert cold_reply["placement"] == {"provider":"simulator","mode":"cold"}
+            cold_ms = (perf_counter() - started) * 1000
+            warm_owner = json.loads((simulator / "warm-owner").read_bytes())
+            warm = simulated_request("warm", "warm")
+            started = perf_counter()
+            warm_reply = json.loads(command(*warm))
+            assert warm_reply["outcome"] == "succeeded"
+            assert warm_reply["placement"] == {"provider":"simulator","mode":"warm"}
+            warm_ms = (perf_counter() - started) * 1000
+            assert json.loads((simulator / "warm-owner").read_bytes()) == warm_owner
+            assert not (files.parent / "warm" / "home").exists()
+            assert not (files.parent / "cold" / "home").exists()
+            changed = subprocess.run([*base, *warm[:-1], "cold"], env=env,
+                                     capture_output=True, timeout=5)
+            assert changed.returncode != 0
+            with closing(sqlite3.connect(instances)) as db:
+                assert db.execute("SELECT count(*) FROM instances").fetchone()[0] == 1
+                assert db.execute("SELECT count(*) FROM warm_loans").fetchone()[0] == 0
+
+            arm_fault(0)  # Provider queues create, then cancellation must fence it.
+            delayed = json.loads(command(*simulated_request("delayed", "cold")))
+            assert delayed["outcome"] == "uncertain", delayed
+            assert not (files.parent / "delayed" / "supervisor-intent").exists()
+            with closing(sqlite3.connect(instances)) as db:
+                assert db.execute("SELECT count(*) FROM instances WHERE status=2").fetchone()[0] == 1
+
+            local = simulated_request("local-after-faults", "cold")[:-2]
+            local_reply = json.loads(command(*local))
+            assert local_reply["outcome"] == "succeeded" and "placement" not in local_reply
+            print(f"signed simulated coding turn cold {cold_ms:.1f} ms, warm {warm_ms:.1f} ms",
+                  flush=True)
             for removal, payload in (("delete", {}), ("cancel", {}), ("prune", {"through":1}), ("expiry", None)):
                 thread = f"interrupted-{removal}"
                 route = conversation + "/" + thread
@@ -136,6 +189,8 @@ printf '%s\n' '{"text":"Private fixture reply"}'
                     })
                     send("POST", route + "/messages", {"id":"prompt","text":thread})
                 args = [*run[:-6],"--request",thread,"--conversation",thread,"--message","prompt"]
+                if removal == "delete":
+                    args += ["--simulated", "warm"]
                 abandoned = files.parent / thread
                 with subprocess.Popen([*base, *args], env=env, stdout=subprocess.DEVNULL,
                                       stderr=subprocess.DEVNULL) as interrupted:
@@ -170,6 +225,10 @@ printf '%s\n' '{"text":"Private fixture reply"}'
                 retired = json.loads(command("cancel", "--worker", manifest["worker"],
                                              "--project", "second", "--request", thread))
                 assert (retired["state"], retired["outcome"]) == ("cancelled", "uncertain")
+                if removal == "delete":
+                    assert (abandoned / "provider-released").exists()
+                    with closing(sqlite3.connect(instances)) as db:
+                        assert db.execute("SELECT count(*) FROM warm_loans").fetchone()[0] == 0
         finally:
             if (data / "control.sock").exists():
                 command("drain")

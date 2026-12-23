@@ -56,25 +56,27 @@ pub(super) fn pair(
         }
         result
     };
-    let until = now()? + 600;
-    let offer = json!({"pairing":pairing,"compare_digest":compare,"expires_at":until});
+    let issued_at = now()?;
+    let until = issued_at + 600;
+    let claim_expiry = issued_at + 60;
+    let offer = json!({"pairing":pairing,"compare_digest":compare,"expires_at":until,"claim_expires_at":claim_expiry});
     let offer_proof = tixology_identity::sign(
         &secret,
         &format!("{origin}{API}/ticket"),
         "POST",
         &serde_json::to_vec(&offer)?,
-        now()?,
+        issued_at,
         &random()?,
     )?;
     let ticket = URL_SAFE_NO_PAD.encode(serde_json::to_vec(
         &json!({"offer":offer,"proof":offer_proof}),
     )?);
     let link = format!("{origin}/v1/deployment/request#listener={pairing}&ticket={ticket}");
+    eprintln!("Listener comparison code: {}", code.as_str());
     if print_url {
-        println!("{link}&code={}", code.as_str());
+        println!("{link}");
         std::io::stdout().flush()?;
     } else {
-        eprintln!("Listener comparison code: {}", code.as_str());
         #[cfg(target_os = "macos")]
         let opener = "open";
         #[cfg(target_os = "linux")]
@@ -89,7 +91,6 @@ pub(super) fn pair(
     }
     let mut worker = None;
     let run_pairing = (|| -> crate::Result<()> {
-        let claim_expiry = now()? + 60;
         let mut following = false;
         let mut cleanup_at = Instant::now() + Duration::from_secs(5);
         while now()? < until {
@@ -153,7 +154,8 @@ pub(super) fn pair(
                     if serde_json::from_str::<Value>(raw)? != expected {
                         return Err(why("review changed the prepared manifest"));
                     }
-                    let url = format!("{origin}/v1/passkeys/agent-sessions/proof");
+                    let review = field(&poll, "review")?;
+                    let url = format!("{origin}/v1/passkeys/agent-sessions/proof/{review}");
                     let worker_proof = tixology_identity::sign(
                         &secret,
                         &url,
@@ -162,7 +164,18 @@ pub(super) fn pair(
                         now()?,
                         &random()?,
                     )?;
-                    post("proof", json!({"worker_proof":worker_proof}))?;
+                    if let Err(error) = post(
+                        "proof",
+                        json!({"review":review,"worker_proof":worker_proof}),
+                    ) {
+                        let fresh = post("poll", json!({}))?;
+                        if fresh["review_required"] != true
+                            && fresh["review"] == review
+                            && fresh["state"] != "ready"
+                        {
+                            return Err(error);
+                        }
+                    }
                 }
                 Some("ready") if poll["session"].is_string() => {
                     let key = worker

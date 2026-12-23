@@ -163,6 +163,45 @@ impl Ledger {
         }))
     }
 
+    /// Check a managed borrower against its separately enrolled exact owner.
+    /// A drain remains possible after expiry or cancellation.
+    pub fn authorizes_warm(
+        &self,
+        host: &Fence,
+        resource_id: &str,
+        borrower: &Fence,
+        now: u64,
+        drain: bool,
+    ) -> Result<bool> {
+        let data = self.read()?;
+        if data.blocked || now == 0 || now < data.clock {
+            return Err(Error::Authority);
+        }
+        let Some(owner) = data.rows.get(&host.shortage) else {
+            return Ok(false);
+        };
+        let Some(lease) = data.rows.get(&borrower.shortage) else {
+            return Ok(false);
+        };
+        Ok(owner.fence == *host
+            && lease.fence == *borrower
+            && owner.phase == Phase::Ready
+            && owner.reused_host.is_none()
+            && owner
+                .resource
+                .as_ref()
+                .is_some_and(|item| item.id == resource_id)
+            && lease.reused_host.as_deref() == Some(&format!("managed:{}", host.shortage))
+            && if drain {
+                lease.phase == Phase::Draining
+            } else {
+                lease.phase == Phase::InUse
+                    && !owner.cancelled
+                    && !lease.cancelled
+                    && owner.enrollment_expires.is_some_and(|until| now < until)
+            })
+    }
+
     pub fn plan(&self, demand: &Demand, now: u64) -> Result<Vec<String>> {
         validate_demand(demand)?;
         let data = self.read()?;
