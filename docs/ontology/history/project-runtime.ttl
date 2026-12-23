@@ -1847,3 +1847,24 @@ tx:workspaceArtifactUploadsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/9f5b699fee9ffd3ce5d54741d03c1819eb6cd1c2/crates/domain/src/workspace_uploads.rs>,
         <https://github.com/Epiphytic/tixology/blob/9f5b699fee9ffd3ce5d54741d03c1819eb6cd1c2/qa/workspace_uploads.py>,
         <https://github.com/Epiphytic/tixology/blob/9f5b699fee9ffd3ce5d54741d03c1819eb6cd1c2/docs/workspace/artifacts.md#streaming-uploads> .
+
+tx:history tx:includes tx:workspaceMediaChange .
+
+tx:workspaceMediaChange a tx:PullRequest ;
+    tx:number 710 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/710> ;
+    rdfs:label "feat(archive): inspect workspace media and protect sensitive originals" ;
+    tx:workItem "HAC-13" ;
+    tx:follows tx:workspaceArtifactUploadsChange ;
+    tx:affects tx:workspaceArtifacts, tx:workspaceArtifactUploads, tx:workspaceMedia, tx:repositoryOntologies ;
+    rdfs:comment "Inspect container structure without rendering media. Validate the entire PNG zlib stream across archive chunks and reject trailing data so preview metadata cannot survive after the compressed stream. Preserve owner access to unclassifiable legacy originals through explicit recovery without extracting media properties. Record the merges of PRs 708 and 709." ;
+    tx:verification "Five parser tests passed. The signed workspace_media.py fixture passed on SQLite and local workerd with R2. Finalizing a 1,048,759-byte PNG split across two chunks took 243.9 ms on debug SQLite and 18.9 ms on release workerd. Both hosts checked preview digests, capture access, replay and legacy recovery. An 8 MiB plus one byte legacy stream exceeded the classification limit. The owner recovered it and another catalog writer could not download the final byte. A text fixture beginning with MMORPG exposed a false rejection. After checking binary header fields, both hosts accepted MMORPG, IIRS, ID3 and RIFF notes on registration and legacy reads, rejected unsupported binary media and passed owner recovery checks. The subsequent SQLite fixture rejected streamed AVI at finalization with HTTP 400 for declared lengths zero and 0xffffffff. Multiline MMOR, IIRS and RIFF notes survived registration and legacy reads." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/710>,
+        <https://github.com/Epiphytic/tixology/blob/68f7bc6abce754b4d3697d8e42cf1ba93b855269/crates/domain/src/workspace_media.rs>,
+        <https://github.com/Epiphytic/tixology/blob/68f7bc6abce754b4d3697d8e42cf1ba93b855269/qa/workspace_media.py>,
+        <https://github.com/Epiphytic/tixology/blob/e73ead0028831303641ae8877fdfb0824fe07e49/crates/domain/src/workspace_media.rs>,
+        <https://github.com/Epiphytic/tixology/blob/e73ead0028831303641ae8877fdfb0824fe07e49/qa/workspace_media.py>,
+        <https://github.com/Epiphytic/tixology/blob/30a0b61b80c5243607c0d9b975066d948dcdfcc0/crates/domain/src/workspace_media.rs>,
+        <https://github.com/Epiphytic/tixology/blob/30a0b61b80c5243607c0d9b975066d948dcdfcc0/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/30a0b61b80c5243607c0d9b975066d948dcdfcc0/qa/workspace_media.py>,
+        <https://github.com/Epiphytic/tixology/blob/30a0b61b80c5243607c0d9b975066d948dcdfcc0/docs/workspace/artifacts.md#media-inspection-and-location-controls> .

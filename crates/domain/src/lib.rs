@@ -44,6 +44,7 @@ mod imports;
 mod knowledge_memory;
 mod ticket_ci;
 pub mod workspace_artifacts;
+mod workspace_media;
 pub mod workspace_uploads;
 pub use knowledge_memory::{MEMORY_LIFECYCLE_SCHEMA_VERSION, next_memory_deadline, reap_memory};
 pub use ticket_ci::read as ticket_ci_read;
@@ -348,6 +349,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0149_workspace_artifacts.sql"),
     include_str!("../../../migrations/0150_workspace_uploads.sql"),
     include_str!("../../../migrations/0151_artifact_links.sql"),
+    include_str!("../../../migrations/0152_workspace_media.sql"),
     include_str!("../../../migrations/0153_build_evidence.sql"),
 ];
 
