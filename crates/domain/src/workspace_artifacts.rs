@@ -344,6 +344,34 @@ pub(super) fn link_metadata(
     Ok(downloadable(&stored))
 }
 
+pub(super) struct RetentionTarget {
+    pub owner: String,
+    pub created_at: i64,
+    pub kind: &'static str,
+    pub source: Option<String>,
+}
+
+pub(super) fn retention_target(
+    operation: &Operation<'_>,
+    id: &str,
+) -> Result<RetentionTarget, Failure> {
+    let stored = lookup(operation, id)?.ok_or_else(missing)?;
+    authorize_transcript(operation, &stored.metadata)?;
+    crate::build_evidence::retention_visible(operation, id)?;
+    Ok(RetentionTarget {
+        kind: if stored.metadata.url.is_some() {
+            "external_url"
+        } else {
+            "archive_upload"
+        },
+        source: media_options(&stored.metadata)?
+            .source_id
+            .or(stored.metadata.transcript_source),
+        owner: stored.metadata.owner,
+        created_at: stored.metadata.created_at,
+    })
+}
+
 pub(super) fn downloadable(stored: &Stored) -> Reply {
     let mut reply = metadata_reply(&stored.metadata);
     if stored.metadata.url.is_none() {

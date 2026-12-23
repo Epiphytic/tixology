@@ -1,6 +1,7 @@
 use rusqlite::Connection;
 use std::path::Path;
 use tixology_domain::{Request, workspace_uploads as uploads};
+use tixology_ticket_archive::{ArchiveError, objects::WorkspaceNamespace};
 
 use super::{Archive, VERSION, ready};
 use crate::store::{Store, StoreResult};
@@ -75,8 +76,22 @@ impl Archive {
         })
     }
 
+    /// Durably retire one already-authorized, exact archive pointer.
+    pub(crate) fn fence_workspace(
+        &self,
+        namespace: WorkspaceNamespace,
+        key: &str,
+    ) -> Result<(), ArchiveError> {
+        match namespace {
+            WorkspaceNamespace::Artifact => self.directory.artifacts(),
+            WorkspaceNamespace::Upload => self.directory.uploads(),
+        }
+        .fence(key)
+    }
+
     pub(crate) fn fence_upload(&self, key: &str) -> bool {
-        self.directory.uploads().fence(key).is_ok()
+        self.fence_workspace(WorkspaceNamespace::Upload, key)
+            .is_ok()
     }
 }
 
@@ -88,6 +103,113 @@ mod tests {
         ArchiveError, ArchiveRecord,
         objects::{put_verified, read_object},
     };
+
+    #[test]
+    fn fencing_single_archive_preserves_same_key_in_upload_namespace() {
+        let root = tempfile::tempdir().unwrap();
+        let database = root.path().join("database");
+        let directory = root.path().join("archive");
+        fs::create_dir(&database).unwrap();
+        fs::create_dir(&directory).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        let archive = Archive::open(&directory, &database).unwrap();
+        let record = ArchiveRecord::new("fixture", "ordinary-object", 1, b"bytes").unwrap();
+        let ordinary = archive.directory.artifacts();
+        let uploads = archive.directory.uploads();
+        let pointer = ready(put_verified(&ordinary, &archive.keys, &record, b"bytes"))
+            .unwrap()
+            .unwrap();
+        ready(put_verified(&uploads, &archive.keys, &record, b"bytes"))
+            .unwrap()
+            .unwrap();
+        archive
+            .fence_workspace(WorkspaceNamespace::Artifact, &pointer.key)
+            .unwrap();
+        archive
+            .fence_workspace(WorkspaceNamespace::Artifact, &pointer.key)
+            .unwrap();
+        assert_eq!(
+            ready(read_object(&ordinary, &archive.keys, &record, &pointer, 5)).unwrap(),
+            Err(ArchiveError::Integrity)
+        );
+        assert_eq!(
+            ready(read_object(&uploads, &archive.keys, &record, &pointer, 5))
+                .unwrap()
+                .unwrap(),
+            b"bytes"
+        );
+    }
+
+    #[test]
+    fn durable_fences_survive_reopen_and_racing_writes() {
+        use std::{sync::Barrier, thread};
+        let root = tempfile::tempdir().unwrap();
+        let database = root.path().join("database");
+        let directory = root.path().join("archive");
+        fs::create_dir(&database).unwrap();
+        fs::create_dir(&directory).unwrap();
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+        let archive = Archive::open(&directory, &database).unwrap();
+        for namespace in [WorkspaceNamespace::Artifact, WorkspaceNamespace::Upload] {
+            let single = namespace == WorkspaceNamespace::Artifact;
+            for index in 0..8 {
+                let record =
+                    ArchiveRecord::new("fixture", &format!("race/{index}"), 1, b"late bytes")
+                        .unwrap();
+                let pointer = archive.keys.reference(&record).unwrap();
+                let barrier = Barrier::new(2);
+                thread::scope(|thread| {
+                    thread.spawn(|| {
+                        let physical = if single {
+                            archive.directory.artifacts()
+                        } else {
+                            archive.directory.uploads()
+                        };
+                        barrier.wait();
+                        let _ = ready(put_verified(
+                            &physical,
+                            &archive.keys,
+                            &record,
+                            b"late bytes",
+                        ));
+                    });
+                    barrier.wait();
+                    archive.fence_workspace(namespace, &pointer.key).unwrap();
+                });
+                let reopened = Archive::open(&directory, &database).unwrap();
+                let physical = if single {
+                    reopened.directory.artifacts()
+                } else {
+                    reopened.directory.uploads()
+                };
+                assert_eq!(
+                    ready(put_verified(
+                        &physical,
+                        &reopened.keys,
+                        &record,
+                        b"late bytes"
+                    ))
+                    .unwrap(),
+                    Err(ArchiveError::Integrity)
+                );
+                assert_eq!(
+                    ready(read_object(
+                        &physical,
+                        &reopened.keys,
+                        &record,
+                        &pointer,
+                        10
+                    ))
+                    .unwrap(),
+                    Err(ArchiveError::Integrity)
+                );
+            }
+        }
+        assert_eq!(
+            archive.fence_workspace(WorkspaceNamespace::Artifact, "v1/../unknown"),
+            Err(ArchiveError::Invalid)
+        );
+    }
 
     #[test]
     fn retired_marker_fences_late_put_and_is_not_an_empty_archive() {

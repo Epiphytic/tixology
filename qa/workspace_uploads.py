@@ -223,16 +223,33 @@ def check_corruption(origin, signer):
 if __name__ == "__main__":
     signer = build_signer()
     with TemporaryDirectory() as state:
-        if sys.argv[1:] == ["--workerd"]:
+        if sys.argv[1:] in (["--workerd"], ["--workerd-fence"]):
             with workerd_config(LIMITS, storage_probe=True) as config:
                 with worker(Path(state), config=config) as origin:
-                    exercise(origin, signer)
-                    assert signed(origin, signer, "POST", PROJECT + "/_upload-marker-probe", {}) == {
+                    if sys.argv[1:] == ["--workerd"]:
+                        exercise(origin, signer)
+                    else:
+                        signed(origin, signer, "POST", PROJECT + "/bootstrap", {"recipient": OPERATOR}, expect=201)
+                    route = PROJECT + "/_upload-marker-probe"
+                    started = perf_counter()
+                    observed = signed(origin, signer, "POST", route, {})
+                    assert observed == {
                         "late_put_denied": True, "marker_denied": True,
-                    }
-                corrupt_storage(state)
-                with worker(Path(state), config=config) as origin:
-                    check_corruption(origin, signer)
+                        "single_untouched_by_upload_fence": True,
+                        "single_late_put_denied": True, "single_marker_denied": True,
+                        "fresh_race_denied": True,
+                    },observed
+                    print(f"exact raw and upload fence probe: {perf_counter() - started:.3f}s")
+                if sys.argv[1:] == ["--workerd"]:
+                    corrupt_storage(state)
+                with worker(Path(state), config=config) as reopened:
+                    observed = signed(reopened, signer, "POST", route, {})
+                    assert observed == {
+                        "reopened_raw_denied": True, "reopened_upload_denied": True,
+                        "reopened_race_denied": True,
+                    }, observed
+                    if sys.argv[1:] == ["--workerd"]:
+                        check_corruption(reopened, signer)
         elif not sys.argv[1:]:
             with TemporaryDirectory() as archive:
                 environment = {**LIMITS, "TIXOLOGY_LOCAL_CI_ARCHIVE_DIR": archive}
@@ -242,4 +259,4 @@ if __name__ == "__main__":
                 with native(Path(state), environment=environment) as origin:
                     check_corruption(origin, signer)
         else:
-            raise SystemExit("expected --workerd or no arguments")
+            raise SystemExit("expected --workerd, --workerd-fence or no arguments")

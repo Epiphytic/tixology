@@ -124,6 +124,8 @@ async fn fetch(request: Request, env: Env, _ctx: Context) -> Result<Response> {
             tixology_domain::is_human_home_project(project)
                 || route.starts_with("workspace/mount/")
                 || route.starts_with("agent-session/")
+                || route == "artifact-retention"
+                || route.starts_with("artifact-retention/")
         });
     if private_project
         || path
@@ -1019,8 +1021,7 @@ impl DurableObject for Project {
         }
         #[cfg(feature = "storage-probe")]
         if input.probe && input.method == "POST" && input.route == "/_upload-marker-probe" {
-            return workspace_uploads::probe_marker(&self.env, &input.project, &input.event_id)
-                .await;
+            return workspace_uploads::probe_marker(&self.env, &input.project).await;
         }
         #[cfg(feature = "storage-probe")]
         if input.probe && input.method == "POST" && input.route == "/_ci-log-probe" {

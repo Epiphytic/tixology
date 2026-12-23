@@ -18,14 +18,14 @@ Use a signed `GET` on the evidence URL. File evidence supplies the authenticated
 
 The minimum retention is two days for uploads, seven days for CI logs, 30 days for manifests and 90 days for provenance. File retention starts at verified finalization. CI log evidence uses the later of its own deadline and the assigned log deadline. A producer with current read access to the evidence or a signer with the required ticket authority can extend an available object's retention with `PUT` on its evidence URL followed by `/pins/{pin}`. CI log producers also need current read permission on the source ticket. Without it, pinning returns HTTP 404. Send the exact `artifact_iri`, `sha256` and `expires_at` in Unix seconds. The pin owner can remove a pin with `DELETE` on that path. Removing a pin preserves the minimum and other active pins. Pin and reader IDs remain reserved after withdrawal.
 
-Expired build files use the existing upload retirement and cleanup fence. The project transaction checks current pins before retiring an object generation. Existing CI log archive reclamation is outside the evidence API.
+The [retention preview](../workspace-artifact-retention.md) pauses physical cleanup of published build files pending verification of all references. Read access still expires when applicable deadlines pass and holds end. Abandoned uploads remain eligible for cleanup. Existing CI log archive reclamation is outside the evidence API.
 
 ## Verify locally
 
 ```sh
 TIX_CI_BUILD_EVIDENCE=1 uv run --script qa/ticket_ci_receipts.py --sqlite
 TIX_CI_BUILD_EVIDENCE=1 uv run --script qa/ticket_ci_receipts.py
-cargo test --locked --manifest-path crates/domain/Cargo.toml --lib published_payload_retires_only_after_the_last_live_pin
+cargo test --locked --manifest-path crates/domain/Cargo.toml --lib evidence_deadline_includes_live_pins_while_payload_cleanup_is_paused
 ```
 
 The signed fixture checks scoped upload, content substitution, independent pin expiry, grant withdrawal, and retrieval after ticket completion, original retention expiry, and restart. Both hosts count archived log objects before and after alias publication. Set `TIX_CI_EVIDENCE_LONG=1` alongside the evidence fixture flag to check a 30-day original CI deadline against the seven-day evidence minimum.
