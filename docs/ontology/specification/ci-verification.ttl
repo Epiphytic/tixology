@@ -642,9 +642,10 @@ tx:localWorkspaceQualification a tx:Capability ;
     tx:partOf tx:verification ;
     rdfs:seeAlso tx:pairedAgentChat, tx:conversationAttachments, tx:workspaceRetirement, tx:buildEvidence,
         <https://github.com/Epiphytic/tixology/blob/main/docs/local-workspace-qualification.md> ;
-    rdfs:comment "Build disposable test inputs or require all prebuilt inputs together. Run eight fixtures per host. Require paired chat across scopes, simulated cold and warm placement, denial before spawn, concurrent signer isolation, broker exchange, recording, restart and rollback, signed collection, quota release and retained build evidence. Stop on missing scenario output, failure or timeout. Report JSON samples with elapsed time, sampled process RSS and temporary storage. Use trusted fixtures because detached processes can evade sampling." ;
+    rdfs:comment "Build disposable test inputs or require all prebuilt inputs together. Run eight fixtures per host. Require paired chat across scopes, simulated cold and warm placement, denial before spawn, concurrent signer isolation, broker exchange, recording, restart and rollback, signed collection, quota release and retained build evidence. Stop on missing scenario output, failure or timeout. Report JSON samples with elapsed time, sampled process RSS and temporary storage. Fail qualification on process inventory errors. Retry inspection and continue cleanup of verified processes. Stop tracking a group after observing its disappearance or a replacement leader. Use trusted fixtures because detached processes can evade sampling. Placement measurements cover the local simulator only." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/hac17_qualification.py> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/artifact_retention_audit.py>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/docs/local-workspace-qualification.md#local-measurements>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/artifact_retention_audit.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_agent_sessions.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_chat_attachments.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_chat_browser.py>,
