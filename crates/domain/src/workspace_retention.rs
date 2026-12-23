@@ -145,6 +145,11 @@ pub(super) fn dispatch(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Fail
 }
 
 pub(super) fn destination_scan(op: &Operation<'_>, id: &str) -> Result<Reply, Failure> {
+    crate::workspace_retirement::guard(op.db, id, op.req.now)?;
+    scan_storage(op, id)
+}
+
+pub(super) fn scan_storage(op: &Operation<'_>, id: &str) -> Result<Reply, Failure> {
     if !artifacts::id_valid(id) {
         return Err(Failure::new(404, "artifact not found"));
     }

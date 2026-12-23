@@ -153,7 +153,6 @@ tx:dashboardBrowserIdentityLifecycle a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/qualify.py> .
 
 tx:portableDashboardBrowserClient a tx:Capability ;
-    rdfs:seeAlso tx:dashboardBrowserIdentityLifecycle ;
     rdfs:label "Share dashboard request signing and graph navigation across Rust targets" ;
     rdfs:comment "The browser worker uses the native Rust canonical request builder and BIP-340 signing. It signs the exact method, URL, nonce and body digest. The worker exposes typed task read, task list, invitation preview, pair and receipt, dashboard access and scoped dashboard read operations. It keeps wrapped keys at the current origin and returns public identity metadata. Signed reads stay on the selected origin. The worker rejects responses above 64 KiB.\n\nThe deferred graph module uses shared Rust projection on an already authorized page. It loads on demand and checks the pinned root, duplicate identities and size limits of 64 KiB, 100 visible nodes and 200 visible edges. The browser qualification uses synthetic native task and list reads and a supplied graph page." ;
     tx:partOf tx:dashboardBrowserAccessProof ;
@@ -169,7 +168,6 @@ tx:portableDashboardBrowserClient a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/qualify.py> .
 
 tx:dashboardBrowserAccessProof a tx:Capability ;
-    rdfs:seeAlso tx:portableDashboardBrowserClient ;
     rdfs:label "Qualify browser signing in a disposable dashboard proof" ;
     rdfs:comment "The design uses one stable HTTPS browser origin per deployment. The disposable browser fixture persists a key at one origin across different launcher ports and verifies isolation at a different origin or in a fresh profile. The native Rust verifier checks signed GET and POST requests under scoped grants, rejects modified requests, and enforces revocation.\n\nThe proof requires macOS with desktop Chrome and Firefox in /Applications and uses the Chrome mock Keychain. Both browsers passed on one Mac. Safari, mobile browsers, deployed workerd and production HTTPS await qualification." ;
     tx:partOf tx:localAgentActivityDashboard ;
@@ -197,9 +195,7 @@ tx:managedResourceDashboard a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/managed_dashboard.py> .
 
 tx:localAgentActivityDashboard a tx:Capability ;
-    rdfs:seeAlso tx:managedResourceDashboard ;
-    rdfs:seeAlso tx:authenticatedBrowserDashboard, tx:dashboardReaderInvitations ;
-    rdfs:seeAlso tx:dashboardBrowserAccessProof ;
+    rdfs:seeAlso tx:authenticatedBrowserDashboard ;
     rdfs:label "Local agent activity dashboard" ;
     rdfs:comment "A watch signals status changes. The dashboard also polls while the page is visible. It bounds refresh work and the number of retained rows. When the service requires action cursor resync, the dashboard clears the cached actions and starts again with a fresh cursor. When the service cannot confirm access, the dashboard clears the view. It shows when accepted activity instrumentation is unavailable.\n\nRun tix dashboard with a readable phase or tix ID and a separate viewer. Use a provisioned viewer identity with a read grant for the task subtree or a dedicated OIDC bearer profile. The CLI rejects the enrolled working identity and limits service requests to dashboard reads. The CLI listens on 127.0.0.1 and opens the browser with a single-use launch link. The local server exchanges the launch secret for an HttpOnly session cookie and redirects to a clean URL. It checks the Host header and rejects foreign origins.\n\nThe phase view shows up to 128 readable tix. It counts the displayed tix by status. It shows a prerequisite only when both tix are visible and marks incomplete prerequisites. The tix view shows status and last activity. It shows the latest accepted comment with its author and time. The timeline has filters for comments, Git activity and file changes. The run view shows accepted histories with host, task, worktree, branch, HEAD, paths and commits when the evidence supplies them. It marks detached HEAD. The viewer shows current claimant, claim generation and lease expiry when the service confirms them. The optional local reader shows a pending report count for an accepted run only when the current claim, project, tix, run and enrolled worktree match. When the worktree is absent or the claim changes, the count becomes unavailable. Accepted history remains visible while the service permits the tix read.\n\nA failed listener bind or browser launch leaves the delegated reader launch window intact." ;
     rdfs:seeAlso tx:agentActivityDashboardQualification,

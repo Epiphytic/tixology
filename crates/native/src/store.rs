@@ -391,6 +391,23 @@ impl Store {
         })
     }
 
+    pub(crate) fn fence_conversation_source(
+        &self,
+        project: &str,
+        artifacts: &[String],
+        operation: &str,
+        action: &str,
+    ) -> Result<(), Failure> {
+        if self.cold_root.is_none() {
+            return Err(project_failure(503, "deployment authority unavailable"));
+        }
+        self.authority_transaction(|db| {
+            tixology_domain::iam_conversation_attachments::retirement_fence(
+                db, project, artifacts, operation, action,
+            )
+        })
+    }
+
     pub(crate) fn observe_conversation_source(
         &self,
         project: &str,
@@ -1022,6 +1039,8 @@ fn run_project_timer(
                 return true;
             }
             match maintain_project(path, &watches, now).and_then(|deadline| {
+                let retirement = maintain_retirements(path, archive.as_deref(), now)?;
+                let deadline = deadline.into_iter().chain(retirement).min();
                 if let Some(archive) = &archive {
                     let uploads = maintain_workspace_uploads(path, archive, now)?;
                     Ok(deadline.into_iter().chain(uploads).min())
@@ -1182,6 +1201,45 @@ fn maintain_project(
     };
     watches.commit(transaction, path, events)?;
     Ok(next)
+}
+
+fn maintain_retirements(
+    path: &Path,
+    archive: Option<&crate::ci_archive::Archive>,
+    now: i64,
+) -> Result<Option<i64>, Box<dyn Error + Send + Sync>> {
+    use tixology_domain::workspace_retirement as retirement;
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let mut connection = open_project(path, OPEN_PROJECT)?;
+    if schema_version(&connection)? < retirement::SCHEMA_VERSION {
+        return Ok(None);
+    }
+    let next =
+        retirement::next_deadline(&Sqlite(&connection)).map_err(|error| error.body.to_string())?;
+    if next.is_none_or(|deadline| deadline > now) {
+        return Ok(next);
+    }
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let due =
+        retirement::claim(&Sqlite(&transaction), now).map_err(|error| error.body.to_string())?;
+    transaction.commit()?;
+    for object in due {
+        let fenced =
+            archive.is_some_and(|archive| archive.fence_retirement_object(&object).is_ok());
+        let now = crate::unix_seconds();
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let db = Sqlite(&transaction);
+        if fenced {
+            retirement::acknowledge(&db, &object, now)
+        } else {
+            retirement::defer_object(&db, &object, now)
+        }
+        .map_err(|error| error.body.to_string())?;
+        transaction.commit()?;
+    }
+    retirement::next_deadline(&Sqlite(&connection)).map_err(|error| error.body.to_string().into())
 }
 
 fn maintain_workspace_uploads(

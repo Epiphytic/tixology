@@ -738,3 +738,51 @@ mod tests {
         assert_eq!(due(&db, 100).unwrap()[0].artifact, "c");
     }
 }
+
+pub fn retirement_fence(
+    db: &dyn Db,
+    project: &str,
+    artifacts: &[String],
+    operation: &str,
+    action: &str,
+) -> Result<(), Failure> {
+    validate_id(project)?;
+    if !crate::workspace_artifacts::id_valid(operation)
+        || artifacts.is_empty()
+        || artifacts.len() > 128
+        || artifacts
+            .iter()
+            .any(|id| !crate::workspace_artifacts::id_valid(id))
+    {
+        return Err(Failure::bad_request("invalid chat retirement fence"));
+    }
+    let ids = json!(json!(artifacts).to_string());
+    let args = [json!(project), json!(operation), ids];
+    match action {
+        "seal" => {
+            let row=query(db,
+                "INSERT INTO deployment_attachment_retirement_fences(project,artifact,operation,expires_at)
+                 SELECT ?1,value,?2,NULL FROM json_each(?3)
+                 WHERE NOT EXISTS (SELECT 1 FROM deployment_attachment_retirement_closed
+                    WHERE project=?1 AND operation=?2)
+                   AND NOT EXISTS (SELECT 1 FROM deployment_attachment_retirement_fences
+                    WHERE project=?1 AND artifact IN (SELECT value FROM json_each(?3)) AND operation<>?2)
+                 ON CONFLICT(project,artifact) DO UPDATE SET expires_at=NULL
+                 RETURNING artifact",&args)?;
+            if row.len() != artifacts.len() {
+                return Err(Failure::new(409, "chat retirement fence changed"));
+            }
+        }
+        "release" => {
+            query(
+                db,
+                "INSERT INTO deployment_attachment_retirement_closed VALUES(?1,?2) ON CONFLICT DO NOTHING",
+                &args[..2],
+            )?;
+            query(db,"DELETE FROM deployment_attachment_retirement_fences
+                WHERE project=?1 AND operation=?2 AND artifact IN (SELECT value FROM json_each(?3))",&args)?;
+        }
+        _ => return Err(Failure::bad_request("invalid chat retirement fence action")),
+    }
+    Ok(())
+}

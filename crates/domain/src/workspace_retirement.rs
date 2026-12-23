@@ -8,6 +8,8 @@ use tixology_ticket_archive::{
     ArchiveKeyRing, ArchiveRecord, ObjectReference, objects::WorkspaceNamespace,
 };
 
+pub const SCHEMA_VERSION: u32 = 160;
+
 const LOCK_SECONDS: i64 = 60;
 const BATCH: i64 = 32;
 const RETRY_SECONDS: i64 = 10;
@@ -264,14 +266,15 @@ pub fn pending(db: &dyn Db, operation_id: &str, now: i64) -> Result<Vec<PendingO
 }
 
 pub fn defer_operation(db: &dyn Db, operation_id: &str, now: i64) -> Result<(), Failure> {
+    defer_operation_until(db, operation_id, now.saturating_add(RETRY_SECONDS))
+}
+
+fn defer_operation_until(db: &dyn Db, operation_id: &str, deadline: i64) -> Result<(), Failure> {
     query(
         db,
         "UPDATE workspace_retirements SET retry_at=max(retry_at,?2)
          WHERE operation=?1 AND retired_at IS NOT NULL AND completed_at IS NULL",
-        &[
-            json!(operation_id),
-            json!(now.saturating_add(RETRY_SECONDS)),
-        ],
+        &[json!(operation_id), json!(deadline)],
     )?;
     Ok(())
 }
@@ -289,6 +292,41 @@ pub fn defer_object(db: &dyn Db, object: &PendingObject, now: i64) -> Result<(),
         ],
     )?;
     Ok(())
+}
+
+pub fn next_deadline(db: &dyn Db) -> Result<Option<i64>, Failure> {
+    Ok(query(
+        db,
+        "SELECT min(retry_at) AS deadline FROM workspace_retirements
+         WHERE retired_at IS NOT NULL AND completed_at IS NULL",
+        &[],
+    )?
+    .first()
+    .and_then(|row| row["deadline"].as_i64()))
+}
+
+/// Run under a write transaction before performing physical I/O.
+pub fn claim(db: &dyn Db, now: i64) -> Result<Vec<PendingObject>, Failure> {
+    const MAX_KEYS: usize = 8;
+    let mut claimed = Vec::new();
+    for (root, operation) in unfinished(db, now)? {
+        retire(db, &root, &operation, now)?;
+        let items = pending(db, &operation, now)?;
+        if items.is_empty() {
+            defer_operation(db, &operation, now)?;
+            continue;
+        }
+        for item in items.into_iter().take(MAX_KEYS - claimed.len()) {
+            defer_object(db, &item, now)?;
+            claimed.push(item);
+        }
+        if claimed.len() == MAX_KEYS {
+            // Yield the next batch to operations that still have an earlier due time.
+            defer_operation_until(db, &operation, now.saturating_add(1))?;
+            break;
+        }
+    }
+    Ok(claimed)
 }
 
 pub fn acknowledge(db: &dyn Db, object: &PendingObject, now: i64) -> Result<(), Failure> {
@@ -611,5 +649,70 @@ mod tests {
             .unwrap(),
             1
         );
+    }
+    #[test]
+    fn claims_bound_storage_work_and_recover_expired_attempts() {
+        let db = fixture();
+        let root = "a".repeat(32);
+        let operation = "b".repeat(32);
+        db.0.execute(
+            "INSERT INTO workspace_retirements(operation,root,expires_at,retired_at)
+             VALUES (?1,?2,1,2)",
+            rusqlite::params![operation, root],
+        )
+        .unwrap();
+        for index in 0..9 {
+            db.0.execute(
+                "INSERT INTO workspace_retirement_objects
+                 (operation,namespace,object_key,origin,record_id,digest,key_version)
+                 VALUES (?1,'artifact',?2,'fixture','record','digest',1)",
+                rusqlite::params![operation, format!("key-{index}")],
+            )
+            .unwrap();
+        }
+        assert_eq!(claim(&db, 10).unwrap().len(), 8);
+        assert!(claim(&db, 10).unwrap().is_empty());
+        assert_eq!(next_deadline(&db).unwrap(), Some(11));
+        assert_eq!(claim(&db, 11).unwrap().len(), 1);
+        assert!(claim(&db, 11).unwrap().is_empty());
+        assert_eq!(next_deadline(&db).unwrap(), Some(21));
+        assert!(claim(&db, 20).unwrap().is_empty());
+        assert_eq!(claim(&db, 21).unwrap().len(), 8);
+    }
+    #[test]
+    fn saturated_failing_family_yields_to_other_operations() {
+        let db = fixture();
+        for (index, count) in [(1, 256), (2, 1)] {
+            let operation = format!("{index:032x}");
+            let root = format!("{:032x}", index + 2);
+            db.0.execute(
+                "INSERT INTO workspace_retirements(operation,root,expires_at,retired_at)
+                 VALUES (?1,?2,1,2)",
+                rusqlite::params![operation, root],
+            )
+            .unwrap();
+            for key in 0..count {
+                db.0.execute(
+                    "INSERT INTO workspace_retirement_objects
+                     (operation,namespace,object_key,origin,record_id,digest,key_version)
+                     VALUES (?1,'artifact',?2,'fixture','record','digest',1)",
+                    rusqlite::params![operation, format!("key-{key}")],
+                )
+                .unwrap();
+            }
+        }
+        let healthy = format!("{:032x}", 2);
+        for now in 10..3610 {
+            // Every key in the larger family fails and retains its retry deadline.
+            if claim(&db, now)
+                .unwrap()
+                .iter()
+                .any(|object| object.operation == healthy)
+            {
+                assert_eq!(now, 11);
+                return;
+            }
+        }
+        panic!("healthy retirement starved behind failing keys");
     }
 }

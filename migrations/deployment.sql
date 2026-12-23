@@ -558,3 +558,32 @@ BEGIN
     INSERT INTO deployment_attachment_source_epochs VALUES (OLD.source_project,OLD.artifact,1)
     ON CONFLICT(project,artifact) DO UPDATE SET revision=revision+1;
 END;
+
+-- A sealed chat fence survives an ambiguous source retirement response.
+CREATE TABLE IF NOT EXISTS deployment_attachment_retirement_fences (
+    project TEXT NOT NULL, artifact TEXT NOT NULL, operation TEXT NOT NULL,
+    expires_at INTEGER, PRIMARY KEY(project,artifact)
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS deployment_attachment_retirement_insert
+BEFORE INSERT ON deployment_conversation_attachments
+WHEN EXISTS(SELECT 1 FROM deployment_attachment_retirement_fences f
+    WHERE f.project=NEW.source_project AND f.artifact=NEW.artifact
+      AND (f.expires_at IS NULL OR f.expires_at>unixepoch()))
+BEGIN SELECT RAISE(ABORT,'attachment source is retiring'); END;
+CREATE TRIGGER IF NOT EXISTS deployment_attachment_retirement_update
+BEFORE UPDATE ON deployment_conversation_attachments
+WHEN NEW.detached=0 AND EXISTS(SELECT 1 FROM deployment_attachment_retirement_fences f
+    WHERE f.project=NEW.source_project AND f.artifact=NEW.artifact
+      AND (f.expires_at IS NULL OR f.expires_at>unixepoch()))
+BEGIN SELECT RAISE(ABORT,'attachment source is retiring'); END;
+
+
+CREATE TABLE IF NOT EXISTS deployment_attachment_retirement_closed (
+    project TEXT NOT NULL,operation TEXT NOT NULL,PRIMARY KEY(project,operation)
+) STRICT;
+CREATE TRIGGER IF NOT EXISTS deployment_attachment_retirement_close
+BEFORE DELETE ON deployment_attachment_retirement_fences
+BEGIN
+    INSERT INTO deployment_attachment_retirement_closed VALUES(OLD.project,OLD.operation)
+    ON CONFLICT DO NOTHING;
+END;

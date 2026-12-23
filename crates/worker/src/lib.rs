@@ -24,11 +24,11 @@ mod ci_upload;
 mod conversation_attachments;
 mod workspace_artifacts;
 mod workspace_uploads;
-use tixology_domain::workspace_uploads as uploads;
 use tixology_domain::{
     deployment_projection_pending,
     ticket_archive_compaction::{self, CompactionAttempt, CompactionBatch, UploadFailure},
 };
+use tixology_domain::{workspace_retirement as retirement, workspace_uploads as uploads};
 
 mod deployment;
 mod federation;
@@ -526,6 +526,17 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
             async move {
                 let step = match step {
                     AuditStep::Project(step) => step,
+                    AuditStep::ChatFence {
+                        project,
+                        artifacts,
+                        operation,
+                        action,
+                    } => {
+                        return conversation_attachments::retirement_fence(
+                            env, &project, &artifacts, &operation, &action,
+                        )
+                        .await;
+                    }
                     AuditStep::Chat { project, artifact } => {
                         return conversation_attachments::observe_source(
                             env, &project, &artifact, now,
@@ -747,6 +758,9 @@ impl DurableObject for Project {
         let path = request.path();
         if path == "/attachment-delegation-operation" {
             return self.attachment_delegation_operation(request).await;
+        }
+        if path == "/attachment-retirement-fence" {
+            return self.attachment_retirement_fence(request).await;
         }
         if path == "/attachment-source-protection" {
             return self.attachment_source_protection(request).await;
@@ -1491,6 +1505,8 @@ impl DurableObject for Project {
         let due_targets = Rc::clone(&targets);
         let upload_cleanup = Rc::new(RefCell::new(Vec::new()));
         let due_uploads = Rc::clone(&upload_cleanup);
+        let retirement_cleanup = Rc::new(RefCell::new(Vec::new()));
+        let due_retirements = Rc::clone(&retirement_cleanup);
         self.storage
             .transaction(move |_| async move {
                 let db = Sqlite(&sql);
@@ -1570,6 +1586,10 @@ impl DurableObject for Project {
                     deadline.into_iter().chain(holds).chain(wakes).min()
                 };
                 due_uploads.replace(uploads::retire_due(&db, now).map_err(database_error)?);
+                due_retirements.replace(retirement::claim(&db, now).map_err(database_error)?);
+                let retirement_deadline = retirement::next_deadline(&db)
+                    .map_err(database_error)?
+                    .map(|deadline| deadline.max(now + 1));
                 let upload_deadline = uploads::next_deadline(&db)
                     .map_err(database_error)?
                     .map(|deadline| deadline.max(now + 1));
@@ -1581,6 +1601,7 @@ impl DurableObject for Project {
                     .into_iter()
                     .chain(archive_deadline.map(|deadline| deadline.max(now + 1)))
                     .chain(upload_deadline)
+                    .chain(retirement_deadline)
                     .chain(compaction_deadline(&db, now, compaction).map(|deadline| {
                         // Schedule a retry even if reservation fails after this transaction.
                         if deadline <= now + 1 {
@@ -1636,7 +1657,13 @@ impl DurableObject for Project {
                 workspace_uploads::collect(self, due).await;
             }
         };
-        futures_util::future::join3(archive, mirror, cleanup).await;
+        let retire = async {
+            let due = retirement_cleanup.take();
+            if !due.is_empty() {
+                workspace_uploads::collect_retirements(self, due).await;
+            }
+        };
+        futures_util::future::join4(archive, mirror, cleanup, retire).await;
         Response::ok("")
     }
 
@@ -1759,6 +1786,11 @@ fn project_deadline(db: &dyn Db, compaction: Option<i64>) -> Result<Option<i64>>
         .chain(ticket_archive_deadline(db, now))
         .chain(
             uploads::next_deadline(db)
+                .map_err(database_error)?
+                .map(|deadline| deadline.max(now + 1)),
+        )
+        .chain(
+            retirement::next_deadline(db)
                 .map_err(database_error)?
                 .map(|deadline| deadline.max(now + 1)),
         )

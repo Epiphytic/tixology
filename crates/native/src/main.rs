@@ -671,6 +671,21 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
                 tokio::task::spawn_blocking(move || {
                     let step = match step {
                         AuditStep::Project(step) => step,
+                        AuditStep::ChatFence {
+                            project,
+                            artifacts,
+                            operation,
+                            action,
+                        } => {
+                            return Ok(store
+                                .fence_conversation_source(
+                                    &project, &artifacts, &operation, &action,
+                                )
+                                .map(|()| tixology_domain::Reply {
+                                    status: 200,
+                                    body: serde_json::json!({}),
+                                }));
+                        }
                         AuditStep::Chat { project, artifact } => {
                             return Ok(store
                                 .observe_conversation_source(&project, &artifact, request.now)

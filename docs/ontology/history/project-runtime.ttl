@@ -2081,7 +2081,9 @@ tx:artifactRetentionAuditChange a tx:PullRequest ;
 tx:history tx:includes tx:workspaceRetirementChange .
 
 tx:workspaceRetirementChange a tx:PullRequest ;
-    tx:number 728 ; tx:state "open" ;
+    tx:number 728 ; tx:state "merged" ;
+    tx:mergeCommit commit:72a529811ef513cb137be87812d8f11074e7b49a ;
+    tx:mergedAt "2026-12-23T11:06:20Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/728> ;
     rdfs:label "feat(archive): stage source retirement and track outstanding storage keys" ;
     tx:workItem "HAC-16" ;
@@ -2106,3 +2108,37 @@ tx:workspaceRetirementChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/97f5aacb566e7cc0e282df888ec0afd48ccbdd27/migrations/0160_workspace_retirement.sql>,
         <https://github.com/Epiphytic/tixology/blob/97f5aacb566e7cc0e282df888ec0afd48ccbdd27/qa/workspace_retirement.py>,
         <https://github.com/Epiphytic/tixology/blob/97f5aacb566e7cc0e282df888ec0afd48ccbdd27/qa/artifact_retention_audit.py> .
+
+tx:history tx:includes tx:workspaceCollectionChange .
+
+tx:workspaceCollectionChange a tx:PullRequest ;
+    tx:number 729 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/729> ;
+    rdfs:label "feat(retention): collect eligible archive families after signed notice" ;
+    tx:workItem "HAC-16" ;
+    tx:follows tx:artifactRetentionAuditChange ;
+    tx:supersedes tx:workspaceRetirementChange ;
+    tx:affects tx:workspaceRetirement, tx:workspaceRetentionPreview, tx:artifactRetentionAudit, tx:conversationAttachments, tx:buildEvidence, tx:workspaceArtifactUploads, tx:repositoryOntologies ;
+    rdfs:comment "Replace the pause on eligible family collection with a separate administrator operation after notice. Protect required build evidence and check the receipt and ticket completion for optional uploads. Exclude exhausted running jobs with expired leases from active transcription blockers. Recover up to 16 abandoned seals per fresh attempt when an operation ID is lost. Fence project references and seal chat publication through source retirement. Retain receipts for uncertain outcomes. Schedule bounded cleanup independently so a failing family cannot monopolize storage claims. Record the merge of PR 728 and remove 16 redundant parent links with equivalent inverse partOf paths." ;
+    tx:verification "Signed URL collection took 376 ms on SQLite and 52 ms on local workerd. Checks covered replay, administrator recovery after expiry and terminal transcription. After collecting a 1,048,580-byte stream, quota fell without another write in 0.868 s and 1.244 s respectively. Six retirement tests passed, including a healthy claim on the next tick despite 256 failing keys. With a bad key and a lost acknowledgement, partial cleanup and quota release took 0.235 s and 0.274 s on SQLite and 0.674 s and 0.007 s on local workerd. The documented SPARQL query retained all 3,084 navigation pairs during link removal." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/729>,
+        <https://github.com/Epiphytic/tixology/blob/19d1a07433f2312eefcfc09c3ea55619e91c5600/crates/domain/src/artifact_links.rs>,
+        <https://github.com/Epiphytic/tixology/blob/19d1a07433f2312eefcfc09c3ea55619e91c5600/crates/domain/src/artifact_retention_audit.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/crates/domain/src/artifact_retention_audit.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/crates/domain/src/iam_conversation_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/crates/domain/src/workspace_retention.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/crates/domain/src/workspace_retirement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/crates/native/src/ci_archive/streaming.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/crates/native/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/crates/native/src/store.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/crates/worker/src/conversation_attachments.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/crates/worker/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/crates/worker/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/c1027f331eabf958ab0c9a62b0285dcb096ab6f3/docs/workspace-artifact-retention.md>,
+        <https://github.com/Epiphytic/tixology/blob/19d1a07433f2312eefcfc09c3ea55619e91c5600/migrations/0161_workspace_collection.sql>,
+        <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/migrations/deployment.sql>,
+        <https://github.com/Epiphytic/tixology/blob/19d1a07433f2312eefcfc09c3ea55619e91c5600/qa/artifact_retention_audit.py>,
+        <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/qa/artifact_retention_audit.py>,
+        <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/qa/workspace_collection_cleanup.py>,
+        <https://github.com/Epiphytic/tixology/blob/ab9b91bcd3fae497c3e9e4dd9834a6aa04622f1f/qa/workspace_retirement_reaper.py> .
