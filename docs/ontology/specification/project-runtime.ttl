@@ -1418,3 +1418,26 @@ tx:artifactRetentionAudit a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0159_artifact_retention_audits.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/artifact_retention_audit.py> .
+
+tx:workspaceRetentionPreview tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_retirement.py> ;
+    rdfs:comment "Keep source retirement separate from preview and audit. Neither operation starts retirement or published object cleanup." .
+
+tx:workspaceRetirement a tx:Capability ;
+    rdfs:label "Guard source families during staged retirement" ;
+    tx:partOf tx:workspaceRetentionPreview ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/workspace-artifact-retention.md#verify-source-retirement-across-restarts> ;
+    rdfs:comment "Only the source can initiate an internal family lock. Return HTTP 409 on direct access during a live provisional lock and 404 after retirement. Omit affected catalog entries and ticket attachments while preserving unrelated links. Keep the bytes charged across restarts until storage acknowledges every recorded archive key, including earlier write attempts." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/artifact_links.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_artifacts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_retention.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_retirement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_transcription.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/ci_archive.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/native/src/ci_archive/streaming.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/workspace_artifacts.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/workspace_uploads.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0160_workspace_retirement.sql> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_retirement.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_retirement.rs> .

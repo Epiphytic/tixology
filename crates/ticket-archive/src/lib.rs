@@ -247,6 +247,19 @@ impl ArchiveKeyRing {
             .ok_or(ArchiveError::MissingKey)
     }
 
+    /// Verify an exact durable pointer under its original key version without reading payload bytes.
+    pub fn verify_reference(
+        &self,
+        record: &ArchiveRecord,
+        reference: &ObjectReference,
+    ) -> Result<(), ArchiveError> {
+        let key = self.read_key(reference)?;
+        if key.object_reference(&record.binding(key.version)?) != *reference {
+            return Err(ArchiveError::Integrity);
+        }
+        Ok(())
+    }
+
     /// Determine the active storage reference before an authorized write.
     pub fn reference(&self, record: &ArchiveRecord) -> Result<ObjectReference, ArchiveError> {
         let key = self.active_key()?;

@@ -100,9 +100,20 @@ impl Archive {
                 artifacts::Prepared::Write(pending) => {
                     let record = require!(pending.record());
                     let reference = require!(
+                        self.keys
+                            .reference(&record)
+                            .map_err(|_| artifacts::unavailable())
+                    );
+                    require!(phase!(true, |db, now| {
+                        pending.reserve(db, &request, now, credential_expiry, &reference)
+                    }));
+                    let written = require!(
                         ready(put_verified(&store, &self.keys, &record, &pending.bytes))
                             .and_then(|result| result.map_err(|_| artifacts::unavailable()))
                     );
+                    if written != reference {
+                        return Ok(Err(artifacts::unavailable()));
+                    }
                     Ok(phase!(true, |db, now| {
                         pending.commit(db, &request, now, credential_expiry, &reference)
                     }))

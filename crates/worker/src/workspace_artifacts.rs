@@ -34,6 +34,7 @@ enum Archived {
 async fn archive_io(
     project: &Project,
     prepared: Prepared,
+    reservation: Option<&tixology_ticket_archive::ObjectReference>,
 ) -> std::result::Result<Archived, Failure> {
     match prepared {
         Prepared::Reply(_) => Err(artifacts::unavailable()),
@@ -44,6 +45,12 @@ async fn archive_io(
                 .ok_or_else(artifacts::unavailable)?;
             let adapter = ArchiveBucket::with_key_ring(&bucket, &keys);
             let record = write.record()?;
+            let expected = keys
+                .reference(&record)
+                .map_err(|_| artifacts::unavailable())?;
+            if Some(&expected) != reservation {
+                return Err(artifacts::unavailable());
+            }
             let verified = deadline(adapter.put_verified(&record, &write.bytes)).await?;
             Ok(Archived::Write(write, verified.reference().clone()))
         }
@@ -103,8 +110,34 @@ pub(super) async fn dispatch(
         Ok(pending) => pending,
         Err(error) => return failure_response(error),
     };
+    let reservation = if let Prepared::Write(write) = &pending {
+        let prepared = (|| {
+            let version =
+                archive::ci_upload_version(&project.env).ok_or_else(artifacts::unavailable)?;
+            let (_, keys) = archive::ci_upload_storage(&project.env, version)
+                .ok_or_else(artifacts::unavailable)?;
+            let reference = keys
+                .reference(&write.record()?)
+                .map_err(|_| artifacts::unavailable())?;
+            let now = js_sys::Date::now() as i64 * 1000;
+            write.reserve(
+                &db,
+                &input.to_domain(now / 1_000_000),
+                now,
+                input.credential_expires_at,
+                &reference,
+            )?;
+            Ok(reference)
+        })();
+        match prepared {
+            Ok(reference) => Some(reference),
+            Err(error) => return failure_response(error),
+        }
+    } else {
+        None
+    };
     drop(order);
-    let archived = match archive_io(project, pending).await {
+    let archived = match archive_io(project, pending, reservation.as_ref()).await {
         Ok(archived) => archived,
         Err(error) => return failure_response(error),
     };

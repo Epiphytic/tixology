@@ -220,6 +220,11 @@ fn public_url(input: &str) -> Result<String, Failure> {
 }
 
 pub(super) fn lookup(operation: &Operation<'_>, id: &str) -> Result<Option<Stored>, Failure> {
+    crate::workspace_retirement::guard(operation.db, id, operation.req.now)?;
+    lookup_storage(operation, id)
+}
+
+fn lookup_storage(operation: &Operation<'_>, id: &str) -> Result<Option<Stored>, Failure> {
     operation
         .query(
             "SELECT id,owner,origin,created_at,provenance,url,media_type,size,sha256,retention_policy,object_key,key_version,media,media_options,transcript_job,transcript_generation,transcript_source,transcript_source_digest
@@ -355,7 +360,7 @@ pub(super) fn retention_target(
     operation: &Operation<'_>,
     id: &str,
 ) -> Result<RetentionTarget, Failure> {
-    let stored = lookup(operation, id)?.ok_or_else(missing)?;
+    let stored = lookup_storage(operation, id)?.ok_or_else(missing)?;
     authorize_transcript(operation, &stored.metadata)?;
     crate::build_evidence::retention_visible(operation, id)?;
     Ok(RetentionTarget {
@@ -443,12 +448,16 @@ pub fn prepare(
         }
         let mut rows = operation.query(
             "SELECT id,owner,origin,created_at,provenance,url,media_type,size,sha256,retention_policy,media,media_options,transcript_job,transcript_generation,transcript_source,transcript_source_digest
-             FROM workspace_artifacts WHERE id>?1
+             FROM workspace_artifacts WHERE id>?1 AND id NOT IN (
+               SELECT m.artifact FROM workspace_retirement_members m JOIN workspace_retirements r USING(operation)
+               WHERE r.retired_at IS NOT NULL OR r.expires_at>?2)
              UNION ALL
              SELECT id,owner,origin,created_at,provenance,NULL,media_type,size,sha256,retention_policy,media,media_options,NULL,NULL,NULL,NULL
-             FROM workspace_uploads WHERE id>?1 AND state='published'
+             FROM workspace_uploads WHERE id>?1 AND state='published' AND id NOT IN (
+               SELECT m.artifact FROM workspace_retirement_members m JOIN workspace_retirements r USING(operation)
+               WHERE r.retired_at IS NOT NULL OR r.expires_at>?2)
              ORDER BY id LIMIT 101",
-            &[json!(id)],
+            &[json!(id),json!(req.now)],
         )?;
         let more = rows.len() > 100;
         rows.truncate(100);
@@ -541,6 +550,7 @@ pub fn prepare(
 }
 
 fn register(operation: &Operation<'_>, id: &str, project_url: &str) -> Result<Prepared, Failure> {
+    crate::workspace_retirement::guard(operation.db, id, operation.req.now)?;
     if crate::workspace_uploads::claimed(operation.db, id)? {
         return Err(mismatch());
     }
@@ -651,6 +661,61 @@ impl Write {
         .map_err(|_| unavailable())
     }
 
+    pub fn reserve(
+        &self,
+        db: &dyn Db,
+        req: &Request,
+        now_micros: i64,
+        expiry: Option<i64>,
+        reference: &ObjectReference,
+    ) -> Result<(), Failure> {
+        let operation = operation(db, req, &self.project, now_micros, expiry)?;
+        authorize(&operation, WRITE)?;
+        if self.committed(&operation, reference)?.is_some() {
+            return Ok(());
+        }
+        if let Some(proof) = &self.proof {
+            crate::workspace_transcription::publication_current(
+                &operation,
+                &self.metadata.id,
+                proof,
+            )?;
+        }
+        if crate::build_evidence::reserved(&operation, &self.metadata.id)?
+            || self.proof.is_none()
+                && crate::workspace_transcription::reserved(&operation, &self.metadata.id)?
+        {
+            return Err(mismatch());
+        }
+        let options = media_options(&self.metadata)?;
+        self.reservation(req, &options, reference)?
+            .reserve(db, operation.req.now)
+    }
+
+    fn reservation<'a>(
+        &'a self,
+        req: &'a Request,
+        options: &'a crate::workspace_media::Options,
+        reference: &'a ObjectReference,
+    ) -> Result<crate::workspace_retirement::WriteReservation<'a>, Failure> {
+        Ok(crate::workspace_retirement::WriteReservation {
+            artifact: &self.metadata.id,
+            source: self
+                .metadata
+                .transcript_source
+                .as_deref()
+                .or(options.source_id.as_deref()),
+            owner: &req.principal,
+            origin: &self.metadata.origin,
+            digest: self
+                .metadata
+                .sha256
+                .as_deref()
+                .ok_or_else(Failure::internal)?,
+            reference,
+        })
+    }
+
     pub fn commit(
         self,
         db: &dyn Db,
@@ -661,6 +726,9 @@ impl Write {
     ) -> Result<Reply, Failure> {
         let operation = operation(db, req, &self.project, now_micros, expiry)?;
         authorize(&operation, WRITE)?;
+        if let Some(reply) = self.committed(&operation, reference)? {
+            return Ok(reply);
+        }
         if let Some(proof) = &self.proof {
             crate::workspace_transcription::publication_current(
                 &operation,
@@ -669,12 +737,32 @@ impl Write {
             )?;
         }
         let options = media_options(&self.metadata)?;
+        self.reservation(req, &options, reference)?
+            .require(db, operation.req.now)?;
         let inspection = inspection(&self.metadata)?.ok_or_else(Failure::internal)?;
         validate_derivative(&operation, &self.metadata, &options, &inspection)?;
         if options.source_id.is_some() {
             preview_capacity(&operation, &self.metadata.id, self.bytes.len())?;
         }
         insert(&operation, &self.metadata, Some(reference))
+    }
+
+    fn committed(
+        &self,
+        operation: &Operation<'_>,
+        reference: &ObjectReference,
+    ) -> Result<Option<Reply>, Failure> {
+        let Some(stored) = lookup(operation, &self.metadata.id)? else {
+            return Ok(None);
+        };
+        if !same_registration(&stored.metadata, &self.metadata)
+            || stored.object_key.as_ref() != Some(&reference.key)
+            || stored.key_version != Some(reference.key_version)
+        {
+            return Err(mismatch());
+        }
+        authorize_transcript(operation, &stored.metadata)?;
+        Ok(Some(downloadable(&stored)))
     }
 }
 
@@ -888,6 +976,7 @@ mod tests {
             include_str!("../../../migrations/0152_workspace_media.sql"),
             include_str!("../../../migrations/0153_build_evidence.sql"),
             include_str!("../../../migrations/0154_workspace_transcription.sql"),
+            include_str!("../../../migrations/0160_workspace_retirement.sql"),
             "INSERT INTO ticket_ci_runs VALUES ('run');"
         ))
         .unwrap();

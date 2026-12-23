@@ -93,6 +93,7 @@ pub(super) fn dispatch(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Fail
                 return Err(Failure::new(404, "artifact not found"));
             }
             artifacts::authorize(op, READ)?;
+            crate::workspace_retirement::guard(op.db, id, op.req.now)?;
             let target = artifacts::retention_target(op, id)?;
             if op.req.method != "GET" {
                 artifacts::authorize(op, WRITE)?;

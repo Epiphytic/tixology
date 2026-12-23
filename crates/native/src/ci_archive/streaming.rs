@@ -89,6 +89,17 @@ impl Archive {
         .fence(key)
     }
 
+    /// Internal adapter for the future attested retirement collector.
+    #[allow(dead_code)]
+    pub(crate) fn fence_retirement_object(
+        &self,
+        pending: &tixology_domain::workspace_retirement::PendingObject,
+    ) -> Result<(), tixology_domain::Failure> {
+        let (namespace, key) = pending.verify(&self.keys)?;
+        self.fence_workspace(namespace, key)
+            .map_err(|_| uploads::unavailable())
+    }
+
     pub(crate) fn fence_upload(&self, key: &str) -> bool {
         self.fence_workspace(WorkspaceNamespace::Upload, key)
             .is_ok()
