@@ -253,3 +253,17 @@ CREATE TABLE IF NOT EXISTS deployment_devices (
     FOREIGN KEY(generation, grant_id) REFERENCES deployment_grants(generation, id)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS deployment_devices_owner ON deployment_devices(owner, enrolled_at);
+
+CREATE TABLE IF NOT EXISTS deployment_human_owners (
+    owner TEXT PRIMARY KEY NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS deployment_human_home_devices (
+    device TEXT PRIMARY KEY NOT NULL REFERENCES deployment_devices(device),
+    owner TEXT NOT NULL REFERENCES deployment_human_owners(owner)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS deployment_human_homes (
+    owner TEXT PRIMARY KEY NOT NULL,
+    project TEXT UNIQUE NOT NULL
+) STRICT;

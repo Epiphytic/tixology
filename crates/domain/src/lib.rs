@@ -18,9 +18,9 @@ mod deployment;
 pub use deployment::{
     DEPLOYMENT_MIGRATION, DeploymentProgress, DeploymentSnapshot, DeploymentVersion,
     applied_deployment_version, apply_deployment_page, authorize_deployment_bootstrap,
-    deployment_projection_pending, deployment_snapshot, deployment_snapshot_page,
-    deployment_snapshot_since, deployment_version, dispatch_deployment, reconcile_deployment,
-    require_legacy_authority, require_passkey_signer,
+    authorize_human_home, deployment_projection_pending, deployment_snapshot,
+    deployment_snapshot_page, deployment_snapshot_since, deployment_version, dispatch_deployment,
+    is_human_home_project, reconcile_deployment, require_legacy_authority, require_passkey_signer,
 };
 mod archive_consumers;
 mod claim_eligibility;
@@ -799,6 +799,27 @@ fn dispatch_route(
             return operation
                 .inspect_proposal(id)
                 .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["workspace", "mount", grant]) => {
+            let scope = req
+                .route
+                .strip_prefix(path)
+                .and_then(|query| query.strip_prefix("?scope="))
+                .filter(|scope| tixology::validate_path(scope).is_ok())
+                .ok_or_else(forest::not_found)?;
+            validate_id(grant).map_err(|_| forest::not_found())?;
+            let grant = operation
+                .live_grant(grant)?
+                .filter(|grant| {
+                    grant.recipient == req.principal
+                        && scope.starts_with(&grant.branch)
+                        && grant.actions & authority::READ != 0
+                })
+                .ok_or_else(forest::not_found)?;
+            return Ok(Reply {
+                status: 200,
+                body: json!({"grant":grant.id, "scope":scope}),
+            });
         }
         ("GET", ["nodes", id, "external-references"]) => {
             return operation

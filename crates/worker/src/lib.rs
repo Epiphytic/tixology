@@ -377,6 +377,26 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
         }
     }
 
+    if !deployment && tixology_domain::is_human_home_project(project) {
+        if root.is_none() {
+            return error_response("route not found", 404);
+        }
+        let access = deployment::HomeAccess {
+            project: project.into(),
+            principal: principal.clone(),
+        };
+        let check = Request::new_with_init(
+            "https://project.internal/home-access",
+            RequestInit::new()
+                .with_method(Method::Post)
+                .with_body(Some(serde_json::to_string(&access)?.into())),
+        )?;
+        let response = deployment_fetch(&env, check).await?;
+        if response.status_code() != 200 {
+            return Ok(response);
+        }
+    }
+
     // This envelope is sent only through the private PROJECTS binding.
     #[cfg(feature = "storage-probe")]
     let probe = config("TIXOLOGY_LOCAL_SPIKE").as_deref() == Some("1")
@@ -456,11 +476,18 @@ async fn fetch_request(mut request: Request, env: Env) -> Result<Response> {
         };
     }
     let internal = Request::new_with_init("https://project.internal/", &init)?;
-    env.durable_object("PROJECTS")?
+    let mut response = env
+        .durable_object("PROJECTS")?
         .id_from_name(project)?
         .get_stub()?
         .fetch_with_request(internal)
-        .await
+        .await?;
+    if tixology_domain::is_human_home_project(project) || route.starts_with("workspace/mount/") {
+        response
+            .headers_mut()
+            .set("Cache-Control", "private, no-store")?;
+    }
+    Ok(response)
 }
 
 fn error_response(message: &str, status: u16) -> Result<Response> {

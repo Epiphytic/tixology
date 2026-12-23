@@ -25,9 +25,11 @@ if (location.hash) history.replaceState(null, "", "/v1/deployment/request");
   <div class="actions">
     <button id="connect" type="button">Connect browser signer</button>
     <button id="passkey" type="button">Sign in with a passkey</button>
+    <button id="open-home" type="button">Open private home</button>
     <button id="logout" type="button" hidden>Sign out</button>
   </div>
   <p id="session"></p>
+  <p id="home" hidden>Home project <output id="home-project"></output></p>
 </section>
 <nav aria-label="Project access">
   <button id="show-create" type="button" aria-controls="create">Request access</button>

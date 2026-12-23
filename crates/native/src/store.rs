@@ -284,6 +284,22 @@ impl Store {
         })?
     }
 
+    pub(crate) fn authorize_home(&self, project: &str, principal: &str) -> Result<(), Failure> {
+        let cold = self
+            .cold_root
+            .as_deref()
+            .ok_or_else(|| project_failure(404, "route not found"))?;
+        self.authority_transaction(|db| {
+            tixology_domain::authorize_human_home(
+                db,
+                cold,
+                project,
+                principal,
+                crate::unix_seconds(),
+            )
+        })
+    }
+
     fn deployment_snapshot(
         &self,
         project: &str,

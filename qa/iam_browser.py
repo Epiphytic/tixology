@@ -152,6 +152,23 @@ def exercise(browser, origin, signer):
         reviewer_page = operator.new_page()
         reviewer_page.add_init_script("Date.now = (() => { const real = Date.now; return () => real() + 30_000; })();")
         register_passkey(reviewer_page, operator, signer, origin, reviewer)
+        assert reviewer_page.goto(origin + PAGE).ok
+        reviewer_page.locator("#account").fill(enter_npub(reviewer))
+        reviewer_page.get_by_role("button", name="Open private home").click()
+        sign_manually(reviewer_page, signer, origin, 2)
+        sign_manually(reviewer_page, signer, origin, 2)
+        expect(reviewer_page.locator("#home")).to_be_visible()
+        project = reviewer_page.locator("#home-project").inner_text()
+        assert project.startswith("home-")
+        reviewer_page.locator("#account").fill(enter_npub(requester))
+        expect(reviewer_page.locator("#home")).to_be_hidden()
+        expect(reviewer_page.locator("#home-project")).to_be_empty()
+        reviewer_page.locator("#account").fill(enter_npub(reviewer))
+        reviewer_page.get_by_role("button", name="Open private home").click()
+        sign_manually(reviewer_page, signer, origin, 2)
+        sign_manually(reviewer_page, signer, origin, 2)
+        expect(reviewer_page.locator("#home-project")).to_have_text(project)
+        assert reviewer_page.goto(origin + "/passkeys").ok
         page = applicant.new_page()
         signatures = install_browser_signer(page, signer, origin, requester, 3)
         assert page.goto(origin + PAGE).ok

@@ -22,6 +22,7 @@ let confirmation;
 let decisionAttempt;
 let proposalRevision = 0;
 let busy = false;
+let homeAccountVersion = 0;
 
 function select(mode) {
   for (const name of ["create", "review"]) {
@@ -50,6 +51,7 @@ window.addEventListener("pagehide", () => {
   closeManual();
   resetReview();
   clearRequest();
+  clearHome();
   proof = undefined;
   byId("code").value = "";
   byId("link-ready").hidden = true;
@@ -192,6 +194,7 @@ button("passkey", async () => {
 });
 
 button("logout", async () => {
+  clearHome();
   await passkeyApi("logout", "POST");
   connected = undefined;
   accountField.value = "";
@@ -202,9 +205,32 @@ button("logout", async () => {
 });
 
 accountField.addEventListener("input", () => {
+  clearHome();
   connected = undefined;
   resetReview();
   clearRequest();
+});
+
+function clearHome() {
+  homeAccountVersion += 1;
+  byId("home").hidden = true;
+  byId("home-project").textContent = "";
+}
+
+button("open-home", async () => {
+  await initialSession;
+  clearHome();
+  const version = homeAccountVersion;
+  const account = selectedAccount();
+  const home = await authorized("POST", "/v1/deployment/home", undefined, account);
+  if (version !== homeAccountVersion || selectedAccount() !== account) return;
+  if (!/^home-[0-9a-f]{32}$/.test(home.project) || !hexKey.test(home.owner)) {
+    throw new Error("Private home unavailable.");
+  }
+  await authorized("POST", "/projects/" + home.project + "/bootstrap", undefined, account);
+  if (version !== homeAccountVersion || selectedAccount() !== account) return;
+  byId("home-project").textContent = home.project;
+  byId("home").hidden = false;
 });
 
 function manualAuthorization(method, url, body) {
