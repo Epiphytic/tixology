@@ -27,3 +27,11 @@ CREATE TABLE artifact_link_outbox (
 ) STRICT;
 
 CREATE TABLE artifact_link_tombstones (key TEXT PRIMARY KEY NOT NULL) STRICT;
+
+-- A preparation is written only after the source and destination checks.
+CREATE TABLE artifact_link_preparations (
+    key TEXT NOT NULL,
+    source_project TEXT NOT NULL,
+    artifact TEXT NOT NULL,
+    PRIMARY KEY (key,source_project,artifact)
+) STRICT;

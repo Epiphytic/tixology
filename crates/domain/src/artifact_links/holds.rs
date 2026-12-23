@@ -45,21 +45,7 @@ pub(super) fn source(op: &Operation<'_>, action: &str) -> Result<Reply, Failure>
     match action {
         "reserve" => {
             crate::workspace_artifacts::link_metadata(op, &hold.artifact, true)?;
-            op.query(
-                "INSERT INTO artifact_source_holds(artifact,destination,key)
-                      VALUES (?1,?2,?3) ON CONFLICT DO NOTHING",
-                args,
-            )?;
-            if op
-                .query(
-                    "SELECT 1 FROM artifact_source_holds WHERE artifact=?1 AND destination=?2
-                         AND key=?3 AND state!='released'",
-                    args,
-                )?
-                .is_empty()
-            {
-                return Err(Failure::new(409, "artifact link ID already used"));
-            }
+            reserve(op, args)?;
         }
         "confirmed" => {
             op.query(
@@ -70,8 +56,9 @@ pub(super) fn source(op: &Operation<'_>, action: &str) -> Result<Reply, Failure>
         }
         "released" => {
             op.query(
-                "UPDATE artifact_source_holds SET state='released'
-                      WHERE artifact=?1 AND destination=?2 AND key=?3 AND state!='released'",
+                "INSERT INTO artifact_source_holds(artifact,destination,key,state)
+                      VALUES (?1,?2,?3,'released')
+                      ON CONFLICT(artifact,destination,key) DO UPDATE SET state='released'",
                 args,
             )?;
         }
@@ -81,6 +68,25 @@ pub(super) fn source(op: &Operation<'_>, action: &str) -> Result<Reply, Failure>
         status: 200,
         body: json!({}),
     })
+}
+
+fn reserve(op: &Operation<'_>, args: &[Value]) -> Result<(), Failure> {
+    op.query(
+        "INSERT INTO artifact_source_holds(artifact,destination,key)
+                      VALUES (?1,?2,?3) ON CONFLICT DO NOTHING",
+        args,
+    )?;
+    if op
+        .query(
+            "SELECT 1 FROM artifact_source_holds WHERE artifact=?1 AND destination=?2
+                         AND key=?3 AND state!='released'",
+            args,
+        )?
+        .is_empty()
+    {
+        return Err(Failure::new(409, "artifact link ID already used"));
+    }
+    Ok(())
 }
 
 pub(super) fn tombstoned(op: &Operation<'_>, key: &str) -> Result<bool, Failure> {
@@ -122,25 +128,97 @@ pub(super) struct Message {
 }
 
 pub(super) fn outbox(op: &Operation<'_>, key: &str) -> Result<Reply, Failure> {
-    let body = if op.req.method == "GET" {
-        json!(op.query(
+    let item: Message = op.parse()?;
+    let args = &[json!(key), json!(item.source_project), json!(item.artifact)];
+    let body = if op.req.method == "POST" {
+        op.query(
             "SELECT source_project,artifact,state FROM artifact_link_outbox
-                  WHERE key=?1 AND delivered=0 ORDER BY source_project,artifact LIMIT 16",
-            &[json!(key)]
-        )?)
+                  WHERE key=?1 AND source_project=?2 AND artifact=?3 AND delivered=0",
+            args,
+        )?
+        .pop()
+        .unwrap_or(Value::Null)
     } else {
-        let item: Message = op.parse()?;
         op.query(
             "UPDATE artifact_link_outbox SET delivered=1
                   WHERE key=?1 AND source_project=?2 AND artifact=?3 AND state=?4",
             &[
-                json!(key),
-                json!(item.source_project),
-                json!(item.artifact),
+                args[0].clone(),
+                args[1].clone(),
+                args[2].clone(),
                 json!(item.state),
             ],
         )?;
         Value::Null
     };
     Ok(Reply { status: 200, body })
+}
+
+pub(super) fn prepared(op: &Operation<'_>, key: &str, link: &Value) -> Result<bool, Failure> {
+    Ok(!op.query(
+        "SELECT 1 FROM artifact_link_preparations WHERE key=?1 AND source_project=?2 AND artifact=?3",
+        &[json!(key),link["source_project"].clone(),link["artifact"].clone()],
+    )?.is_empty())
+}
+
+pub(super) fn prepare(op: &Operation<'_>, key: &str, link: &Value) -> Result<(), Failure> {
+    op.query(
+        "INSERT INTO artifact_link_preparations(key,source_project,artifact)
+         VALUES (?1,?2,?3) ON CONFLICT DO NOTHING",
+        &[
+            json!(key),
+            link["source_project"].clone(),
+            link["artifact"].clone(),
+        ],
+    )?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::authority::rdf_validation_tests::Sqlite;
+    use rusqlite::Connection;
+
+    #[test]
+    fn released_preparation_fences_late_source_admission() {
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        db.0.execute_batch(concat!(
+            "CREATE TABLE workspace_uploads(id TEXT,state TEXT);
+             CREATE TABLE build_evidence(id TEXT,kind TEXT);",
+            include_str!("../../../../migrations/0156_artifact_source_holds.sql")
+        ))
+        .unwrap();
+        let hold = Identity {
+            artifact: "1".repeat(32),
+            destination: "destination".into(),
+            key: "2".repeat(64),
+        };
+        let req = Request {
+            method: "POST".into(),
+            route: "/_artifact-links/hold/released".into(),
+            body: serde_json::to_vec(&hold).unwrap(),
+            principal: "authorized".into(),
+            event_id: "fixture".into(),
+            valid_until: 100,
+            now: 50,
+            operator: "operator".into(),
+        };
+        let op = Operation::new(&db, &req, "source", 50_000_000);
+        let args = &[
+            json!(hold.artifact),
+            json!(hold.destination),
+            json!(hold.key),
+        ];
+        source(&op, "released").unwrap();
+        source(&op, "released").unwrap();
+        assert_eq!(reserve(&op, args).unwrap_err().status, 409);
+        // Confirmation replay cannot resurrect released custody.
+        source(&op, "confirmed").unwrap();
+        assert_eq!(
+            op.query("SELECT state FROM artifact_source_holds", &[])
+                .unwrap()[0]["state"],
+            "released"
+        );
+    }
 }

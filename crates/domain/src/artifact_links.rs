@@ -241,17 +241,26 @@ where
         let mut step = Step::new(destination, "POST", format!("{internal}/reconcile"));
         step.body = request.body.clone();
         let reply = dispatch(step).await?;
-        settle(dispatch, destination, &key).await?;
+        let (intent, _) = parse_target(&request.body, node)?;
+        settle(
+            dispatch,
+            destination,
+            &key,
+            &intent.source_project,
+            &intent.artifact,
+        )
+        .await?;
         return Ok(reply);
     }
     if method == "PUT" {
         let (intent, _) = parse_target(&request.body, node)?;
+        source(dispatch, &intent.source_project, &intent.artifact, true).await?;
         let mut preflight = Step::new(destination, "POST", format!("{internal}/prepare"));
         preflight.body = request.body.clone();
         dispatch(preflight).await?;
         validate_source(&intent.source_project, &intent.artifact)?;
         let hold = holds::Identity {
-            artifact: intent.artifact,
+            artifact: intent.artifact.clone(),
             destination: destination.into(),
             key: key.clone(),
         };
@@ -267,7 +276,14 @@ where
         let mut write = Step::new(destination, "PUT", internal);
         write.body = request.body.clone();
         let reply = dispatch(write).await?;
-        let _ = settle(dispatch, destination, &key).await;
+        let _ = settle(
+            dispatch,
+            destination,
+            &key,
+            &intent.source_project,
+            &intent.artifact,
+        )
+        .await;
         return Ok(reply);
     }
     if !request.body.is_empty() && (method != "DELETE" || node.is_none()) {
@@ -276,8 +292,22 @@ where
     if method == "DELETE" {
         let mut write = Step::new(destination, "DELETE", internal);
         write.body = request.body.clone();
-        let reply = dispatch(write).await?;
-        let _ = settle(dispatch, destination, &key).await;
+        let mut reply = dispatch(write).await?;
+        let address = reply
+            .body
+            .as_object_mut()
+            .and_then(|value| value.remove("_release"));
+        if let Some(address) = address {
+            let link: Link = serde_json::from_value(address).map_err(|_| Failure::internal())?;
+            let _ = settle(
+                dispatch,
+                destination,
+                &key,
+                &link.source_project,
+                &link.artifact,
+            )
+            .await;
+        }
         return Ok(reply);
     }
     let lookup = dispatch(Step::new(destination, "GET", internal)).await?;
@@ -294,25 +324,36 @@ where
     }
 }
 
-async fn settle<F, Fut>(dispatch: &mut F, destination: &str, key: &str) -> Result<(), Failure>
+async fn settle<F, Fut>(
+    dispatch: &mut F,
+    destination: &str,
+    key: &str,
+    source_project: &str,
+    artifact: &str,
+) -> Result<(), Failure>
 where
     F: FnMut(Step) -> Fut,
     Fut: Future<Output = Result<Reply, Failure>>,
 {
     let route = format!("{PREFIX}/outbox/{key}");
-    let pending = dispatch(Step::new(destination, "GET", route.clone()))
-        .await?
-        .body;
-    let pending: Vec<holds::Message> =
-        serde_json::from_value(pending).map_err(|_| Failure::internal())?;
-    for item in pending {
+    let mut lookup = Step::new(destination, "POST", route.clone());
+    lookup.body = serde_json::to_vec(&holds::Message {
+        source_project: source_project.into(),
+        artifact: artifact.into(),
+        state: String::new(),
+    })
+    .map_err(|_| Failure::internal())?;
+    let pending = dispatch(lookup).await?.body;
+    if !pending.is_null() {
+        let item: holds::Message =
+            serde_json::from_value(pending).map_err(|_| Failure::internal())?;
         let hold = holds::Identity {
             artifact: item.artifact.clone(),
             destination: destination.into(),
             key: key.into(),
         };
         dispatch(hold.step(&item.source_project, &item.state)?).await?;
-        let mut ack = Step::new(destination, "POST", route.clone());
+        let mut ack = Step::new(destination, "PUT", route);
         ack.body = serde_json::to_vec(&item).map_err(|_| Failure::internal())?;
         dispatch(ack).await?;
     }
@@ -689,6 +730,7 @@ fn coordinate_destination(
     let same_source = existing.as_ref().is_some_and(|value| {
         value["source_project"] == intent.source_project && value["artifact"] == intent.artifact
     });
+    let link = json!({"source_project":intent.source_project,"artifact":intent.artifact});
     if action == "prepare" {
         if holds::tombstoned(op, &key)?
             || existing
@@ -697,6 +739,7 @@ fn coordinate_destination(
         {
             return Err(Failure::new(409, "artifact link ID already used"));
         }
+        holds::prepare(op, &key, &link)?;
         return Ok(Reply {
             status: 200,
             body: json!({}),
@@ -718,12 +761,9 @@ fn coordinate_destination(
         }
         "released"
     };
-    holds::record(
-        op,
-        &key,
-        &json!({"source_project":intent.source_project,"artifact":intent.artifact}),
-        state,
-    )?;
+    if same_source || holds::prepared(op, &key, &link)? {
+        holds::record(op, &key, &link, state)?;
+    }
     Ok(Reply {
         status: 200,
         body: json!({"id":id,"state":state}),
@@ -741,17 +781,24 @@ fn linked_write(op: &Operation<'_>, node: Option<&str>, id: &str) -> Result<Repl
     } else {
         None
     };
-    let reply = match node {
+    let mut reply = match node {
         Some(node) => mutate(op, node, id)?,
         None => graph_link(op, id, false)?,
     };
     let link = previous_graph.as_ref().unwrap_or(&reply.body);
-    holds::record(
-        op,
-        &key,
-        link,
-        if deleting { "released" } else { "confirmed" },
-    )?;
+    if !deleting || holds::prepared(op, &key, link)? {
+        holds::record(
+            op,
+            &key,
+            link,
+            if deleting { "released" } else { "confirmed" },
+        )?;
+        if deleting {
+            let release =
+                json!({"source_project":link["source_project"],"artifact":link["artifact"]});
+            reply.body["_release"] = release;
+        }
+    }
     Ok(reply)
 }
 
@@ -796,7 +843,7 @@ pub(super) fn local(op: &Operation<'_>, parts: &[&str]) -> Result<Reply, Failure
             })
         }
         ("POST", ["_artifact-links", "hold", action]) => holds::source(op, action),
-        ("GET" | "POST", ["_artifact-links", "outbox", key]) => holds::outbox(op, key),
+        ("POST" | "PUT", ["_artifact-links", "outbox", key]) => holds::outbox(op, key),
         ("PUT" | "DELETE", ["_artifact-links", "node", node, id]) => {
             linked_write(op, Some(node), id)
         }
