@@ -26,6 +26,42 @@ Verify signed queue access, scope, process health and actual progress when
 work is available. Replacement grants no additional project or cloud access.
 See [access recovery](../access-recovery/SKILL.md) for interactive unlock.
 
+## Keep the signer alive across worker restarts
+
+Check `tix session daemon --help` and `tix session identity --help` on the
+operator host. Use a compatible CLI for every process that sweeps worker
+credentials. Older versions may collect an idle key after reboot. Preserve
+the existing managed pool admission and recovery supervisor for slots that
+require it. Never nest signing sessions.
+
+For a daemon-managed worker, select the origin and project explicitly
+with `TIXOLOGY_ORIGIN` and `TIXOLOGY_PROJECT`. Outside a signing session,
+compare `tix session identity list` with the enrollment receipt. Create a
+record with `tix session identity create nostr "$public_key"` only for a new
+logical agent. Save its ID and generation. Run one host daemon per agent
+from a trusted directory with a fixed command and a managed worker profile.
+
+```sh
+tix --profile "$worker_profile" session daemon "$id" "$generation" \
+  --interval-ms 1000 -- /absolute/path/to/trusted-worker
+```
+
+At login after reboot the daemon loads its key from native storage.
+Use [interactive unlock](../access-recovery/SKILL.md) if needed. A daemon
+restart also requires a new read. Keep it running across ordinary worker
+exits. Each new process receives a fresh signing capability. Finish or
+reconcile retained work before replacement. Do not copy keys, session
+capabilities or lease tokens into launch configuration.
+
+To replace a key for the same agent, reconcile active work, stop dispatch,
+revoke the old grants and use `tix session identity unbind "$id" "$generation" nostr "$old_key"`.
+With the returned generation bind the newly enrolled public key using
+`tix session identity bind "$id" "$generation" nostr "$new_key"`. Read the
+new generation before starting the daemon. Verify fresh grants separately.
+Retire the agent ID only when the logical agent itself is finished.
+An OIDC binding records the exact issuer and subject for attribution.
+Verify the provider separately. Local bindings never authorize access.
+
 ## Check the worker before dispatch
 
 Read the saved `execution_requirements` and effective `secret_references`.
