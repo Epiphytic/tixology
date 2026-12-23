@@ -4925,7 +4925,9 @@ tx:codexHookProtectionChange a tx:PullRequest ;
 tx:history tx:includes tx:interactiveWorkerCleanupChange .
 
 tx:interactiveWorkerCleanupChange a tx:PullRequest ;
-    tx:number 735 ; tx:state "open" ;
+    tx:number 735 ; tx:state "merged" ;
+    tx:mergeCommit commit:e2ecebd4917bb9ebd084b146da9177b21ffc5d0a ;
+    tx:mergedAt "2026-12-23T17:44:54Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/735> ;
     rdfs:label "feat(cli): retry denied worker cleanup with interactive Keychain access" ;
     tx:workItem "macos-retired-nostr-key-cleanup" ;
