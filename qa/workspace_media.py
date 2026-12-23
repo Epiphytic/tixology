@@ -75,7 +75,11 @@ def exercise(origin, signer):
         }, **options)
 
     send("POST", "/bootstrap", {"recipient": OPERATOR}, expect=201)
-    for prefix in (b"IIU\0", b"IIRO", b"MMOR", b"II\x1a\0\0\0HEAPCCDR",
+    for identifier, notes in TEXT_NOTES.items():
+        send("PUT", "/artifacts/" + identifier, {"data": b64encode(notes).decode(), "media_type": "text/plain", "provenance":"notes", "retention_policy":"fixture"})
+        assert b64decode(send("GET", "/artifacts/" + identifier + "/bytes")["data"]) == notes
+
+    for prefix in (b"IIU\0", b"IIRO\x08\0\0\0", b"MMOR\0\0\0\x08", b"IIRS\x08\0\0\0", b"ID3\x04\0\0\0\0\0\0", b"II\x1a\0\0\0HEAPCCDR",
                    b"\0MRM", b"II+\0", b"MM\0+", b"\xff\x0a",
                    b"\0\0\0\x0cJXL \r\n\x87\n",
                    b"\0\0\0\x0cjP  \r\n\x87\n", b"8BPS",
@@ -201,6 +205,9 @@ def start_legacy(origin, signer):
     signed(origin, signer, "POST", large + "/finalize", {})
 
 
+TEXT_NOTES = {"e"*32: b"MMORPG design notes", "f"*32: b"IIRS filter notes",
+              "0"*32: b"ID3 notes", "f0"*16: b"RIFF notes"}
+
 def forget_classification(state):
     changed = 0
     for path in Path(state).rglob("*"):
@@ -231,9 +238,17 @@ def forget_classification(state):
                 ("d"*32,),
             ).rowcount
             db.commit()
-    assert changed == 5
+            changed += db.executemany(
+                "UPDATE workspace_artifacts SET media=NULL, media_options=NULL WHERE id=?",
+                [(identifier,) for identifier in TEXT_NOTES],
+            ).rowcount
+            db.commit()
+    assert changed == 5 + len(TEXT_NOTES)
 
 def verify_legacy(origin, signer):
+    for identifier, notes in TEXT_NOTES.items():
+        assert b64decode(signed(origin, signer, "GET", PROJECT + "/artifacts/" + identifier + "/bytes")["data"]) == notes
+
     archived = PROJECT + "/artifacts/" + "b"*32
     expected = signed(origin, signer, "GET", archived)
     replay = {"data":b64encode(b"legacy small archive").decode(), "media_type":"application/octet-stream",

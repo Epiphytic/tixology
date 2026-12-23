@@ -89,9 +89,6 @@ const UNSUPPORTED_MEDIA: &[&[u8]] = &[
     b"II+\0",
     b"MM\0+",
     b"IIU\0",
-    b"IIRO",
-    b"MMOR",
-    b"IIRS",
     b"II\x1a\0",
     b"\0MRM",
     b"FUJIFILMCCD-",
@@ -103,10 +100,40 @@ const UNSUPPORTED_MEDIA: &[&[u8]] = &[
     b"\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\0\xaa\0\x62\xce\x6c",
     b"fLaC",
     b"OggS",
-    b"ID3",
     b"\x1a\x45\xdf\xa3",
-    b"RIFF",
 ];
+
+fn olympus_raw(bytes: &[u8]) -> bool {
+    let Some(offset) = bytes.get(4..8) else {
+        return false;
+    };
+    let offset = match bytes.get(..4) {
+        Some(b"IIRO" | b"IIRS") => little(offset),
+        Some(b"MMOR") => big(offset),
+        _ => return false,
+    };
+    (8..=268_435_456).contains(&offset)
+}
+
+fn id3_header(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"ID3")
+        && matches!(bytes.get(3), Some(2..=4))
+        && bytes.get(4).is_some_and(|revision| *revision != 255)
+        && bytes
+            .get(6..10)
+            .is_some_and(|size| size.iter().all(|byte| *byte < 128))
+}
+
+fn riff_header(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"RIFF")
+        && bytes
+            .get(4..8)
+            .is_some_and(|size| (4..=268_435_456).contains(&little(size)))
+        && bytes.get(8..12).is_some_and(|form| {
+            form.iter()
+                .all(|byte| byte.is_ascii_alphanumeric() || *byte == b' ')
+        })
+}
 
 fn kind(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(PNG) {
@@ -120,6 +147,9 @@ fn kind(bytes: &[u8]) -> Option<&'static str> {
     } else if UNSUPPORTED_MEDIA
         .iter()
         .any(|prefix| bytes.starts_with(prefix))
+        || olympus_raw(bytes)
+        || id3_header(bytes)
+        || riff_header(bytes)
         || (bytes.first().is_some_and(|first| *first < 32)
             && matches!(
                 bytes.get(4..8),
