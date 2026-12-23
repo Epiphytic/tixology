@@ -537,4 +537,85 @@ mod tests {
         );
         assert!(serde_json::from_str::<Approval>(&duplicate).is_err());
     }
+
+    #[derive(Clone, Copy)]
+    enum Changed {
+        TrustFile,
+        SelectedRun,
+        Policy,
+    }
+
+    fn reject_changed_snapshot(change: Changed) {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let trust_path = directory
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("operator.json");
+        let mut trust_data = json!({"plan_sha256":"plan","policy_sha256":"policy","runs":{}});
+        std::fs::write(&trust_path, trust_data.to_string()).unwrap();
+        std::fs::set_permissions(&trust_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../../../docs/checks/examples.json")).unwrap();
+        let mut policy_reply = json!({"profile_required":true,"request":fixture["request"]});
+        let mut dispatch_reply = json!({"state":"passed","checks":[
+            {"required":1,"state":"passed","run_id":"run-1","attempt":1,"check_id":"review"}
+        ]});
+        let policy_route = "/fixture/requests/merge-policy";
+        let dispatch_route = "/fixture/requests/req-1/dispatch";
+        let mock_query = |request: Request, policy: &Value, dispatch: &Value| {
+            assert!(matches!(request.method, Method::GET));
+            match request.route.as_str() {
+                route if route == policy_route => Ok(policy.clone()),
+                route if route == dispatch_route => Ok(dispatch.clone()),
+                route => panic!("unexpected query {route}"),
+            }
+        };
+        let initial = |request| mock_query(request, &policy_reply, &dispatch_reply);
+        let required = BTreeSet::from(["review".into()]);
+        let gate = Gate {
+            route: policy_route.into(),
+            policy: policy(&initial, policy_route).unwrap(),
+            profiled: Some(Profiled {
+                trust_path: &trust_path,
+                trust: approval(&trust_path).unwrap(),
+                dispatch: dispatch_route.into(),
+                selected: selected_runs(&get(&initial, dispatch_route.into()).unwrap(), &required)
+                    .unwrap(),
+                required,
+            }),
+        };
+        assert!(gate.recheck(&initial).is_ok());
+        match change {
+            Changed::TrustFile => {
+                trust_data["policy_sha256"] = json!("replaced");
+                std::fs::write(&trust_path, trust_data.to_string()).unwrap();
+            }
+            Changed::SelectedRun => {
+                dispatch_reply["checks"][0]["attempt"] = json!(2);
+                dispatch_reply["checks"][0]["run_id"] = json!("run-2");
+            }
+            Changed::Policy => policy_reply["request"]["policy_sha256"] = json!("replaced"),
+        }
+        assert!(
+            gate.recheck(&|request| mock_query(request, &policy_reply, &dispatch_reply))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn ci_recheck_rejects_changed_trust_file() {
+        reject_changed_snapshot(Changed::TrustFile);
+    }
+
+    #[test]
+    fn ci_recheck_rejects_changed_selected_run() {
+        reject_changed_snapshot(Changed::SelectedRun);
+    }
+
+    #[test]
+    fn ci_recheck_rejects_changed_policy() {
+        reject_changed_snapshot(Changed::Policy);
+    }
 }
