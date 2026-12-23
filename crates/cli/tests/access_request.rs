@@ -128,6 +128,7 @@ fn administrator_requires_explicit_target_before_signer_selection() {
 fn administrator_fixture(
     args: &[&str],
     proof: &str,
+    status: u16,
     response: &str,
 ) -> (String, std::process::Output) {
     use std::io::{BufRead, BufReader, Read, Write};
@@ -159,7 +160,7 @@ fn administrator_fixture(
         }
         let mut body = vec![0; length];
         reader.read_exact(&mut body).unwrap();
-        write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
+        write!(socket, "HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
         target
     });
     let mut child = Command::new(env!("CARGO_BIN_EXE_tix"))
@@ -204,6 +205,7 @@ fn administrator_retries_a_confirmed_decision_without_preview() {
             &digest,
         ],
         &request,
+        200,
         r#"{"decision":"approved"}"#,
     );
     assert_eq!(
@@ -218,14 +220,51 @@ fn administrator_retries_a_confirmed_decision_without_preview() {
 }
 
 #[test]
+fn administrator_reports_gateway_failure_as_unknown_outcome() {
+    let digest = "f".repeat(64);
+    let request = "a".repeat(48);
+    let (target, output) = administrator_fixture(
+        &[
+            "approve",
+            "--proof-stdin",
+            "--parent",
+            "working",
+            "--scope",
+            "/task/fixture/",
+            "--permission",
+            "read",
+            "--expires-at",
+            "1",
+            "--operation-id",
+            "lost-reply",
+            "--confirm-digest",
+            &digest,
+        ],
+        &request,
+        502,
+        r#"{"decision":"approved"}"#,
+    );
+    assert_eq!(
+        target,
+        "POST /v1/deployment/requests/decisions HTTP/1.1\r\n"
+    );
+    assert!(
+        output.status.code() == Some(3),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
 fn administrator_escapes_control_characters_in_pending_output() {
     let (target, output) = administrator_fixture(
         &["pending"],
         "",
-        "{\"requests\":[\"before\u{202e}after\u{85}\"]}",
+        200,
+        "{\"requests\":[\"before\u{202e}after\u{85}\u{7f}\"]}",
     );
     assert!(target.contains("/requests/pending"));
     assert!(output.status.success());
     let json = String::from_utf8(output.stdout).unwrap();
-    assert!(json.contains(r"before\u202eafter\u0085"), "{json:?}");
+    assert!(json.contains(r"before\u202eafter\u0085\u007f"), "{json:?}");
 }

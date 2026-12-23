@@ -410,6 +410,9 @@ fn admin_exchange(
     )
     .map_err(|_| crate::unknown_outcome("signed access administration transport failed"))?;
     let status = response.status();
+    if let Some(interruption) = Transient::status(status, response.headers()) {
+        return Err(interruption.error);
+    }
     if !matches!(status.as_u16(), 200 | 201) {
         return Err(failure(format!(
             "signed access administration returned HTTP {}",
@@ -556,7 +559,7 @@ fn write_review(output: &mut impl Write, value: &Value) -> Result<(), CliError> 
     // Neutralize terminal controls and directional formatting in request text.
     let text = value.to_string();
     for character in text.chars() {
-        if character.is_ascii() {
+        if character.is_ascii() && !character.is_ascii_control() {
             write!(output, "{character}").map_err(failure)?;
         } else {
             for unit in character.encode_utf16(&mut [0; 2]) {
