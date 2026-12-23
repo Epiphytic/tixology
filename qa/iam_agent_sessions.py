@@ -432,6 +432,15 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
             }})
             send("POST", run_thread + "/actions/revoked-approval/approve",
                  {"digest":revoked_approval["digest"]}, actor=28)
+            send("POST", conversation + "/open", {
+                "id":"other-project","agent":"assistant","project":"second",
+                "scope":"/task/allowed/","retention_seconds":3600,
+            })
+            other_project = conversation + "/other-project"
+            send("POST", other_project + "/messages", {"id":"keep","text":"Retained owner message"})
+            for action, payload in (("info",{}),("delete",{}),("cancel",{}),("prune",{"through":1})):
+                send("POST", other_project + "/" + action, payload, actor=28, status=403)
+            assert send("POST", other_project + "/events", {"after":0})["events"][0]["body"]["text"] == "Retained owner message"
             send("POST", DEPLOYMENT + f"/devices/{approver}/revoke", {})
             send("POST", execute + "revoked-approval",
                  {"delivery":delivery,"digest":revoked_approval["digest"]}, actor=22, status=403)
@@ -460,6 +469,19 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
                 "retract":"",
             }})
             send("POST", ontology_thread + "/actions/patch/approve", {"digest":patch["digest"]})
+            probes = {}
+            for name, triple in (
+                ("object-outside", "<urn:s> <urn:p> <urn:tixology:node:work:outside> ."),
+                ("object-missing", "<urn:s> <urn:p> <urn:tixology:node:work:absent> ."),
+                ("subject-outside", "<urn:tixology:node:work:outside> <urn:p> <urn:o> ."),
+                ("subject-missing", "<urn:tixology:node:work:absent> <urn:p> <urn:o> ."),
+            ):
+                made = send("POST", ontology_thread + "/actions", {"id":name,"action":{
+                    "kind":"propose_ontology_patch","destination":"/spec/conversation/graph/","source":name,
+                    "expected_version":0,"add":triple,"retract":"",
+                }})
+                send("POST", ontology_thread + "/actions/" + name + "/approve", {"digest":made["digest"]})
+                probes[name] = made["digest"]
             ontology_session = open_session(27, {"work":["/spec/conversation/"]}, "read-write")
             ontology_reserve = {**reserve,"session":ontology_session,"conversation":"ontology"}
             for writable in (False, True):
@@ -478,6 +500,9 @@ def exercise(browser, origin, listener, signer, profile=False, run_fixture=None,
                 payload = {"delivery":delivery,"digest":patch["digest"]}
                 response = send("POST", route + "patch", payload, actor=27, status=200 if writable else 403)
                 if writable:
+                    for name, digest in probes.items():
+                        denial = send("POST", route + name, {"delivery":delivery,"digest":digest}, actor=27, status=404)
+                        assert denial == missing
                     proposal = response["result"]["proposal"]
                     assert send("POST", route + "patch", payload, actor=27) == response
                     applied = send("POST", f"/projects/work/proposals/{proposal}/approve", {}, actor=3)

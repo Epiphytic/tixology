@@ -300,6 +300,14 @@ fn thread_scope(human: &Human<'_>, row: &Value, write: bool) -> Result<(), Failu
     )
 }
 
+fn thread_for_removal(human: &Human<'_>, id: &str) -> Result<Value, Failure> {
+    let row = owned_thread(human, id)?;
+    if human.op.req.principal != human.owner {
+        thread_scope(human, &row, false)?;
+    }
+    Ok(row)
+}
+
 fn thread(human: &Human<'_>, id: &str, write: bool) -> Result<Value, Failure> {
     let row = owned_thread(human, id)?;
     thread_scope(human, &row, write)?;
@@ -598,10 +606,10 @@ pub(crate) fn control(
             )?
         }
         ["", "conversations", id, "events"] => page(op, &thread(&human, id, false)?)?,
-        ["", "conversations", id, "prune"] => prune(&human, &owned_thread(&human, id)?)?,
+        ["", "conversations", id, "prune"] => prune(&human, &thread_for_removal(&human, id)?)?,
         ["", "conversations", id, "delete"] => {
             let _: Empty = op.parse()?;
-            let row = owned_thread(&human, id)?;
+            let row = thread_for_removal(&human, id)?;
             if row["purged"] != 1 {
                 op.consume_event()?;
                 erase_content(op, &row["key"])?;
@@ -610,7 +618,7 @@ pub(crate) fn control(
         }
         ["", "conversations", id, "cancel"] => {
             let _: Empty = op.parse()?;
-            let row = owned_thread(&human, id)?;
+            let row = thread_for_removal(&human, id)?;
             if row["cancelled"] != 1 {
                 op.consume_event()?;
                 op.query(
@@ -959,23 +967,19 @@ fn require_path(
     if !path.starts_with(&permit.scope) {
         return Err(hidden());
     }
-    super::iam_sessions::check_project_scope(op, access, path, actions).map_err(|error| {
-        if matches!(error.status, 403 | 404) {
-            hidden()
-        } else {
-            error
-        }
-    })
+    super::iam_sessions::check_project_scope(op, access, path, actions).map_err(hide_action_denial)
+}
+
+fn hide_action_denial(failure: Failure) -> Failure {
+    if matches!(failure.status, 403 | 404) {
+        hidden()
+    } else {
+        failure
+    }
 }
 
 fn require_action_node(op: &Operation<'_>, id: &str) -> Result<crate::forest::StoredNode, Failure> {
-    op.load_node(id).map_err(|failure| {
-        if matches!(failure.status, 403 | 404) {
-            hidden()
-        } else {
-            failure
-        }
-    })
+    op.load_node(id).map_err(hide_action_denial)
 }
 
 pub(super) fn execute(
@@ -1080,8 +1084,10 @@ pub(super) fn execute(
                 content: String::new(),
             };
             authorize(destination, READ | SUGGEST)?;
-            edit.content = op.patch_content(&edit, add, retract)?;
-            let prepared = op.prepare_rdf_edit(&edit)?;
+            edit.content = op
+                .patch_content(&edit, add, retract)
+                .map_err(hide_action_denial)?;
+            let prepared = op.prepare_rdf_edit(&edit).map_err(hide_action_denial)?;
             for path in &prepared.read_paths {
                 authorize(path, READ)?;
             }
@@ -1096,7 +1102,9 @@ pub(super) fn execute(
                 serde_json::from_slice(&request.body).map_err(|_| Failure::internal())?;
             body["kind"] = json!("ontology_patch");
             request.body = body.to_string().into_bytes();
-            let proposal = Operation::new(op.db, &request, op.project, op.now_micros).propose()?;
+            let proposal = Operation::new(op.db, &request, op.project, op.now_micros)
+                .propose()
+                .map_err(hide_action_denial)?;
             json!({"proposal":proposal["id"],"destination":destination,"source":source,"expected_version":expected_version})
         }
     };
