@@ -73,7 +73,7 @@ def exercise(browser, origin, signer):
         path = "/v1/passkeys/register/finish"
         api = context.request
 
-        def register(body, actor=1):
+        def register(body, actor=1, path=path):
             signature = authorize(signer, origin, "POST", path, body, f"{actor:064x}")
             return api.post(origin + path, data=body, headers={
                 "Authorization": signature, "Content-Type": "application/json", "Origin": origin,
@@ -131,6 +131,29 @@ def exercise(browser, origin, signer):
         page.reload()
         assert selector.locator("option").count() == 1
         context.add_cookies([cookie])
+        assert not api.get(session).ok
+
+        # A fresh login survives an unrelated signer's attempt, but not removal
+        # of its credential by the account holder.
+        page.locator("#account").fill(OPERATOR)
+        with page.expect_response(origin + "/v1/passkeys/login/finish") as fresh:
+            page.locator("#login").click()
+        assert fresh.value.ok
+        used = fresh.value.request.post_data_json["credential"]["id"]
+        revoke = "/v1/passkeys/revoke"
+        removal = json.dumps({"account": OPERATOR, "credential_id": used}).encode()
+        assert register(removal, actor=2, path=revoke).status in (403, 404)
+        assert api.get(session).ok
+        assert register(removal, path=revoke).ok
+        assert not api.get(session).ok
+
+        # Valid local proof from an unenrolled signer must not consume a slot.
+        guest = "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+        page.locator("#account").fill(guest)
+        page.locator("#register").click()
+        page.locator("#handoff").wait_for(state="visible")
+        request = page.locator("#handoff").input_value().encode()
+        assert register(request, actor=2).status in (403, 404)
         assert not api.get(session).ok
     finally:
         context.close()
