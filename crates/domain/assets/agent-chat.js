@@ -98,6 +98,7 @@
   function resetHistory(clearDraft = true) {
     cursor = 0;
     pendingMessage = undefined;
+    pendingModel.clear();
     if (clearDraft) byId("chat-input").value = "";
     byId("chat-history").replaceChildren();
   }
@@ -560,8 +561,11 @@
       });
       for (const [key, item] of pendingModel) {
         if (modelAccess.get(key)?.digest === item.digest) continue;
-        if (item.granted) await permission("revoke", item.id, item.digest);
-        await signed(base + "/attachments/" + item.id + "/detach", {});
+        const alreadyRemoved = error => {
+          if (error.status !== 404) throw error;
+        };
+        if (item.granted) await permission("revoke", item.id, item.digest).catch(alreadyRemoved);
+        await signed(base + "/attachments/" + item.id + "/detach", {}).catch(alreadyRemoved);
         pendingModel.delete(key);
       }
       for (const [key, reference] of modelAccess) {
