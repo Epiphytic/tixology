@@ -158,7 +158,9 @@ project signing session. A claim alone gives no catalog access. A direct
 project signer needs catalog read permission to receive files and write
 permission to upload. Check destination permissions separately. For chat,
 the human grants short-lived attachment access to an eligible signer for
-one thread. Use the supplied delegation ID in place of the example starting
+one thread. A separate signer must own the registered agent or have a direct
+converse grant for that agent. Prefer a dedicated project key with a direct
+grant. Use the supplied delegation ID in place of the example starting
 with `3333`. Never request a browser cookie, passkey, or private key.
 
 Choose only the authorized actions from these JSON argument arrays. Replace

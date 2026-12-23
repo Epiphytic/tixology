@@ -314,8 +314,9 @@ esac
                                      "/spec/chat/","local","1")
                         assert request("GET","/projects/destination/nodes/ticket/artifact-links/exchange-ticket",actor=3)["artifact"]["id"] == archive
                         assert request("GET","/projects/destination/ontology-artifact-links/exchange-graph",actor=3)["artifact"]["id"] == archive
-                        access.get_by_label("Recipient").select_option("agent")
-                        access.get_by_label("Agent public key").fill(principal(signer,origin,3))
+                        expect(access).to_contain_text("direct converse grant")
+                        access.get_by_role("combobox", name="Recipient", exact=True).select_option("agent")
+                        access.get_by_label("Signer public key").fill(principal(signer,origin,3))
                         access.get_by_role("button",name="Grant CLI attachment access").click()
                         expect(access.get_by_text("CLI grant issued for project",exact=False)).to_be_visible()
                         grant = access.get_by_label("CLI grant ID").input_value()

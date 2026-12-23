@@ -61,7 +61,10 @@ links left the finalized bytes available.
 ### Grant CLI access to a conversation
 
 In an open chat, use **CLI attachment access** to choose your own account
-key or the dedicated public key that owns the selected agent. Personal
+key or a project signer. Verify the recipient's public key before sharing.
+A project signer must own the selected agent or have a direct, active
+converse grant for that agent. A project role alone is insufficient.
+The recipient can be an agent or a teammate. Personal
 chats permit your account key. For a project conversation, the issuer
 needs write access to the conversation branch, or append access if the
 conversation is on a history branch. Set a duration of up to five minutes.

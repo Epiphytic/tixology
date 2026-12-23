@@ -89,9 +89,9 @@
           <ul aria-label="Attachment previews"></ul>
           <fieldset data-cli-access hidden>
             <legend>CLI attachment access</legend>
-            <p>Allow one signing key to attach, list and remove its own attachments in this conversation. To share existing attachments with that key, select them individually above. Issuing a project grant requires write access to the conversation branch, or append access for a history branch.</p>
-            <label>Recipient<select name="recipientType"><option value="self">My account key</option><option value="agent">Dedicated agent key</option></select></label>
-            <label data-cli-recipient hidden>Agent public key<input name="recipient" autocomplete="off" spellcheck="false"></label>
+            <p>Allow one signing key to attach, list and remove its own attachments in this conversation. To share existing attachments with that key, select them individually above. For a project signer, enter the agent owner’s key or a key with a direct converse grant for this agent. Check the key with the recipient before sharing. Issuing a project grant requires write access to the conversation branch, or append access for a history branch.</p>
+            <label>Recipient<select name="recipientType"><option value="self">My account key</option><option value="agent">Project signer</option></select></label>
+            <label data-cli-recipient hidden>Signer public key<input name="recipient" autocomplete="off" spellcheck="false"></label>
             <label>Access duration (seconds)<input name="ttl" type="number" min="1" max="300" value="120"></label>
             <button type="button" data-cli-refresh>Refresh conversation attachments</button>
             <button type="button" data-cli-issue>Grant CLI attachment access</button>
