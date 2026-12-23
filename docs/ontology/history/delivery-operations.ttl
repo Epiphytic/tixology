@@ -4970,6 +4970,8 @@ tx:history tx:includes tx:phaseRelease1500 .
 tx:phaseRelease1500 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.50.0" ;
     tx:number 738 ; tx:state "merged" ;
+    tx:verification "Release CLI run 51421462627 failed and skipped publication of the first v1.50.0 candidate." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51421462627/job/158944121534> ;
     tx:mergeCommit commit:60c81508bfcef823f68bed0c7fc6a7cdc103b3b5 ;
     tx:mergedAt "2026-12-23T19:40:27Z"^^xsd:dateTime ;
     tx:verification "The Linux ARM64 lint job in Release CLI run 51421462627 failed at the merge commit. The Rust 1.100.1 CI toolchain treated Clippy chunks_exact_to_as_chunks in crates/ticket-archive/src/ci_log.rs at line 781 as an error. The unit job also reported one failure and three errors among 16 schema replay tests. The preview-worker inventory check lacked skill/access-recovery. In conformance-worker, artifact_reference_ticket_insert still used NEW.task_open after the schema rewind dropped the column. Separately, the preview-native and conformance-native runners received shutdown signals." ;
@@ -4993,15 +4995,31 @@ tx:phaseRelease1500 a tx:PullRequest ;
 tx:history tx:includes tx:release1500LintAndReplayChange .
 
 tx:release1500LintAndReplayChange a tx:PullRequest ;
-    tx:number 739 ; tx:state "open" ;
+    tx:number 739 ; tx:state "merged" ;
+    tx:mergeCommit commit:1b86405e519d45a2d48f62375ae4e3a4aac7c3e8 ;
+    tx:mergedAt "2026-12-23T21:18:03Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/739> ;
     rdfs:label "fix: restore strict Rust lint and workspace schema replay" ;
     tx:follows tx:phaseRelease1500 ;
     tx:affects tx:release, tx:agentWorkflows, tx:workflowProcedureInventory, tx:verification, tx:migrations, tx:ciLogArchive, tx:ciListenerAdmission, tx:modelAccessGrants, tx:humanCodingRuns, tx:scopedAgentConversations, tx:conversationAttachments, tx:workspaceMedia, tx:buildEvidence, tx:repositoryOntologies ;
-    rdfs:comment "Keep strict lint checks. Use fixed-width records for CI log entries, media metadata and listener scopes, preserve checked atomic grant ID increments and reduce the size of large enum variants. Rewind later workspace and artifact objects before replay so migrations can recreate them. Drop the ticket insert trigger before the schema 25 rewind removes its column. List access recovery as an adapter in the workflow inventory. Record the merge of PR 738 and the release check failures." ;
+    rdfs:comment "Keep strict lint checks. Use fixed-width records for CI log entries, media metadata and listener scopes, preserve checked atomic grant ID increments and reduce the size of large enum variants. Rewind later workspace and artifact objects before replay so migrations can recreate them. The schema 25 fixture drops artifact_reference_ticket_insert before a subsequent legacy rewind removes task_open. List access recovery as an adapter in the workflow inventory. Record the merge of PR 738 and the release check failures." ;
     tx:verification "The workflow_inventory test failed before the adapter entry and passed after it. Local make lint passed on Rust 1.100.1 including the Worker Wasm target. The domain library suite passed 169 tests with four ignored. Other passes include 17 archive tests, 27 agent-session tests, 9 CI listener tests, 10 human listener tests and all 16 schema tests from python3 -B -m unittest discover -s qa -p test_workflow_working_role_schema.py." ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51421462627/job/158891550581>,
         <https://github.com/Epiphytic/tixology/actions/runs/51421462627/job/158891550673>,
         <https://github.com/Epiphytic/tixology/compare/60c81508bfcef823f68bed0c7fc6a7cdc103b3b5...280ef5ba1f91b2fd415d657e33823832a7df22a2>,
         <https://github.com/Epiphytic/tixology/blob/280ef5ba1f91b2fd415d657e33823832a7df22a2/crates/workflow/operating-inventory.md>,
         <https://github.com/Epiphytic/tixology/blob/71ec25cf592e878f551284a0e64d8fc8ba034778/qa/test_workflow_working_role_schema.py> .
+
+tx:history tx:includes tx:phaseRelease1500AfterQualityFix .
+
+tx:phaseRelease1500AfterQualityFix a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.50.0" ;
+    tx:number 740 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/740> ;
+    tx:follows tx:phaseRelease1500, tx:release1500LintAndReplayChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Replace the unpublished candidate from PR 738. Keep v1.50.0 and regenerate the notes through the merge of PR 739 so they include the original candidate and the release check repairs." ;
+    tx:verification "Preparation run 51440364743 succeeded at 1b86405e. The 78 entries in 4d005a5e match the ordered first-parent commits and subjects since v1.49.2." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51440364743>,
+        <https://github.com/Epiphytic/tixology/blob/4d005a5ea3c3048172b6b3b2b0efa266450e7291/releases/v1.50.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.49.2...1b86405e519d45a2d48f62375ae4e3a4aac7c3e8> .
