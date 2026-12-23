@@ -864,6 +864,9 @@ fn cancel(local: &Local, worker: &str, project: &str, request: &str) -> crate::R
     Ok(reply)
 }
 
+#[path = "human_listener/model_attachments.rs"]
+mod model_attachments;
+
 #[path = "human_listener/engine.rs"]
 mod engine;
 #[path = "human_listener/placement.rs"]
@@ -1042,7 +1045,8 @@ fn run(
                 let text = prompt["text"]
                     .as_str()
                     .ok_or_else(|| why("invalid conversation delivery"))?;
-                let output = execute(text)?;
+                let input = model_attachments::deliver(origin, &secret, &route, &delivery, text)?;
+                let output = execute(&input)?;
                 let reply: ConversationReply = serde_json::from_str(&output)?;
                 let run = reserve["run"]
                     .as_str()

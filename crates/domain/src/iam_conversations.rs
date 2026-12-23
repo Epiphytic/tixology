@@ -173,7 +173,7 @@ fn summary(row: &Value) -> Value {
       "pruned_through":row["pruned_through"]})
 }
 
-fn thread_key(origin: &str, human: &str, generation: i64, id: &str) -> String {
+pub(super) fn thread_key(origin: &str, human: &str, generation: i64, id: &str) -> String {
     hash(&json!(["conversation-v1", origin, human, generation, id]))
 }
 
@@ -639,10 +639,10 @@ pub(crate) fn control(
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Delivery {
-    binding: HumanRunRef,
-    request: String,
-    message: String,
+pub(super) struct Delivery {
+    pub(super) binding: HumanRunRef,
+    pub(super) request: String,
+    pub(super) message: String,
 }
 
 #[derive(Deserialize)]
@@ -689,7 +689,7 @@ pub(super) fn require_run_message(
     )
 }
 
-fn running_delivery(
+pub(super) fn running_delivery(
     op: &Operation<'_>,
     cold: &str,
     origin: &str,
