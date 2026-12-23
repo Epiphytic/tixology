@@ -443,7 +443,6 @@ CREATE INDEX IF NOT EXISTS deployment_run_conversation_message
 CREATE TABLE IF NOT EXISTS deployment_listener_pairings (
     id TEXT PRIMARY KEY,
     origin TEXT NOT NULL,
-    compare_digest TEXT NOT NULL,
     expires_at INTEGER NOT NULL,
     login TEXT,
     human TEXT,
