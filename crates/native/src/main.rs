@@ -279,7 +279,7 @@ async fn handle_request(server: Server, request: Request) -> axum::response::Res
             client: parts
                 .extensions
                 .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
-                .map(|peer| format!("socket:{}", peer.0.ip())),
+                .map(|peer| passkey_socket_bucket(peer.0.ip())),
         };
         if parts.headers.get_all("authorization").iter().count() <= 1 {
             request.verified_account(header("authorization"));
@@ -585,4 +585,28 @@ fn unix_seconds() -> i64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64
+}
+
+fn passkey_socket_bucket(ip: std::net::IpAddr) -> String {
+    match ip.to_canonical() {
+        std::net::IpAddr::V4(ip) => format!("socket:{ip}"),
+        std::net::IpAddr::V6(ip) => {
+            let network = std::net::Ipv6Addr::from_bits(ip.to_bits() & (u128::MAX << 64));
+            format!("socket:{network}/64")
+        }
+    }
+}
+
+#[cfg(test)]
+mod passkey_quota_tests {
+    use super::passkey_socket_bucket;
+
+    #[test]
+    fn socket_bucket_groups_ipv6_prefixes_and_canonicalizes_mapped_addresses() {
+        let bucket = |ip: &str| passkey_socket_bucket(ip.parse().unwrap());
+        assert_eq!(bucket("2001:db8:1:2::1"), bucket("2001:db8:1:2:aaaa::2"));
+        assert_ne!(bucket("2001:db8:1:2::1"), bucket("2001:db8:1:3::1"));
+        assert_eq!(bucket("192.0.2.1"), bucket("::ffff:192.0.2.1"));
+        assert_ne!(bucket("192.0.2.1"), bucket("192.0.2.2"));
+    }
 }

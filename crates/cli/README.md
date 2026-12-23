@@ -969,7 +969,7 @@ key. Repeat the process to add a second passkey. Use **Sign in with a passkey**
 and **Sign out** on the page to start and end the site's identity session.
 That session does not authorize signed Tix operations.
 Registration and sign-in have separate challenge quotas. A native listener groups
-requests by the socket IP, and the Worker groups them by Cloudflare's network
+requests by the socket IPv4 address or IPv6 /64, and the Worker groups them by Cloudflare's network
 and edge location metadata. Clients behind the same proxy or network can share
 a quota. The server accepts up to 16 passkeys per account and 16,384 across
 the installation, and up to 32 active sessions per account.
