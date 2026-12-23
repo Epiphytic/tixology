@@ -4,8 +4,11 @@
 use super::*;
 use crate::secrets_runtime::managed::consumer::{Consumer, secure_artifact};
 use serde::{Deserializer, Serialize};
-use std::fs::{self, File};
 use std::os::unix::process::CommandExt;
+use std::{
+    cell::RefCell,
+    fs::{self, File},
+};
 
 const MIN_LIFETIME: i64 = 2;
 const MAX_LIFETIME: i64 = 300;
@@ -37,6 +40,12 @@ pub(super) struct Helper {
     command: Consumer,
     journal: Account,
     owner: Option<Owner>,
+    revocation_retries: RefCell<BTreeMap<String, RevocationRetry>>,
+}
+
+enum RevocationRetry {
+    Record,
+    Cleanup(PathBuf),
 }
 
 fn unavailable() -> CliError {
@@ -64,6 +73,7 @@ impl Helper {
             command,
             journal,
             owner: None,
+            revocation_retries: RefCell::default(),
         })
     }
 
@@ -160,13 +170,55 @@ impl Helper {
         version: &str,
         deadline: Instant,
     ) -> Revocation {
+        self.revoke_with(
+            operation,
+            deadline,
+            |status, stage| {
+                eprintln!(
+                    "{}",
+                    json!({
+                        "outcome":status,"request_id":operation,"recipe_version":version,
+                        "journal_stage":stage,"at":now().ok(),
+                    })
+                );
+            },
+            |marker| self.journal.finish_revocation(marker),
+        )
+    }
+
+    fn revoke_with(
+        &self,
+        operation: &str,
+        deadline: Instant,
+        mut report: impl FnMut(&str, &str),
+        finish: impl FnOnce(&Path) -> Output<()>,
+    ) -> Revocation {
+        let pending = self.revocation_retries.borrow_mut().remove(operation);
+        if let Some(RevocationRetry::Cleanup(marker)) = pending {
+            if finish(&marker).is_err() {
+                self.revocation_retries
+                    .borrow_mut()
+                    .insert(operation.to_owned(), RevocationRetry::Cleanup(marker));
+                return Revocation::Deferred;
+            }
+            report("revoke_journal_recovered", "remove_marker");
+            return Revocation::Complete;
+        }
         let Ok((marker, _)) = self
             .journal
             .record_revocation(operation, self.owner.as_ref())
         else {
-            audit("revoke_journal_unavailable", operation, version);
+            if pending.is_none() {
+                report("revoke_journal_unavailable", "record_marker");
+            }
+            self.revocation_retries
+                .borrow_mut()
+                .insert(operation.to_owned(), RevocationRetry::Record);
             return Revocation::Deferred;
         };
+        if matches!(pending, Some(RevocationRetry::Record)) {
+            report("revoke_journal_recovered", "record_marker");
+        }
         let result = self
             .command(operation, Action::Revoke)
             .map_err(|_| RunFailure::Deferred)
@@ -182,8 +234,12 @@ impl Helper {
             });
         match result {
             Ok(()) | Err(RunFailure::Recorded) => {
-                if self.journal.finish_revocation(&marker).is_err() {
-                    audit("revoke_journal_unavailable", operation, version);
+                if finish(&marker).is_err() {
+                    report("revoke_journal_unavailable", "remove_marker");
+                    self.revocation_retries
+                        .borrow_mut()
+                        .insert(operation.to_owned(), RevocationRetry::Cleanup(marker));
+                    return Revocation::Deferred;
                 }
                 Revocation::Complete
             }
@@ -442,13 +498,15 @@ impl Account {
     }
 
     fn finish_revocation(&self, marker: &Path) -> Output<()> {
+        self.check_directory()?;
         match fs::remove_file(marker) {
-            Ok(()) => File::open(&self.directory)
-                .and_then(|dir| dir.sync_all())
-                .map_err(|_| unavailable()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(_) => Err(unavailable()),
+            Ok(()) => (),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(_) => return Err(unavailable()),
         }
+        File::open(&self.directory)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|_| unavailable())
     }
 
     #[cfg(test)]
@@ -604,6 +662,7 @@ mod tests {
             command,
             journal: account,
             owner: None,
+            revocation_retries: RefCell::default(),
         }
     }
 
@@ -647,6 +706,105 @@ mod tests {
             },
         )]);
         (recipes, issued)
+    }
+
+    #[test]
+    fn confirmed_revocation_retries_marker_cleanup_without_relaunching() {
+        let (_root, account) = fixture();
+        let root = account.directory.clone();
+        let mut helper = revoke_fixture("/usr/bin/true", &root, account);
+        let mut events = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let report = |status: &str, stage: &str| events.push((status.to_owned(), stage.to_owned()));
+        let mut report = report;
+        let cleanup_failed = |_: &Path| Err(unavailable());
+        assert!(
+            helper.revoke_with("cleanup-op", deadline, &mut report, cleanup_failed)
+                == Revocation::Deferred
+        );
+        helper
+            .journal
+            .apply("later-op", Action::Issue, || Ok(()))
+            .unwrap();
+        helper.command.argv[0] = "/absent-command".into();
+        assert!(
+            helper.revoke_with("cleanup-op", deadline, &mut report, cleanup_failed)
+                == Revocation::Deferred
+        );
+        assert!(
+            helper.revoke_with("cleanup-op", deadline, &mut report, |marker| helper
+                .journal
+                .finish_revocation(marker))
+                == Revocation::Complete
+        );
+        assert_eq!(
+            events,
+            [
+                ("revoke_journal_unavailable".into(), "remove_marker".into()),
+                ("revoke_journal_recovered".into(), "remove_marker".into()),
+            ]
+        );
+        helper.check_reconciled().unwrap();
+    }
+
+    #[test]
+    fn identical_journal_audit_retries_coalesce_until_recovery() {
+        const CHILD: &str = "TIX_TEST_REVOCATION_AUDIT_CHILD";
+        if env::var_os(CHILD).is_some() {
+            let (_fixture, account) = fixture();
+            let root = account.directory.clone();
+            let helper = revoke_fixture("/usr/bin/true", &root, account);
+            let operation = "audit-operation";
+            let id = hex::encode(Sha256::digest(operation));
+            let marker = root.join(format!("fixture-{id}.revoke"));
+            fs::create_dir(&marker).unwrap();
+            assert!(helper.revoke(operation, "fixture") == Revocation::Deferred);
+            assert!(helper.revoke(operation, "fixture") == Revocation::Deferred);
+            let other = "other-operation";
+            let other_id = hex::encode(Sha256::digest(other));
+            fs::create_dir(root.join(format!("fixture-{other_id}.revoke"))).unwrap();
+            assert!(helper.revoke(other, "fixture") == Revocation::Deferred);
+            fs::remove_dir(&marker).unwrap();
+            assert!(helper.revoke(operation, "fixture") == Revocation::Complete);
+            fs::create_dir(&marker).unwrap();
+            assert!(helper.revoke(operation, "fixture") == Revocation::Deferred);
+            return;
+        }
+        let child = Command::new(env::current_exe().unwrap())
+            .args(["--exact", "secrets_runtime::manager::delegated::tests::identical_journal_audit_retries_coalesce_until_recovery", "--nocapture"])
+            .env(CHILD, "1").output().unwrap();
+        assert!(child.status.success());
+        let stderr = String::from_utf8(child.stderr).unwrap();
+        let audit: Vec<_> = stderr
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .map(|line| json!([line["outcome"], line["request_id"], line["journal_stage"]]))
+            .collect();
+        assert_eq!(
+            audit,
+            [
+                json!([
+                    "revoke_journal_unavailable",
+                    "audit-operation",
+                    "record_marker"
+                ]),
+                json!([
+                    "revoke_journal_unavailable",
+                    "other-operation",
+                    "record_marker"
+                ]),
+                json!([
+                    "revoke_journal_recovered",
+                    "audit-operation",
+                    "record_marker"
+                ]),
+                json!([
+                    "revoke_journal_unavailable",
+                    "audit-operation",
+                    "record_marker"
+                ]),
+            ]
+        );
     }
 
     #[test]
