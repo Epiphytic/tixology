@@ -99,6 +99,7 @@ pub fn authorize_model_read(
     let (run, row) = running_delivery(&op, cold, &req.origin, thread, &input.delivery)?;
     let attachment = attached(db, &row["key"], &input.attachment, &input.delivery.message)?;
     if !eligible(&attachment)
+        || !run.scopes.iter().any(|scope| scope == "/task/")
         || attachment["source_project"] != run.binding.project
         || attachment["owner"] != run.human
         || query(
@@ -242,6 +243,9 @@ pub(crate) fn control(
         &input.session,
         Some(false),
     )?;
+    if !access.scopes.iter().any(|scope| scope == "/task/") {
+        return Err(Failure::forbidden());
+    }
     require_run_message(
         db,
         cold,

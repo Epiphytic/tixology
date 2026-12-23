@@ -153,7 +153,8 @@ run delivery object. Reading uses that object and the approved attachment ID.
 
 Each byte read requires a fresh signed worker event. The deployment checks
 the exact dispatched message and live session before and after source I/O.
-The source must belong to the run project. The listener checks the digest of
+The source must belong to the run project, and the session needs the
+`/task/` scope used by the artifact catalogue. The listener checks the digest of
 the returned bytes again before execution. Read authorization does not modify
 the source project. At most four attachments can be approved for a turn.
 Each must be finalized UTF-8 `text/plain` of at most 4 KiB. The versioned

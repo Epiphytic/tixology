@@ -25,7 +25,7 @@ RUNS = "/v1/deployment/agent-runs"
 
 
 def exercise_model(send, _session, origin, signer, open_session, profile, cli):
-    session = open_session(36, {"work":["/task/allowed/"]}, "read-only")
+    session = open_session(36, {"work":["/task/"]}, "read-only")
     thread = CONVERSATIONS + "/attachment-model-fixture"
     send("POST", CONVERSATIONS + "/open", {"id":"attachment-model-fixture","agent":"assistant",
          "project":"work","scope":"/task/allowed/","retention_seconds":3600})
@@ -89,6 +89,15 @@ def exercise_model(send, _session, origin, signer, open_session, profile, cli):
     send("POST",model + "/read",read,actor=36,status=404)
 
 
+    for item in range(5):
+        candidate = f"quota-{item}"
+        send("POST",attach,{"id":candidate,"source_project":"work","artifact":file_id,"message":"prompt"})
+        send("POST",model + "/grant",{**grant,"attachment":candidate},status=200 if item < 4 else 409)
+    send("POST",thread + "/attachments/quota-0/detach",{})
+    permitted = send("POST",model + "/grant",{**grant,"attachment":"quota-4"})
+    assert permitted["model_access"] is True
+    assert {row["attachment"] for row in send("POST",model + "/list",delivery,actor=36)["attachments"]} == {
+        "quota-1","quota-2","quota-3","quota-4"}
     send("POST",RUNS + "/result",{**control,"outcome":"succeeded"},actor=36)
     if cli:
         exercise_listener(cli,send,origin,principal(signer,origin,2),thread,file_id,digest)
@@ -116,7 +125,7 @@ printf '%s\n' '{"text":"Scoped attachment accepted"}'
             return response.stdout.strip()
 
         invoke("init","--engine",engine,"--enable-autostart")
-        draft = json.loads(invoke("prepare","--human",human,"--agent","assistant","--scope","work","/task/allowed/"))
+        draft = json.loads(invoke("prepare","--human",human,"--agent","assistant","--scope","work","/task/"))
         path = "/v1/passkeys/agent-sessions"
         review = send("POST",path + "/review",draft)
         canonical = root / "review.json"
@@ -128,6 +137,20 @@ printf '%s\n' '{"text":"Scoped attachment accepted"}'
              {"id":"adapter-file","source_project":"work","artifact":file_id,"message":"adapter-message"})
         send("POST",thread + "/attachment-model/grant",
              {"attachment":"adapter-file","session":session,"message":"adapter-message","digest":digest})
+        # Three 4 KiB backslash-only text files grow past the old 16 KiB
+        # frame when escaped. The actual sandbox must receive the envelope.
+        large = b"\\" * 4096
+        large_id = "43" * 16
+        large_hash = hashlib.sha256(large).hexdigest()
+        send("PUT",f"/projects/work/artifacts/{large_id}",{
+            "data":base64.b64encode(large).decode(),"media_type":"text/plain",
+            "provenance":"large escaped model fixture","retention_policy":"fixture"})
+        for index in range(3):
+            attached_id = f"adapter-large-{index}"
+            send("POST",thread + "/attachments/attach",{"id":attached_id,"source_project":"work",
+                "artifact":large_id,"message":"adapter-message"})
+            send("POST",thread + "/attachment-model/grant",{"attachment":attached_id,"session":session,
+                "message":"adapter-message","digest":large_hash})
         try:
             result = json.loads(invoke("run","--worker",draft["worker"],"--session",session,"--project","work",
                 "--request","adapter","--conversation","attachment-model-fixture","--message","adapter-message"))
