@@ -713,7 +713,8 @@ tx:reservedPrReview rdfs:seeAlso tx:prReviewEvidence ;
 tx:prReviewEvidence a tx:Capability ;
     rdfs:label "Supervise native PR review and archive public evidence" ;
     tx:partOf tx:reservedPrReview ;
-    rdfs:seeAlso tx:ciReceiptAdmission, tx:ciCommandDriver ;
+    rdfs:seeAlso tx:ciReceiptAdmission, tx:ciCommandDriver,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/README.md#run-a-dedicated-review-slot> ;
     rdfs:comment "Require an operator-supplied trusted broker outside the checkout to check issuer authority, current PR head and base, approved inputs and independent test receipt signatures and admission. Check test references against the broker's trusted digests. Obtain the approved account and token from the same custody record through a private pipe. Stop when local authorization expires and recheck current state before returning a decision. Archive ordered public test references, launch, observed model, validated decision, typed diagnostics and terminal status. Exclude credentials, raw stderr and private reasoning." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/ci_review/supervise.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/driver.py>,
