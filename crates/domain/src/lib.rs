@@ -25,6 +25,8 @@ pub use deployment::{
 };
 mod archive_consumers;
 pub mod artifact_links;
+mod build_evidence;
+pub use build_evidence::is_route as is_build_evidence_route;
 mod claim_eligibility;
 mod dispatch_explanation;
 mod eligibility_policy;
@@ -349,6 +351,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0150_workspace_uploads.sql"),
     include_str!("../../../migrations/0151_artifact_links.sql"),
     include_str!("../../../migrations/0152_workspace_media.sql"),
+    include_str!("../../../migrations/0153_build_evidence.sql"),
     include_str!("../../../migrations/0154_workspace_transcription.sql"),
 ];
 
@@ -652,6 +655,12 @@ fn dispatch_route(
     transport: Option<SecretTransport<'_>>,
 ) -> Result<Reply, Failure> {
     let req = operation.req;
+    if build_evidence::is_route(path) {
+        let Some(SecretTransport::Http { deployment }) = transport else {
+            return Err(Failure::new(404, "route not found"));
+        };
+        return build_evidence::dispatch(operation, deployment, parts);
+    }
     if artifact_links::private_route(path) {
         return artifact_links::local(operation, parts);
     }

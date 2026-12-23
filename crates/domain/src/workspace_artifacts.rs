@@ -286,6 +286,9 @@ fn insert(
     {
         return Err(mismatch());
     }
+    if crate::build_evidence::reserved(operation, &metadata.id)? {
+        return Err(mismatch());
+    }
     if let Some(current) = lookup(operation, &metadata.id)? {
         if !same_registration(&current.metadata, metadata) {
             return Err(mismatch());
@@ -328,6 +331,9 @@ pub(super) fn link_metadata(
     id: &str,
     linking: bool,
 ) -> Result<Reply, Failure> {
+    if let Some(alias) = crate::build_evidence::log_artifact(operation, id, linking)? {
+        return Ok(alias);
+    }
     authorize(operation, READ)?;
     if linking {
         authorize(operation, WRITE)?;
@@ -368,6 +374,20 @@ pub fn prepare(
 ) -> Result<Prepared, Failure> {
     let operation = operation(db, req, project, now_micros, expiry)?;
     let (action, id) = route(&req.method, &req.route).ok_or_else(missing)?;
+    if id_valid(id)
+        && matches!(action, Route::Metadata | Route::Link)
+        && let Some(alias) =
+            crate::build_evidence::log_artifact(&operation, id, matches!(action, Route::Link))?
+    {
+        return Ok(Prepared::Reply(if matches!(action, Route::Link) {
+            Reply {
+                status: 200,
+                body: json!({"iri":alias.body["iri"]}),
+            }
+        } else {
+            alias
+        }));
+    }
     authorize(
         &operation,
         if matches!(
@@ -421,6 +441,9 @@ pub fn prepare(
     }
 
     if matches!(action, Route::Register) {
+        if crate::build_evidence::reserved(&operation, id)? {
+            return Err(mismatch());
+        }
         return register(&operation, id, project_url);
     }
     let stored = lookup(&operation, id)?.ok_or_else(missing)?;
@@ -812,6 +835,62 @@ impl Read {
 #[cfg(test)]
 mod tests {
     use super::public_url;
+
+    #[test]
+    fn late_archive_insert_cannot_take_a_reserved_evidence_identifier() {
+        use super::*;
+        use crate::authority::rdf_validation_tests::Sqlite;
+        let db = Sqlite(rusqlite::Connection::open_in_memory().unwrap());
+        db.0.execute_batch(concat!(
+            "CREATE TABLE ticket_ci_runs(run_id TEXT PRIMARY KEY);",
+            include_str!("../../../migrations/0149_workspace_artifacts.sql"),
+            include_str!("../../../migrations/0150_workspace_uploads.sql"),
+            include_str!("../../../migrations/0152_workspace_media.sql"),
+            include_str!("../../../migrations/0153_build_evidence.sql"),
+            "INSERT INTO ticket_ci_runs VALUES ('run');"
+        ))
+        .unwrap();
+        let req = Request {
+            method: "PUT".into(),
+            route: "/artifacts/item".into(),
+            body: Vec::new(),
+            principal: "uploader".into(),
+            event_id: "event".into(),
+            now: 1,
+            valid_until: 2,
+            operator: "uploader".into(),
+        };
+        let op = Operation::new(&db, &req, "project", 1_000_000);
+        assert!(lookup(&op, "item").unwrap().is_none());
+        // Evidence takes the identifier while the ordinary upload is writing bytes.
+        db.0.execute("INSERT INTO build_evidence VALUES
+            ('item','run','listener','manifest','iri','evidence-digest',1,'predicate','proof',1,10)", []).unwrap();
+        let metadata = Metadata {
+            id: "item".into(),
+            owner: "uploader".into(),
+            origin: "origin".into(),
+            created_at: 1,
+            provenance: "fixture".into(),
+            url: None,
+            media_type: Some("application/octet-stream".into()),
+            size: Some(1),
+            sha256: Some("different-digest".into()),
+            retention_policy: Some("fixture".into()),
+            media: None,
+            media_options: None,
+        };
+        let pointer = ObjectReference {
+            key: "fixture".into(),
+            key_version: 1,
+        };
+        assert_eq!(
+            insert(&op, &metadata, Some(&pointer))
+                .err()
+                .map(|error| error.status),
+            Some(409)
+        );
+        assert!(lookup(&op, "item").unwrap().is_none());
+    }
 
     #[test]
     fn external_url_bounds_input_and_canonical_bytes() {

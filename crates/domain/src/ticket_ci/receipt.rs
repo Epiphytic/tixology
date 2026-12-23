@@ -184,6 +184,10 @@ pub fn admit(
           json!(::hex::encode(receipt.manifest.sha256)), json!(input.archive_key_version),
           json!(receipt.outcome)],
     )?;
+    operation.query(
+        "INSERT INTO build_evidence_log_sizes(run_id,size) VALUES(?1,?2)",
+        &[json!(input.run_id), json!(verified.size())],
+    )?;
     Ok(receipt_body(&input, receipt.outcome))
 }
 
