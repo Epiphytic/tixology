@@ -53,6 +53,15 @@ def exercise_model(send, _session, origin, signer, open_session, profile, cli):
         "data":base64.b64encode(opaque).decode(),"media_type":"application/octet-stream",
         "provenance":"signed model fixture","retention_policy":"fixture"})
     send("POST",attach,{"id":"opaque","source_project":"work","artifact":media_id,"message":"prompt"})
+    url_id = "44" * 16
+    send("PUT",f"/projects/work/artifacts/{url_id}",
+         {"url":"https://example.invalid/inert","provenance":"signed inert URL"})
+    inert = send("POST",attach,{"id":"inert","source_project":"work","artifact":url_id,"message":"prompt"})
+    legacy_id = "45" * 16
+    send("PUT",f"/projects/work/artifacts/{legacy_id}",{
+        "data":base64.b64encode(sample).decode(),"media_type":"text/plain",
+        "provenance":"legacy archive text","retention_policy":"fixture"})
+    send("POST",attach,{"id":"legacy","source_project":"work","artifact":legacy_id,"message":"prompt"})
     reserve = {"session":session,"project":"work","listener":"attachment-model-fixture",
                "request":"model","conversation":"attachment-model-fixture","message":"prompt"}
     run = send("POST", RUNS + "/reserve", reserve, actor=36)
@@ -69,6 +78,11 @@ def exercise_model(send, _session, origin, signer, open_session, profile, cli):
     send("POST",model + "/read",read,actor=36,status=404)
     send("POST",model + "/grant",{**grant,"digest":"0"*64},status=404)
     send("POST",model + "/grant",{**grant,"attachment":"opaque","digest":hashlib.sha256(opaque).hexdigest()},status=403)
+    send("POST",model + "/grant",{**grant,"attachment":"inert","digest":inert["sha256"]},status=403)
+    legacy = {**grant,"attachment":"legacy"}
+    assert send("POST",model + "/grant",legacy)["model_access"] is True
+    assert send("POST",model + "/read",{**read,"attachment":"legacy"},actor=36)["text"] == sample.decode()
+    assert send("POST",model + "/revoke",legacy)["model_access"] is False
     assert send("POST",model + "/grant",grant)["model_access"] is True
     assert send("POST",model + "/list",delivery,actor=36) == {"attachments":[{"attachment":"text","digest":digest}]}
     send("POST",model + "/read",{**read,"delivery":{**delivery,"message":"unknown"}},actor=36,status=404)
