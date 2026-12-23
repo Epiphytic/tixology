@@ -87,7 +87,12 @@ pub(super) fn proof(
     .map_err(|_| Failure::forbidden())
 }
 
-fn live_login(db: &dyn Db, login: &str, origin: &str, now: i64) -> Result<(String, i64), Failure> {
+pub(super) fn live_login(
+    db: &dyn Db,
+    login: &str,
+    origin: &str,
+    now: i64,
+) -> Result<(String, i64), Failure> {
     let row = query(
         db,
         "SELECT account, expires_at FROM passkey_sessions
@@ -541,6 +546,15 @@ pub(crate) fn control(
                 &request.principal,
                 req.now,
             )?;
+            if let Some(pairing) = query(db,
+                "SELECT stopped,review,worker_proof,expires_at FROM deployment_listener_pairings WHERE worker=?1",
+                &[json!(manifest.worker)])?.pop()
+                && (pairing["stopped"] != 0 || pairing["review"] != input.review
+                    || pairing["worker_proof"] != input.worker_proof
+                    || number(&pairing, "expires_at")? <= req.now)
+            {
+                return Err(Failure::forbidden());
+            }
             let worker = proof(
                 req,
                 &input.worker_proof,
