@@ -39,6 +39,12 @@ EXPECTED_WORKFLOW_FILES = (
     ".github/workflows/workflow-handoffs.yml",
 )
 EXPECTED_ACTION_FILE = ".github/actions/rust-cache/action.yml"
+EXPECTED_SOURCE_DIGESTS = {
+    ".github/workflows/phase-checks.yml": "c7746804a9ffa25e3128a94acc58f21841c4ab54feedbf6f6edaee17b66dc14d",
+    ".github/workflows/release-checks.yml": "9c4f8121898cec92a6b49a618ea947f2cfb6c1465408b7b4acbe28a20523c38a",
+    ".github/workflows/workflow-handoffs.yml": "f2929db6478407f785242c14b363831539699dfa634203d4e1846951ff1d5a09",
+    ".github/actions/rust-cache/action.yml": "87a34fd25c8557f68d7fce257dd0abcfcefe20bf9a8dad49c122d606ad63e3d4",
+}
 EXPECTED_JOBS = {
     "phase-checks": ["release-checks", "workflow-handoffs", "smoke", "quality"],
     "release-checks": ["install", "rdf-preflight", "codex-native"],
@@ -148,6 +154,10 @@ def load_sources(root):
     for rel in EXPECTED_WORKFLOW_FILES:
         stem = Path(rel).stem
         doc, sha = _load_yaml(root / rel)
+        _require(
+            sha == EXPECTED_SOURCE_DIGESTS[rel],
+            f"source digest drift in {rel}: {sha} != {EXPECTED_SOURCE_DIGESTS[rel]}",
+        )
         workflows[stem] = doc
         digests[rel] = sha
         _require(
@@ -165,6 +175,10 @@ def load_sources(root):
             )
 
     rust_cache, rc_sha = _load_yaml(root / EXPECTED_ACTION_FILE)
+    _require(
+        rc_sha == EXPECTED_SOURCE_DIGESTS[EXPECTED_ACTION_FILE],
+        f"source digest drift in {EXPECTED_ACTION_FILE}: {rc_sha} != {EXPECTED_SOURCE_DIGESTS[EXPECTED_ACTION_FILE]}",
+    )
     digests[EXPECTED_ACTION_FILE] = rc_sha
     _require(
         rust_cache.get("runs", {}).get("using") == "composite",
@@ -399,6 +413,18 @@ def build_catalog(root):
                 "timeout": 300,
             },
             {
+                "check_id": "smoke-release-scripts",
+                "version": "1",
+                "argv": [
+                    "python3", "-B", "-m", "unittest",
+                    "test_workflows", "test_phase", "test_release",
+                    "test_release_inputs", "test_publish", "test_ci_images",
+                    "test_post_release_codex_adoption", "test_apple_release",
+                ],
+                "cwd": ".",
+                "timeout": 300,
+            },
+            {
                 "check_id": "smoke-ci-fixtures",
                 "version": "1",
                 "argv": ["python3", "-B", "-m", "unittest", "discover", "-s", ".devcontainer/tix-ci"],
@@ -419,7 +445,81 @@ def build_catalog(root):
                 "cwd": ".",
                 "timeout": 300,
             },
+            {
+                "check_id": "smoke-plugin-discovery",
+                "version": "1",
+                "argv": ["python3", "-B", "qa/plugin_discovery.py", "FindingGuidance"],
+                "cwd": ".",
+                "timeout": 300,
+            },
+            {
+                "check_id": "smoke-phased-worker",
+                "version": "1",
+                "argv": ["python3", "-B", "-m", "unittest", "discover", "-s", "qa", "-p", "test_phased_worker.py"],
+                "cwd": ".",
+                "timeout": 300,
+            },
+            {
+                "check_id": "smoke-stop-supervisor",
+                "version": "1",
+                "argv": ["python3", "-B", "qa/test_stop_supervisor.py"],
+                "cwd": ".",
+                "timeout": 300,
+            },
+            {
+                "check_id": "smoke-host-lifecycle",
+                "version": "1",
+                "argv": ["python3", "-B", "qa/test_host_lifecycle.py"],
+                "cwd": ".",
+                "timeout": 300,
+            },
+            {
+                "check_id": "smoke-other-host-lifecycle",
+                "version": "1",
+                "argv": ["python3", "-B", "qa/test_other_host_lifecycle.py"],
+                "cwd": ".",
+                "timeout": 300,
+            },
+            {
+                "check_id": "smoke-agent-turn",
+                "version": "1",
+                "argv": [
+                    "python3", "-B", "qa/agent_turn.py",
+                    "AgentTurn.test_stop_sends_one_comment_without_assistant_text_or_state",
+                    "AgentTurn.test_unbound_or_wrong_project_fails_closed_before_delivery",
+                ],
+                "cwd": ".",
+                "timeout": 300,
+            },
+            {
+                "check_id": "smoke-check-rust",
+                "version": "1",
+                "argv": ["python3", "-B", ".github/scripts/pr_smoke.py", "check-rust"],
+                "cwd": ".",
+                "timeout": 900,
+            },
         ],
+        "checkpoint_requirements": {
+            "smoke-release-scripts": {
+                "condition": "steps.changed.outputs.release == 'true'",
+                "env": {"PYTHONPATH": ".github/scripts"},
+                "umask": "0002",
+            },
+            "smoke-plugin-discovery": {"condition": "steps.changed.outputs.plugin == 'true'", "umask": "0002"},
+            "smoke-phased-worker": {"condition": "steps.changed.outputs.plugin == 'true'", "umask": "0002"},
+            "smoke-stop-supervisor": {"condition": "steps.changed.outputs.plugin == 'true'", "umask": "0002"},
+            "smoke-host-lifecycle": {"condition": "steps.changed.outputs.plugin == 'true'", "umask": "0002"},
+            "smoke-other-host-lifecycle": {"condition": "steps.changed.outputs.plugin == 'true'", "umask": "0002"},
+            "smoke-agent-turn": {"condition": "steps.changed.outputs.plugin == 'true'", "umask": "0002"},
+            "smoke-check-rust": {
+                "condition": "steps.changed.outputs.rust != ''",
+                "env": {
+                    "RUST_MANIFESTS": "steps.changed.outputs.rust",
+                    "CARGO_TARGET_DIR": "$RUNNER_TEMP/pr-smoke-target",
+                },
+                "requires_rust_cache": True,
+            },
+        },
         "log_contract": {"streams": ["stdout", "stderr"], "error_tail_limit": 10},
         "artifact_contract": None,
     })
@@ -541,6 +641,44 @@ def build_catalog(root):
                 "timeout": 300,
             },
             {
+                "check_id": "install-phased-worker",
+                "version": "1",
+                "argv": ["python3", "-m", "unittest", "discover", "-s", "qa", "-p", "test_phased_worker.py"],
+                "cwd": ".",
+                "timeout": 300,
+            },
+            {
+                "check_id": "install-agent-turn",
+                "version": "1",
+                "argv": ["python3", "qa/agent_turn.py"],
+                "cwd": ".",
+                "timeout": 300,
+            },
+            {
+                "check_id": "install-agent-activity",
+                "version": "1",
+                "argv": ["python3", "qa/agent_activity.py"],
+                "cwd": ".",
+                "timeout": 300,
+            },
+            {
+                "check_id": "install-command-activity",
+                "version": "1",
+                "argv": ["python3", "qa/test_command_activity.py"],
+                "cwd": ".",
+                "timeout": 300,
+            },
+            {
+                "check_id": "install-installer-script",
+                "version": "1",
+                "argv": [
+                    "python3", "-B", "-c",
+                    "import subprocess,sys; sys.exit(subprocess.call(['bash','qa/installer.sh']))",
+                ],
+                "cwd": ".",
+                "timeout": 600,
+            },
+            {
                 "check_id": "install-workflow-tests",
                 "version": "1",
                 "argv": ["cargo", "test", "--locked", "--manifest-path", "crates/workflow/Cargo.toml"],
@@ -554,7 +692,104 @@ def build_catalog(root):
                 "cwd": ".",
                 "timeout": 900,
             },
+            {
+                "check_id": "install-cargo-install",
+                "version": "1",
+                "argv": ["cargo", "install", "--locked", "--path", "crates/cli", "--root", "$RUNNER_TEMP/cli"],
+                "cwd": ".",
+                "timeout": 900,
+            },
+            {
+                "check_id": "install-build-release-cli",
+                "version": "1",
+                "argv": [
+                    "cargo", "build", "--locked", "--release",
+                    "--manifest-path", "crates/cli/Cargo.toml", "--bin", "tix",
+                ],
+                "cwd": ".",
+                "timeout": 900,
+            },
+            {
+                "check_id": "install-verify-dep-info",
+                "version": "1",
+                "argv": [
+                    "python3", ".github/scripts/release.py",
+                    "--verify-dep-info", "$CARGO_TARGET_DIR/release/tix.d",
+                ],
+                "cwd": ".",
+                "timeout": 300,
+            },
+            {
+                "check_id": "install-cli-versions",
+                "version": "1",
+                "argv": [
+                    "python3", "-B", "-c",
+                    "import os,subprocess as s; r=os.environ['RUNNER_TEMP']; "
+                    "assert all(s.check_output([f'{r}/cli/bin/{n}','--version'],cwd=r,text=True).strip()==f'{n} 9.8.7' for n in ('tix','tixology'))",
+                ],
+                "cwd": ".",
+                "timeout": 300,
+            },
+            {
+                "check_id": "install-cli-init-help",
+                "version": "1",
+                "argv": [
+                    "python3", "-B", "-c",
+                    "import os,subprocess as s; r=os.environ['RUNNER_TEMP']; s.check_call([r+'/cli/bin/tix','init','--help'],cwd=r)",
+                ],
+                "cwd": ".",
+                "timeout": 300,
+            },
+            {
+                "check_id": "install-build-native",
+                "version": "1",
+                "argv": ["cargo", "build", "--locked", "--manifest-path", "crates/native/Cargo.toml"],
+                "cwd": ".",
+                "timeout": 900,
+            },
+            {
+                "check_id": "install-secret-service",
+                "version": "1",
+                "argv": [
+                    "python3", "-B", "-c",
+                    "import os,subprocess,sys; r=os.environ['RUNNER_TEMP']; "
+                    "sys.exit(subprocess.call(['bash','qa/secret-service.sh',r+'/cli/bin/tix','crates/native/target/debug/tixology-native']))",
+                ],
+                "cwd": ".",
+                "timeout": 600,
+            },
+            {
+                "check_id": "install-double-tix-init",
+                "version": "1",
+                "argv": [
+                    "python3", "-B", "-c",
+                    "import os,subprocess as s,sys;e=os.environ;r=e['RUNNER_TEMP'];c=r+'/client';"
+                    "os.makedirs(c+'/run',0o700,True);"
+                    "s.check_call(['dbus-run-session','--','bash','-seu','-c',sys.argv[1]],"
+                    "env=dict(PATH=r+'/cli/bin:'+e['PATH'],HOME=c,XDG_RUNTIME_DIR=c+'/run'))",
+                    'cd "$HOME"; printf disposable|gnome-keyring-daemon --unlock --components=secrets>/dev/null; '
+                    'tix init; k=$(tix pubkey); [[ $k =~ ^[0-9a-f]{64}$ ]]; '
+                    'tix init; test "$(tixology pubkey)" = "$k"; test "$(stat -c %a .config/tixology/client.env)" = 600',
+                ],
+                "cwd": ".",
+                "timeout": 300,
+            },
         ],
+        "checkpoint_requirements": {
+            "install-ci-scripts": {"env": {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory"}},
+            "install-phased-worker": {"umask": "0002"},
+            "install-agent-turn": {"umask": "0002"},
+            "install-agent-activity": {"umask": "0002"},
+            "install-command-activity": {"umask": "0002"},
+            "install-installer-script": {"wrapper": "bash"},
+            "install-cargo-install": {"env": {"TIX_RELEASE_VERSION": "9.8.7", "CARGO_TARGET_DIR": "$RUNNER_TEMP/cli-target"}},
+            "install-build-release-cli": {"env": {"TIX_RELEASE_VERSION": "9.8.7", "CARGO_TARGET_DIR": "$RUNNER_TEMP/cli-target"}},
+            "install-verify-dep-info": {"env": {"CARGO_TARGET_DIR": "$RUNNER_TEMP/cli-target", "GIT_CONFIG_COUNT": "1"}},
+            "install-cli-versions": {"env": {"TIX_RELEASE_VERSION": "9.8.7", "RUNNER_TEMP": "$RUNNER_TEMP"}, "cwd_note": "$RUNNER_TEMP"},
+            "install-cli-init-help": {"env": {"RUNNER_TEMP": "$RUNNER_TEMP"}, "cwd_note": "$RUNNER_TEMP"},
+            "install-secret-service": {"wrapper": "bash", "env": {"RUNNER_TEMP": "$RUNNER_TEMP"}},
+            "install-double-tix-init": {"wrapper": "dbus-run-session+bash", "requires": ["gnome-keyring-daemon"]},
+        },
         "log_contract": {"streams": ["stdout", "stderr"], "error_tail_limit": 10},
         "artifact_contract": None,
     })
@@ -814,13 +1049,53 @@ def build_catalog(root):
                 "timeout": 300,
             },
             {
+                "check_id": "handoffs-ordinary-handoff",
+                "version": "1",
+                "argv": [
+                    "python3", "-B", "-c",
+                    "import os,subprocess,sys; t=os.environ['CARGO_TARGET_DIR']; "
+                    "sys.exit(subprocess.call(['bash','qa/ordinary-handoff.sh',t+'/debug/tix',t+'/debug/tixology-native']))",
+                ],
+                "cwd": ".",
+                "timeout": 600,
+            },
+            {
                 "check_id": "handoffs-observer-stop-gate",
                 "version": "1",
                 "argv": ["python3", "-B", "qa/test_native_pool_observer_stop_gate.py"],
                 "cwd": ".",
                 "timeout": 300,
             },
+            {
+                "check_id": "handoffs-observer-restartability-native",
+                "version": "1",
+                "argv": [
+                    "python3", "-B", "qa/test_native_pool_observer_restartability.py", "native",
+                    "--cli", "$CARGO_TARGET_DIR/debug/tix",
+                    "--native-executable", "$CARGO_TARGET_DIR/debug/tixology-native",
+                ],
+                "cwd": ".",
+                "timeout": 900,
+            },
+            {
+                "check_id": "handoffs-observer-restartability-workerd",
+                "version": "1",
+                "argv": [
+                    "python3", "-B", "qa/test_native_pool_observer_restartability.py", "workerd",
+                    "--cli", "$CARGO_TARGET_DIR/debug/tix",
+                ],
+                "cwd": ".",
+                "timeout": 900,
+            },
         ],
+        "checkpoint_requirements": {
+            "handoffs-build-cli": {"env": {"CARGO_TARGET_DIR": "$RUNNER_TEMP/handoff-target"}},
+            "handoffs-build-native": {"env": {"CARGO_TARGET_DIR": "$RUNNER_TEMP/handoff-target"}},
+            "handoffs-build-worker": {"env": {"CARGO_TARGET_DIR": "$RUNNER_TEMP/handoff-target"}},
+            "handoffs-ordinary-handoff": {"wrapper": "bash", "env": {"CARGO_TARGET_DIR": "$RUNNER_TEMP/handoff-target"}},
+            "handoffs-observer-restartability-native": {"env": {"CARGO_TARGET_DIR": "$RUNNER_TEMP/handoff-target"}},
+            "handoffs-observer-restartability-workerd": {"env": {"CARGO_TARGET_DIR": "$RUNNER_TEMP/handoff-target"}},
+        },
         "log_contract": {"streams": ["stdout", "stderr"], "error_tail_limit": 10},
         "artifact_contract": None,
     })

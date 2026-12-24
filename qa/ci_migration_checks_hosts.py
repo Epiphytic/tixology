@@ -360,14 +360,15 @@ def exercise_host(label, origin, signer, assignment_signer, cli):
             "pr": 7, "base": BASE, "head": HEAD, "tree": TREE, "project": PROJECT,
             "enforce_head_current": True,
             "pools": [{
-                "pool_id": smoke_pool_id, "ticket": "pr-smoke-pass", "revision": 1,
+                "pool_id": smoke_pool_id, "project": PROJECT, "ticket": "pr-smoke-pass", "revision": 1,
                 "request_id": req_id, "plan_sha256": smoke_plan_sha, "checks": ["smoke"],
             }],
             "upstream_dependencies": {},
+            "protected_contexts": ["Phase checks / smoke"],
         }
         smoke_verifier = {
             smoke_pool_id: lambda: shadow_gate.verify_pool(
-                dict(smoke_gate_pin["pools"][0], project=PROJECT), command, trust_dir, cli_env
+                smoke_gate_pin["pools"][0], command, trust_dir, cli_env
             )
         }
         gate_state = root_tmp / "gate-smoke"
@@ -448,7 +449,7 @@ def exercise_host(label, origin, signer, assignment_signer, cli):
             )
             all_pool_logs.update(exec_res)
             main_pools_pin.append({
-                "pool_id": pool_id, "ticket": ticket, "revision": 1,
+                "pool_id": pool_id, "project": PROJECT, "ticket": ticket, "revision": 1,
                 "request_id": req["request_id"], "plan_sha256": plan_sha,
                 "checks": pool["check_ids"],
             })
@@ -475,10 +476,11 @@ def exercise_host(label, origin, signer, assignment_signer, cli):
             "enforce_head_current": True,
             "pools": main_pools_pin,
             "upstream_dependencies": {"release/select": "passed"},
+            "protected_contexts": ["Phase checks / smoke"],
         }
         main_verifiers = {
             p["pool_id"]: (
-                lambda p=p: shadow_gate.verify_pool(dict(p, project=PROJECT), command, trust_dir, cli_env)
+                lambda p=p: shadow_gate.verify_pool(p, command, trust_dir, cli_env)
             )
             for p in main_pools_pin
         }
@@ -528,17 +530,18 @@ def exercise_host(label, origin, signer, assignment_signer, cli):
             "pr": None, "base": BASE, "head": HEAD, "tree": TREE, "project": PROJECT,
             "enforce_head_current": True,
             "pools": [{
-                "pool_id": amd_pool_id, "ticket": "main-fail-fast", "revision": 1,
+                "pool_id": amd_pool_id, "project": PROJECT, "ticket": "main-fail-fast", "revision": 1,
                 "request_id": ff_req["request_id"], "plan_sha256": amd_plan_sha,
                 "checks": amd_checks,
             }],
             "upstream_dependencies": {"release/select": "passed"},
+            "protected_contexts": ["Phase checks / smoke"],
         }
         gate_ff_state = root_tmp / "gate-ff"
         gate_ff_state.mkdir(mode=0o700)
         shadow_gate.publish_gate(
             ff_pin,
-            {amd_pool_id: lambda: shadow_gate.verify_pool(dict(ff_pin["pools"][0], project=PROJECT), command, trust_dir, cli_env)},
+            {amd_pool_id: lambda: shadow_gate.verify_pool(ff_pin["pools"][0], command, trust_dir, cli_env)},
             gh_ff, gate_ff_state,
         )
         assert gh_ff.writes == 1
@@ -564,13 +567,40 @@ def exercise_host(label, origin, signer, assignment_signer, cli):
         try:
             shadow_gate.publish_gate(
                 lost_pin,
-                {smoke_pool_id: lambda: shadow_gate.verify_pool(dict(lost_pin["pools"][0], project=PROJECT), command, trust_dir, cli_env)},
+                {smoke_pool_id: lambda: shadow_gate.verify_pool(lost_pin["pools"][0], command, trust_dir, cli_env)},
                 gh_lost, gate_ff_state,
             )
             raise AssertionError("lost listener gate unexpectedly published")
         except Refused:
             pass
         assert gh_lost.writes == 0
+
+        # Real disappeared listener (no receipt submitted, stays running) -> fail closed, 0 writes
+        send("POST", "/nodes", {"id": "main-disappeared-listener", "path": "/task/main-disappeared-listener/", "title": "Disappeared listener"}, expect=201)
+        gone_req = send("POST", "/tasks/main-disappeared-listener/ci/requests", {
+            "revision": 1, "plan_sha256": smoke_plan_sha, "check_ids": ["smoke"],
+        })
+        run_pool_execution(
+            send, assignment_signer, smoke_key, smoke_key_hex, smoke_actor,
+            smoke_lid, "main-disappeared-listener", gone_req, smoke_plan,
+            {"smoke": "passed"}, trust_dir, skip_receipt_for="smoke",
+        )
+        gh_gone = FakeGitHub()
+        gone_pin = dict(
+            smoke_gate_pin,
+            gate_name="Tix shadow / pr-smoke-disappeared",
+            pools=[dict(smoke_gate_pin["pools"][0], ticket="main-disappeared-listener", request_id=gone_req["request_id"])],
+        )
+        try:
+            shadow_gate.publish_gate(
+                gone_pin,
+                {smoke_pool_id: lambda: shadow_gate.verify_pool(gone_pin["pools"][0], command, trust_dir, cli_env)},
+                gh_gone, gate_ff_state,
+            )
+            raise AssertionError("disappeared listener gate unexpectedly published")
+        except Refused:
+            pass
+        assert gh_gone.writes == 0
         timings["fail_fast_and_lost_listener_ms"] = round((perf_counter() - t3) * 1000, 1)
 
     print(json.dumps({"host": label, "status": "ok", "timings_ms": timings}, sort_keys=True), flush=True)

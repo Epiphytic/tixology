@@ -46,6 +46,23 @@ combination. Every checkpoint timeout is at most 900 seconds.
 - The `quality` jobs keep `suite.log`, `result.md`, and the
   `phase-<suite>-<attempt>` artifact for 30 days on both success and failure.
   The `profile` report extracts `^(native|worker) signed .* p95=` lines.
+- All steps from `smoke`, `install`, and `handoffs` have explicit checkpoints
+  in `docs/ci-migration/checks.py` (17 checkpoints in `smoke` including the
+  conditional release-script, agent-turn, and `pr_smoke.py check-rust` steps;
+  19 checkpoints in `install` including umask `0002` agent-turn fixtures,
+  `qa/installer.sh`, `cargo install`, release build, `--verify-dep-info`,
+  outside-checkout CLI checks, native build, `qa/secret-service.sh`, and double
+  `tix init`; 14 checkpoints in `handoffs` including `qa/ordinary-handoff.sh`
+  and both `test_native_pool_observer_restartability.py` runs). Shell-script
+  and keyring steps wrap `bash` or `dbus-run-session` via `python3` in
+  `ci.lock.json` so the lock keeps the pinned tool policy; conditional,
+  `umask`, and environment requirements are recorded in each row's
+  `checkpoint_requirements`.
+- `load_sources` pins the exact SHA-256 digests of the three workflows and
+  `rust-cache/action.yml` so step-command, concurrency, permission, or matrix
+  edits fail `build_catalog` immediately.
+- Catalog `github_check_name` values are canonical labels; live GitHub check
+  run names depend on reusable-workflow nesting.
 
 ## Check identities and fail-closed shadow delivery
 
@@ -55,18 +72,33 @@ and report one neutral check run on GitHub.
 1. Give every shadow check a name that starts with `Tix shadow / `.
 2. Keep every shadow check name disjoint from all authoritative GitHub Actions
    check names, existing check runs, and branch protection required contexts.
+   `gate.json` requires `protected_contexts`, and `main()` passes it to
+   `publish_gate()` (and `validate_gate_pin()` / `evaluate_gate()` reject
+   collisions).
 3. Verify the live GitHub pull request or `main` reference and commit tree
-   before reading pools and again immediately before posting.
-4. Refuse publication with zero GitHub writes if any pool dispatch is
-   `superseded`, has `superseded_at`, or targets a different repository, head,
-   or tree.
-5. Refuse publication with zero GitHub writes if any required check is queued,
+   before reading pools and again immediately before posting. Check-run listing
+   paginates across all pages (`per_page=100`).
+4. Each pool pin requires `project` matching the gate pin, and `verify_pool`
+   verifies `project`, `ticket`, `revision`, `request_id`, and `plan_sha256`
+   against the server response before trusting receipts, returning the
+   server-verified `request_id`.
+5. Refuse publication with zero GitHub writes if any pool dispatch is
+   `superseded`, has `superseded_at`, targets a different repository, head,
+   or tree, contains unlisted or duplicate checks, or reports `blocked` while
+   all required checks passed (or `passed` while a required check failed).
+6. Refuse publication with zero GitHub writes if any required check is queued,
    leased, running, expired, cancelled, timed out, in `infrastructure_error`,
    marked `retry_authorized`, or lacks a complete verified archive.
-6. Report `Shadow gate failed` (with `conclusion: "neutral"`) when any
+7. Report `Shadow gate failed` (with `conclusion: "neutral"`) when any
    upstream dependency is not `passed` or any required check is `failed`.
-7. Reserve an exclusive marker file in the mode `0700` state directory before
+   **Note:** upstream dependency status (`upstream_dependencies`) and
+   `protected_contexts` come from the operator-reviewed `gate.json` pin and
+   are not fetched live from GitHub.
+8. Reserve an exclusive marker file in the mode `0700` state directory before
    each POST. Reconcile lost HTTP replies by GET before retrying.
+9. Running without `--publish` executes `evaluate_pools` locally so cross-pool
+   head, tree, repository, check-set, and dispatch-state mismatches fail closed
+   without making GitHub calls.
 
 ## Verification commands
 

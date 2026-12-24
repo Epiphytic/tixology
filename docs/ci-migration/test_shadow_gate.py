@@ -12,11 +12,13 @@ import tix_shadow_gate as gate  # noqa: E402
 from tix_shadow import Refused  # noqa: E402
 
 
-def make_pin(target_kind="pull_request", pools=None, deps=None, gate_name="Tix shadow / phase-checks"):
+def make_pin(target_kind="pull_request", pools=None, deps=None,
+             gate_name="Tix shadow / phase-checks", protected_contexts=None):
     if pools is None:
         pools = [
             {
                 "pool_id": "quality-linux-arm64",
+                "project": "tixology",
                 "ticket": "shadow-arm",
                 "revision": 1,
                 "request_id": "1" * 64,
@@ -25,6 +27,7 @@ def make_pin(target_kind="pull_request", pools=None, deps=None, gate_name="Tix s
             },
             {
                 "pool_id": "phase-linux-amd64",
+                "project": "tixology",
                 "ticket": "shadow-amd",
                 "revision": 1,
                 "request_id": "3" * 64,
@@ -34,6 +37,8 @@ def make_pin(target_kind="pull_request", pools=None, deps=None, gate_name="Tix s
         ]
     if deps is None:
         deps = {"release/select": "passed"}
+    if protected_contexts is None:
+        protected_contexts = ["Phase checks / smoke"]
     return {
         "repository": "example/repo",
         "repository_id": 42,
@@ -48,6 +53,7 @@ def make_pin(target_kind="pull_request", pools=None, deps=None, gate_name="Tix s
         "enforce_head_current": True,
         "pools": pools,
         "upstream_dependencies": deps,
+        "protected_contexts": list(protected_contexts),
     }
 
 
@@ -302,12 +308,178 @@ class ShadowGate(unittest.TestCase):
                 pin, verifiers, self.github, self.state,
                 protected_contexts=["Tix shadow / phase-checks"],
             )
+        colliding_pin = make_pin(
+            gate_name="Tix shadow / phase-checks",
+            protected_contexts=["Tix shadow / phase-checks"],
+        )
+        with self.assertRaises(Refused):
+            gate.validate_gate_pin(colliding_pin)
         self.existing_runs.append(
             {"name": "Tix shadow / phase-checks", "app": {"id": 15368}, "status": "completed", "conclusion": "success"}
         )
         with self.assertRaises(Refused):
             gate.publish_gate(pin, verifiers, self.github, self.state)
         self.assertEqual(self.writes, 0)
+
+    def test_paginated_check_runs_detects_collision_on_second_page(self):
+        filler = [
+            {
+                "name": f"Actions / check-{i}",
+                "app": {"id": 15368},
+                "status": "completed",
+                "conclusion": "success",
+            }
+            for i in range(105)
+        ]
+        self.existing_runs = filler + [
+            {
+                "name": "Tix shadow / phase-checks",
+                "app": {"id": 15368},
+                "status": "completed",
+                "conclusion": "success",
+            }
+        ]
+        def paginated_github(path, body=None):
+            if path.startswith("commits/" + "a" * 40 + "/check-runs?"):
+                page = int(path.split("page=")[1].split("&")[0])
+                rows = self.existing_runs + self.created_runs
+                start = (page - 1) * 100
+                return {"total_count": len(rows), "check_runs": rows[start:start + 100]}
+            return self.github(path, body)
+
+        pin = make_pin()
+        verifiers = {p["pool_id"]: (lambda p=p: all_passed(p)) for p in pin["pools"]}
+        with self.assertRaises(Refused):
+            gate.publish_gate(pin, verifiers, paginated_github, self.state)
+        self.assertEqual(self.writes, 0)
+
+    def test_blocked_dispatch_with_all_checks_passed_refused(self):
+        pin = make_pin()
+        def blocked_all_passed(pool):
+            return make_pool_result(
+                pool,
+                {
+                    cid: {"state": "passed", "archive_complete": True, "retry_authorized": 0}
+                    for cid in pool["checks"]
+                },
+                dispatch_state="blocked",
+            )
+        verifiers = {p["pool_id"]: (lambda p=p: blocked_all_passed(p)) for p in pin["pools"]}
+        with self.assertRaises(Refused):
+            gate.publish_gate(pin, verifiers, self.github, self.state)
+        self.assertEqual(self.writes, 0)
+
+    def test_passed_dispatch_with_failed_required_check_refused(self):
+        pin = make_pin()
+        def passed_with_failure(pool):
+            res = all_passed(pool)
+            if pool["pool_id"] == "phase-linux-amd64":
+                res["checks"]["quality/lean"]["state"] = "failed"
+            return res
+        verifiers = {p["pool_id"]: (lambda p=p: passed_with_failure(p)) for p in pin["pools"]}
+        with self.assertRaises(Refused):
+            gate.publish_gate(pin, verifiers, self.github, self.state)
+        self.assertEqual(self.writes, 0)
+
+    def test_optional_failed_check_allows_passed_dispatch(self):
+        pin = make_pin()
+        def with_optional_failure(pool):
+            res = all_passed(pool)
+            if pool["pool_id"] == "phase-linux-amd64":
+                res["checks"]["quality/lean"] = {
+                    "state": "failed",
+                    "archive_complete": True,
+                    "retry_authorized": 0,
+                    "required": False,
+                }
+            return res
+        verifiers = {p["pool_id"]: (lambda p=p: with_optional_failure(p)) for p in pin["pools"]}
+        gate.publish_gate(pin, verifiers, self.github, self.state)
+        self.assertEqual(self.writes, 1)
+        self.assertEqual(self.created_runs[0]["output"]["title"], "Shadow gate passed")
+
+    def test_verify_pool_rejects_unlisted_checks_and_pinned_mismatches(self):
+        pool = {
+            "pool_id": "quality-linux-arm64",
+            "project": "tixology",
+            "ticket": "shadow-arm",
+            "revision": 2,
+            "request_id": "1" * 64,
+            "plan_sha256": "2" * 64,
+            "checks": ["quality/lint"],
+        }
+        base_req = {
+            "project": "tixology",
+            "ticket": "shadow-arm",
+            "revision": 2,
+            "repository": "example/repo",
+            "head": "a" * 40,
+            "tree": "c" * 40,
+            "request_id": "1" * 64,
+            "plan_sha256": "2" * 64,
+        }
+        base_checks = [
+            {
+                "check_id": "quality/lint",
+                "run_id": "run-lint",
+                "state": "passed",
+                "retry_authorized": 0,
+                "required": 1,
+            }
+        ]
+
+        def run_with(req, dispatch, outcome="passed"):
+            payload = json.dumps({"request": req, "dispatch": dispatch}).encode()
+            proc = type("Proc", (), {"returncode": 0, "stdout": payload, "stderr": b""})()
+            with patch("tix_shadow_gate.subprocess.run", return_value=proc), \
+                    patch("tix_shadow_gate.verify_attempt", return_value=outcome):
+                return gate.verify_pool(pool, ["/trusted/tix"], self.state, {})
+
+        # Happy path returns server-verified request_id and required bool
+        res = run_with(base_req, {"state": "passed", "checks": base_checks})
+        self.assertEqual(res["request_id"], "1" * 64)
+        self.assertEqual(res["checks"]["quality/lint"]["required"], True)
+
+        # Unlisted failed/expired checks fail closed
+        for extra_state in ("failed", "expired"):
+            with self.subTest(unlisted=extra_state):
+                extra = {
+                    "check_id": "quality/unlisted",
+                    "run_id": "run-extra",
+                    "state": extra_state,
+                    "retry_authorized": 0,
+                    "required": 1,
+                }
+                with self.assertRaises(Refused):
+                    run_with(base_req, {"state": "blocked", "checks": base_checks + [extra]})
+
+        # Duplicate check_id in dispatch fails closed
+        with self.assertRaises(Refused):
+            run_with(base_req, {"state": "passed", "checks": base_checks + list(base_checks)})
+
+        # Mismatched project, ticket, revision, request_id, plan_sha256 fail closed
+        for field, bad_val in (
+            ("project", "other-project"),
+            ("ticket", "other-ticket"),
+            ("revision", 1),
+            ("request_id", "9" * 64),
+            ("plan_sha256", "8" * 64),
+        ):
+            with self.subTest(mismatch=field):
+                bad_req = dict(base_req, **{field: bad_val})
+                with self.assertRaises(Refused):
+                    run_with(bad_req, {"state": "passed", "checks": base_checks})
+
+        # Missing project in pool pin fails closed
+        pool_no_project = {k: v for k, v in pool.items() if k != "project"}
+        with self.assertRaises(Refused):
+            gate.verify_pool(pool_no_project, ["/trusted/tix"], self.state, {})
+
+        # Pool pin project mismatching top-level pin fails closed
+        bad_pin = make_pin()
+        bad_pin["pools"][0]["project"] = "other-project"
+        with self.assertRaises(Refused):
+            gate.validate_gate_pin(bad_pin)
 
     def test_lost_reply_reconciles_without_duplicate_write(self):
         pin = make_pin()
@@ -346,6 +518,38 @@ class ShadowGate(unittest.TestCase):
                 patch("builtins.print"):
             gate.main()
         self.assertEqual(self.writes, 1)
+        # Protected context collision rejected through CLI main()
+        colliding_pin = make_pin(
+            gate_name="Tix shadow / phase-checks",
+            protected_contexts=["Tix shadow / phase-checks"],
+        )
+        pin_file.write_text(json.dumps(colliding_pin))
+        pin_file.chmod(0o600)
+        token_file.chmod(0o600)
+        self.writes = 0
+        with patch.object(sys, "argv", argv), \
+                patch("tix_shadow_gate.verify_pool", fake_verify), \
+                patch("tix_shadow_gate.github_client", return_value=self.github), \
+                self.assertRaises(Refused):
+            gate.main()
+        self.assertEqual(self.writes, 0)
+
+        # Local mode (no --publish) catches head/tree mismatch across pools
+        local_argv = [
+            "tix_shadow_gate", str(self.state), "--tix", "/trusted/tix",
+            "--profile", "reader", "--origin", "https://example.org",
+        ]
+        pin_file.write_text(json.dumps(make_pin()))
+        pin_file.chmod(0o600)
+        def mismatched_verify(pool, command, trust_dir, env):
+            res = all_passed(pool)
+            res["tree"] = "0" * 40
+            return res
+        with patch.object(sys, "argv", local_argv), \
+                patch("tix_shadow_gate.verify_pool", mismatched_verify), \
+                self.assertRaises(Refused):
+            gate.main()
+
         # Insecure permissions rejected
         token_file.chmod(0o644)
         with patch.object(sys, "argv", argv), self.assertRaises(Refused):

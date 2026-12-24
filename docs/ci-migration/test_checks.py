@@ -157,7 +157,74 @@ class ChecksCatalog(unittest.TestCase):
             rc_orig = rc.read_text()
             rc.write_text(rc_orig + "\n  extra:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo x\n")
             with self.assertRaises(ValueError):
-                checks.load_sources(clone)
+                checks.build_catalog(clone)
+            rc.write_text(rc_orig)
+            # 4. Step command mutation (make "$SUITE" -> true)
+            pc.write_text(pc_orig.replace('make "$SUITE"', "true"))
+            with self.assertRaises(ValueError):
+                checks.build_catalog(clone)
+            pc.write_text(pc_orig)
+            # 5. Concurrency mutation (cancel-in-progress: true)
+            wf.write_text(orig.replace("cancel-in-progress: false", "cancel-in-progress: true"))
+            with self.assertRaises(ValueError):
+                checks.build_catalog(clone)
+            wf.write_text(orig)
+            # 6. Deleting ordinary-handoff.sh step command
+            lines = [ln for ln in orig.splitlines(keepends=True) if "ordinary-handoff.sh" not in ln]
+            wf.write_text("".join(lines))
+            with self.assertRaises(ValueError):
+                checks.build_catalog(clone)
+
+    def test_no_silently_dropped_workflow_commands(self):
+        catalog = checks.build_catalog(ROOT)
+        by_id = {r["check_id"]: r for r in catalog["rows"]}
+        def all_text(cid):
+            return "\n".join(" ".join(cp["argv"]) for cp in by_id[cid]["checkpoints"])
+
+        smoke_text = all_text("smoke")
+        for token in (
+            "test_workflows",
+            "test_apple_release",
+            "qa/plugin_discovery.py",
+            "test_phased_worker.py",
+            "qa/test_stop_supervisor.py",
+            "qa/test_host_lifecycle.py",
+            "qa/test_other_host_lifecycle.py",
+            "qa/agent_turn.py",
+            ".github/scripts/pr_smoke.py check-rust",
+        ):
+            with self.subTest(row="smoke", token=token):
+                self.assertIn(token, smoke_text)
+
+        install_text = all_text("install")
+        for token in (
+            "test_phased_worker.py",
+            "qa/agent_turn.py",
+            "qa/agent_activity.py",
+            "qa/test_command_activity.py",
+            "qa/installer.sh",
+            "cargo install --locked --path crates/cli",
+            "cargo build --locked --release --manifest-path crates/cli/Cargo.toml --bin tix",
+            "--verify-dep-info",
+            "tixology",
+            "qa/secret-service.sh",
+            "dbus-run-session",
+        ):
+            with self.subTest(row="install", token=token):
+                self.assertIn(token, install_text)
+
+        handoffs_text = all_text("handoffs")
+        for token in (
+            "qa/ordinary-handoff.sh",
+            "qa/test_native_pool_observer_restartability.py native",
+            "qa/test_native_pool_observer_restartability.py workerd",
+        ):
+            with self.subTest(row="handoffs", token=token):
+                self.assertIn(token, handoffs_text)
+
+        # Ensure all rows stay within checkpoint count limit (<= 32)
+        for row in catalog["rows"]:
+            self.assertLessEqual(len(row["checkpoints"]), 32)
 
     def test_cli_catalog_and_verify_conversion(self):
         script = Path(__file__).with_name("checks.py")

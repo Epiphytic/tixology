@@ -54,7 +54,7 @@ def validate_gate_pin(pin):
     required_keys = {
         "repository", "repository_id", "app", "target_kind", "gate_name",
         "pr", "base", "head", "tree", "project", "enforce_head_current",
-        "pools", "upstream_dependencies",
+        "pools", "upstream_dependencies", "protected_contexts",
     }
     require(set(pin) == required_keys)
     require(REPO_RE.fullmatch(pin["repository"]))
@@ -70,6 +70,9 @@ def validate_gate_pin(pin):
         require(isinstance(pin[field], str) and SHA40.fullmatch(pin[field]))
     require(ID_RE.fullmatch(pin["project"]))
     require(type(pin["enforce_head_current"]) is bool)
+    protected = pin["protected_contexts"]
+    require(isinstance(protected, list) and all(isinstance(c, str) and c for c in protected))
+    require(pin["gate_name"] not in set(protected))
     require(isinstance(pin["upstream_dependencies"], dict))
     for dep, status in pin["upstream_dependencies"].items():
         require(isinstance(dep, str) and dep and isinstance(status, str) and status)
@@ -78,9 +81,13 @@ def validate_gate_pin(pin):
     seen_pools = set()
     seen_checks = set()
     for pool in pools:
-        require(set(pool) == {"pool_id", "ticket", "revision", "request_id", "plan_sha256", "checks"})
+        require(
+            set(pool)
+            == {"pool_id", "project", "ticket", "revision", "request_id", "plan_sha256", "checks"}
+        )
         require(ID_RE.fullmatch(pool["pool_id"]) and pool["pool_id"] not in seen_pools)
         seen_pools.add(pool["pool_id"])
+        require(ID_RE.fullmatch(pool["project"]) and pool["project"] == pin["project"])
         require(ID_RE.fullmatch(pool["ticket"]))
         require(type(pool["revision"]) is int and pool["revision"] > 0)
         require(isinstance(pool["request_id"], str) and SHA64.fullmatch(pool["request_id"]))
@@ -103,10 +110,90 @@ def _check_live_target(pin, github):
 
 
 def _list_check_runs(pin, github):
-    listing = github(f"commits/{pin['head']}/check-runs?filter=all&per_page=100")
-    rows = listing["check_runs"]
-    require(len(rows) == listing["total_count"])
-    return rows
+    rows = []
+    page = 1
+    expected_total = None
+    while True:
+        listing = github(f"commits/{pin['head']}/check-runs?filter=all&per_page=100&page={page}")
+        total = listing["total_count"]
+        require(type(total) is int and total >= 0)
+        if expected_total is None:
+            expected_total = total
+        else:
+            require(total == expected_total)
+        batch = listing["check_runs"]
+        require(isinstance(batch, list))
+        rows.extend(batch)
+        if len(rows) >= expected_total:
+            require(len(rows) == expected_total)
+            return rows
+        require(len(batch) > 0)
+        page += 1
+        require(page <= 100)
+
+
+def evaluate_pools(pin, pool_verifiers):
+    """Fail-closed evaluation across all pinned pools and upstream dependencies."""
+    validate_gate_pin(pin)
+    failed_deps = [
+        dep for dep, status in sorted(pin["upstream_dependencies"].items())
+        if status != "passed"
+    ]
+
+    passed_checks = 0
+    failed_checks = 0
+    pool_states = {}
+    for pool in pin["pools"]:
+        pool_id = pool["pool_id"]
+        require(pool_id in pool_verifiers)
+        result = pool_verifiers[pool_id]()
+        require(result["pool_id"] == pool_id)
+        require(result["request_id"] == pool["request_id"])
+        require(result["repository"] == pin["repository"])
+        require(result["head"] == pin["head"])
+        require(result["tree"] == pin["tree"])
+        # Fail closed on durable supersession (stale head / cancelled request)
+        require(result.get("dispatch_state") != "superseded")
+        require("superseded_at" not in result or result["superseded_at"] is None)
+        require(result.get("dispatch_state") in ("passed", "blocked"))
+
+        checks_map = result["checks"]
+        require(set(checks_map) == set(pool["checks"]))
+        required_entries = []
+        for cid in pool["checks"]:
+            entry = checks_map[cid]
+            state = entry.get("state")
+            # Fail closed on lost listener, non-terminal state, incomplete archive, or pending retry.
+            require(state in TERMINAL_CHECK_STATES)
+            require(entry.get("archive_complete") is True)
+            require(entry.get("retry_authorized") in (0, False))
+            is_required = entry.get("required", True)
+            require(type(is_required) is bool)
+            if is_required:
+                required_entries.append(entry)
+            if state == "passed":
+                passed_checks += 1
+            elif is_required:
+                failed_checks += 1
+        require(len(required_entries) > 0)
+        require(
+            (result["dispatch_state"] == "passed")
+            == all(entry["state"] == "passed" for entry in required_entries)
+        )
+        pool_states[pool_id] = result["dispatch_state"]
+
+    if failed_deps or failed_checks > 0:
+        verdict = "failed"
+    else:
+        require(passed_checks > 0)
+        verdict = "passed"
+    return {
+        "verdict": verdict,
+        "passed_checks": passed_checks,
+        "failed_checks": failed_checks,
+        "failed_dependencies": failed_deps,
+        "pool_states": pool_states,
+    }
 
 
 def evaluate_gate(pin, pool_verifiers, github, *, identity=None, protected_contexts=()):
@@ -128,68 +215,13 @@ def evaluate_gate(pin, pool_verifiers, github, *, identity=None, protected_conte
         else:
             existing_non_self.append(row.get("name"))
     require(len(self_matches) <= 1)
-    require(pin["gate_name"] not in set(protected_contexts))
+    protected = set(pin["protected_contexts"]) | set(protected_contexts)
+    require(pin["gate_name"] not in protected)
     require(pin["gate_name"] not in set(existing_non_self))
 
-    failed_deps = [
-        dep for dep, status in sorted(pin["upstream_dependencies"].items())
-        if status != "passed"
-    ]
-
-    passed_checks = 0
-    failed_checks = 0
-    for pool in pin["pools"]:
-        pool_id = pool["pool_id"]
-        require(pool_id in pool_verifiers)
-        result = pool_verifiers[pool_id]()
-        require(result["pool_id"] == pool_id)
-        require(result["request_id"] == pool["request_id"])
-        require(result["repository"] == pin["repository"])
-        require(result["head"] == pin["head"])
-        require(result["tree"] == pin["tree"])
-        # Fail closed on durable supersession (stale head / cancelled request)
-        require(result.get("dispatch_state") != "superseded")
-        require("superseded_at" not in result or result["superseded_at"] is None)
-        require(result.get("dispatch_state") in ("passed", "blocked"))
-
-        checks_map = result["checks"]
-        require(set(checks_map) == set(pool["checks"]))
-        for cid in pool["checks"]:
-            entry = checks_map[cid]
-            state = entry.get("state")
-            # Fail closed on lost listener, non-terminal state, incomplete archive, or pending retry.
-            require(state in TERMINAL_CHECK_STATES)
-            require(entry.get("archive_complete") is True)
-            require(entry.get("retry_authorized") in (0, False))
-            if state == "passed":
-                passed_checks += 1
-            else:
-                failed_checks += 1
-
-    if failed_deps:
-        return {
-            "verdict": "failed",
-            "passed_checks": passed_checks,
-            "failed_checks": failed_checks,
-            "failed_dependencies": failed_deps,
-            "self_matches": self_matches,
-        }
-    if failed_checks > 0:
-        return {
-            "verdict": "failed",
-            "passed_checks": passed_checks,
-            "failed_checks": failed_checks,
-            "failed_dependencies": [],
-            "self_matches": self_matches,
-        }
-    require(passed_checks > 0)
-    return {
-        "verdict": "passed",
-        "passed_checks": passed_checks,
-        "failed_checks": 0,
-        "failed_dependencies": [],
-        "self_matches": self_matches,
-    }
+    result = evaluate_pools(pin, pool_verifiers)
+    result["self_matches"] = self_matches
+    return result
 
 
 def _gate_identity(pin):
@@ -253,7 +285,8 @@ def publish_gate(pin, pool_verifiers, github, state, protected_contexts=()):
 
 def verify_pool(pool, command, trust_dir, env):
     """Independently inspect a pool request and verify every check receipt and log archive."""
-    prefix = [*command, "--project", pool["project"], "ci"] if "project" in pool else [*command, "ci"]
+    require(isinstance(pool.get("project"), str) and ID_RE.fullmatch(pool["project"]))
+    prefix = [*command, "--project", pool["project"], "ci"]
     proc = subprocess.run(
         [*prefix, "inspect", pool["ticket"], pool["request_id"]],
         cwd=trust_dir, env=env, timeout=120, capture_output=True,
@@ -262,17 +295,20 @@ def verify_pool(pool, command, trust_dir, env):
     inspected = json.loads(proc.stdout)
     req = inspected["request"]
     dispatch = inspected["dispatch"]
-    require(req["plan_sha256"] == pool["plan_sha256"])
+    for key in ("project", "ticket", "revision", "request_id", "plan_sha256"):
+        require(req[key] == pool[key])
     require(dispatch["state"] != "superseded" and "superseded_at" not in dispatch)
     require(dispatch["state"] in ("passed", "blocked"))
 
     by_id = {c["check_id"]: c for c in dispatch["checks"]}
+    require(len(by_id) == len(dispatch["checks"]) and set(by_id) == set(pool["checks"]))
     checks_out = {}
     for cid in pool["checks"]:
-        require(cid in by_id)
         row = by_id[cid]
         state = row["state"]
         require(state in TERMINAL_CHECK_STATES and row.get("retry_authorized") == 0)
+        required_flag = row.get("required", 1)
+        require(type(required_flag) is int and required_flag in (0, 1))
         trust_path = Path(trust_dir) / f"{row['run_id']}.json"
         attempt_pin = {
             "project": req["project"],
@@ -291,11 +327,12 @@ def verify_pool(pool, command, trust_dir, env):
             "state": outcome,
             "archive_complete": True,
             "retry_authorized": 0,
+            "required": bool(required_flag),
         }
 
     return {
         "pool_id": pool["pool_id"],
-        "request_id": pool["request_id"],
+        "request_id": req["request_id"],
         "repository": req["repository"],
         "head": req["head"],
         "tree": req["tree"],
@@ -324,23 +361,28 @@ def main():
     env["PATH"] = os.defpath
 
     verifiers = {
-        p["pool_id"]: (
-            lambda p=p: verify_pool(dict(p, project=pin["project"]), command, state, env)
-        )
+        p["pool_id"]: (lambda p=p: verify_pool(p, command, state, env))
         for p in pin["pools"]
     }
 
     if not args.publish:
-        # Local pool-only verification without GitHub calls.
-        for pool in pin["pools"]:
-            res = verifiers[pool["pool_id"]]()
-            print(json.dumps({"pool_id": pool["pool_id"], "dispatch_state": res["dispatch_state"]}))
+        # Local fail-closed pool verification without GitHub calls.
+        evaluation = evaluate_pools(pin, verifiers)
+        print(json.dumps({
+            "verdict": evaluation["verdict"],
+            "passed_checks": evaluation["passed_checks"],
+            "failed_checks": evaluation["failed_checks"],
+            "pool_states": evaluation["pool_states"],
+        }))
         return
     private(args.publish)
     token = args.publish.read_text().strip()
     require(token and token.isascii() and token.isprintable())
     github = github_client(pin["repository"], token)
-    print("Verified GitHub shadow gate", publish_gate(pin, verifiers, github, state))
+    print(
+        "Verified GitHub shadow gate",
+        publish_gate(pin, verifiers, github, state, protected_contexts=pin["protected_contexts"]),
+    )
 
 
 if __name__ == "__main__":
