@@ -85,7 +85,7 @@ across slots and divide by available slot seconds for utilization.
    drain between trials. Invalidate unmatched starts. Record utilization.
    Compare production-capacity historical traces separately.
 3. Cap replay at 120 elapsed hours and the approved spend limit, whichever
-   comes first. The successful case above used about 8,668 Linux ARM64 job
+   comes first. Run 51505053660 used about 8,668 Linux ARM64 job
    seconds (sum of attempt 1 job end minus start by platform). Allow about
    58 slot hours for 24 full release runs before overhead. Schedule three
    matched full pairs per workload per cache/load cell (24 pairs total),
