@@ -1018,3 +1018,17 @@ tx:antigravitySubscriptionPilotChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/0ff7f468054a9af2dcaf71d7054e3f4d287c1806/.devcontainer/tix-worker/subscription.py>,
         <https://github.com/Epiphytic/tixology/blob/0ff7f468054a9af2dcaf71d7054e3f4d287c1806/.devcontainer/tix-worker/subscription.md>,
         <https://github.com/Epiphytic/tixology/blob/0ff7f468054a9af2dcaf71d7054e3f4d287c1806/.devcontainer/tix-worker/test_harness.py> .
+
+tx:history tx:includes tx:subscriptionWorkerReceiptChange .
+
+tx:subscriptionWorkerReceiptChange a tx:Change ;
+    rdfs:label "Verify signed container exit results in the subscription pilot" ;
+    tx:workItem "AUTH-07" ;
+    tx:follows tx:antigravitySubscriptionPilotChange, tx:ciShadowTimingChange ;
+    tx:affects tx:localSubscriptionTestPilot, tx:devContainerWorkerBuild, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 761. Keep the signing key outside the guest and pin the worker result key independently of SSH host verification. Bind each response to one dispatch and refuse unsigned fallback when a pin is configured. Add --require-receipt to stop remote tests when policy omits the pin. Preserve digest-only operation when neither guard nor pin is present. Consolidate existing archive and retirement comments within the specification statement limit." ;
+    tx:verification "The new tests failed before implementation. In .devcontainer/tix-worker, python3 -B -m unittest discover passed 75 tests. An SSH run against Podman in a local Linux VM exercised signed result verification. Cloud deployment and test coverage remain outside this evidence." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/receipt.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_receipt.py> .

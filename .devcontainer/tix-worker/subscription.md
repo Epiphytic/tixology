@@ -83,6 +83,48 @@ The pilot discards remote logs. Reproduce failures locally.
 This digest identifies the input. It does not certify the remote result.
 The operator must verify host cleanup and arrange independent review.
 
+## Require a signed container result
+
+Use a dedicated trusted worker account. Install reviewed copies of
+`receipt.py` and `subscription.py` under `~/.local/lib/tix-worker/` on that
+worker. Install Python 3, rootless Podman and OpenSSH with SSHSIG support.
+On the worker set IMAGE to the approved full local image ID and run once
+for a new account.
+
+```sh
+umask 077
+mkdir -p ~/.config/tix-worker
+printf '%s\n' "$IMAGE" > ~/.config/tix-worker/image
+ssh-keygen -q -t ed25519 -N '' -f ~/.config/tix-worker/result
+cut -d ' ' -f 1,2 ~/.config/tix-worker/result.pub
+```
+
+Verify the printed public key independently during enrollment. Add that
+two-field string as `receipt_key` to the private operator policy before
+dispatch. Leave the private key on the worker outside the guest. Pin the
+SSH host separately and retain strict host checking. Retire the result key
+with the worker and remove its pin from active policies.
+
+For qualification add `--require-receipt` to the pilot command and save stdout privately.
+This flag rejects a missing or misspelled pin before preflight. With the pin present,
+verification is mandatory. A malformed pin, missing helper, signature
+failure or changed claim stops the pilot. With no pin the legacy digest
+remains unsigned. Require the pin for qualification.
+
+The JSON result contains a statement and its SSH signature in namespace
+`tix-subscription-container-v1`. The operator reconstructs the statement
+from a fresh nonce, the exact archive, mode, image, runner arguments and
+a digest of the admitted user, tenant, task, generation, revision, expiry,
+provider and model. The worker receives only that digest for the claim.
+It signs after the container exits zero. The operator verifies the signature
+and checks the live claim again before returning the result. To recheck a
+saved signature use `receipt.verify(pin, result["statement"], result["signature"].encode())`.
+Independently compare the expected inputs and claim when reviewing evidence.
+
+The worker account is trusted. Guest code can exit early, so the receipt
+alone cannot establish test coverage or a passing verdict. Review the tests,
+reproduce results independently and verify cleanup before accepting work.
+
 ## Run one Rust module
 
 For a module that uses only the Rust standard library, select one file under
