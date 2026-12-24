@@ -209,6 +209,11 @@ def plan(read, items, parent, key, rule, group, rows, refs, gaps, minimum):
     previous = None
     if target:
         require(target in items)
+        if "fixed_at_us" in rule and items[target]["status"] not in (
+            "completed",
+            "resolved",
+        ):
+            return dict(problem=key, action="review", matches=[target])
         if items[target]["status"] in ("completed", "resolved"):
             if "fixed_at_us" not in rule:
                 return dict(problem=key, action="review", matches=[target])
@@ -333,6 +338,47 @@ def private(path):
     return json.loads(path.read_text())
 
 
+def client(profile, signer):
+    scope = dict(
+        origin="https://tix.dev.epiphytic.org",
+        project="tixology",
+        public_key=signer,
+    )
+    require(
+        re.fullmatch("[0-9a-f]{64}", signer)
+        and re.fullmatch("[a-z0-9][a-z0-9_-]{0,31}", profile)
+    )
+    env = {
+        k: os.environ[k]
+        for k in ("HOME", "USER", "PATH", "LANG", "TMPDIR")
+        if k in os.environ
+    }
+    command = [
+        "tix",
+        "--profile",
+        profile,
+        "--origin",
+        scope["origin"],
+        "--project",
+        scope["project"],
+    ]
+
+    def check():
+        selected = history.cli("context", command=command, env=env)["environment"]
+        require(
+            (selected["origin"], selected["project"], selected["principal"])
+            == (scope["origin"], scope["project"], scope["public_key"])
+        )
+
+    def read(*parts):
+        if parts[0] == "add":
+            check()
+        return history.cli(*parts, command=command, env=env)
+
+    check()
+    return scope, read
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--parent", required=True)
@@ -354,43 +400,7 @@ def main():
     )
     parser.add_argument("batches", type=Path, nargs="+")
     args = parser.parse_args()
-    scope = dict(
-        origin="https://tix.dev.epiphytic.org",
-        project="tixology",
-        public_key=args.signer,
-    )
-    require(
-        re.fullmatch("[0-9a-f]{64}", args.signer)
-        and re.fullmatch("[a-z0-9][a-z0-9_-]{0,31}", args.profile)
-    )
-    env = {
-        k: os.environ[k]
-        for k in ("HOME", "USER", "PATH", "LANG", "TMPDIR")
-        if k in os.environ
-    }
-    command = [
-        "tix",
-        "--profile",
-        args.profile,
-        "--origin",
-        scope["origin"],
-        "--project",
-        scope["project"],
-    ]
-
-    def check():
-        selected = history.cli("context", command=command, env=env)["environment"]
-        require(
-            (selected["origin"], selected["project"], selected["principal"])
-            == (scope["origin"], scope["project"], scope["public_key"])
-        )
-
-    def read(*parts):
-        if parts[0] == "add":
-            check()
-        return history.cli(*parts, command=command, env=env)
-
-    check()
+    scope, read = client(args.profile, args.signer)
     batches = []
     for path in args.batches:
         batch = private(path)

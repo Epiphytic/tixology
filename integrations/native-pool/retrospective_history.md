@@ -164,3 +164,68 @@ historical. A recurring post-fix symptom starts a regression generation
 keyed by the fixed ticket. A timestamp alone cannot establish causality.
 Inspect affected versions and keep uncertain matches under human review.
 Use the same decisions on subsequent runs to retain suppression.
+
+## Measure adoption
+
+Use an owner-only measurement manifest and the original private review
+batches. Keep the report private with the same access controls. Run from
+the trusted checkout with a scoped Tix profile and GitHub CLI access.
+
+```bash
+umask 077
+python3 -I -B integrations/native-pool/retrospective_measure.py \
+  --parent native-build-pool --profile "$profile" --signer "$public_key" \
+  manifest.json "$batch" > measurement.json
+```
+
+This example shows the manifest shape with one illustrative run. Supply
+all eligible runs for the comparison, including failures. Use a separate
+entry for each workload and give each run to exactly one improvement.
+
+```json
+{
+  "fixes": [{
+    "ticket": "queue-operator-usability",
+    "problem": "comments/syntax",
+    "pr": 645,
+    "review": "Tix comment 3781",
+    "before": "1.48.0",
+    "version": "1.49.0",
+    "deployment": null,
+    "adopted_us": null,
+    "workload": "queue-operator",
+    "attempts": [{
+      "task": "example-run",
+      "attempt": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "workload": "queue-operator",
+      "version": "1.48.0",
+      "command_capture": true,
+      "collector": "2"
+    }]
+  }],
+  "review_tokens": {}
+}
+```
+
+GitHub supplies the PR merge commit and time. The operator supplies review
+and deployment evidence references. Set deployment and adopted_us only
+after verifying the installed version in the target worker population.
+Use Unix microseconds and the exact version observed for each attempt.
+Match the task class, host, model, limits and command visibility in the
+workload key. Keep versions distinct from the collector version.
+
+Use the run digest from action history as attempt. Optional claim is the
+claim digest from a turn update when one claim maps to exactly one run.
+If a run ended locally after losing its lease, supply local_end_us and
+local_outcome from its outbox. Record interventions and tokens only when
+observed. Supply review_tokens by batch ID from provider usage including
+retries. Missing usage stays unknown. The cost also counts reserved calls.
+
+Rates use observed attempts in each arm. Commands and failures cover the
+affected operation. Elapsed time measures the entire attempt. At least
+three observations per arm per metric are required. Partial coverage yields
+an estimate. Interpret small differences cautiously, especially with
+second-resolution run boundaries. A reduction is descriptive and cannot
+establish causation. Net tokens subtract review usage only for equal-sized
+complete samples. Persistent post-adoption evidence returns through the
+scoped writer's preview. Review unresolved cases before filing anything.

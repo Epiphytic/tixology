@@ -16,6 +16,7 @@ import workflow_rework_profile as flow
 sys.path.insert(0, str(ROOT/"integrations/native-pool"))
 import retrospective_history as history
 import retrospective_review as review
+import retrospective_measure as measure
 
 
 def exercise(origin, signer, state):
@@ -88,6 +89,38 @@ def exercise(origin, signer, state):
         assert read("events", "hidden", db)["events"] == []
         assert "PRIVATE" not in json.dumps(data) and b"PRIVATE" not in (state/"cache").read_bytes()
     print(f"2 attempts and 125 events with replay and scope denial in {time.monotonic()-start:.3f}s", flush=True)
+
+
+    # A separate six-run workload exercises real registration, action timestamps and pagination.
+    route = base+"/tasks/hidden"
+    send("POST", base+"/grants", dict(id="measure-reader", parent_id="root-task",
+         recipient=flow.PHASE_REVIEWER, branch="/task/hidden/", actions=["read"]), expect=201)
+    claim = send("POST", route+"/claim", dict(lease_seconds=300))
+    attempts = []
+    stamp = int(time.time()) - 60
+    for i in range(6):
+        at = stamp+5*i
+        run = f"{at*1000:012x}7000800000000000000{i}"
+        send("POST", route+"/actions/runs", dict(project="events", task="hidden", generation=claim["generation"],
+             run_id=run, worktree_id="3"*32, host="codex"), expect=(200, 201))
+        events = [dict(event_id="start", observed_at=at, type="run_start", version=1, payload={}),
+                  dict(event_id="cmd", observed_at=at+1, type="command_execution", version=1,
+                       payload=dict(command="tix status [redacted]", completed_at_ms=(at+1)*1000+50, exit_code=int(i<3))),
+                  dict(event_id="end", observed_at=at+2, type="run_end", version=1, payload=dict(outcome="success"))]
+        send("POST", route+"/actions", dict(run_id=run, events=events), expect=(200,201))
+        attempts.append(dict(task="hidden",attempt=history.digest(run),workload="fixture",command_capture=True,
+                             collector="2",version="1.0.0" if i<3 else "1.1.0"))
+    fix = dict(ticket="visible", problem="status/retry", pr=1, review="fixture", before="1.0.0",
+               version="1.1.0", workload="fixture", deployment="fixture", adopted_us=(stamp+14)*1000000, attempts=attempts)
+    start = time.monotonic()
+    with closing(sqlite3.connect(":memory:")) as db:
+        sample = read("events","hidden",db)
+    result = measure.measure([fix],[sample],[],lambda _:dict(merge="c"*40,merged_us=stamp*1000000),None)
+    metrics = result["results"][0]["metrics"]
+    assert metrics["failures"]["difference_per_attempt"] == 1, result
+    assert metrics["elapsed_ms"]["outcome"] == "no_improvement"
+    assert metrics["tokens"]["outcome"] == "insufficient_data" and result["net_tokens"] is None
+    print(f"6 signed attempts read and compared in {time.monotonic()-start:.3f}s",flush=True)
 
 
 if __name__ == "__main__":
