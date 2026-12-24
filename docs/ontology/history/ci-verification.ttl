@@ -1335,3 +1335,15 @@ tx:actionsToTixSkillChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/42b22753d280e4ff800cf3678bb273c09c7cf828/.agents/skills/actions-to-tix/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/42b22753d280e4ff800cf3678bb273c09c7cf828/.agents/skills/actions-to-tix/scripts/convert.py>,
         <https://github.com/Epiphytic/tixology/blob/a9e639e747a4e1595828dc11b8b5f57b391109cc/.agents/skills/actions-to-tix/scripts/test_convert.py> .
+
+tx:history tx:includes tx:ciCancellationRefreshChange .
+
+tx:ciCancellationRefreshChange a tx:Change ;
+    rdfs:label "Refresh cancellation status after guest creation and on review checks" ;
+    tx:workItem "MCI-05" ;
+    tx:follows tx:offlineReleaseApprovalChange ;
+    tx:affects tx:ciCommandDriver, tx:ticketCheckContract, tx:prReviewEvidence, tx:reservedPrReview, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 750. Scope the one-second poll throttle to a single command stream and reset it when journaling the guest. Review checks must see immediate cancellation. This fixes a driver race without qualifying the full runner fleet." ;
+    tx:verification "python3 -B -m unittest discover -s .devcontainer/tix-ci exposed three failures before the fix. Afterward 42 tests passed and two were skipped. The regressions cover supersession during fast creation, repeated superseded status and immediate review cancellation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/test_driver.py> .
