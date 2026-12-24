@@ -5096,6 +5096,8 @@ tx:history tx:includes tx:phaseRelease1500AfterHelperFix .
 tx:phaseRelease1500AfterHelperFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.50.0" ;
     tx:number 744 ; tx:state "merged" ;
+    tx:verification "Release CLI run 51494735589 and its publication job ended in cancellation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51494735589/job/159170483602> ;
     tx:mergeCommit commit:d39cfb5387ab2cc3895eca726dbf9bb5b8f67023 ;
     tx:mergedAt "2026-12-24T02:48:30Z"^^xsd:dateTime ;
     tx:verification "The Linux ARM64 unit job in Release CLI run 51494735589 failed the agentd test retries_only_the_unlinked_descriptor_from_atomic_replacement. The suite reported 25 passed, one failed and four ignored." ;
@@ -5113,7 +5115,9 @@ tx:phaseRelease1500AfterHelperFix a tx:PullRequest ;
 tx:history tx:includes tx:unitTestTemporaryFilesystemChange .
 
 tx:unitTestTemporaryFilesystemChange a tx:PullRequest ;
-    tx:number 745 ; tx:state "open" ;
+    tx:number 745 ; tx:state "merged" ;
+    tx:mergeCommit commit:47b95820bedced3f3844898e55357b490be356c0 ;
+    tx:mergedAt "2026-12-24T03:48:20Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/745> ;
     rdfs:label "fix(ci): use tmpfs for unit tests that inspect unlinked files" ;
     tx:follows tx:phaseRelease1500AfterHelperFix ;
@@ -5126,3 +5130,17 @@ tx:unitTestTemporaryFilesystemChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51494735589/job/159139324477>,
         <https://github.com/Epiphytic/tixology/blob/ec5e6d3003d80dfc2484ecb0fab69493db7bb165/.github/workflows/phase-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/ec5e6d3003d80dfc2484ecb0fab69493db7bb165/.github/scripts/test_workflows.py> .
+
+tx:history tx:includes tx:phaseRelease1500AfterTmpfsFix .
+
+tx:phaseRelease1500AfterTmpfsFix a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.50.0" ;
+    tx:number 746 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/746> ;
+    tx:follows tx:phaseRelease1500AfterHelperFix, tx:unitTestTemporaryFilesystemChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Replace the unpublished candidate from PR 744. Regenerate v1.50.0 notes through the merge of PR 745 so they include the unit job filesystem change." ;
+    tx:verification "Preparation run 51503579977 succeeded at 47b95820. The 84 entries in 4e6170e2 match the ordered first-parent commit IDs and subjects since v1.49.2." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51503579977>,
+        <https://github.com/Epiphytic/tixology/blob/4e6170e2ec05b37d059c8a882e265bcdf58e7cf5/releases/v1.50.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.49.2...47b95820bedced3f3844898e55357b490be356c0> .
