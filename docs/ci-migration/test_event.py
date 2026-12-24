@@ -189,8 +189,146 @@ class Admission(unittest.TestCase):
                     patch("subprocess.run", invoke), patch("builtins.print"):
                 stdin.buffer = io.BytesIO(b"sha256="+signature+b"\n"+raw)
                 main()
+                with patch("tix_event.cancel_stale", return_value=[]) as reconcile:
+                    argv[-1:] = ["--cancel-stale", "a"*64]
+                    main()
+                    reconcile.assert_called_once()
+                    argv[-2:] = ["--submit"]
                 path.chmod(0o644)
                 stdin.buffer.seek(0)
                 with self.assertRaises(Refused):
                     main()
             self.assertEqual(len(self.calls), 2)
+
+    def cancellation(self):
+        self.request = self.tix("request")
+        self.key = self.request["request_id"]
+        op = self.key + ".0"
+        self.job = sha256(f'ci-run:"{op}":1'.encode()).hexdigest()
+        self.check = dict(check_id="build", operation_id=op, run_id=self.job,
+                          attempt=1, state="running", required=1, retry_authorized=0)
+        self.writes = []
+        self.lose_reply = False
+        self.finish = "cancelled"
+        self.rows = [self.check]
+
+        def transport(*args):
+            if args[0] == "cancel":
+                self.writes.append(args)
+                next(c for c in self.rows if c["run_id"] == args[-1])["state"] = self.finish
+                if self.lose_reply:
+                    raise TimeoutError
+                return {}
+            self.assertEqual(args, ("inspect", "ticket", self.key))
+            return dict(request=self.request, dispatch=dict(state=self.state, checks=[c.copy() for c in self.rows]))
+
+        from tix_event import cancel_stale
+        return lambda: cancel_stale(self.pin, self.plan, self.key, self.github, transport, now=lambda: 100)
+
+    def test_stale_head_or_closed_stops_exact_attempt_once(self):
+        for pull in (dict(self.pull, state="closed"),
+                     dict(self.pull, head=dict(self.pull["head"], sha="d"*40))):
+            cancel = self.cancellation()
+            self.live = pull
+            self.assertEqual(cancel(), [self.job])
+            self.assertEqual(cancel(), [])
+            self.assertEqual(self.writes, [("cancel", "ticket", self.key, self.job)])
+
+    def test_ambiguous_or_current_target_never_cancels(self):
+        cancel = self.cancellation()
+        with self.assertRaises(Refused):
+            cancel()
+        for change in (dict(number=8), dict(state="missing"),
+                       dict(head=dict(self.pull["head"], sha="bad")),
+                       dict(base=dict(self.pull["base"], repo=dict(self.repo, id=2)))):
+            self.live = dict(self.pull, **change)
+            with self.assertRaises(Refused):
+                cancel()
+        self.assertFalse(self.writes)
+
+    def test_bad_attempt_or_expired_pin_never_cancels(self):
+        self.live = dict(self.pull, state="closed")
+        for change in (dict(run_id="a"*64), dict(operation_id="other"), dict(attempt=True)):
+            cancel = self.cancellation()
+            self.check.update(change)
+            with self.assertRaises(Refused):
+                cancel()
+            self.assertFalse(self.writes)
+        cancel = self.cancellation()
+        self.pin["expires_at"] = 100
+        with self.assertRaises(Refused):
+            cancel()
+        self.assertFalse(self.writes)
+
+    def test_lease_and_lost_reply(self):
+        self.live = dict(self.pull, state="closed")
+        for state in ("leased", "expired"):
+            cancel = self.cancellation()
+            self.state = "superseded"
+            self.check["state"] = state
+            self.lose_reply = True
+            self.assertEqual(cancel(), [self.job])
+            self.assertEqual(len(self.writes), 1)
+
+    def test_queued_work_needs_operator(self):
+        from tix_event import Unconfirmed
+        cancel = self.cancellation()
+        self.check.update(state="queued", attempt=None, run_id=None)
+        self.live = dict(self.pull, state="closed")
+        with self.assertRaises(Unconfirmed):
+            cancel()
+        self.assertFalse(self.writes)
+
+    def test_prevalidate_all_checks_and_recheck_before_each_write(self):
+        self.plan["checks"].append(dict(self.plan["checks"][0], check_id="second"))
+        self.pin["plan_sha256"] = digest(self.plan)
+        cancel = self.cancellation()
+        self.live = dict(self.pull, state="closed")
+        op = self.key + ".1"
+        self.rows.append(dict(self.check, operation_id=op, check_id="second"))
+        with self.assertRaises(Refused):
+            cancel()
+        self.assertFalse(self.writes)
+        self.rows[1]["run_id"] = sha256(f'ci-run:"{op}":1'.encode()).hexdigest()
+        self.github = lambda path: self.pull if self.writes else self.live
+        with self.assertRaises(Refused):
+            cancel()
+        self.assertEqual(self.writes, [("cancel", "ticket", self.key, self.job)])
+
+    def test_foreign_request_never_cancels(self):
+        cancel = self.cancellation()
+        self.live = dict(self.pull, state="closed")
+        self.request["tree"] = "a" * 40
+        with self.assertRaises(Refused):
+            cancel()
+        self.assertFalse(self.writes)
+
+    def test_exhausted_attempts_are_terminal(self):
+        self.live = dict(self.pull, state="closed")
+        for state in ("timeout", "infrastructure_error"):
+            cancel = self.cancellation()
+            job = sha256(f'ci-run:"{self.key}.0":3'.encode()).hexdigest()
+            self.check.update(state=state, attempt=3, run_id=job)
+            self.assertEqual(cancel(), [])
+            self.assertFalse(self.writes)
+
+    def test_completed_during_cancel(self):
+        self.live = dict(self.pull, state="closed")
+        for outcome in ("passed", "failed"):
+            cancel = self.cancellation()
+            self.finish = outcome
+            self.lose_reply = True
+            self.assertEqual(cancel(), [])
+            self.assertEqual(len(self.writes), 1)
+
+    def test_equals_form_reports_cancellation_error(self):
+        import subprocess
+        import tempfile
+        import tix_event
+        with tempfile.TemporaryDirectory() as root:
+            result = subprocess.run([sys.executable, "-IB", tix_event.__file__, root,
+                                     "--tix", "/trusted/tix", "--profile", "operator",
+                                     "--origin", "https://example.org", "--cancel-stale=bad"],
+                                    capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"Cancellation", result.stderr)

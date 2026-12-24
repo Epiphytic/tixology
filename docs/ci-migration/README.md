@@ -201,3 +201,32 @@ cancel stale runs before proceeding. Never infer a pass from admission.
 For disposable replay set `TIX_EVENT_TEST_CLI="$(command -v tix)"`
 in the receipt test commands above. Both hosts use synthetic PRs and
 a test signing identity.
+
+### Cancel attempts for a stale PR
+
+Use a dedicated shadow ticket for each PR. Keep its original plan and
+admission files until you reconcile the request. Use a separate trusted
+operator process. Never give the webhook receiver the operator profile.
+Obtain the request ID from the original submission. Set the approval to
+expire more than 60 seconds after the last expected cancellation starts.
+
+```sh
+python3 -I "$trusted/.github/scripts/tix_event.py" "$state" \
+  --cancel-stale "$request_id" --tix "$trusted_cli" \
+  --origin https://tix.dev.epiphytic.org --profile "$operator"
+```
+
+The command reads the PR directly from GitHub. It does not read a delivery.
+It checks the request and attempt IDs against the approved plan. It
+requires a closed PR, a different head or base SHA, or a new target branch.
+A change to the main tip alone is insufficient. The command checks the PR
+again before each cancellation. GitHub and Tix can change between calls.
+
+The output lists cancellation records confirmed during this invocation.
+An empty list can mean that a previous call cancelled the attempts.
+Verify guest shutdown separately. If the command fails, inspect the
+request before you retry. Some cancellations can already be in effect.
+Queued checks and retries can still start. Supersede the stale request
+before you resume dispatch. For a reopened PR, use a new ticket revision
+or a new approved plan. Submission of the same request can return the
+previous ID with cancelled checks.

@@ -423,6 +423,31 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None, sta
         raw("GET", read_path, actor=3, status=404)
         print(f"Evidence: retained across deadline and restart in {perf_counter()-started:.2f}s",flush=True)
 
+    if os.environ.get("TIX_EVENT_TEST_CLI"):
+        from event_fixture import stale
+        send("POST", "/nodes", {"id": "moved", "path": "/task/moved/", "title": "Moved PR"}, expect=201)
+        moved = send("POST", "/tasks/moved/ci/requests", {
+            "revision": 1, "plan_sha256": approved["plan_sha256"], "check_ids": ["check"],
+        })
+        offer = send("POST", "/ci/ready", {"listener": "fixture-listener", "generation": 1}, actor=2)
+        assert offer["request"] == moved
+        assignment = offer["assignment"]
+        send("POST", "/ci/claim", ci_claim(assignment, assignment_signer, listener), actor=2)
+        token = {"run_id": assignment["run"], "generation": 1}
+        send("POST", "/ci/update", dict(token, state="running"), actor=2)
+        # Even a ticket writer cannot exercise the operator's cancellation endpoint.
+        send("POST", "/grants", {
+            "id": "moved-writer", "parent_id": "root-task",
+            "recipient": PrivateKey.from_int(4).public_key_xonly.format().hex(),
+            "branch": "/task/moved/", "actions": ["read", "write"], "delegable": False,
+        }, expect=201)
+        path = f"/tasks/moved/ci/requests/{moved['request_id']}/attempts/{assignment['run']}"
+        assert send("GET", path, actor=4)["state"] == "running"
+        send("POST", path, {"generation": 1, "state": "cancelled"}, actor=4, expect=403)
+        assert send("GET", path)["state"] == "running"
+        stale(origin, plan, moved, assignment["run"])
+        send("POST", "/ci/update", dict(token, state="cancelled"), actor=2)
+
     send("POST", "/nodes", {"id": "review-ticket", "path": "/task/review-ticket/", "title": "Review fixture"},
          expect=201)
     request_route = "/tasks/review-ticket/ci/requests"
