@@ -5149,13 +5149,16 @@ tx:phaseRelease1500AfterTmpfsFix a tx:PullRequest ;
 
 tx:history tx:includes tx:offlineReleaseApprovalChange .
 
-tx:offlineReleaseApprovalChange a tx:Change ;
-    rdfs:label "Stage an optional organization release approval offline" ;
+tx:offlineReleaseApprovalChange a tx:PullRequest ;
+    tx:number 750 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/750> ;
+    rdfs:label "feat(ci): isolate optional public release approvals from private evidence" ;
     tx:workItem "MCI-14" ;
     tx:follows tx:actionsToTixSkillChange ;
     tx:affects tx:cliReleasePublication, tx:release, tx:repositoryOntologies ;
     rdfs:comment "Record the merge of PR 749. Construct a fresh statement from approved release coordinates and five artifact hashes to keep signed private records intact and separate from public fields. Use atomic rename under an archive lock to avoid leaving a second hard link if the writer exits immediately after reserving the audit record. Leave publication disabled for this envelope. Consolidate existing workspace retirement comments within the specification statement limit." ;
-    tx:verification "python3 -B -m unittest discover -s .devcontainer/tix-ci/release passed eleven tests covering process exit immediately after audit rename, world-writable pins and parents, an independent OpenSSL consumer, changed assets, key substitution, leakage checks and identical retries." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/release/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/release/statement.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/release/test_statement.py> .
+    tx:verification "python3 -B -m unittest discover -s .devcontainer/tix-ci/release passed twelve tests covering process exit immediately after audit rename, world-writable pins and parents, an independent OpenSSL consumer, changed assets, key substitution, leakage checks and identical retries." ;
+    tx:verification "From .devcontainer/tix-ci/release, python3 -B -m unittest test_statement.Statement.test_offline_export took 0.161 seconds for three exports of five 4 MiB files each. The fixture observed no Python socket or subprocess events in the exporter, empty stdout and stderr, and one 776-byte public file." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/506eacd4e54f1c84ab91e293e56759a7a39070f7/.devcontainer/tix-ci/release/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/506eacd4e54f1c84ab91e293e56759a7a39070f7/.devcontainer/tix-ci/release/statement.py>,
+        <https://github.com/Epiphytic/tixology/blob/506eacd4e54f1c84ab91e293e56759a7a39070f7/.devcontainer/tix-ci/release/test_statement.py> .
