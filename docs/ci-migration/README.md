@@ -193,14 +193,46 @@ and a matching delivery before submitting. Updating the pin alone cannot
 resolve that mismatch. A changed base alone does not cause
 a new run. Use a new plan digest when the workload depends on that base.
 After a lost response replay the same input. Tix deduplicates the frozen
-request independently of event headers. A superseded request requires a
-new ticket revision or plan. A PR can move during submission. A failed
-final read cannot retract work already submitted. Inspect the dispatch and
-cancel stale runs before proceeding. Never infer a pass from admission.
+request independently of event headers. A superseded request cannot be
+revived with the same request digest. Because the plan does not include the
+PR base, re-approving the same plan gives the same digest. Use a new ticket
+revision or a different plan digest for a reopened PR, base-only change, or
+target-branch-only change. A PR can move during submission. A failed final
+read cannot retract work already submitted. Inspect the dispatch and run
+`--supersede-stale` for stale requests before proceeding. Never infer a pass
+from admission.
 
 For disposable replay set `TIX_EVENT_TEST_CLI="$(command -v tix)"`
 in the receipt test commands above. Both hosts use synthetic PRs and
 a test signing identity.
+
+### Supersede a request for a stale PR
+
+Use a dedicated shadow ticket for each PR. Keep its original plan and
+admission files until you reconcile the request. Use a separate trusted
+operator process. Never give the webhook receiver the operator profile.
+Obtain the request ID from the original submission. Set the approval to
+expire more than 60 seconds after the supersession starts.
+
+```sh
+python3 -I "$trusted/.github/scripts/tix_event.py" "$state" \
+  --supersede-stale "$request_id" --tix "$trusted_cli" \
+  --origin https://tix.dev.epiphytic.org --profile "$operator"
+```
+
+The command reads the PR directly from GitHub. It does not read a delivery.
+It checks the request and attempt IDs against the approved plan. It
+requires a closed PR, a different head or base SHA, or a new target branch.
+A change to the main tip alone is insufficient.
+
+The server records a permanent supersession timestamp. It atomically
+cancels every queued, leased, or running attempt that has no receipt.
+Verify guest shutdown separately. The ticket cannot complete until a newer
+request passes. If the ticket is closed without a supersession timestamp,
+the command still calls the supersede endpoint. Re-inspection confirms a
+positive integer `superseded_at` and no active attempts. The command does
+not issue individual cancel writes. After a lost reply, it re-inspects
+before returning. On replay, it returns the same confirmed cancelled run IDs.
 
 ### Cancel attempts for a stale PR
 
@@ -226,7 +258,5 @@ The output lists cancellation records confirmed during this invocation.
 An empty list can mean that a previous call cancelled the attempts.
 Verify guest shutdown separately. If the command fails, inspect the
 request before you retry. Some cancellations can already be in effect.
-Queued checks and retries can still start. Supersede the stale request
-before you resume dispatch. For a reopened PR, use a new ticket revision
-or a new approved plan. Submission of the same request can return the
-previous ID with cancelled checks.
+Queued checks and retries can still start. Use `--supersede-stale` to stop
+queued checks and retries permanently before you resume dispatch.

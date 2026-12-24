@@ -181,12 +181,15 @@ Use signed listener `POST /projects/{project}/ci/update` with `run_id`,
 `generation` and `state` to record running, timeout, cancellation or
 infrastructure failure. Stop the guest before reporting termination. A
 listener can report termination for a superseded ticket request while its
-assignment is still valid. Operator cancellation keeps capacity reserved
-until the listener confirms the stop or the lease expires. An
-expired lease or retryable failure can produce a fresh run for the same
-operation, up to three attempts. The ticket's signed
-`GET /tasks/{ticket}/ci/requests/{request}/dispatch` shows current eligibility
-and per-check state. Passing status requires verified passes for the current
+assignment is still valid. A listener can acknowledge an already-recorded
+`cancelled` state after its lease expires. An expired attempt that is not
+already `cancelled` cannot be moved to `cancelled` by the listener. Operator
+cancellation keeps capacity reserved until the listener confirms the stop or
+the lease expires. An expired lease or retryable failure can produce a fresh
+run for the same operation, up to three attempts. The ticket's signed
+`GET /tasks/{ticket}/ci/requests/{request}/dispatch` shows current eligibility,
+per-check state, and `superseded_at` when an operator has permanently
+superseded the request. Passing status requires verified passes for the current
 request's required checks.
 
 ## Receipt admission
@@ -237,6 +240,16 @@ for its current acknowledged work revision. Ordinary completion and workflow
 closeout check the same condition before closing the ticket. Submitting a
 legacy plan after a profiled request leaves the requirement in place. Tickets
 that have never had a profiled request retain their existing completion rules.
+
+A project operator can permanently supersede the latest profiled request with
+signed `POST /projects/{project}/tasks/{ticket}/ci/requests/{request}/supersede`
+and an empty JSON object `{}`. Supersession records a durable `superseded_at`
+timestamp and atomically cancels every queued, leased, or running attempt that
+has no receipt. Replays return the original `superseded_at`, including after a
+newer request exists. Late claims, running transitions, log appends, receipts,
+reruns, and manual attempts return 409. Exact replays of superseded attempt
+creation or transition writes also return 409. A ticket cannot complete until a
+newer request passes.
 
 A project operator can authorize another attempt of a failed check with
 signed `POST /projects/{project}/tasks/{ticket}/ci/requests/{request}/reruns`

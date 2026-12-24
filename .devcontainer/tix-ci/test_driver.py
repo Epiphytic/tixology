@@ -330,6 +330,31 @@ class Driver(unittest.TestCase):
         self.assertTrue(host.terminal(self.assignment,self.offer["request"]))
         host.update.assert_called_once_with(self.assignment,"cancelled")
 
+    def test_confirm_stopped_guest_after_supersession(self):
+        host = driver.Host(dict(listener="local",generation=2,actor="operator",
+                                audience="dev",project="project"))
+        host.dispatch = Mock(return_value=dict(
+            state="superseded", superseded_at=123,
+            checks=[dict(run_id=self.assignment["run"],state="cancelled")]))
+        host.update = Mock()
+        self.assertTrue(host.terminal(self.assignment,self.offer["request"]))
+        host.update.assert_called_once_with(self.assignment,"cancelled")
+
+        host.dispatch = Mock(return_value=dict(
+            state="superseded", superseded_at=123,
+            checks=[dict(run_id="b"*64,state="cancelled"),
+                    dict(run_id=self.assignment["run"],state="running")]))
+        host.update = Mock()
+        self.assertTrue(host.terminal(self.assignment,self.offer["request"]))
+        host.update.assert_not_called()
+
+        host.dispatch = Mock(return_value=dict(
+            state="superseded",
+            checks=[dict(run_id=self.assignment["run"],state="running")]))
+        host.update = Mock()
+        self.assertTrue(host.terminal(self.assignment,self.offer["request"]))
+        host.update.assert_not_called()
+
     def test_lease_exhaustion_is_retryable(self):
         def attempt(*args):
             with patch("driver.remaining",return_value=9):

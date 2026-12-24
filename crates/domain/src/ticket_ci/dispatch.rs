@@ -465,7 +465,7 @@ impl Operation<'_> {
                 && assignment["state"] != update.state.as_str())
             || assignment["generation"] != update.generation
             || assignment["current_generation"] != update.generation
-            || (!matches!(update.state, RunState::Cancelled)
+            || (!(matches!(update.state, RunState::Cancelled) && assignment["state"] == "cancelled")
                 && assignment["expires_at"]
                     .as_i64()
                     .ok_or_else(Failure::internal)?

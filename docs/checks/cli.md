@@ -12,8 +12,9 @@ tix ci watch TICKET REQUEST
 ```
 
 Use `--after` to continue a list with its next cursor. Use `--all` to read all
-pages. The request state is `superseded` after the request stops matching the
-current ticket.
+pages. The request state is `superseded` when the request stops matching the
+current open ticket or after an operator records a permanent supersession
+(`superseded_at` in dispatch status).
 
 ```sh
 tix ci inspect TICKET REQUEST
@@ -35,9 +36,12 @@ reads all available pages in order, including any verified partial archive.
 Without `--raw`, it emits JSON records with positions, stream names, and
 base64 data.
 
-An authorized operator can use `tix ci cancel TICKET REQUEST RUN` to cancel
-the selected generation, or `tix ci rerun TICKET REQUEST RUN` to authorize
-another attempt after a verified failure.
+An authorized operator can use `tix ci supersede TICKET REQUEST` to
+permanently supersede the latest profiled request and atomically cancel its
+unfinished attempts. An authorized operator can use
+`tix ci cancel TICKET REQUEST RUN` to cancel the selected generation, or
+`tix ci rerun TICKET REQUEST RUN` to authorize another attempt after a verified
+failure. Reusing the same request digest cannot revive a superseded request.
 
 ## Merge a profiled ticket
 

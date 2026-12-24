@@ -424,7 +424,46 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None, sta
         print(f"Evidence: retained across deadline and restart in {perf_counter()-started:.2f}s",flush=True)
 
     if os.environ.get("TIX_EVENT_TEST_CLI"):
-        from event_fixture import stale
+        from event_fixture import stale, supersede
+        def utc(seconds):
+            return datetime.fromtimestamp(seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def make_receipt_body(req_obj, offer_obj, outcome_val, archive_info):
+            a_obj = offer_obj["assignment"]
+            pred = {k: v for k, v in req_obj.items() if k not in ("checks", "state", "version")}
+            pred.update(
+                request_sha256=a_obj["request_sha256"], check=check, run_id=a_obj["run"],
+                attempt=offer_obj["attempt"], listener=npub(listener), generation=1,
+                container="fixture", image=image, devcontainer=devcontainer,
+                started_at=utc(a_obj["issued_at"] // 1000), stopped_at=utc(int(time())),
+                exit_code=0 if outcome_val == "passed" else 1, signal=None, result_code=outcome_val,
+                error_tail=["error fixture tail"], truncated=False, summary="Fixture check",
+                review=None, archive=archive_info,
+            )
+            stmt = {"_type": "https://in-toto.io/Statement/v1",
+                    "predicateType": "https://tixology.org/check/v1",
+                    "subject": [{"name": archive_info["manifest"], "digest": {"sha256": archive_info["sha256"]}}],
+                    "predicate": pred}
+            return {"run_id": a_obj["run"], "archive_key_version": 1,
+                    "envelope": canonical(seal(stmt, listener_key)).decode()}
+
+        def complete_passing_run(req_obj, detail_path):
+            o = send("POST", "/ci/ready", wait, actor=2)
+            assert o["request"] == req_obj
+            a = o["assignment"]
+            r = a["run"]
+            send("POST", "/ci/claim", ci_claim(a, assignment_signer, listener), actor=2)
+            send("POST", "/ci/update", {"run_id": r, "generation": 1, "state": "running"}, actor=2)
+            send("POST", "/ci/log", {"run_id": r, "generation": 1, "action": "append", "position": 0,
+                                     "stream": "stderr", "data": b64encode(b"error fixture tail\n").decode()}, actor=2)
+            arch = send("POST", "/ci/log", {"run_id": r, "generation": 1, "action": "finish",
+                                            "chunks": 1, "complete": True}, actor=2)
+            body = make_receipt_body(req_obj, o, "passed", arch["archive"])
+            assert send("POST", "/ci/receipts", body, actor=2) == {"run_id": r, "outcome": "passed"}
+            assert send("GET", detail_path + "/dispatch")["state"] == "passed"
+            return r
+
+        # Legacy cancel-stale coverage on an active request.
         send("POST", "/nodes", {"id": "moved", "path": "/task/moved/", "title": "Moved PR"}, expect=201)
         moved = send("POST", "/tasks/moved/ci/requests", {
             "revision": 1, "plan_sha256": approved["plan_sha256"], "check_ids": ["check"],
@@ -435,7 +474,7 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None, sta
         send("POST", "/ci/claim", ci_claim(assignment, assignment_signer, listener), actor=2)
         token = {"run_id": assignment["run"], "generation": 1}
         send("POST", "/ci/update", dict(token, state="running"), actor=2)
-        # Even a ticket writer cannot exercise the operator's cancellation endpoint.
+        # Even a ticket writer cannot exercise the operator's cancellation or supersession endpoint.
         send("POST", "/grants", {
             "id": "moved-writer", "parent_id": "root-task",
             "recipient": PrivateKey.from_int(4).public_key_xonly.format().hex(),
@@ -444,9 +483,154 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None, sta
         path = f"/tasks/moved/ci/requests/{moved['request_id']}/attempts/{assignment['run']}"
         assert send("GET", path, actor=4)["state"] == "running"
         send("POST", path, {"generation": 1, "state": "cancelled"}, actor=4, expect=403)
+        send("POST", f"/tasks/moved/ci/requests/{moved['request_id']}/supersede", {}, actor=4, expect=403)
         assert send("GET", path)["state"] == "running"
         stale(origin, plan, moved, assignment["run"])
         send("POST", "/ci/update", dict(token, state="cancelled"), actor=2)
+
+        # Queued request: supersede blocks stale offer claim, ready, manual attempts, and resubmit.
+        send("POST", "/nodes", {"id": "queued", "path": "/task/queued/", "title": "Queued PR"}, expect=201)
+        queued = send("POST", "/tasks/queued/ci/requests", {
+            "revision": 1, "plan_sha256": approved["plan_sha256"], "check_ids": ["check"],
+        })
+        offer = send("POST", "/ci/ready", wait, actor=2)
+        assert offer["request"] == queued
+        supersede(origin, plan, queued, [])
+        assert send("POST", "/ci/ready", wait, actor=2)["assignment"] is None
+        send("POST", "/ci/claim", ci_claim(offer["assignment"], assignment_signer, listener),
+             actor=2, expect=409)
+        send("POST", f"/tasks/queued/ci/requests/{queued['request_id']}/attempts",
+             {"run_id": "manual-1", "check_id": "check", "attempt": 1}, expect=409)
+        send("POST", "/tasks/queued/ci/requests", {
+            "revision": 1, "plan_sha256": approved["plan_sha256"], "check_ids": ["check"],
+            "operation_key": "queued-resubmit-key",
+        }, expect=409)
+
+        # Active request: supersede cancels run, blocks late log/receipt/rerun, and real driver frees slot.
+        send("POST", "/nodes", {"id": "active", "path": "/task/active/", "title": "Active PR"}, expect=201)
+        send("POST", "/grants", {
+            "id": "active-read", "parent_id": "root-task", "recipient": listener,
+            "branch": "/task/active/", "actions": ["read"], "delegable": False,
+        }, expect=201)
+        active = send("POST", "/tasks/active/ci/requests", {
+            "revision": 1, "plan_sha256": approved["plan_sha256"], "check_ids": ["check"],
+        })
+        offer = send("POST", "/ci/ready", wait, actor=2)
+        assert offer["request"] == active
+        assignment = offer["assignment"]
+        run = assignment["run"]
+        send("POST", "/ci/claim", ci_claim(assignment, assignment_signer, listener), actor=2)
+        send("POST", "/ci/update", {"run_id": run, "generation": 1, "state": "running"}, actor=2)
+        send("POST", "/ci/log", {"run_id": run, "generation": 1, "action": "append", "position": 0,
+                                 "stream": "stderr", "data": b64encode(b"error fixture tail\n").decode()}, actor=2)
+        supersede(origin, plan, active, [run])
+        active_detail = f"/tasks/active/ci/requests/{active['request_id']}"
+        active_status = send("GET", active_detail + "/dispatch")
+        assert active_status["state"] == "superseded"
+        assert type(active_status["superseded_at"]) is int and active_status["superseded_at"] > 0
+        assert active_status["checks"][0]["state"] == "cancelled"
+        send("POST", "/ci/log", {"run_id": run, "generation": 1, "action": "append", "position": 1,
+                                 "stream": "stdout", "data": b64encode(b"late\n").decode()}, actor=2, expect=409)
+        fake_archive = {"manifest": "v1/" + "0" * 64, "sha256": "0" * 64, "complete": True}
+        send("POST", "/ci/receipts", make_receipt_body(active, offer, "passed", fake_archive), actor=2, expect=409)
+        send("POST", active_detail + "/reruns", {"run_id": run}, expect=409)
+        send("POST", "/nodes", {"id": "slot-check", "path": "/task/slot-check/", "title": "Slot check"}, expect=201)
+        slot_check = send("POST", "/tasks/slot-check/ci/requests", {
+            "revision": 1, "plan_sha256": approved["plan_sha256"], "check_ids": ["check"],
+        })
+        assert send("POST", "/ci/ready", wait, actor=2)["assignment"] is None
+        sys.path.insert(0, str(ROOT / ".devcontainer/tix-ci"))
+        import driver
+        class FixtureHost(driver.Host):
+            def request(self, method, route, body=None):
+                return send(method, route, body, actor=2)
+        fixture_host = FixtureHost({"listener": "fixture-listener", "generation": 1,
+                                    "actor": npub(listener), "audience": "fixture-host", "project": project})
+        assert fixture_host.terminal(assignment, active) is True
+        assert send("POST", "/ci/ready", wait, actor=2)["request"] == slot_check
+        supersede(origin, plan, slot_check, [])
+        assert send("POST", "/ci/ready", wait, actor=2)["assignment"] is None
+
+        # Timed-out attempt: supersede prevents automatic retry.
+        send("POST", "/nodes", {"id": "retry-stop", "path": "/task/retry-stop/", "title": "Retry stop"}, expect=201)
+        retry_req = send("POST", "/tasks/retry-stop/ci/requests", {
+            "revision": 1, "plan_sha256": approved["plan_sha256"], "check_ids": ["check"],
+        })
+        offer = send("POST", "/ci/ready", wait, actor=2)
+        assert offer["request"] == retry_req
+        assignment = offer["assignment"]
+        send("POST", "/ci/claim", ci_claim(assignment, assignment_signer, listener), actor=2)
+        send("POST", "/ci/update", {"run_id": assignment["run"], "generation": 1, "state": "running"}, actor=2)
+        send("POST", "/ci/update", {"run_id": assignment["run"], "generation": 1, "state": "timeout"}, actor=2)
+        supersede(origin, plan, retry_req, [])
+        assert send("POST", "/ci/ready", wait, actor=2)["assignment"] is None
+
+        # Passed-then-superseded blocks completion; replays work with same and fresh event and after newer request.
+        send("POST", "/nodes", {"id": "gate", "path": "/task/gate/", "title": "Gate"}, expect=201)
+        gate_lease = send("POST", "/tasks/gate/claim", {"lease_seconds": 120})
+        req1 = send("POST", "/tasks/gate/ci/requests", {
+            "revision": 1, "plan_sha256": approved["plan_sha256"], "check_ids": ["check"],
+        })
+        complete_passing_run(req1, f"/tasks/gate/ci/requests/{req1['request_id']}")
+        plan2 = {**plan, "head": "1" * 40}
+        approved2 = send("POST", "/ci/plans", plan2)
+        req2 = send("POST", "/tasks/gate/ci/requests", {
+            "revision": 1, "plan_sha256": approved2["plan_sha256"], "check_ids": ["check"],
+        })
+        complete_passing_run(req2, f"/tasks/gate/ci/requests/{req2['request_id']}")
+        req2_path = f"/projects/{project}/tasks/gate/ci/requests/{req2['request_id']}/supersede"
+        raw_empty = b"{}"
+        same_auth = authorize(signer, origin, "POST", req2_path, raw_empty, f"{1:064x}")
+        def send_captured():
+            req = Request(origin + req2_path, raw_empty,
+                          {"Authorization": same_auth, "Content-Type": "application/json"}, method="POST")
+            with urlopen(req, timeout=10) as resp:
+                assert resp.status == 200, resp.status
+                return json.loads(resp.read())
+        first_sup = send_captured()
+        assert type(first_sup["superseded_at"]) is int and first_sup["superseded_at"] > 0
+        assert send_captured() == first_sup
+        assert send("POST", f"/tasks/gate/ci/requests/{req2['request_id']}/supersede", {}) == first_sup
+        send("POST", "/tasks/gate/complete", {"token": gate_lease["token"]}, expect=409)
+        plan3 = {**plan, "head": "2" * 40}
+        approved3 = send("POST", "/ci/plans", plan3)
+        req3 = send("POST", "/tasks/gate/ci/requests", {
+            "revision": 1, "plan_sha256": approved3["plan_sha256"], "check_ids": ["check"],
+        })
+        assert send_captured() == first_sup
+        assert send("POST", f"/tasks/gate/ci/requests/{req2['request_id']}/supersede", {}) == first_sup
+        send("POST", f"/tasks/gate/ci/requests/{req1['request_id']}/supersede", {}, expect=409)
+        supersede(origin, plan3, req3, [])
+
+        # Close -> supersede -> reopen -> restart preserves tombstone.
+        send("POST", "/nodes", {"id": "reopen", "path": "/task/reopen/", "title": "Reopen"}, expect=201)
+        req_reopen = send("POST", "/tasks/reopen/ci/requests", {
+            "revision": 1, "plan_sha256": approved["plan_sha256"], "check_ids": ["check"],
+        })
+        reopen_detail = f"/tasks/reopen/ci/requests/{req_reopen['request_id']}"
+        resolved = send("POST", "/tasks/reopen/resolve", {
+            "expected_version": 1, "expected_resolution": None, "outcome": "obsolete",
+            "target": None, "reason": "close before supersede", "evidence": ["fixture"],
+            "token": None, "revision": None,
+        })
+        closed_status = send("GET", reopen_detail + "/dispatch")
+        assert closed_status["state"] == "superseded" and "superseded_at" not in closed_status
+        supersede(origin, plan, req_reopen, [])
+        reopen_ts = send("GET", reopen_detail + "/dispatch")["superseded_at"]
+        assert type(reopen_ts) is int and reopen_ts > 0
+        send("POST", "/tasks/reopen/resolve", {
+            "expected_version": 1, "expected_resolution": resolved["current"]["event_id"],
+            "outcome": "reopened", "target": None, "reason": "reopen after supersede",
+            "evidence": ["fixture"], "token": None, "revision": None,
+        })
+        reopened_status = send("GET", reopen_detail + "/dispatch")
+        assert reopened_status["state"] == "superseded" and reopened_status["superseded_at"] == reopen_ts
+        assert send("POST", "/ci/ready", wait, actor=2)["assignment"] is None
+        origin = restart()
+        after_restart = send("GET", reopen_detail + "/dispatch")
+        assert after_restart["state"] == "superseded" and after_restart["superseded_at"] == reopen_ts
+        assert send("POST", "/ci/ready", wait, actor=2)["assignment"] is None
+        print("Supersession lifecycle verified across queued/active/slot/retry/gate/reopen/restart", flush=True)
 
     send("POST", "/nodes", {"id": "review-ticket", "path": "/task/review-ticket/", "title": "Review fixture"},
          expect=201)

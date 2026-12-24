@@ -440,6 +440,9 @@ fn supersede_profiled_ci_request_cancels_expired_attempt_and_replays() {
     };
     let dispatch =
         |request: &Request| crate::dispatch_project(&db, request, "example", NOW * 1_000_000);
+    request.body = b"{\"extra\":true}".to_vec();
+    assert_eq!(dispatch(&request).unwrap_err().status, 400);
+    request.body = b"{}".to_vec();
     let first = dispatch(&request).unwrap().body;
     assert!(first["superseded_at"].as_i64().unwrap() > 0);
     db.0.execute_batch(
@@ -453,6 +456,24 @@ fn supersede_profiled_ci_request_cancels_expired_attempt_and_replays() {
     assert_eq!(status["state"], "superseded");
     assert_eq!(status["superseded_at"], first["superseded_at"]);
     assert_eq!(status["checks"][0]["state"], "cancelled");
+
+    // An expired attempt that is not already cancelled cannot be cancelled by the listener.
+    let expired_run = "e".repeat(64);
+    db.0.execute_batch(&format!(
+        "INSERT INTO ticket_ci_dispatch VALUES ('req-2',0,'unit','operation-2',1);
+         INSERT INTO ticket_ci_runs(run_id,request_id,check_id,attempt) VALUES ('{expired_run}','req-2','unit',1);
+         INSERT INTO ticket_ci_run_transitions VALUES ('{expired_run}',1,'queued',0,1),('{expired_run}',2,'leased',1,1);
+         INSERT INTO ticket_ci_assignments(run_id,listener_id,generation,sequence,expires_at,archive_retention_seconds,document)
+             VALUES ('{expired_run}','fixture',1,2,1,100,'{{}}');"
+    )).unwrap();
+    request.method = "POST".into();
+    request.route = "/ci/update".into();
+    request.principal = "listener".into();
+    request.event_id = "c".repeat(64);
+    request.body = json!({"run_id":expired_run,"state":"cancelled","generation":1})
+        .to_string()
+        .into_bytes();
+    assert_eq!(dispatch(&request).unwrap_err().status, 409);
 
     request.method = "POST".into();
     request.route = "/ci/update".into();
