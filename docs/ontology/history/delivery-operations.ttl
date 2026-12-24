@@ -5285,7 +5285,9 @@ tx:history tx:includes tx:phaseRelease1510AfterWorkerPinFix .
 
 tx:phaseRelease1510AfterWorkerPinFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.51.0" ;
-    tx:number 774 ; tx:state "open" ;
+    tx:number 774 ; tx:state "merged" ;
+    tx:mergeCommit commit:9364ce76bb4c81d827d8e2d71e71e262a5422dd4 ;
+    tx:mergedAt "2026-12-24T13:16:43Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/774> ;
     tx:follows tx:phaseRelease1510AfterOpenSshFix, tx:workerOpenSshPinsChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
