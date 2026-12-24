@@ -3841,15 +3841,17 @@ tx:retrospectiveMeasurementChange a tx:PullRequest ;
 
 tx:history tx:includes tx:retrospectiveReportChange .
 
-tx:retrospectiveReportChange a tx:Change ;
-    rdfs:label "Report retrospective findings and scheduler health" ;
+tx:retrospectiveReportChange a tx:PullRequest ;
+    tx:number 758 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/758> ;
+    rdfs:label "feat(agents): report retrospective health and measured outcomes" ;
     tx:workItem "HR06" ;
     tx:follows tx:retrospectiveMeasurementChange ;
     tx:affects tx:hourlyBuildSupervision, tx:agentWorkflows, tx:observeScopedBuildActivity, tx:repositoryOntologies ;
     rdfs:comment "Record the merge of PR 757. Track successful scheduled scans separately so a manual backfill cannot hide a stalled schedule. Keep the optional report read-only with respect to Tix and distinguish absent batches from a successful review with no findings. Consolidate existing simulator budget and workspace artifact comments within the specification statement limit." ;
-    tx:verification "python3 -B -m unittest discover -s qa -p 'test_retrospective*.py' passed 90 tests. python3 -I -B deploy/hourly-build-check/retrospective_report.py --root $root --phase harness-retrospectives --json returned never_run and no_batches on the live supervisor root in 0.358 seconds. A private ledger example for queue-operator-usability and PR 645 reported awaiting_adoption and null net tokens in 0.875 seconds." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/retrospective_report.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/retrospective_wake.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retrospective_history.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/test_retrospective_report.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/test_retrospective_wake.py> .
+    tx:verification "python3 -B -m unittest discover -s qa -p 'test_retrospective*.py' passed 90 tests including the history read deadline gap. python3 -I -B deploy/hourly-build-check/retrospective_report.py --root $root --phase harness-retrospectives --json returned never_run and no_batches on the live supervisor root in 0.358 seconds. A private ledger example for queue-operator-usability and PR 645 reported awaiting_adoption and null net tokens in 0.875 seconds." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/c87528590ec26522ef030cdce1b4f32ce3f85ca9/deploy/hourly-build-check/retrospective_report.py>,
+        <https://github.com/Epiphytic/tixology/blob/c87528590ec26522ef030cdce1b4f32ce3f85ca9/deploy/hourly-build-check/retrospective_wake.py>,
+        <https://github.com/Epiphytic/tixology/blob/c87528590ec26522ef030cdce1b4f32ce3f85ca9/integrations/native-pool/retrospective_history.md>,
+        <https://github.com/Epiphytic/tixology/blob/c87528590ec26522ef030cdce1b4f32ce3f85ca9/qa/test_retrospective_report.py>,
+        <https://github.com/Epiphytic/tixology/blob/c87528590ec26522ef030cdce1b4f32ce3f85ca9/qa/test_retrospective_wake.py> .
