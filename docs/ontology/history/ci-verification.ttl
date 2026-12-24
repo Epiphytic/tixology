@@ -1374,16 +1374,36 @@ tx:ciShadowTimingChange a tx:PullRequest ;
 tx:history tx:includes tx:manualShadowQualificationChange .
 
 tx:manualShadowQualificationChange a tx:PullRequest ;
-    tx:number 764 ; tx:state "open" ;
+    tx:number 764 ; tx:state "merged" ;
+    tx:mergeCommit commit:47ff50bc764ec334f04e98370a05a5c3770fc9a4 ;
+    tx:mergedAt "2026-12-24T11:08:19Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/764> ;
     rdfs:label "feat(ci): exercise signed listener fixtures across the self-hosted fleet" ;
     tx:workItem "MCI-05" ;
     tx:follows tx:subscriptionDispatchChange, tx:ciShadowTimingChange ;
     tx:affects tx:parallelPhaseChecks, tx:verification, tx:ticketCiState, tx:ticketCheckContract, tx:repositoryOntologies ;
     rdfs:comment "Record the merge of PR 763. Require a reviewed main SHA for the read-only qualification matrix and preserve the original inventory for revisions before the workflow. Keep client acknowledgement intervals separate from server eligibility and production cost. Combine existing phase gate comments and retain the Cloudflare write budget guide as verification evidence to fit the statement limit." ;
-    tx:verification "Nine migration tests and nine listener tests passed. The driver suite passed 48 tests with two live tests skipped. The signed fixture passed on SQLite and local workerd. Claude review found no blockers. Eight ontology tests passed with one ignored. These checks do not establish a completed fleet run." ;
+    tx:verification "Nine migration tests and nine listener tests passed. The driver suite passed 48 tests with two live tests skipped. The signed fixture passed on SQLite and local workerd. Claude review found no blockers. Eight ontology tests passed with one ignored. The post-merge fleet run passed on Linux ARM64, Linux x64 and macOS ARM64." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51572229843> ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/71cb10e532e8c582e2eeaba5407b14fc1d758430/.github/workflows/tix-shadow.yml>,
         <https://github.com/Epiphytic/tixology/blob/71cb10e532e8c582e2eeaba5407b14fc1d758430/docs/ci-migration/README.md>,
         <https://github.com/Epiphytic/tixology/blob/71cb10e532e8c582e2eeaba5407b14fc1d758430/docs/ci-migration/inventory.py>,
         <https://github.com/Epiphytic/tixology/blob/71cb10e532e8c582e2eeaba5407b14fc1d758430/docs/ci-migration/test_shadow.py>,
         <https://github.com/Epiphytic/tixology/blob/71cb10e532e8c582e2eeaba5407b14fc1d758430/qa/ticket_ci_hosts.py> .
+
+tx:history tx:includes tx:commandShadowReportChange .
+
+tx:commandShadowReportChange a tx:PullRequest ;
+    tx:number 765 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/765> ;
+    rdfs:label "feat(ci): report authenticated Tix command receipts as neutral GitHub checks" ;
+    tx:workItem "MCI-05" ;
+    tx:follows tx:manualShadowQualificationChange ;
+    tx:affects tx:ciReceiptAdmission, tx:ticketCheckContract, tx:localCiQualification, tx:repositoryOntologies ;
+    rdfs:comment "Verify locally by default. Keep the operator credential separate from the guest and reserve each pinned report before delivery to avoid duplicate posts after a lost reply. Record the merge and fleet run of PR 764. Preserve both CI parent links through partOf and remove redundant reverse seeAlso links to stay within the statement limit." ;
+    tx:verification "All 22 migration tests passed, including signal failures, App token isolation and duplicate responses with simulated GitHub delivery. Tix 1.50.0 verified signed fixtures on SQLite and local workerd, accepting current passes and failures while rejecting incomplete, replaced and superseded attempts. Eight ontology tests passed with one ignored. Claude auto review passed. No live check was posted." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/132ca1d6982a6a41460b848ef13dccea2065f100/.github/scripts/tix_shadow.py>,
+        <https://github.com/Epiphytic/tixology/blob/132ca1d6982a6a41460b848ef13dccea2065f100/docs/ci-migration/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/132ca1d6982a6a41460b848ef13dccea2065f100/docs/ci-migration/test_report.py>,
+        <https://github.com/Epiphytic/tixology/blob/132ca1d6982a6a41460b848ef13dccea2065f100/qa/shadow_fixture.py>,
+        <https://github.com/Epiphytic/tixology/blob/132ca1d6982a6a41460b848ef13dccea2065f100/qa/ticket_ci_receipts.py> .
