@@ -3740,3 +3740,19 @@ tx:blockerReviewChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/integrations/agent-turn/skills/access-recovery/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/integrations/agent-turn/skills/manage-agents/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/0a9423ff6c5752386cede422479559ae59c5cc5c/integrations/agent-turn/skills/phase-dependency-review/SKILL.md> .
+
+tx:history tx:includes tx:retrospectiveHistoryChange .
+
+tx:retrospectiveHistoryChange a tx:PullRequest ;
+    tx:number 753 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/753> ;
+    rdfs:label "feat(agents): collect scoped retrospective evidence across attempts" ;
+    tx:workItem "HR01" ;
+    tx:follows tx:antigravitySubscriptionPilotChange ;
+    tx:affects tx:observeScopedBuildActivity, tx:continuousOntologyReview, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 752. Persist per-ticket action and comment positions with deduplicated metadata so repeated batches can capture late evidence. Report unavailable revisions separately to retain authorized history without returning cached revision evidence. Consolidate existing human coding run comments within the specification statement limit." ;
+    tx:verification "python3 -B -m unittest discover -s qa -p test_retrospective_history.py passed six tests including action coverage gaps and gated reviews. PYTHONPATH=$PWD/crates/native/scripts python3 -B qa/retrospective_hosts.py passed on preview SQLite (0.854 seconds) and local workerd (0.261 seconds) with two workflow attempts and 125 events, an interrupted run followed by success, replay and a denied sibling ticket." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/6f825bdcbed85ecfa05b1a070db09da9daaedbcf/integrations/native-pool/retrospective_history.md>,
+        <https://github.com/Epiphytic/tixology/blob/6f825bdcbed85ecfa05b1a070db09da9daaedbcf/integrations/native-pool/retrospective_history.py>,
+        <https://github.com/Epiphytic/tixology/blob/6f825bdcbed85ecfa05b1a070db09da9daaedbcf/qa/retrospective_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/6f825bdcbed85ecfa05b1a070db09da9daaedbcf/qa/test_retrospective_history.py> .

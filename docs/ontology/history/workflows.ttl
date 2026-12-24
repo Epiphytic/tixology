@@ -1003,7 +1003,9 @@ tx:localCiQualificationChange a tx:PullRequest ;
 tx:history tx:includes tx:antigravitySubscriptionPilotChange .
 
 tx:antigravitySubscriptionPilotChange a tx:PullRequest ;
-    tx:number 752 ; tx:state "open" ;
+    tx:number 752 ; tx:state "merged" ;
+    tx:mergeCommit commit:21fed87c9abaeb2ac08df6706208a8857acbf6bf ;
+    tx:mergedAt "2026-12-24T08:56:45Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/752> ;
     rdfs:label "feat(agents): support local Antigravity Orchestrator subscription proposals" ;
     tx:workItem "AUTH-07" ;
