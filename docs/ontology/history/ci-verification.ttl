@@ -1339,7 +1339,9 @@ tx:actionsToTixSkillChange a tx:PullRequest ;
 tx:history tx:includes tx:ciCancellationRefreshChange .
 
 tx:ciCancellationRefreshChange a tx:PullRequest ;
-    tx:number 751 ; tx:state "open" ;
+    tx:number 751 ; tx:state "merged" ;
+    tx:mergeCommit commit:13a786c60c230c3cd77fcc861ece21d2f295dec4 ;
+    tx:mergedAt "2026-12-24T08:49:13Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/751> ;
     rdfs:label "fix(ci): refresh cancellation status before guest start and review decisions" ;
     tx:workItem "MCI-05" ;

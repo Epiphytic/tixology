@@ -149,7 +149,7 @@ def dispatch(host, image, files, ssh_config, rust_test=None):
             archive.addfile(entry, io.BytesIO(data))
     result = subprocess.run(["ssh", "-F", ssh_config, "-a", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
                              "-oClearAllForwardings=yes", host, shlex.join(runner(image, rust=rust_test is not None))],
-                            timeout=150, input=payload.getvalue(), stdout=subprocess.DEVNULL,
+                            timeout=150, env=model_env(), input=payload.getvalue(), stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
     result.check_returncode()
     return hashlib.sha256(payload.getvalue()).hexdigest()
@@ -165,9 +165,19 @@ def check(ticket, model, policy):
           now=int(time.time()), active=0)
 
 
+def agy_policy(policy):
+    if (policy.get("mode", "native") != "native" or policy.get("permissions", "auto") != "auto"
+            or "dangerously_skip_permissions" in policy):
+        raise ValueError("unsupported_mode")
+
+
 def turn(model, prompt, policy):
     if policy.get("mode", "native") != "native":
         raise ValueError("unsupported_mode")
+    if policy.get("provider") == "antigravity":
+        from harness import orchestrator_turn
+        agy_policy(policy)
+        return orchestrator_turn(model, prompt)
     if policy.get("provider") == "claude":
         from harness import claude_turn
         return claude_turn(model, prompt)
@@ -293,8 +303,7 @@ def preflight(ticket, model, policy):
     check(ticket, model, policy)
     if policy.get("provider") == "antigravity":
         from harness import neon_ready
-        if policy.get("mode", "native") != "native":
-            raise ValueError("unsupported_mode")
+        agy_policy(policy)
         neon_ready(model)
     elif turn(model, b"Reply exactly READY. No tools.", policy) != b"READY":
         raise ValueError("model unavailable")
@@ -303,7 +312,9 @@ def preflight(ticket, model, policy):
 
 def pilot(ticket, model, host, image, files, policy, ssh_config="/dev/null", rust_test=None):
     if policy.get("provider") == "antigravity":
-        raise ValueError("unsupported_mode")
+        from harness import ORCHESTRATOR
+        if model != ORCHESTRATOR:
+            raise ValueError("unsupported_mode")
     preflight(ticket, model, policy)
     digest = dispatch(host, image, files, ssh_config, rust_test)
     check(ticket, model, policy)

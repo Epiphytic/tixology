@@ -1,7 +1,7 @@
-# Local Codex or Claude Code and remote tests
+# Local Codex, Claude Code or Antigravity and remote tests
 
 Use this pilot from a trusted, enrolled operator worktree on macOS or Linux.
-Sign in to Codex with ChatGPT or to Claude Code with your Claude account.
+Sign in locally with the native CLI for your selected subscription.
 Use a claimed task that needs no secret references.
 The operator selects the files and reviews each proposal.
 Use only code approved for the model and the test host.
@@ -64,6 +64,7 @@ Review the output before you edit a file. The pilot does not apply the proposal.
 
 ## Run the tests
 
+The SSH process receives only HOME, USER and PATH. Configure IdentityFile in the private config.
 Use a trusted SSH alias in a private SSH configuration with a verified host key.
 Use a rootless Podman host with the worker image installed.
 Set IMAGE to the full local image ID on that host.
@@ -160,20 +161,27 @@ when the script exits or after 180 seconds. It discards helper output.
 A timeout does not prove that allocation failed. Reconcile provider
 inventory before a retry. The pilot does not delete resources itself.
 
-### Antigravity readiness
+### Antigravity on the operator host
 
-Use `--preflight` with provider `antigravity`, mode `native` and an explicit
-`gemini-4-neon-high` selection (also low, medium or xhigh). Use a dedicated
-local OS account with only the approved subscription login. Review its home
-settings, plugins, tool permissions and hooks first. The official agy CLI
-owns login, refresh and logout. Tix uses a subprocess with a fixed prompt
-and a temporary working directory. A Rust client that reads provider tokens
-or uses private endpoints would violate this boundary.
+Set MODEL to `gemini-pro-orchestrator-neon` and use `provider="antigravity"`
+in the private policy example. Use a dedicated local account with a reviewed
+native subscription login, home settings, tools, plugins and hooks. Only
+select files and instructions you trust and may share with the provider.
+The CLI can retain conversations in the account even after the temporary
+working directory is removed.
 
-The probe requests plan mode, terminal sandboxing, default provider and no
-extra credit use. The CLI can still load home configuration and retain its
-session. Tix cannot attest the provider account or billing mode. Keep API
-work in a separately authorized environment. A ready response means the
-CLI accepted the selection and returned READY in one turn. The agy 1.6.2
-JSON result omits the served model. Proposals, remote tests, allocation and
-review approval remain unavailable through this provider.
+Use `pilot --preflight` for a fixed READY prompt in plan mode. The explicit
+`gemini-4-neon-low`, `-medium`, `-high` and `-xhigh` selections remain
+limited to this probe. With Orchestrator, use `pilot --propose` to send one
+proposal request via stdin in sandboxed auto mode. Review its output manually.
+Auto mode may approve tools. The no-tools prompt and one-turn response checks
+cannot enforce tool isolation. The pilot rejects unsupported policy permissions
+and never requests a permission bypass. Use it only on tickets whose permissions
+allow this mode.
+
+Run the remote test command above against an existing trusted worker after
+reviewing the selected source. Only tests run remotely. Keep the provider
+login local. The pilot cannot allocate hosts with Antigravity or approve
+reviews. The agy 1.6.4 response does not attest the served model, account
+or billing mode. A successful response confirms only that the CLI accepted
+the requested selection.

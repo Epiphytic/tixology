@@ -999,3 +999,18 @@ tx:localCiQualificationChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/85f8199d580613f4746ce82b473af979c2465cb0/crates/native/src/ci_archive.rs>,
         <https://github.com/Epiphytic/tixology/blob/85f8199d580613f4746ce82b473af979c2465cb0/qa/ci_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/85f8199d580613f4746ce82b473af979c2465cb0/qa/ticket_ci_receipts.py> .
+
+tx:history tx:includes tx:antigravitySubscriptionPilotChange .
+
+tx:antigravitySubscriptionPilotChange a tx:Change ;
+    rdfs:label "Extend the local Antigravity subscription pilot to Orchestrator proposals" ;
+    tx:workItem "AUTH-07" ;
+    tx:follows tx:ciCancellationRefreshChange, tx:nativeNeonReadinessChange ;
+    tx:supersedes tx:nativeNeonReadinessChange ;
+    tx:affects tx:nativeNeonReadiness, tx:localSubscriptionTestPilot, tx:devContainerWorkerBuild, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 751. Lift the readiness-only restriction for Orchestrator while keeping subscription login local. Send selected source through standard input and restrict the SSH environment for all providers. Operators review proposals because auto mode may approve tools and agy does not attest the served model or billing mode." ;
+    tx:verification "Three regressions failed before implementation. python3 -B -m unittest discover -s .devcontainer/tix-worker passed 69 tests. The existing worker test mocks SSH. Tix comment 4096 records a live local Orchestrator proposal and a passing expired-claim regression after review. Live remote execution remains unverified." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/harness.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_harness.py> .
