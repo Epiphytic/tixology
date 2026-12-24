@@ -5207,13 +5207,15 @@ tx:phaseRelease1510 a tx:PullRequest ;
 
 tx:history tx:includes tx:phaseImageOpenSshChange .
 
-tx:phaseImageOpenSshChange a tx:Change ;
-    rdfs:label "Provide OpenSSH for worker signing tests in Linux CI images" ;
+tx:phaseImageOpenSshChange a tx:PullRequest ;
+    tx:number 770 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/770> ;
+    rdfs:label "fix(ci): include OpenSSH in signed worker test images" ;
     tx:follows tx:phaseRelease1510 ;
     tx:affects tx:phaseCiImages, tx:verification, tx:repositoryOntologies ;
     rdfs:comment "Record the merge of PR 769. Its ARM64 unit job reported ten missing ssh-keygen errors. Install openssh-client explicitly and exercise signing and verification offline before publishing either image. Update consumer digest pins separately after the image builds." ;
-    tx:verification "Two image tests failed before the fix. All four passed afterward. The extracted offline commands signed and verified a sample locally." ;
+    tx:verification "Two image tests failed before the fix. All four passed afterward. The extracted offline commands signed and verified a sample locally. All 91 workflow tests and 80 worker tests passed. Eight ontology tests passed with one ignored." ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51585022772/job/159436772897>,
-        <https://github.com/Epiphytic/tixology/blob/main/.github/ci/Dockerfile>,
-        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/ci-images.yml>,
-        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_ci_images.py> .
+        <https://github.com/Epiphytic/tixology/blob/0a6718d366bddbc4eb5955fdef1d460a4febaa9c/.github/ci/Dockerfile>,
+        <https://github.com/Epiphytic/tixology/blob/0a6718d366bddbc4eb5955fdef1d460a4febaa9c/.github/workflows/ci-images.yml>,
+        <https://github.com/Epiphytic/tixology/blob/0a6718d366bddbc4eb5955fdef1d460a4febaa9c/.github/scripts/test_ci_images.py> .
