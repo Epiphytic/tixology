@@ -1040,7 +1040,9 @@ tx:subscriptionWorkerReceiptChange a tx:PullRequest ;
 tx:history tx:includes tx:subscriptionDispatchChange .
 
 tx:subscriptionDispatchChange a tx:PullRequest ;
-    tx:number 763 ; tx:state "open" ;
+    tx:number 763 ; tx:state "merged" ;
+    tx:mergeCommit commit:6c0de6e037538a1661664a663b597e5b3a2d5ca0 ;
+    tx:mergedAt "2026-12-24T10:59:29Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/763> ;
     rdfs:label "fix(worker): serialize provider dispatch and sanitize recovery errors" ;
     tx:workItem "AUTH-08" ;

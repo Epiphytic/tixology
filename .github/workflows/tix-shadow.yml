@@ -1,0 +1,65 @@
+name: Tix shadow qualification
+
+on:
+  workflow_dispatch:
+    inputs:
+      head:
+        description: Full reviewed main commit SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency: tix-shadow
+
+jobs:
+  qualify:
+    name: Tix shadow ${{ matrix.platform }}
+    if: github.ref == 'refs/heads/main'
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x64
+            image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+            labels: [self-hosted, Linux, X64, bel-ci]
+          - platform: linux-arm64
+            image: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+            labels: [self-hosted, Linux, ARM64, laptop-ci]
+          - platform: macos-arm64
+            labels: [self-hosted, macOS, ARM64, laptop-ci]
+    runs-on:
+      group: epiphytic-ci
+      labels: ${{ matrix.labels }}
+    container: ${{ matrix.image || '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Verify reviewed main revision
+        env:
+          EXPECTED: ${{ inputs.head }}
+        run: test "$EXPECTED" = "$GITHUB_SHA"
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          apt-get -o Acquire::Retries=3 update -qq
+          apt-get install -y --no-install-recommends build-essential ca-certificates curl git libssl-dev pkg-config python3 procps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Exercise disposable listeners and signed SQLite requests
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          source .github/scripts/runner-rust.sh
+          export CARGO_TARGET_DIR="$rust_home/target" CARGO_BUILD_JOBS=2
+          export PYTHONPATH="$PWD/crates/native/scripts" TMPDIR=/tmp
+          unset PYTHONOPTIMIZE
+          cargo test --locked --manifest-path crates/agentd/Cargo.toml --test ci_listener
+          python3 -BS qa/ticket_ci_hosts.py --host sqlite
+          python3 -BS -m unittest discover -s .devcontainer/tix-ci

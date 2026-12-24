@@ -64,3 +64,19 @@ Actions definitions and validate original App checks before retiring the
 native requirement. Preserve protection throughout. Transfer the single
 publisher lock only after proving the old writer stopped. If uncertain,
 keep writes frozen and escalate. Resume only missing work and verify install.
+
+### Manual listener qualification
+
+After reviewing the full main SHA, run
+`gh workflow run tix-shadow.yml --ref main -f head="$sha"`.
+Confirm that all three Tix shadow jobs ran at that SHA. The first step fails if main
+advanced before dispatch. Skipped jobs provide no evidence.
+Linux x64, Linux arm64 and Apple Silicon exercise disposable daemon and
+SQLite fixtures with test keys. Run the same host suite locally without
+`--host sqlite` to include workerd.
+
+Each of four requests for 31 checks shares a single listener slot.
+`submit_ack_to_claim_ack_ms` measures elapsed client time including prior
+work, polling and signing. Keep this separate from server eligibility
+latency and production costs. The workflow cannot establish guest isolation
+for untrusted code or issue a release verdict.

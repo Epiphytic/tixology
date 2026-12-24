@@ -196,9 +196,12 @@ def dispatch_claims(send, assignment_signer, execution):
     claim = ci_claim(assignment, assignment_signer, listener)
     altered = {**claim, "assignment": {**assignment, "audience": "other"}}
     send("POST", "/ci/claim", altered, actor=2, expect=403)
+    replay_start = monotonic()
     with ThreadPoolExecutor(4) as pool:
         responses = list(pool.map(lambda _: send("POST", "/ci/claim", claim, actor=2), range(4)))
     assert responses == [{"assignment": assignment}] * 4
+    print(json.dumps({"concurrent_claims": 4, "server_claim_replay_ms":
+                      round((monotonic() - replay_start) * 1000, 3)}), flush=True)
     assert send("POST", "/ci/ready", ready, actor=2)["assignment"] is None
     detail = "/tasks/task/ci/requests/" + offer["request"]["request_id"]
     attempt = detail + "/attempts/" + assignment["run"]
@@ -259,10 +262,12 @@ def recover_dispatch(origin, signer, assignment_signer, recovery):
     next_ready["generation"] = 3
     digest = offer["request"]["plan_sha256"]
     checks = [f"check-{i}" for i in range(31)]
+    submitted = {}
     for task in ("stale-stop", "operator-stop", "listener-stop", "next"):
         send("POST", "/nodes", {"id": task, "path": f"/task/{task}/", "title": task}, expect=201)
         send("POST", f"/tasks/{task}/ci/requests",
              {"revision": 1, "plan_sha256": digest, "check_ids": checks})
+        submitted[task] = monotonic()
 
     def claim_task(task):
         offered = send("POST", "/ci/ready", next_ready, actor=2)
@@ -270,6 +275,9 @@ def recover_dispatch(origin, signer, assignment_signer, recovery):
         assert offered["request"]["ticket"] == task
         run = offered["assignment"]
         send("POST", "/ci/claim", ci_claim(run, assignment_signer, listener), actor=2)
+        elapsed = (monotonic() - submitted[task]) * 1000
+        print(json.dumps({"task": task, "submit_ack_to_claim_ack_ms": round(elapsed, 3)}), flush=True)
+        assert send("POST", "/ci/ready", next_ready, actor=2)["assignment"] is None
         path = f"/tasks/{task}/ci/requests/{offered['request']['request_id']}/attempts/{run['run']}"
         return path, {"run_id": run["run"], "generation": 3}
 
