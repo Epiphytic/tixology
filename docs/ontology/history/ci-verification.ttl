@@ -1489,7 +1489,9 @@ tx:historicalCancellationAuditChange a tx:PullRequest ;
 tx:history tx:includes tx:staleShadowCancellationChange .
 
 tx:staleShadowCancellationChange a tx:PullRequest ;
-    tx:number 776 ; tx:state "open" ;
+    tx:number 776 ; tx:state "merged" ;
+    tx:mergeCommit commit:8348360316b4ccc1199f271c1d4fe6fe7fae8b74 ;
+    tx:mergedAt "2026-12-24T14:08:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/776> ;
     rdfs:label "feat(ci): reconcile stale shadow PR attempts before cancellation" ;
     tx:workItem "MCI-05" ;
@@ -1502,3 +1504,60 @@ tx:staleShadowCancellationChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/d7bcb4cf6335b73acb4870b0d725416428ffd8a5/docs/ci-migration/test_event.py>,
         <https://github.com/Epiphytic/tixology/blob/d7bcb4cf6335b73acb4870b0d725416428ffd8a5/qa/event_fixture.py>,
         <https://github.com/Epiphytic/tixology/blob/d7bcb4cf6335b73acb4870b0d725416428ffd8a5/qa/ticket_ci_receipts.py> .
+
+tx:history tx:includes tx:durableCiSupersessionChange .
+
+tx:durableCiSupersessionChange a tx:PullRequest ;
+    tx:number 777 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/777> ;
+    rdfs:label "feat(ci): supersede stale shadow CI requests durably" ;
+    tx:workItem "MCI-05" ;
+    tx:follows tx:staleShadowCancellationChange ;
+    tx:affects tx:ticketCiState, tx:ticketCheckContract, tx:ticketCiSurface, tx:ciCommandDriver, tx:repositoryOntologies ;
+    rdfs:comment "Add operator-only tix ci supersede TICKET REQUEST and signed POST /projects/{project}/tasks/{ticket}/ci/requests/{request}/supersede with {}. Migration 0162 adds ticket_ci_supersessions(request_id, superseded_at), an AFTER INSERT trigger atomically cancelling queued, leased, or running attempts without receipts, and excludes superseded requests from ticket_ci_passing_requests. Dispatch status exposes positive integer superseded_at only for operator tombstones. Listener POST /ci/update permits post-expiry cancelled acknowledgement only when the attempt is already recorded as cancelled. Add tix_event.py --supersede-stale REQUEST_ID (mutually exclusive with --cancel-stale and --submit), update Host.terminal() in driver.py to acknowledge the exact stopped cancelled run before returning on superseded (failing closed if checks is missing), and document that reusing a request digest cannot revive a superseded request and that reopen, base-only, or target-branch-only changes require a new ticket revision or different plan digest." ;
+    tx:verification "Commit 1c9b3b6a and follow-up uncommitted changes passed Claude Opus 5.6 auto-mode review (APPROVE) with advisories 1-3, 6, 7, and 8 resolved. Added and updated tests in crates/domain/src/ticket_ci/receipt/tests.rs, docs/ci-migration/test_event.py, .devcontainer/tix-ci/test_driver.py, qa/event_fixture.py, and qa/ticket_ci_receipts.py covering queued/active/slot/retry/gate/reopen/restart lifecycles, expired non-cancelled refusal, post-expiry already-cancelled ack, lost-reply re-inspection, replay consistency, mutual exclusivity, and exact-run driver ack." ;
+    tx:evidence commit:1c9b3b6af4531a00c4c17c82fdd6e6bfc8531f7c,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0162_ticket_ci_supersession.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/receipt/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_event.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/test_driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_event.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/event_fixture.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_receipts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/checks/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/checks/cli.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/README.md> .
+
+tx:separateCiSupersessionTombstoneTable a tx:Decision ;
+    rdfs:label "Store operator supersessions in a separate tombstone table" ;
+    rdfs:comment "Record operator supersessions in ticket_ci_supersessions(request_id, superseded_at) rather than mutating ticket_ci_requests so stored request digests remain immutable. An AFTER INSERT trigger atomically cancels queued, leased, or running attempts without receipts in the same transaction, and ticket_ci_passing_requests excludes tombstoned requests so completion stays blocked until a newer request passes." ;
+    tx:recordedIn tx:durableCiSupersessionChange ;
+    tx:affects tx:ticketCiState, tx:ticketCheckContract ;
+    tx:evidence commit:1c9b3b6af4531a00c4c17c82fdd6e6bfc8531f7c,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0162_ticket_ci_supersession.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/dispatch.rs> .
+
+tx:distinguishOperatorSupersessionTimestamp a tx:Decision ;
+    rdfs:label "Expose superseded_at only for operator tombstones" ;
+    rdfs:comment "Emit positive integer superseded_at in dispatch status only when a tombstone row exists in ticket_ci_supersessions, distinguishing durable operator supersession from closed-ticket or revision mismatch. This lets tix_event.py --supersede-stale still call supersede on a closed ticket lacking a tombstone and confirm durability via re-inspection after a lost reply." ;
+    tx:recordedIn tx:durableCiSupersessionChange ;
+    tx:affects tx:ticketCiState, tx:ticketCiSurface ;
+    tx:evidence commit:1c9b3b6af4531a00c4c17c82fdd6e6bfc8531f7c,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_event.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_event.py> .
+
+tx:restrictPostExpiryCancelledAck a tx:Decision ;
+    rdfs:label "Restrict post-expiry cancelled acknowledgement to already-cancelled runs" ;
+    rdfs:comment "Allow listener POST /ci/update to accept a cancelled acknowledgement after lease expiry only when the attempt is already recorded as cancelled, preventing expired non-cancelled attempts from being moved to cancelled. Update Host.terminal() in driver.py to inspect checks (failing closed if missing) and acknowledge the exact stopped cancelled run before returning on superseded." ;
+    tx:recordedIn tx:durableCiSupersessionChange ;
+    tx:affects tx:ticketCiState, tx:ticketCheckContract, tx:ciCommandDriver ;
+    tx:evidence commit:1c9b3b6af4531a00c4c17c82fdd6e6bfc8531f7c,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/receipt/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/test_driver.py> .

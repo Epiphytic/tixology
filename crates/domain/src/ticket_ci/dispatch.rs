@@ -247,6 +247,8 @@ impl Operation<'_> {
                     AND json_extract(b.value,'$.platform')=json_extract(p.document,'$.execution.devcontainer.platform')
                 {LATEST_RUN}
                 WHERE q.revision=coalesce(w.effective_revision,n.version)
+                    AND NOT EXISTS (SELECT 1 FROM ticket_ci_supersessions tombstone
+                        WHERE tombstone.request_id=q.request_id)
                     AND NOT EXISTS (SELECT 1 FROM ticket_ci_requests newer
                         WHERE newer.task_id=q.task_id AND newer.sequence>q.sequence)
                     AND coalesce(r.attempt,0)<?2
@@ -463,10 +465,11 @@ impl Operation<'_> {
                 && assignment["state"] != update.state.as_str())
             || assignment["generation"] != update.generation
             || assignment["current_generation"] != update.generation
-            || assignment["expires_at"]
-                .as_i64()
-                .ok_or_else(Failure::internal)?
-                <= self.now_micros / 1000
+            || (!(matches!(update.state, RunState::Cancelled) && assignment["state"] == "cancelled")
+                && assignment["expires_at"]
+                    .as_i64()
+                    .ok_or_else(Failure::internal)?
+                    <= self.now_micros / 1000)
         {
             return Err(conflict());
         }
@@ -542,16 +545,71 @@ impl Operation<'_> {
         Ok(json!({"run_id":input.run_id,"check_id":row["check_id"],"attempt":row["attempt"]}))
     }
 
+    pub(super) fn reject_superseded_ci(&self, request: &str) -> Result<(), Failure> {
+        if !self
+            .query(
+                "SELECT 1 FROM ticket_ci_supersessions WHERE request_id=?1",
+                &[json!(request)],
+            )?
+            .is_empty()
+        {
+            return Err(conflict());
+        }
+        Ok(())
+    }
+
+    pub(super) fn supersede_ci_request(&self, task: &str, request: &str) -> Result<Value, Failure> {
+        if self.parse::<Value>()? != json!({}) {
+            return Err(Failure::bad_request(
+                "CI supersession requires an empty object",
+            ));
+        }
+        self.ci_request(task, request)?;
+        let row = self
+            .query(
+                "SELECT s.superseded_at,json_type(p.document,'$.execution')='object' AS profiled,
+                NOT EXISTS (SELECT 1 FROM ticket_ci_requests newer
+                    WHERE newer.task_id=q.task_id AND newer.sequence>q.sequence) AS latest
+             FROM ticket_ci_requests q JOIN ticket_ci_plans p ON p.digest=q.plan_digest
+             LEFT JOIN ticket_ci_supersessions s USING(request_id)
+             WHERE q.request_id=?1",
+                &[json!(request)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        let timestamp = if let Some(timestamp) = row["superseded_at"].as_i64() {
+            timestamp
+        } else {
+            if row["profiled"] != 1 || row["latest"] != 1 {
+                return Err(conflict());
+            }
+            let timestamp = self.now_micros.max(1);
+            self.consume_event()?;
+            self.query(
+                "INSERT INTO ticket_ci_supersessions(request_id,superseded_at) VALUES (?1,?2)",
+                &[json!(request), json!(timestamp)],
+            )?;
+            timestamp
+        };
+        Ok(json!({"request_id":request,"state":"superseded","superseded_at":timestamp}))
+    }
+
     pub(super) fn ci_dispatch_status(&self, task: &str, request: &str) -> Result<Value, Failure> {
         self.ci_request(task, request)?;
-        let current = self.query(
-            "SELECT 1 FROM ticket_ci_requests q JOIN nodes n ON n.id=q.task_id
+        let request_status = self
+            .query(
+                "SELECT s.superseded_at,
+                (n.task_open=1 AND q.revision=coalesce(w.effective_revision,n.version)
+                  AND NOT EXISTS (SELECT 1 FROM ticket_ci_requests newer
+                    WHERE newer.task_id=q.task_id AND newer.sequence>q.sequence)) AS current
+             FROM ticket_ci_requests q JOIN nodes n ON n.id=q.task_id
              LEFT JOIN task_work_state w ON w.task_id=n.id
-             WHERE q.request_id=?1 AND n.task_open=1 AND q.revision=coalesce(w.effective_revision,n.version)
-                AND NOT EXISTS (SELECT 1 FROM ticket_ci_requests newer
-                    WHERE newer.task_id=q.task_id AND newer.sequence>q.sequence)",
-            &[json!(request)],
-        )?.len() == 1;
+             LEFT JOIN ticket_ci_supersessions s USING(request_id)
+             WHERE q.request_id=?1",
+                &[json!(request)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
         let mut checks = self.query(
             &format!(
                 "SELECT d.check_id,d.operation_id,d.required,r.run_id,r.attempt,
@@ -597,7 +655,9 @@ impl Operation<'_> {
                 &[json!(task), json!(request)],
             )?
             .is_empty();
-        let (state, reason) = if !current {
+        let (state, reason) = if !request_status["superseded_at"].is_null() {
+            ("superseded", "the operator superseded this request")
+        } else if request_status["current"] != 1 {
             (
                 "superseded",
                 "request no longer matches the current open ticket",
@@ -612,6 +672,10 @@ impl Operation<'_> {
         } else {
             ("blocked", "current required checks need verified results")
         };
-        Ok(json!({"state":state,"reason":reason,"checks": checks}))
+        let mut status = json!({"state":state,"reason":reason,"checks": checks});
+        if let Some(timestamp) = request_status["superseded_at"].as_i64() {
+            status["superseded_at"] = json!(timestamp);
+        }
+        Ok(status)
     }
 }

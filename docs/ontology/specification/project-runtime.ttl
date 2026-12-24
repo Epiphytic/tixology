@@ -1251,8 +1251,7 @@ tx:modelAccessGrants a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/model_access.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-session/src/model_access.rs> .
 
-tx:deploymentAuthority rdfs:seeAlso tx:scopedDeploymentRoles ;
-    rdfs:comment "The cold root can bootstrap or recover an independent permanent deployment superuser. Existing epochs and raw grants retain their authority. Exclude named superusers from working epoch status and initialization. A legacy working epoch cannot revoke a live superuser key, including one enrolled by delegation. After enrollment, preserve a live permanent superuser during key and grant revocation. The configured cold root can still revoke itself to shut down the generation." .
+tx:deploymentAuthority rdfs:seeAlso tx:scopedDeploymentRoles .
 
 tx:scopedDeploymentRoles a tx:Capability ;
     rdfs:label "Delegate scoped deployment roles and revoke grant lineages" ;

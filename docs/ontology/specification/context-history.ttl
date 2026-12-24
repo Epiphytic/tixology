@@ -543,6 +543,5 @@ tx:watches tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/cra
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/status_ux.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/detached_review_disposition.py> .
 
-tx:cli rdfs:comment "The read, show and get commands accept --json explicitly and preserve the default JSON response and access recording rules. Status help explains that dependency state is unknown when an older server omits dependency_blocked." ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ux_cli_tests.rs>,
+tx:cli tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ux_cli_tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/status_ux.py> .

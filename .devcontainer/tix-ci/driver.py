@@ -406,16 +406,15 @@ class Host:
 
     def terminal(self,a,req):
         status = self.dispatch(req)
-        if status["state"] == "superseded":
-            return True
         for check in status["checks"]:
             if check["run_id"] == a["run"]:
                 if check["state"] == "cancelled":
                     # Recovery has stopped the guest. Acknowledge before re-polling.
                     self.update(a,"cancelled")
                     return True
-                return check["state"] in ("passed","failed","expired","infrastructure_error")
-        return True  # A newer attempt replaced this run.
+                return status["state"] == "superseded" or check["state"] in (
+                    "passed","failed","expired","infrastructure_error")
+        return True  # A newer attempt replaced this run, or the request was superseded.
 
     def dispatch(self,req):
         for key in ("ticket","request_id"):

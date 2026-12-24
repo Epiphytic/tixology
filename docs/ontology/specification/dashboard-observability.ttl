@@ -331,8 +331,7 @@ tx:browserDashboardUpgradeQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access-browser.mjs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access.test.mjs> .
 
-tx:authority rdfs:seeAlso tx:browserPasskeyIdentity ;
-    rdfs:comment "A passkey authenticates a browser identity for the site. Its session does not authorize signed project operations." .
+tx:authority rdfs:seeAlso tx:browserPasskeyIdentity .
 
 tx:browserPasskeyIdentity a tx:Capability ;
     rdfs:label "Bind browser passkeys to a local signing identity" ;
@@ -352,8 +351,7 @@ tx:browserPasskeyIdentity a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/iam_passkeys.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/passkey_browser_client.mjs> .
 
-tx:deploymentAuthority rdfs:seeAlso tx:ownerSigningDevices ;
-    rdfs:comment "Attribute signing devices to their durable owner across root rotations. Exclude requests from that same owner in discovery and review." .
+tx:deploymentAuthority rdfs:seeAlso tx:ownerSigningDevices .
 
 tx:ownerSigningDevices a tx:Capability ;
     rdfs:label "Owner enrollment and revocation of signing devices" ;

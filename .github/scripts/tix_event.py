@@ -98,36 +98,69 @@ def stale(target, github):
             any(pr[ref]["sha"] != target[ref] for ref in ("head", "base")))
 
 
+def _inspect_dispatch(frozen, ids, plan, ticket, key, tix):
+    observed = tix("inspect", ticket, key)
+    require(digest(observed["request"]) == digest(frozen))
+    status = observed["dispatch"]
+    require(status["state"] in ("blocked", "waiting_for_listener", "passed", "superseded"))
+    if "superseded_at" in status:
+        require(type(status["superseded_at"]) is int and status["superseded_at"] > 0 and
+                status["state"] == "superseded")
+    checks = status["checks"]
+    require(len(checks) == len(ids))
+    for ordinal, row in enumerate(checks):
+        op = f"{key}.{ordinal}"
+        require(row["operation_id"] == op and row["check_id"] == ids[ordinal])
+        require(type(row["required"]) is int and
+                row["required"] == int(row["check_id"] not in plan.get("optional_checks", [])))
+        require(type(row["retry_authorized"]) is int and row["retry_authorized"] in (0, 1))
+        attempt = row["attempt"]
+        if row["state"] == "queued":
+            require(attempt is None and row["run_id"] is None)
+            continue
+        require(row["state"] in ("leased", "running", "expired", "cancelled", "passed",
+                                 "failed", "infrastructure_error", "timeout"))
+        require(type(attempt) is int and 1 <= attempt <= 3)
+        expected = sha256(f'ci-run:"{op}":{attempt}'.encode()).hexdigest()
+        require(row["run_id"] == expected)
+    return status
+
+
+def supersede_stale(pin, plan, key, github, tix, now=time.time):
+    """Durably supersede the operator-selected request for a stale PR. Never submit a plan."""
+    target, ids = approved(pin, plan, now)
+    frozen = snapshot(pin, plan)
+    require(frozen["request_id"] == key)
+    ticket = pin["ticket"]
+    inspect = lambda: _inspect_dispatch(frozen, ids, plan, ticket, key, tix)
+    durable = lambda s: (s["state"] == "superseded" and
+                         type(s.get("superseded_at")) is int and s["superseded_at"] > 0)
+
+    status = inspect()
+    require(stale(target, github))
+    if not durable(status):
+        require(now() + 60 < pin["expires_at"])
+        try:
+            tix("supersede", ticket, key)
+        except (Refused, OSError, ValueError, subprocess.SubprocessError):
+            pass  # A lost reply can follow a committed supersession. Re-inspect before returning.
+        status = inspect()
+    if not durable(status):
+        raise Unconfirmed(f"Inspect {key}. Supersession unconfirmed.")
+    active = ("leased", "running", "expired")
+    pending = [c["check_id"] for c in status["checks"] if c["state"] in active]
+    if pending:
+        raise Unconfirmed(f"Inspect {key}. Reconcile active checks {', '.join(pending)}.")
+    return [c["run_id"] for c in status["checks"] if c["state"] == "cancelled"]
+
+
 def cancel_stale(pin, plan, key, github, tix, now=time.time):
     """Cancel only attempts of the operator-selected request. Never submit a plan."""
     target, ids = approved(pin, plan, now)
     frozen = snapshot(pin, plan)
     require(frozen["request_id"] == key)
     ticket = pin["ticket"]
-
-    def inspect():
-        observed = tix("inspect", ticket, key)
-        require(digest(observed["request"]) == digest(frozen))
-        status = observed["dispatch"]
-        require(status["state"] in ("blocked", "waiting_for_listener", "passed", "superseded"))
-        checks = status["checks"]
-        require(len(checks) == len(ids))
-        for ordinal, row in enumerate(checks):
-            op = f"{key}.{ordinal}"
-            require(row["operation_id"] == op and row["check_id"] == ids[ordinal])
-            require(type(row["required"]) is int and
-                    row["required"] == int(row["check_id"] not in plan.get("optional_checks", [])))
-            require(type(row["retry_authorized"]) is int and row["retry_authorized"] in (0, 1))
-            attempt = row["attempt"]
-            if row["state"] == "queued":
-                require(attempt is None and row["run_id"] is None)
-                continue
-            require(row["state"] in ("leased", "running", "expired", "cancelled", "passed",
-                                     "failed", "infrastructure_error", "timeout"))
-            require(type(attempt) is int and 1 <= attempt <= 3)
-            expected = sha256(f'ci-run:"{op}":{attempt}'.encode()).hexdigest()
-            require(row["run_id"] == expected)
-        return status
+    inspect = lambda: _inspect_dispatch(frozen, ids, plan, ticket, key, tix)
 
     status = inspect()
     require(stale(target, github))
@@ -208,9 +241,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("state", type=Path, help="private directory for one shadow ticket and PR")
     parser.add_argument("--tix", type=Path, required=True)
-    parser.add_argument("--profile", required=True, help="ticket writer for submission or operator for cancellation")
+    parser.add_argument("--profile", required=True, help="ticket writer for submission or operator for cancellation or supersession")
     parser.add_argument("--origin", required=True)
     mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--supersede-stale", metavar="REQUEST_ID",
+                      help="use an operator profile to durably supersede a stale PR request")
     mode.add_argument("--cancel-stale", metavar="REQUEST_ID",
                       help="use an operator profile to cancel active attempts of a stale PR")
     mode.add_argument("--submit", action="store_true",
@@ -243,6 +278,10 @@ def main():
         env = {k: os.environ[k] for k in ("HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME") if k in os.environ}
         env["PATH"] = os.defpath
         tix = requester(command, pin, env, state)
+        if args.supersede_stale is not None:
+            jobs = supersede_stale(pin, plan, args.supersede_stale, lambda path: github(path), tix)
+            print(json.dumps({"request_id": args.supersede_stale, "cancelled": jobs}))
+            return
         if args.cancel_stale is not None:
             jobs = cancel_stale(pin, plan, args.cancel_stale, lambda path: github(path), tix)
             print(json.dumps({"request_id": args.cancel_stale, "cancelled": jobs}))
@@ -265,6 +304,8 @@ if __name__ == "__main__":
         sys.exit("Superseded request. Check ticket revision and plan before resubmitting.")
     except (Refused, ValueError, KeyError, TypeError, OSError, http.client.HTTPException,
             RecursionError, subprocess.SubprocessError):
+        if any(arg.split("=", 1)[0] == "--supersede-stale" for arg in sys.argv[1:]):
+            sys.exit("Supersession refused or incomplete. Inspect the request before retrying.")
         if any(arg.split("=", 1)[0] == "--cancel-stale" for arg in sys.argv[1:]):
             sys.exit("Cancellation refused or incomplete. Inspect the request before retrying.")
         sys.exit("Admission failed. Check delivery, approval and current dispatch before retrying.")

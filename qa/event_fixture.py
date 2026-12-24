@@ -66,3 +66,26 @@ def stale(origin, plan, request, run):
         assert cancel_stale(pin, plan, request["request_id"], github, tix) == [run]
         assert cancel_stale(pin, plan, request["request_id"], github, tix) == []
         print(f"Stale cancellation and replay verified in {monotonic()-start:.3f}s", flush=True)
+
+
+def supersede(origin, plan, request, expected_cancelled):
+    from tix_event import supersede_stale
+    pin = dict(repository_id=20, pr=7, base="b"*40, ticket=request["ticket"], project="ci-fixture",
+               revision=1, plan_sha256=request["plan_sha256"], expires_at=int(time()) + 120)
+    repo = dict(id=20, full_name=plan["repository"])
+    pull = dict(number=7, state="open", base=dict(sha=pin["base"], ref="main", repo=repo),
+                head=dict(sha="f"*40, repo=repo))
+
+    def github(path):
+        assert path == "pulls/7"
+        return pull
+
+    with tempfile.TemporaryDirectory() as home:
+        env = dict(HOME=home, PATH=os.defpath, TIXOLOGY_SECRET_KEY=f"{1:064x}",
+                   XDG_CONFIG_HOME=home+"/config", XDG_STATE_HOME=home+"/state")
+        command = [os.environ["TIX_EVENT_TEST_CLI"], "--origin", origin]
+        tix = requester(command, pin, env, home)
+        start = monotonic()
+        assert supersede_stale(pin, plan, request["request_id"], github, tix) == expected_cancelled
+        assert supersede_stale(pin, plan, request["request_id"], github, tix) == expected_cancelled
+        print(f"Stale supersession and replay verified in {monotonic()-start:.3f}s", flush=True)

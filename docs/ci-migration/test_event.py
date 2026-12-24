@@ -223,6 +223,7 @@ class Admission(unittest.TestCase):
             return dict(request=self.request, dispatch=dict(state=self.state, checks=[c.copy() for c in self.rows]))
 
         from tix_event import cancel_stale
+        self.transport = transport
         return lambda: cancel_stale(self.pin, self.plan, self.key, self.github, transport, now=lambda: 100)
 
     def test_stale_head_or_closed_stops_exact_attempt_once(self):
@@ -349,3 +350,187 @@ class Admission(unittest.TestCase):
             self.lose_reply = True
             self.assertEqual(cancel(), [second])
             self.assertEqual(len(self.writes), 2)
+
+    def test_supersede_atomic_racing_lease_lost_reply_and_replay(self):
+        from tix_event import supersede_stale
+        self.cancellation()
+        self.calls = []
+        self.check.update(state="queued", attempt=None, run_id=None)
+        self.live = dict(self.pull, state="closed")
+        self.superseded_at = None
+
+        def atomic(*args):
+            if args[0] == "supersede":
+                self.calls.append(args)
+                self.state = "superseded"
+                self.superseded_at = 1700000001
+                self.check.update(state="cancelled", attempt=1, run_id=self.job)
+                raise TimeoutError
+            response = self.transport(*args)
+            if self.superseded_at is not None:
+                response["dispatch"]["superseded_at"] = self.superseded_at
+            return response
+
+        def reconcile():
+            return supersede_stale(self.pin, self.plan, self.key, self.github, atomic, now=lambda: 100)
+
+        self.assertEqual(reconcile(), [self.job])
+        self.assertEqual(reconcile(), [self.job])
+        self.assertEqual(self.calls, [("supersede", "ticket", self.key)])
+        self.assertEqual(self.writes, [])
+
+    def test_supersede_validation_refusal_and_unconfirmed(self):
+        from tix_event import supersede_stale, Unconfirmed
+        for bad_ts in (0, -1, True, "123"):
+            with self.subTest(superseded_at=bad_ts):
+                self.cancellation()
+                self.calls = []
+                self.state = "superseded"
+                self.live = dict(self.pull, state="closed")
+
+                def bad_inspect(*args):
+                    if args[0] == "supersede":
+                        self.calls.append(args)
+                        return {}
+                    response = self.transport(*args)
+                    response["dispatch"]["superseded_at"] = bad_ts
+                    return response
+
+                with self.assertRaises(Refused):
+                    supersede_stale(self.pin, self.plan, self.key, self.github, bad_inspect, now=lambda: 100)
+                self.assertEqual(self.calls, [])
+
+        # Current (non-stale) PR raises Refused without calling supersede.
+        self.cancellation()
+        self.calls = []
+        self.live = self.pull
+        with self.assertRaises(Refused):
+            supersede_stale(self.pin, self.plan, self.key, self.github,
+                            lambda *a: (self.calls.append(a) if a[0] == "supersede" else None) or self.transport(*a),
+                            now=lambda: 100)
+        self.assertEqual(self.calls, [])
+
+        # Approval expiring within 60s raises Refused without calling supersede.
+        self.cancellation()
+        self.calls = []
+        self.live = dict(self.pull, state="closed")
+        self.pin["expires_at"] = 160
+        with self.assertRaises(Refused):
+            supersede_stale(self.pin, self.plan, self.key, self.github,
+                            lambda *a: (self.calls.append(a) if a[0] == "supersede" else None) or self.transport(*a),
+                            now=lambda: 100)
+        self.assertEqual(self.calls, [])
+        self.pin["expires_at"] = 200
+
+        # Supersede failure with no durable superseded_at raises Unconfirmed with zero cancel calls.
+        self.cancellation()
+        self.calls = []
+        self.live = dict(self.pull, state="closed")
+
+        def refused(*args):
+            if args[0] == "supersede":
+                self.calls.append(args)
+                raise Refused()
+            return self.transport(*args)
+
+        with self.assertRaises(Unconfirmed):
+            supersede_stale(self.pin, self.plan, self.key, self.github, refused, now=lambda: 100)
+        self.assertEqual(self.calls, [("supersede", "ticket", self.key)])
+        self.assertEqual(self.writes, [])
+
+        # Durable superseded_at with an active attempt still raises Unconfirmed.
+        for active_state in ("leased", "running", "expired"):
+            with self.subTest(active_state=active_state):
+                self.cancellation()
+                self.calls = []
+                self.state = "superseded"
+                self.check["state"] = active_state
+                self.live = dict(self.pull, state="closed")
+
+                def still_active(*args):
+                    response = self.transport(*args)
+                    response["dispatch"]["superseded_at"] = 1700000001
+                    return response
+
+                with self.assertRaises(Unconfirmed):
+                    supersede_stale(self.pin, self.plan, self.key, self.github, still_active, now=lambda: 100)
+                self.assertEqual(self.writes, [])
+
+    def test_supersede_closed_ticket_without_tombstone(self):
+        from tix_event import supersede_stale, Unconfirmed
+        self.cancellation()
+        self.calls = []
+        self.state = "superseded"
+        self.live = dict(self.pull, state="closed")
+        self.superseded_at = None
+
+        def tombstone(*args):
+            if args[0] == "supersede":
+                self.calls.append(args)
+                self.superseded_at = 1700000002
+                self.check["state"] = "cancelled"
+                return {"request_id": self.key, "state": "superseded", "superseded_at": self.superseded_at}
+            response = self.transport(*args)
+            if self.superseded_at is not None:
+                response["dispatch"]["superseded_at"] = self.superseded_at
+            return response
+
+        self.assertEqual(
+            supersede_stale(self.pin, self.plan, self.key, self.github, tombstone, now=lambda: 100),
+            [self.job],
+        )
+        self.assertEqual(self.calls, [("supersede", "ticket", self.key)])
+        self.assertEqual(self.writes, [])
+
+        # If supersede fails and re-inspection still lacks superseded_at, raise Unconfirmed.
+        self.cancellation()
+        self.calls = []
+        self.state = "superseded"
+        self.live = dict(self.pull, state="closed")
+
+        def fails_without_tombstone(*args):
+            if args[0] == "supersede":
+                self.calls.append(args)
+                raise TimeoutError
+            return self.transport(*args)
+
+        with self.assertRaises(Unconfirmed):
+            supersede_stale(self.pin, self.plan, self.key, self.github, fails_without_tombstone, now=lambda: 100)
+        self.assertEqual(self.calls, [("supersede", "ticket", self.key)])
+        self.assertEqual(self.writes, [])
+
+    def test_supersede_cli_flag_and_mutual_exclusivity(self):
+        import io
+        import subprocess
+        import tempfile
+        from unittest.mock import patch
+        import tix_event
+
+        with tempfile.TemporaryDirectory() as root:
+            for name, data in [("admission.json", json.dumps(self.pin | {"expires_at": 4102444800})),
+                               ("plan.json", json.dumps(self.plan)), ("hook.key", self.secret.decode()),
+                               ("github.token", "fake-token")]:
+                path = Path(root, name)
+                path.write_text(data)
+                path.chmod(0o600)
+            base = ["event", root, "--tix", "/trusted/tix", "--profile", "operator",
+                    "--origin", "https://example.org"]
+            with patch("tix_event.github_client", return_value=self.github), \
+                    patch("tix_event.supersede_stale", return_value=["b" * 64]) as sup, \
+                    patch("builtins.print") as out:
+                with patch.object(sys, "argv", base + ["--supersede-stale", "a" * 64]):
+                    tix_event.main()
+                sup.assert_called_once()
+                out.assert_called_once_with(json.dumps({"request_id": "a" * 64, "cancelled": ["b" * 64]}))
+            for conflict in (["--supersede-stale", "a" * 64, "--cancel-stale", "a" * 64],
+                             ["--supersede-stale", "a" * 64, "--submit"]):
+                with patch.object(sys, "argv", base + conflict), patch("sys.stderr", io.StringIO()):
+                    with self.assertRaises(SystemExit) as cm:
+                        tix_event.main()
+                    self.assertNotEqual(cm.exception.code, 0)
+            result = subprocess.run([sys.executable, "-IB", tix_event.__file__, root,
+                                     "--tix", "/trusted/tix", "--profile", "operator",
+                                     "--origin", "https://example.org", "--supersede-stale=bad"],
+                                    capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"Supersession", result.stderr)

@@ -268,6 +268,37 @@ fn sqlite_admission_requires_verified_archive_and_current_lease_and_replays_exac
     );
     db.0.execute(
         "INSERT INTO grants
+         (id,parent_id,issuer,recipient,tree,branch,actions,expires_at,delegable,depth)
+         VALUES ('ci-operator',NULL,'operator',?1,'task','/task/ticket/',3,NULL,0,1)",
+        [&request.operator],
+    )
+    .unwrap();
+    let supersede = Request {
+        method: "POST".into(),
+        route: "/tasks/ticket/ci/requests/req-1/supersede".into(),
+        principal: request.operator.clone(),
+        event_id: "d".repeat(64),
+        now: NOW,
+        valid_until: NOW + 60,
+        operator: request.operator.clone(),
+        body: b"{}".to_vec(),
+    };
+    crate::dispatch_project(&db, &supersede, "example", NOW * 1_000_000).unwrap();
+    let superseded = operation.ci_dispatch_status("ticket", "req-1").unwrap();
+    assert_eq!(superseded["state"], "superseded");
+    assert_eq!(superseded["checks"][0]["state"], "passed");
+    assert!(
+        db.0.execute("UPDATE nodes SET task_open=0 WHERE id='ticket'", [])
+            .is_err()
+    );
+    assert_eq!(
+        admit(&db, &request, "example", NOW * 1_000_000, None, None)
+            .unwrap()
+            .body,
+        receipt.body
+    );
+    db.0.execute(
+        "INSERT INTO grants
         (id,parent_id,issuer,recipient,tree,branch,actions,expires_at,delegable,depth)
         VALUES ('ci-reader',NULL,'operator',?1,'task','/task/ticket/',1,NULL,0,1)",
         [&signer],
@@ -370,4 +401,95 @@ fn sqlite_admission_requires_verified_archive_and_current_lease_and_replays_exac
     ).unwrap();
     assert_eq!(read_policy()["profile_required"], true);
     assert_eq!(read_policy()["request"]["request_id"], "req-2");
+}
+
+#[test]
+fn supersede_profiled_ci_request_cancels_expired_attempt_and_replays() {
+    let db = Sqlite(Connection::open_in_memory().unwrap());
+    for migration in crate::MIGRATIONS {
+        db.0.execute_batch(migration).unwrap();
+    }
+    let run = "f".repeat(64);
+    db.0.execute_batch(
+        "INSERT INTO nodes(id,path,title) VALUES ('ticket','/task/ticket/','CI fixture');
+         INSERT INTO grants
+             (id,parent_id,issuer,recipient,tree,branch,actions,expires_at,delegable,depth)
+             VALUES ('ci-operator',NULL,'operator','operator','task','/task/ticket/',3,NULL,0,1);
+         INSERT INTO ticket_ci_plans VALUES ('plan','{\"execution\":{}}');
+         INSERT INTO ticket_ci_requests(request_id,task_id,revision,repository,head,tree,plan_digest,document)
+             VALUES ('req-1','ticket',1,'repo','head','tree','plan','{}');
+         INSERT INTO ticket_ci_dispatch VALUES ('req-1',0,'unit','operation',1);
+         INSERT INTO ticket_ci_listeners(id,principal,generation,document) VALUES ('fixture','listener',1,'{}');",
+    ).unwrap();
+    db.0.execute_batch(&format!(
+        "INSERT INTO ticket_ci_runs(run_id,request_id,check_id,attempt) VALUES ('{run}','req-1','unit',1);
+         INSERT INTO ticket_ci_run_transitions VALUES ('{run}',1,'queued',0,1),('{run}',2,'leased',1,1);
+         INSERT INTO ticket_ci_assignments(run_id,listener_id,generation,sequence,expires_at,archive_retention_seconds,document)
+             VALUES ('{run}','fixture',1,1,1,100,'{{}}');"
+    )).unwrap();
+
+    let mut request = Request {
+        method: "POST".into(),
+        route: "/tasks/ticket/ci/requests/req-1/supersede".into(),
+        principal: "operator".into(),
+        operator: "operator".into(),
+        event_id: "a".repeat(64),
+        now: NOW,
+        valid_until: NOW + 60,
+        body: b"{}".to_vec(),
+    };
+    let dispatch =
+        |request: &Request| crate::dispatch_project(&db, request, "example", NOW * 1_000_000);
+    request.body = b"{\"extra\":true}".to_vec();
+    assert_eq!(dispatch(&request).unwrap_err().status, 400);
+    request.body = b"{}".to_vec();
+    let first = dispatch(&request).unwrap().body;
+    assert!(first["superseded_at"].as_i64().unwrap() > 0);
+    db.0.execute_batch(
+        "INSERT INTO ticket_ci_requests(request_id,task_id,revision,repository,head,tree,plan_digest,document)
+             VALUES ('req-2','ticket',1,'repo','head-2','tree','plan','{}');",
+    ).unwrap();
+    assert_eq!(dispatch(&request).unwrap().body, first);
+    request.method = "GET".into();
+    request.route = "/tasks/ticket/ci/requests/req-1/dispatch".into();
+    let status = dispatch(&request).unwrap().body;
+    assert_eq!(status["state"], "superseded");
+    assert_eq!(status["superseded_at"], first["superseded_at"]);
+    assert_eq!(status["checks"][0]["state"], "cancelled");
+
+    // An expired attempt that is not already cancelled cannot be cancelled by the listener.
+    let expired_run = "e".repeat(64);
+    db.0.execute_batch(&format!(
+        "INSERT INTO ticket_ci_dispatch VALUES ('req-2',0,'unit','operation-2',1);
+         INSERT INTO ticket_ci_runs(run_id,request_id,check_id,attempt) VALUES ('{expired_run}','req-2','unit',1);
+         INSERT INTO ticket_ci_run_transitions VALUES ('{expired_run}',1,'queued',0,1),('{expired_run}',2,'leased',1,1);
+         INSERT INTO ticket_ci_assignments(run_id,listener_id,generation,sequence,expires_at,archive_retention_seconds,document)
+             VALUES ('{expired_run}','fixture',1,2,1,100,'{{}}');"
+    )).unwrap();
+    request.method = "POST".into();
+    request.route = "/ci/update".into();
+    request.principal = "listener".into();
+    request.event_id = "c".repeat(64);
+    request.body = json!({"run_id":expired_run,"state":"cancelled","generation":1})
+        .to_string()
+        .into_bytes();
+    assert_eq!(dispatch(&request).unwrap_err().status, 409);
+
+    request.method = "POST".into();
+    request.route = "/ci/update".into();
+    request.principal = "listener".into();
+    request.event_id = "b".repeat(64);
+    request.body = json!({"run_id":run,"state":"cancelled","generation":1})
+        .to_string()
+        .into_bytes();
+    assert_eq!(dispatch(&request).unwrap().body["state"], "cancelled");
+    assert!(
+        db.0.query_row(
+            "SELECT cancellation_confirmed_at FROM ticket_ci_assignments WHERE run_id=?1",
+            [&run],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap()
+            > 0
+    );
 }
