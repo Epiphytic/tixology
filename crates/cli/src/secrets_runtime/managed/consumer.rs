@@ -217,6 +217,7 @@ pub(in crate::secrets_runtime) fn secure_artifact(path: &Path, executable: bool)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::secrets_runtime::manager::rerun_as_unprivileged;
     use std::os::unix::fs::{PermissionsExt, symlink};
 
     fn consumer(executable: &Path, args: &[&str]) -> Consumer {
@@ -234,6 +235,9 @@ mod tests {
     fn manager_can_pin_an_executable_from_filesystem_root() {
         // SAFETY: geteuid has no preconditions.
         if unsafe { libc::geteuid() } == 0 {
+            assert!(consumer(Path::new("/usr/bin/true"), &[]).verify().is_err());
+        }
+        if rerun_as_unprivileged() {
             return;
         }
         if env::var_os("TIX_TEST_CONSUMER_ROOT_CHILD").is_some() {
@@ -271,8 +275,7 @@ mod tests {
 
     #[test]
     fn a_verified_consumer_gets_input_and_a_hung_consumer_is_reaped() {
-        // SAFETY: geteuid has no preconditions.
-        if unsafe { libc::geteuid() } == 0 {
+        if rerun_as_unprivileged() {
             return;
         }
         let expiry = now().unwrap() + 30;

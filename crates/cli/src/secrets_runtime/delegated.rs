@@ -710,6 +710,9 @@ mod tests {
 
     #[test]
     fn confirmed_revocation_retries_marker_cleanup_without_relaunching() {
+        if rerun_as_unprivileged() {
+            return;
+        }
         let (_root, account) = fixture();
         let root = account.directory.clone();
         let mut helper = revoke_fixture("/usr/bin/true", &root, account);
@@ -749,6 +752,9 @@ mod tests {
 
     #[test]
     fn identical_journal_audit_retries_coalesce_until_recovery() {
+        if rerun_as_unprivileged() {
+            return;
+        }
         const CHILD: &str = "TIX_TEST_REVOCATION_AUDIT_CHILD";
         if env::var_os(CHILD).is_some() {
             let (_fixture, account) = fixture();
@@ -839,6 +845,9 @@ mod tests {
 
     #[test]
     fn shutdown_late_launch_gets_a_full_helper_timeout() {
+        if rerun_as_unprivileged() {
+            return;
+        }
         let (_root, account) = fixture();
         let root = account.directory.clone();
         let program = Path::new("/bin/sleep").canonicalize().unwrap();
@@ -876,6 +885,9 @@ mod tests {
 
     #[test]
     fn shutdown_retries_after_peer_releases_account_lock() {
+        if rerun_as_unprivileged() {
+            return;
+        }
         let (_root, account) = fixture();
         let root = account.directory.clone();
         let helper = revoke_fixture("/usr/bin/true", &root, account);
@@ -946,6 +958,9 @@ mod tests {
 
     #[test]
     fn successful_issue_survives_supervisor_exit() {
+        if rerun_as_unprivileged() {
+            return;
+        }
         let (_root, account) = fixture();
         if let Some(path) = env::var_os("TIX_TEST_DELEGATED_ISSUE_EXIT") {
             let root = PathBuf::from(path);
@@ -995,6 +1010,9 @@ mod tests {
 
     #[test]
     fn deferred_revocation_retains_claim_loss_until_pending_and_contention_clear() {
+        if rerun_as_unprivileged() {
+            return;
+        }
         use std::{io::BufRead, net::TcpListener};
         let (_root, account) = fixture();
         let root = account.directory.clone();
@@ -1113,6 +1131,9 @@ mod tests {
 
     #[test]
     fn failed_launched_revocation_leaves_a_durable_fence() {
+        if rerun_as_unprivileged() {
+            return;
+        }
         let (_root, account) = fixture();
         let root = account.directory.clone();
         let helper = revoke_fixture("/usr/bin/false", &root, account);
