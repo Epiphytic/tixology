@@ -805,7 +805,10 @@ tx:standardizePluginsSkillsAndLeanDriftChecks a tx:Decision ;
 
 tx:history tx:includes tx:ontologyAndCodeSearchDiscoverabilityChange .
 
-tx:ontologyAndCodeSearchDiscoverabilityChange a tx:Change ;
+tx:ontologyAndCodeSearchDiscoverabilityChange a tx:PullRequest ;
+    tx:number 788 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/788> ;
     rdfs:label "Index RDF ontologies in unified search, add modular Rust code-search crate, and expand spec staging budget" ;
     tx:workItem "finding-b4456d58d07c736925190b65962648f68b98e1af8ecfb5230c3bf81f15ffe039" ;
     tx:follows tx:rustCliPluginDirectionChange ;
