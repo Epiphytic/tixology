@@ -140,3 +140,64 @@ Run `TIX_SHADOW_TEST_CLI="$(command -v tix)" uv run --no-project qa/ticket_ci_re
 and repeat without `--sqlite` for local workerd. Run
 `uv run --no-project --with pyyaml==6.0.3 python -B -m unittest discover -s docs/ci-migration`
 for simulated GitHub delivery. No GitHub credentials are needed for tests.
+
+### Admit a PR delivery to shadow CI
+
+Use one trusted operator host and **one dedicated shadow ticket per PR**.
+A profiled request can replace a passing result and prevent ticket
+completion. Give the submission profile write scope only on that shadow
+ticket. Keep GitHub Actions authoritative. Run the adapter from a reviewed
+checkout outside the guest. Never execute scripts from the candidate PR.
+
+Use a stable 0700 local directory per ticket. The adapter locks that
+directory during submission. All writers for this ticket must use the
+same directory and host. Keep the following 0600 regular files there.
+
+* `hook.key` contains the exact GitHub webhook secret bytes (at least 32
+  bytes, no added newline). `github.token` holds a separate read-only
+  installation token scoped to Contents and Pull requests.
+* `plan.json` contains the exact operator-approved Tix plan including
+  execution profile, repository, head and tree. Supply only command checks.
+  Omit empty optional arrays. Approve the workload and isolation profile
+  independently before enabling dispatch. The adapter cannot approve plans.
+* `admission.json` pins the ticket, PR and approved plan digest. Set
+  `expires_at` to a short-lived UTC Unix time in seconds. Keep these pins
+  independent of incoming webhook data.
+
+```json
+{
+  "project": "example", "ticket": "shadow-7", "revision": 1,
+  "pr": 7, "repository_id": 123, "expires_at": 1798110000,
+  "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "plan_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+}
+```
+
+A trusted receiver must retain the unmodified JSON payload and its
+[GitHub signature](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries).
+Pass the exact X-Hub-Signature-256 value, a single LF and the original
+body on standard input. The body limit is 25 MiB. The adapter consumes
+one delivery per invocation and does not listen on a public port.
+
+```sh
+python3 -I "$trusted/.github/scripts/tix_event.py" "$state" --submit \
+  --tix "$trusted_cli" --origin https://tix.dev.epiphytic.org \
+  --profile "$shadow_writer" < "$delivery"
+```
+
+Only opened, reopened and synchronize events for open same-repository PRs
+against main qualify. Use a freshly approved plan for each new head.
+The event, live PR base, approved base and current main tip must agree.
+When the PR still shows an older base, wait for refreshed PR metadata
+and a matching delivery before submitting. Updating the pin alone cannot
+resolve that mismatch. A changed base alone does not cause
+a new run. Use a new plan digest when the workload depends on that base.
+After a lost response replay the same input. Tix deduplicates the frozen
+request independently of event headers. A superseded request requires a
+new ticket revision or plan. A PR can move during submission. A failed
+final read cannot retract work already submitted. Inspect the dispatch and
+cancel stale runs before proceeding. Never infer a pass from admission.
+
+For disposable replay set `TIX_EVENT_TEST_CLI="$(command -v tix)"`
+in the receipt test commands above. Both hosts use synthetic PRs and
+a test signing identity.

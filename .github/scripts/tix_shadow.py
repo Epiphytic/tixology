@@ -31,6 +31,11 @@ def private(path, directory=False):
 
 def current(pin, github):
     pr = github(f"pulls/{pin['pr']}")
+    check_pull(pin, pr)
+    return pr
+
+
+def check_pull(pin, pr):
     require(pr["state"] == "open" and pr["number"] == pin["pr"])
     for ref in ("head", "base"):
         require(pr[ref]["repo"] and pr[ref]["repo"]["id"] == pin["repository_id"])
@@ -138,6 +143,24 @@ def verify_attempt(pin, command, trust, env):
     return outcome
 
 
+def github_client(repository, token):
+    def github(path, body=None):
+        client = http.client.HTTPSConnection("api.github.com", timeout=20)
+        try:
+            client.request("GET" if body is None else "POST",
+                           f"/repos/{repository}/{path}",
+                           None if body is None else json.dumps(body),
+                           {"Authorization": "Bearer " + token, "User-Agent": "tix-shadow",
+                            "Accept": "application/vnd.github+json", "Content-Type": "application/json"})
+            response = client.getresponse()
+            require(response.status == (200 if body is None else 201))
+            return json.loads(response.read(4 * 1024 * 1024))
+        finally:
+            client.close()
+
+    return github
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("state", type=Path, help="private operator directory with pin.json and trust.json")
@@ -167,20 +190,7 @@ def main():
     token = args.publish.read_text().strip()
     require(token and token.isascii() and token.isprintable())
 
-    def github(path, body=None):
-        client = http.client.HTTPSConnection("api.github.com", timeout=20)
-        try:
-            client.request("GET" if body is None else "POST",
-                           f"/repos/{pin['repository']}/{path}",
-                           None if body is None else json.dumps(body),
-                           {"Authorization": "Bearer " + token, "User-Agent": "tix-shadow",
-                            "Accept": "application/vnd.github+json", "Content-Type": "application/json"})
-            response = client.getresponse()
-            require(response.status == (200 if body is None else 201))
-            return json.loads(response.read(4 * 1024 * 1024))
-        finally:
-            client.close()
-
+    github = github_client(pin["repository"], token)
     print("Verified GitHub check", publish(pin, verify, github, state))
 
 
