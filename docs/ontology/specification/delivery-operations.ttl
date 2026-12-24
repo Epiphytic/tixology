@@ -334,8 +334,8 @@ tx:cliReleasePublication a tx:Capability ;
         tx:phaseRelease1492,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.49.2.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/superpowers/plans/2026-12-13-composable-workflows-and-federation/delivery.md#phase-release-rehearsal>, tx:boundHostActivityChange,
-        tx:officialWorkflowSourceInventory,
-        tx:stackIntegrationEvidenceVerification,
+        tx:phaseRelease1510,
+        <https://github.com/Epiphytic/tixology/blob/main/releases/v1.51.0.md>,
         tx:w2bInitialSourceInventoryChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/prepare-release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
@@ -456,8 +456,7 @@ tx:pullRequestReleaseCheckConcurrency a tx:Capability ;
 tx:cliInstaller a tx:Capability ;
     rdfs:comment "Run bash setup.sh --protect-codex-hooks alone from a verified checkout to enroll one idle Codex home with Python 3.11 or later. Leave ordinary installation independent of enrollment.\n\nWhen the caller specifies an expected release tag or commit, require both values to match the latest stable release before installation.\n\nAfter both installation steps succeed, setup runs the help probe on the installed tix from / with empty standard input. Setup suppresses the probe diagnostics. The probe must succeed and show both Usage: tix workflow catalog upgrade and --preview. If the probe fails or a marker is absent, setup skips the catalog update without an upgrade warning and completes installation. If attestation or executable replacement fails, setup runs neither the probe nor the update.\n\nDownload the root setup.sh from the public main branch and run it with authenticated GitHub CLI access to fetch the latest stable vMAJOR.MINOR.PATCH release and select the matching tix target on x86-64 or ARM64 macOS or GNU/Linux. The installer resolves the Git tag to its commit using the GitHub API. Verification requires an attestation for the downloaded bytes from this repository's release.yml on refs/heads/main, with a source digest equal to that tag's commit, issued by GitHub Actions OIDC. The installer requires the verifying certificate to identify a self-hosted runner. The release workflow routes jobs to the Epiphytic runner group. For a macOS GitHub release, the operator can set TIX_LOCAL_DEVELOPER_ID_SHA1 to a 40-digit hexadecimal certificate fingerprint. After attestation verification, check the Apple chain, Developer ID Application identity, fingerprint and identifier org.epiphytic.tix. Keep matching bytes. Otherwise, sign a local copy with the hardened runtime and a secure timestamp. Verify the result before installation. A signing or verification failure preserves the previous CLI. GitHub attestation covers the original download. After verification, the installer installs the tixology alias and replaces tix. The default destination is the user's ~/.local/bin and TIX_INSTALL_DIR overrides it. A missing or rejected attestation leaves an existing executable in place.\n\nThe optional Codex plugin installation does a check of the copy in the version directory of the native Codex cache. Setup accepts the configured Codex home path and its resolved path for this check.\n\nWhen the probe succeeds with both markers, setup runs tix workflow catalog upgrade from / with empty standard input and uses the configuration of the account that runs setup. Both calls run from / to avoid diagnostics from the caller’s checkout. The command applies the existing offline consent and compatibility checks. If the command fails, setup keeps the verified CLI, returns success and prints a warning with the offline retry command tix workflow catalog upgrade.\n\nRun a single update check or enable a user schedule. Use the stable GitHub release by default. Specify --local-repo to build from a trusted Git checkout instead. When Python is available, lock the installation directory during manual and scheduled installations." ;
     rdfs:label "Attestation-verified CLI installation and upgrades" ;
-    rdfs:seeAlso tx:cliWorkflowCatalogConsent,
-        tx:codexPluginActiveSessionDeferral,
+    rdfs:seeAlso tx:codexPluginActiveSessionDeferral,
         tx:w2bInitialSourceInventoryChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/0a977d6b8bd52b82d9cf101507defa17eb62ee3b/setup.sh>,
         <https://github.com/Epiphytic/tixology/blob/c6243ff17b90a8a0e1edcaf4387b052b2193615a/crates/workflow/README.md#approve-compatible-updates>,
@@ -883,6 +882,7 @@ tx:cliWorkflowStatus a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0/crates/cli/tests/http.rs> .
 
 tx:release a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51584314269> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51503579977> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51044979081> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51014641035> ;

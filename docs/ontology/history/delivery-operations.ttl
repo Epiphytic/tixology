@@ -5188,3 +5188,17 @@ tx:cloudflareOnboardingChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/dcc3f2b924d0aec043ad09f28c879125749c0172/docs/workflow/browser-dashboard-client.md>,
         <https://github.com/Epiphytic/tixology/blob/dcc3f2b924d0aec043ad09f28c879125749c0172/deploy/cloudflare/tests/onboarding.test.mjs>,
         <https://github.com/Epiphytic/tixology/blob/dcc3f2b924d0aec043ad09f28c879125749c0172/qa/dashboard-web/onboarding.py> .
+
+tx:history tx:includes tx:phaseRelease1510 .
+
+tx:phaseRelease1510 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.51.0" ;
+    tx:number 769 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/769> ;
+    tx:follows tx:phaseRelease1500AfterTmpfsFix, tx:shadowClaimInventoryChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare v1.51.0 from v1.50.0 through the merge of PR 768. The phase includes features and takes one minor increment. Record the merge of PR 768. Preserve links from source inventory and stack evidence to publication and from catalog consent to the installer. Remove their reciprocal links to fit the statement limit." ;
+    tx:verification "Preparation run 51584314269 succeeded at eb59f8b1. All 22 entries in 8a16bd93 match the first-parent commit IDs and subjects in order since v1.50.0." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51584314269>,
+        <https://github.com/Epiphytic/tixology/blob/8a16bd932be2b8e84c98cbf81c7ce987482b6691/releases/v1.51.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.50.0...eb59f8b11f32f7ade33e425c20cd6ad1fe47c6b3> .
