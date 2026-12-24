@@ -773,26 +773,34 @@ mod conditional_merge_entry_tests {
 
     #[test]
     fn integration_exposes_a_read_only_merge_preflight() {
-        let result = crate::Options::try_parse_from([
-            "tix",
-            "workflow",
-            "integration",
-            "merge",
-            "fixture",
-            "--attempt",
-            "1",
-            "--grant",
-            "integration",
-            "--operation-key",
-            "merge-fixture",
-            "--pr",
-            "7",
-            "--authorization-event",
-            &"a".repeat(64),
-            "--lease-generation",
-            "1",
-            "--check",
-        ]);
-        assert!(result.is_ok(), "{}", result.err().unwrap());
+        // The full CLI parser needs more than libtest's default stack on Linux ARM64.
+        std::thread::Builder::new()
+            .stack_size(4 * 1024 * 1024)
+            .spawn(|| {
+                let result = crate::Options::try_parse_from([
+                    "tix",
+                    "workflow",
+                    "integration",
+                    "merge",
+                    "fixture",
+                    "--attempt",
+                    "1",
+                    "--grant",
+                    "integration",
+                    "--operation-key",
+                    "merge-fixture",
+                    "--pr",
+                    "7",
+                    "--authorization-event",
+                    &"a".repeat(64),
+                    "--lease-generation",
+                    "1",
+                    "--check",
+                ]);
+                assert!(result.is_ok(), "{}", result.err().unwrap());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }
