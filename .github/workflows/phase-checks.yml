@@ -150,6 +150,8 @@ jobs:
           - suite: unit-tests
             labels: [self-hosted, Linux, ARM64, laptop-ci]
             image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
+            # fuse-overlayfs can report a link on an already unlinked descriptor.
+            options: --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777
           - suite: conformance-native
             labels: [self-hosted, Linux, ARM64, laptop-ci]
             image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
@@ -176,6 +178,7 @@ jobs:
       labels: ${{ matrix.labels }}
     container:
       image: ${{ matrix.image }}
+      options: ${{ matrix.options }}
       credentials:
         username: ${{ github.actor }}
         password: ${{ github.token }}
