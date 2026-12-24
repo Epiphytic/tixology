@@ -582,20 +582,21 @@ tx:ticketCiState
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0146_ticket_ci_dispatch.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/examples/ci_assignment_sign.rs> .
 
-tx:ticketCheckContract rdfs:seeAlso tx:ciReceiptAdmission .
 tx:ciReceiptAdmission a tx:Capability ;
     rdfs:label "Authenticate signed check receipts against archived logs" ;
     tx:partOf tx:ticketCheckContract ;
     rdfs:seeAlso tx:ciLogArchive, tx:ticketCiState,
         <https://github.com/Epiphytic/tixology/blob/main/docs/checks/README.md#receipt-admission> ;
-    rdfs:comment "Verify that a private native archive opens under a 0700 parent and fails under a group-writable 0770 parent without the sticky bit. Bind the signed statement to the assigned listener, request, attempt, execution profile and lease. Require distinct operator-attested author and reviewer accounts for review dispatch. Authenticate the scoped manifest and ordered chunks with bounded concurrency. Recompute the bounded error tail and truncation flag. Recheck authorization, current request, generation and lease in the write transaction. An incomplete archive permits only an infrastructure error.\n\nUse shared upload validation for the Worker and the optional local SQLite archive. Keep archive bytes outside the ticket database. Omit unverified legacy receipts from run pages and return 404 for individual lookups." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/checks.rs>,
+    rdfs:comment "The trusted operator can verify a pinned command receipt locally against independent assignment evidence, complete logs and the current attempt. With explicit publication, recheck the same repository PR base, head and tree and report only a neutral GitHub check. Use a private reservation and reconcile ambiguous delivery before any retry.\n\nVerify that a private native archive opens under a 0700 parent and fails under a group-writable 0770 parent without the sticky bit. Bind the signed statement to the assigned listener, request, attempt, execution profile and lease. Require distinct operator-attested author and reviewer accounts for review dispatch. Authenticate the scoped manifest and ordered chunks with bounded concurrency. Recompute the bounded error tail and truncation flag. Recheck authorization, current request, generation and lease in the write transaction. An incomplete archive permits only an infrastructure error.\n\nUse shared upload validation for the Worker and the optional local SQLite archive. Keep archive bytes outside the ticket database. Omit unverified legacy receipts from run pages and return 404 for individual lookups." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_shadow.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/checks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/receipt.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/dispatch.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/src/ci_log.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/archive.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/worker/src/lib.rs> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/checks/tests.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_report.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/checks/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/receipt/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ticket-archive/tests/ci_log.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_receipts.py> .

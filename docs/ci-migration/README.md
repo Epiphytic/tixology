@@ -80,3 +80,63 @@ Each of four requests for 31 checks shares a single listener slot.
 work, polling and signing. Keep this separate from server eligibility
 latency and production costs. The workflow cannot establish guest isolation
 for untrusted code or issue a release verdict.
+
+### Report an individual command attempt
+
+Use one trusted operator host with an installed Tix CLI and a read-only Tix
+profile. Run the reviewed reporter outside any candidate checkout. Keep
+the working directory, binary, script and inputs inaccessible to guests.
+The reporter never checks out code. It does not authorize merges.
+
+Create an operator-owned 0700 directory on persistent local storage for
+the attempt. Give it two regular 0600 files.
+
+* `trust.json` holds the [assignment record](../checks/cli.md) for
+  `tix ci verify`. Use independent enrollment, signed assignment and
+  admission observations. Stop if any of these are missing. Never obtain
+  these values from the run being checked.
+* `pin.json` holds exactly the fields below. Take these from the approved
+  request, assignment and trusted repository configuration. Use full Git
+  object IDs. The numeric App ID differs from the installation ID.
+
+```json
+{
+  "repository": "example/repo", "repository_id": 123, "app": 456, "pr": 7,
+  "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "tree": "cccccccccccccccccccccccccccccccccccccccc",
+  "project": "example", "ticket": "task-1", "revision": 1,
+  "request_id": "request-1", "run_id": "run-1", "check_id": "unit"
+}
+```
+
+Verify the signature, current attempt and complete archived logs first.
+
+```sh
+python3 -I "$trusted/.github/scripts/tix_shadow.py" "$state" \
+  --tix "$trusted_cli" --origin https://tix.dev.epiphytic.org --profile "$reader"
+```
+
+Local verification makes no GitHub calls. To post, append
+`--publish "$token_file"` using a separate 0600 installation token file
+for the intended GitHub App with Checks write, Contents read and Pull
+requests read for this repository. Do not export the token. The reporter
+checks the App ID on the response, so a wrong credential can create a
+check before the mismatch is detected.
+
+The command tests the signed commit tree. The open same-repository PR
+and base are publication conditions. GitHub can move either ref between
+the final read and POST. A completed neutral check stays on its SHA and
+can appear on other PRs sharing that commit. Keep these checks out of
+required contexts. Only the fixed title distinguishes pass from failure.
+
+Reuse the same directory on every retry. An exclusive marker reserves
+each attempt before POST. If the reply is lost, run the same command
+to reconcile against GitHub. A missing or conflicting check after
+reservation requires manual investigation. Preserve markers across
+restarts and never run independent publishers with separate state.
+
+Run `TIX_SHADOW_TEST_CLI="$(command -v tix)" uv run --no-project qa/ticket_ci_receipts.py --sqlite`
+and repeat without `--sqlite` for local workerd. Run
+`uv run --no-project --with pyyaml==6.0.3 python -B -m unittest discover -s docs/ci-migration`
+for simulated GitHub delivery. No GitHub credentials are needed for tests.

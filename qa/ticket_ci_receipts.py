@@ -112,6 +112,8 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None, sta
                       "platform": "fixture", "image": image}],
     })
 
+    shadow = {}
+
     def receipt(complete, chunks, failed=False):
         nonlocal origin
         offer = send("POST", "/ci/ready", {"listener": "fixture-listener", "generation": 1}, actor=2)
@@ -226,6 +228,11 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None, sta
         expected = send("POST", "/ci/receipts", exact, actor=2)
         ms = (perf_counter() - start) * 1000
         assert expected == {"run_id": run, "outcome": outcome}
+        if os.environ.get("TIX_SHADOW_TEST_CLI"):
+            from shadow_fixture import report_check
+            shadow[run] = (origin, request, assignment, offer["attempt"], listener,
+                           image, devcontainer, int(time() * 1000))
+            report_check(*shadow[run], outcome if complete else None)
         assert send("POST", "/ci/receipts", exact, actor=2) == expected
         send("POST", "/ci/receipts", submission({**predicate, "summary": "conflict"}), actor=2, expect=409)
         run_list = send("GET", detail + "/runs?limit=1")
@@ -315,6 +322,9 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None, sta
     approval = send("POST", detail + "/reruns", rerun)
     assert send("POST", detail + "/reruns", rerun) == approval
     passed_run = receipt(True, 64)
+    if shadow:
+        from shadow_fixture import report_check
+        report_check(*shadow[failed_run], None)
     last_log = detail + "/runs/" + passed_run + "/logs"
     after = 0
     paged = []
@@ -327,6 +337,8 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None, sta
     assert len(paged) == 3 and len(set(paged)) == 3 and paged[-1] == passed_run
     send("POST", detail + "/reruns", rerun, expect=409)
     send("POST", "/tasks/ticket/complete", completion)
+    if shadow:
+        report_check(*shadow[passed_run], None)
     if evidence_enabled:
         file_route, read_path, data, grant = evidence_files[passed_run]
         assert send("GET", file_route, actor=3)["predicate"]["kind"] == "provenance"
