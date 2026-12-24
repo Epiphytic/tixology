@@ -58,14 +58,17 @@ tx:boundCodexCommandActivity a tx:Capability ;
 
 tx:macosNativeFileEventQualification a tx:Capability ;
     rdfs:label "Qualify native file-event delivery on a macOS volume" ;
-    rdfs:comment "Run five native watcher trials in isolated fixture directories on the checkout filesystem. Check file creation, ordering before flush, and exclusion of an external file reached by a symlink. Qualification requires all five trials to pass.\n\nThe manual workflow runs on main on an Epiphytic Apple Silicon runner. It records the macOS version, architecture, checked-out revision and trial outcomes. A readiness response alone gives no evidence of file-event delivery." ;
+    rdfs:comment "Run five native watcher trials in isolated fixture directories on the checkout filesystem. Check file creation, ordering before flush, and exclusion of an external file reached by a symlink. Qualification requires all five trials to pass.\n\nThe manual workflow runs on main on an Epiphytic Apple Silicon runner. It records the macOS version, architecture, checked-out revision and trial outcomes. A readiness response alone gives no evidence of file-event delivery.\n\nThe MCI-06 review-only conversion models this workflow as a darwin/arm64 checkout-volume host profile with workflow_dispatch main guard, explicit OS/architecture/HEAD validation, process-group cancellation and SQLite/workerd dispatch qualification." ;
     tx:partOf tx:boundFileActivity ;
     rdfs:seeAlso tx:verification, tx:macosNativeFileEventQualificationChange,
         <https://github.com/Epiphytic/tixology/blob/main/docs/incidents/macos-file-events-timeout.md> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/macos_file_events.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/macos-file-events.yml> ;
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/macos-file-events.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/images.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/incidents/macos-file-events-timeout.md#local-evidence> .
+        <https://github.com/Epiphytic/tixology/blob/main/docs/incidents/macos-file-events-timeout.md#local-evidence>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_images.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ci_images_qualification.py> .
 
 tx:boundFileActivity a tx:Capability ;
     rdfs:label "Batch worktree file observations during bound host runs" ;

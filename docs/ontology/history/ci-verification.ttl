@@ -1628,3 +1628,38 @@ tx:mci03LiveEvidenceChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/evidence/live_attempts.csv>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/evidence/live_jobs.csv>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/evidence/pins.json> .
+
+tx:history tx:includes tx:mci06ImagesAndMacosConversionChange .
+
+tx:mci06ImagesAndMacosConversionChange a tx:Change ;
+    rdfs:label "feat(ci): convert image builds and macOS file event qualification" ;
+    tx:workItem "MCI-06" ;
+    tx:follows tx:mci03LiveEvidenceChange ;
+    tx:affects tx:phaseCiImages, tx:parallelPhaseChecks, tx:macosNativeFileEventQualification, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Convert ci-images.yml and macos-file-events.yml with actions-to-tix without modifying the original workflows or ci_lock.py. Feed five gaps back into actions-to-tix: --workflow selection, structural fields and fixed review diagnostics, kind=host profiles, kind=image-builder shadow-only profiles, and admission.json rules. Add docs/ci-migration/images.py (with checkpointed --phase CLI modes), test_images.py, images.md, and qa/ci_images_qualification.py covering trigger filters, concurrency serialization, fail-fast false, pinned Dockerfile/buildx checks, offline verification, shadow registry isolation, always cleanup, cancellation, reruns, supersession, and native Darwin arm64 volume qualification. Reconcile PR 781 merge metadata (de7a1ace)." ;
+    tx:verification "actions-to-tix test_convert.py passed 9 tests. docs/ci-migration/test_images.py passed 14 tests including exact workflow script and buildx pin parity and all four checkpointed CLI phases. qa/ci_images_qualification.py passed SQLite (24355.063 ms) and local workerd (4333.179 ms) with bundle digest b2fc18ae0368a12d973368ccb64c3e7135c3906a0e4f6b8bc427c2f333582aab. Native macOS 26.6 arm64 qualification passed 5/5 trials in 57.628 s at de7a1acebe74ff931047151ce6ce36e5452e051e." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/scripts/convert.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/scripts/test_convert.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/images.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_images.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/images.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ci_images_qualification.py> .
+
+tx:extendActionsToTixForHostAndImageBuilders a tx:Decision ;
+    rdfs:label "Support scoped workflows, host/image-builder profiles, and admission in actions-to-tix" ;
+    rdfs:comment "Add --workflow selection, structural runner/concurrency diagnostics, kind=host and kind=image-builder profiles capped at 900 seconds per check, and admission.json bound into the candidate digest so ci-images.yml and macos-file-events.yml convert without waiving gates or leaking source scalars." ;
+    tx:recordedIn tx:mci06ImagesAndMacosConversionChange ;
+    tx:affects tx:parallelPhaseChecks, tx:phaseCiImages, tx:macosNativeFileEventQualification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/scripts/convert.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/scripts/test_convert.py> .
+
+tx:isolateShadowImagePublication a tx:Decision ;
+    rdfs:label "Isolate converted image publication to shadow registries" ;
+    rdfs:comment "Require registry.mode shadow with loopback or shadow.invalid targets, reject production registry prefixes, :latest, and digest suffixes before invoking Docker, and split image work into build, verify, publish, and cleanup checkpoints with always cleanup of local tags and temporary DOCKER_CONFIG." ;
+    tx:recordedIn tx:mci06ImagesAndMacosConversionChange ;
+    tx:affects tx:phaseCiImages, tx:parallelPhaseChecks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/images.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_images.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ci_images_qualification.py> .
