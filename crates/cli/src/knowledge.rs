@@ -407,6 +407,7 @@ impl<'a> Connection<'a> {
         let started = std::time::Instant::now();
         let result = self.exchange(Request::post("/search", body), false)?;
         let elapsed_ms = started.elapsed().as_millis() as u64;
+        let output_bytes = args.output.results_counted(&result, "hits", "search")?;
         if tixology_code_search::telemetry::workspace_telemetry_enabled(Path::new(".")).is_some() {
             let hits = result.get("hits").and_then(Value::as_array);
             let total_matches = result
@@ -415,7 +416,6 @@ impl<'a> Connection<'a> {
                 .map(|n| n as usize)
                 .unwrap_or_else(|| hits.map_or(0, Vec::len));
             let returned_hits = hits.map_or(0, Vec::len);
-            let output_bytes = serde_json::to_vec(&result).map_or(0, |b| b.len());
             let top_hits = hits
                 .into_iter()
                 .flatten()
@@ -464,7 +464,7 @@ impl<'a> Connection<'a> {
                 top_hits,
             );
         }
-        args.output.results(&result, "hits", "search")
+        Ok(())
     }
 
     pub(crate) fn previous(&self, args: PreviousWork, view: &str) -> Output<()> {

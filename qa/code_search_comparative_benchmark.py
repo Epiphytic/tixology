@@ -34,8 +34,13 @@ for extra in (ROOT / "qa", ROOT / "crates/native/scripts"):
     if str(extra) not in sys.path:
         sys.path.insert(0, str(extra))
 
-DEFAULT_SEMBLE = Path("/Users/newuser/.local/bin/semble")
-DEFAULT_HF_HOME = Path("/Users/newuser/.cache/huggingface")
+def default_semble_path() -> Path:
+    found = shutil.which("semble")
+    return Path(found) if found else (Path.home() / ".local/bin/semble")
+
+
+DEFAULT_SEMBLE = default_semble_path()
+DEFAULT_HF_HOME = Path(os.environ.get("HF_HOME", str(Path.home() / ".cache/huggingface")))
 PUBLISHED_JSON = ROOT / "docs/benchmarks/code-search.json"
 PUBLISHED_MD = ROOT / "docs/benchmarks/code-search.md"
 
@@ -81,18 +86,18 @@ DEV_QUERIES: list[tuple[str, str, list[str], bool]] = [
     ("negative_ambiguous", "read_private", ["crates/agentd/src/files.rs"], False),
 ]
 
-# Disjoint held-out generalization queries covering modules not in DEV_QUERIES.
+# Disjoint held-out generalization queries covering modules not in DEV_QUERIES or UNIFIED_QUERIES.
 HELD_OUT_QUERIES: list[tuple[str, str, list[str], bool]] = [
     ("exact_symbol", "sign_artifact_chunk", ["crates/identity/src/lib.rs"], False),
     ("exact_symbol", "verify_secret_event", ["crates/identity/src/lib.rs"], False),
     ("concept", "agent supervisor custody acknowledge", ["crates/agent-supervisor/src/custody.rs"], False),
-    ("concept", "workflow guard registry bits", ["crates/workflow/src/lib.rs"], False),
-    ("ontology_capability", "repositoryHistorySnapshots", ["docs/ontology/specification/repository-ontologies.ttl"], False),
-    ("ontology_capability", "repositoryOntologySyncClient", ["docs/ontology/specification/repository-ontologies.ttl"], False),
+    ("concept", "workspace storage partition envelope", ["crates/ticket-archive/src/objects.rs"], False),
+    ("ontology_capability", "boundHostLeaseRenewal", ["docs/ontology/specification/agent-hosts.ttl"], False),
+    ("ontology_capability", "executionTraceReports", ["docs/ontology/specification/ci-verification.ttl"], False),
     ("cross_file_ownership", "crates/agent-supervisor/src/custody.rs", ["crates/agent-supervisor/src/custody.rs"], False),
     ("cross_file_ownership", "crates/identity/src/lib.rs", ["crates/identity/src/lib.rs"], False),
     ("negative_ambiguous", "plutonium_unobtanium_missing_fn_8833", [], True),
-    ("negative_ambiguous", "validate_paths", ["crates/workflow/src/lib.rs"], False),
+    ("negative_ambiguous", "inspect_journal", ["crates/agent-journal/src/inspection.rs"], False),
 ]
 
 # Host-backed unified search queries (tested on BOTH SQLite and local workerd).
@@ -195,7 +200,13 @@ def normalize_path(path: str) -> str:
 def evaluate_hits(
     expected: list[str], is_negative: bool, returned_paths: list[str], k: int = 5
 ) -> dict:
-    top_k = [normalize_path(p) for p in returned_paths[:k]]
+    top_k: list[str] = []
+    for p in returned_paths:
+        norm = normalize_path(p)
+        if norm and norm not in top_k:
+            top_k.append(norm)
+        if len(top_k) >= k:
+            break
     if is_negative:
         return {
             "is_negative": True,
@@ -277,28 +288,72 @@ def run_tix_query(tix_bin: Path, query: str, cwd: Path) -> tuple[list[str], int,
 
 def run_rg_query(rg_bin: str, query: str, cwd: Path) -> tuple[list[str], int, float]:
     tokens = [t for t in re.split(r"[^A-Za-z0-9_./:-]+", query) if len(t) >= 2]
+    globs = ["--glob", "!docs/ontology/code/**", "--glob", "!target/**"]
     if " " in query.strip() and len(tokens) > 1:
         pattern = "|".join(re.escape(t) for t in tokens)
-        cmd = [
-            rg_bin, "-n", "--no-heading", "--max-count", "1", "--max-columns", "240",
-            "--glob", "!docs/ontology/code/**", "--glob", "!target/**",
-            pattern, ".",
+        content_cmd = [
+            rg_bin, "-n", "--no-heading", "--sort", "path", "--max-count", "1", "--max-columns", "240",
+            *globs, pattern, ".",
         ]
     else:
-        cmd = [
-            rg_bin, "-n", "--no-heading", "--fixed-strings", "--max-count", "1",
-            "--max-columns", "240", "--glob", "!docs/ontology/code/**", "--glob", "!target/**",
-            query, ".",
+        content_cmd = [
+            rg_bin, "-n", "--no-heading", "--sort", "path", "--fixed-strings", "--max-count", "1",
+            "--max-columns", "240", *globs, query, ".",
         ]
+    files_cmd = [rg_bin, "--files", "--sort", "path", *globs]
+    q_lower = query.strip().lower()
+    is_path_like = "/" in q_lower or any(
+        q_lower.endswith(ext) for ext in (".rs", ".py", ".md", ".sql", ".mjs", ".sh", ".ttl", ".toml")
+    )
+
     start = perf_counter()
-    proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=60, check=False)
+    files_proc = subprocess.run(files_cmd, cwd=cwd, capture_output=True, text=True, timeout=60, check=False)
+    if files_proc.returncode not in (0, 1):
+        raise RuntimeError(f"rg --files failed ({query}): {files_proc.stderr.strip()}")
+    matched_files = [
+        normalize_path(p)
+        for p in files_proc.stdout.splitlines()
+        if q_lower and q_lower in normalize_path(p).lower()
+    ]
+    content_proc = subprocess.run(content_cmd, cwd=cwd, capture_output=True, text=True, timeout=60, check=False)
     elapsed_ms = (perf_counter() - start) * 1000.0
-    if proc.returncode not in (0, 1):
-        raise RuntimeError(f"rg failed ({query}): {proc.stderr.strip()}")
-    # Cap realistic agent consumption to top 5 lines.
-    lines = proc.stdout.splitlines()[:5]
-    capped = "\n".join(lines) + ("\n" if lines else "")
-    return parse_rg_paths(capped), len(capped.encode("utf-8")), elapsed_ms
+    if content_proc.returncode not in (0, 1):
+        raise RuntimeError(f"rg failed ({query}): {content_proc.stderr.strip()}")
+
+    content_lines = content_proc.stdout.splitlines()
+    seen: list[str] = []
+    out_lines: list[str] = []
+
+    def add_files() -> None:
+        for fp in matched_files:
+            if fp and fp not in seen:
+                seen.append(fp)
+                out_lines.append(fp)
+            if len(seen) >= 5:
+                return
+
+    def add_content() -> None:
+        for line in content_lines:
+            if ":" not in line:
+                continue
+            fp = normalize_path(line.split(":", 1)[0])
+            if fp and fp not in seen:
+                seen.append(fp)
+                out_lines.append(line)
+            if len(seen) >= 5:
+                return
+
+    if is_path_like:
+        add_files()
+        if len(seen) < 5:
+            add_content()
+    else:
+        add_content()
+        if len(seen) < 5:
+            add_files()
+
+    capped = "\n".join(out_lines[:5]) + ("\n" if out_lines else "")
+    return seen[:5], len(capped.encode("utf-8")), elapsed_ms
 
 
 def run_semble_query(
@@ -368,7 +423,7 @@ def aggregate_categories(rows: list[dict]) -> dict:
             times = [r["elapsed_ms"] for r in sub]
             mean = lambda vals: (sum(vals) / len(vals)) if vals else 0.0
             out[cat][tool] = {
-                "queries": len(sub),
+                "queries": len({r["query"] for r in sub}),
                 "exact_at_5": mean([r["eval"]["exact_at_5"] for r in pos]),
                 "recall_at_5": mean([r["eval"]["recall_at_5"] for r in pos]),
                 "mrr": mean([r["eval"]["rr"] for r in pos]),
@@ -385,7 +440,7 @@ def aggregate_categories(rows: list[dict]) -> dict:
     return out
 
 
-def run_unified_host_benchmarks(rounds: int) -> dict[str, dict]:
+def run_unified_host_benchmarks(rounds: int, source_root: Path = ROOT) -> dict[str, dict]:
     from run import native, suite_worker
     from signing import OPERATOR, build_signer
     from slot2_exact_claim import BUILDER, signed
@@ -429,7 +484,7 @@ def run_unified_host_benchmarks(rounds: int) -> dict[str, dict]:
 
                 # Import real checked-in repository specification ontology modules in bounded Turtle chunks.
                 for idx, rel in enumerate(ONTOLOGY_MODULES):
-                    content = (ROOT / rel).read_text(encoding="utf-8")
+                    content = (source_root / rel).read_text(encoding="utf-8")
                     chunks = chunk_turtle(content)
                     for part_idx, chunk in enumerate(chunks):
                         call("POST", "/imports", {
@@ -613,7 +668,8 @@ def update_published_report(run: dict, note: str, json_path: Path, md_path: Path
         existing = json.loads(json_path.read_text(encoding="utf-8"))
         history = [
             row for row in existing.get("history", [])
-            if row.get("commit_sha") != run["commit_sha"]
+            if (row.get("commit_sha"), row.get("recorded_at_utc"))
+            != (run["commit_sha"], run["recorded_at_utc"])
         ]
     history.append({
         "commit_sha": run["commit_sha"],
@@ -645,11 +701,53 @@ def update_published_report(run: dict, note: str, json_path: Path, md_path: Path
     return report
 
 
+def prepare_isolated_checkout(source_root: Path, commit_sha: str, dest: Path) -> int:
+    """Extract `commit_sha` into a clean temp Git repo with benchmark harness & results removed."""
+    dest.mkdir(parents=True, exist_ok=True)
+    archive = subprocess.Popen(
+        ["git", "archive", "--format=tar", commit_sha],
+        cwd=source_root,
+        stdout=subprocess.PIPE,
+    )
+    untar = subprocess.run(
+        ["tar", "-xf", "-", "-C", str(dest)],
+        stdin=archive.stdout,
+        check=False,
+    )
+    if archive.stdout:
+        archive.stdout.close()
+    if archive.wait() != 0 or untar.returncode != 0:
+        raise RuntimeError(f"failed to extract git archive for {commit_sha}")
+
+    # Remove harness and published benchmark outputs to eliminate self-matching contamination.
+    for rel in (
+        "qa/code_search_comparative_benchmark.py",
+        "qa/test_code_search_comparative_benchmark.py",
+        "docs/benchmarks",
+    ):
+        target = dest / rel
+        if target.is_dir():
+            shutil.rmtree(target)
+        elif target.exists():
+            target.unlink()
+
+    subprocess.run(["git", "init", "-q"], cwd=dest, check=True)
+    subprocess.run(["git", "config", "user.email", "bench@example.invalid"], cwd=dest, check=True)
+    subprocess.run(["git", "config", "user.name", "bench"], cwd=dest, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=dest, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "isolated benchmark snapshot"], cwd=dest, check=True)
+    tracked_files = len(
+        subprocess.check_output(["git", "ls-files"], cwd=dest, text=True).splitlines()
+    )
+    return tracked_files
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tix", type=Path, default=ROOT / "crates/cli/target/debug/tix")
     parser.add_argument("--semble", type=Path, default=DEFAULT_SEMBLE)
     parser.add_argument("--hf-home", type=Path, default=DEFAULT_HF_HOME)
+    parser.add_argument("--commit", default=None, help="Git commit SHA to benchmark (default: HEAD)")
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--note", default="Comparative baseline (tix vs semble vs rg; SQLite + workerd)")
     parser.add_argument("--update-published", action="store_true")
@@ -669,14 +767,25 @@ def main() -> int:
     if not args.hf_home.is_dir():
         raise RuntimeError(f"HF_HOME cache not found: {args.hf_home}")
 
-    commit_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    tracked_files = len(
-        subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
-    )
+    if args.update_published and args.commit is None:
+        dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip()
+        if dirty:
+            raise RuntimeError(
+                "refusing --update-published on a dirty working tree; commit changes or pass --commit <SHA>"
+            )
+
+    target_ref = args.commit or "HEAD"
+    commit_sha = subprocess.check_output(
+        ["git", "rev-parse", "--verify", f"{target_ref}^{{commit}}"], cwd=ROOT, text=True
+    ).strip()
     recorded_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     with tempfile.TemporaryDirectory(prefix="tix-semble-bench-") as tmp:
         tmp_path = Path(tmp)
+        repo_path = tmp_path / "repo"
+        print(f"Preparing isolated clean checkout of {commit_sha[:12]}...", file=sys.stderr, flush=True)
+        tracked_files = prepare_isolated_checkout(ROOT, commit_sha, repo_path)
+
         semble_env = {
             "PATH": os.environ.get("PATH", ""),
             "TMPDIR": str(tmp_path),
@@ -690,11 +799,11 @@ def main() -> int:
         for sub in ("home", "config", "cache"):
             (tmp_path / sub).mkdir(mode=0o700, parents=True, exist_ok=True)
 
-        # Ensure cold tix cache starts clean in a temporary note; measure cold first query for each tool.
+        # Fresh isolated repo guarantees tix cache and semble index start 100% empty.
         print("Measuring cold queries...", file=sys.stderr, flush=True)
-        _, _, tix_cold_ms = run_tix_query(tix_bin, DEV_QUERIES[0][1], ROOT)
-        _, _, semble_cold_ms = run_semble_query(semble_bin, DEV_QUERIES[0][1], ROOT, semble_env)
-        _, _, rg_cold_ms = run_rg_query(rg_bin, DEV_QUERIES[0][1], ROOT)
+        _, _, tix_cold_ms = run_tix_query(tix_bin, DEV_QUERIES[0][1], repo_path)
+        _, _, semble_cold_ms = run_semble_query(semble_bin, DEV_QUERIES[0][1], repo_path, semble_env)
+        _, _, rg_cold_ms = run_rg_query(rg_bin, DEV_QUERIES[0][1], repo_path)
 
         def collect_split(queries: list[tuple[str, str, list[str], bool]], label: str) -> tuple[dict, list[dict]]:
             rows: list[dict] = []
@@ -703,11 +812,11 @@ def main() -> int:
                 for cat, query, expected, is_neg in queries:
                     for tool in ("tix", "semble", "rg"):
                         if tool == "tix":
-                            paths, nbytes, ms = run_tix_query(tix_bin, query, ROOT)
+                            paths, nbytes, ms = run_tix_query(tix_bin, query, repo_path)
                         elif tool == "semble":
-                            paths, nbytes, ms = run_semble_query(semble_bin, query, ROOT, semble_env)
+                            paths, nbytes, ms = run_semble_query(semble_bin, query, repo_path, semble_env)
                         else:
-                            paths, nbytes, ms = run_rg_query(rg_bin, query, ROOT)
+                            paths, nbytes, ms = run_rg_query(rg_bin, query, repo_path)
                         rows.append({
                             "tool": tool,
                             "category": cat,
@@ -727,20 +836,19 @@ def main() -> int:
         held_out_summary, _ = collect_split(HELD_OUT_QUERIES, "held_out")
         categories = aggregate_categories(dev_rows)
 
-        # Measure telemetry-enabled overhead on one sample query (clean up afterwards).
+        # Measure telemetry-enabled overhead inside the isolated checkout (developer log untouched).
         tix_tel_start = perf_counter()
         subprocess.run(
             [str(tix_bin), "code", "search", "stat_source", "--limit", "5"],
-            cwd=ROOT, capture_output=True, text=True, timeout=60, check=False,
+            cwd=repo_path, capture_output=True, text=True, timeout=60, check=False,
         )
         telemetry_sample_ms = (perf_counter() - tix_tel_start) * 1000.0
-        subprocess.run([str(tix_bin), "code", "telemetry", "clear"], cwd=ROOT, capture_output=True, check=False)
 
-    if args.skip_hosts:
-        unified_hosts = {}
-    else:
-        print("Measuring unified search on SQLite and local workerd...", file=sys.stderr, flush=True)
-        unified_hosts = run_unified_host_benchmarks(args.rounds)
+        if args.skip_hosts:
+            unified_hosts = {}
+        else:
+            print("Measuring unified search on SQLite and local workerd...", file=sys.stderr, flush=True)
+            unified_hosts = run_unified_host_benchmarks(args.rounds, repo_path)
 
     run = {
         "commit_sha": commit_sha,
@@ -748,7 +856,7 @@ def main() -> int:
         "commands": {
             "tix": "tix code search <query> --limit 5 --no-telemetry",
             "semble": "semble search <query> . -k 5 --max-snippet-lines 10 --content code docs",
-            "rg": "rg -n --no-heading --max-count 1 --max-columns 240 --glob !docs/ontology/code/** --glob !target/** <query> . (top 5 lines)",
+            "rg": "rg --sort path (-n --no-heading --max-count 1 --max-columns 240 + --files) --glob !docs/ontology/code/** --glob !target/** <query> . (top 5 unique files)",
         },
         "workload": {
             "tracked_files": tracked_files,
@@ -763,9 +871,11 @@ def main() -> int:
         "categories": categories,
         "unified_hosts": unified_hosts,
         "notes": [
-            "Semble ran via ~/.local/bin/semble with isolated HOME/XDG dirs and offline HF_HOME cache (--content code docs).",
-            "Token counts use the conservative ceil(bytes / 4) estimator on raw returned stdout/JSON bytes.",
-            f"Single telemetry-enabled tix code search sample wall time: {telemetry_sample_ms:.1f} ms.",
+            "Ran inside an isolated clean git archive checkout with qa/code_search_comparative_benchmark.py, qa/test_code_search_comparative_benchmark.py, and docs/benchmarks/ removed before indexing.",
+            "tix cache and semble index started 100% empty inside the isolated checkout; developer telemetry logs were untouched.",
+            "Semble ran with isolated HOME/XDG dirs and offline HF_HOME cache (--content code docs).",
+            "Token counts use the conservative ceil(bytes / 4) estimator on raw returned stdout/JSON bytes; Precision@5 deduplicates returned file paths across all tools.",
+            f"Single telemetry-enabled tix code search sample wall time (isolated checkout): {telemetry_sample_ms:.1f} ms.",
             "SQLite and local workerd unified search imported 5 checked-in docs/ontology/specification/*.ttl modules into /spec/repository/ and verified identical hit ordering on every query.",
         ],
     }

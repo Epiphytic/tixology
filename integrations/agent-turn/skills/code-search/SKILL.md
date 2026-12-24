@@ -37,7 +37,8 @@ Repository settings live in `.tixology/code-search.json`. This repository enable
 - Each record includes the sanitized query, mode, filters, ranked top hits with score breakdowns, byte and estimated token counts, latency, zero-hit state, soft-AND fallback state, and refinement detection.
 - Secrets, Bearer tokens, JWTs, API keys, Nostr `nsec1` keys, PEM headers, 32+ character hex secrets, secret key-value pairs, and private paths are redacted or excluded.
 - Inspect or control telemetry with `tix code telemetry status --json`, `tix code telemetry tail --limit 20`, `tix code telemetry enable`, `tix code telemetry disable`, and `tix code telemetry clear`.
-- Override the repository default temporarily with `TIX_CODE_SEARCH_DEBUG=0|1`. An active convergence shutoff always overrides defaults and environment variables.
+- Override the repository default temporarily with `TIX_CODE_SEARCH_DEBUG=0|1`. `TIX_CODE_SEARCH_DEBUG=0` (and `TIX_CODE_SEARCH_IMPROVER=0`) act as an immediate kill switch even if a runtime override was enabled. An active convergence shutoff always overrides defaults and environment variables.
+- Runtime state (`tix-code-search-state.json`) and telemetry logs are stored per-worktree in `<git-dir>`. To disable telemetry or the improver repo-wide across all worktrees, set `"enabled": false` in `.tixology/code-search.json` (or set `TIX_CODE_SEARCH_DEBUG=0` / `TIX_CODE_SEARCH_IMPROVER=0` in the environment). If the state file becomes corrupt, both features fail closed (disabled) until you explicitly run `tix code improver reset`.
 
 ## Code Search Improver and convergence shutoff
 

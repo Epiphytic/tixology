@@ -101,11 +101,51 @@ fn id(out: &mut impl Write, value: Option<&str>) -> Output<()> {
     writeln!(out, "{id}").map_err(failure)
 }
 
+struct CountingWriter<W> {
+    inner: W,
+    bytes: usize,
+}
+
+impl<W: Write> Write for CountingWriter<W> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let written = self.inner.write(buf)?;
+        self.bytes += written;
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
 impl Display {
     pub(super) fn results(&self, result: &Value, field: &str, command: &str) -> Output<()> {
-        let mut out = io::stdout().lock();
+        self.results_counted(result, field, command).map(|_| ())
+    }
+
+    pub(super) fn results_counted(
+        &self,
+        result: &Value,
+        field: &str,
+        command: &str,
+    ) -> Output<usize> {
+        let mut out = CountingWriter {
+            inner: io::stdout().lock(),
+            bytes: 0,
+        };
+        self.write_results(&mut out, result, field, command)?;
+        Ok(out.bytes)
+    }
+
+    fn write_results(
+        &self,
+        out: &mut impl Write,
+        result: &Value,
+        field: &str,
+        command: &str,
+    ) -> Output<()> {
         if self.json {
-            return json(&mut out, result);
+            return json(out, result);
         }
         let rows = result[field]
             .as_array()
@@ -113,11 +153,11 @@ impl Display {
         if !self.fields.is_empty() {
             let mut projected = result.clone();
             projected[field] = Value::Array(rows.iter().map(|row| self.project(row)).collect());
-            return json(&mut out, &projected);
+            return json(out, &projected);
         }
         if self.ids_only {
             for row in rows {
-                id(&mut out, row["id"].as_str())?;
+                id(out, row["id"].as_str())?;
             }
             let mut notices = io::stderr().lock();
             resolution_notice(&mut notices, result)?;
@@ -126,10 +166,10 @@ impl Display {
         let compact = !self.full && !self.evidence && !self.legacy;
         let incomplete = result["complete"] == false;
         if result["resolution"] == "ambiguous" {
-            resolution_notice(&mut out, result)?;
+            resolution_notice(out, result)?;
             for row in result["candidates"].as_array().into_iter().flatten() {
-                details(&mut out, "Symbol", &row["iri"]).map_err(failure)?;
-                details(&mut out, "Files", &row["files"]).map_err(failure)?;
+                details(out, "Symbol", &row["iri"]).map_err(failure)?;
+                details(out, "Files", &row["files"]).map_err(failure)?;
             }
         } else if rows.is_empty() {
             if result["resolution"] == "matched"
@@ -144,15 +184,15 @@ impl Display {
         }
         for row in rows {
             if compact {
-                brief_row(&mut out, row).map_err(failure)?;
+                brief_row(out, row).map_err(failure)?;
             } else {
-                self.row(&mut out, row).map_err(failure)?;
+                self.row(out, row).map_err(failure)?;
             }
         }
         if incomplete && result["resolution"] != "ambiguous" {
-            resolution_notice(&mut out, result)?;
+            resolution_notice(out, result)?;
         }
-        page_notice(&mut out, result, command)
+        page_notice(out, result, command)
     }
 
     fn project(&self, row: &Value) -> Value {

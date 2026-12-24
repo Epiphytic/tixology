@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{
     benchmark::{PUBLISHED_BENCHMARK_JSON, PUBLISHED_BENCHMARK_MD},
@@ -55,31 +56,60 @@ pub struct CandidateProposal {
 #[serde(rename_all = "snake_case")]
 pub enum GeneralizabilityVerdict {
     Generalizable,
+    UnprovenHeldOut(String),
     RejectedOverfit(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SplitMetrics {
+    pub exact_at_1: f64,
+    pub exact_at_5: f64,
+    pub recall_at_5: f64,
+    pub mrr: f64,
+    pub ndcg_at_5: f64,
+    pub true_negative_rate: f64,
+    pub mean_tokens: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BenchmarkSnapshot {
+    pub commit_sha: String,
+    pub dev: SplitMetrics,
+    pub held_out: SplitMetrics,
+}
+
+/// Concrete before/after proof required to close or verify an improvement ticket.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImprovementTicketProof {
-    pub before_after_required: bool,
-    pub held_out_non_regression_required: bool,
+    pub metric: String,
+    pub baseline: String,
+    pub candidate: String,
+    pub held_out_non_regression: bool,
+    pub held_out_summary: String,
     pub updates_published_benchmark: bool,
     pub preserves_progression_history: bool,
-    pub metrics_required: Vec<String>,
     pub benchmark_command: String,
 }
 
-impl Default for ImprovementTicketProof {
+/// Mandatory requirements attached to a newly drafted investigation ticket before proof exists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TicketProofRequirements {
+    pub metrics_required: Vec<String>,
+    pub updates_published_benchmark: bool,
+    pub preserves_progression_history: bool,
+    pub benchmark_command: String,
+}
+
+impl Default for TicketProofRequirements {
     fn default() -> Self {
         Self {
-            before_after_required: true,
-            held_out_non_regression_required: true,
+            metrics_required: vec![
+                "accuracy (Recall@5 / Exact@1 / Exact@5)".to_owned(),
+                "relevance (MRR / NDCG@5 / Precision@5 / true_negative_rate)".to_owned(),
+                "token_efficiency (mean_bytes / mean_estimated_tokens)".to_owned(),
+            ],
             updates_published_benchmark: true,
             preserves_progression_history: true,
-            metrics_required: vec![
-                "accuracy (Recall@5 / Exact@5 / MRR)".to_owned(),
-                "relevance (NDCG@5 / Precision@5 / true negative rate)".to_owned(),
-                "token_efficiency (mean bytes / estimated tokens)".to_owned(),
-            ],
             benchmark_command:
                 "python3 -B qa/code_search_comparative_benchmark.py --update-published".to_owned(),
         }
@@ -100,7 +130,9 @@ pub struct TicketDraft {
     pub category: ImprovementCategory,
     pub title: String,
     pub description: String,
-    pub proof: ImprovementTicketProof,
+    pub requirements: TicketProofRequirements,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<ImprovementTicketProof>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,9 +158,13 @@ pub struct ImproverCycleReport {
     pub telemetry_events_analyzed: usize,
     pub candidates_found: usize,
     pub rejected_overfit: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unproven_held_out: Vec<String>,
     pub skipped_duplicates: Vec<String>,
     pub drafted_tickets: Vec<String>,
     pub filed_tickets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filing_errors: Vec<String>,
     pub outcome: ImproverRunOutcome,
     pub consecutive_no_improvement: u32,
     pub threshold: u32,
@@ -150,8 +186,107 @@ const OVERFIT_PHRASES: &[&str] = &[
     "benchmark-specific",
 ];
 
+const REPO_PATH_PREFIXES: &[&str] = &[
+    "crates/",
+    "qa/",
+    "docs/",
+    "integrations/",
+    "deploy/",
+    "migrations/",
+];
+
+const REPO_FILE_EXTENSIONS: &[&str] = &[
+    ".rs", ".py", ".ttl", ".sql", ".mjs", ".sh", ".md", ".toml", ".json",
+];
+
+const REPO_NAMES: &[&str] = &["tixology", "epiphytic"];
+
+const METRIC_EPS: f64 = 1e-9;
+const MIN_ACCURACY_OR_RELEVANCE_GAIN: f64 = 0.005;
+const MIN_TOKEN_REDUCTION_RATIO: f64 = 0.05;
+const MAX_HELD_OUT_TOKEN_GROWTH_RATIO: f64 = 0.02;
+
+/// Derive a deterministic ticket idempotency key from category, signal key, and description hash.
+pub fn ticket_idempotency_key(
+    category: ImprovementCategory,
+    signal_key: &str,
+    description: &str,
+) -> String {
+    let digest = Sha256::digest(description.as_bytes());
+    let short_hex = &hex::encode(digest)[..12];
+    format!(
+        "code-search-improver-{}-{}-{}",
+        category.as_str(),
+        signal_key,
+        short_hex
+    )
+}
+
+fn contains_repo_path_or_ext(lower: &str) -> Option<String> {
+    for prefix in REPO_PATH_PREFIXES {
+        if lower.contains(prefix) {
+            return Some(format!(
+                "references repository-specific path prefix '{prefix}'"
+            ));
+        }
+    }
+    for token in lower.split(|c: char| {
+        c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ',' | ';' | '(' | ')' | '[' | ']')
+    }) {
+        if token.is_empty() {
+            continue;
+        }
+        for ext in REPO_FILE_EXTENSIONS {
+            if token.ends_with(ext) && token.len() > ext.len() {
+                return Some(format!("references specific file '{token}'"));
+            }
+        }
+    }
+    None
+}
+
+fn contains_specific_identifier(text: &str) -> Option<String> {
+    for raw in text.split(|c: char| {
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '`' | ',' | ';' | '(' | ')' | '[' | ']' | ':' | '='
+            )
+    }) {
+        if raw.len() < 4 {
+            continue;
+        }
+        // snake_case symbol identifier (e.g., stat_source, role_standby).
+        if let Some(idx) = raw.find('_')
+            && idx > 0
+            && idx + 1 < raw.len()
+            && raw.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && raw.bytes().any(|b| b.is_ascii_alphabetic())
+        {
+            return Some(format!("targets specific symbol identifier '{raw}'"));
+        }
+        // camelCase symbol identifier (e.g., repositoryCodeSearch, invitationFields).
+        let bytes = raw.as_bytes();
+        let has_camel_transition = bytes
+            .windows(2)
+            .any(|w| w[0].is_ascii_lowercase() && w[1].is_ascii_uppercase());
+        if has_camel_transition && raw.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return Some(format!("targets specific camelCase identifier '{raw}'"));
+        }
+    }
+    None
+}
+
 /// Evaluate whether a candidate proposal generalizes instead of overfitting.
 pub fn evaluate_generalizability(candidate: &CandidateProposal) -> GeneralizabilityVerdict {
+    evaluate_generalizability_with_queries(candidate, &[])
+}
+
+/// Evaluate generalizability while also rejecting candidates referencing raw observed queries.
+pub fn evaluate_generalizability_with_queries(
+    candidate: &CandidateProposal,
+    observed_queries: &[String],
+) -> GeneralizabilityVerdict {
     if !candidate.overfit_flags.is_empty() {
         return GeneralizabilityVerdict::RejectedOverfit(format!(
             "explicit overfit flag(s): {}",
@@ -173,25 +308,76 @@ pub fn evaluate_generalizability(candidate: &CandidateProposal) -> Generalizabil
     let combined = format!(
         "{} {} {}",
         candidate.signal_key, candidate.title, candidate.summary
-    )
-    .to_ascii_lowercase();
+    );
+    let lower = combined.to_ascii_lowercase();
     for phrase in OVERFIT_PHRASES {
-        if combined.contains(phrase) {
+        if lower.contains(phrase) {
             return GeneralizabilityVerdict::RejectedOverfit(format!(
                 "contains prohibited non-generalizable pattern: '{phrase}'"
             ));
         }
     }
+    for name in REPO_NAMES {
+        if lower.contains(name) {
+            return GeneralizabilityVerdict::RejectedOverfit(format!(
+                "references repository-specific name '{name}'"
+            ));
+        }
+    }
+    if let Some(reason) = contains_repo_path_or_ext(&lower) {
+        return GeneralizabilityVerdict::RejectedOverfit(reason);
+    }
+    let title_and_summary = format!("{} {}", candidate.title, candidate.summary);
+    if let Some(reason) = contains_specific_identifier(&title_and_summary) {
+        return GeneralizabilityVerdict::RejectedOverfit(reason);
+    }
+    let ts_lower = title_and_summary.to_ascii_lowercase();
+    for query in observed_queries {
+        let q = query.trim().to_ascii_lowercase();
+        if q.len() >= 4 && ts_lower.contains(&q) {
+            return GeneralizabilityVerdict::RejectedOverfit(format!(
+                "references raw observed query '{query}'"
+            ));
+        }
+    }
+    if candidate.held_out_delta.is_none() {
+        return GeneralizabilityVerdict::UnprovenHeldOut(
+            "held-out generalization delta has not been measured yet".to_owned(),
+        );
+    }
     GeneralizabilityVerdict::Generalizable
 }
 
-/// Enforce mandatory proof requirements on every search/ontology improvement ticket.
-pub fn validate_proof_gate(proof: &ImprovementTicketProof) -> Result<(), String> {
-    if !proof.before_after_required {
-        return Err("missing mandatory reproducible before/after proof requirement".to_owned());
+fn is_non_placeholder(value: &str) -> bool {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return false;
     }
-    if !proof.held_out_non_regression_required {
-        return Err("missing mandatory held-out non-regression proof requirement".to_owned());
+    !matches!(
+        trimmed.to_ascii_lowercase().as_str(),
+        "tbd" | "todo" | "pending" | "n/a" | "na" | "none" | "unknown" | "?" | "-"
+    )
+}
+
+/// Validate concrete before/after proof attached to an improvement ticket.
+pub fn validate_proof_gate(proof: &ImprovementTicketProof) -> Result<(), String> {
+    if !is_non_placeholder(&proof.metric) {
+        return Err("proof metric must be a concrete non-empty metric name".to_owned());
+    }
+    if !is_non_placeholder(&proof.baseline) {
+        return Err("proof baseline must be a concrete measured value".to_owned());
+    }
+    if !is_non_placeholder(&proof.candidate) {
+        return Err("proof candidate must be a concrete measured value".to_owned());
+    }
+    if proof.baseline.trim() == proof.candidate.trim() {
+        return Err("proof candidate value must differ from baseline value".to_owned());
+    }
+    if !proof.held_out_non_regression {
+        return Err("proof must confirm held-out non-regression".to_owned());
+    }
+    if !is_non_placeholder(&proof.held_out_summary) {
+        return Err("proof held_out_summary must contain concrete held-out comparison".to_owned());
     }
     if !proof.updates_published_benchmark {
         return Err(format!(
@@ -201,15 +387,148 @@ pub fn validate_proof_gate(proof: &ImprovementTicketProof) -> Result<(), String>
     if !proof.preserves_progression_history {
         return Err("missing mandatory commit-tagged progression history requirement".to_owned());
     }
-    if proof.metrics_required.is_empty() {
+    if proof.benchmark_command.trim().is_empty()
+        || !proof
+            .benchmark_command
+            .contains("code_search_comparative_benchmark.py")
+    {
+        return Err(
+            "benchmark_command must reference qa/code_search_comparative_benchmark.py".to_owned(),
+        );
+    }
+    Ok(())
+}
+
+/// Validate proof requirements on a newly drafted investigation ticket.
+pub fn validate_ticket_requirements(reqs: &TicketProofRequirements) -> Result<(), String> {
+    if reqs.metrics_required.is_empty() {
         return Err(
             "metrics_required must list accuracy, relevance, or token efficiency".to_owned(),
         );
     }
-    if proof.benchmark_command.trim().is_empty() {
+    if !reqs.updates_published_benchmark {
+        return Err(format!(
+            "missing mandatory published benchmark update requirement ({PUBLISHED_BENCHMARK_JSON} and {PUBLISHED_BENCHMARK_MD})"
+        ));
+    }
+    if !reqs.preserves_progression_history {
+        return Err("missing mandatory commit-tagged progression history requirement".to_owned());
+    }
+    if reqs.benchmark_command.trim().is_empty() {
         return Err("benchmark_command must not be empty".to_owned());
     }
     Ok(())
+}
+
+/// Compare two benchmark snapshots metric-by-metric.
+///
+/// Accepts improvement only when:
+/// - ZERO held-out accuracy/relevance regression across all metrics
+/// - ZERO dev accuracy/relevance regression across all metrics
+/// - Held-out mean tokens <= prev * 1.02 unless accuracy or relevance strictly improved
+/// - At least one measurable dev gain:
+///   - accuracy (`recall_at_5` or `exact_at_1` + >= 0.005), OR
+///   - relevance (`mrr` or `ndcg_at_5` + >= 0.005), OR
+///   - token efficiency (`mean_tokens` reduced by >= 5%)
+pub fn evaluate_benchmark_improvement(
+    prev: &BenchmarkSnapshot,
+    next: &BenchmarkSnapshot,
+) -> Result<String, String> {
+    // Zero held-out accuracy/relevance regression.
+    let held_out_checks = [
+        (
+            "exact_at_1",
+            prev.held_out.exact_at_1,
+            next.held_out.exact_at_1,
+        ),
+        (
+            "exact_at_5",
+            prev.held_out.exact_at_5,
+            next.held_out.exact_at_5,
+        ),
+        (
+            "recall_at_5",
+            prev.held_out.recall_at_5,
+            next.held_out.recall_at_5,
+        ),
+        ("mrr", prev.held_out.mrr, next.held_out.mrr),
+        (
+            "ndcg_at_5",
+            prev.held_out.ndcg_at_5,
+            next.held_out.ndcg_at_5,
+        ),
+        (
+            "true_negative_rate",
+            prev.held_out.true_negative_rate,
+            next.held_out.true_negative_rate,
+        ),
+    ];
+    for (name, before, after) in held_out_checks {
+        if after + METRIC_EPS < before {
+            return Err(format!(
+                "held-out regression on {name}: {before:.4} -> {after:.4}"
+            ));
+        }
+    }
+
+    // Zero dev accuracy/relevance regression.
+    let dev_checks = [
+        ("exact_at_1", prev.dev.exact_at_1, next.dev.exact_at_1),
+        ("exact_at_5", prev.dev.exact_at_5, next.dev.exact_at_5),
+        ("recall_at_5", prev.dev.recall_at_5, next.dev.recall_at_5),
+        ("mrr", prev.dev.mrr, next.dev.mrr),
+        ("ndcg_at_5", prev.dev.ndcg_at_5, next.dev.ndcg_at_5),
+        (
+            "true_negative_rate",
+            prev.dev.true_negative_rate,
+            next.dev.true_negative_rate,
+        ),
+    ];
+    for (name, before, after) in dev_checks {
+        if after + METRIC_EPS < before {
+            return Err(format!(
+                "dev regression on {name}: {before:.4} -> {after:.4}"
+            ));
+        }
+    }
+
+    let accuracy_gain = next.dev.recall_at_5
+        >= prev.dev.recall_at_5 + MIN_ACCURACY_OR_RELEVANCE_GAIN
+        || next.dev.exact_at_1 >= prev.dev.exact_at_1 + MIN_ACCURACY_OR_RELEVANCE_GAIN;
+    let relevance_gain = next.dev.mrr >= prev.dev.mrr + MIN_ACCURACY_OR_RELEVANCE_GAIN
+        || next.dev.ndcg_at_5 >= prev.dev.ndcg_at_5 + MIN_ACCURACY_OR_RELEVANCE_GAIN;
+    let token_gain = prev.dev.mean_tokens > 0.0
+        && next.dev.mean_tokens <= prev.dev.mean_tokens * (1.0 - MIN_TOKEN_REDUCTION_RATIO);
+
+    if !(accuracy_gain || relevance_gain)
+        && prev.held_out.mean_tokens > 0.0
+        && next.held_out.mean_tokens
+            > prev.held_out.mean_tokens * (1.0 + MAX_HELD_OUT_TOKEN_GROWTH_RATIO) + METRIC_EPS
+    {
+        return Err(format!(
+            "held-out mean_tokens regressed without accuracy/relevance gain: {:.2} -> {:.2}",
+            prev.held_out.mean_tokens, next.held_out.mean_tokens
+        ));
+    }
+
+    if accuracy_gain {
+        Ok(format!(
+            "verified dev accuracy gain without held-out regression (recall@5 {:.4}->{:.4}, exact@1 {:.4}->{:.4})",
+            prev.dev.recall_at_5, next.dev.recall_at_5, prev.dev.exact_at_1, next.dev.exact_at_1
+        ))
+    } else if relevance_gain {
+        Ok(format!(
+            "verified dev relevance gain without held-out regression (MRR {:.4}->{:.4}, NDCG@5 {:.4}->{:.4})",
+            prev.dev.mrr, next.dev.mrr, prev.dev.ndcg_at_5, next.dev.ndcg_at_5
+        ))
+    } else if token_gain {
+        Ok(format!(
+            "verified dev token efficiency gain without accuracy/relevance regression (mean_tokens {:.1}->{:.1})",
+            prev.dev.mean_tokens, next.dev.mean_tokens
+        ))
+    } else {
+        Err("no measurable dev accuracy, relevance, or token efficiency gain".to_owned())
+    }
 }
 
 /// Analyze bounded search telemetry and emit only generalizable structural candidates.
@@ -327,14 +646,14 @@ pub fn analyze_observations(
     candidates
 }
 
-/// Build a ticket draft carrying anti-overfitting rules, mandatory proof gate, and published benchmark update requirements.
+/// Build a ticket draft carrying anti-overfitting rules, mandatory proof requirements, and published benchmark update rules.
 pub fn format_improvement_ticket(candidate: &CandidateProposal, commit_sha: &str) -> TicketDraft {
     let fingerprint = format!(
         "[code-search-improver:{}:{}]",
         candidate.category.as_str(),
         candidate.signal_key
     );
-    let proof = ImprovementTicketProof::default();
+    let requirements = TicketProofRequirements::default();
     let mut description = String::new();
     let _ = writeln!(description, "{fingerprint}\n");
     let _ = writeln!(description, "{}", candidate.summary);
@@ -361,7 +680,7 @@ pub fn format_improvement_ticket(candidate: &CandidateProposal, commit_sha: &str
     );
     let _ = writeln!(
         description,
-        "- Do not add dataset-specific hacks, query memorization, or Tixology-specific special cases."
+        "- Do not add dataset-specific hacks, query memorization, or repository-specific special cases."
     );
     let _ = writeln!(description, "\n## Mandatory proof gate\n");
     let _ = writeln!(
@@ -376,7 +695,7 @@ pub fn format_improvement_ticket(candidate: &CandidateProposal, commit_sha: &str
     let _ = writeln!(
         description,
         "- Re-run `{}` on the final commit.",
-        proof.benchmark_command
+        requirements.benchmark_command
     );
     let _ = writeln!(
         description,
@@ -392,7 +711,8 @@ pub fn format_improvement_ticket(candidate: &CandidateProposal, commit_sha: &str
         category: candidate.category,
         title: candidate.title.clone(),
         description,
-        proof,
+        requirements,
+        proof: None,
     }
 }
 
@@ -489,9 +809,11 @@ mod native {
     use super::*;
     use crate::benchmark::PublishedBenchmarkReport;
     use crate::telemetry::{
-        CodeSearchConfig, effective_improver_enabled, load_state, parse_env_bool,
-        read_telemetry_events, save_state, unix_now,
+        CodeSearchConfig, StateLoad, effective_improver_enabled, load_state_checked, lock_path_for,
+        parse_env_bool, read_telemetry_events, save_state, unix_now, with_file_lock,
     };
+
+    const MAX_LIST_PAGES: usize = 100;
 
     pub trait TicketClient {
         fn list_existing(&self) -> Result<Vec<ExistingTicketSummary>, String>;
@@ -517,47 +839,59 @@ mod native {
 
     impl TicketClient for TixCliClient {
         fn list_existing(&self) -> Result<Vec<ExistingTicketSummary>, String> {
-            let output = Command::new(&self.tix_bin)
-                .args(["list", "--json"])
-                .output()
-                .map_err(|e| format!("run tix list: {e}"))?;
-            if !output.status.success() {
-                return Err(format!(
-                    "tix list failed: {}",
-                    String::from_utf8_lossy(&output.stderr).trim()
-                ));
-            }
-            let value: serde_json::Value =
-                serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
-            let items = value
-                .get("items")
-                .and_then(|v| v.as_array())
-                .cloned()
-                .unwrap_or_default();
             let mut out = Vec::new();
-            for item in items {
-                let id = item
-                    .get("id")
+            let mut cursor: Option<String> = None;
+            for _ in 0..MAX_LIST_PAGES {
+                let mut cmd = Command::new(&self.tix_bin);
+                cmd.args(["list", "--json", "--limit", "100", "--include-completed"]);
+                if let Some(c) = &cursor {
+                    cmd.args(["--cursor", c]);
+                }
+                let output = cmd.output().map_err(|e| format!("run tix list: {e}"))?;
+                if !output.status.success() {
+                    return Err(format!(
+                        "tix list failed: {}",
+                        String::from_utf8_lossy(&output.stderr).trim()
+                    ));
+                }
+                let value: serde_json::Value =
+                    serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
+                if let Some(items) = value.get("items").and_then(|v| v.as_array()) {
+                    for item in items {
+                        let id = item
+                            .get("id")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_owned();
+                        let title = item
+                            .get("title")
+                            .or_else(|| item.get("document").and_then(|d| d.get("title")))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or_default()
+                            .to_owned();
+                        let description = item
+                            .get("document")
+                            .and_then(|d| d.get("description"))
+                            .and_then(|v| v.as_str())
+                            .map(str::to_owned);
+                        if !id.is_empty() && !title.is_empty() {
+                            out.push(ExistingTicketSummary {
+                                id,
+                                title,
+                                description,
+                            });
+                        }
+                    }
+                }
+                match value
+                    .get("next_cursor")
                     .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .to_owned();
-                let title = item
-                    .get("title")
-                    .or_else(|| item.get("document").and_then(|d| d.get("title")))
-                    .and_then(|v| v.as_str())
-                    .unwrap_or_default()
-                    .to_owned();
-                let description = item
-                    .get("document")
-                    .and_then(|d| d.get("description"))
-                    .and_then(|v| v.as_str())
-                    .map(str::to_owned);
-                if !id.is_empty() && !title.is_empty() {
-                    out.push(ExistingTicketSummary {
-                        id,
-                        title,
-                        description,
-                    });
+                    .filter(|s| !s.is_empty())
+                {
+                    Some(next) if cursor.as_deref() != Some(next) => {
+                        cursor = Some(next.to_owned());
+                    }
+                    _ => break,
                 }
             }
             Ok(out)
@@ -594,30 +928,57 @@ mod native {
         }
     }
 
-    fn benchmark_score_from_file(path: &Path) -> Option<(String, u64)> {
+    pub fn benchmark_snapshot_from_file(path: &Path) -> Option<BenchmarkSnapshot> {
         let raw = std::fs::read_to_string(path).ok()?;
         let report: PublishedBenchmarkReport = serde_json::from_str(&raw).ok()?;
         let tix_dev = report.latest.dev.get("tix")?;
         let tix_held = report.latest.held_out.get("tix")?;
-        let composite = tix_dev.mrr + tix_dev.recall_at_5 + tix_held.mrr + tix_held.recall_at_5;
-        Some((report.latest.commit_sha, composite.to_bits()))
+        Some(BenchmarkSnapshot {
+            commit_sha: report.latest.commit_sha,
+            dev: SplitMetrics {
+                exact_at_1: tix_dev.exact_at_1,
+                exact_at_5: tix_dev.exact_at_5,
+                recall_at_5: tix_dev.recall_at_5,
+                mrr: tix_dev.mrr,
+                ndcg_at_5: tix_dev.ndcg_at_5,
+                true_negative_rate: tix_dev.true_negative_rate,
+                mean_tokens: tix_dev.mean_estimated_tokens,
+            },
+            held_out: SplitMetrics {
+                exact_at_1: tix_held.exact_at_1,
+                exact_at_5: tix_held.exact_at_5,
+                recall_at_5: tix_held.recall_at_5,
+                mrr: tix_held.mrr,
+                ndcg_at_5: tix_held.ndcg_at_5,
+                true_negative_rate: tix_held.true_negative_rate,
+                mean_tokens: tix_held.mean_estimated_tokens,
+            },
+        })
     }
 
-    /// Execute one Code Search Improver cycle with anti-overfitting, duplicate checks, proof gate, and dual shutoff.
     #[allow(clippy::too_many_arguments)]
-    pub fn run_improver_cycle(
+    fn run_improver_cycle_inner(
         config: &CodeSearchConfig,
         state_path: &Path,
         telemetry_path: &Path,
         benchmark_path: Option<&Path>,
-        _repo_root: &Path,
         commit_sha: &str,
-        verified_improvement_override: bool,
+        dry_run: bool,
         no_file: bool,
         parent: Option<&str>,
         client: Option<&dyn TicketClient>,
     ) -> Result<ImproverCycleReport, String> {
-        let mut state = load_state(state_path);
+        let loaded = load_state_checked(state_path);
+        let mut state = match loaded {
+            StateLoad::Corrupt(reason) => {
+                return Err(format!(
+                    "corrupt state file {} ({reason}); improver is disabled and refusing to overwrite — run `tix code improver reset` to replace it",
+                    state_path.display()
+                ));
+            }
+            StateLoad::Missing => RuntimeState::default(),
+            StateLoad::Loaded(s) => *s,
+        };
         let env_override = parse_env_bool("TIX_CODE_SEARCH_IMPROVER");
 
         if state.convergence.converged {
@@ -626,9 +987,11 @@ mod native {
                 telemetry_events_analyzed: 0,
                 candidates_found: 0,
                 rejected_overfit: Vec::new(),
+                unproven_held_out: Vec::new(),
                 skipped_duplicates: Vec::new(),
                 drafted_tickets: Vec::new(),
                 filed_tickets: Vec::new(),
+                filing_errors: Vec::new(),
                 outcome: ImproverRunOutcome::NoImprovement,
                 consecutive_no_improvement: state.convergence.consecutive_no_improvement,
                 threshold: config.improver.no_improvement_threshold.max(1),
@@ -641,9 +1004,11 @@ mod native {
                 telemetry_events_analyzed: 0,
                 candidates_found: 0,
                 rejected_overfit: Vec::new(),
+                unproven_held_out: Vec::new(),
                 skipped_duplicates: Vec::new(),
                 drafted_tickets: Vec::new(),
                 filed_tickets: Vec::new(),
+                filing_errors: Vec::new(),
                 outcome: ImproverRunOutcome::NoImprovement,
                 consecutive_no_improvement: state.convergence.consecutive_no_improvement,
                 threshold: config.improver.no_improvement_threshold.max(1),
@@ -652,65 +1017,97 @@ mod native {
         }
 
         let events = read_telemetry_events(telemetry_path, config.telemetry.max_events)?;
+        let observed_queries: Vec<String> = events.iter().map(|e| e.query.clone()).collect();
         let candidates = analyze_observations(&events, config.improver.min_telemetry_events);
         let mut rejected_overfit = Vec::new();
+        let mut unproven_held_out = Vec::new();
         let mut skipped_duplicates = Vec::new();
         let mut drafted_tickets = Vec::new();
         let mut filed_tickets = Vec::new();
+        let mut filing_errors = Vec::new();
 
-        let existing = if !no_file {
+        let skip_filing = dry_run || no_file;
+        let existing_opt = if !skip_filing {
             match client {
-                Some(c) => c.list_existing().unwrap_or_default(),
-                None => Vec::new(),
+                Some(c) => match c.list_existing() {
+                    Ok(list) => Some(list),
+                    Err(err) => {
+                        filing_errors
+                            .push(format!("list_existing failed (skipping filing): {err}"));
+                        None
+                    }
+                },
+                None => Some(Vec::new()),
             }
         } else {
-            Vec::new()
+            Some(Vec::new())
         };
 
         for candidate in &candidates {
             if drafted_tickets.len() >= config.improver.max_tickets_per_run {
                 break;
             }
-            match evaluate_generalizability(candidate) {
+            match evaluate_generalizability_with_queries(candidate, &observed_queries) {
                 GeneralizabilityVerdict::RejectedOverfit(reason) => {
                     rejected_overfit.push(format!("{}: {reason}", candidate.signal_key));
                     continue;
                 }
+                GeneralizabilityVerdict::UnprovenHeldOut(reason) => {
+                    unproven_held_out.push(format!("{}: {reason}", candidate.signal_key));
+                }
                 GeneralizabilityVerdict::Generalizable => {}
             }
             let draft = format_improvement_ticket(candidate, commit_sha);
-            validate_proof_gate(&draft.proof)?;
-            if is_duplicate_ticket(&draft, &existing) {
+            validate_ticket_requirements(&draft.requirements)?;
+            if let Some(proof) = &draft.proof {
+                validate_proof_gate(proof)?;
+            }
+            if let Some(existing) = &existing_opt
+                && is_duplicate_ticket(&draft, existing)
+            {
                 skipped_duplicates.push(draft.fingerprint);
                 continue;
             }
             drafted_tickets.push(draft.title.clone());
-            if !no_file && let Some(c) = client {
-                let key = format!(
-                    "code-search-improver-{}-{}",
-                    candidate.category.as_str(),
-                    candidate.signal_key
+            if !skip_filing
+                && let Some(existing) = &existing_opt
+                && let Some(c) = client
+            {
+                let _ = existing;
+                let key = ticket_idempotency_key(
+                    candidate.category,
+                    &candidate.signal_key,
+                    &draft.description,
                 );
-                let result = c.file_ticket(&draft, parent, &key)?;
-                filed_tickets.push(result);
+                match c.file_ticket(&draft, parent, &key) {
+                    Ok(result) => filed_tickets.push(result),
+                    Err(err) => filing_errors.push(format!("{}: {err}", candidate.signal_key)),
+                }
             }
         }
 
-        let mut verified_improvement = verified_improvement_override;
+        let mut verified_improvement = false;
+        let mut improvement_reason: Option<String> = None;
         if let Some(bp) = benchmark_path
-            && let Some((bench_commit, bits)) = benchmark_score_from_file(bp)
+            && let Some(next_snap) = benchmark_snapshot_from_file(bp)
         {
-            let new_score = f64::from_bits(bits);
-            if let Some(prev_bits) = state.convergence.last_benchmark_score_bits {
-                let prev_score = f64::from_bits(prev_bits);
-                if state.convergence.last_benchmark_commit.as_deref() != Some(bench_commit.as_str())
-                    && new_score > prev_score + 1e-6
-                {
-                    verified_improvement = true;
+            if let Some(prev_snap) = &state.convergence.last_benchmark_snapshot
+                && prev_snap.commit_sha != next_snap.commit_sha
+            {
+                match evaluate_benchmark_improvement(prev_snap, &next_snap) {
+                    Ok(reason) => {
+                        verified_improvement = true;
+                        improvement_reason = Some(reason);
+                    }
+                    Err(err) => {
+                        improvement_reason = Some(err);
+                    }
                 }
             }
-            state.convergence.last_benchmark_commit = Some(bench_commit);
-            state.convergence.last_benchmark_score_bits = Some(bits);
+            if !dry_run {
+                state.convergence.last_benchmark_commit = Some(next_snap.commit_sha.clone());
+                state.convergence.last_benchmark_snapshot = Some(next_snap);
+            }
         }
 
         let outcome = if verified_improvement {
@@ -721,8 +1118,8 @@ mod native {
             ImproverRunOutcome::NoImprovement
         };
 
-        let reason = if verified_improvement {
-            "verified generalizable benchmark improvement"
+        let reason = if let Some(r) = improvement_reason.as_deref() {
+            r
         } else if !drafted_tickets.is_empty() {
             "drafted generalizable candidate(s); awaiting verified before/after improvement"
         } else if !rejected_overfit.is_empty() {
@@ -730,6 +1127,24 @@ mod native {
         } else {
             "no verified generalizable improvement"
         };
+
+        if dry_run {
+            return Ok(ImproverCycleReport {
+                status: "dry_run".to_owned(),
+                telemetry_events_analyzed: events.len(),
+                candidates_found: candidates.len(),
+                rejected_overfit,
+                unproven_held_out,
+                skipped_duplicates,
+                drafted_tickets,
+                filed_tickets,
+                filing_errors,
+                outcome,
+                consecutive_no_improvement: state.convergence.consecutive_no_improvement,
+                threshold: config.improver.no_improvement_threshold.max(1),
+                converged: state.convergence.converged,
+            });
+        }
 
         let transition =
             apply_run_outcome(&mut state, &config.improver, outcome, unix_now(), reason);
@@ -744,16 +1159,64 @@ mod native {
             telemetry_events_analyzed: events.len(),
             candidates_found: candidates.len(),
             rejected_overfit,
+            unproven_held_out,
             skipped_duplicates,
             drafted_tickets,
             filed_tickets,
+            filing_errors,
             outcome,
             consecutive_no_improvement: transition.consecutive_no_improvement,
             threshold: transition.threshold,
             converged: transition.converged,
         })
     }
+
+    /// Execute one Code Search Improver cycle with anti-overfitting, duplicate checks, proof gate, and dual shutoff.
+    ///
+    /// When `dry_run` is `true`, performs ZERO disk writes and ZERO state mutations.
+    /// When `no_file` is `true` (and `dry_run` is `false`), persists convergence state without filing tickets.
+    #[allow(clippy::too_many_arguments)]
+    pub fn run_improver_cycle(
+        config: &CodeSearchConfig,
+        state_path: &Path,
+        telemetry_path: &Path,
+        benchmark_path: Option<&Path>,
+        _repo_root: &Path,
+        commit_sha: &str,
+        dry_run: bool,
+        no_file: bool,
+        parent: Option<&str>,
+        client: Option<&dyn TicketClient>,
+    ) -> Result<ImproverCycleReport, String> {
+        if dry_run {
+            return run_improver_cycle_inner(
+                config,
+                state_path,
+                telemetry_path,
+                benchmark_path,
+                commit_sha,
+                true,
+                no_file,
+                parent,
+                client,
+            );
+        }
+        let lp = lock_path_for(state_path);
+        with_file_lock(&lp, || {
+            run_improver_cycle_inner(
+                config,
+                state_path,
+                telemetry_path,
+                benchmark_path,
+                commit_sha,
+                false,
+                no_file,
+                parent,
+                client,
+            )
+        })
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{TicketClient, TixCliClient, run_improver_cycle};
+pub use native::{TicketClient, TixCliClient, benchmark_snapshot_from_file, run_improver_cycle};

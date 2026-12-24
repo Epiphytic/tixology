@@ -53,7 +53,16 @@ class ComparativeBenchmarkTests(unittest.TestCase):
         self.assertEqual({c for c, _, _, _ in bench.HELD_OUT_QUERIES}, required)
         dev_q = {q for _, q, _, _ in bench.DEV_QUERIES}
         held_q = {q for _, q, _, _ in bench.HELD_OUT_QUERIES}
+        unified_q = {q for _, q, _, _ in bench.UNIFIED_QUERIES}
         self.assertEqual(dev_q & held_q, set())
+        self.assertEqual(held_q & unified_q, set())
+
+        dev_targets = {bench.normalize_path(p) for _, _, ps, _ in bench.DEV_QUERIES for p in ps}
+        held_targets = {bench.normalize_path(p) for _, _, ps, _ in bench.HELD_OUT_QUERIES for p in ps}
+        unified_targets = {bench.normalize_path(p) for _, _, ps, _ in bench.UNIFIED_QUERIES for p in ps}
+        self.assertEqual(dev_targets & held_targets, set())
+        self.assertEqual(held_targets & unified_targets, set())
+        self.assertEqual(dev_targets & unified_targets, set())
 
     def test_update_published_preserves_progression_history(self):
         def fake_run(sha: str, r5: float) -> dict:
@@ -97,6 +106,41 @@ class ComparativeBenchmarkTests(unittest.TestCase):
             self.assertIn("11111111", md)
             self.assertIn("22222222", md)
             self.assertIn("Progression history", md)
+
+            # A1: same commit_sha with distinct recorded_at_utc appends a new row instead of overwriting.
+            second_same_sha = fake_run("2222222222", 0.95)
+            second_same_sha["recorded_at_utc"] = "2026-12-24T23:59:00Z"
+            bench.update_published_report(second_same_sha, "rerun", jp, mp)
+            parsed2 = json.loads(jp.read_text(encoding="utf-8"))
+            self.assertEqual(len(parsed2["history"]), 3)
+            self.assertEqual(
+                [(r["commit_sha"], r["recorded_at_utc"]) for r in parsed2["history"]],
+                [
+                    ("1111111111", "2026-12-24T22:50:00Z"),
+                    ("2222222222", "2026-12-24T22:50:00Z"),
+                    ("2222222222", "2026-12-24T23:59:00Z"),
+                ],
+            )
+
+    def test_precision_deduplicates_paths_and_category_counts_unique_queries(self):
+        # A3: duplicate relevant paths must not inflate precision@5 above unique ratio.
+        ev = bench.evaluate_hits(["a/b.rs"], False, ["a/b.rs", "a/b.rs", "x/y.rs"])
+        self.assertAlmostEqual(ev["precision_at_5"], 0.5)
+
+        # A4: 3 rounds of 2 unique queries reports queries=2, not 6.
+        rows = []
+        for _ in range(3):
+            for q in ("q1", "q2"):
+                rows.append({
+                    "category": "exact_symbol",
+                    "tool": "tix",
+                    "query": q,
+                    "eval": ev,
+                    "bytes": 100,
+                    "elapsed_ms": 10.0,
+                })
+        cats = bench.aggregate_categories(rows)
+        self.assertEqual(cats["exact_symbol"]["tix"]["queries"], 2)
 
     def test_chunk_turtle_preserves_prefixes_and_bounds(self):
         prefix = "@prefix tx: <urn:tixology:repo:> .\n@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n\n"

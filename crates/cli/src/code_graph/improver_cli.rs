@@ -56,8 +56,6 @@ pub enum ImproverCommand {
         #[arg(long)]
         parent: Option<String>,
         #[arg(long)]
-        verified_improvement: bool,
-        #[arg(long)]
         telemetry_path: Option<PathBuf>,
         #[arg(long)]
         benchmark_path: Option<PathBuf>,
@@ -117,7 +115,7 @@ pub(super) fn execute_telemetry(cmd: &TelemetryCommand) -> Result<()> {
                 );
             } else {
                 println!(
-                    "enabled={} config={} override={:?} env={:?} converged={} events={}/{} bytes={}/{}",
+                    "enabled={} config={} override={:?} env={:?} converged={} events={}/{} bytes={}/{}{}",
                     status.effective_enabled,
                     status.config_enabled,
                     status.runtime_override,
@@ -126,7 +124,12 @@ pub(super) fn execute_telemetry(cmd: &TelemetryCommand) -> Result<()> {
                     status.event_count,
                     status.max_events,
                     status.log_bytes,
-                    status.max_bytes
+                    status.max_bytes,
+                    status
+                        .state_corrupt
+                        .as_deref()
+                        .map(|r| format!(" state_corrupt={r:?}"))
+                        .unwrap_or_default()
                 );
             }
         }
@@ -187,14 +190,32 @@ pub(super) fn execute_improver(cmd: &ImproverCommand) -> Result<()> {
     let default_telemetry_path = telemetry::telemetry_path(&git_dir);
     match cmd {
         ImproverCommand::Status { json } => {
-            let state = telemetry::load_state(&default_state_path);
+            let loaded = telemetry::load_state_checked(&default_state_path);
             let env_override = telemetry::parse_env_bool("TIX_CODE_SEARCH_IMPROVER");
-            let effective = telemetry::effective_improver_enabled(&cfg, &state, env_override);
+            let (effective, state, state_corrupt) = match loaded {
+                telemetry::StateLoad::Corrupt(reason) => {
+                    (false, telemetry::RuntimeState::default(), Some(reason))
+                }
+                telemetry::StateLoad::Missing => {
+                    let s = telemetry::RuntimeState::default();
+                    (
+                        telemetry::effective_improver_enabled(&cfg, &s, env_override),
+                        s,
+                        None,
+                    )
+                }
+                telemetry::StateLoad::Loaded(s) => (
+                    telemetry::effective_improver_enabled(&cfg, &s, env_override),
+                    *s,
+                    None,
+                ),
+            };
             let payload = serde_json::json!({
                 "effective_enabled": effective,
                 "config_enabled": cfg.improver.enabled,
                 "runtime_override": state.improver_enabled_override,
                 "env_override": env_override,
+                "state_corrupt": state_corrupt,
                 "interval_seconds": cfg.improver.interval_seconds,
                 "no_improvement_threshold": cfg.improver.no_improvement_threshold,
                 "convergence": state.convergence,
@@ -210,14 +231,18 @@ pub(super) fn execute_improver(cmd: &ImproverCommand) -> Result<()> {
                 );
             } else {
                 println!(
-                    "enabled={} converged={} no_improvement={}/{} runs={} improvements={} interval={}s",
+                    "enabled={} converged={} no_improvement={}/{} runs={} improvements={} interval={}s{}",
                     effective,
                     state.convergence.converged,
                     state.convergence.consecutive_no_improvement,
                     cfg.improver.no_improvement_threshold,
                     state.convergence.total_runs,
                     state.convergence.total_improvements,
-                    cfg.improver.interval_seconds
+                    cfg.improver.interval_seconds,
+                    state_corrupt
+                        .as_deref()
+                        .map(|r| format!(" state_corrupt={r:?}"))
+                        .unwrap_or_default()
                 );
             }
         }
@@ -230,9 +255,11 @@ pub(super) fn execute_improver(cmd: &ImproverCommand) -> Result<()> {
             println!("enabled=false");
         }
         ImproverCommand::Reset => {
-            let mut state = telemetry::load_state(&default_state_path);
-            telemetry::reset_convergence(&mut state, telemetry::unix_now(), "cli reset");
-            telemetry::save_state(&default_state_path, &state)?;
+            telemetry::reset_convergence_file(
+                &default_state_path,
+                telemetry::unix_now(),
+                "cli reset",
+            )?;
             println!("reset=true converged=false consecutive_no_improvement=0");
         }
         ImproverCommand::Run {
@@ -240,7 +267,6 @@ pub(super) fn execute_improver(cmd: &ImproverCommand) -> Result<()> {
             no_file,
             json,
             parent,
-            verified_improvement,
             telemetry_path,
             benchmark_path,
             state_path,
@@ -260,8 +286,8 @@ pub(super) fn execute_improver(cmd: &ImproverCommand) -> Result<()> {
                 bp,
                 &root,
                 &current_commit_sha(&root),
-                *verified_improvement,
-                skip_filing,
+                *dry_run,
+                *no_file,
                 parent.as_deref(),
                 if skip_filing { None } else { Some(&client) },
             )?;
@@ -291,24 +317,25 @@ pub(super) fn execute_improver(cmd: &ImproverCommand) -> Result<()> {
             no_file,
             parent,
         } => {
-            let interval = interval_seconds
-                .unwrap_or(cfg.improver.interval_seconds)
-                .max(1);
             let skip_filing = *dry_run || *no_file;
             let client = TixCliClient::default();
             let mut count = 0u64;
             loop {
-                let default_bench = root.join(&cfg.improver.benchmark_json_path);
+                let iter_cfg = telemetry::load_config(&root);
+                let interval = interval_seconds
+                    .unwrap_or(iter_cfg.improver.interval_seconds)
+                    .max(1);
+                let default_bench = root.join(&iter_cfg.improver.benchmark_json_path);
                 let bp = default_bench.is_file().then_some(default_bench.as_path());
                 let report = run_improver_cycle(
-                    &cfg,
+                    &iter_cfg,
                     &default_state_path,
                     &default_telemetry_path,
                     bp,
                     &root,
                     &current_commit_sha(&root),
-                    false,
-                    skip_filing,
+                    *dry_run,
+                    *no_file,
                     parent.as_deref(),
                     if skip_filing { None } else { Some(&client) },
                 )?;
