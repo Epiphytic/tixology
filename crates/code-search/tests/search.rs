@@ -494,12 +494,26 @@ const localFn = function(y) { return y; };
 "#;
     let mjs_recs = extract::extract_file("web/worker.mjs", mjs);
     assert!(
-        mjs_recs.iter().any(|r| r.kind == RecordKind::File && r.language.as_str() == "javascript"),
+        mjs_recs
+            .iter()
+            .any(|r| r.kind == RecordKind::File && r.language.as_str() == "javascript"),
         "expected javascript file record, got {mjs_recs:?}"
     );
-    assert!(mjs_recs.iter().any(|r| r.name == "handleRequest" && r.kind == RecordKind::Function));
-    assert!(mjs_recs.iter().any(|r| r.name == "helperArrow" && r.kind == RecordKind::Function));
-    assert!(mjs_recs.iter().any(|r| r.name == "localFn" && r.kind == RecordKind::Function));
+    assert!(
+        mjs_recs
+            .iter()
+            .any(|r| r.name == "handleRequest" && r.kind == RecordKind::Function)
+    );
+    assert!(
+        mjs_recs
+            .iter()
+            .any(|r| r.name == "helperArrow" && r.kind == RecordKind::Function)
+    );
+    assert!(
+        mjs_recs
+            .iter()
+            .any(|r| r.name == "localFn" && r.kind == RecordKind::Function)
+    );
 
     let ts = r#"
 export interface WidgetProps {
@@ -518,12 +532,20 @@ export class WidgetService {
     let ts_recs = extract::extract_file("web/widget.ts", ts);
     assert!(ts_recs.iter().any(|r| r.name == "WidgetProps"));
     assert!(ts_recs.iter().any(|r| r.name == "WidgetId"));
-    assert!(ts_recs.iter().any(|r| r.name == "WidgetKind" && r.kind == RecordKind::Enum));
-    assert!(ts_recs.iter().any(|r| r.name == "WidgetService" && r.kind == RecordKind::Class));
     assert!(
         ts_recs
             .iter()
-            .any(|r| r.name == "loadWidget" && r.kind == RecordKind::Method && r.qualified_name == "WidgetService.loadWidget"),
+            .any(|r| r.name == "WidgetKind" && r.kind == RecordKind::Enum)
+    );
+    assert!(
+        ts_recs
+            .iter()
+            .any(|r| r.name == "WidgetService" && r.kind == RecordKind::Class)
+    );
+    assert!(
+        ts_recs.iter().any(|r| r.name == "loadWidget"
+            && r.kind == RecordKind::Method
+            && r.qualified_name == "WidgetService.loadWidget"),
         "expected WidgetService.loadWidget method in {ts_recs:?}"
     );
 
@@ -538,11 +560,21 @@ function cleanup-temp {
 "#;
     let sh_recs = extract::extract_file("scripts/deploy.sh", sh);
     assert!(
-        sh_recs.iter().any(|r| r.kind == RecordKind::File && r.language.as_str() == "shell"),
+        sh_recs
+            .iter()
+            .any(|r| r.kind == RecordKind::File && r.language.as_str() == "shell"),
         "expected shell file record, got {sh_recs:?}"
     );
-    assert!(sh_recs.iter().any(|r| r.name == "deploy_all" && r.kind == RecordKind::Function));
-    assert!(sh_recs.iter().any(|r| r.name == "cleanup-temp" && r.kind == RecordKind::Function));
+    assert!(
+        sh_recs
+            .iter()
+            .any(|r| r.name == "deploy_all" && r.kind == RecordKind::Function)
+    );
+    assert!(
+        sh_recs
+            .iter()
+            .any(|r| r.name == "cleanup-temp" && r.kind == RecordKind::Function)
+    );
 
     let sql = r#"-- Ontology search migration.
 CREATE TABLE IF NOT EXISTS rdf_search_entities (
@@ -556,7 +588,9 @@ END;
 "#;
     let sql_recs = extract::extract_file("migrations/0164_rdf_ontology_search.sql", sql);
     assert!(
-        sql_recs.iter().any(|r| r.kind == RecordKind::File && r.language.as_str() == "sql"),
+        sql_recs
+            .iter()
+            .any(|r| r.kind == RecordKind::File && r.language.as_str() == "sql"),
         "expected sql file record, got {sql_recs:?}"
     );
     assert!(sql_recs.iter().any(|r| r.name == "rdf_search_entities"));
@@ -600,7 +634,11 @@ where
         .find(|r| r.name == "COARSE_CHANGE_TIME")
         .expect("static COARSE_CHANGE_TIME");
     assert_eq!(static_rec.kind.as_str(), "static");
-    assert!(records.iter().any(|r| r.name == "COUNTER" && r.kind.as_str() == "static"));
+    assert!(
+        records
+            .iter()
+            .any(|r| r.name == "COUNTER" && r.kind.as_str() == "static")
+    );
     let macro_rec = records
         .iter()
         .find(|r| r.name == "define_helper")
@@ -644,4 +682,73 @@ fn clears_dirty_log_after_successful_cache_save() {
             .is_empty(),
         "dirty log should be cleared after successful cache save"
     );
+
+    // Dirty hint for an unchanged file should also be cleared after a successful search.
+    tixology_code_search::record_dirty_paths(dir, &["app.rs".to_owned()]).unwrap();
+    tixology_code_search::search_workspace(dir, &QueryOptions::new("first_fn"));
+    assert!(
+        tixology_code_search::cache_status(dir)
+            .unwrap()
+            .dirty_hints
+            .is_empty(),
+        "dirty log should be cleared even when cache did not change"
+    );
+}
+
+#[test]
+fn extracts_visibility_scoped_rust_consts_without_breaking_const_fn() {
+    let src = r#"
+pub(crate) const UNPINNED_INTAKE_INDEX: usize = 3;
+pub(super) const SUPER_LIMIT: u64 = 16;
+pub(in crate::imports) const SCOPED_CAP: u32 = 8;
+pub const PUBLIC_CAP: usize = 4;
+const PRIVATE_CAP: usize = 2;
+pub(crate) const fn helper_value() -> usize {
+    42
+}
+"#;
+    let records = extract::extract_rust("crates/core/src/lib.rs", src);
+    for name in [
+        "UNPINNED_INTAKE_INDEX",
+        "SUPER_LIMIT",
+        "SCOPED_CAP",
+        "PUBLIC_CAP",
+        "PRIVATE_CAP",
+    ] {
+        let rec = records.iter().find(|r| r.name == name).expect(name);
+        assert_eq!(rec.kind, RecordKind::Const, "{name} should be Const");
+    }
+    let fn_rec = records
+        .iter()
+        .find(|r| r.name == "helper_value")
+        .expect("helper_value");
+    assert_eq!(fn_rec.kind, RecordKind::Function);
+}
+
+#[test]
+fn distinguishes_js_arrow_functions_from_value_expressions_and_exported_consts() {
+    let src = r#"
+const ids = rows.map((r) => r.id);
+export const API_LIMIT = 42;
+export const run = async (x) => {
+    return x;
+};
+export const single = x => x + 1;
+"#;
+    let records = extract::extract_file("scripts/sample.mjs", src);
+    assert!(
+        !records
+            .iter()
+            .any(|r| r.name == "ids" && r.kind == RecordKind::Function),
+        "ids = rows.map((r) => r.id) must not be classified as Function"
+    );
+    let api_limit = records
+        .iter()
+        .find(|r| r.name == "API_LIMIT")
+        .expect("API_LIMIT");
+    assert_eq!(api_limit.kind, RecordKind::Const);
+    let run = records.iter().find(|r| r.name == "run").expect("run");
+    assert_eq!(run.kind, RecordKind::Function);
+    let single = records.iter().find(|r| r.name == "single").expect("single");
+    assert_eq!(single.kind, RecordKind::Function);
 }

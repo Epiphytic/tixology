@@ -224,10 +224,7 @@ fn first_line_file_doc(language: Language, content: &str) -> String {
                     .or_else(|| t.strip_prefix("/**"))
                     .or_else(|| t.strip_prefix("/*"))
                 {
-                    let clean = doc
-                        .trim_end_matches("*/")
-                        .trim_start_matches('*')
-                        .trim();
+                    let clean = doc.trim_end_matches("*/").trim_start_matches('*').trim();
                     if !clean.is_empty() {
                         return first_sentence(clean, MAX_DOC_CHARS);
                     }
@@ -462,6 +459,25 @@ fn brace_delta(line: &str) -> isize {
     delta
 }
 
+fn strip_rust_visibility(mut s: &str) -> &str {
+    loop {
+        s = s.trim_start();
+        if let Some(rest) = s.strip_prefix("pub(") {
+            if let Some(end) = rest.find(')') {
+                s = &rest[end + 1..];
+                continue;
+            }
+            return s;
+        }
+        if let Some(rest) = s.strip_prefix("pub ") {
+            s = rest;
+            continue;
+        }
+        break;
+    }
+    s
+}
+
 fn strip_rust_prefixes(mut s: &str) -> &str {
     loop {
         s = s.trim_start();
@@ -590,16 +606,12 @@ fn parse_rust_item(lines: &[&str], start: usize) -> Option<(RecordKind, String, 
     } else if let Some(r) = stripped.strip_prefix("static ") {
         let after = r.strip_prefix("mut ").unwrap_or(r);
         (RecordKind::Static, after)
-    } else if stripped.starts_with("const ")
-        || trimmed.starts_with("const ")
-        || trimmed.starts_with("pub const ")
+    } else if let Some(after) = strip_rust_visibility(trimmed)
+        .trim_start()
+        .strip_prefix("const ")
     {
-        let after = stripped
-            .strip_prefix("const ")
-            .or_else(|| trimmed.strip_prefix("pub const "))
-            .or_else(|| trimmed.strip_prefix("const "))?;
-        if after.starts_with("fn ") {
-            (RecordKind::Function, after.strip_prefix("fn ")?)
+        if let Some(after_fn) = after.strip_prefix("fn ") {
+            (RecordKind::Function, after_fn)
         } else {
             (RecordKind::Const, after)
         }
@@ -770,9 +782,12 @@ fn find_python_end_line(lines: &[&str], body_start: usize, base_indent: usize) -
 
 fn extract_javascript_or_ts_decl(trimmed: &str) -> Option<(RecordKind, &str, bool)> {
     let mut s = trimmed;
-    if let Some(rest) = s.strip_prefix("export ") {
+    let is_exported = if let Some(rest) = s.strip_prefix("export ") {
         s = rest.trim_start();
-    }
+        true
+    } else {
+        false
+    };
     if let Some(rest) = s.strip_prefix("default ") {
         s = rest.trim_start();
     }
@@ -841,9 +856,18 @@ fn extract_javascript_or_ts_decl(trimmed: &str) -> Option<(RecordKind, &str, boo
             && rhs_no_async
                 .strip_prefix("function")
                 .is_some_and(|r| r.is_empty() || r.starts_with(['(', ' ', '*']));
-        let is_arrow = rhs_no_async.contains("=>");
+        let is_arrow = if let Some((params, _)) = rhs_no_async.split_once("=>") {
+            let p = params.trim();
+            (p.starts_with('(') && p.ends_with(')'))
+                || parse_ident_prefix(p).is_some_and(|id| id == p)
+        } else {
+            rhs_no_async.starts_with('(') && rhs_no_async.ends_with(',')
+        };
         if is_fn_expr || is_arrow {
             return Some((RecordKind::Function, name, false));
+        }
+        if is_exported && s.starts_with("const ") {
+            return Some((RecordKind::Const, name, false));
         }
     }
     None
@@ -1114,22 +1138,12 @@ pub fn extract_shell(path: &str, content: &str) -> Vec<SearchRecord> {
 }
 
 fn unquote_sql_ident(raw: &str) -> &str {
-    let trimmed = raw
-        .trim()
-        .trim_end_matches(['(', ';', ',']);
+    let trimmed = raw.trim().trim_end_matches(['(', ';', ',']);
     trimmed
         .strip_prefix('"')
         .and_then(|s| s.strip_suffix('"'))
-        .or_else(|| {
-            trimmed
-                .strip_prefix('`')
-                .and_then(|s| s.strip_suffix('`'))
-        })
-        .or_else(|| {
-            trimmed
-                .strip_prefix('[')
-                .and_then(|s| s.strip_suffix(']'))
-        })
+        .or_else(|| trimmed.strip_prefix('`').and_then(|s| s.strip_suffix('`')))
+        .or_else(|| trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')))
         .unwrap_or(trimmed)
 }
 

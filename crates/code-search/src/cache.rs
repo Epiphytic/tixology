@@ -393,7 +393,8 @@ pub fn search_workspace(checkout: &Path, options: &QueryOptions) -> SearchRespon
             hit.excerpt = read_excerpt(&root, &hit.path, hit.line, hit.end_line);
         }
     }
-    if changed && cache.save(&git_dir, &cache_path).is_ok() {
+    let saved = !changed || cache.save(&git_dir, &cache_path).is_ok();
+    if saved {
         let _ = fs::remove_file(git_dir.join(DIRTY_DIR).join(DIRTY_FILE));
     }
 

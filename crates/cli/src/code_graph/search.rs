@@ -376,7 +376,7 @@ fn matches(
             (std::cmp::Reverse(score), path, start_byte, id),
             (kind, language, end_byte),
         );
-        if options.is_some_and(|o| o.limit.is_some_and(|l| best.len() > l as usize)) {
+        if options.is_some_and(|o| best.len() > o.limit.unwrap_or(20) as usize) {
             best.pop_last();
         }
     }

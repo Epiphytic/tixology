@@ -289,7 +289,10 @@ tx:manyFilesCap a tx:Capability ;
         json!({"mode":"unified","query":"implementation_file_25.rs","limit":10}),
         200,
     );
-    assert_eq!(old["total"], 0, "old revision leaked after supersede: {old}");
+    assert_eq!(
+        old["total"], 0,
+        "old revision leaked after supersede: {old}"
+    );
     let new = host.invoke(
         ROOT,
         "POST",
@@ -297,7 +300,10 @@ tx:manyFilesCap a tx:Capability ;
         json!({"mode":"unified","query":"fresh.rs","limit":10}),
         200,
     );
-    assert_eq!(new["total"], 1, "new revision missing after supersede: {new}");
+    assert_eq!(
+        new["total"], 1,
+        "new revision missing after supersede: {new}"
+    );
     assert_eq!(new["hits"][0]["title"], "Superseded capability v2");
 }
 
@@ -368,13 +374,7 @@ tx:stagedRebuildCap a tx:Capability ;
 
     // Advance until validated, then commit the open stage.
     for _ in 0..8 {
-        let prog = host.invoke(
-            ROOT,
-            "POST",
-            &format!("{route}/advance"),
-            Value::Null,
-            200,
-        );
+        let prog = host.invoke(ROOT, "POST", &format!("{route}/advance"), Value::Null, 200);
         if prog["validated"].as_bool().unwrap_or(false) {
             break;
         }
@@ -389,6 +389,9 @@ tx:stagedRebuildCap a tx:Capability ;
         json!({"mode":"unified","query":"stagedRebuildCap","limit":10}),
         200,
     );
-    assert_eq!(found["total"], 1, "staged source lost after mid-stage rebuild: {found}");
+    assert_eq!(
+        found["total"], 1,
+        "staged source lost after mid-stage rebuild: {found}"
+    );
     assert_eq!(found["hits"][0]["id"], "urn:tixology:repo:stagedRebuildCap");
 }

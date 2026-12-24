@@ -284,10 +284,11 @@ fn score_record(rec: &SearchRecord, q: &PreparedQuery, terms: &[String]) -> (usi
         || q.repo_path
             .as_deref()
             .is_some_and(|p| rec.path.eq_ignore_ascii_case(p));
-    let path_prefix_match = q
-        .repo_path
-        .as_deref()
-        .is_some_and(|p| rec.path.get(..p.len()).is_some_and(|s| s.eq_ignore_ascii_case(p)));
+    let path_prefix_match = q.repo_path.as_deref().is_some_and(|p| {
+        rec.path
+            .get(..p.len())
+            .is_some_and(|s| s.eq_ignore_ascii_case(p))
+    });
     let path_contains_match = q.raw_lower.len() >= 4
         && (rec.path.to_ascii_lowercase().contains(&q.raw_lower)
             || rec

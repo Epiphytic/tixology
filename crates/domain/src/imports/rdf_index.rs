@@ -948,7 +948,11 @@ fn ancestor_scope(destination: &str) -> String {
     parts.join(" ")
 }
 
-fn encode_files_json(files: &std::collections::BTreeSet<String>, max_entries: usize, max_bytes: usize) -> String {
+fn encode_files_json(
+    files: &std::collections::BTreeSet<String>,
+    max_entries: usize,
+    max_bytes: usize,
+) -> String {
     let mut kept = Vec::new();
     let mut used = 2usize; // "[]"
     for file in files.iter().take(max_entries) {
