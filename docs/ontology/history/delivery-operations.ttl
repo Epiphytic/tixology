@@ -5299,7 +5299,10 @@ tx:phaseRelease1510AfterWorkerPinFix a tx:PullRequest ;
 
 tx:history tx:includes tx:mci09ReleasePublishConversionChange .
 
-tx:mci09ReleasePublishConversionChange a tx:Change ;
+tx:mci09ReleasePublishConversionChange a tx:PullRequest ;
+    tx:number 786 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/786> ;
     rdfs:label "feat(ci): add Tix CI release publication, native provenance, and installer trust" ;
     tx:workItem "MCI-09" ;
     tx:follows tx:mci07PhaseChecksConversionChange, tx:ciMigrationPreparePreviewChange, tx:phaseRelease1510AfterWorkerPinFix ;
