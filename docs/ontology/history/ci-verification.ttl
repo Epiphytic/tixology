@@ -1282,7 +1282,9 @@ tx:buildEvidenceChange a tx:PullRequest ;
 tx:history tx:includes tx:ciMigrationBaselineChange .
 
 tx:ciMigrationBaselineChange a tx:PullRequest ;
-    tx:number 747 ; tx:state "open" ;
+    tx:number 747 ; tx:state "merged" ;
+    tx:mergeCommit commit:5315baeadef6c309f862dfa462173d4508b3925f ;
+    tx:mergedAt "2026-12-24T08:19:09Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/747> ;
     rdfs:label "docs(ci): map Actions workflows and define release comparison protocol" ;
     tx:workItem "MCI-01", "MCI-02" ;
@@ -1295,3 +1297,22 @@ tx:ciMigrationBaselineChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/832ef367f4f79617f1a0fa89000d0a5c5c58c6ef/docs/ci-migration/benchmark.md>,
         <https://github.com/Epiphytic/tixology/blob/832ef367f4f79617f1a0fa89000d0a5c5c58c6ef/docs/ci-migration/inventory.py>,
         <https://github.com/Epiphytic/tixology/blob/832ef367f4f79617f1a0fa89000d0a5c5c58c6ef/docs/ci-migration/test_inventory.py> .
+
+tx:history tx:includes tx:historicalActionsBaselineChange .
+
+tx:historicalActionsBaselineChange a tx:PullRequest ;
+    tx:number 748 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/748> ;
+    rdfs:label "docs(ci): capture historical Actions timing and release critical path" ;
+    tx:workItem "MCI-03" ;
+    tx:follows tx:ciMigrationBaselineChange ;
+    tx:affects tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 747. Freeze sanitized observations for 30 PR runs and 30 release runs, including retries. The successful v1.50.0 release took 8699 seconds from workflow creation to update. The 7669 seconds before the RDF preflight started include unknown scheduling effects. Historical evidence alone cannot establish migration parity. Combine existing CLI comments to keep the specification within its statement limit." ;
+    tx:verification "python3 -B -m unittest discover -s docs/ci-migration passed seven tests. Excluding 216 retained results from partial reruns gives 204452 Linux x64 job seconds. python3 -B docs/ci-migration/report.py reported 1092 unique jobs across 77 attempts and no complete publication path for run 51494735589." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51494735589>,
+        <https://github.com/Epiphytic/tixology/actions/runs/51505053660>,
+        <https://github.com/Epiphytic/tixology/blob/765b22bb0fd8660be608df3d10078f2057f108fd/docs/ci-migration/historical.md>,
+        <https://github.com/Epiphytic/tixology/blob/765b22bb0fd8660be608df3d10078f2057f108fd/docs/ci-migration/historical/attempts.csv>,
+        <https://github.com/Epiphytic/tixology/blob/765b22bb0fd8660be608df3d10078f2057f108fd/docs/ci-migration/historical/jobs.csv>,
+        <https://github.com/Epiphytic/tixology/blob/765b22bb0fd8660be608df3d10078f2057f108fd/docs/ci-migration/test_baseline.py>,
+        <https://github.com/Epiphytic/tixology/blob/765b22bb0fd8660be608df3d10078f2057f108fd/docs/ci-migration/report.py> .
