@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use bech32::{Bech32, primitives::decode::CheckedHrpstring};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -677,5 +679,241 @@ impl Operation<'_> {
             status["superseded_at"] = json!(timestamp);
         }
         Ok(status)
+    }
+
+    pub(crate) fn ci_queue_telemetry(&self) -> Result<Value, Failure> {
+        self.require_ci_supervisor()?;
+        let now_ms = self.now_micros / 1000;
+        let fresh_cutoff_ms = now_ms - LISTENER_FRESHNESS_MS;
+
+        #[derive(Default)]
+        struct PlatformStats {
+            queued_checks: i64,
+            active_leases: i64,
+            leased_checks: i64,
+            running_checks: i64,
+            cancellation_pending: i64,
+            enrolled_listeners: i64,
+            fresh_listeners: i64,
+            enrolled_capacity: i64,
+            fresh_capacity: i64,
+            oldest_queued_at_ms: Option<i64>,
+            unknown_queued_wait_checks: i64,
+        }
+
+        struct ListenerStats {
+            id: String,
+            generation: i64,
+            capacity: i64,
+            lease_seconds: i64,
+            fresh: bool,
+            last_poll_at_ms: Option<i64>,
+            active_leases: i64,
+            cancellation_pending: i64,
+            platforms: Vec<String>,
+        }
+
+        let mut platforms: BTreeMap<String, PlatformStats> = BTreeMap::new();
+        let mut listeners: BTreeMap<String, ListenerStats> = BTreeMap::new();
+
+        for row in self.query(
+            "SELECT id,generation,last_poll_at,document FROM ticket_ci_listeners ORDER BY id",
+            &[],
+        )? {
+            let enrollment: Enrollment =
+                serde_json::from_value(document(&row)?).map_err(|_| Failure::internal())?;
+            let id = row["id"].as_str().ok_or_else(Failure::internal)?.to_owned();
+            let generation = row["generation"].as_i64().ok_or_else(Failure::internal)?;
+            let last_poll_at_ms = row["last_poll_at"].as_i64();
+            let fresh = last_poll_at_ms.is_some_and(|ts| ts > fresh_cutoff_ms);
+            let unique_platforms: BTreeSet<String> = enrollment
+                .bindings
+                .into_iter()
+                .map(|binding| binding.platform)
+                .collect();
+            for platform in &unique_platforms {
+                let entry = platforms.entry(platform.clone()).or_default();
+                entry.enrolled_listeners += 1;
+                entry.enrolled_capacity += enrollment.capacity;
+                if fresh {
+                    entry.fresh_listeners += 1;
+                    entry.fresh_capacity += enrollment.capacity;
+                }
+            }
+            listeners.insert(
+                id.clone(),
+                ListenerStats {
+                    id,
+                    generation,
+                    capacity: enrollment.capacity,
+                    lease_seconds: enrollment.lease_seconds,
+                    fresh,
+                    last_poll_at_ms,
+                    active_leases: 0,
+                    cancellation_pending: 0,
+                    platforms: unique_platforms.into_iter().collect(),
+                },
+            );
+        }
+
+        let mut active_leases = 0i64;
+        let mut leased_checks = 0i64;
+        let mut running_checks = 0i64;
+        let mut cancellation_pending = 0i64;
+        for row in self.query(
+            "SELECT a.listener_id,
+                    json_extract(a.document,'$.signed.assignment.binding.platform') AS platform,
+                    (SELECT state FROM ticket_ci_run_transitions
+                     WHERE run_id=a.run_id ORDER BY step DESC LIMIT 1) AS state
+             FROM ticket_ci_assignments a
+             WHERE a.expires_at>?1
+               AND a.cancellation_confirmed_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM ticket_ci_run_transitions t
+                   WHERE t.run_id=a.run_id AND t.state IN ('timeout','infrastructure_error'))
+               AND NOT EXISTS (SELECT 1 FROM ticket_ci_receipts c WHERE c.run_id=a.run_id)",
+            &[json!(now_ms)],
+        )? {
+            let state = row["state"].as_str().unwrap_or_default();
+            let is_leased = state == "leased";
+            let is_running = state == "running";
+            let is_cancelling = state == "cancelled";
+            active_leases += 1;
+            leased_checks += i64::from(is_leased);
+            running_checks += i64::from(is_running);
+            cancellation_pending += i64::from(is_cancelling);
+            if let Some(listener_id) = row["listener_id"].as_str()
+                && let Some(listener) = listeners.get_mut(listener_id)
+            {
+                listener.active_leases += 1;
+                listener.cancellation_pending += i64::from(is_cancelling);
+            }
+            if let Some(platform) = row["platform"].as_str().filter(|s| !s.is_empty()) {
+                let entry = platforms.entry(platform.to_owned()).or_default();
+                entry.active_leases += 1;
+                entry.leased_checks += i64::from(is_leased);
+                entry.running_checks += i64::from(is_running);
+                entry.cancellation_pending += i64::from(is_cancelling);
+            }
+        }
+
+        let mut queued_checks = 0i64;
+        let mut oldest_queued_at_ms: Option<i64> = None;
+        let mut unknown_queued_wait_checks = 0i64;
+        for row in self.query(
+            &format!(
+                "SELECT json_extract(p.document,'$.execution.devcontainer.platform') AS platform,
+                    CASE
+                        WHEN r.run_id IS NULL THEN
+                            CASE WHEN q.recorded_at IS NOT NULL THEN q.recorded_at / 1000 ELSE NULL END
+                        WHEN EXISTS (SELECT 1 FROM ticket_ci_reruns retry WHERE retry.run_id=receipt.run_id) THEN
+                            (SELECT retry.authorized_at / 1000 FROM ticket_ci_reruns retry WHERE retry.run_id=receipt.run_id)
+                        WHEN receipt.run_id IS NOT NULL THEN NULL
+                        WHEN s.state IN ('timeout','infrastructure_error') THEN s.recorded_at / 1000
+                        WHEN s.state IN ('leased','running') AND a.expires_at<=?1 THEN a.expires_at
+                        ELSE NULL
+                    END AS eligible_at_ms
+                 FROM ticket_ci_dispatch d
+                 JOIN ticket_ci_requests q USING(request_id)
+                 JOIN ticket_ci_plans p ON p.digest=q.plan_digest
+                 JOIN nodes n ON n.id=q.task_id AND n.task_open=1
+                 LEFT JOIN task_work_state w ON w.task_id=n.id
+                 {LATEST_RUN}
+                 WHERE json_type(p.document,'$.execution')='object'
+                   AND q.revision=coalesce(w.effective_revision,n.version)
+                   AND NOT EXISTS (SELECT 1 FROM ticket_ci_supersessions tombstone
+                       WHERE tombstone.request_id=q.request_id)
+                   AND NOT EXISTS (SELECT 1 FROM ticket_ci_requests newer
+                       WHERE newer.task_id=q.task_id AND newer.sequence>q.sequence)
+                   AND coalesce(r.attempt,0)<?2
+                   AND (receipt.run_id IS NULL
+                        OR receipt.verified_outcome IN ('timeout','infrastructure_error')
+                        OR EXISTS (SELECT 1 FROM ticket_ci_reruns retry WHERE retry.run_id=receipt.run_id))
+                   AND (json_extract(q.document,'$.checks[' || d.ordinal || '].reviewer') IS NULL
+                        OR EXISTS (SELECT 1 FROM json_each(p.document,'$.review_accounts') map
+                            WHERE map.key=d.check_id))
+                   AND (r.run_id IS NULL
+                        OR s.state IN ('timeout','infrastructure_error')
+                        OR receipt.verified_outcome IN ('timeout','infrastructure_error')
+                        OR EXISTS (SELECT 1 FROM ticket_ci_reruns retry WHERE retry.run_id=receipt.run_id)
+                        OR (s.state IN ('leased','running') AND a.expires_at<=?1))"
+            ),
+            &[json!(now_ms), json!(MAX_ATTEMPTS)],
+        )? {
+            queued_checks += 1;
+            let eligible_at_ms = row["eligible_at_ms"].as_i64();
+            match eligible_at_ms {
+                Some(ts) => {
+                    oldest_queued_at_ms = Some(oldest_queued_at_ms.map_or(ts, |old| old.min(ts)));
+                }
+                None => unknown_queued_wait_checks += 1,
+            }
+            if let Some(platform) = row["platform"].as_str().filter(|s| !s.is_empty()) {
+                let entry = platforms.entry(platform.to_owned()).or_default();
+                entry.queued_checks += 1;
+                match eligible_at_ms {
+                    Some(ts) => {
+                        entry.oldest_queued_at_ms =
+                            Some(entry.oldest_queued_at_ms.map_or(ts, |old| old.min(ts)));
+                    }
+                    None => entry.unknown_queued_wait_checks += 1,
+                }
+            }
+        }
+
+        let listener_rows: Vec<Value> = listeners
+            .into_values()
+            .map(|l| {
+                json!({
+                    "id": l.id,
+                    "generation": l.generation,
+                    "capacity": l.capacity,
+                    "lease_seconds": l.lease_seconds,
+                    "fresh": l.fresh,
+                    "last_poll_at_ms": l.last_poll_at_ms,
+                    "active_leases": l.active_leases,
+                    "cancellation_pending": l.cancellation_pending,
+                    "available_capacity": (l.capacity - l.active_leases).max(0),
+                    "platforms": l.platforms,
+                })
+            })
+            .collect();
+        let platform_rows: Vec<Value> = platforms
+            .into_iter()
+            .map(|(platform, p)| {
+                let wait_ms = p.oldest_queued_at_ms.map(|ts| (now_ms - ts).max(0));
+                json!({
+                    "platform": platform,
+                    "queued_checks": p.queued_checks,
+                    "active_leases": p.active_leases,
+                    "leased_checks": p.leased_checks,
+                    "running_checks": p.running_checks,
+                    "cancellation_pending": p.cancellation_pending,
+                    "enrolled_listeners": p.enrolled_listeners,
+                    "fresh_listeners": p.fresh_listeners,
+                    "enrolled_capacity": p.enrolled_capacity,
+                    "fresh_capacity": p.fresh_capacity,
+                    "oldest_queued_at_ms": p.oldest_queued_at_ms,
+                    "oldest_queued_wait_ms": wait_ms,
+                    "unknown_queued_wait_checks": p.unknown_queued_wait_checks,
+                })
+            })
+            .collect();
+
+        Ok(json!({
+            "observed_at_ms": now_ms,
+            "listener_freshness_ms": LISTENER_FRESHNESS_MS,
+            "project_capacity": PROJECT_CAPACITY,
+            "active_leases": active_leases,
+            "leased_checks": leased_checks,
+            "running_checks": running_checks,
+            "cancellation_pending": cancellation_pending,
+            "available_capacity": (PROJECT_CAPACITY - active_leases).max(0),
+            "queued_checks": queued_checks,
+            "oldest_queued_at_ms": oldest_queued_at_ms,
+            "oldest_queued_wait_ms": oldest_queued_at_ms.map(|ts| (now_ms - ts).max(0)),
+            "unknown_queued_wait_checks": unknown_queued_wait_checks,
+            "listeners": listener_rows,
+            "platforms": platform_rows,
+        }))
     }
 }

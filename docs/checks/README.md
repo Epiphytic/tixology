@@ -192,6 +192,17 @@ per-check state, and `superseded_at` when an operator has permanently
 superseded the request. Passing status requires verified passes for the current
 request's required checks.
 
+A project operator can read queue and capacity telemetry with signed
+`GET /projects/{project}/ci/queue`. The response omits listener and issuer
+identities. It reports the project capacity limit, active leases, leased and
+running checks, unconfirmed cancellations, available capacity, and
+dispatch-eligible queued checks. It also reports per-listener capacity,
+freshness, and platform counts. For queue wait, it reports the oldest known
+eligibility timestamp and wait duration in milliseconds, plus the count of
+queued checks whose eligibility timestamp is unknown. Pre-migration requests
+without `recorded_at` and retryable timeout or infrastructure error receipts
+without an operator rerun count as unknown instead of using an estimated time.
+
 ## Receipt admission
 
 An operator-approved plan may include `review_accounts`. Each key is a

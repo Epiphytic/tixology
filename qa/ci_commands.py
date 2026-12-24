@@ -44,8 +44,36 @@ def exercise(cli, location):
                  independent_reviewer=False, error_tail_limit=20)
     trust_file = location / "trust.json"
     trust_file.write_text(json.dumps(trust))
+    queue_telemetry = {
+        "observed_at_ms": stopped * 1000,
+        "listener_freshness_ms": 60_000,
+        "project_capacity": 32,
+        "active_leases": 1,
+        "leased_checks": 0,
+        "running_checks": 1,
+        "cancellation_pending": 0,
+        "available_capacity": 31,
+        "queued_checks": 2,
+        "oldest_queued_at_ms": start * 1000,
+        "oldest_queued_wait_ms": max(0, (stopped - start) * 1000),
+        "unknown_queued_wait_checks": 0,
+        "listeners": [{
+            "id": "fixture-listener", "generation": 1, "capacity": 2, "lease_seconds": 60,
+            "fresh": True, "last_poll_at_ms": stopped * 1000, "active_leases": 1,
+            "cancellation_pending": 0, "available_capacity": 1, "platforms": ["linux/amd64"],
+        }],
+        "platforms": [{
+            "platform": "linux/amd64", "queued_checks": 2, "active_leases": 1,
+            "leased_checks": 0, "running_checks": 1, "cancellation_pending": 0,
+            "enrolled_listeners": 1, "fresh_listeners": 1, "enrolled_capacity": 2,
+            "fresh_capacity": 2, "oldest_queued_at_ms": start * 1000,
+            "oldest_queued_wait_ms": max(0, (stopped - start) * 1000),
+            "unknown_queued_wait_checks": 0,
+        }],
+    }
     status = {"state": "superseded", "reason": "fixture", "checks": []}
     lookup = {
+        f"/projects/{request['project']}/ci/queue": queue_telemetry,
         f"{case}?after=0&limit=1": {"requests": [request], "next_cursor": 8},
         f"{case}?after=8&limit=1": {"requests": [request], "next_cursor": None},
         f"{detail}/runs?after=0&limit=1": {"runs": [metadata], "next_cursor": 9},
@@ -116,9 +144,10 @@ def exercise(cli, location):
 
         try:
             help_text = cli_ci("--help")
-            for command in (b"list", b"watch", b"request", b"cancel", b"rerun", b"inspect",
+            for command in (b"list", b"watch", b"queue", b"supersede", b"request", b"cancel", b"rerun", b"inspect",
                             b"export", b"verify", b"logs", b"sign-assignment", b"sign-receipt"):
                 assert command in help_text
+            assert json.loads(cli_ci("queue")) == queue_telemetry
             ticket, key, run_key = request["ticket"], request["request_id"], run["run_id"]
             listing = cli_ci("list", ticket, "--all", "--limit", "1")
             assert [json.loads(row)["next_cursor"] for row in listing.splitlines()] == [8, None]

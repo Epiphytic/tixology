@@ -50,6 +50,8 @@ pub(crate) enum Action {
         #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u64).range(1..=60))]
         interval_seconds: u64,
     },
+    /// Show project CI queue depth, active leases and listener capacity
+    Queue,
     /// Supersede the latest profiled request
     Supersede { ticket: String, request: String },
     /// Cancel an active run
@@ -446,6 +448,7 @@ impl Action {
                 timeout_seconds,
                 interval_seconds,
             ),
+            Self::Queue => print(&connection.get("/ci/queue".into())?),
             Self::Supersede {
                 ticket,
                 request: id,

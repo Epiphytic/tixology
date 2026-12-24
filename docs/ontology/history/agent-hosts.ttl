@@ -898,7 +898,9 @@ tx:history tx:includes tx:agyPathPolicyChange .
 
 tx:agyPathPolicyChange a tx:PullRequest ;
     tx:number 779 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:e4718d9ca5e6c8bd69d837892ba1b0f0f52f81de ;
+    tx:mergedAt "2026-12-24T18:43:25Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/779> ;
     rdfs:label "fix(agent-turn): enforce signed path-policy-v1 on Antigravity (agy)" ;
     tx:workItem "finding-faccde26c1074cdee7184c6e71997b02135dcf83307ae01b02b393df188886fc" ;

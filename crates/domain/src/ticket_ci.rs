@@ -380,10 +380,11 @@ impl Operation<'_> {
         }
         self.consume_event()?;
         let rows = self.query(
-            "INSERT INTO ticket_ci_requests(request_id,task_id,revision,repository,head,tree,plan_digest,document)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT DO NOTHING RETURNING request_id",
+            "INSERT INTO ticket_ci_requests(request_id,task_id,revision,repository,head,tree,plan_digest,document,recorded_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT DO NOTHING RETURNING request_id",
             &[json!(id), json!(task), json!(input.revision), plan["repository"].clone(), plan["head"].clone(),
-              plan["tree"].clone(), json!(input.plan_sha256), json!(canonical_json(&request)?)],
+              plan["tree"].clone(), json!(input.plan_sha256), json!(canonical_json(&request)?),
+              json!(self.now_micros.max(1))],
         )?;
         if rows.is_empty() {
             self.require_current_ci(task, &id)?;
