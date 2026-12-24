@@ -1,0 +1,219 @@
+{
+  "version": 1,
+  "operation_key": "rust-cli-platform-2026-12",
+  "phase": {
+    "id": "rust-cli-platform",
+    "path": "/task/rust-cli-platform/"
+  },
+  "tasks": [
+    {
+      "local_id": "rcp-01-inventory-architecture",
+      "title": "RCP-01 Audit Python footprint and ratify modular Rust/WASM/plugin architecture",
+      "priority": 0,
+      "document": {
+        "ticket_schema_version": 1,
+        "issue_type": "task",
+        "description": "Inventory every runtime Python script across integrations/, .devcontainer/, .github/scripts/, deploy/, and docs/ci-migration/. Classify each item into (a) modular Rust crate, (b) WASM-shared Rust crate for CLI and dashboard-web, (c) external versioned schema/config, or (d) test-only harness. Define crate boundaries, plugin traits, central config layout, and repository directory structure for speed, consistency, flexibility, and ease of use.",
+        "acceptance_criteria": [
+          "Complete Python-to-Rust migration inventory maps every non-QA Python script to a target crate, external schema/config file, or explicit test-only rationale.",
+          "Ratified architecture document defines crate boundaries, WASM compilation targets shared with crates/dashboard-web, and consistent plugin layout across harnesses, clouds, sandboxes, and event bridges.",
+          "Existing ontology entries in docs/ontology/ are updated and pass repository_ontology verification."
+        ]
+      }
+    },
+    {
+      "local_id": "rcp-02-central-config-schema",
+      "title": "RCP-02 Build central configuration crate, external schemas, and WASM validator",
+      "priority": 0,
+      "document": {
+        "ticket_schema_version": 1,
+        "issue_type": "task",
+        "description": "Create a central configuration crate with external versioned schemas (JSON Schema / TOML) governing all configurable runtime parameters: agent counts, agent arguments, orchestrators, execution placement, cloud connections, GCP projects, sandbox profiles, and plugin settings. Compile the validator and projection layer to WASM for reuse in crates/dashboard-web.",
+        "acceptance_criteria": [
+          "Single central configuration file/schema covers agent counts, agent args, orchestrators, where agents run, cloud connections, GCP projects, and sandbox settings without scattered env vars or ad-hoc script constants.",
+          "High-touch mappings (model/arg presets, tool/event tables, cloud/sandbox profiles) load from external versioned schema/config files validated at runtime.",
+          "Shared Rust crate compiles cleanly to both native CLI and wasm32 for crates/dashboard-web, with parity unit tests."
+        ]
+      }
+    },
+    {
+      "local_id": "rcp-03-plugin-architecture-sdk",
+      "title": "RCP-03 Define unified plugin architecture, manifest schemas, and conformance SDK",
+      "priority": 0,
+      "document": {
+        "ticket_schema_version": 1,
+        "issue_type": "task",
+        "description": "Standardize every coding harness, cloud provider, sandbox runtime, and event bridge as a Tix plugin with a uniform manifest schema, capability declaration, lifecycle hooks, preflight checks, structured error reporting, and conformance test suite. Make adding a new plugin trivial via a single template and registration path.",
+        "acceptance_criteria": [
+          "Uniform plugin manifest schema and Rust SDK traits cover harness, cloud, sandbox, and bridge plugins identically from Tix's perspective.",
+          "Plugin registry loads external manifests and validates capabilities, permissions, and config bindings at startup.",
+          "Reusable plugin conformance harness tests happy path, refusal, disconnect/replay, and cleanup consistently across plugin types."
+        ]
+      }
+    },
+    {
+      "local_id": "rcp-04-lean-ontology-drift",
+      "title": "RCP-04 Add Lean 4 ontology-to-code drift proofs and conformance gates",
+      "priority": 0,
+      "document": {
+        "ticket_schema_version": 1,
+        "issue_type": "task",
+        "description": "Extend crates/workflow-lean with Lean 4 models and automated conformance tests that catch drift between docs/ontology/ (specification, vocabulary, history), external plugin/config schemas, skill inventory, and working Rust/WASM implementations.",
+        "acceptance_criteria": [
+          "Lean 4 proofs and executable conformance checks verify alignment between ontology capability invariants, plugin manifest contracts, central config schema, and Rust implementation registries.",
+          "Introducing a simulated drift (missing plugin skill, mismatched config field, or unregistered hook/capability) causes the drift test suite to fail deterministically.",
+          "CI runs the Lean ontology-drift gate automatically on affected changes."
+        ]
+      }
+    },
+    {
+      "local_id": "rcp-05-agent-turn-hooks-rust",
+      "title": "RCP-05 Migrate agent-turn hooks, path-policy, intake, and turn-update into Rust crates",
+      "priority": 0,
+      "document": {
+        "ticket_schema_version": 1,
+        "issue_type": "task",
+        "description": "Replace Python hot-path scripts in integrations/agent-turn/scripts/ (assignment, intake-hook, path_policy, path_policy_hook, turn-update, trace-hook, memory_hook, commit-notification-hook, agent-launch, pool_rollout) with fast, modular Rust CLI subcommands backed by externalized harness event/tool mapping schemas.",
+        "acceptance_criteria": [
+          "Hook dispatch, assignment verification, signed path-policy-v1 enforcement, intake injection, and turn-update run in Rust with externalized per-harness tool/event mappings.",
+          "Latency benchmarks compare old Python hooks vs. new Rust CLI hooks on representative SessionStart, PreToolUse, and Stop payloads.",
+          "SQLite, workerd, and host lifecycle tests pass with fail-closed semantics preserved across all supported hosts."
+        ]
+      }
+    },
+    {
+      "local_id": "rcp-06-harness-plugins",
+      "title": "RCP-06 Unify coding harness plugins (Antigravity, Claude Code, Codex, OpenCode)",
+      "priority": 0,
+      "document": {
+        "ticket_schema_version": 1,
+        "issue_type": "task",
+        "description": "Package Antigravity (agy), Claude Code, Codex, and OpenCode integrations as uniform harness plugins using the RCP-03 SDK, RCP-02 central config (models, args, counts, orchestrators), and externalized event/hook mapping schemas.",
+        "acceptance_criteria": [
+          "All four harnesses share identical plugin manifest structure, lifecycle operations, hook enforcement, preflight diagnostics, and config resolution from the Tix point of view.",
+          "Switching models, arguments, worker counts, or orchestrators requires only central config edits with no code changes.",
+          "Unified plugin conformance suite passes for all four harness plugins."
+        ]
+      }
+    },
+    {
+      "local_id": "rcp-07-cloud-sandbox-plugins",
+      "title": "RCP-07 Unify cloud and sandbox plugins (GCP, Cloudflare, DevContainer/Podman, LocalVM, Kubernetes)",
+      "priority": 0,
+      "document": {
+        "ticket_schema_version": 1,
+        "issue_type": "task",
+        "description": "Align GCP, Cloudflare, DevContainer/Podman, LocalVM, and Kubernetes adapters behind the RCP-03 plugin architecture and RCP-02 central config (cloud connections, GCP projects, regions, quotas, placement rules, sandbox images). Move any remaining runtime Python scripts in .devcontainer/tix-worker/ and deploy/cloudflare/ into modular Rust crates.",
+        "acceptance_criteria": [
+          "Every cloud and sandbox integration conforms to the unified plugin manifest, provisioning/teardown lifecycle, secret-reference readiness check, and central configuration schema.",
+          "Runtime placement, GCP project selection, cloud connections, and sandbox arguments resolve centrally with zero hardcoded script defaults.",
+          "Plugin conformance tests pass offline/mocked for every cloud and sandbox plugin."
+        ]
+      }
+    },
+    {
+      "local_id": "rcp-08-ci-ops-rust",
+      "title": "RCP-08 Migrate CI driver, event bridges, ontology sync, and pool supervision from Python to Rust",
+      "priority": 0,
+      "document": {
+        "ticket_schema_version": 1,
+        "issue_type": "task",
+        "description": "Move runtime Python automation in .devcontainer/tix-ci/, .github/scripts/ (tix_event, tix_shadow, release/phase helpers), deploy/cloudflare/ (ontology_batch, publish_ontology, sync_repository_ontology), deploy/hourly-build-check/, deploy/native-pool/ (15 scripts), deploy/workflow-reconcile.py, integrations/beads-sync/sync.py, integrations/queue-watcher/watcher.py, and integrations/native-pool/ into modular Rust crates invoked via thin CLI commands.",
+        "acceptance_criteria": [
+          "CI driver, GitHub event/shadow bridges, ontology batch sync, and pool supervision execute from Rust crates with externalized config schemas.",
+          "Parity tests cover duplicate deliveries, lost replies, stale PR supersession, stop acknowledgements, and restart recovery on SQLite and workerd.",
+          "Measured startup and execution latency improve or match the retired Python implementations."
+        ]
+      }
+    },
+    {
+      "local_id": "rcp-09-web-ui-wasm-integration",
+      "title": "RCP-09 Integrate shared WASM config, plugin, and policy modules into dashboard-web",
+      "priority": 0,
+      "document": {
+        "ticket_schema_version": 1,
+        "issue_type": "task",
+        "description": "Wire the WASM-compiled central config validator, plugin registry/manifest viewer, and path-policy evaluator crates into crates/dashboard-web so the CLI and web UI execute identical logic with zero duplicated validation.",
+        "acceptance_criteria": [
+          "crates/dashboard-web consumes the shared WASM crates for central configuration validation, plugin inspection, and policy rendering.",
+          "Browser/WASM bundle size and load-time budgets are measured and documented.",
+          "End-to-end tests verify identical validation and error outputs between CLI and dashboard-web."
+        ]
+      }
+    },
+    {
+      "local_id": "rcp-10-plugin-docs-and-skills",
+      "title": "RCP-10 Author plugin developer guide and standardized skills for every harness, cloud, and sandbox",
+      "priority": 0,
+      "document": {
+        "ticket_schema_version": 1,
+        "issue_type": "task",
+        "description": "Write clear ASD-STE100 documentation explaining how to add a new plugin trivially (manifest template, schema entry, skill file, conformance test). Ship a dedicated SKILL.md covering common usage for each supported coding harness (agy, claude, codex, opencode), each cloud plugin (GCP, Cloudflare), and each sandbox plugin (DevContainer/Podman, LocalVM, Kubernetes).",
+        "acceptance_criteria": [
+          "Step-by-step plugin authoring guide and scaffold template enable adding a minimal dummy plugin verified end-to-end by an automated test.",
+          "Every supported harness, cloud, and sandbox plugin ships a consistent SKILL.md covering common usage, configuration keys, preflight checks, and troubleshooting.",
+          "Documentation passes ASD-STE100 review and skill inventory checks."
+        ]
+      }
+    },
+    {
+      "local_id": "rcp-11-structure-cleanup-python-retirement",
+      "title": "RCP-11 Retire migrated Python scripts, normalize repository structure, and benchmark parity",
+      "priority": 0,
+      "document": {
+        "ticket_schema_version": 1,
+        "issue_type": "task",
+        "description": "Remove retired runtime Python scripts, consolidate overlapping crates and integration directories for clarity and ease of understanding, update CI workflows and installers, and record full performance/speed benchmarks comparing before and after.",
+        "acceptance_criteria": [
+          "All migrated runtime Python scripts are removed; only explicitly justified test-only/reference scripts remain.",
+          "Crate and plugin directory layout follows one documented, consistent naming and ownership convention.",
+          "Full CI suite, installer checks, and before/after latency & binary-size benchmarks are recorded and pass."
+        ]
+      }
+    },
+    {
+      "local_id": "rcp-12-ontology-lean-final-audit",
+      "title": "RCP-12 Complete full ontology reconciliation, Lean drift audit, and phase closeout",
+      "priority": 0,
+      "document": {
+        "ticket_schema_version": 1,
+        "issue_type": "task",
+        "description": "Verify 100% alignment between docs/ontology/ (specification, vocabulary, history), crates, WASM modules, central config schemas, plugin manifests, skills, and documentation. Run the full Lean 4 drift proofs and conformance suite, then close out the phase.",
+        "acceptance_criteria": [
+          "All capability, plugin, config, schema, and skill entries in docs/ontology/ match the shipped implementation with verified evidence links.",
+          "repository_ontology and crates/workflow-lean drift proofs pass with zero unresolved mismatches.",
+          "Phase closeout summary records all delivered crates, plugins, skills, benchmarks, and remaining test-only scripts."
+        ]
+      }
+    }
+  ],
+  "relationships": [
+    {"from": "rcp-01-inventory-architecture", "kind": "depends_on", "to": {"ticket": "ci-migration-verify", "expected_version": 2}},
+    {"from": "rcp-01-inventory-architecture", "kind": "depends_on", "to": {"ticket": "managed-services", "expected_version": 2}},
+    {"from": "rcp-01-inventory-architecture", "kind": "depends_on", "to": {"ticket": "plan-d5dff8fe66bd6c64a199e63f4d64ee86b2ba86ea074a994a46fac858f2a026ac", "expected_version": 1}},
+    {"from": "rcp-01-inventory-architecture", "kind": "depends_on", "to": {"ticket": "finding-8b0f916773131a56b0d0fff70de49ed235cd9bff77fa4246a36d1f466c1fb561", "expected_version": 1}},
+    {"from": "rcp-01-inventory-architecture", "kind": "depends_on", "to": {"ticket": "gcp-codex-664", "expected_version": 1}},
+    {"from": "rcp-02-central-config-schema", "kind": "depends_on", "to": {"local": "rcp-01-inventory-architecture"}},
+    {"from": "rcp-03-plugin-architecture-sdk", "kind": "depends_on", "to": {"local": "rcp-02-central-config-schema"}},
+    {"from": "rcp-04-lean-ontology-drift", "kind": "depends_on", "to": {"local": "rcp-03-plugin-architecture-sdk"}},
+    {"from": "rcp-05-agent-turn-hooks-rust", "kind": "depends_on", "to": {"local": "rcp-03-plugin-architecture-sdk"}},
+    {"from": "rcp-05-agent-turn-hooks-rust", "kind": "depends_on", "to": {"local": "rcp-04-lean-ontology-drift"}},
+    {"from": "rcp-06-harness-plugins", "kind": "depends_on", "to": {"local": "rcp-05-agent-turn-hooks-rust"}},
+    {"from": "rcp-07-cloud-sandbox-plugins", "kind": "depends_on", "to": {"local": "rcp-03-plugin-architecture-sdk"}},
+    {"from": "rcp-07-cloud-sandbox-plugins", "kind": "depends_on", "to": {"local": "rcp-04-lean-ontology-drift"}},
+    {"from": "rcp-08-ci-ops-rust", "kind": "depends_on", "to": {"local": "rcp-05-agent-turn-hooks-rust"}},
+    {"from": "rcp-08-ci-ops-rust", "kind": "depends_on", "to": {"local": "rcp-07-cloud-sandbox-plugins"}},
+    {"from": "rcp-09-web-ui-wasm-integration", "kind": "depends_on", "to": {"local": "rcp-02-central-config-schema"}},
+    {"from": "rcp-09-web-ui-wasm-integration", "kind": "depends_on", "to": {"local": "rcp-03-plugin-architecture-sdk"}},
+    {"from": "rcp-09-web-ui-wasm-integration", "kind": "depends_on", "to": {"local": "rcp-08-ci-ops-rust"}},
+    {"from": "rcp-10-plugin-docs-and-skills", "kind": "depends_on", "to": {"local": "rcp-06-harness-plugins"}},
+    {"from": "rcp-10-plugin-docs-and-skills", "kind": "depends_on", "to": {"local": "rcp-07-cloud-sandbox-plugins"}},
+    {"from": "rcp-10-plugin-docs-and-skills", "kind": "depends_on", "to": {"local": "rcp-08-ci-ops-rust"}},
+    {"from": "rcp-11-structure-cleanup-python-retirement", "kind": "depends_on", "to": {"local": "rcp-06-harness-plugins"}},
+    {"from": "rcp-11-structure-cleanup-python-retirement", "kind": "depends_on", "to": {"local": "rcp-08-ci-ops-rust"}},
+    {"from": "rcp-11-structure-cleanup-python-retirement", "kind": "depends_on", "to": {"local": "rcp-09-web-ui-wasm-integration"}},
+    {"from": "rcp-11-structure-cleanup-python-retirement", "kind": "depends_on", "to": {"local": "rcp-10-plugin-docs-and-skills"}},
+    {"from": "rcp-12-ontology-lean-final-audit", "kind": "depends_on", "to": {"local": "rcp-11-structure-cleanup-python-retirement"}}
+  ],
+  "milestones": []
+}

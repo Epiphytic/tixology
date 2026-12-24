@@ -760,3 +760,43 @@ tx:preferStableHistoryBuckets a tx:Decision ;
     rdfs:comment "The first full snapshot rose from five to seventeen signed imports on both hosts. Stable grouping keeps a small edit from changing unrelated buckets. Preserve the earlier packing algorithm for the shard limit and verify historical pins by graph content when layouts differ." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/440b4dc77c89e542802c95c9981f95ba961311e5/deploy/cloudflare/publish_ontology.py>,
         <https://github.com/Epiphytic/tixology/blob/440b4dc77c89e542802c95c9981f95ba961311e5/docs/ontology/README.md#stable-history-packing> .
+
+tx:history tx:includes tx:rustCliPluginDirectionChange .
+
+tx:rustCliPluginDirectionChange a tx:PullRequest ;
+    tx:number 778 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/778> ;
+    rdfs:label "docs(agents): define modular Rust CLI, central config, and plugin direction" ;
+    tx:workItem "rust-cli-platform" ;
+    tx:phase "rust-cli-platform" ;
+    tx:follows tx:durableCiSupersessionChange ;
+    tx:affects tx:cli,
+        tx:portableDashboardBrowserClient,
+        tx:workflowPluginQualification,
+        tx:workflowLeanSelectorModel,
+        tx:repositoryOntologies ;
+    rdfs:comment "Add repository direction in AGENTS.md and a planned 12-task phase definition in docs/plans/rust-cli-platform-phase.json (phase rust-cli-platform). Record planned, not yet shipped goals: modular Rust CLI crates replacing runtime Python scripts with thin CLI entrypoints; WASM-compatible (wasm32-unknown-unknown) Rust crates shared between crates/cli and crates/dashboard-web; external versioned schemas and configuration files for high-touch mappings; central configuration for agent counts, agent arguments, orchestrators, execution placement, cloud connections, GCP projects, and sandboxes; a uniform plugin architecture across coding harnesses, cloud providers, sandboxes, and event bridges with manifest schema, lifecycle hooks, preflight checks, conformance tests, and a simple authoring guide/template; dedicated SKILL.md skills per harness, cloud, and sandbox plugin; and Lean 4 ontology-to-code drift proofs and conformance tests in crates/workflow-lean. Also reconcile PR 777 merge metadata in docs/ontology/history/ci-verification.ttl and remove three redundant rdfs:seeAlso links to targets already linked by tx:partOf to preserve the 10,240-statement specification limit." ;
+    tx:verification "Documentation and ontology change only; no runtime code changed. Validated Turtle parsing, vocabulary/specification/history cross-references, evidence file existence, and exact unique triple counts (vocabulary 112, specification 10240 <= 10240) with rdflib." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/plans/rust-cli-platform-phase.json> .
+
+tx:preferModularRustWasmAndCentralConfig a tx:Decision ;
+    rdfs:label "Transition runtime Python into modular Rust/WASM crates with central config" ;
+    rdfs:comment "Prefer modular Rust workspace crates with thin CLI entrypoints over new runtime Python scripts, compile shareable validation, schema, policy, and projection logic to wasm32-unknown-unknown for reuse by both crates/cli and crates/dashboard-web, externalize high-touch mappings in versioned schemas/config files, and route agent counts, agent arguments, orchestrators, execution placement, cloud connections, GCP projects, and sandbox settings through central configuration instead of ad-hoc scripts or scattered environment variables. Status: planned architectural direction (not yet shipped)." ;
+    tx:recordedIn tx:rustCliPluginDirectionChange ;
+    tx:affects tx:cli,
+        tx:portableDashboardBrowserClient,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/plans/rust-cli-platform-phase.json> .
+
+tx:standardizePluginsSkillsAndLeanDriftChecks a tx:Decision ;
+    rdfs:label "Standardize plugins, per-plugin skills, and Lean 4 ontology drift checks" ;
+    rdfs:comment "Treat each coding harness, cloud provider, sandbox runtime, and event bridge as a uniform Tix plugin sharing one manifest schema, lifecycle hooks, preflight checks, conformance tests, and a trivial authoring guide and template. Ship a dedicated SKILL.md for each supported coding harness, cloud plugin, and sandbox plugin covering common usage, configuration, and checks. Keep docs/ontology/ synchronized with code, schemas, plugins, and skills and maintain Lean 4 proofs and conformance tests in crates/workflow-lean to detect ontology-to-code drift. Status: planned architectural direction (not yet shipped)." ;
+    tx:recordedIn tx:rustCliPluginDirectionChange ;
+    tx:affects tx:workflowPluginQualification,
+        tx:workflowLeanSelectorModel,
+        tx:repositoryOntologies ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/plans/rust-cli-platform-phase.json> .

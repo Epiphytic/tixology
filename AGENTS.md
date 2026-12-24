@@ -277,3 +277,41 @@ Git ref, architecture, image, suite and lock files limit reuse. Do not put
 credentials or test results in this cache. Each phase job uses a fresh
 checkout. A Worker suite can reuse a successful build in the same process
 while the source and configuration stay fixed.
+
+## Modular Rust CLI, central configuration, and plugin architecture
+
+Follow these rules in new work to limit technical debt during the Python-to-Rust
+transition. The planned work is in
+[docs/plans/rust-cli-platform-phase.json](docs/plans/rust-cli-platform-phase.json).
+
+- Prefer modular Rust workspace crates over new runtime Python scripts.
+- Keep CLI command entrypoints thin.
+- Identify validation, schema, policy, and projection logic that the web UI also
+  uses. Compile this logic to WebAssembly (`wasm32-unknown-unknown`). Use the
+  same crate in `crates/cli` and `crates/dashboard-web`.
+- Store frequently changed mappings in external versioned schemas and
+  configuration files. Examples include harness tool and event tables, model and
+  argument presets, and cloud or sandbox profiles. Do not hardcode these
+  mappings.
+- Route runtime configuration through central configuration. Examples include
+  agent counts, agent arguments, orchestrators, execution placement, cloud
+  connections, GCP projects, and sandbox settings. Do not add new single-purpose
+  scripts or scattered environment variables for these parameters.
+- Treat each coding harness, cloud provider, sandbox runtime, and event bridge
+  as a plugin. Use one manifest schema, one lifecycle contract, one preflight
+  pattern, and shared conformance tests for every plugin.
+- Provide a clear authoring guide, template, and standard directory layout for
+  new plugins.
+- Ship a dedicated `SKILL.md` for each supported coding harness, cloud plugin,
+  and sandbox plugin. Document common usage, configuration keys, and checks.
+- Keep `docs/ontology/` synchronized with code, schemas, plugins, and skills.
+- Maintain Lean 4 proofs and conformance tests in `crates/workflow-lean` to
+  detect drift between the ontology and the implementation.
+
+Until RCP-02 (central configuration), RCP-03 (shared plugin manifest), and
+RCP-04 (Lean drift proofs) ship, follow these interim rules:
+
+- Do not add new runtime Python scripts when a Rust crate can do the work.
+- Do not add new scattered environment variables or host-specific hook paths.
+- Keep new schemas, plugin files, and ontology updates aligned with the planned
+  layout.
