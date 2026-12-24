@@ -1508,7 +1508,9 @@ tx:staleShadowCancellationChange a tx:PullRequest ;
 tx:history tx:includes tx:durableCiSupersessionChange .
 
 tx:durableCiSupersessionChange a tx:PullRequest ;
-    tx:number 777 ; tx:state "open" ;
+    tx:number 777 ; tx:state "merged" ;
+    tx:mergeCommit commit:2c79183ca94b8287741e581fbf7deb5d75b96b84 ;
+    tx:mergedAt "2026-12-24T18:04:59Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/777> ;
     rdfs:label "feat(ci): supersede stale shadow CI requests durably" ;
     tx:workItem "MCI-05" ;
