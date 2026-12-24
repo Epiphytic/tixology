@@ -1413,7 +1413,9 @@ tx:commandShadowReportChange a tx:PullRequest ;
 tx:history tx:includes tx:shadowEventAdmissionChange .
 
 tx:shadowEventAdmissionChange a tx:PullRequest ;
-    tx:number 766 ; tx:state "open" ;
+    tx:number 766 ; tx:state "merged" ;
+    tx:mergeCommit commit:c7b26c6ebb1e820009b34f2d898f03dc2bf54c12 ;
+    tx:mergedAt "2026-12-24T11:40:22Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/766> ;
     rdfs:label "feat(ci): admit authenticated pull request deliveries to pinned Tix plans" ;
     tx:workItem "MCI-05" ;
@@ -1427,3 +1429,18 @@ tx:shadowEventAdmissionChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/2f6b6b96c7e25512696205437b8a43eb179c0cf5/docs/ci-migration/test_event.py>,
         <https://github.com/Epiphytic/tixology/blob/2f6b6b96c7e25512696205437b8a43eb179c0cf5/qa/event_fixture.py>,
         <https://github.com/Epiphytic/tixology/blob/2f6b6b96c7e25512696205437b8a43eb179c0cf5/qa/ticket_ci_receipts.py> .
+
+tx:history tx:includes tx:shadowObservationChange .
+
+tx:shadowObservationChange a tx:PullRequest ;
+    tx:number 767 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/767> ;
+    rdfs:label "feat(ci): reconcile shadow listener samples against claimed assignments" ;
+    tx:workItem "MCI-05" ;
+    tx:follows tx:shadowEventAdmissionChange, tx:ciShadowTimingChange ;
+    tx:affects tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Freeze the claim inventory independently so lost attempts remain visible. Preserve measured occupancy even when event chains are partial. Record the merge of PR 766. Retain links from the composable workflow trial and composition rehearsal to verification and remove reciprocal links to fit the statement limit." ;
+    tx:verification "All 42 migration tests passed with uv run --no-project --with pyyaml==6.0.3 python -B -m unittest discover -s docs/ci-migration. The observation tests cover listener output, missing retries, conflicts, clock disagreement, missing schema fields, unknown costs and inventory digest validation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/f5a62a1468e2816c519686889ec61b250b157f00/docs/ci-migration/observations.py>,
+        <https://github.com/Epiphytic/tixology/blob/f5a62a1468e2816c519686889ec61b250b157f00/docs/ci-migration/test_observations.py>,
+        <https://github.com/Epiphytic/tixology/blob/f5a62a1468e2816c519686889ec61b250b157f00/docs/ci-migration/benchmark.md> .
