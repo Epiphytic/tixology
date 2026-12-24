@@ -1,6 +1,7 @@
 """Run a native subscription turn locally and selected Python or Rust tests on a trusted SSH host."""
 
 import argparse
+import fcntl
 import hashlib
 import io
 import json
@@ -26,6 +27,8 @@ def model_env():
 
 def local(*args, **kwargs):
     errors = subprocess.STDOUT if args[1:] == ("login", "status") else subprocess.DEVNULL
+    if args[:2] == ("codex", "exec"):
+        errors = subprocess.PIPE
     return subprocess.run(args, check=True, stdout=subprocess.PIPE, stderr=errors,
                           timeout=180, **kwargs).stdout.strip()
 
@@ -51,7 +54,10 @@ def infer(model, prompt, *, capture=False):
             result = subprocess.run(command, input=prompt, capture_output=True, timeout=60,
                                     check=True, **options)
             return result.stdout.strip(), result.stderr
-        return local(*command, input=prompt, **options)
+        try:
+            return local(*command, input=prompt, **options)
+        except subprocess.CalledProcessError as error:
+            raise ValueError(category(error)) from None
 
 
 def source(root, name):
@@ -155,7 +161,8 @@ def dispatch(host, image, files, ssh_config, rust_test=None, *, policy=None):
     result = subprocess.run([*ssh, shlex.join(runner(image, rust=rust_test is not None))],
                             timeout=150, env=model_env(), input=payload.getvalue(), stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
-    result.check_returncode()
+    if result.returncode:
+        raise ValueError("ssh_unavailable" if result.returncode == 255 else "worker_failed")
     return hashlib.sha256(payload.getvalue()).hexdigest()
 
 
@@ -164,23 +171,22 @@ def check(ticket, model, policy):
     current = claim(ticket)
     if policy.get("revision") != current["revision"] or policy.get("capacity") != 1:
         raise ValueError("expected one slot and the approved revision")
-    # The CLI holds the exclusive policy file lock across all calls.
+    # The CLI holds both policy and local task locks across all calls.
     admit(policy, dict(current, provider=policy.get("provider"), model=model, host="local"),
           now=int(time.time()), active=0)
 
 
-def agy_policy(policy):
-    if (policy.get("mode", "native") != "native" or policy.get("permissions", "auto") != "auto"
-            or "dangerously_skip_permissions" in policy):
+def native_policy(policy):
+    if (policy.get("mode", "native") != "native" or "dangerously_skip_permissions" in policy
+            or ("permissions" in policy and (policy.get("provider") != "antigravity"
+                                             or policy["permissions"] != "auto"))):
         raise ValueError("unsupported_mode")
 
 
 def turn(model, prompt, policy):
-    if policy.get("mode", "native") != "native":
-        raise ValueError("unsupported_mode")
+    native_policy(policy)
     if policy.get("provider") == "antigravity":
         from harness import orchestrator_turn
-        agy_policy(policy)
         return orchestrator_turn(model, prompt)
     if policy.get("provider") == "claude":
         from harness import claude_turn
@@ -191,6 +197,7 @@ def turn(model, prompt, policy):
 
 
 def propose(ticket, model, files, instruction, policy):
+    native_policy(policy)
     check(ticket, model, policy)
     if not 1 <= len(files) <= 8 or not instruction.strip():
         raise ValueError("select one to eight reviewed modules and a development instruction")
@@ -224,7 +231,11 @@ def category(error):
 
 
 def public_reason(error):
-    allowed = {"login_required", "timeout", "invalid_key", "billing", "missing_model",
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "timeout"
+    allowed = {"claim_recheck_failed", "turn_failed", "native_probe_failed", "unexpected_model", "unsupported_provider",
+               "ssh_unavailable", "worker_failed", "receipt_invalid", "task is in use",
+               "login_required", "timeout", "invalid_key", "billing", "missing_model",
                "rate_limit", "unclassified", "unexpected_response", "invalid_helper",
                "unsupported_mode", "stale", "helper_timeout", "helper_failed", "helper_interrupted"}
     return str(error) if type(error) is ValueError and str(error) in allowed else "admission_failed"
@@ -232,8 +243,9 @@ def public_reason(error):
 
 def allocate(ticket, model, policy):
     """Consume a fresh subscription check once, under the CLI's operator policy lock."""
+    native_policy(policy)
     check(ticket, model, policy)
-    if policy.get("provider", "codex") != "codex" or policy.get("mode", "native") != "native":
+    if policy.get("provider", "codex") != "codex":
         raise ValueError("unsupported_mode")
     try:
         reply, diagnostic = probe(model)
@@ -304,17 +316,18 @@ def allocate(ticket, model, policy):
 
 
 def preflight(ticket, model, policy):
+    native_policy(policy)
     check(ticket, model, policy)
     if policy.get("provider") == "antigravity":
         from harness import neon_ready
-        agy_policy(policy)
         neon_ready(model)
     elif turn(model, b"Reply exactly READY. No tools.", policy) != b"READY":
-        raise ValueError("model unavailable")
+        raise ValueError("unexpected_response")
     check(ticket, model, policy)
 
 
 def pilot(ticket, model, host, image, files, policy, ssh_config="/dev/null", rust_test=None):
+    native_policy(policy)
     if policy.get("provider") == "antigravity":
         from harness import ORCHESTRATOR
         if model != ORCHESTRATOR:
@@ -324,12 +337,68 @@ def pilot(ticket, model, host, image, files, policy, ssh_config="/dev/null", rus
         receipt.validate(policy["receipt_key"])
     preflight(ticket, model, policy)
     result = dispatch(host, image, files, ssh_config, rust_test, policy=policy)
-    check(ticket, model, policy)
+    try:
+        check(ticket, model, policy)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, RecursionError):
+        raise ValueError("claim_recheck_failed") from None
     return result
 
 
+def task_slot(policy):
+    # One byte range per tenant/task across all policies of this local account.
+    scope = json.dumps([policy["tenant"], policy["task"]]).encode()
+    offset = int.from_bytes(hashlib.sha256(scope).digest()[:7], "big")
+    root = Path(pwd.getpwuid(os.getuid()).pw_dir)/".local/state/tixology"
+    root.mkdir(parents=True, mode=0o700, exist_ok=True)
+    fd = os.open(root/"subscription.slots", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("invalid slot file")
+        try:
+            fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB, 1, offset)
+        except (BlockingIOError, PermissionError):
+            raise ValueError("task is in use") from None
+        return os.fdopen(fd, "r+b")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def run_cli(args, parser):
+    with os.fdopen(os.open(args.policy, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as lock:
+        info = os.fstat(lock.fileno())
+        if info.st_uid != os.getuid() or info.st_mode & 0o077 or not stat.S_ISREG(info.st_mode):
+            parser.error("expected a private operator policy")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error("this policy is in use")
+        policy = json.load(lock)
+        if not isinstance(policy, dict):
+            parser.error("expected a policy object")
+        if args.require_receipt:
+            if args.allocate or args.preflight or args.propose is not None:
+                parser.error("--require-receipt applies only to remote tests")
+            if "receipt_key" not in policy:
+                parser.error("--require-receipt requires receipt_key in the operator policy")
+        native_policy(policy)
+        with task_slot(policy):
+            if args.allocate:
+                allocate(args.ticket, args.model, policy)
+                print("provisioner_completed")
+            elif args.preflight:
+                preflight(args.ticket, args.model, policy)
+                print("ready")
+            elif args.propose:
+                print(propose(args.ticket, args.model, args.files, args.propose, policy).decode())
+            elif args.host and args.image and args.ssh_config:
+                print(pilot(args.ticket, args.model, args.host, args.image, args.files, policy, args.ssh_config, args.rust_test))
+            else:
+                parser.error("give --propose or --host, --image and --ssh-config")
+
+
 if __name__ == "__main__":
-    import fcntl
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--propose", metavar="INSTRUCTION")
@@ -346,32 +415,22 @@ if __name__ == "__main__":
         parser.add_argument("--" + key, required=True)
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
-    with os.fdopen(os.open(args.policy, os.O_RDONLY | os.O_NOFOLLOW), "rb") as lock:
-        info = os.fstat(lock.fileno())
-        if info.st_uid != os.getuid() or info.st_mode & 0o077 or not stat.S_ISREG(info.st_mode):
-            parser.error("expected a private operator policy")
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            parser.error("this policy is in use")
-        policy = json.load(lock)
-        if args.require_receipt:
-            if args.allocate or args.preflight or args.propose is not None:
-                parser.error("--require-receipt applies only to remote tests")
-            if "receipt_key" not in policy:
-                parser.error("--require-receipt requires receipt_key in the operator policy")
-        if args.allocate:
-            try:
-                allocate(args.ticket, args.model, policy)
-            except (ValueError, OSError, subprocess.SubprocessError) as error:
-                parser.error(public_reason(error))
-            print("provisioner_completed")
-        elif args.preflight:
-            preflight(args.ticket, args.model, policy)
-            print("ready")
-        elif args.propose:
-            print(propose(args.ticket, args.model, args.files, args.propose, policy).decode())
-        elif args.host and args.image and args.ssh_config:
-            print(pilot(args.ticket, args.model, args.host, args.image, args.files, policy, args.ssh_config, args.rust_test))
-        else:
-            parser.error("give --propose or --host, --image and --ssh-config")
+    try:
+        if not args.allocate:
+            for sig in (signal.SIGHUP, signal.SIGTERM):
+                signal.signal(sig, signal.default_int_handler)
+        run_cli(args, parser)
+    except KeyboardInterrupt:
+        parser.error("interrupted. Outcome unknown. Inspect worker and provider inventory before retrying.")
+    except (ValueError, OSError, subprocess.SubprocessError, KeyError, TypeError, RecursionError) as error:
+        reason = public_reason(error)
+        guidance = {
+            "claim_recheck_failed": "Outcome unknown. Discard the result and check the live claim.",
+            "ssh_unavailable": "Check SSH connectivity and worker cleanup before retrying. Outcome unknown.",
+            "timeout": "Check worker and provider inventory before retrying. Outcome unknown.",
+            "worker_failed": "Inspect the worker and reproduce the tests locally before retrying.",
+            "receipt_invalid": "Check the result pin, helper version and image. Keep verification enabled.",
+        }
+        if reason in ("helper_failed", "helper_timeout", "helper_interrupted"):
+            parser.error(reason+" Outcome unknown. Check provider inventory before retrying.")
+        parser.error((reason+" "+guidance.get(reason, "")).strip())

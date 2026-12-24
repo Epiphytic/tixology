@@ -7,6 +7,40 @@ The operator selects the files and reviews each proposal.
 Use only code approved for the model and the test host.
 Keep the SSH connection, identity files and policy outside Git.
 
+## Select a native subscription
+
+| Local selection | Preflight | Propose | Existing SSH test host | Operator provisioner |
+| --- | --- | --- | --- | --- |
+| Codex with ChatGPT login | Yes | Yes | Yes | Yes |
+| Claude Code with first-party Opus login | Yes | Yes | Yes | No |
+| Antigravity Orchestrator | Yes | Yes | Yes | No |
+| Antigravity Neon effort variants | Yes | No | No | No |
+
+The operator checks ticket permissions before using the pilot. Omit
+`permissions` for Codex and Claude. Antigravity accepts only the local
+auto policy. Explicit tool permissions require another qualified adapter.
+This pilot refuses permission bypasses, API mode, delegated OAuth and cloud
+model placement. The SSH host runs tests only. Keep separate cloud agent
+paths disabled until independently qualified on their actual hosts.
+
+Codex allocation checks the CLI model header. Claude checks reported model
+usage. Antigravity can confirm the requested selection only. Signed test
+receipts bind the requested model and provider to a dispatch. They cannot
+establish which model generated the code.
+
+## Recover a failed operation
+
+* For login or provider failures, restore the native session and rerun
+  `pilot --preflight` with the same provider.
+* For a busy policy or task, wait for the current operator to finish.
+* On a changed or expired claim discard the result and prepare a fresh policy.
+* For `ssh_unavailable`, timeout or operator interruption, check connectivity,
+  running jobs and container cleanup before retrying. The worker may still
+  be executing the 120-second container. Reconcile provider inventory after
+  an interrupted allocation.
+* For `receipt_invalid`, verify the public key, image and installed worker
+  helper. Keep `--require-receipt` enabled on retries.
+
 ## Prepare the policy
 
 Set TASK to the exact ticket ID.
@@ -37,7 +71,12 @@ Use Claude for preflight, proposals and dispatch to an existing worker.
 Only Codex supports allocation.
 
 Check the signer, project, generation, revision and expiration before use.
-Use one policy file per claim. The lock applies to that file only.
+Use one policy file per claim. The CLI locks it and reserves a slot per
+tenant and ticket across provider policies in this operating system account.
+The persistent empty file `~/.local/state/tixology/subscription.slots`
+holds byte-range locks. Never rotate it while pilots run. Other accounts and
+hosts need independent coordination. Direct library callers must serialize
+their own work.
 Replace the policy after a lease renewal or a revision change.
 Delete the policy when the claim ends.
 The policy identifies the Tix signer. It does not verify the provider account owner.

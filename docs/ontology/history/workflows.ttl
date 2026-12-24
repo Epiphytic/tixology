@@ -1022,7 +1022,9 @@ tx:antigravitySubscriptionPilotChange a tx:PullRequest ;
 tx:history tx:includes tx:subscriptionWorkerReceiptChange .
 
 tx:subscriptionWorkerReceiptChange a tx:PullRequest ;
-    tx:number 762 ; tx:state "open" ;
+    tx:number 762 ; tx:state "merged" ;
+    tx:mergeCommit commit:b02da4369d9ff2a8fefc295380dc23d123285ece ;
+    tx:mergedAt "2026-12-24T10:50:10Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/762> ;
     rdfs:label "feat(worker): verify signed subscription pilot results" ;
     tx:workItem "AUTH-07" ;
@@ -1034,3 +1036,18 @@ tx:subscriptionWorkerReceiptChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/cc99df3a26bea114ba266ae82e1138a0d7d9d084/.devcontainer/tix-worker/subscription.py>,
         <https://github.com/Epiphytic/tixology/blob/cc99df3a26bea114ba266ae82e1138a0d7d9d084/.devcontainer/tix-worker/subscription.md>,
         <https://github.com/Epiphytic/tixology/blob/cc99df3a26bea114ba266ae82e1138a0d7d9d084/.devcontainer/tix-worker/test_receipt.py> .
+
+tx:history tx:includes tx:subscriptionDispatchChange .
+
+tx:subscriptionDispatchChange a tx:Change ;
+    rdfs:label "Serialize subscription pilot dispatch across local provider policies" ;
+    tx:workItem "AUTH-08" ;
+    tx:follows tx:subscriptionWorkerReceiptChange ;
+    tx:affects tx:subscriptionAllocationGate, tx:localSubscriptionTestPilot, tx:devContainerWorkerBuild, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 762. Lock by tenant and task across separate policy files to prevent simultaneous launches for the same work in one local account. Preserve receipt verification on retry. Keep model execution local and limit remote dispatch to tests. Combine existing bounded agent session comments within the specification statement limit." ;
+    tx:verification "The new tests failed before implementation. Four concurrent runs of python3 -B -m unittest discover in .devcontainer/tix-worker passed 80 tests each, including diagnostics for operator interruption and failed final claim verification. The dispatch fixture uses stand-ins for three local model providers and SSH with real SSHSIG signatures. Separate native --preflight checks on the current claim returned ready for Antigravity Orchestrator, Claude Opus and Codex gpt-6.2-sol. These checks do not qualify cloud execution." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_receipt.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/receipt.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/subscription.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-worker/test_dispatch.py> .
