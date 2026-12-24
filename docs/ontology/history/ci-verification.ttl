@@ -1432,13 +1432,15 @@ tx:shadowEventAdmissionChange a tx:PullRequest ;
 
 tx:history tx:includes tx:shadowObservationChange .
 
-tx:shadowObservationChange a tx:Change ;
-    rdfs:label "Reconcile listener observations against claimed shadow assignments" ;
+tx:shadowObservationChange a tx:PullRequest ;
+    tx:number 767 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/767> ;
+    rdfs:label "feat(ci): reconcile shadow listener samples against claimed assignments" ;
     tx:workItem "MCI-05" ;
     tx:follows tx:shadowEventAdmissionChange, tx:ciShadowTimingChange ;
     tx:affects tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
     rdfs:comment "Freeze the claim inventory independently so lost attempts remain visible. Preserve measured occupancy even when event chains are partial. Record the merge of PR 766. Retain links from the composable workflow trial and composition rehearsal to verification and remove reciprocal links to fit the statement limit." ;
     tx:verification "All 42 migration tests passed with uv run --no-project --with pyyaml==6.0.3 python -B -m unittest discover -s docs/ci-migration. The observation tests cover listener output, missing retries, conflicts, clock disagreement, missing schema fields, unknown costs and inventory digest validation." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/observations.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_observations.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/benchmark.md> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/f5a62a1468e2816c519686889ec61b250b157f00/docs/ci-migration/observations.py>,
+        <https://github.com/Epiphytic/tixology/blob/f5a62a1468e2816c519686889ec61b250b157f00/docs/ci-migration/test_observations.py>,
+        <https://github.com/Epiphytic/tixology/blob/f5a62a1468e2816c519686889ec61b250b157f00/docs/ci-migration/benchmark.md> .
