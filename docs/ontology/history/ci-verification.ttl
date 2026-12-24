@@ -1469,7 +1469,9 @@ tx:shadowClaimInventoryChange a tx:PullRequest ;
 tx:history tx:includes tx:historicalCancellationAuditChange .
 
 tx:historicalCancellationAuditChange a tx:PullRequest ;
-    tx:number 775 ; tx:state "open" ;
+    tx:number 775 ; tx:state "merged" ;
+    tx:mergeCommit commit:b8dd4a40f0566f9e6a5d6a544848ffea81d6bbad ;
+    tx:mergedAt "2026-12-24T13:52:23Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/775> ;
     rdfs:label "fix(ci): exclude unassigned cancellations from runner timing" ;
     tx:workItem "MCI-03" ;
@@ -1483,3 +1485,20 @@ tx:historicalCancellationAuditChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/80d4b2c145ec9164e825e91cb105eda9cffb5c22/docs/ci-migration/historical/cancellations.csv>,
         <https://github.com/Epiphytic/tixology/blob/80d4b2c145ec9164e825e91cb105eda9cffb5c22/docs/ci-migration/historical.md>,
         <https://github.com/Epiphytic/tixology/blob/80d4b2c145ec9164e825e91cb105eda9cffb5c22/docs/ci-migration/test_baseline.py> .
+
+tx:history tx:includes tx:staleShadowCancellationChange .
+
+tx:staleShadowCancellationChange a tx:PullRequest ;
+    tx:number 776 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/776> ;
+    rdfs:label "feat(ci): reconcile stale shadow PR attempts before cancellation" ;
+    tx:workItem "MCI-05" ;
+    tx:follows tx:shadowEventAdmissionChange, tx:historicalCancellationAuditChange ;
+    tx:affects tx:ticketCiState, tx:ticketCheckContract, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 775. Keep operator authority outside webhook admission. Read the live pull request before each cancellation and confirm the specific attempt through dispatch to handle lost replies. Continue reconciliation when another attempt times out. Report work that can still run because cancelling an attempt does not supersede the request." ;
+    tx:verification "All 64 migration tests passed. With TIX_EVENT_TEST_CLI set, the signed qa/ticket_ci_receipts.py fixture used a simulated moved pull request on SQLite and local workerd. Both hosts refused a ticket writer with HTTP 403, confirmed operator cancellation, returned an empty list on replay and accepted listener acknowledgement." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/d7bcb4cf6335b73acb4870b0d725416428ffd8a5/.github/scripts/tix_event.py>,
+        <https://github.com/Epiphytic/tixology/blob/d7bcb4cf6335b73acb4870b0d725416428ffd8a5/docs/ci-migration/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/d7bcb4cf6335b73acb4870b0d725416428ffd8a5/docs/ci-migration/test_event.py>,
+        <https://github.com/Epiphytic/tixology/blob/d7bcb4cf6335b73acb4870b0d725416428ffd8a5/qa/event_fixture.py>,
+        <https://github.com/Epiphytic/tixology/blob/d7bcb4cf6335b73acb4870b0d725416428ffd8a5/qa/ticket_ci_receipts.py> .
