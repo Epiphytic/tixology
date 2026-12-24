@@ -87,9 +87,7 @@ tx:stackIntegrationEvidenceVerification a tx:Capability ;
         tx:cliReleasePublication,
         tx:retainHistoricalReleaseFailures,
         tx:stackIntegrationEvidenceChange,
-        tx:stackIntegrationEvidenceReviewCorrection,
-        tx:workflowBuilderScopeWakePreview,
-        tx:workflowRuntimePinning ;
+        tx:stackIntegrationEvidenceReviewCorrection ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/stack-integration-evidence/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/stack-integration-evidence/default-native.json>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/stack-integration-evidence/default-native.log>,
@@ -578,9 +576,11 @@ tx:ticketArchiveCostProfile a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_archive_cost.py> .
 
 tx:ticketCiState
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/dispatch.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_event.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/dispatch.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0146_ticket_ci_dispatch.sql> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/examples/ci_assignment_sign.rs> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_event.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/examples/ci_assignment_sign.rs> .
 
 tx:ciReceiptAdmission a tx:Capability ;
     rdfs:label "Authenticate signed check receipts against archived logs" ;

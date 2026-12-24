@@ -63,14 +63,21 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None, sta
     image = "sha256:" + "e" * 64
     execution = {"devcontainer": devcontainer, "image": image, "error_tail_limit": 10, "approval": "9" * 64}
     check = {"check_id": "check", "version": "1", "kind": "command", "argv": ["fixture"]}
-    approved = send("POST", "/ci/plans", {
+    plan = {
         "repository": "example/code", "head": "a" * 40, "tree": "b" * 40, "policy_sha256": policy,
         "execution_sha256": "d" * 64, "execution": execution, "checks": [check],
-    })
+    }
+    approved = send("POST", "/ci/plans", plan)
     request_route = "/tasks/ticket/ci/requests"
+    if os.environ.get("TIX_EVENT_TEST_CLI"):
+        from event_fixture import replay
+        admitted = replay(origin, plan, approved["plan_sha256"])
     request = send("POST", request_route, {
         "revision": 1, "plan_sha256": approved["plan_sha256"], "check_ids": ["check"],
     })
+    if os.environ.get("TIX_EVENT_TEST_CLI"):
+        assert admitted == request["request_id"]
+        assert send("GET", request_route)["requests"] == [request]
     detail = request_route + "/" + request["request_id"]
     evidence_enabled = bool(os.environ.get("TIX_CI_BUILD_EVIDENCE"))
     long_retention = bool(os.environ.get("TIX_CI_EVIDENCE_LONG"))
@@ -337,6 +344,14 @@ def exercise(origin, signer, assignment_signer, restart, archive_count=None, sta
     assert len(paged) == 3 and len(set(paged)) == 3 and paged[-1] == passed_run
     send("POST", detail + "/reruns", rerun, expect=409)
     send("POST", "/tasks/ticket/complete", completion)
+    if os.environ.get("TIX_EVENT_TEST_CLI"):
+        from tix_event import Superseded
+        try:
+            replay(origin, plan, approved["plan_sha256"])
+        except Superseded:
+            print("Closed-ticket replay refused", flush=True)
+        else:
+            raise AssertionError("closed ticket admitted replay")
     if shadow:
         report_check(*shadow[passed_run], None)
     if evidence_enabled:
