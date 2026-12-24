@@ -60,6 +60,7 @@ The converter emits these fixed review diagnostics without source scalars:
 - `always-cleanup` for step `if` expressions that combine `always()` with another predicate.
 - `serialize-concurrency` when `concurrency.cancel-in-progress` is `false`.
 - `cancel-in-progress` when `concurrency.cancel-in-progress` is `true`.
+- `dynamic-concurrency` when `concurrency.cancel-in-progress` uses an expression or another non-boolean value.
 - `fail-fast-false` when `strategy.fail-fast` is `false`.
 
 - Translate triggers, branch and path filters, conditionals, concurrency,
@@ -107,12 +108,13 @@ Three profile kinds are supported:
   and name a logical `registry.credential_broker`.
 
 Supply an optional `admission` object keyed by stringified workflow file
-index to bind reviewed `events`, optional `push` branch and path filters,
-`workflow_dispatch`, `ref_guard`, `concurrency`, `fail_fast`, `permissions`,
-and `shadow_isolation` into `admission.json`. Set `shadow_isolation` to
-`true` whenever `permissions.packages` is `"write"` or a job row uses
-`image-builder`. The converter includes `admission.json` in the candidate
-digest and verifies it on `--verify`.
+index to bind reviewed `events`, optional `push` filter (`branches`, `paths`,
+or both), optional `pull_request` filter (`branches`, `paths`, `types`, and
+`same_repo_only`), `workflow_dispatch`, nullable `ref_guard`, `concurrency`,
+`fail_fast`, `permissions`, and `shadow_isolation` into `admission.json`. Set
+`shadow_isolation` to `true` whenever `permissions.packages` is `"write"` or a
+job row uses `image-builder`. The converter includes `admission.json` in the
+candidate digest and verifies it on `--verify`.
 
 This example assumes one Linux x64 job running cargo test --frozen.
 Replace the synthetic pins before review.

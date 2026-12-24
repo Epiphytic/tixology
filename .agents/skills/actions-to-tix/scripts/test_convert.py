@@ -397,5 +397,75 @@ jobs:
         self.call("--workflow", ".github/workflows/check.yml",
                   "--workflow", ".github/workflows/mac.yml", "--policy", config, ok=False)
 
+    def test_pull_request_admission_partial_push_nullable_ref_guard_and_dynamic_concurrency(self):
+        self.flow.write_text("""on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths: ['src/**']
+    types: [opened, synchronize]
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: cargo test --frozen
+""")
+        (self.repo / "Cargo.lock").write_text("input")
+        preview = self.call("--workflow", ".github/workflows/check.yml")
+        self.assertIn("dynamic-concurrency", preview["files"][0]["review"])
+        self.assertNotIn("serialize-concurrency", preview["files"][0]["review"])
+        self.assertNotIn("cancel-in-progress", preview["files"][0]["review"])
+
+        profile = dict(version=1, platform="linux/amd64", tools={"cargo": "1.92.0"},
+                       image="example/ci@sha256:" + "a" * 64, inputs=["Cargo.lock"],
+                       fixtures=[], fetch_refs=[], checks=[dict(check_id="unit", version="1",
+                       argv=["cargo", "test", "--frozen"], timeout=800, cwd=".")])
+        admission = {
+            "0": dict(
+                events=["push", "pull_request"],
+                push=dict(branches=["main"]),
+                pull_request=dict(branches=["main"], paths=["src/**"],
+                                  types=["opened", "synchronize"], same_repo_only=True),
+                workflow_dispatch=False,
+                ref_guard=None,
+                concurrency=dict(
+                    group="ci-${{ github.event_name }}-${{ github.ref }}",
+                    cancel_in_progress=False,
+                ),
+                fail_fast=True,
+                permissions=dict(contents="read"),
+                shadow_isolation=False,
+            )
+        }
+        config = self.base / "policy.json"
+        config.write_text(json.dumps(dict(source=preview["source"], profiles={"j0r0": profile}, admission=admission)))
+        args = ["--workflow", ".github/workflows/check.yml", "--policy", config, "--out", self.out]
+        plan = self.call(*args)
+        self.assertEqual(plan["missing"], [])
+        saved = json.loads((self.out / "admission.json").read_text())
+        self.assertIsNone(saved["0"]["ref_guard"])
+        self.assertEqual(saved["0"]["push"], {"branches": ["main"]})
+        self.assertEqual(saved["0"]["pull_request"]["same_repo_only"], True)
+
+        # Reject malformed pull_request filter, empty push filter, and mismatched events.
+        for mutate in (
+            lambda a: a["0"].update(push={}),
+            lambda a: a["0"].update(pull_request={}),
+            lambda a: a["0"]["pull_request"].update(same_repo_only="true"),
+            lambda a: a["0"]["pull_request"].update(extra=["bad"]),
+            lambda a: a["0"]["pull_request"].update(types=["opened", "opened"]),
+            lambda a: a["0"].update(events=["push"]),
+            lambda a: a["0"].update(ref_guard=""),
+        ):
+            bad_adm = json.loads(json.dumps(admission))
+            mutate(bad_adm)
+            config.write_text(json.dumps(dict(source=preview["source"], profiles={"j0r0": profile}, admission=bad_adm)))
+            self.call("--workflow", ".github/workflows/check.yml", "--policy", config, ok=False)
+
+
 if __name__ == "__main__":
     unittest.main()

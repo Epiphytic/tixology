@@ -282,3 +282,13 @@ publisher and verifier in `.github/scripts/tix_release_publish.py`, the
 `setup.sh` native provenance trust policy and historical release compatibility,
 and the dual-host qualification in `qa/ci_migration_publish_hosts.py`. Live
 GitHub Actions workflows stay authoritative until MCI-12.
+
+### Side-by-side parity, sample repository, and rollback runbook (MCI-11)
+
+See [parity.md](parity.md) for the combined eight-workflow conversion check in
+`docs/ci-migration/parity.py`, event/failure/recovery drills in
+`docs/ci-migration/test_parity.py`, separate sample repository verification,
+discrepancies and resolutions (including `actions-to-tix` admission/concurrency
+updates and the MCI-08 incomplete-repo guard), the tested zero-gap rollback
+runbook, and dual-host qualification in `qa/ci_migration_parity_hosts.py`. Live
+GitHub Actions workflows stay authoritative until MCI-12.
