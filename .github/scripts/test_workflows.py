@@ -273,6 +273,13 @@ esac
         self.assertIn("github.run_attempt", steps[-1]["with"]["name"])
         self.assertEqual(steps[-1]["with"]["path"], "${{ runner.temp }}/phase-results")
 
+    def test_only_unit_tests_mount_tmpfs_for_unlinked_file_checks(self):
+        job = workflow("phase-checks.yml")["jobs"]["quality"]
+        self.assertEqual(job["container"].get("options"), "${{ matrix.options }}")
+        for row in job["strategy"]["matrix"]["include"]:
+            expected = "--tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777" if row["suite"] == "unit-tests" else None
+            self.assertEqual(row.get("options"), expected, row["suite"])
+
     def test_toolchain_download_survives_a_negative_dns_cache_interval(self):
         script = (WORKFLOWS.parent / "scripts/runner-rust.sh").read_text()
         self.assertIn("--retry 6 --retry-max-time 180", script)
