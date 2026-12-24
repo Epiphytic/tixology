@@ -283,3 +283,11 @@ class Wake(unittest.TestCase):
             ),
             ["a"],
         )
+
+    def test_report_tracks_scheduled_and_manual_separately(self):
+        self.tick(lookback=42)
+        self.now += 1
+        self.tick(tickets=("a",))
+        state = json.loads((self.root / "progress.json").read_text())
+        self.assertEqual(state["scheduled_last"]["lookback"], 42)
+        self.assertEqual(state["scheduled_last"]["checked"], self.now - 1)

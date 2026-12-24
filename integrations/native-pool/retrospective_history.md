@@ -229,3 +229,65 @@ second-resolution run boundaries. A reduction is descriptive and cannot
 establish causation. Net tokens subtract review usage only for equal-sized
 complete samples. Persistent post-adoption evidence returns through the
 scoped writer's preview. Review unresolved cases before filing anything.
+
+## Read the operator report
+
+Run from a stable checkout with the private supervisor root and its current
+reader grant. Each invocation checks the signer and live ticket access.
+The default view covers the past 30 days. Use inclusive `--since` and
+exclusive `--until` Unix seconds to select when batches were reviewed.
+The window on each row shows when evidence was collected. The optional
+phase filter uses current Tix membership of source tickets.
+
+```bash
+root="$HOME/.local/state/tixology/blocker-review"
+report=deploy/hourly-build-check/retrospective_report.py
+python3 -I -B "$report" --root "$root"
+python3 -I -B "$report" --root "$root" --phase harness-retrospectives --since 0 --json
+```
+
+To link decisions and deployments, pass `--ledger "$root/ledger.json"`.
+Keep this optional file at mode 0600. It accepts the HR05 fixes and review
+token totals plus decisions keyed by operation and category. Keep the
+writer policy separate. For example, replace the placeholders below with
+the actual improvement ID and review batch digest.
+
+```json
+{"decisions":{"status/syntax":{"action":"duplicate","ticket":"existing-fix","batches":["batch-digest"]}},"review_tokens":{},"fixes":[]}
+```
+
+Use `linked` for an existing target, `duplicate` for a rejected duplicate,
+or `rejected` for a dismissed finding. The latter two require batch IDs.
+New observations outside those decisions remain unresolved. Release links
+use the operator's version. The report reads merge metadata via gh and
+compares fresh history. It never invokes the finding writer.
+
+Health covers the scheduler independently of the selection. A stale
+scheduler shows stalled after one cadence of grace. Manual backfills
+cannot clear scheduled failures. Inspect the latest scan and batch gaps
+before interpreting no findings. Daily calls include reservations, even
+on failed attempts. Selected calls count completed batches once each.
+Partial batches have unknown spend. Net tokens require complete HR05
+samples and review usage with no omitted batches. Negative values mean
+higher usage. Missing values appear as null in JSON and None in text.
+
+To refresh a private JSON snapshot at load and five minutes past each hour,
+install the separate report job from a persistent checkout. Include the
+ledger option when generating the plist if applicable.
+
+```bash
+plist="$HOME/Library/LaunchAgents/org.epiphytic.tixology.retrospective-report.plist"
+python3 -I -B "$report" --root "$root" --plist > "$plist"
+launchctl bootstrap "gui/$(id -u)" "$plist"
+```
+
+Read `$root/report.json` locally. Check its generation time. A failed
+publication attempt replaces the data with an error record. To retire the
+job, run `launchctl bootout "gui/$(id -u)" "$plist"` and remove its plist
+and snapshot before retiring the reader.
+
+Review time filters select batches. The ledger keeps fixes visible after
+the last observation ages out. List successive fixes for a problem in
+chronological order. The last one supplies the default ticket link.
+An explicit decision takes precedence. A phase containing only part of a
+comparison retains the authorized target link and omits the comparison.

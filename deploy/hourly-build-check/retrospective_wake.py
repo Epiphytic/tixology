@@ -65,12 +65,16 @@ def tick(
         day = now // 86400
         if day > state.get("day", -1):
             state.update(day=day, calls=0)
-        summary = dict(checked=now, lane=lane)
+        summary = dict(checked=now, lane=lane, cadence=cadence, lookback=lookback)
 
         def record(status):
             result = dict(summary, status=status, daily_calls=state["calls"])
             if not dry:
                 state["last"] = result
+                if not tickets:
+                    state["scheduled_last"] = result
+                    if status in ("reviewed", "unchanged", "empty"):
+                        state["scheduled_success"] = now
                 supervisor.save(path, state)
             return result
 
@@ -144,6 +148,7 @@ def tick(
                     answers={},
                     calls=0,
                     cutoff=now,
+                    lookback=lookback,
                     groups=len(groups),
                 )
                 if not groups:
@@ -153,6 +158,7 @@ def tick(
                 state[lane] = pending
             summary.update(
                 batch=pending["batch"],
+                lookback=pending.get("lookback"),
                 coverage=pending["coverage"],
                 groups=pending["groups"],
                 scanned=len(pending["coverage"]),
