@@ -1375,7 +1375,7 @@ tx:browserRecording a tx:Capability ;
 tx:workspaceArtifacts tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_retention.rs> .
 
 tx:workspaceRetentionPreview a tx:Capability ;
-    rdfs:comment "For signed preview reads, privately check up to 128 source family members across up to 16 known destination projects. Return aggregate blockers and round remote deadline contributions up to a UTC day boundary. Omit destination names and link records. Flag unavailable, ambiguous or incomplete observations with unavailable_inventory. Return HTTP 409 if the source scan changes. Keep pending preparations, non-task links and active graph revisions protected. Start the ticket window at observed closure or migration for existing closed tickets. Clear it on reopening and preserve it across archive rewrites." ;
+    rdfs:comment "For signed preview reads, privately check up to 128 source family members across up to 16 known destination projects. Return aggregate blockers and round remote deadline contributions up to a UTC day boundary. Omit destination names and link records. Flag unavailable, ambiguous or incomplete observations with unavailable_inventory. Return HTTP 409 if the source scan changes. Keep pending preparations, non-task links and active graph revisions protected. Start the ticket window at observed closure or migration for existing closed tickets. Clear it on reopening and preserve it across archive rewrites.\n\nAllow administrators to set project defaults of 1–365 days after local ticket completion and 1–36 calendar months after use, initially seven days and three months. Catalog writers who own the artifact or administer the project may override either window or pin it. Start the use clock at creation and advance it only on explicit signed use by a writer. Require current read authority to inspect the report.\n\nProject the latest applicable completion, use and evidence deadline including live evidence pins. Include preview and transcript references in the source calculation. Report inherited protection on derivatives without exposing source policy or allowing separate edits. Report unfinished or reopened tickets, source holds, legacy inventory and pins as applicable. Always return null eligible_at and the unverified_inventory blocker until cross-project references can be verified.\n\nKeep source retirement separate from preview and audit. Neither operation starts retirement or published object cleanup. A project administrator can recover abandoned collection seals independently of eligibility. Require a signed collection request after the seven-day notice." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/artifact_links.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/artifact_reference_attestation.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0158_artifact_reference_attestations.sql> ;
@@ -1384,8 +1384,6 @@ tx:workspaceRetentionPreview a tx:Capability ;
     rdfs:label "Preview artifact retention without authorizing collection" ;
     tx:partOf tx:workspaceArtifacts ;
     rdfs:seeAlso tx:buildEvidence, tx:workspaceArtifactUploads, <https://github.com/Epiphytic/tixology/blob/main/docs/workspace-artifact-retention.md> ;
-    rdfs:comment "Allow administrators to set project defaults of 1–365 days after local ticket completion and 1–36 calendar months after use, initially seven days and three months. Catalog writers who own the artifact or administer the project may override either window or pin it. Start the use clock at creation and advance it only on explicit signed use by a writer. Require current read authority to inspect the report." ;
-    rdfs:comment "Project the latest applicable completion, use and evidence deadline including live evidence pins. Include preview and transcript references in the source calculation. Report inherited protection on derivatives without exposing source policy or allowing separate edits. Report unfinished or reopened tickets, source holds, legacy inventory and pins as applicable. Always return null eligible_at and the unverified_inventory blocker until cross-project references can be verified." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_retention.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_artifacts.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/workspace_uploads.rs>,
@@ -1419,8 +1417,7 @@ tx:artifactRetentionAudit a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/migrations/deployment.sql> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/artifact_retention_audit.py> .
 
-tx:workspaceRetentionPreview tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_retirement.py> ;
-    rdfs:comment "Keep source retirement separate from preview and audit. Neither operation starts retirement or published object cleanup. A project administrator can recover abandoned collection seals independently of eligibility. Require a signed collection request after the seven-day notice." .
+tx:workspaceRetentionPreview tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/workspace_retirement.py> .
 
 tx:workspaceRetirement a tx:Capability ;
     rdfs:label "Collect eligible source families and reconcile outstanding storage keys" ;

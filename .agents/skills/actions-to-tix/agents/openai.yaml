@@ -1,0 +1,4 @@
+interface:
+  display_name: "Actions to Tix"
+  short_description: "Preview and verify offline CI migration plans"
+  default_prompt: "Use $actions-to-tix to preview the GitHub Actions workflows in this repository and identify unmapped gates."
