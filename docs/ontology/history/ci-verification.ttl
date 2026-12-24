@@ -1354,15 +1354,17 @@ tx:ciCancellationRefreshChange a tx:PullRequest ;
 
 tx:history tx:includes tx:ciShadowTimingChange .
 
-tx:ciShadowTimingChange a tx:Change ;
-    rdfs:label "Record optional local listener timings for shadow comparisons" ;
+tx:ciShadowTimingChange a tx:PullRequest ;
+    tx:number 761 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/761> ;
+    rdfs:label "feat(ci): measure shadow listener timing and slot usage" ;
     tx:workItem "MCI-05" ;
     tx:follows tx:cloudflareOnboardingChange, tx:ciCancellationRefreshChange ;
     tx:affects tx:ciCommandDriver, tx:ticketCheckContract, tx:prReviewEvidence, tx:repositoryOntologies ;
     rdfs:comment "Record the merge of PR 760. Keep local listener samples unsigned and separate from authoritative receipts. Join the event and slot usage files by run, attempt and job. Missing samples remain gaps after recovery. Consolidate existing scoped knowledge guidance comments within the specification statement limit." ;
     tx:verification "New driver tests failed before implementation. In .devcontainer/tix-ci, python3 -B -m unittest discover passed 48 tests with two skipped. The tests cover local timing, slot occupancy, failure boundaries, the 64 MiB per-file limit, independent event writes after a cost file error and verdict preservation on write errors." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/driver.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/shadow.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/test_driver.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/benchmark.md> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/68a48a5747602f4779eca1e50bf0fe39038d7201/.devcontainer/tix-ci/driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/68a48a5747602f4779eca1e50bf0fe39038d7201/.devcontainer/tix-ci/shadow.py>,
+        <https://github.com/Epiphytic/tixology/blob/68a48a5747602f4779eca1e50bf0fe39038d7201/.devcontainer/tix-ci/test_driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/68a48a5747602f4779eca1e50bf0fe39038d7201/.devcontainer/tix-ci/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/68a48a5747602f4779eca1e50bf0fe39038d7201/docs/ci-migration/benchmark.md> .
