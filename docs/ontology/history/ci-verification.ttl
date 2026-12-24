@@ -1370,3 +1370,18 @@ tx:ciShadowTimingChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/68a48a5747602f4779eca1e50bf0fe39038d7201/.devcontainer/tix-ci/test_driver.py>,
         <https://github.com/Epiphytic/tixology/blob/68a48a5747602f4779eca1e50bf0fe39038d7201/.devcontainer/tix-ci/README.md>,
         <https://github.com/Epiphytic/tixology/blob/68a48a5747602f4779eca1e50bf0fe39038d7201/docs/ci-migration/benchmark.md> .
+
+tx:history tx:includes tx:manualShadowQualificationChange .
+
+tx:manualShadowQualificationChange a tx:Change ;
+    rdfs:label "Add manual shadow qualification on the self-hosted fleet" ;
+    tx:workItem "MCI-05" ;
+    tx:follows tx:subscriptionDispatchChange, tx:ciShadowTimingChange ;
+    tx:affects tx:parallelPhaseChecks, tx:verification, tx:ticketCiState, tx:ticketCheckContract, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 763. Require a reviewed main SHA for the read-only qualification matrix and preserve the original inventory for revisions before the workflow. Keep client acknowledgement intervals separate from server eligibility and production cost. Combine existing phase gate comments and retain the Cloudflare write budget guide as verification evidence to fit the statement limit." ;
+    tx:verification "Nine migration tests and nine listener tests passed. The driver suite passed 48 tests with two live tests skipped. The signed SQLite fixture passed. These checks do not establish a completed fleet run." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/tix-shadow.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/inventory.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_shadow.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_hosts.py> .

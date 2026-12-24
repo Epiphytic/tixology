@@ -9,6 +9,7 @@ import yaml
 
 BASE = "6e62997b184c2eb0d6d3aae79fa469e73e2b0d8a"
 TARGET = {
+    "tix-shadow/qualify": "05 manual listener and scheduling qualification",
     "ci-images/build": "06 privileged offline image test, registry push, digest and cleanup",
     "macos-file-events/qualify": "06 macOS native event qualification",
     "phase-checks/release-checks": "07 expand installer, RDF and terminal checks",
@@ -67,7 +68,10 @@ def inventory(ref):
                 permissions=job.get("permissions", spec.get("permissions", "repository default")),
                 calls=Path(job["uses"]).stem if "uses" in job else None,
             )
-    if jobs.keys() != TARGET.keys():
+    expected = set(TARGET)
+    if "tix-shadow" not in workflows:
+        expected.remove("tix-shadow/qualify")
+    if jobs.keys() != expected:
         raise ValueError("review removed jobs")
     return dict(revision=sha, workflows=workflows, actions=actions, jobs=jobs, inputs=inputs)
 
