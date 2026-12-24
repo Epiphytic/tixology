@@ -176,5 +176,226 @@ jobs:
                              "      - run: cargo test --frozen\n")
         self.assertNotEqual(first["digest"], self.call()["digest"])
 
+    def test_workflow_selection_and_rejection(self):
+        other = self.flow.with_name("other.yml")
+        other.write_text("on: push\njobs: {ignored: {runs-on: ubuntu-latest, steps: [{run: 'echo CANARY'}]}}")
+        leaf = self.flow.with_name("leaf.yml")
+        leaf.write_text(SAMPLE.replace("push", "workflow_call"))
+        self.flow.write_text("on: workflow_dispatch\njobs: {caller: {uses: ./.github/workflows/leaf.yml}}")
+        plan = self.call("--workflow", ".github/workflows/check.yml", "--out", self.out)
+        self.assertEqual(plan["selected"], [".github/workflows/check.yml"])
+        self.assertEqual(len(plan["files"]), 2)
+        self.assertEqual(plan["missing"], ["j1r0"])
+        self.call("--workflow", ".github/workflows/check.yml",
+                  "--workflow", ".github/workflows/check.yml", ok=False)
+        self.call("--workflow", "docs/not-a-workflow.yml", ok=False)
+        self.call("--workflow", ".github/workflows/check.txt", ok=False)
+        self.call("--workflow", ".github/workflows/../workflows/check.yml", ok=False)
+        linked = self.flow.with_name("linked.yml")
+        linked.symlink_to(leaf)
+        self.call("--workflow", ".github/workflows/linked.yml", ok=False)
+
+    def test_structural_fields_and_diagnostics(self):
+        self.flow.write_text("""on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [Dockerfile]
+concurrency:
+  group: CANARY-group
+  cancel-in-progress: false
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            labels: [self-hosted, Linux, X64, CANARY]
+    runs-on:
+      group: CANARY-runner-group
+      labels: ${{ matrix.labels }}
+    steps:
+      - run: echo CANARY
+      - if: always() && steps.build.outputs.image != ''
+        run: echo CANARY
+  mac:
+    runs-on: [self-hosted, macOS, ARM64, CANARY]
+    concurrency:
+      group: CANARY-mac
+      cancel-in-progress: true
+    steps:
+      - run: echo CANARY
+""")
+        plan = self.call("--workflow", ".github/workflows/check.yml", "--out", self.out)
+        build_review = set(plan["jobs"][0]["review"])
+        mac_review = set(plan["jobs"][1]["review"])
+        file_review = set(plan["files"][0]["review"])
+        self.assertIn("serialize-concurrency", file_review)
+        self.assertTrue({"self-hosted-runner", "fail-fast-false", "always-cleanup"} <= build_review)
+        self.assertEqual(plan["jobs"][0]["conditions"], [None, "opaque"])
+        self.assertTrue({"self-hosted-runner", "native-macos", "unsupported-platform",
+                         "cancel-in-progress"} <= mac_review)
+        for f in self.out.rglob("*"):
+            if f.is_file():
+                self.assertNotIn(b"CANARY", f.read_bytes())
+
+    def test_host_image_builder_and_admission_profiles(self):
+        (self.repo / "Dockerfile").write_text("FROM scratch\n")
+        (self.repo / "probe.py").write_text("print('ok')\n")
+        self.flow.write_text("""on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [Dockerfile]
+concurrency:
+  group: phase-images-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            labels: [self-hosted, Linux, X64, bel-ci]
+    runs-on:
+      group: epiphytic-ci
+      labels: ${{ matrix.labels }}
+    timeout-minutes: 60
+    steps:
+      - run: echo CANARY
+""")
+        mac = self.flow.with_name("mac.yml")
+        mac.write_text("""on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  qualify:
+    if: github.ref == 'refs/heads/main'
+    runs-on:
+      group: epiphytic-ci
+      labels: [self-hosted, macOS, ARM64, laptop-ci]
+    timeout-minutes: 20
+    steps:
+      - run: python3 -B probe.py
+""")
+        preview = self.call("--workflow", ".github/workflows/check.yml",
+                            "--workflow", ".github/workflows/mac.yml")
+        builder = dict(
+            kind="image-builder", version=1, platform="linux/amd64",
+            runner_group="epiphytic-ci",
+            runner_labels=["self-hosted", "Linux", "X64", "bel-ci"],
+            recipe="Dockerfile", context="none", offline_verify=True, cleanup_always=True,
+            registry=dict(
+                mode="shadow",
+                target="127.0.0.1:5000/shadow/tixology-ci",
+                forbidden_targets=["ghcr.io/epiphytic/tixology-ci", "ghcr.io/", "docker.io/",
+                                   "gcr.io/", "registry-1.docker.io/"],
+                credential_broker="shadow-registry-broker",
+            ),
+            tools={"python3": "3.11.0"},
+            inputs=["Dockerfile"],
+            fixtures=[],
+            fetch_refs=[],
+            checks=[dict(check_id="build", version="1", argv=["python3", "probe.py"], cwd=".", timeout=900)],
+        )
+        host = dict(
+            kind="host", version=1, platform="darwin/arm64",
+            runner_group="epiphytic-ci",
+            runner_labels=["self-hosted", "macOS", "ARM64", "laptop-ci"],
+            volume="checkout",
+            tools={"python3": "3.11.0"},
+            inputs=["probe.py"],
+            fixtures=[],
+            fetch_refs=[],
+            checks=[dict(check_id="qualify", version="1", argv=["python3", "-B", "probe.py"], cwd=".", timeout=900)],
+        )
+        admission = {
+            "0": dict(
+                events=["push", "workflow_dispatch"],
+                push=dict(branches=["main"], paths=["Dockerfile"]),
+                workflow_dispatch=True,
+                ref_guard="refs/heads/main",
+                concurrency=dict(group="phase-images-${{ github.ref }}", cancel_in_progress=False),
+                fail_fast=False,
+                permissions=dict(contents="read", packages="write"),
+                shadow_isolation=True,
+            ),
+            "1": dict(
+                events=["workflow_dispatch"],
+                workflow_dispatch=True,
+                ref_guard="refs/heads/main",
+                concurrency=None,
+                fail_fast=True,
+                permissions=dict(contents="read"),
+                shadow_isolation=False,
+            ),
+        }
+        config = self.base / "policy.json"
+        policy = dict(source=preview["source"], profiles={"j0r0": builder, "j1r0": host}, admission=admission)
+        config.write_text(json.dumps(policy))
+        args = ["--workflow", ".github/workflows/check.yml",
+                "--workflow", ".github/workflows/mac.yml",
+                "--policy", config, "--out", self.out]
+        plan = self.call(*args)
+        self.assertEqual(plan["missing"], [])
+        self.assertTrue((self.out / "j0r0/builder.lock.json").is_file())
+        self.assertTrue((self.out / "j1r0/host.lock.json").is_file())
+        self.assertTrue((self.out / "admission.json").is_file())
+        self.assertEqual(plan, self.call(*args))
+        self.call(*args, "--verify", plan["digest"])
+
+        # Tampering with admission.json or lock files fails verification.
+        saved_adm = (self.out / "admission.json").read_bytes()
+        (self.out / "admission.json").write_text("{}")
+        self.call(*args, "--verify", plan["digest"], ok=False)
+        (self.out / "admission.json").write_bytes(saved_adm)
+
+        # Reject unsafe image-builder variants.
+        for mutate in (
+            lambda b: b["registry"].update(mode="production"),
+            lambda b: b["registry"].update(target="ghcr.io/epiphytic/tixology-ci"),
+            lambda b: b["registry"].update(target="127.0.0.1:5000/shadow/app:latest"),
+            lambda b: b["registry"].update(forbidden_targets=["ghcr.io/"]),
+            lambda b: b.update(offline_verify=False),
+            lambda b: b.update(cleanup_always=False),
+            lambda b: b.update(context="checkout"),
+            lambda b: b.update(inputs=["probe.py"]),
+            lambda b: b["checks"][0].update(timeout=901),
+            lambda b: b["checks"][0].update(argv=["python3", "--token=secret"]),
+        ):
+            bad_builder = json.loads(json.dumps(builder))
+            mutate(bad_builder)
+            bad = dict(source=preview["source"], profiles={"j0r0": bad_builder, "j1r0": host}, admission=admission)
+            config.write_text(json.dumps(bad))
+            self.call("--workflow", ".github/workflows/check.yml",
+                      "--workflow", ".github/workflows/mac.yml", "--policy", config, ok=False)
+
+        # Reject shadow_isolation=False when packages: write is declared.
+        bad_adm = json.loads(json.dumps(admission))
+        bad_adm["0"]["shadow_isolation"] = False
+        config.write_text(json.dumps(dict(source=preview["source"], profiles={"j0r0": builder, "j1r0": host}, admission=bad_adm)))
+        self.call("--workflow", ".github/workflows/check.yml",
+                  "--workflow", ".github/workflows/mac.yml", "--policy", config, ok=False)
+
+        # Reject shell tool or secret input in host profile.
+        bad_host = json.loads(json.dumps(host))
+        bad_host["tools"] = {"bash": "5.2.0"}
+        bad_host["checks"][0]["argv"] = ["bash", "-c", "true"]
+        config.write_text(json.dumps(dict(source=preview["source"], profiles={"j0r0": builder, "j1r0": bad_host}, admission=admission)))
+        self.call("--workflow", ".github/workflows/check.yml",
+                  "--workflow", ".github/workflows/mac.yml", "--policy", config, ok=False)
+
+        (self.repo / ".env").write_text("SECRET=1\n")
+        bad_host = json.loads(json.dumps(host))
+        bad_host["inputs"] = [".env"]
+        config.write_text(json.dumps(dict(source=preview["source"], profiles={"j0r0": builder, "j1r0": bad_host}, admission=admission)))
+        self.call("--workflow", ".github/workflows/check.yml",
+                  "--workflow", ".github/workflows/mac.yml", "--policy", config, ok=False)
+
 if __name__ == "__main__":
     unittest.main()

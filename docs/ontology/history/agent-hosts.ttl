@@ -952,7 +952,9 @@ tx:history tx:includes tx:agySubagentPathPolicyChange .
 
 tx:agySubagentPathPolicyChange a tx:PullRequest ;
     tx:number 782 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:b5e54e0ecf1c114ba42015204610261db04e71d3 ;
+    tx:mergedAt "2026-12-24T19:59:30Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/782> ;
     rdfs:label "fix(agent-turn): allow Antigravity subagent PreToolUse via rootConversationId" ;
     tx:workItem "finding-26b67bb2ccc035b832ed1b08415282b89598f2d83e61894437edd312ee805011" ;

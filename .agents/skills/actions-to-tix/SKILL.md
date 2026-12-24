@@ -22,6 +22,11 @@ python3 -I -B "$TOOL" "$SRC" > "$WORK/preview.json"
 jq '{source,files,jobs,missing}' "$WORK/preview.json"
 ~~~
 
+Pass `--workflow PATH` one or more times to convert only the named workflow
+files under `.github/workflows/` and their transitive local reusable workflows
+and composite actions. Reject duplicate selections, symlinks, paths outside
+`.github/workflows/`, and files without `.yml` or `.yaml` suffixes.
+
 The preview writes only to stdout. The converter calls the local Tix
 validator on generated Turtle. It never registers or activates workflows.
 A nonzero exit means stop. Check for duplicate or merge keys, aliases, tags,
@@ -48,12 +53,23 @@ waived. The Turtle routes signed independent dependency reviews by wave.
 The map preserves parallel dependencies and reusable call boundaries.
 It does not schedule commands or interpret GitHub expressions.
 
+The converter emits these fixed review diagnostics without source scalars:
+
+- `self-hosted-runner` for `runs-on` mappings, `self-hosted`, or matrix runner labels.
+- `native-macos` for `runs-on` entries that require both `macos` and `arm64`.
+- `always-cleanup` for step `if` expressions that combine `always()` with another predicate.
+- `serialize-concurrency` when `concurrency.cancel-in-progress` is `false`.
+- `cancel-in-progress` when `concurrency.cancel-in-progress` is `true`.
+- `fail-fast-false` when `strategy.fail-fast` is `false`.
+
 - Translate triggers, branch and path filters, conditionals, concurrency,
   failure policy, permissions and cancellation to reviewed admission rules.
   Preserve caller permission ceilings and retained outputs on retries.
 - Verify matrix rows, runner platform, tool versions, offline inputs, timeouts
-  and ordered direct argv. Map caches and artifacts to isolated stores with
-  validated producers, expiry and trust partitions. Never forward credentials.
+  and ordered direct argv. Split jobs longer than 900 seconds into
+  checkpointed checks that each enforce a timeout of 900 seconds or less.
+  Map caches and artifacts to isolated stores with validated producers,
+  expiry and trust partitions. Never forward credentials.
 - Stop migration for unknown fields, unsupported matrices, external actions,
   secrets, deployment, remote workflows or shell operations until an
   independently reviewed equivalent exists. Missing profiles block dispatch.
@@ -69,8 +85,37 @@ A reusable call is a dependency boundary, not an executable command.
 All declared inputs and fixtures must exist as regular files in SRC.
 Use only independently reviewed pins and commands. Policy contents appear
 in the output verbatim. Never import credentials, literal secrets, arbitrary
-source text or unreviewed policy files. This example assumes one Linux x64
-job running cargo test --frozen. Replace the synthetic pins before review.
+source text or unreviewed policy files.
+
+Three profile kinds are supported:
+
+- Omitted `kind` or `"container"`: offline container profile rendered by
+  `ci_lock.py` into `ci.lock.json`, `devcontainer.json`, and `source.json`.
+- `"host"`: native host profile (for example `darwin/arm64` volume checks)
+  rendered into `host.lock.json` and `source.json`. Declare `platform`,
+  `runner_group`, `runner_labels`, `volume` (`"checkout"` or `"ephemeral"`),
+  `tools`, non-empty `inputs`, `fixtures`, `fetch_refs`, and direct `checks`
+  with timeouts of 900 seconds or less.
+- `"image-builder"`: Linux image build profile rendered into
+  `builder.lock.json` and `source.json`. Declare `platform`, `runner_group`,
+  `runner_labels`, `recipe` (also listed in `inputs`), `context: "none"`,
+  `offline_verify: true`, `cleanup_always: true`, `registry`, `tools`,
+  `inputs`, `fixtures`, `fetch_refs`, and direct `checks` with timeouts of
+  900 seconds or less. Set `registry.mode` to `"shadow"`, restrict
+  `registry.target` to a loopback or `shadow.invalid/` address without
+  `:latest` or `@`, list production prefixes in `registry.forbidden_targets`,
+  and name a logical `registry.credential_broker`.
+
+Supply an optional `admission` object keyed by stringified workflow file
+index to bind reviewed `events`, optional `push` branch and path filters,
+`workflow_dispatch`, `ref_guard`, `concurrency`, `fail_fast`, `permissions`,
+and `shadow_isolation` into `admission.json`. Set `shadow_isolation` to
+`true` whenever `permissions.packages` is `"write"` or a job row uses
+`image-builder`. The converter includes `admission.json` in the candidate
+digest and verifies it on `--verify`.
+
+This example assumes one Linux x64 job running cargo test --frozen.
+Replace the synthetic pins before review.
 
 ~~~json
 {"source":"REPLACE_WITH_PREVIEW_HASH","profiles":{"j0r0":{"version":1,"platform":"linux/amd64","image":"example/ci@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","tools":{"cargo":"1.92.0"},"inputs":["Cargo.lock"],"fixtures":[],"fetch_refs":[],"checks":[{"check_id":"unit","version":"1","argv":["cargo","test","--frozen"],"cwd":".","timeout":800}]}}}
