@@ -3744,7 +3744,9 @@ tx:blockerReviewChange a tx:PullRequest ;
 tx:history tx:includes tx:retrospectiveHistoryChange .
 
 tx:retrospectiveHistoryChange a tx:PullRequest ;
-    tx:number 753 ; tx:state "open" ;
+    tx:number 753 ; tx:state "merged" ;
+    tx:mergeCommit commit:1cd93088e8ed97cdee7271514b7a5550fd19c087 ;
+    tx:mergedAt "2026-12-24T09:07:48Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/753> ;
     rdfs:label "feat(agents): collect scoped retrospective evidence across attempts" ;
     tx:workItem "HR01" ;
@@ -3756,3 +3758,22 @@ tx:retrospectiveHistoryChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/6f825bdcbed85ecfa05b1a070db09da9daaedbcf/integrations/native-pool/retrospective_history.py>,
         <https://github.com/Epiphytic/tixology/blob/6f825bdcbed85ecfa05b1a070db09da9daaedbcf/qa/retrospective_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/6f825bdcbed85ecfa05b1a070db09da9daaedbcf/qa/test_retrospective_history.py> .
+
+tx:history tx:includes tx:retrospectiveReviewChange .
+
+tx:retrospectiveReviewChange a tx:PullRequest ;
+    tx:number 754 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/754> ;
+    rdfs:label "feat(agents): classify recurring harness friction from scoped history" ;
+    tx:workItem "HR02" ;
+    tx:follows tx:retrospectiveHistoryChange ;
+    tx:affects tx:observeScopedBuildActivity, tx:continuousOntologyReview, tx:boundCodexCommandActivity, tx:boundHostActivity, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 753. Retain recognized Tix subcommand labels for grouping while redacting arguments. Limit model input to anonymous summaries and responses to cause and confidence classifications. Handle corrections locally and keep evidence references, cost estimates, ranking and proposed fixes under deterministic control. Consolidate existing workspace artifact link comments within the specification statement limit." ;
+    tx:verification "python3 -B -m unittest discover -s qa -p 'test_retrospective*.py' passed 24 tests. The test_command_activity.py suite passed 11 tests. qa/retrospective_hosts.py exercised two attempts and 125 events with replay and scope denial on SQLite (0.815 seconds) and local workerd (0.289 seconds)." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/ff4364b462b062850ddc3caf9f10a4a58e029919/integrations/agent-turn/scripts/command_activity.py>,
+        <https://github.com/Epiphytic/tixology/blob/ff4364b462b062850ddc3caf9f10a4a58e029919/integrations/native-pool/retrospective_history.md>,
+        <https://github.com/Epiphytic/tixology/blob/ff4364b462b062850ddc3caf9f10a4a58e029919/integrations/native-pool/retrospective_history.py>,
+        <https://github.com/Epiphytic/tixology/blob/ff4364b462b062850ddc3caf9f10a4a58e029919/integrations/native-pool/retrospective_review.py>,
+        <https://github.com/Epiphytic/tixology/blob/ff4364b462b062850ddc3caf9f10a4a58e029919/qa/retrospective_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/ff4364b462b062850ddc3caf9f10a4a58e029919/qa/test_retrospective_history.py>,
+        <https://github.com/Epiphytic/tixology/blob/ff4364b462b062850ddc3caf9f10a4a58e029919/qa/test_retrospective_review.py> .
