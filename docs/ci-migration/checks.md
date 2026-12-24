@@ -29,22 +29,36 @@ combination. Every checkpoint timeout is at most 900 seconds.
 
 ## Explicit boundaries
 
-- The `actions-to-tix` converter renders **11 converted Linux executable rows**
-  (`quality` × 9 and Linux `rdf-preflight` × 2) into `ci.lock.json`,
-  `devcontainer.json`, and `source.json` profiles. Each rendered profile uses
-  direct argv with zero `python3 -c` shell wrappers and zero literal `$VAR`
-  arguments.
-- **Eight MCI-07 rows remain explicitly in `missing`** (unrendered):
-  - Five `darwin/arm64` native rows (`rdf-preflight` Apple targets × 2 and
-    `codex-native` × 3). Linux containers cannot substitute for native macOS
+- The `actions-to-tix` converter renders **0 MCI-07 executable rows**
+  (`profiles: {}`, zero unrunnable locks) and keeps **all 19 MCI-07 rows
+  explicitly in `missing`** with explicit `conversion_status` and
+  `blocking_reasons` on every catalog row (zero rows marked `converted`):
+  - **5 `missing_macos_native`**: `rdf-preflight` Apple targets × 2 and
+    `codex-native` × 3. Linux containers cannot substitute for native macOS
     execution or Rosetta checks.
-  - Three Linux rows (`smoke`, `install`, and `handoffs`) marked
-    `conversion_status: "missing_driver"`. They require reviewed self-contained
-    Python drivers that declare all script inputs, preserve `umask 0002`, handle
-    PR diff and environment requirements (`GIT_CONFIG_VALUE_0`,
+  - **3 `missing_driver`**: `smoke`, `install`, and `handoffs`. They require
+    reviewed self-contained Python drivers that declare all script inputs,
+    preserve `umask 0002`, handle PR diff and environment requirements
+    (`CARGO_BUILD_JOBS`, `PYTHONDONTWRITEBYTECODE`, `GIT_CONFIG_VALUE_0`,
     `TIX_RELEASE_VERSION`, `CARGO_TARGET_DIR`, `RUST_MANIFESTS`, `PYTHONPATH`,
     `RUNNER_TEMP`), share build artifacts inside a single check, and explicitly
     review any indirect `bash` or `dbus-run-session` keyring calls.
+  - **2 `missing_prebuilt_image`**: Linux `rdf-preflight` × 2. Stock
+    `ubuntu:22.04` lacks preinstalled `build-essential` and `rustup`/`rustc`
+    `1.100.1` under `network: none` and also lacks a full workspace input
+    snapshot.
+  - **1 `missing_container_options_and_history`**: `quality/unit-tests`. It
+    requires `--tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777`, a private temporary
+    `HOME` under `/root`, full `.git` history (`fetch-depth: 0`), a full
+    tracked workspace snapshot, and a vendored offline Cargo cache.
+  - **8 `missing_workspace_input_snapshot`**: the remaining Linux `quality/*`
+    rows (`conformance-worker`, `conformance-native`, `preview-native`, `lint`,
+    `preview-worker`, `parity`, `lean`, `profile`). They require a full tracked
+    workspace snapshot and vendored offline Cargo cache rather than a minimal
+    stub input list.
+- Any row ever added to `profiles` in the future is guarded against `python3 -c`
+  wrappers, `$VAR`, `${VAR}`, and `$(...)` in argv and verified to stage and
+  pass using only its declared `inputs`.
 - The `rdf-preflight` Linux jobs use Ubuntu 22.04 (`glibc` 2.35) with
   `ubuntu-apt` and `rustup-dist` fetch references for bootstrap dependencies.
 - The `codex-native` rows pin standalone Python `3.12.16` and Codex releases
@@ -72,7 +86,14 @@ combination. Every checkpoint timeout is at most 900 seconds.
   `test_native_pool_observer_restartability.py` runs). Catalog entries record
   direct command argv, `blocking_reasons`, and exact environment requirements
   using `<RUNNER_TEMP>`, `<CARGO_TARGET_DIR>`, and `<GITHUB_WORKSPACE>`
-  placeholders rather than unexpanded `$VAR` literals or `python3 -c` wrappers.
+  placeholders rather than unexpanded `$VAR`, `${VAR}`, or `$(...)` literals
+  or `python3 -c` wrappers: all 17 `smoke` checkpoints carry job-wide
+  `CARGO_BUILD_JOBS=2` and `PYTHONDONTWRITEBYTECODE=1`; the seven `install`
+  Python checks that set `PYTHONDONTWRITEBYTECODE=1` record it; `install`
+  records `TIX_RELEASE_VERSION=9.8.7` across its entire versioned step
+  including `install-cli-init-help`, `install-build-native`, and
+  `install-secret-service`; and all 14 `handoffs` checkpoints carry exported
+  `CARGO_TARGET_DIR=<RUNNER_TEMP>/handoff-target` and `RUNNER_TEMP`.
 - `load_sources` pins the exact SHA-256 digests of the three workflows and
   `rust-cache/action.yml` so step-command, concurrency, permission, or matrix
   edits fail `build_catalog` immediately.
@@ -140,8 +161,9 @@ uv run --no-project qa/ci_migration_checks_hosts.py
 ## Measured local qualification timings
 
 Measured on 2026-12-24 (ARM64 macOS, disposable local hosts, synthetic keys).
-These timings **predate this revision** (before moving `smoke`, `install`, and
-`handoffs` to `missing_driver` and tightening `tix_shadow_gate.py`):
+These timings **predate this revision** (before keeping all 19 MCI-07 rows in
+`missing`, expanding inherited env metadata, and tightening
+`tix_shadow_gate.py`):
 
 | Scenario | SQLite (`native`) ms | Local `workerd` ms |
 | --- | ---: | ---: |

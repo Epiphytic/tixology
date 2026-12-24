@@ -63,9 +63,22 @@ class ChecksCatalog(unittest.TestCase):
         macos_rows = [r for r in rows if r["platform"] == "darwin/arm64"]
         self.assertEqual(len(linux_rows), 14)
         self.assertEqual(len(macos_rows), 5)
-        self.assertEqual(len(catalog["converted_linux_check_ids"]), 11)
+        self.assertEqual(catalog["converted_linux_check_ids"], [])
         self.assertEqual(sorted(catalog["deferred_driver_check_ids"]), ["handoffs", "install", "smoke"])
         self.assertEqual(len(catalog["macos_native_check_ids"]), 5)
+        self.assertEqual(
+            {k: len(v) for k, v in catalog["missing_by_reason"].items()},
+            {
+                "missing_macos_native": 5,
+                "missing_driver": 3,
+                "missing_prebuilt_image": 2,
+                "missing_container_options_and_history": 1,
+                "missing_workspace_input_snapshot": 8,
+            },
+        )
+        self.assertEqual(sum(len(v) for v in catalog["missing_by_reason"].values()), 19)
+        self.assertTrue(all(r["conversion_status"] != "converted" for r in rows))
+        self.assertTrue(all(r.get("blocking_reasons") for r in rows))
 
         pools = catalog["pools"]
         self.assertEqual(
@@ -116,6 +129,12 @@ class ChecksCatalog(unittest.TestCase):
                 if row["job"] in ("smoke", "install", "handoffs"):
                     self.assertEqual(row["conversion_status"], "missing_driver")
                     self.assertTrue(row["blocking_reasons"])
+                if row["check_id"] == "quality/unit-tests":
+                    self.assertEqual(row["conversion_status"], "missing_container_options_and_history")
+                elif row["job"] == "quality":
+                    self.assertEqual(row["conversion_status"], "missing_workspace_input_snapshot")
+                if row["check_id"].startswith("rdf-preflight/") and row["platform"].startswith("linux/"):
+                    self.assertEqual(row["conversion_status"], "missing_prebuilt_image")
                 if row["check_id"] == "rdf-preflight/x86_64-apple-darwin":
                     self.assertTrue(row["step_conditions"]["rosetta_required"])
                 elif row["job"] == "rdf-preflight":
@@ -128,14 +147,22 @@ class ChecksCatalog(unittest.TestCase):
                     )
                     self.assertEqual(row["rust_cache"]["image"], row["image"])
 
-    def test_convert_skill_renders_11_linux_rows_and_excludes_8_missing_rows(self):
+    def test_convert_skill_keeps_all_19_mci07_rows_missing_with_zero_unrunnable_locks(self):
         report = checks.verify_conversion(ROOT)
         self.assertFalse(report["active"])
-        self.assertEqual(len(report["rendered_mci07_rows"]), 11)
-        self.assertEqual(len(report["macos_native_rows"]), 5)
-        self.assertEqual(len(report["deferred_driver_rows"]), 3)
-        mci07_missing = set(report["macos_native_rows"]) | set(report["deferred_driver_rows"])
-        self.assertEqual(len(mci07_missing), 8)
+        self.assertEqual(report["rendered_mci07_rows"], [])
+        self.assertEqual(
+            {k: len(v) for k, v in report["missing_by_reason"].items()},
+            {
+                "missing_macos_native": 5,
+                "missing_driver": 3,
+                "missing_prebuilt_image": 2,
+                "missing_container_options_and_history": 1,
+                "missing_workspace_input_snapshot": 8,
+            },
+        )
+        mci07_missing = set().union(*report["missing_by_reason"].values())
+        self.assertEqual(len(mci07_missing), 19)
         self.assertTrue(set(report["rendered_mci07_rows"]).isdisjoint(mci07_missing))
         self.assertTrue(mci07_missing.issubset(report["missing"]))
         self.assertEqual(len(report["digest"]), 64)
@@ -144,7 +171,7 @@ class ChecksCatalog(unittest.TestCase):
         self.assertEqual(report["waves_valid"], True)
 
     def test_no_python_c_wrappers_or_unexpanded_vars_in_rendered_or_catalog_argv(self):
-        var_re = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*")
+        var_re = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[^}]*\}|\()")
         catalog = checks.build_catalog(ROOT)
         for row in catalog["rows"]:
             for cp in row["checkpoints"]:
@@ -156,7 +183,20 @@ class ChecksCatalog(unittest.TestCase):
                     for arg in argv:
                         self.assertIsNone(var_re.search(arg))
 
-        # Also inspect rendered ci.lock.json files directly.
+        # Guard helper rejects python -c, $VAR, ${VAR}, and $(...) substitutions.
+        for bad_argv in (
+            ["python3", "-c", "print(1)"],
+            ["echo", "$FOO"],
+            ["echo", "${FOO}"],
+            ["echo", "$(id)"],
+        ):
+            with self.subTest(bad_argv=bad_argv):
+                with self.assertRaises(ValueError):
+                    checks._check_rendered_argv(
+                        "row/bad", {"plan": {"checks": [{"check_id": "bad", "argv": bad_argv}]}}
+                    )
+
+        # Also inspect any rendered ci.lock.json files and verify declared inputs suffice when staged.
         converter = ROOT / ".agents/skills/actions-to-tix/scripts/convert.py"
         with tempfile.TemporaryDirectory(prefix="tix-mci07-argv-") as tmp:
             work = Path(tmp)
@@ -164,7 +204,8 @@ class ChecksCatalog(unittest.TestCase):
                 subprocess.check_output([sys.executable, "-I", "-B", str(converter), str(ROOT)], cwd=work, text=True)
             )
             built = checks.build_convert_policy(ROOT, preview)
-            self.assertEqual(len(built["rendered_mci07_rows"]), 11)
+            self.assertEqual(built["policy"]["profiles"], {})
+            self.assertEqual(built["rendered_mci07_rows"], [])
             policy_path = work / "policy.json"
             out_dir = work / "candidate"
             policy_path.write_text(json.dumps(built["policy"], sort_keys=True))
@@ -174,15 +215,16 @@ class ChecksCatalog(unittest.TestCase):
             )
             for row_key in built["rendered_mci07_rows"]:
                 lock_doc = json.loads((out_dir / row_key / "ci.lock.json").read_text())
-                rendered_checks = lock_doc["plan"]["checks"]
-                self.assertTrue(rendered_checks)
-                for check in rendered_checks:
-                    argv = check["argv"]
-                    self.assertFalse(
-                        len(argv) >= 2 and Path(argv[0]).name.startswith("python") and "-c" in argv[1:]
-                    )
-                    for arg in argv:
-                        self.assertIsNone(var_re.search(arg))
+                checks._check_rendered_argv(row_key, lock_doc)
+                declared_inputs = [entry["path"] for entry in lock_doc["inputs"]]
+                stage = work / f"stage-{row_key.replace('/', '_')}"
+                stage.mkdir(parents=True, exist_ok=True)
+                for rel in declared_inputs:
+                    dst = stage / rel
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    dst.write_bytes((ROOT / rel).read_bytes())
+                for check in lock_doc["plan"]["checks"]:
+                    subprocess.run(check["argv"], cwd=stage / check.get("cwd", "."), check=True)
 
     def test_drift_detection_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -286,6 +328,9 @@ class ChecksCatalog(unittest.TestCase):
 
         # Verify complete env requirement metadata on deferred driver rows
         smoke_reqs = by_id["smoke"]["checkpoint_requirements"]
+        for cp in by_id["smoke"]["checkpoints"]:
+            self.assertEqual(smoke_reqs[cp["check_id"]]["env"]["CARGO_BUILD_JOBS"], "2")
+            self.assertEqual(smoke_reqs[cp["check_id"]]["env"]["PYTHONDONTWRITEBYTECODE"], "1")
         self.assertEqual(smoke_reqs["smoke-release-scripts"]["env"]["PYTHONPATH"], ".github/scripts")
         self.assertEqual(smoke_reqs["smoke-release-scripts"]["umask"], "0002")
         self.assertEqual(smoke_reqs["smoke-check-rust"]["env"]["RUST_MANIFESTS"], "steps.changed.outputs.rust")
@@ -295,16 +340,28 @@ class ChecksCatalog(unittest.TestCase):
         self.assertIn("GIT_CONFIG_VALUE_0", install_reqs["install-ci-scripts"]["env"])
         self.assertIn("GIT_CONFIG_VALUE_0", install_reqs["install-verify-dep-info"]["env"])
         self.assertEqual(install_reqs["install-verify-dep-info"]["env"]["GIT_CONFIG_KEY_0"], "safe.directory")
+        for cp_id in (
+            "install-ci-scripts",
+            "install-cloudflare-tests",
+            "install-keychain-fixture",
+            "install-phased-worker",
+            "install-agent-turn",
+            "install-agent-activity",
+            "install-command-activity",
+        ):
+            self.assertEqual(install_reqs[cp_id]["env"]["PYTHONDONTWRITEBYTECODE"], "1")
         for cp_id in ("install-workflow-tests", "install-cli-workflow-tests", "install-cargo-install", "install-build-release-cli"):
             self.assertEqual(install_reqs[cp_id]["env"]["TIX_RELEASE_VERSION"], "9.8.7")
             self.assertIn("CARGO_TARGET_DIR", install_reqs[cp_id]["env"])
-        for cp_id in ("install-cli-tix-version", "install-cli-tixology-version", "install-cli-init-help", "install-secret-service", "install-double-tix-init"):
+        for cp_id in ("install-cli-tix-version", "install-cli-tixology-version", "install-cli-init-help", "install-build-native", "install-secret-service"):
+            self.assertEqual(install_reqs[cp_id]["env"]["TIX_RELEASE_VERSION"], "9.8.7")
             self.assertIn("RUNNER_TEMP", install_reqs[cp_id]["env"])
+        self.assertIn("RUNNER_TEMP", install_reqs["install-double-tix-init"]["env"])
 
         handoffs_reqs = by_id["handoffs"]["checkpoint_requirements"]
-        for cp_id in ("handoffs-build-cli", "handoffs-ordinary-handoff", "handoffs-observer-restartability-native", "handoffs-observer-restartability-workerd"):
-            self.assertIn("CARGO_TARGET_DIR", handoffs_reqs[cp_id]["env"])
-            self.assertIn("RUNNER_TEMP", handoffs_reqs[cp_id]["env"])
+        for cp in by_id["handoffs"]["checkpoints"]:
+            self.assertEqual(handoffs_reqs[cp["check_id"]]["env"]["CARGO_TARGET_DIR"], "<RUNNER_TEMP>/handoff-target")
+            self.assertEqual(handoffs_reqs[cp["check_id"]]["env"]["RUNNER_TEMP"], "<RUNNER_TEMP>")
 
     def test_cli_catalog_and_verify_conversion(self):
         script = Path(__file__).with_name("checks.py")

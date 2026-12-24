@@ -62,6 +62,29 @@ EXPECTED_QUALITY_SUITES = {
     "profile",
 }
 DEFERRED_DRIVER_JOBS = ("smoke", "install", "handoffs")
+MISSING_REASONS_ORDER = (
+    "missing_macos_native",
+    "missing_driver",
+    "missing_prebuilt_image",
+    "missing_container_options_and_history",
+    "missing_workspace_input_snapshot",
+)
+EXPECTED_MISSING_COUNTS = {
+    "missing_macos_native": 5,
+    "missing_driver": 3,
+    "missing_prebuilt_image": 2,
+    "missing_container_options_and_history": 1,
+    "missing_workspace_input_snapshot": 8,
+}
+UNEXPANDED_VAR_RE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[^}]*\}|\()")
+SMOKE_JOB_ENV = {
+    "CARGO_BUILD_JOBS": "2",
+    "PYTHONDONTWRITEBYTECODE": "1",
+}
+HANDOFFS_JOB_ENV = {
+    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/handoff-target",
+    "RUNNER_TEMP": "<RUNNER_TEMP>",
+}
 EXPECTED_RDF_TARGETS = {
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
@@ -510,8 +533,7 @@ def build_catalog(root):
         "checkpoint_requirements": {
             "smoke-plan-inventory": {
                 "env": {
-                    "CARGO_BUILD_JOBS": "2",
-                    "PYTHONDONTWRITEBYTECODE": "1",
+                    **SMOKE_JOB_ENV,
                     "GIT_CONFIG_COUNT": "1",
                     "GIT_CONFIG_KEY_0": "safe.directory",
                     "GIT_CONFIG_VALUE_0": "<GITHUB_WORKSPACE>",
@@ -520,20 +542,53 @@ def build_catalog(root):
                     "GITHUB_OUTPUT": "<GITHUB_OUTPUT>",
                 },
             },
+            "smoke-composable-plan": {"env": dict(SMOKE_JOB_ENV)},
+            "smoke-assignment-inventory": {"env": dict(SMOKE_JOB_ENV)},
+            "smoke-assignment-telemetry": {"env": dict(SMOKE_JOB_ENV)},
+            "smoke-ontology-batch": {"env": dict(SMOKE_JOB_ENV)},
+            "smoke-ontology-capacity": {"env": dict(SMOKE_JOB_ENV)},
             "smoke-release-scripts": {
                 "condition": "steps.changed.outputs.release == 'true'",
-                "env": {"PYTHONPATH": ".github/scripts", "PYTHONDONTWRITEBYTECODE": "1"},
+                "env": {**SMOKE_JOB_ENV, "PYTHONPATH": ".github/scripts"},
                 "umask": "0002",
             },
-            "smoke-plugin-discovery": {"condition": "steps.changed.outputs.plugin == 'true'", "umask": "0002"},
-            "smoke-phased-worker": {"condition": "steps.changed.outputs.plugin == 'true'", "umask": "0002"},
-            "smoke-stop-supervisor": {"condition": "steps.changed.outputs.plugin == 'true'", "umask": "0002"},
-            "smoke-host-lifecycle": {"condition": "steps.changed.outputs.plugin == 'true'", "umask": "0002"},
-            "smoke-other-host-lifecycle": {"condition": "steps.changed.outputs.plugin == 'true'", "umask": "0002"},
-            "smoke-agent-turn": {"condition": "steps.changed.outputs.plugin == 'true'", "umask": "0002"},
+            "smoke-ci-fixtures": {"env": dict(SMOKE_JOB_ENV)},
+            "smoke-ci-qualification": {"env": dict(SMOKE_JOB_ENV)},
+            "smoke-ci-setup": {"env": dict(SMOKE_JOB_ENV)},
+            "smoke-plugin-discovery": {
+                "condition": "steps.changed.outputs.plugin == 'true'",
+                "env": dict(SMOKE_JOB_ENV),
+                "umask": "0002",
+            },
+            "smoke-phased-worker": {
+                "condition": "steps.changed.outputs.plugin == 'true'",
+                "env": dict(SMOKE_JOB_ENV),
+                "umask": "0002",
+            },
+            "smoke-stop-supervisor": {
+                "condition": "steps.changed.outputs.plugin == 'true'",
+                "env": dict(SMOKE_JOB_ENV),
+                "umask": "0002",
+            },
+            "smoke-host-lifecycle": {
+                "condition": "steps.changed.outputs.plugin == 'true'",
+                "env": dict(SMOKE_JOB_ENV),
+                "umask": "0002",
+            },
+            "smoke-other-host-lifecycle": {
+                "condition": "steps.changed.outputs.plugin == 'true'",
+                "env": dict(SMOKE_JOB_ENV),
+                "umask": "0002",
+            },
+            "smoke-agent-turn": {
+                "condition": "steps.changed.outputs.plugin == 'true'",
+                "env": dict(SMOKE_JOB_ENV),
+                "umask": "0002",
+            },
             "smoke-check-rust": {
                 "condition": "steps.changed.outputs.rust != ''",
                 "env": {
+                    **SMOKE_JOB_ENV,
                     "RUST_MANIFESTS": "steps.changed.outputs.rust",
                     "CARGO_TARGET_DIR": "<RUNNER_TEMP>/pr-smoke-target",
                     "RUNNER_TEMP": "<RUNNER_TEMP>",
@@ -556,11 +611,24 @@ def build_catalog(root):
             platform = "linux/arm64"
             fetch_depth = 0
             prereqs = ["private_home_root", "tmpfs_tmp_rw_exec_nosuid_nodev_1777", "full_git_history"]
+            conversion_status = "missing_container_options_and_history"
+            blocking_reasons = [
+                "tmpfs_tmp_mount_required",
+                "private_home_root_required",
+                "full_git_history_required",
+                "missing_workspace_input_snapshot",
+                "missing_vendored_cargo_cache",
+            ]
         elif labels == LINUX_ARM_LABELS:
             pool_id = "quality-linux-arm64"
             platform = "linux/arm64"
             fetch_depth = 1
             prereqs = ["git_safe_directory"]
+            conversion_status = "missing_workspace_input_snapshot"
+            blocking_reasons = [
+                "missing_workspace_input_snapshot",
+                "missing_vendored_cargo_cache",
+            ]
         else:
             pool_id = "phase-linux-amd64"
             platform = "linux/amd64"
@@ -568,6 +636,11 @@ def build_catalog(root):
             prereqs = ["git_safe_directory"]
             if suite == "lean":
                 prereqs.append("lean_4_36_0")
+            conversion_status = "missing_workspace_input_snapshot"
+            blocking_reasons = [
+                "missing_workspace_input_snapshot",
+                "missing_vendored_cargo_cache",
+            ]
         add_row({
             "check_id": f"quality/{suite}",
             "gate_family": _gate_family_for_suite(suite),
@@ -591,7 +664,8 @@ def build_catalog(root):
             "fail_fast": False,
             "concurrency": {"group": "phase-suite-<run>-<attempt>", "cancel_attempt_1": False},
             "timeout_minutes": 90,
-            "conversion_status": "converted",
+            "conversion_status": conversion_status,
+            "blocking_reasons": blocking_reasons,
             "host_prerequisites": prereqs,
             "step_conditions": {"always_report_and_upload": True, "extract_profile_p95": suite == "profile"},
             "fetch_refs": [],
@@ -796,15 +870,18 @@ def build_catalog(root):
         "checkpoint_requirements": {
             "install-ci-scripts": {
                 "env": {
+                    "PYTHONDONTWRITEBYTECODE": "1",
                     "GIT_CONFIG_COUNT": "1",
                     "GIT_CONFIG_KEY_0": "safe.directory",
                     "GIT_CONFIG_VALUE_0": "<GITHUB_WORKSPACE>",
                 },
             },
-            "install-phased-worker": {"umask": "0002"},
-            "install-agent-turn": {"umask": "0002"},
-            "install-agent-activity": {"umask": "0002"},
-            "install-command-activity": {"umask": "0002"},
+            "install-cloudflare-tests": {"env": {"PYTHONDONTWRITEBYTECODE": "1"}},
+            "install-keychain-fixture": {"env": {"PYTHONDONTWRITEBYTECODE": "1"}},
+            "install-phased-worker": {"env": {"PYTHONDONTWRITEBYTECODE": "1"}, "umask": "0002"},
+            "install-agent-turn": {"env": {"PYTHONDONTWRITEBYTECODE": "1"}, "umask": "0002"},
+            "install-agent-activity": {"env": {"PYTHONDONTWRITEBYTECODE": "1"}, "umask": "0002"},
+            "install-command-activity": {"env": {"PYTHONDONTWRITEBYTECODE": "1"}, "umask": "0002"},
             "install-installer-script": {"wrapper": "bash"},
             "install-workflow-tests": {
                 "env": {
@@ -857,12 +934,15 @@ def build_catalog(root):
                 "expected_stdout": "tixology 9.8.7",
             },
             "install-cli-init-help": {
-                "env": {"RUNNER_TEMP": "<RUNNER_TEMP>"},
+                "env": {"TIX_RELEASE_VERSION": "9.8.7", "RUNNER_TEMP": "<RUNNER_TEMP>"},
                 "cwd_note": "<RUNNER_TEMP>",
+            },
+            "install-build-native": {
+                "env": {"TIX_RELEASE_VERSION": "9.8.7", "RUNNER_TEMP": "<RUNNER_TEMP>"},
             },
             "install-secret-service": {
                 "wrapper": "bash",
-                "env": {"RUNNER_TEMP": "<RUNNER_TEMP>"},
+                "env": {"TIX_RELEASE_VERSION": "9.8.7", "RUNNER_TEMP": "<RUNNER_TEMP>"},
                 "args_note": "first arg at <RUNNER_TEMP>/cli/bin/tix",
             },
             "install-double-tix-init": {
@@ -931,7 +1011,20 @@ def build_catalog(root):
             "fail_fast": False,
             "concurrency": {"group": "release-checks-rerun-<run>-<attempt>", "cancel_attempt_1": False},
             "timeout_minutes": 45,
-            "conversion_status": "converted" if is_linux else "missing_macos_native",
+            "conversion_status": "missing_prebuilt_image" if is_linux else "missing_macos_native",
+            "blocking_reasons": (
+                [
+                    "stock_ubuntu_lacks_build_essential_and_rustc_1_100_1",
+                    "network_none_forbids_apt_and_rustup",
+                    "missing_workspace_input_snapshot",
+                ]
+                if is_linux
+                else (
+                    ["macos_native_host_required", "rosetta_x86_64", "rustup_toolchain_fetch"]
+                    if target == "x86_64-apple-darwin"
+                    else ["macos_native_host_required", "rustup_toolchain_fetch"]
+                )
+            ),
             "host_prerequisites": prereqs,
             "step_conditions": {
                 "install_linux_deps": is_linux,
@@ -1055,6 +1148,15 @@ def build_catalog(root):
             "concurrency": {"group": "release-checks-rerun-<run>-<attempt>", "cancel_attempt_1": False},
             "timeout_minutes": 18,
             "conversion_status": "missing_macos_native",
+            "blocking_reasons": (
+                [
+                    "macos_native_host_required",
+                    "pinned_python_and_codex_fetch",
+                    "pinned_terminal_wheels_fetch",
+                ]
+                if is_marketplace
+                else ["macos_native_host_required", "pinned_python_and_codex_fetch"]
+            ),
             "host_prerequisites": ["apple_silicon_host", "full_git_history", "disposable_terminal"],
             "step_conditions": {"codex_hook_marketplace_native": is_marketplace},
             "pinned_inputs": {
@@ -1209,50 +1311,40 @@ def build_catalog(root):
             },
         ],
         "checkpoint_requirements": {
-            "handoffs-build-cli": {
-                "env": {
-                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/handoff-target",
-                    "RUNNER_TEMP": "<RUNNER_TEMP>",
-                },
-            },
-            "handoffs-build-native": {
-                "env": {
-                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/handoff-target",
-                    "RUNNER_TEMP": "<RUNNER_TEMP>",
-                },
-            },
-            "handoffs-build-worker": {
-                "env": {
-                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/handoff-target",
-                    "RUNNER_TEMP": "<RUNNER_TEMP>",
-                },
-            },
+            "handoffs-build-cli": {"env": dict(HANDOFFS_JOB_ENV)},
+            "handoffs-build-native": {"env": dict(HANDOFFS_JOB_ENV)},
+            "handoffs-build-worker": {"env": dict(HANDOFFS_JOB_ENV)},
+            "handoffs-live-codex-credentials": {"env": dict(HANDOFFS_JOB_ENV)},
+            "handoffs-phased-worker": {"env": dict(HANDOFFS_JOB_ENV)},
+            "handoffs-codex-hook-upgrade": {"env": dict(HANDOFFS_JOB_ENV)},
+            "handoffs-assignment-upgrade": {"env": dict(HANDOFFS_JOB_ENV)},
+            "handoffs-agent-turn": {"env": dict(HANDOFFS_JOB_ENV)},
+            "handoffs-agent-activity": {"env": dict(HANDOFFS_JOB_ENV)},
+            "handoffs-command-activity": {"env": dict(HANDOFFS_JOB_ENV)},
             "handoffs-ordinary-handoff": {
                 "wrapper": "bash",
-                "env": {
-                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/handoff-target",
-                    "RUNNER_TEMP": "<RUNNER_TEMP>",
-                },
+                "env": dict(HANDOFFS_JOB_ENV),
                 "args_note": "<CARGO_TARGET_DIR>/debug/tix <CARGO_TARGET_DIR>/debug/tixology-native",
             },
+            "handoffs-observer-stop-gate": {"env": dict(HANDOFFS_JOB_ENV)},
             "handoffs-observer-restartability-native": {
-                "env": {
-                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/handoff-target",
-                    "RUNNER_TEMP": "<RUNNER_TEMP>",
-                },
+                "env": dict(HANDOFFS_JOB_ENV),
                 "args_note": "--cli <CARGO_TARGET_DIR>/debug/tix --native-executable <CARGO_TARGET_DIR>/debug/tixology-native",
             },
             "handoffs-observer-restartability-workerd": {
-                "env": {
-                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/handoff-target",
-                    "RUNNER_TEMP": "<RUNNER_TEMP>",
-                },
+                "env": dict(HANDOFFS_JOB_ENV),
                 "args_note": "--cli <CARGO_TARGET_DIR>/debug/tix",
             },
         },
         "log_contract": {"streams": ["stdout", "stderr"], "error_tail_limit": 10},
         "artifact_contract": None,
     })
+
+    missing_by_reason = {reason: [] for reason in MISSING_REASONS_ORDER}
+    for row in rows:
+        missing_by_reason[row["conversion_status"]].append(row["check_id"])
+    for reason in MISSING_REASONS_ORDER:
+        missing_by_reason[reason].sort()
 
     return {
         "schema": "mci-07-checks-v1",
@@ -1262,16 +1354,13 @@ def build_catalog(root):
         "reusable_calls": reusable_calls,
         "rows": rows,
         "pools": pools,
-        "converted_linux_check_ids": [
-            r["check_id"]
-            for r in rows
-            if r["platform"].startswith("linux/") and r["job"] not in DEFERRED_DRIVER_JOBS
-        ],
+        "converted_linux_check_ids": [],
         "deferred_driver_check_ids": [
             r["check_id"] for r in rows if r["job"] in DEFERRED_DRIVER_JOBS
         ],
         "macos_native_check_ids": [r["check_id"] for r in rows if r["platform"] == "darwin/arm64"],
         "linux_check_ids": [r["check_id"] for r in rows if r["platform"].startswith("linux/")],
+        "missing_by_reason": missing_by_reason,
     }
 
 
@@ -1320,7 +1409,7 @@ def _row_inputs(row):
 
 
 def build_convert_policy(root, preview):
-    """Map converted MCI-07 Linux rows to actions-to-tix profiles; leave macOS and driver-blocked rows missing."""
+    """Keep all 19 MCI-07 rows honestly in missing with blocking reasons (zero unrunnable locks)."""
     catalog = build_catalog(root)
     digest_to_file = {entry["sha256"]: idx for idx, entry in enumerate(preview["files"])}
     path_to_file = {}
@@ -1330,8 +1419,7 @@ def build_convert_policy(root, preview):
         path_to_file[rel] = digest_to_file[file_sha]
 
     profiles = {}
-    macos_native_rows = []
-    deferred_driver_rows = []
+    missing_by_reason = {reason: [] for reason in MISSING_REASONS_ORDER}
     for row in catalog["rows"]:
         file_idx = path_to_file[row["workflow_path"]]
         job_matches = [
@@ -1348,41 +1436,29 @@ def build_convert_policy(root, preview):
         _require(len(row_matches) == 1, f"ambiguous matrix row match for {row['check_id']}")
         row_key = row_matches[0]
 
-        if row["platform"] == "darwin/arm64":
-            macos_native_rows.append(row_key)
-            continue
-        if row["job"] in DEFERRED_DRIVER_JOBS:
-            deferred_driver_rows.append(row_key)
-            continue
+        status = row["conversion_status"]
+        _require(status in missing_by_reason, f"unexpected conversion_status for {row['check_id']}: {status}")
+        _require(bool(row.get("blocking_reasons")), f"missing blocking_reasons for {row['check_id']}")
+        missing_by_reason[status].append(row_key)
 
-        if row["lock_image"] == IMAGE_AMD64:
-            tools = dict(CI_TOOLS_AMD64)
-        elif row["lock_image"] == IMAGE_ARM64:
-            tools = dict(CI_TOOLS_BASE)
-        else:
-            tools = dict(UBUNTU_2204_TOOLS)
-
-        profiles[row_key] = {
-            "version": 1,
-            "platform": row["platform"],
-            "image": row["lock_image"],
-            "tools": tools,
-            "inputs": _row_inputs(row),
-            "fixtures": [],
-            "fetch_refs": list(row["fetch_refs"]),
-            "checks": [dict(cp) for cp in row["checkpoints"]],
-        }
+    for reason in MISSING_REASONS_ORDER:
+        missing_by_reason[reason].sort()
 
     return {
         "policy": {"source": preview["source"], "profiles": profiles},
         "rendered_mci07_rows": sorted(profiles),
-        "macos_native_rows": sorted(macos_native_rows),
-        "deferred_driver_rows": sorted(deferred_driver_rows),
+        "missing_by_reason": missing_by_reason,
+        "macos_native_rows": list(missing_by_reason["missing_macos_native"]),
+        "deferred_driver_rows": list(missing_by_reason["missing_driver"]),
+        "prebuilt_image_rows": list(missing_by_reason["missing_prebuilt_image"]),
+        "container_options_and_history_rows": list(
+            missing_by_reason["missing_container_options_and_history"]
+        ),
+        "workspace_input_snapshot_rows": list(missing_by_reason["missing_workspace_input_snapshot"]),
     }
 
 
 def _check_rendered_argv(row_key, lock_doc):
-    var_re = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*")
     rendered_checks = lock_doc["plan"]["checks"]
     _require(rendered_checks, f"rendered profile {row_key} has no checks")
     for check in rendered_checks:
@@ -1393,8 +1469,8 @@ def _check_rendered_argv(row_key, lock_doc):
         )
         for arg in argv:
             _require(
-                var_re.search(arg) is None,
-                f"rendered check {row_key}/{check.get('check_id')} contains unexpanded variable: {arg}",
+                UNEXPANDED_VAR_RE.search(arg) is None,
+                f"rendered check {row_key}/{check.get('check_id')} contains unexpanded variable or command substitution: {arg}",
             )
 
 
@@ -1451,30 +1527,31 @@ def verify_conversion(root):
         )
         tamper_rejected = tamper.returncode != 0
 
-        # Ensure expected MCI-07 split: 11 rendered Linux rows and 8 missing (5 macOS + 3 Linux driver-blocked)
+        # Ensure zero unrunnable locks are rendered and all 19 MCI-07 rows appear in missing.
         _require(
-            len(built["rendered_mci07_rows"]) == 11,
-            f"expected 11 rendered MCI-07 rows, got {len(built['rendered_mci07_rows'])}",
+            built["policy"]["profiles"] == {} and built["rendered_mci07_rows"] == [],
+            f"expected 0 rendered MCI-07 rows, got {len(built['rendered_mci07_rows'])}",
         )
-        _require(
-            len(built["macos_native_rows"]) == 5,
-            f"expected 5 macOS native rows, got {len(built['macos_native_rows'])}",
-        )
-        _require(
-            len(built["deferred_driver_rows"]) == 3,
-            f"expected 3 deferred Linux driver rows, got {len(built['deferred_driver_rows'])}",
-        )
+        all_mci07_missing = set()
+        for reason, expected_count in EXPECTED_MISSING_COUNTS.items():
+            rows_for_reason = built["missing_by_reason"][reason]
+            _require(
+                len(rows_for_reason) == expected_count,
+                f"expected {expected_count} rows for {reason}, got {len(rows_for_reason)}",
+            )
+            _require(
+                all_mci07_missing.isdisjoint(rows_for_reason),
+                f"duplicate row classification in {reason}",
+            )
+            all_mci07_missing.update(rows_for_reason)
+        _require(len(all_mci07_missing) == 19, f"expected 19 missing MCI-07 rows, got {len(all_mci07_missing)}")
         missing_set = set(plan["missing"])
         _require(
-            set(built["macos_native_rows"]) <= missing_set,
-            "macOS native rows missing from convert.py missing list",
-        )
-        _require(
-            set(built["deferred_driver_rows"]) <= missing_set,
-            "deferred Linux driver rows missing from convert.py missing list",
+            all_mci07_missing <= missing_set,
+            "not all 19 MCI-07 rows appear in convert.py missing list",
         )
 
-        # Ensure every rendered Linux row wrote valid ci.lock.json, devcontainer.json, source.json
+        # If any row is ever rendered in profiles, verify its lockfiles and argv hygiene.
         for row_key in built["rendered_mci07_rows"]:
             for name in ("ci.lock.json", "devcontainer.json", "source.json"):
                 _require((out_dir / row_key / name).is_file(), f"missing {row_key}/{name}")
@@ -1489,8 +1566,12 @@ def verify_conversion(root):
             "digest": plan["digest"],
             "waves_valid": bool(plan["waves"]),
             "rendered_mci07_rows": built["rendered_mci07_rows"],
+            "missing_by_reason": built["missing_by_reason"],
             "macos_native_rows": built["macos_native_rows"],
             "deferred_driver_rows": built["deferred_driver_rows"],
+            "prebuilt_image_rows": built["prebuilt_image_rows"],
+            "container_options_and_history_rows": built["container_options_and_history_rows"],
+            "workspace_input_snapshot_rows": built["workspace_input_snapshot_rows"],
             "missing": plan["missing"],
             "verified": True,
             "tamper_rejected": tamper_rejected,
