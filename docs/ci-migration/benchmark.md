@@ -203,3 +203,37 @@ with the meter and period checked against any available events. A partial
 chain can still have measured occupancy. Unknown slots count attempts
 without usable quantity, including invalid attempts. Never extrapolate
 from the subtotal to a full trial or infer zero cost from absent samples.
+
+### Export the scheduler inventory
+
+Use a trusted checkout and a configured read-only Tix profile. Quiesce the
+trial first. Restrict the trial to one project, one request and one eligible
+listener across the entire trial, including retries and restarts. The API
+does not identify the listener in this export. If other listeners could have
+claimed the work, do not attribute the result to a particular listener.
+
+~~~sh
+python3 -B docs/ci-migration/claims.py "$PROJECT" "$TICKET" "$REQUEST" "$INVENTORY"
+~~~
+
+Supply the full request ID and a new output path inside a private directory.
+The command reads the immutable request and plan, walks every page of
+attempts and checks that dispatch claim IDs stayed stable. It prints the inventory
+SHA-256 after writing a mode 0600 file. Record that digest independently in
+the trial manifest. Run the reconciliation command above with the recorded
+digest and a snapshot covering the same request.
+
+The paginated attempts API returns integer `listener_claimed` from assignment
+existence. A manual attempt, an older server without this field, a missing
+retry, a leased or running check, a changed claim or an empty inventory stops export. Never filter
+out failures to get a successful export. A queued check without an attempt
+does not count as a reservation. This snapshot covers attempts through the
+last read. Repeat with a new output path if the trial resumes. Continue to
+verify receipts separately.
+
+To exercise retries across pages on disposable SQLite and local workerd,
+run the host harness from the repository root with the QA toolchain installed.
+
+~~~sh
+PYTHONPATH=crates/native/scripts:docs/checks python3 -BS qa/ticket_ci_hosts.py
+~~~

@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 import subprocess
 import sqlite3
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
@@ -95,6 +96,7 @@ def exercise(origin, signer, assignment_signer):
         send("POST", f"{attempts}/{run}", {"state": "timeout", "generation": attempt})
     page = send("GET", attempts + "?limit=1")
     assert page["attempts"][0]["state"] == "timeout"
+    assert page["attempts"][0]["listener_claimed"] == 0
     page = send("GET", attempts + f'?limit=1&after={page["next_cursor"]}')
     assert page["attempts"][0]["run_id"] == "run-2" and page["next_cursor"] is None
     send("POST", detail + "/runs", {}, expect=503)
@@ -206,6 +208,7 @@ def dispatch_claims(send, assignment_signer, execution):
     detail = "/tasks/task/ci/requests/" + offer["request"]["request_id"]
     attempt = detail + "/attempts/" + assignment["run"]
     assert send("GET", attempt)["state"] == "leased"
+    assert send("GET", detail + "/attempts")["attempts"][0]["listener_claimed"] == 1
     send("POST", attempt, {"state": "running", "generation": 1}, expect=403)
     send("POST", "/ci/update", {"run_id": assignment["run"], "state": "running", "generation": 1},
          actor=2)
@@ -256,6 +259,17 @@ def recover_dispatch(origin, signer, assignment_signer, recovery):
     send("POST", "/ci/update", {"run_id": retry["assignment"]["run"], "state": "infrastructure_error",
                                  "generation": 2}, actor=2, expect=409)
     assert send("POST", "/ci/ready", next_ready, actor=2)["assignment"] is None
+
+    sys.path.insert(0, str(ROOT/"docs/ci-migration"))
+    from claims import collect
+    from observations import reconcile
+    before = monotonic()
+    pins = collect(lambda path: send("GET", path), "ci-fixture", "task",
+                   offer["request"]["request_id"], page_size=1)
+    assert [json.loads(line)["job"] for line in pins] == [
+        item["assignment"]["run"] for item in (offer, retry, last)]
+    assert reconcile(pins, [], [])["missing"] == 3
+    print(f"3 claims including retries reconciled in {monotonic()-before:.3f}s", flush=True)
 
     stopping = {**registration, "generation": 3, "lease_seconds": 60}
     send("POST", "/ci/listeners", stopping)

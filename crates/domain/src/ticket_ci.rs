@@ -488,7 +488,9 @@ impl Operation<'_> {
     fn list_ci_attempts(&self, request: &str) -> Result<Value, Failure> {
         let (after, limit) = page(&self.req.route, 50, 100)?;
         let mut rows = self.query(
-            &format!("SELECT r.sequence,{ATTEMPT_FIELDS} FROM ticket_ci_runs r JOIN ticket_ci_run_transitions s USING(run_id)
+            &format!("SELECT r.sequence,{ATTEMPT_FIELDS},
+                EXISTS(SELECT 1 FROM ticket_ci_assignments a WHERE a.run_id=r.run_id) AS listener_claimed
+                FROM ticket_ci_runs r JOIN ticket_ci_run_transitions s USING(run_id)
                 WHERE r.request_id=?1 AND r.sequence>?2 AND s.step=(SELECT max(step) FROM ticket_ci_run_transitions WHERE run_id=r.run_id)
                 ORDER BY r.sequence LIMIT ?3"),
             &[json!(request), json!(after), json!(limit + 1)],
