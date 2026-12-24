@@ -1,6 +1,6 @@
 ARG TARGETARCH
-FROM ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a AS ci-arm64
-FROM ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d AS ci-amd64
+FROM ghcr.io/epiphytic/tixology-ci@sha256:c9b2a8f2074224c8808e58552d40485631021f225555e9a773bb7f0f5874158f AS ci-arm64
+FROM ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8 AS ci-amd64
 FROM ci-${TARGETARCH}
 USER root
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]

@@ -33,7 +33,7 @@ class AssignmentTelemetry(unittest.TestCase):
         plugin = Path(subject.__file__).resolve().parent.parent
         versions = [json.loads((plugin / manifest).read_text())['version']
                     for manifest in ('plugin.json', '.claude-plugin/plugin.json')]
-        self.assertEqual(versions, ['0.35.7', '0.35.7'])
+        self.assertEqual(versions, ['0.35.8', '0.35.8'])
 
     def test_trace_gaps_ignore_other_assignments_but_keep_same_run_mismatches(self):
         with tempfile.TemporaryDirectory() as root:
