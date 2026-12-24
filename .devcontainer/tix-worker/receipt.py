@@ -33,7 +33,7 @@ def digest(data):
 def validate(pin):
     if (not isinstance(pin, str) or not re.fullmatch(r"ssh-ed25519 [A-Za-z0-9+/]{68}", pin)
             or not base64.b64decode(pin.split()[1]).startswith(b"\0\0\0\x0bssh-ed25519\0\0\0 ")):
-        raise ValueError("expected pinned SSH Ed25519 result public key")
+        raise ValueError("receipt_invalid")
 
 
 def statement(args, data):
@@ -90,12 +90,13 @@ def exchange(command, data, timeout=150):
                 while poll.select(max(0, deadline-time.monotonic())):
                     part = child.stdout.read(MAX_RESPONSE+1)
                     if not part:
-                        if child.wait(timeout=max(0, deadline-time.monotonic())):
-                            raise ValueError("worker dispatch failed")
+                        status = child.wait(timeout=max(0, deadline-time.monotonic()))
+                        if status:
+                            raise ValueError("ssh_unavailable" if status == 255 else "worker_failed")
                         return bytes(reply)
                     reply.extend(part)
                     if len(reply) > MAX_RESPONSE:
-                        raise ValueError("oversized worker response")
+                        raise ValueError("receipt_invalid")
                 raise subprocess.TimeoutExpired(command, timeout)
             finally:
                 if child.poll() is None:
@@ -110,7 +111,10 @@ def request(ssh, data, image, rust, policy):
     body = statement(args, data)
     remote = ["python3", "-IB", ".local/lib/tix-worker/receipt.py", *args]
     signature = exchange([*ssh, shlex.join(remote)], data)
-    verify(pin, body, signature)
+    try:
+        verify(pin, body, signature)
+    except ValueError:
+        raise ValueError("receipt_invalid") from None
     return canonical(dict(statement=body, signature=signature.decode("ascii"))).decode()
 
 

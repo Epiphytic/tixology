@@ -70,7 +70,7 @@ class ReceiptTests(unittest.TestCase):
                                                      ["test_subscription.py"], policy))
             first = run()
             self.assertEqual(first["statement"]["image"], self.image)
-            with patch.object(subscription, "check", side_effect=ValueError("revoked")), self.assertRaisesRegex(ValueError, "revoked"):
+            with patch.object(subscription, "check", side_effect=ValueError("revoked")), self.assertRaisesRegex(ValueError, "claim_recheck_failed"):
                 run()
             transport.side_effect = None
             transport.return_value = first["signature"].encode()
