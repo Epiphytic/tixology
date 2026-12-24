@@ -609,6 +609,265 @@ else:
                         path = (plugin / script).resolve()
                         self.assertTrue(os.access(path, os.X_OK), f"hook script not executable: {path}")
 
+    def test_agy_subagent_pre_tool_use_uses_root_conversation_and_fails_closed(self):
+        import hashlib
+        import json
+        import os
+        import assignment
+        from process_identity import process_start
+
+        CHILD_SESSION = "a1111111-2222-4444-aaaa-303030303030"
+        GRANDCHILD_SESSION = "b2222222-2222-4444-aaaa-404040404040"
+        OTHER_ROOT = "c3333333-2222-4444-aaaa-505050505050"
+
+        scripts = ROOT / "integrations/agent-turn/scripts"
+        plugin_root = self.root / "plugin"
+        plugin_root.mkdir()
+        ws = self.root / "ws"
+        ws.mkdir()
+        (ws / "source").mkdir()
+        (ws / "source/output.txt").write_text("hi\n")
+        (ws / "source/secret.txt").write_text("top-secret\n")
+        other_ws = self.root / "other-ws"
+        other_ws.mkdir()
+        subprocess.run(["git", "-C", str(ws), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(ws), "config", "user.name", "Fixture"], check=True)
+        subprocess.run(["git", "-C", str(ws), "config", "user.email", "fixture@invalid"], check=True)
+        subprocess.run(["git", "-C", str(ws), "add", "source/output.txt", "source/secret.txt"], check=True)
+        subprocess.run(["git", "-C", str(ws), "commit", "--no-gpg-sign", "-qm", "init"], check=True)
+
+        state = self.root / "state"
+        state.mkdir(mode=0o700)
+        binding_path = state / "binding.json"
+        gen = "a" * 64
+        claim = "b" * 64
+        signer = "c" * 64
+        binding = {"ticket": "agy-sub-task", "project": "proj", "claim": claim,
+                   "generation": gen, "signer": signer, "origin": "https://fixture.invalid"}
+        binding_path.write_text(json.dumps(binding))
+        binding_path.chmod(0o600)
+
+        deny_secret_rule = {
+            "id": "secret-fence",
+            "revision": 1,
+            "requirements": [{"kind": "permission", "effect": "forbid", "action": "read", "path": "/task/example/"}],
+        }
+        fake_tix = state / "tix"
+        fake_tix.write_text(f"""#!{sys.executable}
+import json, sys
+args = sys.argv[1:]
+while args and args[0] in ('--origin', '--project'):
+    args = args[2:]
+if args == ['status', 'agy-sub-task']:
+    print(json.dumps({{'id': 'agy-sub-task', 'status': 'claimed', 'claimant': {signer!r}, 'generation': {gen!r}}}))
+elif args[:3] == ['request', 'POST', '/tasks/agy-sub-task/policy/check']:
+    body = json.load(sys.stdin)
+    rules = []
+    if 'source/secret.txt' in body['paths']:
+        rules.append({json.dumps(deny_secret_rule)})
+    if 'source/output.txt' in body['paths'] and body['access'] == 'edit':
+        rules.append({json.dumps(RULE)})
+    print(json.dumps({{'format': 'path-policy-v1', 'project': 'proj', 'ticket': 'agy-sub-task',
+                       'revision': 1, 'ready': True, 'unresolved_paths': False,
+                       'paths': body['paths'], 'rules': rules,
+                       'requirements': [r for rule in rules for r in rule['requirements']]}}))
+elif args[:3] == ['request', 'GET', '/tasks/agy-sub-task/context/linked']:
+    print(json.dumps({{'project': 'proj', 'revision': 1, 'pending_revision': None}}))
+elif args == ['turn-update', '--stdin']:
+    req = json.load(sys.stdin)
+    print(json.dumps({{'accepted': True, 'ticket': req['ticket']}}))
+else:
+    raise SystemExit(f'unexpected tix args: {{args}}')
+""")
+        fake_tix.chmod(0o700)
+
+        context_path = state / "context.json"
+        brief = {
+            "format": "execution-brief-v1",
+            "project": "proj",
+            "task": {"id": "agy-sub-task", "path": "/task/agy-sub-task/", "title": "AGY subagent task",
+                     "version": 1, "document": {}},
+            "revision": 1,
+            "generation": gen,
+            "rules": [],
+            "dependencies": [],
+            "pending_changes": [],
+            "policy": {"path_check": "path-policy-v1", "ready": True, "conflicts": [],
+                       "missing_permissions": [], "requirements": []},
+            "input_revisions": {"live": 1, "pinned": 1, "pending": None, "policy": []},
+            "references": [],
+            "requirements": {"format": "assignment-requirements-v1", "criteria": [],
+                             "external_references": [], "fields": {}, "files": [],
+                             "file_policy": "/policy/requirements", "references": [],
+                             "skills": [], "source": {"revision": 1, "schema": "v1", "ticket": "agy-sub-task"}},
+            "workflow": {"authority": "legacy-claim", "role": "builder", "steps": []},
+            "progress": {"confidence": "reported", "conflicts": [], "history_truncated": False,
+                         "next_action": "check", "next_action_source": "ticket",
+                         "suggested_next_actions": [], "unknowns": [], "work_reports": []},
+            "state": None, "review": None, "blockers": [], "verification": [],
+        }
+        snapshot = {"revision": 1, "task": {"id": "agy-sub-task"},
+                    "execution_brief": {"payload": brief, "sha256": hashlib.sha256(
+                        json.dumps(brief, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}}
+        context_path.write_text(json.dumps(snapshot))
+        context_path.chmod(0o600)
+
+        env = {
+            "PATH": os.environ["PATH"], "HOME": str(self.root),
+            "TIXOLOGY_PROFILE": "fixture", "TIXOLOGY_TURN_BINARY": str(fake_tix),
+            "TIXOLOGY_TURN_BINDING": str(binding_path), "TIXOLOGY_CLAIM_CONTEXT": str(context_path),
+            "TIXOLOGY_INTAKE_HOST": "agy", "TIXOLOGY_INTAKE_SNAPSHOT": "d" * 64,
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(ws)
+            act_path, act_receipt = assignment.prepare(env, binding)
+        finally:
+            os.chdir(old_cwd)
+        assignment.publish(act_path, act_receipt, os.getpid(), process_start(os.getpid()))
+        env["TIXOLOGY_HOOK_ACTIVATION"] = str(act_path)
+
+        # Before any parent SessionStart, subagent SessionStart and PreToolUse must fail closed.
+        child_start_ev = {"hookEventName": "SessionStart", "conversationId": CHILD_SESSION,
+                          "rootConversationId": SESSION, "cwd": str(ws)}
+        pre_pin_start = subprocess.run([sys.executable, "-B", str(scripts / "intake-hook.py"), "--assigned-hook"],
+                                       cwd=plugin_root, env=env, input=json.dumps(child_start_ev),
+                                       capture_output=True, text=True)
+        self.assertEqual(pre_pin_start.returncode, 1, pre_pin_start.stdout)
+        self.assertFalse(assignment.session_pin(act_path).exists())
+        ledger_path = binding_path.with_suffix(".path-policy.json")
+        self.assertFalse(ledger_path.exists())
+
+        pre_pin_tool_ev = {"hookEventName": "PreToolUse", "conversationId": CHILD_SESSION,
+                           "rootConversationId": SESSION, "cwd": str(ws),
+                           "toolCall": {"id": "tc-prepin", "name": "read_file", "args": {"Path": "source/output.txt"}}}
+        pre_pin_tool = subprocess.run([sys.executable, "-B", str(scripts / "path_policy_hook.py")],
+                                      cwd=plugin_root, env=env, input=json.dumps(pre_pin_tool_ev),
+                                      capture_output=True, text=True)
+        self.assertEqual(pre_pin_tool.returncode, 0, pre_pin_tool.stderr)
+        self.assertEqual(json.loads(pre_pin_tool.stdout)["decision"], "deny")
+
+        # Parent SessionStart establishes the pin and ledger.
+        parent_start_ev = {"hookEventName": "SessionStart", "conversationId": SESSION,
+                           "rootConversationId": SESSION, "cwd": str(ws)}
+        init = subprocess.run([sys.executable, "-B", str(scripts / "intake-hook.py"), "--assigned-hook"],
+                              cwd=plugin_root, env=env, input=json.dumps(parent_start_ev),
+                              capture_output=True, text=True)
+        self.assertEqual(init.returncode, 0, init.stderr)
+        self.assertTrue(ledger_path.is_file())
+
+        def pre(tool, args, *, conv=CHILD_SESSION, root_conv=SESSION, include_root=True, cwd=ws, id_="tc-1", run_env=env, host_agy=True):
+            if host_agy:
+                ev = {"hookEventName": "PreToolUse", "conversationId": conv, "cwd": str(cwd),
+                      "toolCall": {"id": id_, "name": tool, "args": args}}
+            else:
+                ev = {"hook_event_name": "PreToolUse", "session_id": conv, "cwd": str(cwd),
+                      "tool_use_id": id_, "tool_name": tool, "tool_input": args}
+            if include_root:
+                ev["rootConversationId"] = root_conv
+            return subprocess.run([sys.executable, "-B", str(scripts / "path_policy_hook.py")],
+                                  cwd=plugin_root if host_agy else ws, env=run_env, input=json.dumps(ev),
+                                  capture_output=True, text=True)
+
+        # Child read of permitted file succeeds.
+        res_read = pre("read_file", {"Path": "source/output.txt"}, id_="tc-read")
+        self.assertEqual(res_read.returncode, 0, res_read.stderr)
+        self.assertEqual(json.loads(res_read.stdout), {})
+
+        # Child read of forbidden file is denied by signed policy.
+        res_secret = pre("read_file", {"Path": "source/secret.txt"}, id_="tc-secret")
+        self.assertEqual(res_secret.returncode, 0, res_secret.stderr)
+        self.assertEqual(json.loads(res_secret.stdout)["decision"], "deny")
+
+        # Child edit of obligated file is denied once with ack command.
+        res_edit_denied = pre("edit_file", {"Path": "source/output.txt"}, id_="tc-edit-1")
+        self.assertEqual(res_edit_denied.returncode, 0, res_edit_denied.stderr)
+        denied_body = json.loads(res_edit_denied.stdout)
+        self.assertEqual(denied_body["decision"], "deny")
+        self.assertIn("check-output", denied_body["reason"])
+        ack_cmd = denied_body["reason"].splitlines()[-1]
+        self.assertIn("tix-policy-ack:", ack_cmd)
+
+        # Unacknowledged retry from parent is also denied (shared ledger pending state).
+        res_parent_retry = pre("edit_file", {"Path": "source/output.txt"}, conv=SESSION, root_conv=SESSION, id_="tc-parent-retry")
+        self.assertEqual(res_parent_retry.returncode, 0, res_parent_retry.stderr)
+        self.assertEqual(json.loads(res_parent_retry.stdout)["decision"], "deny")
+
+        # Child acknowledges obligation, then retries edit successfully.
+        res_ack = pre("run_command", {"CommandLine": ack_cmd}, id_="tc-ack")
+        self.assertEqual(res_ack.returncode, 0, res_ack.stderr)
+        self.assertEqual(json.loads(res_ack.stdout), {})
+
+        res_edit_ok = pre("edit_file", {"Path": "source/output.txt"}, id_="tc-edit-2")
+        self.assertEqual(res_edit_ok.returncode, 0, res_edit_ok.stderr)
+        self.assertEqual(json.loads(res_edit_ok.stdout), {})
+
+        # Grandchild subagent with same rootConversationId succeeds on read and edit.
+        res_gc_read = pre("read_file", {"Path": "source/output.txt"}, conv=GRANDCHILD_SESSION, id_="tc-gc-read")
+        self.assertEqual(res_gc_read.returncode, 0, res_gc_read.stderr)
+        self.assertEqual(json.loads(res_gc_read.stdout), {})
+        res_gc_edit = pre("edit_file", {"Path": "source/output.txt"}, conv=GRANDCHILD_SESSION, id_="tc-gc-edit")
+        self.assertEqual(res_gc_edit.returncode, 0, res_gc_edit.stderr)
+        self.assertEqual(json.loads(res_gc_edit.stdout), {})
+
+        ledger_data = json.loads(ledger_path.read_text())
+        self.assertEqual(ledger_data["session"], SESSION)
+        self.assertIn("source/output.txt", ledger_data["tracked"])
+        announced_before = ledger_data["announced"]
+
+        # Fail-closed negative cases for subagent PreToolUse.
+        for label, kwargs in (
+            ("wrong root", {"root_conv": OTHER_ROOT}),
+            ("missing root", {"include_root": False}),
+            ("empty root", {"root_conv": ""}),
+            ("none root", {"root_conv": None}),
+            ("malformed root", {"root_conv": "not-a-uuid"}),
+            ("malformed conv", {"conv": "not-a-uuid", "root_conv": SESSION}),
+            ("different cwd", {"cwd": other_ws}),
+        ):
+            with self.subTest(case=label):
+                neg = pre("read_file", {"Path": "source/output.txt"}, id_=f"tc-neg-{label}", **kwargs)
+                self.assertEqual(neg.returncode, 0, neg.stderr)
+                self.assertEqual(json.loads(neg.stdout)["decision"], "deny")
+
+        # Subagent SessionStart after parent startup must fail and leave pin, session receipt and ledger intact.
+        post_pin_start = subprocess.run([sys.executable, "-B", str(scripts / "intake-hook.py"), "--assigned-hook"],
+                                        cwd=plugin_root, env=env, input=json.dumps(child_start_ev),
+                                        capture_output=True, text=True)
+        self.assertEqual(post_pin_start.returncode, 1, post_pin_start.stdout)
+        self.assertEqual(json.loads(assignment.session_pin(act_path).read_text())["session"], SESSION)
+        session_receipt_path = binding_path.with_suffix(".json.session.json")
+        self.assertEqual(json.loads(session_receipt_path.read_text())["session"], SESSION)
+        ledger_after = json.loads(ledger_path.read_text())
+        self.assertEqual(ledger_after["tracked"], ["source/output.txt"])
+        self.assertEqual(ledger_after["announced"], announced_before)
+
+        # Subagent Stop must fail closed without recording an update or touching agy_stop_gate.
+        stop_ev = {"hookEventName": "Stop", "conversationId": CHILD_SESSION, "rootConversationId": SESSION,
+                   "cwd": str(ws), "executionNum": 0, "continuationActive": False, "terminationReason": "NO_TOOL_CALL"}
+        child_stop = subprocess.run([sys.executable, "-B", str(scripts / "turn-update.py"), "stop", "--assigned-hook"],
+                                    cwd=plugin_root, env=env, input=json.dumps(stop_ev),
+                                    capture_output=True, text=True)
+        self.assertEqual(child_stop.returncode, 1, child_stop.stdout)
+        self.assertFalse(binding_path.with_suffix(".json.sqlite3").exists())
+
+        # Non-agy host (codex) must ignore rootConversationId and fail closed (exit 2).
+        codex_env = {**env, "TIXOLOGY_INTAKE_HOST": "codex"}
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(ws)
+            codex_act_path, codex_act_receipt = assignment.prepare(codex_env, binding)
+        finally:
+            os.chdir(old_cwd)
+        assignment.publish(codex_act_path, codex_act_receipt, os.getpid(), process_start(os.getpid()))
+        assignment.pin_session(assignment.session_pin(codex_act_path), SESSION)
+        codex_env["TIXOLOGY_HOOK_ACTIVATION"] = str(codex_act_path)
+        codex_spoof = pre("Read", {"file_path": "source/output.txt"}, conv=CHILD_SESSION, root_conv=SESSION,
+                          include_root=True, id_="tc-codex", run_env=codex_env, host_agy=False)
+        self.assertEqual(codex_spoof.returncode, 2, codex_spoof.stderr)
+        self.assertEqual(codex_spoof.stdout, "")
+
 
 if __name__ == "__main__":
     main()

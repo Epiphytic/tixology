@@ -59,7 +59,10 @@ def ordinary(env, event):
     if not activation or activation.get("path_policy") is not True:
         return None
     source = None if agy else (event.get("source") if event.get("hook_event_name") == "SessionStart" else None)
-    session, _ = assignment.validate_local(activation, event, env, policy_reset=source == "clear")
+    allow_subagent = agy and event.get("hookEventName") == "PreToolUse"
+    session, _ = assignment.validate_local(
+        activation, event, env, policy_reset=source == "clear", allow_subagent=allow_subagent,
+    )
     path = Path(activation["binding_path"])
     resolver = lambda declared=False: signed_policy(
         activation["binding"], activation["revision"], env, include_declared_revision_paths=declared)

@@ -947,3 +947,28 @@ tx:verifyInstalledAgyPluginHooks a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_preflight.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_path_hook.py> .
+
+tx:history tx:includes tx:agySubagentPathPolicyChange .
+
+tx:agySubagentPathPolicyChange a tx:PullRequest ;
+    tx:number 782 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/782> ;
+    rdfs:label "fix(agent-turn): allow Antigravity subagent PreToolUse via rootConversationId" ;
+    tx:workItem "finding-26b67bb2ccc035b832ed1b08415282b89598f2d83e61894437edd312ee805011" ;
+    tx:follows tx:agyPathPolicyChange, tx:mci03LiveEvidenceChange ;
+    tx:affects tx:verifiedBriefDelivery, tx:signedPathPolicy, tx:hostTurnHooks, tx:repositoryOntologies ;
+    rdfs:comment "Allow Antigravity (agy) subagent PreToolUse tool calls under bound path-policy-v1 sessions by validating rootConversationId alongside conversationId in assignment.validate_local() and passing allow_subagent=True only from path_policy_hook.ordinary() when hookEventName is PreToolUse. Workspace-matching child and grandchild tool calls resolve to the pinned root session and share the root path-policy ledger; non-PreToolUse hooks (SessionStart, PreInvocation, Stop), non-agy hosts, and missing, invalid or mismatched rootConversationId or workspace events continue to fail closed. Reconcile PR 781 merge metadata (de7a1acebe74ff931047151ce6ce36e5452e051e at 2026-12-24T19:39:35Z) and update tx:verifiedBriefDelivery rdfs:comment without adding specification triples." ;
+    tx:verification "67 Python unit tests passed across qa/test_agent_knowledge_path_hook.py, qa/test_assignment_inventory.py, qa/test_agent_replay.py and qa/test_agent_knowledge_trials.py (including new test_agy_subagent_pre_tool_use_uses_root_conversation_and_fails_closed, observed failing before the fix). qa/native_other_host_lifecycle.py agy passed on Antigravity 1.6.4 in 822 ms. Live Antigravity 1.6.4 subagent probe with isolated copied plugin verified invoke_subagent and child read_file on source/target.txt passed PreToolUse policy check (access=read, unknown=false) and returned file contents." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/path_policy_hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_path_hook.py> .
+
+tx:agySubagentRootSessionKeying a tx:Decision ;
+    rdfs:label "Key Antigravity subagent PreToolUse checks to rootConversationId" ;
+    rdfs:comment "Keep session_pin, .session.json and the path-policy ledger keyed to the root conversation. Allow conversationId != rootConversationId only when host is agy, allow_subagent is explicitly passed by path_policy_hook.ordinary() for PreToolUse, and rootConversationId is a valid UUID matching the pinned session. Reject subagent SessionStart and Stop so a child cannot overwrite pins, reset the ledger or set agy_stop_gate to held." ;
+    tx:recordedIn tx:agySubagentPathPolicyChange ;
+    tx:affects tx:verifiedBriefDelivery, tx:signedPathPolicy, tx:hostTurnHooks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/path_policy_hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_path_hook.py> .
