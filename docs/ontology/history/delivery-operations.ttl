@@ -5167,20 +5167,22 @@ tx:offlineReleaseApprovalChange a tx:PullRequest ;
 
 tx:history tx:includes tx:cloudflareOnboardingChange .
 
-tx:cloudflareOnboardingChange a tx:Change ;
-    rdfs:label "Serve public onboarding and dashboard assets from the Cloudflare Worker" ;
+tx:cloudflareOnboardingChange a tx:PullRequest ;
+    tx:number 760 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/760> ;
+    rdfs:label "fix(worker): serve public onboarding and scoped dashboard invitations" ;
     tx:follows tx:retrospectivePilotChange ;
     tx:affects tx:cloudflareSites, tx:operations, tx:authenticatedBrowserDashboard, tx:browserAccessRequests, tx:deploymentAccessRequests, tx:repositoryOntologies ;
     rdfs:comment "Record the merge of PR 759. Check dashboard build tools and the pinned wasm-bindgen version before building. Package an explicit list of browser assets with the site to keep fixtures out of deployment. Route signed and API requests through the existing Worker. Explain the separate paths for invitation pairing and approved project access. Combine existing CLI and access request comments within the specification statement limit." ;
-    tx:verification "The Node onboarding tests, deployment Python tests and Terraform tests passed. qa/iam_browser.py passed on SQLite and local workerd. qa/dashboard-web/onboarding.py exercised a fresh Chrome profile on local workerd, verified an anonymous API denial, paired a browser key and read only the approved ticket after issuer approval." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/operations.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/deploy.sh>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/onboarding.mjs>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/bundle_dashboard.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/main.tf>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/index.html>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/assets/access-request.html>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-client.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/onboarding.test.mjs>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/onboarding.py> .
+    tx:verification "The Node onboarding tests, deployment Python tests and Terraform tests passed. qa/iam_browser.py passed in Chrome on SQLite and local workerd. qa/dashboard-web/onboarding.py exercised a fresh Chrome profile on local workerd, verified an anonymous API denial, paired a browser key and read only the approved ticket after issuer approval. The invitation through scoped read took 402 ms." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/dcc3f2b924d0aec043ad09f28c879125749c0172/docs/operations.md>,
+        <https://github.com/Epiphytic/tixology/blob/dcc3f2b924d0aec043ad09f28c879125749c0172/deploy/cloudflare/deploy.sh>,
+        <https://github.com/Epiphytic/tixology/blob/dcc3f2b924d0aec043ad09f28c879125749c0172/qa/setup-keyring.sh>,
+        <https://github.com/Epiphytic/tixology/blob/dcc3f2b924d0aec043ad09f28c879125749c0172/deploy/cloudflare/onboarding.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/dcc3f2b924d0aec043ad09f28c879125749c0172/deploy/cloudflare/bundle_dashboard.py>,
+        <https://github.com/Epiphytic/tixology/blob/dcc3f2b924d0aec043ad09f28c879125749c0172/deploy/cloudflare/main.tf>,
+        <https://github.com/Epiphytic/tixology/blob/dcc3f2b924d0aec043ad09f28c879125749c0172/crates/dashboard-web/browser/index.html>,
+        <https://github.com/Epiphytic/tixology/blob/dcc3f2b924d0aec043ad09f28c879125749c0172/crates/domain/assets/access-request.html>,
+        <https://github.com/Epiphytic/tixology/blob/dcc3f2b924d0aec043ad09f28c879125749c0172/docs/workflow/browser-dashboard-client.md>,
+        <https://github.com/Epiphytic/tixology/blob/dcc3f2b924d0aec043ad09f28c879125749c0172/deploy/cloudflare/tests/onboarding.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/dcc3f2b924d0aec043ad09f28c879125749c0172/qa/dashboard-web/onboarding.py> .
