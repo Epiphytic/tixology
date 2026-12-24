@@ -170,7 +170,7 @@ python3 -B docs/ci-migration/evidence.py export-pins
 | `case_study_telemetry.csv` | `f5896d11387945c762d7ff97fd505b6f7298e4b606e267b544d53b1d3f2cd36f` |
 | `live_attempts.csv` | `1f39e0681d4bb967cf15038c4a960afad29947364ed6b53e3f9ea13e29248988` |
 | `live_jobs.csv` | `29e6ce639cdc8825916e9e148dbd567f6af1b7b5f2365eb3efd219ddb87abc13` |
-| `pins.json` | `bd50ca0fb46f9fde00b430e218b7ee614910f271011e0da16b0da7d519dcc182` |
+| `pins.json` | `9cf5c54f185886c8ec99117c1035b460c28f3b974e0d16aee56fd21a0dca69da` |
 
 ## Remaining gaps for MCI-03
 

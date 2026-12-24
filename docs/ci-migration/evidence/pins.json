@@ -578,8 +578,6 @@
     "laptop_ci": {
       "architecture": "arm64",
       "discovery_seconds": 300,
-      "host_cpu_count": 16,
-      "host_memory_mib": 16384,
       "job_limits": {
         "linux-arm64": 4,
         "macos": 4
@@ -593,6 +591,8 @@
         "osx-arm64": "25a065af409ffa317ab4d5a3b614dd15fc9c40f2172bc1b35a1b1258e919a388"
       },
       "runner_version": "2.338.2",
+      "supervisor_cpu_count": 16,
+      "supervisor_memory_mib": 16384,
       "tart_version": "2.40.1"
     }
   },

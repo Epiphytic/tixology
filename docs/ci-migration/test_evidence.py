@@ -318,6 +318,51 @@ class Evidence(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             self.assertIsNone(forbidden.search(text), f"forbidden pattern in {path.name}")
 
+    def test_billing_arithmetic_and_digest_tamper_detection(self):
+        import evidence
+        import shutil
+        import tempfile
+
+        rows = read_csv("billing_2026_12")
+        evidence.verify_billing(rows)
+        bad_rows = [dict(rows[0], gross_usd="9.99", discount_usd="0.00", net_usd="0.00")] + rows[1:]
+        with self.assertRaisesRegex(ValueError, "billing arithmetic mismatch"):
+            evidence.verify_billing(bad_rows)
+
+        manifest = EVIDENCE.parent / "evidence.md"
+        verified = evidence.verify_digests(EVIDENCE, manifest)
+        self.assertEqual(len(verified), 5)
+
+        pins = json.loads((EVIDENCE / "pins.json").read_text(encoding="utf-8"))
+        laptop = pins["runners"]["laptop_ci"]
+        self.assertIn("supervisor_cpu_count", laptop)
+        self.assertIn("supervisor_memory_mib", laptop)
+        self.assertNotIn("host_cpu_count", laptop)
+        self.assertNotIn("host_memory_mib", laptop)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            copy_dir = Path(tmp) / "evidence"
+            shutil.copytree(EVIDENCE, copy_dir)
+            pins_copy = copy_dir / "pins.json"
+            pins_copy.write_text(pins_copy.read_text(encoding="utf-8").replace("32", "33", 1), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch for pins.json"):
+                evidence.verify_digests(copy_dir, manifest)
+
+            shutil.copy2(EVIDENCE / "pins.json", pins_copy)
+            billing_copy = copy_dir / "billing_2026_12.csv"
+            billing_copy.write_text(billing_copy.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch for billing_2026_12.csv"):
+                evidence.verify_digests(copy_dir, manifest)
+
+            shutil.copy2(EVIDENCE / "billing_2026_12.csv", billing_copy)
+            (copy_dir / "extra").mkdir()
+            with self.assertRaisesRegex(ValueError, "evidence file mismatch"):
+                evidence.verify_digests(copy_dir, manifest)
+            (copy_dir / "extra").rmdir()
+            billing_copy.unlink()
+            with self.assertRaisesRegex(ValueError, "evidence file mismatch"):
+                evidence.verify_digests(copy_dir, manifest)
+
 
 if __name__ == "__main__":
     unittest.main()

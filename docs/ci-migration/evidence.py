@@ -408,8 +408,8 @@ def export_pins(dest_dir, supervisor_path=None):
             "laptop_ci": {
                 "architecture": sup["architecture"],
                 "platform": sup["platform"],
-                "host_cpu_count": number(sup["cpu_count"]),
-                "host_memory_mib": number(sup["memory_mib"]),
+                "supervisor_cpu_count": number(sup["cpu_count"]),
+                "supervisor_memory_mib": number(sup["memory_mib"]),
                 "job_limits": sup["job_limits"],
                 "max_ready_listeners": number(sup["max_ready_listeners"]),
                 "poll_seconds": number(sup["poll_seconds"]),
@@ -434,6 +434,45 @@ def export_pins(dest_dir, supervisor_path=None):
     (dest / "pins.json").write_text(json.dumps(pins, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+def verify_billing(rows):
+    for row in rows:
+        gross = Decimal(row["gross_usd"])
+        discount = Decimal(row["discount_usd"])
+        net = Decimal(row["net_usd"])
+        if abs((gross - discount) - net) > Decimal("0.0000001"):
+            raise ValueError(
+                f"billing arithmetic mismatch on {row['date']} {row['sku']}: "
+                f"{gross} - {discount} != {net}"
+            )
+
+
+def verify_digests(evidence_dir, manifest_path):
+    evidence_dir = Path(evidence_dir)
+    manifest = Path(manifest_path).read_text(encoding="utf-8")
+    expected = {}
+    for line in manifest.splitlines():
+        match = re.fullmatch(r"\|\s*`([^`]+)`\s*\|\s*`([0-9a-f]{64})`\s*\|", line.strip())
+        if match:
+            name, digest = match.groups()
+            if name in expected:
+                raise ValueError(f"duplicate digest entry for {name}")
+            expected[name] = digest
+    if not expected:
+        raise ValueError(f"no SHA-256 entries found in {manifest_path}")
+    actual_files = {p.name: p for p in evidence_dir.iterdir()}
+    missing = sorted(set(expected) - set(actual_files))
+    extra = sorted(set(actual_files) - set(expected))
+    if missing or extra:
+        raise ValueError(f"evidence file mismatch: missing={missing} extra={extra}")
+    verified = {}
+    for name in sorted(expected):
+        digest = sha256(actual_files[name].read_bytes()).hexdigest()
+        if digest != expected[name]:
+            raise ValueError(f"SHA-256 mismatch for {name}: got {digest}, expected {expected[name]}")
+        verified[name] = digest
+    return verified
+
+
 def report():
     from report import read as read_historical
 
@@ -446,7 +485,9 @@ def report():
     actual, carried = live_executions(attempts, jobs)
 
     billing = _read_csv(EVIDENCE / "billing_2026_12.csv")
+    verify_billing(billing)
     verify_pins(EVIDENCE / "pins.json")
+    verified_digests = verify_digests(EVIDENCE, EVIDENCE.parent / "evidence.md")
 
     print("case_study_telemetry", len(telemetry),
           "linux-arm64", sum(1 for r in telemetry if r["pool"] == "linux-arm64"),
@@ -478,9 +519,8 @@ def report():
     )
     print("billing_rows", len(billing), "storage_dec18_24_gbh", str(storage_18_24))
 
-    for path in sorted(EVIDENCE.iterdir()):
-        digest = sha256(path.read_bytes()).hexdigest()
-        print("sha256", path.name, digest)
+    for name, digest in verified_digests.items():
+        print("sha256", name, digest)
 
 
 def main():

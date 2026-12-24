@@ -1602,7 +1602,10 @@ tx:sanitizeCiQueueTelemetry a tx:Decision ;
 
 tx:history tx:includes tx:mci03LiveEvidenceChange .
 
-tx:mci03LiveEvidenceChange a tx:Change ;
+tx:mci03LiveEvidenceChange a tx:PullRequest ;
+    tx:number 781 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/781> ;
     rdfs:label "docs(ci): capture live release telemetry, billing and toolchain pins" ;
     tx:workItem "MCI-03" ;
     tx:follows tx:historicalCancellationAuditChange, tx:agyPathPolicyChange, tx:ciQueueTelemetryChange ;
