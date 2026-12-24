@@ -45,7 +45,8 @@ MCI-05 must qualify the listener, assignment, receipt and GitHub check bridge
 against [the check schema](../checks/v1.schema.json). MCI-06 owns GHCR
 digests consumed by smoke and quality and native file qualification (see
 [images.md](images.md)). MCI-07
-owns nested checks consumed by PRs and release. MCI-08 hands the new notes
+owns nested checks consumed by PRs and release; see
+[the MCI-07 conversion contract](checks.md). MCI-08 hands the new notes
 branch to the human PR author and validates the labeled PR. MCI-09 consumes
 select outputs and successful checks, stages four binaries and the plugin
 bundle for installers and adoption. Preserve existing tag and bytes on retry.

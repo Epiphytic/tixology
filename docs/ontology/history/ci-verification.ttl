@@ -1673,7 +1673,9 @@ tx:history tx:includes tx:ciMigrationPreparePreviewChange .
 
 tx:ciMigrationPreparePreviewChange a tx:PullRequest ;
     tx:number 784 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:643cca72bf9bef0d9e4b7fe9903f1f08aacc647c ;
+    tx:mergedAt "2026-12-24T20:18:59Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/784> ;
     rdfs:label "feat(ci): convert phase release preparation and preview to Tix CI" ;
     tx:workItem "MCI-08" ;
@@ -1697,3 +1699,39 @@ tx:separatePreparePreviewAdapters a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/fixtures/phase-v1.36.0.bundle>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/prepare_profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_prepare_preview.py> .
+
+tx:history tx:includes tx:mci07PhaseChecksConversionChange .
+
+tx:mci07PhaseChecksConversionChange a tx:Change ;
+    tx:state "pending" ;
+    rdfs:label "feat(ci): convert phase checks, release checks and workflow handoffs" ;
+    tx:workItem "MCI-07" ;
+    tx:follows tx:mci03LiveEvidenceChange ;
+    tx:affects tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add docs/ci-migration/checks.py, .github/scripts/tix_shadow_gate.py, docs/ci-migration/test_checks.py, docs/ci-migration/test_shadow_gate.py, qa/ci_migration_checks_hosts.py, and docs/ci-migration/checks.md, and link checks.md from docs/ci-migration/README.md. Leave .github/workflows/*.yml, .github/actions/*, and docs/ci-migration/evidence/* unchanged during shadow runs. Catalog three workflows, one composite action, two reusable calls, six executable jobs, 19 executable matrix rows, 14 gate IDs, and seven execution pools of at most 32 checks with checkpoint timeouts at most 900 seconds. Render all 14 Linux rows through actions-to-tix and leave the five darwin/arm64 rows explicitly in missing. Reconcile PR 781 (de7a1ace) merge metadata in history and drop six redundant reciprocal rdfs:seeAlso triples in specification/ci-verification.ttl to preserve the 10240-statement specification limit." ;
+    tx:verification "21 new unit tests passed (test_checks.py, test_shadow_gate.py). actions-to-tix convert.py verified source 64aad3396abc836165fe29d9388f1b3e07ef369ed98b2a22fa3a1b1df66a1178 and digest c50b5817567d40ae319fd40adcec1c25bd9aba838c525c5052b44690a7c76c47 with 14 Linux rows rendered, 5 macOS rows missing, and tamper rejection. Dual-host qa/ci_migration_checks_hosts.py passed on SQLite (enroll 1855.3 ms, pr_smoke 3681.1 ms, main_18_checks 12720.4 ms, fail_fast_and_lost_listener 5177.0 ms) and local workerd (enroll 736.8 ms, pr_smoke 470.8 ms, main_18_checks 2907.9 ms, fail_fast_and_lost_listener 1203.7 ms)." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/checks.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_shadow_gate.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/checks.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_checks.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_shadow_gate.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ci_migration_checks_hosts.py> .
+
+tx:decomposePhaseChecksByExecutionPool a tx:Decision ;
+    rdfs:label "Decompose MCI-07 checks by platform, image, and container options" ;
+    rdfs:comment "Group the 19 executable matrix rows into seven execution pools keyed by platform, image digest, and container options so each pool stays at most 32 checks and matches a distinct listener binding. Keep the five darwin/arm64 rows outside Linux container profiles and explicitly missing in actions-to-tix output so Linux guests cannot substitute for native macOS or Rosetta checks." ;
+    tx:recordedIn tx:mci07PhaseChecksConversionChange ;
+    tx:affects tx:parallelPhaseChecks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/checks.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/checks.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_checks.py> .
+
+tx:failClosedShadowGateDelivery a tx:Decision ;
+    rdfs:label "Fail closed when reporting neutral multi-pool shadow gates" ;
+    rdfs:comment "Require every shadow check name to start with 'Tix shadow / ' and stay disjoint from authoritative GitHub Actions checks and protected contexts. Verify live PR or main refs and commit trees before reading pools and before posting, reserve an exclusive marker file before each POST, refuse publication with zero writes on stale heads, supersessions, lost listeners, incomplete archives, or pending retries, and report Shadow gate failed when any dependency is not passed or any required check fails." ;
+    tx:recordedIn tx:mci07PhaseChecksConversionChange ;
+    tx:affects tx:parallelPhaseChecks, tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_shadow_gate.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_shadow_gate.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ci_migration_checks_hosts.py> .
