@@ -1393,15 +1393,17 @@ tx:manualShadowQualificationChange a tx:PullRequest ;
 
 tx:history tx:includes tx:commandShadowReportChange .
 
-tx:commandShadowReportChange a tx:Change ;
-    rdfs:label "Verify a command receipt before reporting a neutral GitHub check" ;
+tx:commandShadowReportChange a tx:PullRequest ;
+    tx:number 765 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/765> ;
+    rdfs:label "feat(ci): report authenticated Tix command receipts as neutral GitHub checks" ;
     tx:workItem "MCI-05" ;
     tx:follows tx:manualShadowQualificationChange ;
     tx:affects tx:ciReceiptAdmission, tx:ticketCheckContract, tx:localCiQualification, tx:repositoryOntologies ;
     rdfs:comment "Verify locally by default. Keep the operator credential separate from the guest and reserve each pinned report before delivery to avoid duplicate posts after a lost reply. Record the merge and fleet run of PR 764. Preserve both CI parent links through partOf and remove redundant reverse seeAlso links to stay within the statement limit." ;
-    tx:verification "All 22 migration tests passed, including signal failures, App token isolation and duplicate responses with simulated GitHub delivery. Tix 1.50.0 verified signed fixtures on SQLite and local workerd, accepting current passes and failures while rejecting incomplete, replaced and superseded attempts. Eight ontology tests passed with one ignored. No live check was posted." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_shadow.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_report.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/shadow_fixture.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_receipts.py> .
+    tx:verification "All 22 migration tests passed, including signal failures, App token isolation and duplicate responses with simulated GitHub delivery. Tix 1.50.0 verified signed fixtures on SQLite and local workerd, accepting current passes and failures while rejecting incomplete, replaced and superseded attempts. Eight ontology tests passed with one ignored. Claude auto review passed. No live check was posted." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/132ca1d6982a6a41460b848ef13dccea2065f100/.github/scripts/tix_shadow.py>,
+        <https://github.com/Epiphytic/tixology/blob/132ca1d6982a6a41460b848ef13dccea2065f100/docs/ci-migration/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/132ca1d6982a6a41460b848ef13dccea2065f100/docs/ci-migration/test_report.py>,
+        <https://github.com/Epiphytic/tixology/blob/132ca1d6982a6a41460b848ef13dccea2065f100/qa/shadow_fixture.py>,
+        <https://github.com/Epiphytic/tixology/blob/132ca1d6982a6a41460b848ef13dccea2065f100/qa/ticket_ci_receipts.py> .
