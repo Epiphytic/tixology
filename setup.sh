@@ -705,7 +705,10 @@ fd = os.open(artifact_path, os.O_RDONLY | os.O_NOFOLLOW)
 with os.fdopen(fd, "rb") as stream:
     info = os.fstat(fd)
     require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and 0 < info.st_size <= 256 * 1024 * 1024)
-    actual_sha = hashlib.file_digest(stream, "sha256").hexdigest()
+    actual_digest = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        actual_digest.update(chunk)
+    actual_sha = actual_digest.hexdigest()
 require(actual_sha == sha_map[asset_name])
 
 ver = parse_ver(expected_tag)
@@ -1364,8 +1367,13 @@ PYTHON
     gh release download "$tag" --repo "$host/$repo" --pattern "$asset" --output "$download_stage/$asset" ||
         fail "Cannot download $asset from $tag. Check that the release includes the asset and your credentials can read it."
     # Require the runner environment from a verified signing certificate.
-    verify_release_attestation "$download_stage/$asset" ||
-        fail "Attestation verification failed for $asset at $tag ($object_sha). Require the release workflow and a verified self-hosted runner."
+    if [[ "$provenance_mode" == native_tix ]]; then
+        verify_release_attestation "$download_stage/$asset" ||
+            fail "Native provenance verification failed for $asset at $tag ($object_sha). Check the trust policy keys, statement.json, and asset digest."
+    else
+        verify_release_attestation "$download_stage/$asset" ||
+            fail "Attestation verification failed for $asset at $tag ($object_sha). Require the release workflow and a verified self-hosted runner."
+    fi
 
     if [[ -n "$local_identity" ]]; then
         local_signature sign-download "$download_stage/$asset" ||

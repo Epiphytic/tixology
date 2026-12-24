@@ -1,7 +1,9 @@
 """Unit, conversion, loopback GitHub, and setup.sh trust tests for MCI-09."""
 import base64
+import calendar
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
 import json
 import os
 from pathlib import Path
@@ -9,8 +11,10 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
+import time
 import unittest
 from urllib.parse import parse_qs, urlparse
 
@@ -86,6 +90,9 @@ class LoopbackGitHubState:
         self.next_asset_id = 100
         self.request_count = 0
         self.writes = []
+        self.tag_post_bodies = []
+        self.download_auth_headers = []
+        self.drop_verification_in_tag_response = False
 
     def add_lightweight_tag(self, tag, commit):
         with self.lock:
@@ -178,6 +185,17 @@ def start_loopback_github(state):
                     aid = int(path[len(prefix + "/releases/assets/"):])
                     if aid not in state.blobs:
                         return self._send_json(404, {"message": "not found"})
+                    port = self.server.server_address[1]
+                    self.send_response(302)
+                    self.send_header("Location", f"http://127.0.0.1:{port}/download-assets/{aid}?sig=rehearsal")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if path.startswith("/download-assets/"):
+                    aid = int(path[len("/download-assets/"):])
+                    state.download_auth_headers.append(self.headers.get("Authorization"))
+                    if aid not in state.blobs:
+                        return self._send_json(404, {"message": "not found"})
                     data = state.blobs[aid]
                     self.send_response(200)
                     self.send_header("Content-Type", "application/octet-stream")
@@ -204,17 +222,58 @@ def start_loopback_github(state):
                 state.request_count += 1
                 if path == prefix + "/git/tags":
                     body = json.loads(raw.decode("utf-8"))
-                    tag_sha = sha256(body["verification"]["payload"].encode("utf-8") + body["verification"]["signature"].encode("utf-8")).hexdigest()[:40]
+                    state.tag_post_bodies.append(dict(body))
+                    # Match GitHub OpenAPI schema: accept only tag, message, object, type, tagger.
+                    tag_name = body["tag"]
+                    message = body["message"]
+                    obj_sha = body["object"]
+                    obj_type = body["type"]
+                    tagger = body["tagger"]
+                    ts = calendar.timegm(time.strptime(tagger["date"], "%Y-%m-%dT%H:%M:%SZ"))
+                    tag_bytes = (
+                        f"object {obj_sha}\n"
+                        f"type {obj_type}\n"
+                        f"tag {tag_name}\n"
+                        f"tagger {tagger['name']} <{tagger['email']}> {ts} +0000\n"
+                        f"\n"
+                        f"{message}"
+                    ).encode("utf-8")
+                    tag_sha = sha256(tag_bytes).hexdigest()[:40]
+                    marker = "-----BEGIN SSH SIGNATURE-----"
+                    end_marker = "-----END SSH SIGNATURE-----"
+                    if (
+                        not state.drop_verification_in_tag_response
+                        and marker in message
+                        and end_marker in message
+                    ):
+                        msg_prefix, sig_rest = message.split(marker, 1)
+                        signature = marker + sig_rest
+                        payload = pub.build_tag_payload(
+                            tag_name, obj_sha, tagger["name"], tagger["email"], ts, msg_prefix
+                        )
+                        verification = {
+                            "verified": True,
+                            "reason": "valid",
+                            "payload": payload.decode("utf-8"),
+                            "signature": signature,
+                        }
+                    else:
+                        verification = {
+                            "verified": False,
+                            "reason": "unsigned",
+                            "payload": None,
+                            "signature": None,
+                        }
                     tag_obj = {
                         "sha": tag_sha,
-                        "tag": body["tag"],
-                        "message": body["message"],
-                        "object": {"type": body["type"], "sha": body["object"]},
-                        "tagger": body["tagger"],
-                        "verification": body["verification"],
+                        "tag": tag_name,
+                        "message": message,
+                        "object": {"type": obj_type, "sha": obj_sha},
+                        "tagger": tagger,
+                        "verification": verification,
                     }
                     state.tags[tag_sha] = tag_obj
-                    state.writes.append(("tag", body["tag"]))
+                    state.writes.append(("tag", tag_name))
                     return self._send_json(201, tag_obj)
                 if path == prefix + "/git/refs":
                     body = json.loads(raw.decode("utf-8"))
@@ -404,18 +463,50 @@ class PublishProfileTests(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0)
 
     def test_tar_staged_offline_profiles_execute_without_git(self):
+        tix_ci_dir = REPO_ROOT / ".devcontainer/tix-ci"
+        if str(tix_ci_dir) not in sys.path:
+            sys.path.insert(0, str(tix_ci_dir))
+        import runner as ci_runner  # noqa: E402
+        ci_lock = ci_runner.lock
+
         policy = publish_profile.build_policy()
         for row_id, profile in policy["profiles"].items():
             with self.subTest(row_id=row_id):
                 with tempfile.TemporaryDirectory() as tmp:
-                    stage = Path(tmp).resolve()
-                    for rel in [*profile["inputs"], *profile["fixtures"]]:
-                        src = REPO_ROOT / rel
-                        dst = stage / rel
-                        dst.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(src, dst)
+                    tmp_path = Path(tmp).resolve()
+                    bundle = tmp_path / "bundle"
+                    stage = tmp_path / "stage"
+                    stage.mkdir()
+                    files, digest = ci_lock.render(REPO_ROOT, profile)
+                    ci_lock.publish(bundle, files)
+                    doc = json.loads(files["ci.lock.json"])
+                    plan = doc["plan"]
+                    check = plan["checks"][0]
+                    binding = {
+                        "approval": digest,
+                        "execution_sha256": doc["plan_sha256"],
+                        "policy_sha256": doc["policy_sha256"],
+                        "platform": plan["platform"],
+                        "tools": plan["tools"],
+                        "image": plan["image"].split("@")[1],
+                        "run": f"test-{row_id}",
+                        "check": check["check_id"],
+                        "request_check": {
+                            "kind": "command",
+                            "check_id": check["check_id"],
+                            "version": check["version"],
+                            "argv": check["argv"],
+                        },
+                        "remaining": check["timeout"] + 30,
+                    }
+                    prepared, tar_bytes = ci_runner.prepare(REPO_ROOT, bundle, binding)
+                    with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as tar:
+                        for member in tar.getmembers():
+                            target = (stage / member.name).resolve()
+                            self.assertTrue(str(target).startswith(str(stage) + os.sep))
+                        tar.extractall(path=stage, filter="data") if hasattr(tarfile, "data_filter") else tar.extractall(path=stage)
                     self.assertFalse((stage / ".git").exists())
-                    argv = profile["checks"][0]["argv"]
+                    argv = prepared["argv"]
                     cmd = [sys.executable if argv[0] == "python3" else argv[0], *argv[1:]]
                     proc = subprocess.run(cmd, cwd=stage, capture_output=True, text=True, timeout=60)
                     self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -592,6 +683,98 @@ class ReleasePublishTests(unittest.TestCase):
             )
             self.assertFalse(verified_pub["cross_checked_private_archive"])
             self.assertEqual(verified_pub["digests"], verified_op["digests"])
+            # Ensure redirect target never received Authorization header.
+            self.assertEqual(len(state.download_auth_headers), 12)
+            self.assertTrue(all(h is None for h in state.download_auth_headers))
+
+    @unittest.skipUnless(HAS_CRYPTOGRAPHY, "requires cryptography==46.0.7")
+    def test_signed_tag_uses_message_and_refuses_unsigned_tag_before_ref_post(self):
+        state = LoopbackGitHubState()
+        state.drop_verification_in_tag_response = True
+        server, base = start_loopback_github(state)
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        client = pub.GitHubReleaseClient(DISP_REPO, "tok", api_base=base, upload_base=base)
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = _prepare_release_fixture(tmp)
+            _sign_approval(fx, {"format": 1, "repository": DISP_REPO, "tag": TAG, "commit": COMMIT})
+            pub.export_public_statement(
+                fx["tag"], fx["commit"], fx["repository"], fx["assets_dir"],
+                fx["pin_path"], fx["stmt_dir"], fx["archive_dir"], fx["issuer_pub"], fx["release_priv"],
+            )
+            with self.assertRaises(Refused):
+                pub.publish_release(
+                    repository=DISP_REPO, repository_id=DISP_REPO_ID, tag=TAG, commit=COMMIT,
+                    pull=42, notes_path=fx["notes_path"], assets_dir=fx["assets_dir"],
+                    statement_dir=fx["stmt_dir"], pin_path=fx["pin_path"], state_dir=fx["state_dir"],
+                    client=client, expected_publisher_id=BOT_ID, expected_publisher_login=BOT_LOGIN,
+                    tag_key_path=fx["tag_key"], allowed_signers_path=fx["allowed_signers"],
+                    tag_principal=fx["principal"], tag_timestamp=1798000000, mode="shadow",
+                )
+            self.assertEqual(len(state.tag_post_bodies), 1)
+            posted = state.tag_post_bodies[0]
+            self.assertEqual(set(posted), {"tag", "message", "object", "type", "tagger"})
+            self.assertNotIn("verification", posted)
+            self.assertIn("-----BEGIN SSH SIGNATURE-----", posted["message"])
+            self.assertEqual(state.refs, {})
+            self.assertEqual([w for w in state.writes if w[0] == "ref"], [])
+
+    @unittest.skipUnless(HAS_CRYPTOGRAPHY, "requires cryptography==46.0.7")
+    def test_download_asset_302_security_and_stale_draft_marker(self):
+        # Verify HTTPS API base refuses HTTP redirect downgrade.
+        https_client = pub.GitHubReleaseClient(DISP_REPO, "secret-token")
+        with self.assertRaises(Refused):
+            https_client._validate_asset_redirect("http://release-assets.githubusercontent.com/123")
+        with self.assertRaises(Refused):
+            https_client._validate_asset_redirect("https://user:pass@release-assets.githubusercontent.com/123")
+        # Verify chained 302 redirect is refused.
+        class ChainHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                return
+            def do_GET(self):
+                port = self.server.server_address[1]
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{port}/hop2")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+        chain_srv = ThreadingHTTPServer(("127.0.0.1", 0), ChainHandler)
+        threading.Thread(target=chain_srv.serve_forever, daemon=True).start()
+        self.addCleanup(lambda: (chain_srv.shutdown(), chain_srv.server_close()))
+        chain_base = f"http://127.0.0.1:{chain_srv.server_address[1]}"
+        chain_client = pub.GitHubReleaseClient(DISP_REPO, "secret-token", api_base=chain_base, upload_base=chain_base)
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(Refused):
+                chain_client.download_asset(1, Path(tmp) / "out.bin")
+        # Verify stale release listing with existing draft marker stops a second draft.
+        state = LoopbackGitHubState()
+        server, base = start_loopback_github(state)
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        client = pub.GitHubReleaseClient(DISP_REPO, "tok", api_base=base, upload_base=base)
+        with tempfile.TemporaryDirectory() as tmp:
+            fx = _prepare_release_fixture(tmp)
+            _sign_approval(fx, {"format": 1, "repository": DISP_REPO, "tag": TAG, "commit": COMMIT})
+            pub.export_public_statement(
+                fx["tag"], fx["commit"], fx["repository"], fx["assets_dir"],
+                fx["pin_path"], fx["stmt_dir"], fx["archive_dir"], fx["issuer_pub"], fx["release_priv"],
+            )
+            common = dict(
+                repository=DISP_REPO, repository_id=DISP_REPO_ID, tag=TAG, commit=COMMIT,
+                pull=42, notes_path=fx["notes_path"], assets_dir=fx["assets_dir"],
+                statement_dir=fx["stmt_dir"], pin_path=fx["pin_path"], state_dir=fx["state_dir"],
+                client=client, expected_publisher_id=BOT_ID, expected_publisher_login=BOT_LOGIN,
+                tag_key_path=fx["tag_key"], allowed_signers_path=fx["allowed_signers"],
+                tag_principal=fx["principal"], tag_timestamp=1798000000, mode="shadow",
+            )
+            with self.assertRaises(Refused):
+                pub.publish_release(**common, interrupt_after="draft")
+            self.assertEqual(len(state.releases), 1)
+            # Simulate stale listing hiding the already-created draft release.
+            saved_releases = list(state.releases)
+            state.releases.clear()
+            with self.assertRaises(Refused):
+                pub.publish_release(**common)
+            self.assertEqual(state.releases, [])
+            self.assertEqual([w[1] for w in state.writes if w[0] == "draft"], [TAG])
+            state.releases.extend(saved_releases)
 
     def test_bundle_codex_release_deterministic(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -866,6 +1049,9 @@ class SetupNativeTrustTests(unittest.TestCase):
                         env=env, capture_output=True, text=True, timeout=60,
                     )
                     self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                    if case in ("wrong_key", "revoked", "tampered_binary", "wrong_commit_in_statement", "tampered_signature", "extra_field_in_statement"):
+                        self.assertNotIn("Require the release workflow and a verified self-hosted runner", proc.stderr)
+                        self.assertIn("Native provenance verification failed", proc.stderr)
                     self.assertEqual(subprocess.check_output([str(install_dir / "tix")], text=True).strip(), "old")
 
     def test_native_plugin_staging_and_tampered_plugin_rejected(self):

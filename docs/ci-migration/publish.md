@@ -37,15 +37,24 @@ public statement export, and GitHub Release publication:
    isolation (refusing `Epiphytic/tixology` and repository ID `1481722192` in
    shadow mode), verifies `statement.json` offline before calling GitHub,
    locks the private `0700` state directory, creates an SSH-signed annotated
-   Git tag, creates a draft release with `tixology-release-intent-v1` over all
-   six published assets (four binaries, `tix-agent-turn.zip`, and
-   `statement.json`), uploads only missing assets on retry, rejects conflicting
-   bytes or publishers, and verifies the published release after transition.
+   Git tag (appending the armored signature to `POST git/tags` `message` since
+   `verification` is response-only, and verifying the returned tag object
+   before `POST git/refs`), writes fsynced atomic reservation markers whose
+   existence stops duplicate tag/draft/publish writes under stale listings,
+   creates a draft release with `tixology-release-intent-v1` over all six
+   published assets (four binaries, `tix-agent-turn.zip`, and `statement.json`),
+   uploads only missing assets on retry, rejects conflicting bytes, publishers,
+   or non-`uploaded` asset states, and verifies the published release after
+   transition. Note: if an upload is interrupted and GitHub leaves the draft
+   asset in a non-`uploaded` state (such as `starter`), retries refuse it
+   until an operator deletes that incomplete asset before retrying.
 6. **Independent verification (`verify-release`)**: Public consumers verify the
    signed annotated tag, publisher identity, all six asset digests, and
    `statement.json` using only public GitHub reads and public trust pins.
-   Operators can optionally pass `--tix-archive` to cross-check the public
-   release against `archive/original` and `<tag>.audit`.
+   Asset downloads accept `200` or `302` and follow at most one HTTPS redirect
+   (or loopback HTTP redirect when the API base is loopback HTTP) without
+   forwarding `Authorization`. Operators can optionally pass `--tix-archive` to
+   cross-check the public release against `archive/original` and `<tag>.audit`.
 
 ## Native provenance layers
 
@@ -105,7 +114,9 @@ asset SHA-256, and verifies the Ed25519 signature using Python `cryptography`
 or OpenSSL 3+ (`pkeyutl -verify -rawin`). Setting `TIX_NATIVE_VERIFY_BACKEND`
 to `cryptography` or `openssl` selects a specific backend for qualification.
 On macOS, `/usr/bin/openssl` is LibreSSL 3.3.6 and lacks `-rawin` Ed25519; use
-Python `cryptography` or OpenSSL 3+ on `PATH`.
+Python `cryptography` or OpenSSL 3+ on `PATH`. The inline statement verifier
+uses chunked SHA-256 hashing for Python 3.9+ compatibility (including macOS
+`/usr/bin/python3`).
 
 For key rotation, add the new key with its `min_version`, publish with the new
 key, and keep the old key bounded by `max_version` if older tags stay valid.
@@ -133,7 +144,7 @@ On base revision `ecf0cb365a328e5d16ca169daf2f3f4fbde2a9a3`,
 `publish_profile.py verify-conversion` reports:
 
 - Source digest: `26d39c383fb0820317fddb1bf061c8f77072163ef6d09f3850341174b2d0ced7`
-- Candidate digest: `e4a2dc18ec59c61d9acc441a8228f2550383c7f8997c6fab6daf4a8e5eadb9f6`
+- Candidate digest: `bf080407ba94b0db69b27661b0bf3496e7a8933463a6519cc794afe2a1645047`
 - Rendered rows: `j7r0` (`release/select`), `j10r0` (`release/publish`)
 - Active: `false`
 
@@ -150,8 +161,8 @@ loopback HTTP GitHub Releases endpoint):
 
 | Phase | SQLite (`native`) ms | Local `workerd` ms |
 | --- | ---: | ---: |
-| Stage assets and plugin bundle | 125.0 | 100.2 |
-| Enroll listener and run 5 Tix CI checks | 3601.3 | 1080.3 |
-| Verify receipts, archive private original, withhold and export statement | 2799.7 | 581.6 |
-| Publish with partial failure recovery and idempotent retry | 233.5 | 235.6 |
-| Public and archive verify plus `setup.sh` install of both CLI aliases | 1063.1 | 987.7 |
+| Stage assets and plugin bundle | 106.7 | 101.0 |
+| Enroll listener and run 5 Tix CI checks | 4687.1 | 1098.1 |
+| Verify receipts, archive private original, withhold and export statement | 1454.8 | 562.7 |
+| Publish with partial failure recovery and idempotent retry | 221.2 | 216.7 |
+| Public and archive verify plus `setup.sh` install of both CLI aliases | 464.3 | 448.0 |

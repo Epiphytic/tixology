@@ -158,9 +158,27 @@ def _reserve_marker(state_dir, name, payload_bytes):
         existing = _read_regular(marker, 65536, private_file=True)
         require(existing == payload_bytes)
         return False
-    _write_new_synced(marker, payload_bytes, 0o600)
-    _fsync_dir(state_dir)
-    return True
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{name}.tmp-", dir=state_dir)
+    tmp_path = Path(tmp_name)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(payload_bytes)
+            stream.flush()
+            os.fsync(fd)
+        try:
+            os.link(tmp_path, marker)
+        except FileExistsError:
+            existing = _read_regular(marker, 65536, private_file=True)
+            require(existing == payload_bytes)
+            return False
+        return True
+    finally:
+        try:
+            tmp_path.unlink()
+        except FileNotFoundError:
+            pass
+        _fsync_dir(state_dir)
 
 
 def _statement_tool(repo_dir=None):
@@ -739,8 +757,31 @@ class GitHubReleaseClient:
         )
         return _load_json_strict(raw)
 
+    def _stream_asset_to_file(self, resp, dest_path):
+        total = 0
+        with Path(dest_path).open("xb") as out:
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                total += len(chunk)
+                require(total <= MAX_ASSET_BYTES)
+                out.write(chunk)
+        require(total > 0)
+
+    def _validate_asset_redirect(self, location):
+        require(isinstance(location, str) and location and "\r" not in location and "\n" not in location)
+        parsed = urlparse(location)
+        require(parsed.hostname is not None and not parsed.username and not parsed.password)
+        if parsed.scheme == "https":
+            return parsed
+        if parsed.scheme == "http" and self._api_parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "::1"):
+            return parsed
+        raise Refused(f"refusing asset redirect to {parsed.scheme}://{parsed.hostname}")
+
     def download_asset(self, asset_id, dest_path):
         require(type(asset_id) is int and asset_id > 0)
+        redirect_location = None
         conn = self._connect(self._api_parsed)
         try:
             headers = {
@@ -751,19 +792,28 @@ class GitHubReleaseClient:
                 headers["Authorization"] = f"Bearer {self.token}"
             conn.request("GET", self._full_api_path(f"releases/assets/{asset_id}"), headers=headers)
             resp = conn.getresponse()
-            require(resp.status == 200)
-            total = 0
-            with Path(dest_path).open("xb") as out:
-                while True:
-                    chunk = resp.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    require(total <= MAX_ASSET_BYTES)
-                    out.write(chunk)
-            require(total > 0)
+            if resp.status == 200:
+                self._stream_asset_to_file(resp, dest_path)
+                return
+            require(resp.status == 302)
+            redirect_location = resp.getheader("Location")
         finally:
             conn.close()
+
+        target = self._validate_asset_redirect(redirect_location)
+        target_path = (target.path or "/") + (f"?{target.query}" if target.query else "")
+        conn2 = self._connect(target)
+        try:
+            # Never forward the GitHub API Authorization header to the asset host.
+            conn2.request("GET", target_path, headers={
+                "User-Agent": "tix-release-publish",
+                "Accept": "application/octet-stream",
+            })
+            resp2 = conn2.getresponse()
+            require(resp2.status == 200)
+            self._stream_asset_to_file(resp2, dest_path)
+        finally:
+            conn2.close()
 
 
 def _build_release_body(notes_text, pull, statement_sha256, expected_inventory):
@@ -817,15 +867,10 @@ def _read_exact_tag_ref(client, tag):
     return exact[0] if exact else None
 
 
-def _verify_remote_signed_tag(client, ref_obj, tag, commit, allowed_signers_text, principal):
-    require(isinstance(ref_obj, dict))
-    obj = ref_obj.get("object") or {}
-    if obj.get("type") != "tag":
-        raise Refused("release tag must be a signed annotated tag object")
-    tag_sha = obj.get("sha")
-    _validate_oid(tag_sha)
-    tag_obj = client.get_json(f"git/tags/{tag_sha}")
+def _verify_tag_object(tag_obj, tag, commit, allowed_signers_text, principal):
     require(isinstance(tag_obj, dict))
+    if "tag" in tag_obj:
+        require(tag_obj.get("tag") == tag)
     target = tag_obj.get("object") or {}
     require(target.get("type") == "commit" and target.get("sha") == commit)
     verification = tag_obj.get("verification") or {}
@@ -840,6 +885,21 @@ def _verify_remote_signed_tag(client, ref_obj, tag, commit, allowed_signers_text
         commit,
         principal,
     )
+    tag_sha = tag_obj.get("sha")
+    _validate_oid(tag_sha)
+    return tag_sha
+
+
+def _verify_remote_signed_tag(client, ref_obj, tag, commit, allowed_signers_text, principal):
+    require(isinstance(ref_obj, dict))
+    obj = ref_obj.get("object") or {}
+    if obj.get("type") != "tag":
+        raise Refused("release tag must be a signed annotated tag object")
+    tag_sha = obj.get("sha")
+    _validate_oid(tag_sha)
+    tag_obj = client.get_json(f"git/tags/{tag_sha}")
+    returned_sha = _verify_tag_object(tag_obj, tag, commit, allowed_signers_text, principal)
+    require(returned_sha == tag_sha)
     return tag_sha
 
 
@@ -913,14 +973,15 @@ def publish_release(
         tag_marker_name = "tag-" + sha256(tag_marker_data).hexdigest()[:24]
         ref_obj = _read_exact_tag_ref(client, tag)
         if ref_obj is None:
-            _reserve_marker(locked, tag_marker_name, tag_marker_data)
+            if not _reserve_marker(locked, tag_marker_name, tag_marker_data):
+                raise Refused("tag creation reservation already exists; reconcile remote refs before retrying")
             ts = int(time.time()) if tag_timestamp is None else tag_timestamp
             message = f"Release {tag}"
             payload = build_tag_payload(tag, commit, tagger_name, tagger_email, ts, message)
             signature = sign_tag_payload(payload, tag_key_path)
             created_tag = client.post_json("git/tags", {
                 "tag": tag,
-                "message": message,
+                "message": f"{message}\n{signature}",
                 "object": commit,
                 "type": "commit",
                 "tagger": {
@@ -928,10 +989,9 @@ def publish_release(
                     "email": tagger_email,
                     "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts)),
                 },
-                "verification": {"payload": payload.decode("utf-8"), "signature": signature},
             })
-            tag_sha = created_tag["sha"]
-            _validate_oid(tag_sha)
+            # Verify the returned tag object signature BEFORE creating refs/tags/<tag>.
+            tag_sha = _verify_tag_object(created_tag, tag, commit, allowed_signers_text, tag_principal)
             client.post_json("git/refs", {"ref": f"refs/tags/{tag}", "sha": tag_sha})
             if interrupt_after == "tag":
                 raise Refused("injected interruption after tag")
@@ -946,7 +1006,8 @@ def publish_release(
         if not matching:
             draft_marker_data = _encode({"tag": tag, "commit": commit, "intent_sha256": sha256(intent_body.encode("utf-8")).hexdigest()})
             draft_marker_name = "draft-" + sha256(draft_marker_data).hexdigest()[:24]
-            _reserve_marker(locked, draft_marker_name, draft_marker_data)
+            if not _reserve_marker(locked, draft_marker_name, draft_marker_data):
+                raise Refused("draft release reservation already exists; reconcile remote releases before retrying")
             release = client.post_json("releases", {
                 "tag_name": tag,
                 "name": tag,
@@ -1013,7 +1074,8 @@ def publish_release(
         # Step 5: Publish transition & readback.
         pub_marker_data = _encode({"tag": tag, "commit": commit, "release_id": release_id, "statement_sha256": stmt_sha})
         pub_marker_name = "publish-" + sha256(pub_marker_data).hexdigest()[:24]
-        _reserve_marker(locked, pub_marker_name, pub_marker_data)
+        if not _reserve_marker(locked, pub_marker_name, pub_marker_data):
+            raise Refused("publish reservation already exists; reconcile remote release state before retrying")
         client.patch_release(release_id, {"draft": False, "make_latest": "legacy"})
         if interrupt_after == "publish":
             raise Refused("injected interruption after publish")
