@@ -1704,7 +1704,9 @@ tx:history tx:includes tx:mci07PhaseChecksConversionChange .
 
 tx:mci07PhaseChecksConversionChange a tx:PullRequest ;
     tx:number 785 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:ecf0cb365a328e5d16ca169daf2f3f4fbde2a9a3 ;
+    tx:mergedAt "2026-12-24T20:26:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/785> ;
     rdfs:label "feat(ci): catalog phase checks, release checks and handoffs with fail-closed shadow gate" ;
     tx:workItem "MCI-07" ;

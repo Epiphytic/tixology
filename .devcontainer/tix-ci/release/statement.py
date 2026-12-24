@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 ASSETS = ("tix-agent-turn.zip", "tix-aarch64-apple-darwin", "tix-x86_64-apple-darwin",
           "tix-aarch64-unknown-linux-gnu", "tix-x86_64-unknown-linux-gnu")
+REPO_RE = re.compile(r"[A-Za-z0-9_-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*")
 LIMIT = 256 * 1024**2
 
 
@@ -66,11 +67,12 @@ def read(path, limit, *, private=False, hash_only=False):
         return value
 
 
-def statement(tag, commit, assets):
+def statement(tag, commit, assets, repository="Epiphytic/tixology"):
     require(re.fullmatch(r"v(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}", tag))
     require(re.fullmatch("[0-9a-f]{40}", commit))
+    require(isinstance(repository, str) and REPO_RE.fullmatch(repository))
     require(not assets.is_symlink() and set(assets.iterdir()) == {assets / n for n in ASSETS})
-    return dict(type="tix-release-approval-v1", repository="Epiphytic/tixology",
+    return dict(type="tix-release-approval-v1", repository=repository,
                 tag=tag, commit=commit,
                 sha256={n: read(assets / n, LIMIT, hash_only=True) for n in ASSETS})
 
@@ -175,8 +177,9 @@ def main():
         parser.add_argument(name, type=Path)
     for name in ("archive", "issuer", "key"):
         parser.add_argument("--" + name, type=Path)
+    parser.add_argument("--repository", default="Epiphytic/tixology")
     args = parser.parse_args()
-    expected = statement(args.tag, args.commit, args.assets)
+    expected = statement(args.tag, args.commit, args.assets, repository=args.repository)
     pin = trust_key(args.pin)
     require(not args.out.is_symlink())
     if args.mode == "verify":
