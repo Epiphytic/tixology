@@ -12,9 +12,11 @@ from threading import Barrier
 from time import monotonic, sleep, time
 
 from run import ROOT, cargo_target, native, suite_worker
+scripts = str(ROOT / "crates/native/scripts")
+if scripts not in sys.path:
+    sys.path.insert(0, scripts)
 from signing import OPERATOR, build_signer
 from workflow_rework_profile import signed
-from workflow_handoff_notification import project_db
 
 
 def exercise(origin, signer, assignment_signer):
@@ -314,7 +316,7 @@ def recover_dispatch(origin, signer, assignment_signer, recovery):
     claim_task("next")
 
 
-def ci_claim(assignment, assignment_signer, listener):
+def ci_claim(assignment, assignment_signer, listener, actor=2):
     # Preserve the CI-06 serialization order independently of the HTTP response order.
     assignment = {key: assignment[key] for key in (
         "listener", "actor", "audience", "generation", "sequence", "run",
@@ -327,16 +329,208 @@ def ci_claim(assignment, assignment_signer, listener):
         assignment, separators=(",", ":")
     ).encode()).digest()
 
-    def signature(actor, principal):
+    def signature(signer_actor, principal):
         request = {"actor": principal, "permission": "execute",
                    "grant_digest": list(sha256(assignment["binding"]["project"].encode()).digest()),
                    "envelope_digest": list(digest)}
         return json.loads(subprocess.check_output(
-            [assignment_signer, str(actor)], input=json.dumps(request).encode(),
+            [assignment_signer, str(signer_actor)], input=json.dumps(request).encode(),
         ))
 
     return {"assignment": assignment, "issuer": signature(1, OPERATOR),
-             "listener": signature(2, listener)}
+             "listener": signature(actor, listener)}
+
+
+LISTENER_KEYS = {
+    2: "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+    3: "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9",
+    4: "e493dbf1c10d80f3581e4904930b1404cc6c13900ee0758474fa94abe8c4cd13",
+}
+
+
+def qualify_multiplatform_queue(origin, signer, assignment_signer):
+    project = "ci-telemetry"
+
+    def send(method, path, body=None, **options):
+        return signed(origin, signer, method, f"/projects/{project}" + path, body, **options)
+
+    send("POST", "/bootstrap", {"recipient": OPERATOR}, expect=201)
+    send("GET", "/ci/queue", actor=2, expect=403)
+    empty = send("GET", "/ci/queue")
+    assert empty["project_capacity"] == 32 and empty["available_capacity"] == 32
+    assert empty["active_leases"] == 0 and empty["queued_checks"] == 0
+    assert empty["oldest_queued_at_ms"] is None and empty["oldest_queued_wait_ms"] is None
+    assert empty["unknown_queued_wait_checks"] == 0
+    assert empty["listeners"] == [] and empty["platforms"] == []
+
+    policy = "c" * 64
+    image = "sha256:" + "e" * 64
+    fleet = [
+        ("epiphytic-linux-x64", 2, 2, "linux/amd64"),
+        ("epiphytic-linux-arm64", 3, 1, "linux/arm64"),
+        ("epiphytic-darwin-arm64", 4, 1, "darwin/arm64"),
+    ]
+    for listener_id, actor, capacity, platform in fleet:
+        principal = LISTENER_KEYS[actor]
+        send("POST", "/ci/listeners", {
+            "id": listener_id, "principal": principal, "npub": npub(principal),
+            "issuer_principal": OPERATOR, "issuer_npub": npub(OPERATOR),
+            "audience": "epiphytic-ci", "capacity": capacity, "generation": 1,
+            "archive_retention_seconds": 600, "lease_seconds": 300,
+            "bindings": [{
+                "project": project, "policy_sha256": policy,
+                "check": "unit", "platform": platform, "image": image,
+            }],
+        })
+
+    plans = {}
+    for _, _, _, platform in fleet:
+        plans[platform] = send("POST", "/ci/plans", {
+            "repository": "example/project", "head": "a" * 40, "tree": "b" * 40,
+            "policy_sha256": policy, "execution_sha256": "d" * 64,
+            "execution": {
+                "devcontainer": {"repository": "example/tool", "commit": "f" * 40,
+                                 "version": "1", "platform": platform},
+                "image": image, "error_tail_limit": 10, "approval": "9" * 64,
+            },
+            "checks": [{"check_id": "unit", "version": "1", "kind": "command", "argv": ["true"]}],
+        })["plan_sha256"]
+
+    for task, platform in [
+        ("amd-1", "linux/amd64"), ("amd-2", "linux/amd64"), ("amd-3", "linux/amd64"),
+        ("arm-1", "linux/arm64"), ("darwin-1", "darwin/arm64"),
+    ]:
+        send("POST", "/nodes", {"id": task, "path": f"/task/{task}/", "title": task}, expect=201)
+        send("POST", f"/tasks/{task}/ci/requests",
+             {"revision": 1, "plan_sha256": plans[platform], "check_ids": ["unit"]})
+
+    pre = send("GET", "/ci/queue")
+    encoded = json.dumps(pre)
+    for principal in [OPERATOR, *LISTENER_KEYS.values()]:
+        assert principal not in encoded and npub(principal) not in encoded
+    assert pre["queued_checks"] == 5 and pre["unknown_queued_wait_checks"] == 0
+    assert pre["oldest_queued_at_ms"] is not None and pre["oldest_queued_wait_ms"] >= 0
+    assert all(row["fresh_listeners"] == 0 for row in pre["platforms"])
+
+    def pull(listener_id, actor, expected_platform):
+        offer = send("POST", "/ci/ready", {"listener": listener_id, "generation": 1}, actor=actor)
+        assignment = offer["assignment"]
+        assert assignment is not None and assignment["binding"]["platform"] == expected_platform
+        send("POST", "/ci/claim", ci_claim(assignment, assignment_signer, LISTENER_KEYS[actor], actor=actor), actor=actor)
+        return offer
+
+    first_amd = pull("epiphytic-linux-x64", 2, "linux/amd64")
+    pull("epiphytic-linux-x64", 2, "linux/amd64")
+    assert send("POST", "/ci/ready", {"listener": "epiphytic-linux-x64", "generation": 1}, actor=2)["assignment"] is None
+    pull("epiphytic-linux-arm64", 3, "linux/arm64")
+    pull("epiphytic-darwin-arm64", 4, "darwin/arm64")
+
+    # Operator cancellation holds capacity until the listener confirms the stop.
+    amd_req = first_amd["request"]["request_id"]
+    amd_task = first_amd["request"]["ticket"]
+    amd_run = first_amd["assignment"]["run"]
+    send("POST", f"/tasks/{amd_task}/ci/requests/{amd_req}/attempts/{amd_run}",
+         {"generation": 1, "state": "cancelled"})
+    held = send("GET", "/ci/queue")
+    assert held["active_leases"] == 4 and held["cancellation_pending"] == 1 and held["queued_checks"] == 1
+    assert send("POST", "/ci/ready", {"listener": "epiphytic-linux-x64", "generation": 1}, actor=2)["assignment"] is None
+    send("POST", "/ci/update", {"run_id": amd_run, "generation": 1, "state": "cancelled"}, actor=2)
+    pull("epiphytic-linux-x64", 2, "linux/amd64")
+    full = send("GET", "/ci/queue")
+    assert full["active_leases"] == 4 and full["cancellation_pending"] == 0 and full["queued_checks"] == 0
+
+
+def verify_queue_restart_and_capacity(origin, signer, assignment_signer, label):
+    def telemetry_send(method, path, body=None, **options):
+        return signed(origin, signer, method, "/projects/ci-telemetry" + path, body, **options)
+
+    survived = telemetry_send("GET", "/ci/queue")
+    assert survived["active_leases"] == 4 and survived["queued_checks"] == 0
+    assert {row["platform"] for row in survived["platforms"]} == {
+        "linux/amd64", "linux/arm64", "darwin/arm64",
+    }
+
+    project = "ci-capacity"
+
+    def send(method, path, body=None, **options):
+        return signed(origin, signer, method, f"/projects/{project}" + path, body, **options)
+
+    send("POST", "/bootstrap", {"recipient": OPERATOR}, expect=201)
+    policy = "c" * 64
+    image = "sha256:" + "e" * 64
+    for listener_id, actor, platform in [
+        ("cap-amd64", 2, "linux/amd64"),
+        ("cap-arm64", 3, "linux/arm64"),
+    ]:
+        principal = LISTENER_KEYS[actor]
+        send("POST", "/ci/listeners", {
+            "id": listener_id, "principal": principal, "npub": npub(principal),
+            "issuer_principal": OPERATOR, "issuer_npub": npub(OPERATOR),
+            "audience": "epiphytic-ci", "capacity": 20, "generation": 1,
+            "archive_retention_seconds": 600, "lease_seconds": 300,
+            "bindings": [{
+                "project": project, "policy_sha256": policy,
+                "check": "unit", "platform": platform, "image": image,
+            }],
+        })
+
+    plans = {}
+    for platform in ("linux/amd64", "linux/arm64"):
+        plans[platform] = send("POST", "/ci/plans", {
+            "repository": "example/project", "head": "a" * 40, "tree": "b" * 40,
+            "policy_sha256": policy, "execution_sha256": "d" * 64,
+            "execution": {
+                "devcontainer": {"repository": "example/tool", "commit": "f" * 40,
+                                 "version": "1", "platform": platform},
+                "image": image, "error_tail_limit": 10, "approval": "9" * 64,
+            },
+            "checks": [{"check_id": "unit", "version": "1", "kind": "command", "argv": ["true"]}],
+        })["plan_sha256"]
+
+    first_run = None
+    for i in range(20):
+        task = f"amd-{i}"
+        send("POST", "/nodes", {"id": task, "path": f"/task/{task}/", "title": task}, expect=201)
+        send("POST", f"/tasks/{task}/ci/requests",
+             {"revision": 1, "plan_sha256": plans["linux/amd64"], "check_ids": ["unit"]})
+        offer = send("POST", "/ci/ready", {"listener": "cap-amd64", "generation": 1}, actor=2)
+        assignment = offer["assignment"]
+        assert assignment is not None
+        send("POST", "/ci/claim", ci_claim(assignment, assignment_signer, LISTENER_KEYS[2], actor=2), actor=2)
+        if first_run is None:
+            first_run = assignment["run"]
+    for i in range(13):
+        task = f"arm-{i}"
+        send("POST", "/nodes", {"id": task, "path": f"/task/{task}/", "title": task}, expect=201)
+        send("POST", f"/tasks/{task}/ci/requests",
+             {"revision": 1, "plan_sha256": plans["linux/arm64"], "check_ids": ["unit"]})
+    for _ in range(12):
+        offer = send("POST", "/ci/ready", {"listener": "cap-arm64", "generation": 1}, actor=3)
+        assignment = offer["assignment"]
+        assert assignment is not None
+        send("POST", "/ci/claim", ci_claim(assignment, assignment_signer, LISTENER_KEYS[3], actor=3), actor=3)
+
+    assert send("POST", "/ci/ready", {"listener": "cap-arm64", "generation": 1}, actor=3)["assignment"] is None
+    started = monotonic()
+    sat = send("GET", "/ci/queue")
+    queue_ms = (monotonic() - started) * 1000
+    assert sat["project_capacity"] == 32 and sat["active_leases"] == 32
+    assert sat["available_capacity"] == 0 and sat["queued_checks"] == 1
+    cap_arm = next(row for row in sat["listeners"] if row["id"] == "cap-arm64")
+    assert cap_arm["available_capacity"] == 8
+
+    send("POST", "/ci/update", {"run_id": first_run, "generation": 1, "state": "cancelled"}, actor=2)
+    freed = send("GET", "/ci/queue")
+    assert freed["active_leases"] == 31 and freed["available_capacity"] == 1
+    last_offer = send("POST", "/ci/ready", {"listener": "cap-arm64", "generation": 1}, actor=3)
+    assert last_offer["assignment"] is not None
+    print(json.dumps({
+        "host": label,
+        "multiplatform_active": survived["active_leases"],
+        "project_capacity": sat["project_capacity"],
+        "saturated_queued": sat["queued_checks"],
+        "queue_telemetry_ms": round(queue_ms, 3),
+    }), flush=True)
 
 
 def npub(principal):
@@ -371,23 +565,38 @@ def main():
             with launch(Path(state), crash_on_exit=True) as origin:
                 print(label, flush=True)
                 recovery = exercise(origin, signer, assignment_signer)
+                qualify_multiplatform_queue(origin, signer, assignment_signer)
             if label == "sqlite":
-                with project_db(state) as db:
-                    try:
-                        with db:
-                            db.execute("INSERT INTO task_state(task_id,completed_at) VALUES ('ci-gate',1) "
-                                       "ON CONFLICT(task_id) DO UPDATE SET completed_at=1")
-                            db.execute("UPDATE nodes SET task_open=0 WHERE id='ci-gate'")
-                    except sqlite3.IntegrityError as error:
-                        assert str(error) == "required CI checks have not passed"
-                    else:
-                        raise AssertionError("ledger allowed direct closeout")
-                    assert db.execute("SELECT task_open FROM nodes WHERE id='ci-gate'").fetchone() == (1,)
-                    assert db.execute("SELECT completed_at FROM task_state WHERE task_id='ci-gate'").fetchone() in (
-                        None, (None,),
-                    )
+                fixture_db = None
+                for candidate in sorted(set(Path(state).rglob("*.sqlite")) | set(Path(state).rglob("*.sqlite3"))):
+                    conn = sqlite3.connect(f"{candidate.as_uri()}?mode=rw", uri=True)
+                    if conn.execute("SELECT 1 FROM sqlite_schema WHERE name='nodes'").fetchone() and conn.execute(
+                        "SELECT 1 FROM nodes WHERE id='ci-gate'"
+                    ).fetchone():
+                        fixture_db = conn
+                        break
+                    conn.close()
+                assert fixture_db is not None, "Missing ci-fixture SQLite database"
+                try:
+                    with fixture_db as db:
+                        try:
+                            with db:
+                                db.execute("INSERT INTO task_state(task_id,completed_at) VALUES ('ci-gate',1) "
+                                           "ON CONFLICT(task_id) DO UPDATE SET completed_at=1")
+                                db.execute("UPDATE nodes SET task_open=0 WHERE id='ci-gate'")
+                        except sqlite3.IntegrityError as error:
+                            assert str(error) == "required CI checks have not passed"
+                        else:
+                            raise AssertionError("ledger allowed direct closeout")
+                        assert db.execute("SELECT task_open FROM nodes WHERE id='ci-gate'").fetchone() == (1,)
+                        assert db.execute("SELECT completed_at FROM task_state WHERE task_id='ci-gate'").fetchone() in (
+                            None, (None,),
+                        )
+                finally:
+                    fixture_db.close()
             with launch(Path(state)) as origin:
                 recover_dispatch(origin, signer, assignment_signer, recovery)
+                verify_queue_restart_and_capacity(origin, signer, assignment_signer, label)
 
 
 if __name__ == "__main__":

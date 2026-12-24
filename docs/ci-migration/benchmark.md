@@ -231,9 +231,10 @@ does not count as a reservation. This snapshot covers attempts through the
 last read. Repeat with a new output path if the trial resumes. Continue to
 verify receipts separately.
 
-To exercise retries across pages on disposable SQLite and local workerd,
-run the host harness from the repository root with the QA toolchain installed.
+To exercise retries across pages, multi-platform routing, capacity limits,
+and queue telemetry on disposable SQLite and local workerd, run the host
+harness from the repository root with the QA toolchain installed.
 
 ~~~sh
-PYTHONPATH=crates/native/scripts:docs/checks python3 -BS qa/ticket_ci_hosts.py
+python3 -BS qa/ticket_ci_hosts.py
 ~~~

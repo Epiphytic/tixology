@@ -1563,3 +1563,37 @@ tx:restrictPostExpiryCancelledAck a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/receipt/tests.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/driver.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/test_driver.py> .
+
+tx:history tx:includes tx:ciQueueTelemetryChange .
+
+tx:ciQueueTelemetryChange a tx:PullRequest ;
+    tx:number 780 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/780> ;
+    rdfs:label "feat(ci): add project CI queue telemetry and capacity qualification" ;
+    tx:workItem "MCI-05" ;
+    tx:follows tx:durableCiSupersessionChange ;
+    tx:affects tx:ticketCiState, tx:ticketCiSurface, tx:repositoryOntologies ;
+    rdfs:comment "Add migration 0163 with nullable ticket_ci_requests.recorded_at for server-side enqueue timestamps. Add operator-only GET /projects/{project}/ci/queue without event consumption and tix ci queue to report sanitized capacity, active leases, leased and running checks, unconfirmed cancellations, listener freshness, per-platform queue depth, oldest known eligibility wait and unknown wait counts without exposing listener or issuer identities. Leave pre-0163 requests and retryable timeout or infrastructure_error receipts without operator reruns as unknown wait timestamps. Widen qa/examples/ci_assignment_sign.rs fixture actors to 1..=4, fix sys.path in stdlib-only qa/ticket_ci_hosts.py, parameterize ci_claim actor, target the ci-fixture database in the SQLite closeout guard, and qualify linux/amd64, linux/arm64, darwin/arm64 routing, multi-slot capacity, unconfirmed cancellation holds, restart survival and project capacity 32 saturation on SQLite and local workerd. Update docs/checks/README.md, docs/checks/cli.md, docs/ci-migration/benchmark.md and both repository ontology files. Confirmed PR 777 merge metadata (2c79183c) is already recorded." ;
+    tx:verification "TDD red test ci_queue_telemetry_tracks_capacity_platforms_and_wait failed with HTTP 404 vs 403 before implementation. After implementation: domain ticket_ci 4 passed, actions 27 passed (132.13s), ticket_archive 16 passed (51.57s), CLI ci_commands 2 passed, qa/ci_commands.py passed, .devcontainer/tix-ci 51 passed (2 skipped), docs/ci-migration 68 passed. Bare python3 -BS qa/ticket_ci_hosts.py passed both hosts: SQLite 8 concurrent submissions 0.595s, 32-check plan 0.299s, 4 claim replay 339.445 ms, 3 claims reconciled 0.257s, submit_ack_to_claim_ack_ms [722.195, 1152.882, 1424.174, 1520.219], multiplatform_active 4, project_capacity 32, saturated_queued 1, queue_telemetry_ms 70.688; local workerd 8 concurrent submissions 0.038s, 32-check plan 0.053s, 4 claim replay 21.13 ms, 3 claims reconciled 0.052s, submit_ack_to_claim_ack_ms [102.318, 165.759, 218.254, 237.831], multiplatform_active 4, project_capacity 32, saturated_queued 1, queue_telemetry_ms 5.822." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/migrations/0163_ticket_ci_request_recorded_at.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/receipt/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_commands.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ci_commands.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/examples/ci_assignment_sign.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/checks/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/checks/cli.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/benchmark.md> .
+
+tx:sanitizeCiQueueTelemetry a tx:Decision ;
+    rdfs:label "Omit identities and unknown waits from CI queue telemetry" ;
+    rdfs:comment "Serve GET /projects/{project}/ci/queue as an operator-only read without event consumption. Omit listener and issuer principal and npub fields, carry active leases across listener generations, count each listener at most once per platform, and report pre-0163 NULL recorded_at rows and retryable timeout or infrastructure_error receipts without operator reruns as unknown wait counts instead of estimating timestamps." ;
+    tx:recordedIn tx:ciQueueTelemetryChange ;
+    tx:affects tx:ticketCiState, tx:ticketCiSurface ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/migrations/0163_ticket_ci_request_recorded_at.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/receipt/tests.rs> .

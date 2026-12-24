@@ -9,6 +9,7 @@ tix ci request TICKET --revision REVISION --plan-sha256 SHA256 --check FIRST --c
 tix ci list TICKET --all
 tix ci list TICKET REQUEST --all
 tix ci watch TICKET REQUEST
+tix ci queue
 ```
 
 Use `--after` to continue a list with its next cursor. Use `--all` to read all
@@ -35,6 +36,11 @@ The server verifies archived bytes before it sends them. The log command
 reads all available pages in order, including any verified partial archive.
 Without `--raw`, it emits JSON records with positions, stream names, and
 base64 data.
+
+An authorized operator can use `tix ci queue` to read sanitized project CI
+queue depth, active leases, unconfirmed cancellations, listener freshness,
+oldest known wait, unknown wait counts, and capacity limits per listener and
+platform.
 
 An authorized operator can use `tix ci supersede TICKET REQUEST` to
 permanently supersede the latest profiled request and atomically cancel its
