@@ -5095,7 +5095,12 @@ tx:history tx:includes tx:phaseRelease1500AfterHelperFix .
 
 tx:phaseRelease1500AfterHelperFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.50.0" ;
-    tx:number 744 ; tx:state "open" ;
+    tx:number 744 ; tx:state "merged" ;
+    tx:mergeCommit commit:d39cfb5387ab2cc3895eca726dbf9bb5b8f67023 ;
+    tx:mergedAt "2026-12-24T02:48:30Z"^^xsd:dateTime ;
+    tx:verification "The Linux ARM64 unit job in Release CLI run 51494735589 failed the agentd test retries_only_the_unlinked_descriptor_from_atomic_replacement. The suite reported 25 passed, one failed and four ignored." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51494735589/job/159139324477>,
+        <https://github.com/Epiphytic/tixology/blob/d39cfb5387ab2cc3895eca726dbf9bb5b8f67023/crates/agentd/src/ci_review/supervise.rs#L490> ;
     tx:url <https://github.com/Epiphytic/tixology/pull/744> ;
     tx:follows tx:phaseRelease1500AfterFixtureFix, tx:unprivilegedHelperFixturesChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
@@ -5104,3 +5109,15 @@ tx:phaseRelease1500AfterHelperFix a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51494029904>,
         <https://github.com/Epiphytic/tixology/blob/3caa6b4116087ecec670de609fb01c2f6ddeb137/releases/v1.50.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.49.2...051e1aad832de3bf3c8968e196a7af8aa7d2743d> .
+
+tx:history tx:includes tx:unitTestTemporaryFilesystemChange .
+
+tx:unitTestTemporaryFilesystemChange a tx:Change ;
+    rdfs:label "fix(ci): use tmpfs for unit tests that inspect unlinked files" ;
+    tx:follows tx:phaseRelease1500AfterHelperFix ;
+    tx:affects tx:parallelPhaseChecks, tx:verification, tx:prReviewEvidence, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 744 and its unit job failure. Mount tmpfs for the unit suite so tests can observe the link count after unlink. This CI change leaves the production reader unchanged. On a filesystem reporting a stale link count of one, the reader may still accept an unlinked snapshot." ;
+    tx:verification "In the pinned CI image on laptop-ci with rootless Docker, a Python open, unlink and fstat probe returned st_nlink 1 in all 100 fuse-overlayfs trials and 0 in all 100 tmpfs trials. The matrix regression failed before the workflow change. Afterward python3 -B -m unittest discover -s .github/scripts passed all 90 tests." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51494735589/job/159139324477>,
+        <https://github.com/Epiphytic/tixology/blob/ec5e6d3003d80dfc2484ecb0fab69493db7bb165/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/ec5e6d3003d80dfc2484ecb0fab69493db7bb165/.github/scripts/test_workflows.py> .
