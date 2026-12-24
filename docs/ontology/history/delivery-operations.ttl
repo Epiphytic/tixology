@@ -5150,7 +5150,9 @@ tx:phaseRelease1500AfterTmpfsFix a tx:PullRequest ;
 tx:history tx:includes tx:offlineReleaseApprovalChange .
 
 tx:offlineReleaseApprovalChange a tx:PullRequest ;
-    tx:number 750 ; tx:state "open" ;
+    tx:number 750 ; tx:state "merged" ;
+    tx:mergeCommit commit:d3706bc45ecc863ac886b5cb20b532202f4f7e0e ;
+    tx:mergedAt "2026-12-24T08:43:06Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/750> ;
     rdfs:label "feat(ci): isolate optional public release approvals from private evidence" ;
     tx:workItem "MCI-14" ;

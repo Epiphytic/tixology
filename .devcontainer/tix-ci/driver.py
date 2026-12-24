@@ -127,16 +127,29 @@ def tick(root, host):
         entry["phase"] = "running"
         save(path,entry)
 
+        # Throttle only the command stream. Never reuse a pre-create poll
+        # after journaling the container or across review refreshes.
+        next_poll = 0
         def record(run,image,cid):
+            nonlocal next_poll
+            next_poll = 0
             require(run == a["run"] and image == image_id)
             entry["guest"] = [run,image,cid]
             save(path,entry)
 
         exhausted = False
         def cancelled():
-            nonlocal exhausted
+            nonlocal exhausted, next_poll
             exhausted = remaining(a) <= 10
-            return exhausted or not host.current(offer)
+            if exhausted:
+                return True
+            now = time.monotonic()
+            if now < next_poll:
+                return False
+            if not host.current(offer):
+                return True
+            next_poll = time.monotonic() + 1
+            return False
 
         binding["remaining"] = remaining(a)
         archive = host.archive(offer)
@@ -291,7 +304,6 @@ class Host:
         self.review_enabled = "review_broker" in config
         self.listener,self.generation,self.actor,self.audience,self.project = (
             config[k] for k in ("listener","generation","actor","audience","project"))
-        self.next_poll = 0
 
     def call(self, args, body=None):
         env = {k:v for k,v in os.environ.items() if k in {
@@ -346,7 +358,6 @@ class Host:
     def running(self,a):
         self.update(a,"running")
         self.start = int(time.time())
-        self.next_poll = 0
 
     def fail(self,a):
         if remaining(a) >= 0:
@@ -375,13 +386,10 @@ class Host:
         return Path(pins["path"]),Path(pins["bundle"]),pins["image_id"],pins["tools"]
 
     def current(self,offer):
-        if time.monotonic() < self.next_poll:
-            return True
         a,req = offer["assignment"],offer["request"]
         if a["run"] not in self.control("status")["operations"]:
             return False
         status = self.dispatch(req)
-        self.next_poll = time.monotonic()+1
         return status["state"] != "superseded" and any(
             c["run_id"] == a["run"] and c["state"] == "running" for c in status["checks"])
 

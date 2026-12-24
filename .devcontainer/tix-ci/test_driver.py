@@ -47,6 +47,30 @@ class Driver(unittest.TestCase):
         emit("stderr", b"private-log")
         return dict(result="passed", exit_code=0, container="2"*64)
 
+    def test_superseded_during_fast_create(self):
+        host = self.host
+        host.current.side_effect = lambda offer: driver.Host.current(host, offer)
+        run = self.assignment["run"]
+        host.control.return_value = {"operations": [run]}
+        host.dispatch.side_effect = [
+            {"state": "running", "checks": [{"run_id": run, "state": "running"}]},
+            {"state": "superseded"},
+        ]
+        host.submit.return_value = {"run_id": run, "outcome": "cancelled"}
+
+        def create(*args):
+            cancelled, record = args[-2:]
+            self.assertFalse(cancelled())
+            self.assertFalse(cancelled())
+            host.dispatch.assert_called_once()
+            record(run, "1"*64, "2"*64)
+            self.assertTrue(cancelled())
+            return dict(result="cancelled", exit_code=None, container="2"*64)
+
+        with patch("driver.time.monotonic", side_effect=[100,102,102,102]), patch("driver.runner.run", side_effect=create):
+            driver.tick(self.state, host)
+        self.assertEqual(host.dispatch.call_count, 2)
+
     def test_ack_loss(self):
         with patch("driver.runner.run", side_effect=self.attempt) as run:
             self.host.submit.side_effect = [OSError(), self.host.submit.return_value]
@@ -143,6 +167,19 @@ class Driver(unittest.TestCase):
         host.request = Mock(return_value=dict(state="superseded",checks=[dict(
             run_id="a"*64,state="running")]))
         self.assertFalse(host.current(self.offer))
+        self.assertFalse(host.current(self.offer))
+
+    def test_review_refresh_sees_immediate_cancellation(self):
+        host = driver.Host(dict(listener="local", generation=2, actor="operator",
+                                audience="dev", project="project", review_broker="/broker"))
+        host.control = Mock(return_value=dict(operations=["a"*64]))
+        host.dispatch = Mock(side_effect=[
+            dict(state="running", checks=[dict(run_id="a"*64, state=state)])
+            for state in ("running", "cancelled")
+        ])
+        with patch("driver.time.monotonic", return_value=100):
+            self.assertTrue(host.current(self.offer))
+            self.assertFalse(host.current(self.offer))
 
     def test_private_config(self):
         path = self.state/"host.json"
