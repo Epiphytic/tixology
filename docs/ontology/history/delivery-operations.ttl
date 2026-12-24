@@ -5208,7 +5208,9 @@ tx:phaseRelease1510 a tx:PullRequest ;
 tx:history tx:includes tx:phaseImageOpenSshChange .
 
 tx:phaseImageOpenSshChange a tx:PullRequest ;
-    tx:number 770 ; tx:state "open" ;
+    tx:number 770 ; tx:state "merged" ;
+    tx:mergeCommit commit:c75669f8a9c072dddad18948f65c0871fdfaf3e4 ;
+    tx:mergedAt "2026-12-24T12:38:13Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/770> ;
     rdfs:label "fix(ci): include OpenSSH in signed worker test images" ;
     tx:follows tx:phaseRelease1510 ;
@@ -5219,3 +5221,19 @@ tx:phaseImageOpenSshChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/0a6718d366bddbc4eb5955fdef1d460a4febaa9c/.github/ci/Dockerfile>,
         <https://github.com/Epiphytic/tixology/blob/0a6718d366bddbc4eb5955fdef1d460a4febaa9c/.github/workflows/ci-images.yml>,
         <https://github.com/Epiphytic/tixology/blob/0a6718d366bddbc4eb5955fdef1d460a4febaa9c/.github/scripts/test_ci_images.py> .
+
+tx:history tx:includes tx:phaseOpenSshPinsChange .
+
+tx:phaseOpenSshPinsChange a tx:PullRequest ;
+    tx:number 771 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/771> ;
+    rdfs:label "fix(ci): pin verified signing images and Rust cache inputs" ;
+    tx:follows tx:phaseImageOpenSshChange ;
+    tx:affects tx:parallelPhaseChecks, tx:phaseCiImages, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 770. Use the published ARM64 and AMD64 images for Linux phase checks, release checks and workflow handoffs. Update cache inputs alongside the containers so the cache identity reflects the toolchain." ;
+    tx:verification "Both build jobs verified an offline worker signature and published images for Dockerfile SHA-256 d8e061959f15f4a22ed58bf592c85d3bb24ab5b0f25869db9bf40a9cdfb94105. The 15 workflow references match the published digests, six ARM64 and nine AMD64. All 38 workflow and image tests passed. Eight ontology tests passed with one ignored." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51586657279/job/159441624835>,
+        <https://github.com/Epiphytic/tixology/actions/runs/51586657279/job/159441625206>,
+        <https://github.com/Epiphytic/tixology/blob/6eb3000d1b7d8ef82a7f12bcf55e0b2195ab2953/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/6eb3000d1b7d8ef82a7f12bcf55e0b2195ab2953/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/6eb3000d1b7d8ef82a7f12bcf55e0b2195ab2953/.github/workflows/workflow-handoffs.yml> .

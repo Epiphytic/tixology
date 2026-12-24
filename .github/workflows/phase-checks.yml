@@ -64,7 +64,7 @@ jobs:
       group: epiphytic-ci
       labels: [self-hosted, Linux, ARM64, laptop-ci]
     container:
-      image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
+      image: ghcr.io/epiphytic/tixology-ci@sha256:c9b2a8f2074224c8808e58552d40485631021f225555e9a773bb7f0f5874158f
       credentials:
         username: ${{ github.actor }}
         password: ${{ github.token }}
@@ -128,7 +128,7 @@ jobs:
       - uses: ./.github/actions/rust-cache
         if: steps.changed.outputs.rust != ''
         with:
-          image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
+          image: ghcr.io/epiphytic/tixology-ci@sha256:c9b2a8f2074224c8808e58552d40485631021f225555e9a773bb7f0f5874158f
           suite: pr-smoke
       - name: Check changed Rust crates
         if: steps.changed.outputs.rust != ''
@@ -146,33 +146,33 @@ jobs:
         include:
           - suite: conformance-worker
             labels: [self-hosted, Linux, X64, bel-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+            image: ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8
           - suite: unit-tests
             labels: [self-hosted, Linux, ARM64, laptop-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
+            image: ghcr.io/epiphytic/tixology-ci@sha256:c9b2a8f2074224c8808e58552d40485631021f225555e9a773bb7f0f5874158f
             # fuse-overlayfs can report a link on an already unlinked descriptor.
             options: --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777
           - suite: conformance-native
             labels: [self-hosted, Linux, ARM64, laptop-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
+            image: ghcr.io/epiphytic/tixology-ci@sha256:c9b2a8f2074224c8808e58552d40485631021f225555e9a773bb7f0f5874158f
           - suite: preview-native
             labels: [self-hosted, Linux, ARM64, laptop-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
+            image: ghcr.io/epiphytic/tixology-ci@sha256:c9b2a8f2074224c8808e58552d40485631021f225555e9a773bb7f0f5874158f
           - suite: lint
             labels: [self-hosted, Linux, ARM64, laptop-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:ec565ecbb26759b2265a4b33ed5d94bd8424e478721cd05704344acc9d20b26a
+            image: ghcr.io/epiphytic/tixology-ci@sha256:c9b2a8f2074224c8808e58552d40485631021f225555e9a773bb7f0f5874158f
           - suite: preview-worker
             labels: [self-hosted, Linux, X64, bel-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+            image: ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8
           - suite: parity
             labels: [self-hosted, Linux, X64, bel-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+            image: ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8
           - suite: lean
             labels: [self-hosted, Linux, X64, bel-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+            image: ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8
           - suite: profile
             labels: [self-hosted, Linux, X64, bel-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+            image: ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8
     runs-on:
       group: epiphytic-ci
       labels: ${{ matrix.labels }}
