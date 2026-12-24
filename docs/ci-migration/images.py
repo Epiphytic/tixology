@@ -11,8 +11,10 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
-from urllib.request import urlretrieve
+from urllib.error import URLError
+from urllib.request import urlopen
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -21,7 +23,12 @@ WORKFLOW_CI_IMAGES = ".github/workflows/ci-images.yml"
 WORKFLOW_MACOS_EVENTS = ".github/workflows/macos-file-events.yml"
 DOCKERFILE_REL = ".github/ci/Dockerfile"
 MACOS_PROBE_REL = "qa/macos_file_events.py"
+RUST_SETUP_REL = ".github/scripts/runner-rust.sh"
+RUST_TOOLCHAIN = "1.100.1"
 DEFAULT_SHADOW_REPO = "127.0.0.1:5000/shadow/tixology-ci"
+CANCEL_GRACE_SECONDS = 3.0
+BUILDX_DOWNLOAD_TIMEOUT = 60
+BUILDX_DOWNLOAD_RETRIES = 5
 
 SHADOW_PREFIXES = ("127.0.0.1:", "[::1]:", "localhost:", "shadow.invalid/")
 PRODUCTION_PREFIXES = (
@@ -66,7 +73,7 @@ if [[ "$ARCH" == amd64 ]]; then "$TIX_WORKFLOW_LEAN" --version | grep -F 4.36.0;
 """
 
 
-def build_policy(source_hash, shadow_repo=DEFAULT_SHADOW_REPO):
+def build_policy(source_hash, shadow_repo=DEFAULT_SHADOW_REPO, expected_head=None):
     assert_shadow_target(f"{shadow_repo}:probe")
 
     def builder_profile(arch):
@@ -126,6 +133,12 @@ def build_policy(source_hash, shadow_repo=DEFAULT_SHADOW_REPO):
             ],
         }
 
+    macos_argv = ["python3", "-B", "docs/ci-migration/images.py", "qualify-macos"]
+    if expected_head is not None:
+        if not re.fullmatch(r"[0-9a-f]{40}", expected_head):
+            raise ValueError("expected_head must be a 40-character lowercase commit SHA")
+        macos_argv.extend(["--expected-head", expected_head])
+
     macos_profile = {
         "kind": "host",
         "version": 1,
@@ -133,15 +146,15 @@ def build_policy(source_hash, shadow_repo=DEFAULT_SHADOW_REPO):
         "runner_group": "epiphytic-ci",
         "runner_labels": list(RUNNER_LABELS["darwin/arm64"]),
         "volume": "checkout",
-        "tools": {"python3": "3.11.0"},
-        "inputs": [MACOS_PROBE_REL, ".github/scripts/runner-rust.sh"],
+        "tools": {"python3": "3.11.0", "rustc": RUST_TOOLCHAIN, "cargo": RUST_TOOLCHAIN},
+        "inputs": [MACOS_PROBE_REL, "docs/ci-migration/images.py", RUST_SETUP_REL],
         "fixtures": [],
         "fetch_refs": [],
         "checks": [
             {
                 "check_id": "qualify-macos-file-events",
                 "version": "1",
-                "argv": ["python3", "-B", MACOS_PROBE_REL],
+                "argv": macos_argv,
                 "cwd": ".",
                 "timeout": 900,
             }
@@ -204,7 +217,7 @@ def verify_bundle(repo_root, policy_path, out_dir, approved_digest):
     )
 
 
-def convert_and_verify(repo_root, work_dir, shadow_repo=DEFAULT_SHADOW_REPO):
+def convert_and_verify(repo_root, work_dir, shadow_repo=DEFAULT_SHADOW_REPO, expected_head=None):
     work_dir = Path(work_dir).resolve()
     repo_root = Path(repo_root).resolve()
     if work_dir.is_relative_to(repo_root):
@@ -212,7 +225,7 @@ def convert_and_verify(repo_root, work_dir, shadow_repo=DEFAULT_SHADOW_REPO):
     work_dir.mkdir(parents=True, exist_ok=True)
     preview_raw = subprocess.check_output(_converter_cmd(repo_root), text=True)
     preview = json.loads(preview_raw)
-    policy = build_policy(preview["source"], shadow_repo=shadow_repo)
+    policy = build_policy(preview["source"], shadow_repo=shadow_repo, expected_head=expected_head)
     policy_path = work_dir / "policy.json"
     policy_path.write_text(json.dumps(policy, sort_keys=True, separators=(",", ":")))
     out_dir = work_dir / "bundle"
@@ -333,43 +346,103 @@ def _registry_host(target):
     return target.split("/", 1)[0]
 
 
-def _run_cancellable(argv, *, env, stdin_bytes=None, cancelled=None, timeout=900, cwd=None):
+def _terminate_process_group(proc, grace_s=CANCEL_GRACE_SECONDS):
+    """Send SIGTERM to proc's group, wait up to grace_s, then SIGKILL if still alive."""
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        return
+    deadline = time.monotonic() + grace_s
+    while proc.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def _run_cancellable(argv, *, env, stdin_bytes=None, cancelled=None, timeout=900, cwd=None,
+                     grace_s=CANCEL_GRACE_SECONDS):
     deadline = time.monotonic() + timeout
-    with subprocess.Popen(
-        argv,
-        stdin=subprocess.PIPE if stdin_bytes is not None else subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=env,
-        cwd=cwd,
-        start_new_session=True,
-    ) as proc:
-        if stdin_bytes is not None:
-            try:
-                proc.stdin.write(stdin_bytes)
-            except BrokenPipeError:
-                pass
-            finally:
-                proc.stdin.close()
-        while True:
-            ret = proc.poll()
-            if ret is not None:
-                return ret, proc.stdout.read().decode("utf-8", errors="replace"), proc.stderr.read().decode("utf-8", errors="replace")
-            if cancelled is not None and cancelled():
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                proc.wait(timeout=5)
-                return None, "", "cancelled"
-            if time.monotonic() >= deadline:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                proc.wait(timeout=5)
-                return 124, "", "timeout"
-            time.sleep(0.05)
+    with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
+        stdin_file = None
+        try:
+            if stdin_bytes is not None:
+                stdin_file = tempfile.TemporaryFile()
+                stdin_file.write(stdin_bytes)
+                stdin_file.seek(0)
+            with subprocess.Popen(
+                argv,
+                stdin=stdin_file if stdin_file is not None else subprocess.DEVNULL,
+                stdout=stdout_file,
+                stderr=stderr_file,
+                env=env,
+                cwd=cwd,
+                start_new_session=True,
+            ) as proc:
+                while True:
+                    ret = proc.poll()
+                    if ret is not None:
+                        stdout_file.seek(0)
+                        stderr_file.seek(0)
+                        return (
+                            ret,
+                            stdout_file.read().decode("utf-8", errors="replace"),
+                            stderr_file.read().decode("utf-8", errors="replace"),
+                        )
+                    if cancelled is not None and cancelled():
+                        _terminate_process_group(proc, grace_s=grace_s)
+                        return None, "", "cancelled"
+                    if time.monotonic() >= deadline:
+                        _terminate_process_group(proc, grace_s=grace_s)
+                        return 124, "", "timeout"
+                    time.sleep(0.05)
+        finally:
+            if stdin_file is not None:
+                stdin_file.close()
+
+
+def _download_buildx(url, dest, *, timeout=BUILDX_DOWNLOAD_TIMEOUT,
+                     retries=BUILDX_DOWNLOAD_RETRIES, cancelled=None, opener=urlopen):
+    """Download buildx with retries, timeout, and cancellation checks."""
+    dest = Path(dest)
+    last_err = None
+    for attempt in range(retries + 1):
+        if cancelled is not None and cancelled():
+            return False
+        tmp_path = None
+        try:
+            with opener(url, timeout=timeout) as resp:
+                fd, tmp_name = tempfile.mkstemp(prefix=".buildx.", dir=str(dest.parent))
+                tmp_path = Path(tmp_name)
+                with os.fdopen(fd, "wb") as out:
+                    while True:
+                        if cancelled is not None and cancelled():
+                            tmp_path.unlink(missing_ok=True)
+                            return False
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+            os.replace(tmp_path, dest)
+            return True
+        except (OSError, URLError, TimeoutError) as exc:
+            last_err = exc
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+            if attempt >= retries:
+                break
+            sleep_end = time.monotonic() + min(2 ** attempt, 10)
+            while time.monotonic() < sleep_end:
+                if cancelled is not None and cancelled():
+                    return False
+                time.sleep(0.05)
+    raise last_err
 
 
 def _strip_credentials_env(base_env, *, docker_config, arch, allow_registry=False, actor=None, token=None):
@@ -414,8 +487,8 @@ def run_image_pipeline(
     os.chmod(docker_config, 0o700)
     built = False
     base_env = os.environ.copy()
-    result = {"arch": arch, "phase": phase, "target": target, "outcome": "failed",
-              "reason": "unstarted", "digest": None, "cleaned": False}
+    result = {"arch": arch, "phase": phase, "target": target, "recipe_sha256": recipe_sha,
+              "outcome": "failed", "reason": "unstarted", "digest": None, "cleaned": False}
     try:
         build_env = _strip_credentials_env(base_env, docker_config=docker_config, arch=arch)
         if phase in ("all", "build"):
@@ -428,10 +501,17 @@ def run_image_pipeline(
                 plugin_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
                 plugin = plugin_dir / "docker-buildx"
                 url = f"https://github.com/docker/buildx/releases/download/{BUILDX_VERSION}/buildx-{BUILDX_VERSION}.linux-{arch}"
-                if fetch_buildx is not None:
-                    fetch_buildx(url, plugin)
-                else:
-                    urlretrieve(url, plugin)
+                try:
+                    if fetch_buildx is not None:
+                        fetch_buildx(url, plugin)
+                    else:
+                        ok = _download_buildx(url, plugin, cancelled=cancelled)
+                        if not ok:
+                            result.update(outcome="cancelled", reason="cancelled", cleaned=True)
+                            return result
+                except (OSError, URLError, TimeoutError):
+                    result.update(outcome="failed", reason="buildx_download_failed", cleaned=True)
+                    return result
                 actual = sha256(plugin.read_bytes()).hexdigest()
                 if actual != BUILDX_SHA256[arch]:
                     result.update(outcome="failed", reason="buildx_checksum_mismatch", cleaned=True)
@@ -538,6 +618,9 @@ print(json.dumps({{"Username": os.environ["SHADOW_ACTOR"], "Secret": os.environ[
             rm_env = _strip_credentials_env(base_env, docker_config=docker_config, arch=arch)
             rm_rc, _, _ = _run_cancellable(["docker", "image", "rm", target], env=rm_env, timeout=60)
             result["cleaned"] = rm_rc == 0
+            if rm_rc != 0 and result["outcome"] == "passed":
+                result["outcome"] = "failed"
+                result["reason"] = "cleanup_failed"
         shutil.rmtree(docker_config, ignore_errors=True)
 
 
@@ -553,18 +636,41 @@ def run_image_matrix(
     cancelled=None,
     runner=run_image_pipeline,
 ):
-    rows = dict(previous["rows"]) if previous else {}
+    recipe_sha = validate_dockerfile_pins(recipe)
+    rows = {}
+    if previous is not None:
+        for prev_arch, prev_row in previous.get("rows", {}).items():
+            if prev_row.get("recipe_sha256") != recipe_sha:
+                raise ValueError(f"stale matrix row for {prev_arch}: recipe_sha256 mismatch")
+            rows[prev_arch] = dict(prev_row)
     arches = list(only_arches) if only_arches else ["amd64", "arm64"]
     for arch in arches:
-        rows[arch] = runner(
-            arch=arch,
-            recipe=recipe,
-            shadow_repo=shadow_repo,
-            runner_temp=runner_temp,
-            actor=actor,
-            token=token,
-            cancelled=cancelled,
-        )
+        try:
+            row = dict(runner(
+                arch=arch,
+                recipe=recipe,
+                shadow_repo=shadow_repo,
+                runner_temp=runner_temp,
+                actor=actor,
+                token=token,
+                cancelled=cancelled,
+            ))
+            if "recipe_sha256" in row and row["recipe_sha256"] != recipe_sha:
+                raise ValueError(f"runner recipe_sha256 mismatch for {arch}")
+            row["recipe_sha256"] = recipe_sha
+            rows[arch] = row
+        except Exception as exc:
+            err_msg = str(exc).replace(token, "[redacted]") if token else str(exc)
+            rows[arch] = {
+                "arch": arch,
+                "phase": "all",
+                "target": f"{shadow_repo}:{arch}-{recipe_sha}",
+                "recipe_sha256": recipe_sha,
+                "outcome": "failed",
+                "reason": f"{type(exc).__name__}: {err_msg}",
+                "digest": None,
+                "cleaned": False,
+            }
     outcomes = [rows[a]["outcome"] for a in ("amd64", "arm64") if a in rows]
     if "cancelled" in outcomes:
         overall = "cancelled"
@@ -572,10 +678,11 @@ def run_image_matrix(
         overall = "passed"
     else:
         overall = "failed"
-    return {"outcome": overall, "fail_fast": False, "rows": rows}
+    return {"outcome": overall, "fail_fast": False, "recipe_sha256": recipe_sha, "rows": rows}
 
 
-def qualify_macos(repo_root, *, expected_head=None, probe=None, cancelled=None, timeout=900):
+def qualify_macos(repo_root, *, expected_head=None, probe=None, cancelled=None, timeout=900,
+                  provision_rust=None, rust_script=None, grace_s=CANCEL_GRACE_SECONDS):
     if platform.system() != "Darwin":
         raise RuntimeError("macOS is required for native FSEvents qualification")
     if platform.machine() != "arm64":
@@ -586,14 +693,39 @@ def qualify_macos(repo_root, *, expected_head=None, probe=None, cancelled=None, 
         raise ValueError("checked-out HEAD does not match expected revision")
     os_version = subprocess.check_output(["sw_vers", "-productVersion"], text=True).strip()
     probe_path = Path(probe) if probe is not None else repo_root / MACOS_PROBE_REL
+    use_rust_setup = (probe is None) if provision_rust is None else bool(provision_rust)
+    env = os.environ.copy()
+    rust_temp = None
     started = time.monotonic()
-    rc, out, err = _run_cancellable(
-        [sys.executable, "-B", str(probe_path)],
-        env=os.environ.copy(),
-        cancelled=cancelled,
-        timeout=timeout,
-        cwd=repo_root,
-    )
+    try:
+        if use_rust_setup:
+            script_path = Path(rust_script) if rust_script is not None else repo_root / RUST_SETUP_REL
+            if not script_path.is_file():
+                raise FileNotFoundError(f"Rust setup script not found: {script_path}")
+            rust_temp = Path(tempfile.mkdtemp(
+                prefix="mci06-rust.", dir=env.get("RUNNER_TEMP", tempfile.gettempdir()),
+            ))
+            env["RUNNER_TEMP"] = str(rust_temp)
+            argv = [
+                "bash", "-euo", "pipefail", "-c",
+                f'source "$1"\nrustc --version | grep -F "rustc {RUST_TOOLCHAIN} "\nshift\n"$@"',
+                "--",
+                str(script_path),
+                sys.executable, "-B", str(probe_path),
+            ]
+        else:
+            argv = [sys.executable, "-B", str(probe_path)]
+        rc, out, err = _run_cancellable(
+            argv,
+            env=env,
+            cancelled=cancelled,
+            timeout=timeout,
+            cwd=repo_root,
+            grace_s=grace_s,
+        )
+    finally:
+        if rust_temp is not None:
+            shutil.rmtree(rust_temp, ignore_errors=True)
     elapsed = round(time.monotonic() - started, 3)
     combined = out + "\n" + err
     match = re.search(r"(\d+)/(\d+) native watcher trials passed\.", combined)
@@ -611,6 +743,7 @@ def qualify_macos(repo_root, *, expected_head=None, probe=None, cancelled=None, 
         "os_version": os_version,
         "arch": "arm64",
         "head": head,
+        "rust_toolchain": RUST_TOOLCHAIN if use_rust_setup else env.get("RUSTUP_TOOLCHAIN"),
         "trials_passed": passed,
         "trials_total": total,
         "elapsed_s": elapsed,
@@ -624,6 +757,7 @@ def main():
     conv = sub.add_parser("convert")
     conv.add_argument("--work-dir", type=Path, required=True)
     conv.add_argument("--shadow-repo", default=DEFAULT_SHADOW_REPO)
+    conv.add_argument("--expected-head")
     ev = sub.add_parser("evaluate-trigger")
     ev.add_argument("--admission", type=Path, required=True)
     ev.add_argument("--workflow-index", required=True)
@@ -641,35 +775,65 @@ def main():
     pipe.add_argument("--expected-digest")
     mac = sub.add_parser("qualify-macos")
     mac.add_argument("--expected-head")
+    mac.add_argument("--skip-rust-setup", action="store_true")
     args = parser.parse_args()
-    if args.command == "convert":
-        result = convert_and_verify(ROOT, args.work_dir, shadow_repo=args.shadow_repo)
-        print(json.dumps({
-            "source": result["plan"]["source"],
-            "digest": result["plan"]["digest"],
-            "missing": result["plan"]["missing"],
-            "profiles": result["plan"]["profiles"],
-            "out": result["out"],
-        }, sort_keys=True))
-    elif args.command == "evaluate-trigger":
-        adm = json.loads(args.admission.read_text())[args.workflow_index]
-        verdict = evaluate_trigger(adm, {
-            "event": args.event, "ref": args.ref, "changed_paths": args.changed_path,
-        })
-        print(json.dumps(verdict, sort_keys=True))
-    elif args.command == "image-pipeline":
-        token = os.environ.get("SHADOW_TOKEN", "")
-        result = run_image_pipeline(
-            arch=args.arch, recipe=args.recipe, shadow_repo=args.shadow_repo,
-            runner_temp=args.runner_temp, actor=args.actor, token=token,
-            phase=args.phase, expected_digest=args.expected_digest,
-        )
-        print(json.dumps(result, sort_keys=True))
-        raise SystemExit(0 if result["outcome"] == "passed" else 1)
-    elif args.command == "qualify-macos":
-        result = qualify_macos(ROOT, expected_head=args.expected_head)
-        print(json.dumps(result, sort_keys=True))
-        raise SystemExit(0 if result["outcome"] == "passed" else 1)
+
+    cancel_event = threading.Event()
+    caught_signal = []
+
+    def _handle_signal(signum, _frame):
+        if not caught_signal:
+            caught_signal.append(signum)
+        cancel_event.set()
+
+    handled_signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+    previous_handlers = {sig: signal.getsignal(sig) for sig in handled_signals}
+    for sig in handled_signals:
+        signal.signal(sig, _handle_signal)
+    try:
+        if args.command == "convert":
+            result = convert_and_verify(
+                ROOT, args.work_dir, shadow_repo=args.shadow_repo, expected_head=args.expected_head,
+            )
+            print(json.dumps({
+                "source": result["plan"]["source"],
+                "digest": result["plan"]["digest"],
+                "missing": result["plan"]["missing"],
+                "profiles": result["plan"]["profiles"],
+                "out": result["out"],
+            }, sort_keys=True))
+        elif args.command == "evaluate-trigger":
+            adm = json.loads(args.admission.read_text())[args.workflow_index]
+            verdict = evaluate_trigger(adm, {
+                "event": args.event, "ref": args.ref, "changed_paths": args.changed_path,
+            })
+            print(json.dumps(verdict, sort_keys=True))
+        elif args.command == "image-pipeline":
+            token = os.environ.get("SHADOW_TOKEN", "")
+            result = run_image_pipeline(
+                arch=args.arch, recipe=args.recipe, shadow_repo=args.shadow_repo,
+                runner_temp=args.runner_temp, actor=args.actor, token=token,
+                phase=args.phase, expected_digest=args.expected_digest,
+                cancelled=cancel_event.is_set,
+            )
+            print(json.dumps(result, sort_keys=True))
+            if result["outcome"] == "passed":
+                raise SystemExit(0)
+            raise SystemExit(128 + caught_signal[0] if caught_signal else 1)
+        elif args.command == "qualify-macos":
+            result = qualify_macos(
+                ROOT,
+                expected_head=args.expected_head,
+                cancelled=cancel_event.is_set,
+                provision_rust=not args.skip_rust_setup,
+            )
+            print(json.dumps(result, sort_keys=True))
+            if result["outcome"] == "passed":
+                raise SystemExit(0)
+            raise SystemExit(128 + caught_signal[0] if caught_signal else 1)
+    finally:
+        for sig, prev in previous_handlers.items():
+            signal.signal(sig, prev)
 
 
 if __name__ == "__main__":

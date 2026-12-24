@@ -26,7 +26,8 @@ def _load_workflow(name):
 
 
 def _write_fake_docker(root, *, buildx_missing=False, fail_verify=False, fail_push=False,
-                       bad_digest=False, wrong_digest=False, block_on=None, release_file=None):
+                       fail_rm=False, bad_digest=False, wrong_digest=False, block_on=None,
+                       release_file=None, child_pid_file=None):
     if not shutil.which("sha256sum", path="/usr/bin:/bin"):
         sha = root / "sha256sum"
         sha.write_text('#!/bin/sh\nexec shasum -a 256 "$@"\n')
@@ -36,8 +37,10 @@ def _write_fake_docker(root, *, buildx_missing=False, fail_verify=False, fail_pu
     block_cmd = ""
     if block_on:
         marker = root / f"{block_on}.started"
+        pid_write = f'echo $$ > "{child_pid_file}"' if child_pid_file else ""
         block_cmd = f"""
     if [[ "$1" == "{block_on}" ]]; then
+        {pid_write}
         touch "{marker}"
         while [[ ! -e "{release_file}" ]]; do sleep 0.05; done
     fi"""
@@ -79,6 +82,10 @@ case "$1" in
     image)
         [[ "$2" == "rm" ]]
         echo "$3" >> "$REMOVED_LOG"
+        if [[ "{str(fail_rm).lower()}" == "true" ]]; then
+            echo "simulated rm failure" >&2
+            exit 1
+        fi
         ;;
     *)
         exit 1
@@ -142,6 +149,15 @@ class Mci06ConversionAndParity(unittest.TestCase):
             self.assertEqual(j0r1["runner_labels"], orig_inc[1]["labels"])
             self.assertEqual(j1r0["platform"], "darwin/arm64")
             self.assertEqual(j1r0["runner_labels"], mac_wf["jobs"]["qualify"]["runs-on"]["labels"])
+            self.assertEqual(j1r0["tools"], {"python3": "3.11.0", "rustc": "1.100.1", "cargo": "1.100.1"})
+            self.assertEqual(
+                set(j1r0["inputs"]),
+                {"qa/macos_file_events.py", "docs/ci-migration/images.py", ".github/scripts/runner-rust.sh"},
+            )
+            self.assertEqual(
+                j1r0["checks"][0]["argv"],
+                ["python3", "-B", "docs/ci-migration/images.py", "qualify-macos"],
+            )
             for lock in (j0r0, j0r1, j1r0):
                 for check in lock["checks"]:
                     self.assertLessEqual(check["timeout"], 900)
@@ -504,6 +520,266 @@ class Mci06ShadowImagePipeline(unittest.TestCase):
             self.assertEqual(removed_log.read_text().strip(), target)
             self.assertFalse(list(root.glob("docker.*")))
 
+    def test_run_cancellable_handles_large_stderr_output(self):
+        import images
+
+        payload_len = 256 * 1024
+        rc, out, err = images._run_cancellable(
+            [
+                sys.executable, "-c",
+                f"import sys; sys.stdout.write('ok\\n'); sys.stderr.write('e' * {payload_len})",
+            ],
+            env=os.environ.copy(),
+            timeout=10,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(out, "ok\n")
+        self.assertEqual(len(err), payload_len)
+
+    def test_run_cancellable_sends_sigterm_before_sigkill_for_grandchild(self):
+        import images
+
+        for mode in ("cancel", "timeout"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                pid_file = root / "grandchild.pid"
+                ready_file = root / "ready"
+                script = root / "parent.py"
+                script.write_text(f"""import os, signal, subprocess, sys, time
+from pathlib import Path
+child = subprocess.Popen(
+    [sys.executable, "-c", "import time; time.sleep(60)"],
+    start_new_session=True,
+)
+Path({str(pid_file)!r}).write_text(str(child.pid))
+def handle(signum, _frame):
+    try:
+        os.killpg(child.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    child.wait(timeout=5)
+    raise SystemExit(128 + signum)
+signal.signal(signal.SIGTERM, handle)
+Path({str(ready_file)!r}).write_text("ready")
+while True:
+    time.sleep(0.05)
+""")
+                cancel = threading.Event()
+                if mode == "cancel":
+                    def trigger():
+                        deadline = time.monotonic() + 5
+                        while not ready_file.exists() and time.monotonic() < deadline:
+                            time.sleep(0.02)
+                        cancel.set()
+
+                    t = threading.Thread(target=trigger, daemon=True)
+                    t.start()
+                    rc, _, err = images._run_cancellable(
+                        [sys.executable, "-B", str(script)],
+                        env=os.environ.copy(),
+                        cancelled=cancel.is_set,
+                        timeout=10,
+                        grace_s=3.0,
+                    )
+                    t.join(timeout=5)
+                    self.assertIsNone(rc)
+                    self.assertEqual(err, "cancelled")
+                else:
+                    rc, _, err = images._run_cancellable(
+                        [sys.executable, "-B", str(script)],
+                        env=os.environ.copy(),
+                        timeout=0.5,
+                        grace_s=3.0,
+                    )
+                    self.assertEqual(rc, 124)
+                    self.assertEqual(err, "timeout")
+
+                self.assertTrue(pid_file.exists())
+                grandchild_pid = int(pid_file.read_text().strip())
+                dead = False
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    try:
+                        os.kill(grandchild_pid, 0)
+                    except ProcessLookupError:
+                        dead = True
+                        break
+                    time.sleep(0.05)
+                if not dead:
+                    try:
+                        os.killpg(grandchild_pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                self.assertTrue(dead, f"grandchild {grandchild_pid} survived {mode}")
+
+    def test_cli_sigterm_cancels_child_and_cleans_up(self):
+        recipe = ROOT / ".github/ci/Dockerfile"
+        recipe_sha = hashlib.sha256(recipe.read_bytes()).hexdigest()
+        target = f"127.0.0.1:5000/shadow/tixology-ci:amd64-{recipe_sha}"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            release = root / "release"
+            pid_file = root / "child.pid"
+            removed_log = root / "removed.log"
+            calls_log = root / "calls.log"
+            _write_fake_docker(root, block_on="run", release_file=release, child_pid_file=pid_file)
+            env = {
+                "PATH": f"{root}:/usr/bin:/bin",
+                "RUNNER_TEMP": str(root),
+                "TEST_LOG": str(calls_log),
+                "REMOVED_LOG": str(removed_log),
+                "RECIPE_PATH": str(recipe),
+                "EXPECTED_TARGET": target,
+                "EXPECTED_HOST": "127.0.0.1:5000",
+                "SHADOW_ACTOR": "shadow-ci",
+                "SHADOW_TOKEN": "fixture-shadow-token-only",
+            }
+            proc = subprocess.Popen(
+                [sys.executable, "-B", str(HERE / "images.py"), "image-pipeline",
+                 "--arch", "amd64", "--phase", "all"],
+                cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            try:
+                deadline = time.monotonic() + 5
+                while not (root / "run.started").exists() and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertTrue((root / "run.started").exists(), "fake docker run did not start")
+                proc.send_signal(signal.SIGTERM)
+                out, err = proc.communicate(timeout=10)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+            self.assertNotEqual(proc.returncode, 0)
+            payload = json.loads(out)
+            self.assertEqual(payload["outcome"], "cancelled")
+            self.assertTrue(payload["cleaned"], f"stderr={err}")
+            self.assertEqual(removed_log.read_text().strip(), target)
+            self.assertNotIn("push", calls_log.read_text())
+            self.assertFalse(list(root.glob("docker.*")))
+            child_pid = int(pid_file.read_text().strip())
+            with self.assertRaises(ProcessLookupError):
+                os.kill(child_pid, 0)
+
+    def test_matrix_catches_per_arch_oserror_and_redacts_token(self):
+        import images
+
+        recipe = ROOT / ".github/ci/Dockerfile"
+        secret = "fixture-secret-token-xyz"
+        seen = []
+
+        def flaky_runner(arch, **_kwargs):
+            seen.append(arch)
+            if arch == "amd64":
+                raise OSError(f"download failed for {secret}")
+            return {"arch": arch, "outcome": "passed", "reason": None,
+                    "digest": "sha256:" + "d" * 64, "cleaned": True}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            res = images.run_image_matrix(
+                recipe=recipe, runner_temp=Path(tmp), actor="shadow-ci",
+                token=secret, runner=flaky_runner,
+            )
+        self.assertEqual(seen, ["amd64", "arm64"])
+        self.assertEqual(res["outcome"], "failed")
+        self.assertEqual(res["rows"]["amd64"]["outcome"], "failed")
+        self.assertIn("OSError", res["rows"]["amd64"]["reason"])
+        self.assertNotIn(secret, json.dumps(res))
+        self.assertEqual(res["rows"]["arm64"]["outcome"], "passed")
+
+    def test_matrix_refuses_stale_recipe_sha_on_selective_rerun(self):
+        import images
+
+        with tempfile.TemporaryDirectory() as tmp:
+            recipe_a = Path(tmp) / "Dockerfile.a"
+            recipe_b = Path(tmp) / "Dockerfile.b"
+            digest = "a" * 64
+            recipe_a.write_text(f"FROM ubuntu:24.04@sha256:{digest}\n# version A\n")
+            recipe_b.write_text(f"FROM ubuntu:24.04@sha256:{digest}\n# version B\n")
+
+            def ok_runner(arch, **_kwargs):
+                return {"arch": arch, "outcome": "passed", "reason": None,
+                        "digest": "sha256:" + "c" * 64, "cleaned": True}
+
+            first = images.run_image_matrix(
+                recipe=recipe_a, runner_temp=Path(tmp), actor="shadow-ci",
+                token="tok", runner=ok_runner,
+            )
+            self.assertEqual(first["recipe_sha256"], hashlib.sha256(recipe_a.read_bytes()).hexdigest())
+            with self.assertRaises(ValueError):
+                images.run_image_matrix(
+                    recipe=recipe_b, runner_temp=Path(tmp), actor="shadow-ci",
+                    token="tok", only_arches=["arm64"], previous=first, runner=ok_runner,
+                )
+            missing_sha = {"rows": {"amd64": {"arch": "amd64", "outcome": "passed"}}}
+            with self.assertRaises(ValueError):
+                images.run_image_matrix(
+                    recipe=recipe_a, runner_temp=Path(tmp), actor="shadow-ci",
+                    token="tok", only_arches=["arm64"], previous=missing_sha, runner=ok_runner,
+                )
+
+    def test_download_buildx_retries_and_timeout(self):
+        import io
+        import images
+
+        calls = []
+
+        class FakeResp(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                self.close()
+
+        def fake_opener(url, timeout=None):
+            calls.append((url, timeout))
+            if len(calls) < 3:
+                raise OSError("transient network error")
+            return FakeResp(b"buildx-binary-bytes")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "docker-buildx"
+            with mock.patch("time.sleep", return_value=None):
+                ok = images._download_buildx(
+                    "https://example.invalid/buildx", dest,
+                    timeout=60, retries=5, opener=fake_opener,
+                )
+            self.assertTrue(ok)
+            self.assertEqual(dest.read_bytes(), b"buildx-binary-bytes")
+            self.assertEqual(len(calls), 3)
+            self.assertTrue(all(t == 60 for _, t in calls))
+
+    def test_pipeline_all_propagates_cleanup_failure(self):
+        import images
+
+        recipe = ROOT / ".github/ci/Dockerfile"
+        recipe_sha = hashlib.sha256(recipe.read_bytes()).hexdigest()
+        target = f"127.0.0.1:5000/shadow/tixology-ci:amd64-{recipe_sha}"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_fake_docker(root, fail_rm=True)
+            with mock.patch.dict(os.environ, {
+                "PATH": f"{root}:/usr/bin:/bin",
+                "TEST_LOG": str(root / "calls.log"),
+                "REMOVED_LOG": str(root / "removed.log"),
+                "RECIPE_PATH": str(recipe),
+                "EXPECTED_TARGET": target,
+                "EXPECTED_HOST": "127.0.0.1:5000",
+                "SHADOW_ACTOR": "shadow-ci",
+                "SHADOW_TOKEN": "fixture-shadow-token-only",
+            }):
+                res = images.run_image_pipeline(
+                    arch="amd64", recipe=recipe,
+                    shadow_repo="127.0.0.1:5000/shadow/tixology-ci",
+                    runner_temp=root, actor="shadow-ci",
+                    token="fixture-shadow-token-only",
+                    phase="all",
+                )
+            self.assertEqual(res["outcome"], "failed")
+            self.assertEqual(res["reason"], "cleanup_failed")
+            self.assertFalse(res["cleaned"])
+            self.assertFalse(list(root.glob("docker.*")))
+
 
 class Mci06MacosQualification(unittest.TestCase):
     def test_refuses_non_darwin_or_non_arm64(self):
@@ -572,6 +848,46 @@ if mode == "block":
                 cancelled = images.qualify_macos(ROOT, probe=script, cancelled=cancel.is_set)
                 timer.cancel()
                 self.assertEqual(cancelled["outcome"], "cancelled")
+
+    def test_emitted_macos_check_supports_expected_head_and_provisions_rust(self):
+        import images
+
+        sha = "1" * 40
+        policy = images.build_policy("0" * 64, expected_head=sha)
+        mac_argv = policy["profiles"]["j1r0"]["checks"][0]["argv"]
+        self.assertEqual(
+            mac_argv,
+            ["python3", "-B", "docs/ci-migration/images.py", "qualify-macos", "--expected-head", sha],
+        )
+        with self.assertRaises(ValueError):
+            images.build_policy("0" * 64, expected_head="not-a-sha")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_bin = root / "fake-rust-bin"
+            fake_bin.mkdir()
+            rustc = fake_bin / "rustc"
+            rustc.write_text('#!/bin/sh\necho "rustc 1.100.1 (fixture)"\n')
+            rustc.chmod(0o700)
+            rust_setup = root / "runner-rust.sh"
+            rust_setup.write_text(f"""#!/usr/bin/env bash
+export PATH="{fake_bin}:$PATH"
+export MCI06_RUST_PROVISIONED="$RUNNER_TEMP"
+""")
+            probe = root / "probe.py"
+            probe.write_text("""import os, sys
+assert os.environ.get("MCI06_RUST_PROVISIONED"), "rust setup script was not sourced"
+print("5/5 native watcher trials passed.")
+sys.exit(0)
+""")
+            with mock.patch("platform.system", return_value="Darwin"), \
+                 mock.patch("platform.machine", return_value="arm64"):
+                res = images.qualify_macos(
+                    ROOT, probe=probe, provision_rust=True, rust_script=rust_setup,
+                )
+            self.assertEqual(res["outcome"], "passed")
+            self.assertEqual(res["rust_toolchain"], "1.100.1")
+            self.assertEqual(res["trials_passed"], 5)
 
 
 if __name__ == "__main__":
