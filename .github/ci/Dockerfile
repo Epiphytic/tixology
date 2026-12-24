@@ -9,7 +9,7 @@ SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 RUN apt-get -o Acquire::Retries=3 update -qq && \
     DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
         build-essential ca-certificates curl dbus-daemon git gnome-keyring gpg gpg-agent jq \
-        libsecret-tools libssl-dev openssl pkg-config procps python3-cryptography python3-venv \
+        libsecret-tools libssl-dev openssh-client openssl pkg-config procps python3-cryptography python3-venv \
         python3-yaml sqlite3 xz-utils zstd && \
     rm -rf /var/lib/apt/lists/*
 

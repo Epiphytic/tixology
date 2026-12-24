@@ -47,11 +47,18 @@ class ImageTests(unittest.TestCase):
                 self.assertRegex(line, r"@sha256:[0-9a-f]{64}(?: AS \w+)?$")
         for item in ("ubuntu:24.04", "rust:1.100.1", "node:22-", "rustfmt", "clippy",
                      "wasm32-unknown-unknown", "rdflib==7.4.0", "worker-build --version 0.9.0 --locked",
-                     "wrangler@4.170.0", "sqlite3", "gnome-keyring", "sccache", "sha256sum",
+                     "wrangler@4.170.0", "sqlite3", "openssh-client", "gnome-keyring", "sccache", "sha256sum",
                      "lean-4.36.0-linux.tar.zst", "2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb"):
             self.assertIn(item, source)
         self.assertIn("/opt/py/bin/python3 -m pip install --no-cache-dir rdflib==7.4.0", source)
         self.assertNotIn("GITHUB_TOKEN", source)
+
+    def test_offline_image_check_exercises_worker_signatures(self):
+        steps = workflow()["jobs"]["build"]["steps"]
+        script = next(step["run"] for step in steps if step.get("id") == "build")
+        offline = script.split("docker run --rm --network none", 1)[1]
+        for operation in ("-q -t ed25519", "-Y sign", "-Y verify"):
+            self.assertIn("ssh-keygen " + operation, offline)
 
     def test_build_checks_and_push_use_one_image(self):
         job = workflow()["jobs"]["build"]
