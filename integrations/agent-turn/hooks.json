@@ -20,6 +20,18 @@
         "command": "./scripts/intake-hook.py --assigned-hook",
         "timeout": 8
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/path_policy_hook.py",
+            "timeout": 30
+          }
+        ]
+      }
     ]
   }
 }

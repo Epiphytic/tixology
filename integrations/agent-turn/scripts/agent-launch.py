@@ -499,7 +499,7 @@ def main(arguments):
             fresh = not (session_receipt(path).exists() or exit_receipt(path).exists())
             release = candidate(host, env, fresh=fresh)
             try:
-                if ("execution_brief" in snapshot or release.selection is not None) and host_name == "codex":
+                if ("execution_brief" in snapshot or release.selection is not None) and host_name in {"codex", "agy"}:
                     signing_preflight(binary, release.command, release.env, worker_hooks=True,
                                       expected_signer=options.expected_signer,
                                       verified_brief="execution_brief" in snapshot, manual=True,

@@ -23,7 +23,36 @@ MAX_DELIVERIES = 4096
 LOCK_SECONDS = 2.0
 ACK = re.compile(r"printf '%s\\n' 'tix-policy-ack:([0-9a-f]{32})'")
 NO_REPOSITORY_ACCESS = {"update_plan", "request_user_input", "TaskCreate", "TaskList",
-                        "TaskGet", "TaskUpdate", "TodoWrite", "AskUserQuestion"}
+                        "TaskGet", "TaskUpdate", "TodoWrite", "AskUserQuestion",
+                        "update_steps", "ask_question", "enter_plan_mode", "exit_plan_mode",
+                        "send_message"}
+EXACT_READ_KEYS = {
+    "Read": "file_path",
+    "read_file": "Path",
+    "view_file": "AbsolutePath",
+}
+EXACT_EDIT_KEYS = {
+    "Edit": "file_path",
+    "MultiEdit": "file_path",
+    "Write": "file_path",
+    "NotebookEdit": "notebook_path",
+    "edit_file": "Path",
+    "write_file": "Path",
+    "write_to_file": "TargetFile",
+    "replace_file_content": "TargetFile",
+    "multi_replace_file_content": "TargetFile",
+}
+SEARCH_READ_KEYS = {
+    "Glob": ("path", True),
+    "Grep": ("path", True),
+    "grep_search": ("SearchPath", False),
+    "find_by_name": ("SearchDirectory", False),
+    "list_dir": ("DirectoryPath", False),
+}
+ALL_PATH_KEYS = frozenset({
+    "file_path", "notebook_path", "Path", "AbsolutePath",
+    "TargetFile", "SearchPath", "SearchDirectory", "DirectoryPath", "path",
+})
 
 
 @dataclass(frozen=True)
@@ -129,7 +158,9 @@ def unseen(rules, delivered, session, *, reset=False):
     return [rule for rule in rules if reset or (session, *record_key(rule)) not in delivered]
 
 
-def output(reason=None, *, context=None):
+def output(reason=None, *, context=None, host=None):
+    if host == "agy":
+        return {"decision": "deny", "reason": reason} if reason is not None else {}
     if reason is None and context is None:
         return {}
     detail = {"hookEventName": "PreToolUse"}
@@ -145,14 +176,14 @@ def mandatory_text(rules):
     return json.dumps(records, ensure_ascii=False, separators=(",", ":"))
 
 
-def acknowledge(ledger, command):
+def acknowledge(ledger, command, *, host=None):
     match = ACK.fullmatch(command)
     if match is None:
         return None
     pending = ledger.data["pending"]
     ledger.data["pending"] = [entry for entry in pending if entry[3] != match[1]]
     if len(ledger.data["pending"]) == len(pending):
-        return output("No current Tixology policy acknowledgment matches this command.")
+        return output("No current Tixology policy acknowledgment matches this command.", host=host)
     return {}
 
 
@@ -168,10 +199,10 @@ def denied(result, kind):
     return None
 
 
-def check_tool(ledger, access, event, resolve):
+def check_tool(ledger, access, event, resolve, *, host=None):
     result = resolve(access.kind, access.paths, access.unknown)
     if reason := denied(result, access.kind):
-        return output(reason)
+        return output(reason, host=host)
     if access.kind != "edit":
         return {}
     rules = result["rules"]
@@ -187,11 +218,13 @@ def check_tool(ledger, access, event, resolve):
         return output(
             "New signed Tixology obligations apply before this edit. Read these rules and run the "
             "acknowledgment command on its own before retrying the edit.\n"
-            + mandatory_text(fresh) + f"\nprintf '%s\\n' 'tix-policy-ack:{token}'"
+            + mandatory_text(fresh) + f"\nprintf '%s\\n' 'tix-policy-ack:{token}'",
+            host=host,
         )
     applicable = {record_key(rule) for rule in rules}
     if any(tuple(entry[:2]) in applicable for entry in ledger.data["pending"]):
-        return output("A delivered Tixology policy still needs the acknowledgment from the first denied edit.")
+        return output("A delivered Tixology policy still needs the acknowledgment from the first denied edit.",
+                      host=host)
     return {}
 
 
@@ -416,16 +449,23 @@ def path_candidates(root, cwd, paths):
 
 
 def footprint(event, root):
-    tool = event.get("tool_name")
-    arguments = event.get("tool_input")
+    if isinstance(event.get("toolCall"), dict) and "tool_name" not in event:
+        call = event["toolCall"]
+        tool, arguments = call.get("name"), call.get("args")
+    else:
+        tool, arguments = event.get("tool_name"), event.get("tool_input")
     if tool == "apply_patch" and isinstance(arguments, str):
         arguments = {"patch": arguments}
     if not isinstance(arguments, dict):
         return ToolAccess("edit", frozenset(), True)
     cwd = root
-    if tool in {"Bash", "exec_command", "shell_command"}:
-        kind, paths, unknown = shell_access(arguments.get("command", arguments.get("cmd")))
-        if workdir := arguments.get("workdir"):
+    if tool in {"Bash", "exec_command", "shell_command", "run_command"}:
+        cmd_key = "CommandLine" if tool == "run_command" else None
+        kind, paths, unknown = shell_access(
+            arguments.get(cmd_key) if cmd_key else arguments.get("command", arguments.get("cmd"))
+        )
+        workdir = arguments.get("Cwd" if tool == "run_command" else "workdir")
+        if workdir:
             if not isinstance(workdir, str):
                 return ToolAccess("edit", frozenset(), True)
             cwd = (root / workdir).resolve()
@@ -436,12 +476,42 @@ def footprint(event, root):
     elif tool == "apply_patch":
         paths = patch_paths(arguments.get("command", arguments.get("patch", arguments.get("input"))))
         kind, unknown = "edit", not paths
-    elif tool in {"Edit", "MultiEdit", "Write", "NotebookEdit", "Read"}:
-        paths = (arguments.get("file_path", arguments.get("notebook_path")),)
-        kind, unknown = ("read" if tool == "Read" else "edit"), False
-    elif tool in {"Glob", "Grep"}:
-        paths = (arguments.get("path", "."),)
+    elif tool in EXACT_READ_KEYS or tool in EXACT_EDIT_KEYS:
+        if tool in EXACT_READ_KEYS:
+            expected_key, kind = EXACT_READ_KEYS[tool], "read"
+        else:
+            expected_key, kind = EXACT_EDIT_KEYS[tool], "edit"
+        if any(key in arguments for key in ALL_PATH_KEYS if key != expected_key):
+            return ToolAccess(kind, frozenset(), True)
+        value = arguments.get(expected_key)
+        if not isinstance(value, str) or not value:
+            return ToolAccess(kind, frozenset(), True)
+        paths, unknown = (value,), False
+    elif tool in SEARCH_READ_KEYS:
+        expected_key, optional = SEARCH_READ_KEYS[tool]
+        if any(key in arguments for key in ALL_PATH_KEYS if key != expected_key):
+            return ToolAccess("read", frozenset(), True)
+        if expected_key not in arguments:
+            if optional:
+                paths = (".",)
+            else:
+                return ToolAccess("read", frozenset(), True)
+        else:
+            paths = (arguments[expected_key],)
         kind, unknown = "read", True
+    elif tool == "manage_task":
+        action = arguments.get("Action")
+        if (action in {"list", "status", "kill"}
+                and "Input" not in arguments
+                and set(arguments).issubset({"Action", "TaskId"})):
+            return None
+        return ToolAccess("edit", frozenset(), True)
+    elif tool == "manage_subagents":
+        action = arguments.get("Action")
+        if (action in {"list", "kill", "kill_all"}
+                and set(arguments).issubset({"Action", "ConversationIds"})):
+            return None
+        return ToolAccess("edit", frozenset(), True)
     elif tool in NO_REPOSITORY_ACCESS:
         return None
     else:
