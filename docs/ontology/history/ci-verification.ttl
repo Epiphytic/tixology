@@ -1739,3 +1739,52 @@ tx:failClosedShadowGateDelivery a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_shadow_gate.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_shadow_gate.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_migration_checks_hosts.py> .
+
+tx:history tx:includes tx:mci11ParityAndRollbackChange .
+
+tx:mci11ParityAndRollbackChange a tx:PullRequest ;
+    tx:number 787 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/787> ;
+    rdfs:label "feat(ci): verify 8-workflow conversion parity and rehearse rollback (MCI-11)" ;
+    tx:workItem "MCI-11" ;
+    tx:follows tx:mci06ImagesAndMacosConversionChange, tx:ciMigrationPreparePreviewChange, tx:mci07PhaseChecksConversionChange, tx:mci09ReleasePublishConversionChange ;
+    tx:affects tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Add docs/ci-migration/parity.py, docs/ci-migration/test_parity.py, docs/ci-migration/parity.md, and qa/ci_migration_parity_hosts.py, and link parity.md from docs/ci-migration/README.md. Leave .github/workflows/*.yml, .github/actions/*, and .github/scripts/publish.sh unchanged. Fix MCI-08 advisory #1 in .github/scripts/tix_release_prepare.py: add LocalRepoIncomplete and _verify_local_repo_objects() in report_preview() before verify(), reservation, or POST check-runs, refusing shallow repos, partial clones, promisor remotes, or missing base/PR head commits, trees, or published stable release tags with zero writes, and classifying promisor/missing-object stderr errors in git_output/git_bytes as LocalRepoIncomplete. Keep git merge-base --is-ancestor exit code 1 as non-ancestor Refused. Update .agents/skills/actions-to-tix/scripts/convert.py and SKILL.md to emit dynamic-concurrency without source scalars, accept optional pull_request admission filters (branches, paths, types, same_repo_only), subset push filter keys (branches, paths, or both), nullable ref_guard, and closed ALLOWED_CANCEL_IN_PROGRESS_RULES tokens (pull_request_attempt_1, pull_request). Evaluate concurrency rules, GitHub default pull_request types, YAML-derived write scopes, shadow gate and preview check identities without slicing, real check names (smoke, preview), expected_sha checks, independent scratch-dir restore, duplicate-publication refusal, and actual sample v2 bundle build/verify/rollback. Reconcile PR 786 (tx:mci09ReleasePublishConversionChange) to merged at d32ae164d190a91f550e48920e3b42237d32cb43 (2026-12-24T21:03:49Z). Add four MCI-11 links to tx:parallelPhaseChecks in docs/ontology/specification/ci-verification.ttl; unique specification triples stay at 10,239/10,240 with zero trimmed rdfs:seeAlso triples." ;
+    tx:verification "verify-all-workflows OK on d32ae164d190a91f550e48920e3b42237d32cb43 (9 files, 16 jobs, 33 rows: 3 reusable, 7 rendered [3 MCI-06, 2 MCI-08, 2 MCI-09], 23 explicitly missing [19 MCI-07, 4 MCI-09 release/build], 0 unrunnable locks, active false, source 675663b4ecca34d0a831f4855f18b1c5b149efc1a457944d6bcfaf00ff7490dd, digest 0b0817d62bff5b8ad60788ae632ec25c9077b81f5ac67ad60bda134579ff9d42, converter 512b453ec27a9f8ccbcc8f0f2cc8265d8a1d787de54a98f988b658fc7cdee068, renderer 5abea488344ad5ed820fd725995cb1472de44e03c5ac0dbc215274e78dd974bb, waves_valid true, tamper_rejected true). evaluate-side-by-side OK (16 events, 6 external-trigger workflows, 2 workflow_call-only workflows, 128 comparisons, 0 mismatches, shadow_checks_disjoint true, preview_check_disjoint true). verify-sample-repo OK (4 files, 4 jobs, 6 rendered profiles, missing [], source_v1 9d76411fad816fee288a2a116317d2c4707f9b9f2c00d0af7503c1079e65f0e1, source_v2 814f67c968533c0a8797bfb9b04756570e622a2a6dfb662f1786e5fbcbeca2ce, digest_v1 a7782d027cfde29d30b8541125a09077d5540f8e9b164f956471c2ff03027830, digest_v2 921bef12fbfeab6723a76fff2d5575022b4fb101240089c3aa575178f7f8882a, canary_leaked false, rollback_v2_to_v1_verified true, tamper_rejected true). rehearse-rollback OK (min_required_checks_seen 1, final_required_checks [smoke, preview], publisher_lock_holder github-actions, duplicate_publications 0, duplicate_tags 0, install_verified true). Unit suites: test_convert.py 10/10 OK, docs/ci-migration 172/172 OK, .github/scripts 92/92 OK. Dual-host qa/ci_migration_parity_hosts.py PASSED on SQLite (fork_refusal_and_dup_delivery_ms 726.7, supersede_and_failed_gate_ms 435.3, interrupted_publish_rollback_install_ms 5861.4) and local workerd (fork_refusal_and_dup_delivery_ms 121.4, supersede_and_failed_gate_ms 72.4, interrupted_publish_rollback_install_ms 1948.6). repository_ontology PASSED (8 passed, 0 failed, 1 ignored)." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/scripts/convert.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/scripts/test_convert.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_release_prepare.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/parity.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/parity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_parity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_prepare_preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ci_migration_parity_hosts.py> .
+
+tx:refuseIncompleteRepoInPreparePreview a tx:Decision ;
+    rdfs:label "Refuse report-preview when the local repository lacks required Git objects" ;
+    rdfs:comment "Check that --repo-dir is not shallow and contains base, PR head, and all published stable release tags before verify(), reservation, or POST check-runs. Raise LocalRepoIncomplete with zero writes instead of posting a permanent Shadow preview failed status. Keep git merge-base --is-ancestor exit code 1 as non-ancestor Refused and treat other exit codes as LocalRepoIncomplete." ;
+    tx:recordedIn tx:mci11ParityAndRollbackChange ;
+    tx:affects tx:parallelPhaseChecks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_release_prepare.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_prepare_preview.py> .
+
+tx:enforceZeroGapRollbackOverlap a tx:Decision ;
+    rdfs:label "Enforce overlap of required checks and lock preconditions during rollback" ;
+    rdfs:comment "Freeze native writes, drain or revoke active leases, prove the old writer stopped, and reconcile remote refs, drafts, and reservation markers before moving the single-publisher lock to github-actions. Escalate via RollbackEscalationRequired on ambiguous remote state. Restore digest-checked GitHub Actions workflows and validate original GitHub App checks while keeping the native required check active so required checks never drop to zero. Resume only missing release assets while preserving the existing tag and asset bytes." ;
+    tx:recordedIn tx:mci11ParityAndRollbackChange ;
+    tx:affects tx:parallelPhaseChecks, tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/parity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/parity.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_parity.py> .
+
+tx:extendActionsToTixAdmissionFilters a tx:Decision ;
+    rdfs:label "Validate pull_request filters, partial push filters, nullable ref_guard, and dynamic concurrency" ;
+    rdfs:comment "Emit the fixed review tag dynamic-concurrency when concurrency.cancel-in-progress uses an expression or another non-boolean value, without leaking source scalars. Validate optional pull_request admission filters (branches, paths, types, same_repo_only), subset push filter keys (branches, paths, or both), and nullable ref_guard inside admission.json." ;
+    tx:recordedIn tx:mci11ParityAndRollbackChange ;
+    tx:affects tx:parallelPhaseChecks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/scripts/convert.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/scripts/test_convert.py> .

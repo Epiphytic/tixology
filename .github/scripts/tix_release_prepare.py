@@ -61,6 +61,101 @@ PREVIEW_ACTIONS = frozenset(
 PHASE_RELEASE_LABEL = "phase-release"
 
 
+MISSING_OBJECT_MARKERS = (
+    "promisor",
+    "unable to read",
+    "could not read",
+    "missing object",
+    "bad object",
+)
+
+
+class LocalRepoIncomplete(Exception):
+    """Raised when --repo-dir is shallow, partial, or lacks objects/tags needed for preview validation."""
+
+
+def _raise_git_error(args, exc):
+    stderr_text = (exc.stderr or b"").decode("utf-8", errors="replace").lower()
+    if any(marker in stderr_text for marker in MISSING_OBJECT_MARKERS):
+        raise LocalRepoIncomplete(f"local repo object error during git {args[0]}") from exc
+    raise Refused(f"git {args[0]} failed") from exc
+
+
+def _verify_local_repo_objects(repo_dir, base, tip, releases):
+    """Confirm --repo-dir is full (non-shallow, non-partial) and has base, tip, trees, and published tags."""
+    root = Path(repo_dir)
+    if not root.is_dir():
+        raise LocalRepoIncomplete("local repo is missing or shallow")
+    shallow = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--is-shallow-repository"],
+        capture_output=True,
+        text=True,
+        env=_git_env(root),
+        timeout=30,
+        check=False,
+    )
+    if shallow.returncode != 0 or shallow.stdout.strip() != "false":
+        raise LocalRepoIncomplete("local repo is missing or shallow")
+    partial = subprocess.run(
+        ["git", "-C", str(root), "config", "--get", "extensions.partialclone"],
+        capture_output=True,
+        text=True,
+        env=_git_env(root),
+        timeout=30,
+        check=False,
+    )
+    if partial.returncode == 0 and partial.stdout.strip():
+        raise LocalRepoIncomplete("local repo is a partial clone")
+    promisor = subprocess.run(
+        ["git", "-C", str(root), "config", "--get-regexp", r"^remote\..*\.promisor$"],
+        capture_output=True,
+        text=True,
+        env=_git_env(root),
+        timeout=30,
+        check=False,
+    )
+    if promisor.returncode == 0 and any(
+        line.strip().lower().endswith("true")
+        for line in promisor.stdout.splitlines()
+        if line.strip()
+    ):
+        raise LocalRepoIncomplete("local repo has a promisor remote")
+    for label, oid in (("base", base), ("PR head", tip)):
+        check = subprocess.run(
+            ["git", "-C", str(root), "cat-file", "-e", f"{oid}^{{commit}}"],
+            capture_output=True,
+            env=_git_env(root),
+            timeout=30,
+            check=False,
+        )
+        if check.returncode != 0:
+            raise LocalRepoIncomplete(f"local repo lacks {label} commit {oid}")
+        tree_check = subprocess.run(
+            ["git", "-C", str(root), "cat-file", "-e", f"{oid}^{{tree}}"],
+            capture_output=True,
+            env=_git_env(root),
+            timeout=30,
+            check=False,
+        )
+        if tree_check.returncode != 0:
+            raise LocalRepoIncomplete(f"local repo lacks {label} tree {oid}")
+    require(isinstance(releases, list))
+    for rel in releases:
+        require(isinstance(rel, dict) and isinstance(rel.get("tag_name"), str))
+        tag = rel["tag_name"]
+        if rel.get("draft") or rel.get("prerelease") or not RELEASE_TAG.fullmatch(tag):
+            continue
+        tag_check = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}^{{commit}}"],
+            capture_output=True,
+            env=_git_env(root),
+            timeout=30,
+            check=False,
+        )
+        if tag_check.returncode != 0:
+            raise LocalRepoIncomplete(f"local repo lacks published release tag refs/tags/{tag}")
+
+
 def _git_env(repo_dir, extra=None):
     env = {
         "PATH": os.environ.get("PATH", os.defpath),
@@ -93,7 +188,7 @@ def git_output(repo_dir, *args, input_bytes=None, env=None):
             check=True,
         )
     except subprocess.CalledProcessError as exc:
-        raise Refused(f"git {args[0]} failed") from exc
+        _raise_git_error(args, exc)
     return proc.stdout.decode("utf-8").rstrip("\n")
 
 
@@ -107,7 +202,7 @@ def git_bytes(repo_dir, *args):
             check=True,
         )
     except subprocess.CalledProcessError as exc:
-        raise Refused(f"git {args[0]} failed") from exc
+        _raise_git_error(args, exc)
     return proc.stdout
 
 
@@ -283,12 +378,15 @@ def validate_preview_offline(
     # Confirm tip descends from base.
     ancestor = subprocess.run(
         ["git", "-C", str(root), "merge-base", "--is-ancestor", base, tip],
+        capture_output=True,
         env=_git_env(root),
         timeout=30,
         check=False,
     )
-    if ancestor.returncode != 0:
+    if ancestor.returncode == 1:
         raise Refused("PR head does not descend from base")
+    if ancestor.returncode != 0:
+        raise LocalRepoIncomplete("local repo could not verify PR ancestry")
 
     info = _compute_notes_inner(repo, base, releases, repo_dir=root, reject_existing_tag=False)
     tag = info["tag"]
@@ -803,6 +901,8 @@ def report_preview(pin, verify, github, state, *, repo_dir=None):
     commit = github(f"git/commits/{head}")
     require(commit["sha"] == head and commit["tree"]["sha"] == pin["tree"])
     releases = github_paginated(github, "releases")
+    root = Path.cwd() if repo_dir is None else Path(repo_dir)
+    _verify_local_repo_objects(root, pin["base"], head, releases)
     identity = sha256(json.dumps(pin, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     name = "Tix shadow preview " + identity[:24]
     query = urlencode({"check_name": name, "filter": "all", "per_page": 100})
@@ -1070,6 +1170,8 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except LocalRepoIncomplete as error:
+        sys.exit(str(error))
     except Unconfirmed as error:
         sys.exit(str(error))
     except AwaitingPlan:

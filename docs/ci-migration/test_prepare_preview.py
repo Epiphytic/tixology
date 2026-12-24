@@ -1377,6 +1377,240 @@ class PreviewWebhookAndReportTests(unittest.TestCase):
                 self.assertEqual(rows[0]["output"]["title"], "Shadow preview failed")
                 self.assertIn("live PR validation failed", rows[0]["output"]["summary"])
 
+    def test_report_preview_aborts_without_posting_when_local_repo_incomplete(self):
+        mod = load_module()
+        fixture = self._make_preview_repo()
+        valid_tip, valid_tree = fixture["valid"]
+
+        def make_state():
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            state = Path(tmp.name)
+            state.chmod(0o700)
+            return state
+
+        def make_case_inputs(tip, tree):
+            pin = {
+                "repository": "example/code",
+                "repository_id": 20,
+                "app": 18,
+                "pr": 7,
+                "base": fixture["work"],
+                "head": tip,
+                "tree": tree,
+                "project": "example",
+                "ticket": "preview-7",
+                "revision": 1,
+                "request_id": "e" * 64,
+                "run_id": "d" * 64,
+                "check_id": "preview",
+            }
+            pr = {
+                "number": 7,
+                "state": "open",
+                "labels": [{"name": "phase-release"}],
+                "base": {"sha": fixture["work"], "ref": "main", "repo": self.repo},
+                "head": {"sha": tip, "ref": fixture["info"]["branch"], "repo": self.repo},
+            }
+            return pin, pr
+
+        def make_gh(pr, tip, tree, releases):
+            writes = []
+            rows = []
+
+            def gh(path, body=None, **kw):
+                if path == "pulls/7":
+                    return pr
+                if path == "git/ref/heads/main":
+                    return {"object": {"type": "commit", "sha": fixture["work"]}}
+                if path == f"git/commits/{tip}":
+                    return {"sha": tip, "tree": {"sha": tree}}
+                if path.startswith("releases?"):
+                    return releases
+                if path.startswith(f"commits/{tip}/check-runs?"):
+                    return {"total_count": len(rows), "check_runs": rows}
+                writes.append((path, body))
+                rows.append({**body, "app": {"id": 18}, "id": 101})
+                return rows[-1]
+
+            return gh, writes, rows
+
+        def clone_bare_fixture(dest):
+            subprocess.check_call(
+                ["git", "clone", "--quiet", "--no-hardlinks", str(fixture["repo_dir"]), str(dest)]
+            )
+
+        # 1. Missing PR head commit in --repo-dir.
+        missing_head_dir = Path(tempfile.mkdtemp(prefix="mci08-no-head-"))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(missing_head_dir)], check=False))
+        clone_bare_fixture(missing_head_dir)
+        subprocess.check_call(["git", "-C", str(missing_head_dir), "checkout", "-q", "--detach", fixture["work"]])
+        unknown_head = "1" * 40
+        state1 = make_state()
+        pin1, pr1 = make_case_inputs(unknown_head, valid_tree)
+        gh1, writes1, _ = make_gh(pr1, unknown_head, valid_tree, fixture["releases"])
+        with self.assertRaises(mod.LocalRepoIncomplete):
+            mod.report_preview(pin1, lambda: "passed", gh1, state1, repo_dir=missing_head_dir)
+        self.assertEqual(writes1, [])
+        self.assertEqual(list(state1.iterdir()), [])
+
+        # 2. Missing base commit in --repo-dir.
+        empty_repo = Path(tempfile.mkdtemp(prefix="mci08-no-base-"))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(empty_repo)], check=False))
+        subprocess.check_call(["git", "init", "-q", str(empty_repo)])
+        state2 = make_state()
+        pin2, pr2 = make_case_inputs(valid_tip, valid_tree)
+        gh2, writes2, _ = make_gh(pr2, valid_tip, valid_tree, fixture["releases"])
+        with self.assertRaises(mod.LocalRepoIncomplete):
+            mod.report_preview(pin2, lambda: "passed", gh2, state2, repo_dir=empty_repo)
+        self.assertEqual(writes2, [])
+        self.assertEqual(list(state2.iterdir()), [])
+
+        # 3. Missing published stable release tag refs/tags/v1.0.0 in --repo-dir.
+        no_tag_dir = Path(tempfile.mkdtemp(prefix="mci08-no-tag-"))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(no_tag_dir)], check=False))
+        clone_bare_fixture(no_tag_dir)
+        subprocess.check_call(["git", "-C", str(no_tag_dir), "update-ref", "-d", "refs/tags/v1.0.0"])
+        state3 = make_state()
+        pin3, pr3 = make_case_inputs(valid_tip, valid_tree)
+        gh3, writes3, _ = make_gh(pr3, valid_tip, valid_tree, fixture["releases"])
+        with self.assertRaises(mod.LocalRepoIncomplete):
+            mod.report_preview(pin3, lambda: "passed", gh3, state3, repo_dir=no_tag_dir)
+        self.assertEqual(writes3, [])
+        self.assertEqual(list(state3.iterdir()), [])
+
+        # 4. Shallow clone --repo-dir.
+        subprocess.check_call(
+            ["git", "-C", str(fixture["repo_dir"]), "branch", "-f", "main", valid_tip]
+        )
+        shallow_dir = Path(tempfile.mkdtemp(prefix="mci08-shallow-"))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(shallow_dir)], check=False))
+        subprocess.check_call(
+            ["git", "clone", "--quiet", "--depth", "1", f"file://{fixture['repo_dir']}", str(shallow_dir)]
+        )
+        state4 = make_state()
+        pin4, pr4 = make_case_inputs(valid_tip, valid_tree)
+        gh4, writes4, _ = make_gh(pr4, valid_tip, valid_tree, fixture["releases"])
+        with self.assertRaises(mod.LocalRepoIncomplete):
+            mod.report_preview(pin4, lambda: "passed", gh4, state4, repo_dir=shallow_dir)
+        self.assertEqual(writes4, [])
+        self.assertEqual(list(state4.iterdir()), [])
+
+        # 5. Genuine non-ancestor PR head that DOES exist locally still reports "Shadow preview failed".
+        env_git = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "Test",
+            "GIT_AUTHOR_EMAIL": "t@example.invalid",
+            "GIT_COMMITTER_NAME": "Test",
+            "GIT_COMMITTER_EMAIL": "t@example.invalid",
+        }
+        subprocess.check_call(
+            ["git", "-C", str(fixture["repo_dir"]), "checkout", "-q", "--orphan", "unrelated"],
+            env=env_git,
+        )
+        (fixture["repo_dir"] / "orphan.txt").write_text("unrelated\n")
+        subprocess.check_call(["git", "-C", str(fixture["repo_dir"]), "add", "orphan.txt"], env=env_git)
+        subprocess.check_call(
+            ["git", "-C", str(fixture["repo_dir"]), "-c", "commit.gpgsign=false", "commit", "-qm", "orphan"],
+            env=env_git,
+        )
+        orphan_tip = git_repo(fixture["repo_dir"], "rev-parse", "HEAD")
+        orphan_tree = git_repo(fixture["repo_dir"], "rev-parse", f"{orphan_tip}^{{tree}}")
+        state5 = make_state()
+        pin5, pr5 = make_case_inputs(orphan_tip, orphan_tree)
+        gh5, writes5, rows5 = make_gh(pr5, orphan_tip, orphan_tree, fixture["releases"])
+        check_id = mod.report_preview(pin5, lambda: "passed", gh5, state5, repo_dir=fixture["repo_dir"])
+        self.assertEqual(check_id, 101)
+        self.assertEqual(len(writes5), 1)
+        self.assertEqual(rows5[0]["output"]["title"], "Shadow preview failed")
+        self.assertIn("live PR validation failed", rows5[0]["output"]["summary"])
+
+    def test_report_preview_refuses_partial_clone_and_missing_object_errors(self):
+        mod = load_module()
+        fixture = self._make_preview_repo()
+        valid_tip, valid_tree = fixture["valid"]
+
+        def make_state():
+            tmp = tempfile.TemporaryDirectory(prefix="mci08-partial-state-")
+            self.addCleanup(tmp.cleanup)
+            state = Path(tmp.name)
+            state.chmod(0o700)
+            return state
+
+        # Build a bare origin repo that allows partial-clone filtering, clone with --filter=blob:none, then remove origin.
+        bare_origin = Path(tempfile.mkdtemp(prefix="mci08-origin-bare-"))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(bare_origin)], check=False))
+        subprocess.check_call(["git", "clone", "--quiet", "--bare", str(fixture["repo_dir"]), str(bare_origin)])
+        subprocess.check_call(["git", "-C", str(bare_origin), "config", "uploadpack.allowfilter", "true"])
+        subprocess.check_call(["git", "-C", str(bare_origin), "config", "uploadpack.allowanysha1inwant", "true"])
+        subprocess.check_call(["git", "-C", str(bare_origin), "branch", "-f", "main", valid_tip])
+
+        partial_dir = Path(tempfile.mkdtemp(prefix="mci08-partial-clone-"))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(partial_dir)], check=False))
+        subprocess.check_call(
+            ["git", "clone", "--quiet", "--filter=blob:none", f"file://{bare_origin}", str(partial_dir)]
+        )
+        subprocess.check_call(["rm", "-rf", str(bare_origin)])
+
+        state_partial = make_state()
+        pin = {
+            "repository": "example/code",
+            "repository_id": 20,
+            "app": 18,
+            "pr": 7,
+            "base": fixture["work"],
+            "head": valid_tip,
+            "tree": valid_tree,
+            "project": "example",
+            "ticket": "preview-7",
+            "revision": 1,
+            "request_id": "e" * 64,
+            "run_id": "d" * 64,
+            "check_id": "preview",
+        }
+        pr = {
+            "number": 7,
+            "state": "open",
+            "labels": [{"name": "phase-release"}],
+            "base": {"sha": fixture["work"], "ref": "main", "repo": self.repo},
+            "head": {"sha": valid_tip, "ref": fixture["info"]["branch"], "repo": self.repo},
+        }
+        writes = []
+
+        def gh(path, body=None, **kw):
+            if path == "pulls/7":
+                return pr
+            if path == "git/ref/heads/main":
+                return {"object": {"type": "commit", "sha": fixture["work"]}}
+            if path == f"git/commits/{valid_tip}":
+                return {"sha": valid_tip, "tree": {"sha": valid_tree}}
+            if path.startswith("releases?"):
+                return fixture["releases"]
+            if path.startswith(f"commits/{valid_tip}/check-runs?"):
+                return {"total_count": 0, "check_runs": []}
+            writes.append((path, body))
+            return {**body, "app": {"id": 18}, "id": 101}
+
+        with self.assertRaises(mod.LocalRepoIncomplete):
+            mod.report_preview(pin, lambda: "passed", gh, state_partial, repo_dir=partial_dir)
+        self.assertEqual(writes, [])
+        self.assertEqual(list(state_partial.iterdir()), [])
+
+        # Missing object / promisor stderr errors in git_output and git_bytes must raise LocalRepoIncomplete.
+        for msg in (
+            b"fatal: could not fetch promisor object",
+            b"fatal: unable to read tree abc",
+            b"error: could not read abc",
+            b"fatal: missing object abc",
+            b"fatal: bad object abc",
+        ):
+            fake_err = subprocess.CalledProcessError(128, ["git"], stderr=msg)
+            with patch.object(mod.subprocess, "run", side_effect=fake_err):
+                with self.assertRaises(mod.LocalRepoIncomplete):
+                    mod.git_output(fixture["repo_dir"], "cat-file", "-p", valid_tip)
+                with self.assertRaises(mod.LocalRepoIncomplete):
+                    mod.git_bytes(fixture["repo_dir"], "cat-file", "blob", f"{valid_tip}:README.md")
+
 
 class ConversionProfileTests(unittest.TestCase):
     def test_actions_to_tix_conversion_and_offline_argv(self):

@@ -44,6 +44,7 @@ PRODUCTION_PREFIXES = (
     "gcr.io/",
     "registry-1.docker.io/",
 )
+ALLOWED_CANCEL_IN_PROGRESS_RULES = ("pull_request_attempt_1", "pull_request")
 
 
 class Loader(yaml.BaseLoader):
@@ -252,7 +253,7 @@ def render_admission(files, jobs, raw_profiles, admission):
         require(type(entry) is dict)
         base_keys = {"events", "workflow_dispatch", "ref_guard", "concurrency",
                      "fail_fast", "permissions", "shadow_isolation"}
-        require(set(entry) == base_keys or set(entry) == base_keys | {"push"})
+        require(base_keys <= set(entry) <= base_keys | {"push", "pull_request"})
         events = entry["events"]
         require(isinstance(events, list) and events and len(events) == len(set(events)))
         require(all(isinstance(ev, str) for ev in events) and set(events) <= set(files[idx]["events"]))
@@ -261,17 +262,36 @@ def render_admission(files, jobs, raw_profiles, admission):
         if "push" in entry:
             require("push" in events)
             push = entry["push"]
-            require(type(push) is dict and set(push) == {"branches", "paths"})
+            require(type(push) is dict and bool(push) and set(push) <= {"branches", "paths"})
             for field in ("branches", "paths"):
-                values = push[field]
-                require(isinstance(values, list) and values and len(values) == len(set(values)))
-                require(all(isinstance(v, str) and v for v in values))
-        require(isinstance(entry["ref_guard"], str) and entry["ref_guard"])
+                if field in push:
+                    values = push[field]
+                    require(isinstance(values, list) and values and len(values) == len(set(values)))
+                    require(all(isinstance(v, str) and v for v in values))
+        if "pull_request" in entry:
+            require("pull_request" in events)
+            pr = entry["pull_request"]
+            require(
+                type(pr) is dict
+                and bool(pr)
+                and set(pr) <= {"branches", "paths", "types", "same_repo_only"}
+            )
+            for field in ("branches", "paths", "types"):
+                if field in pr:
+                    values = pr[field]
+                    require(isinstance(values, list) and values and len(values) == len(set(values)))
+                    require(all(isinstance(v, str) and v for v in values))
+            if "same_repo_only" in pr:
+                require(type(pr["same_repo_only"]) is bool)
+        require(entry["ref_guard"] is None or (isinstance(entry["ref_guard"], str) and bool(entry["ref_guard"])))
         conc = entry["concurrency"]
         if conc is not None:
             require(type(conc) is dict and set(conc) == {"group", "cancel_in_progress"})
             require(isinstance(conc["group"], str) and conc["group"])
-            require(type(conc["cancel_in_progress"]) is bool)
+            require(
+                type(conc["cancel_in_progress"]) is bool
+                or conc["cancel_in_progress"] in ALLOWED_CANCEL_IN_PROGRESS_RULES
+            )
         require(type(entry["fail_fast"]) is bool)
         perms = entry["permissions"]
         require(type(perms) is dict)
@@ -296,6 +316,8 @@ def _review_concurrency(mapping, review):
             review.add("serialize-concurrency")
         elif cancel == "true":
             review.add("cancel-in-progress")
+        elif cancel is not None:
+            review.add("dynamic-concurrency")
 
 
 def load(root, workflows=None):

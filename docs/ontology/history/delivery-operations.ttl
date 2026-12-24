@@ -5301,7 +5301,9 @@ tx:history tx:includes tx:mci09ReleasePublishConversionChange .
 
 tx:mci09ReleasePublishConversionChange a tx:PullRequest ;
     tx:number 786 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:d32ae164d190a91f550e48920e3b42237d32cb43 ;
+    tx:mergedAt "2026-12-24T21:03:49Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/786> ;
     rdfs:label "feat(ci): add Tix CI release publication, native provenance, and installer trust" ;
     tx:workItem "MCI-09" ;
