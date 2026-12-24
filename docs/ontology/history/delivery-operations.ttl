@@ -5146,3 +5146,16 @@ tx:phaseRelease1500AfterTmpfsFix a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51503579977>,
         <https://github.com/Epiphytic/tixology/blob/4e6170e2ec05b37d059c8a882e265bcdf58e7cf5/releases/v1.50.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.49.2...47b95820bedced3f3844898e55357b490be356c0> .
+
+tx:history tx:includes tx:offlineReleaseApprovalChange .
+
+tx:offlineReleaseApprovalChange a tx:Change ;
+    rdfs:label "Stage an optional organization release approval offline" ;
+    tx:workItem "MCI-14" ;
+    tx:follows tx:actionsToTixSkillChange ;
+    tx:affects tx:cliReleasePublication, tx:release, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 749. Construct a fresh statement from approved release coordinates and five artifact hashes to keep signed private records intact and separate from public fields. Use atomic rename under an archive lock to avoid leaving a second hard link if the writer exits immediately after reserving the audit record. Leave publication disabled for this envelope. Consolidate existing workspace retirement comments within the specification statement limit." ;
+    tx:verification "python3 -B -m unittest discover -s .devcontainer/tix-ci/release passed eleven tests covering process exit immediately after audit rename, world-writable pins and parents, an independent OpenSSL consumer, changed assets, key substitution, leakage checks and identical retries." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/release/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/release/statement.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/release/test_statement.py> .

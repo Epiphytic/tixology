@@ -1322,7 +1322,9 @@ tx:historicalActionsBaselineChange a tx:PullRequest ;
 tx:history tx:includes tx:actionsToTixSkillChange .
 
 tx:actionsToTixSkillChange a tx:PullRequest ;
-    tx:number 749 ; tx:state "open" ;
+    tx:number 749 ; tx:state "merged" ;
+    tx:mergeCommit commit:a9e639e747a4e1595828dc11b8b5f57b391109cc ;
+    tx:mergedAt "2026-12-24T08:36:13Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/749> ;
     rdfs:label "feat(ci): preview GitHub Actions as Tix dependency reviews and locked profiles" ;
     tx:workItem "MCI-04" ;
@@ -1332,4 +1334,4 @@ tx:actionsToTixSkillChange a tx:PullRequest ;
     tx:verification "python -I -B .agents/skills/actions-to-tix/scripts/test_convert.py passed six tests. Skill validation passed. The repository preview covered nine files, sixteen jobs and thirty-three rows. Three rows call reusable workflows, leaving thirty executable rows requiring profiles." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/42b22753d280e4ff800cf3678bb273c09c7cf828/.agents/skills/actions-to-tix/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/42b22753d280e4ff800cf3678bb273c09c7cf828/.agents/skills/actions-to-tix/scripts/convert.py>,
-        <https://github.com/Epiphytic/tixology/blob/42b22753d280e4ff800cf3678bb273c09c7cf828/.agents/skills/actions-to-tix/scripts/test_convert.py> .
+        <https://github.com/Epiphytic/tixology/blob/a9e639e747a4e1595828dc11b8b5f57b391109cc/.agents/skills/actions-to-tix/scripts/test_convert.py> .
