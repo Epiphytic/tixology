@@ -1412,16 +1412,18 @@ tx:commandShadowReportChange a tx:PullRequest ;
 
 tx:history tx:includes tx:shadowEventAdmissionChange .
 
-tx:shadowEventAdmissionChange a tx:Change ;
-    rdfs:label "Admit authenticated GitHub pull request deliveries to a pinned Tix command plan" ;
+tx:shadowEventAdmissionChange a tx:PullRequest ;
+    tx:number 766 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/766> ;
+    rdfs:label "feat(ci): admit authenticated pull request deliveries to pinned Tix plans" ;
     tx:workItem "MCI-05" ;
     tx:follows tx:commandShadowReportChange ;
     tx:affects tx:ticketCiState, tx:ticketCheckContract, tx:ciReceiptAdmission, tx:repositoryOntologies ;
     rdfs:comment "Use a stable operation key so delivery retries and renewed approval for identical work converge. Keep GitHub credentials out of the Tix subprocess. Share pull request validation and the GitHub client with the neutral reporter. Record the merge of PR 765. Keep the links from workflow scope preview and runtime pinning to stack evidence and remove the two reciprocal seeAlso statements to stay within the graph budget." ;
-    tx:verification "34 migration tests passed with simulated GitHub calls. On SQLite and local workerd, four concurrent signed fixture deliveries yielded one request and downstream receipt and archive checks passed. Both hosts rejected replay after ticket completion. Eight ontology tests passed with one ignored. Claude reviewed the adapter before the final request ID recovery hint. No live webhook or production dispatch." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_event.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_shadow.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_event.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/event_fixture.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_receipts.py> .
+    tx:verification "34 migration tests passed with simulated GitHub calls. On SQLite and local workerd, four concurrent signed fixture deliveries yielded one request and downstream receipt and archive checks passed. Both hosts rejected replay after ticket completion. Eight ontology tests passed with one ignored. The four deliveries took 892 ms on SQLite and 57 ms on local workerd. Claude auto review approved the final adapter including the request ID recovery hint. No live webhook or production dispatch." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/2f6b6b96c7e25512696205437b8a43eb179c0cf5/.github/scripts/tix_event.py>,
+        <https://github.com/Epiphytic/tixology/blob/2f6b6b96c7e25512696205437b8a43eb179c0cf5/docs/ci-migration/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/2f6b6b96c7e25512696205437b8a43eb179c0cf5/.github/scripts/tix_shadow.py>,
+        <https://github.com/Epiphytic/tixology/blob/2f6b6b96c7e25512696205437b8a43eb179c0cf5/docs/ci-migration/test_event.py>,
+        <https://github.com/Epiphytic/tixology/blob/2f6b6b96c7e25512696205437b8a43eb179c0cf5/qa/event_fixture.py>,
+        <https://github.com/Epiphytic/tixology/blob/2f6b6b96c7e25512696205437b8a43eb179c0cf5/qa/ticket_ci_receipts.py> .
