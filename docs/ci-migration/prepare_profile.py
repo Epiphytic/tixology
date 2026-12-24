@@ -13,7 +13,7 @@ WORKFLOW_PATHS = {
 }
 IMAGE = "ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8"
 PLATFORM = "linux/amd64"
-TOOLS = {"python3": "3.12.3"}
+TOOLS = {"python3": "3.12.3", "git": "2.43.0"}
 INPUTS = [
     ".github/scripts/tix_release_prepare.py",
     ".github/scripts/release.py",
@@ -22,6 +22,9 @@ INPUTS = [
     ".github/scripts/tix_event.py",
     ".github/scripts/fixtures/phase-v1.36.0.json",
     ".github/scripts/fixtures/phase-v1.36.0-head.txt",
+]
+FIXTURES = [
+    ".github/scripts/fixtures/phase-v1.36.0.bundle",
 ]
 
 OBLIGATIONS = {
@@ -38,11 +41,12 @@ OBLIGATIONS = {
         "resolve-platform": "Mapped epiphytic-ci linux/x64 runner label to linux/amd64 profile.",
         "run": "Shell steps translated to direct python3 argv offline self-check.",
         "runs-on": "Bound to linux/amd64 offline profile; host adapter handles GitHub API.",
+        "self-hosted-runner": "Replaced epiphytic-ci self-hosted runner binding with digest-pinned linux/amd64 offline profile and host adapter.",
         "steps": "Ordered offline verification steps plus host-side idempotent branch push.",
         "timeout-minutes": "Enforced as 600s check timeout inside ci.lock.json.",
         "unsupported-command": "apt-get, runner-gh.sh, git push replaced by digest image and REST adapter.",
         "uses": "No runtime third-party actions inside locked guest.",
-        "with": "fetch-depth: 0 and persist-credentials: false preserved in frozen snapshot.",
+        "with": "fetch-depth: 0 and persist-credentials: false preserved in declared phase-v1.36.0.bundle fixture.",
     },
     "release-preview": {
         "container": "Replaced mutable ubuntu:24.04 tag with digest-pinned tixology-ci image.",
@@ -53,11 +57,12 @@ OBLIGATIONS = {
         "resolve-platform": "Mapped epiphytic-ci linux/x64 runner label to linux/amd64 profile.",
         "run": "Shell validation replaced by direct python3 argv offline self-check.",
         "runs-on": "Bound to linux/amd64 offline profile; host adapter handles webhooks and checks.",
+        "self-hosted-runner": "Replaced epiphytic-ci self-hosted runner binding with digest-pinned linux/amd64 offline profile and host adapter.",
         "steps": "Ordered offline preview validation plus neutral shadow check reporter.",
         "timeout-minutes": "Enforced as 600s check timeout inside ci.lock.json.",
         "unsupported-command": "apt-get and runner-gh.sh replaced by digest image and REST adapter.",
         "uses": "No runtime third-party actions inside locked guest.",
-        "with": "PR head ref, fetch-depth: 0 and persist-credentials: false preserved.",
+        "with": "PR head ref, fetch-depth: 0 and persist-credentials: false preserved via declared phase-v1.36.0.bundle fixture.",
     },
 }
 
@@ -109,26 +114,29 @@ def build_policy(root=ROOT):
     ):
         mode = "prepare" if stem == "prepare-release" else "preview"
         row_id = info["row_ids"][stem]
+        argv = [
+            "python3",
+            "-B",
+            ".github/scripts/tix_release_prepare.py",
+            "self-check",
+            "--mode",
+            mode,
+        ]
+        if mode == "preview":
+            argv.extend(["--phase-release-label", "true"])
         profiles[row_id] = {
             "version": 1,
             "platform": PLATFORM,
             "image": IMAGE,
             "tools": dict(TOOLS),
             "inputs": list(INPUTS),
-            "fixtures": [],
+            "fixtures": list(FIXTURES),
             "fetch_refs": [],
             "checks": [
                 {
                     "check_id": check_id,
                     "version": "1",
-                    "argv": [
-                        "python3",
-                        "-B",
-                        ".github/scripts/tix_release_prepare.py",
-                        "self-check",
-                        "--mode",
-                        mode,
-                    ],
+                    "argv": argv,
                     "cwd": ".",
                     "timeout": 600,
                 }

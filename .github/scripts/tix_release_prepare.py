@@ -49,6 +49,10 @@ RELEASE_BRANCH_REF = re.compile(
     r"refs/heads/release/v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 )
 RELEASE_NOTES_PATH = re.compile(r"releases/v[^/]*\.md")
+POST_ALLOWLIST = frozenset(
+    {"git/blobs", "git/trees", "git/commits", "git/refs", "pulls", "check-runs"}
+)
+PR_LABELS_PATH = re.compile(r"issues/[1-9][0-9]*/labels")
 BOT_NAME = "github-actions[bot]"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 PREVIEW_ACTIONS = frozenset(
@@ -296,8 +300,9 @@ def validate_preview_offline(
     if not _has_label(pull):
         raise Refused("missing required phase-release label")
 
-    # Reject renames as well as unapproved paths.
-    name_status = git_output(root, "diff", "--name-status", "-z", base, tip).split("\0")
+    # Match phase.py (--no-renames) so renamed docs/ontology/*.ttl files are accepted
+    # while renames involving any non-ontology path fail the path allowlist check.
+    name_status = git_output(root, "diff", "--no-renames", "--name-status", "-z", base, tip).split("\0")
     i = 0
     files = []
     while i < len(name_status) and name_status[i]:
@@ -313,6 +318,19 @@ def validate_preview_offline(
     for path in files:
         if path != notes_path and not (path.startswith("docs/ontology/") and path.endswith(".ttl")):
             raise Refused(f"unexpected file changed in release PR: {path}")
+
+    # Require notes_path to be a regular non-executable file (mode 100644), rejecting symlinks (120000).
+    tree_entries = [
+        entry
+        for entry in git_output(root, "ls-tree", "-z", tip, "--", notes_path).split("\0")
+        if entry
+    ]
+    if not (
+        len(tree_entries) == 1
+        and tree_entries[0].startswith("100644 blob ")
+        and tree_entries[0].endswith("\t" + notes_path)
+    ):
+        raise Refused("release notes must be a regular 100644 file")
 
     committed_bytes = git_bytes(root, "cat-file", "blob", f"{tip}:{notes_path}")
     if committed_bytes != expected_bytes:
@@ -372,21 +390,22 @@ def github_api(repository, token):
 
     def call(path, body=None, *, method="GET", allow_404=False, allow_422=False):
         if method == "POST":
-            if path.startswith("releases"):
-                raise Refused("release creation is prohibited in prepare/preview adapter")
             if path == "git/refs":
                 require(isinstance(body, dict) and isinstance(body.get("ref"), str))
                 if not RELEASE_BRANCH_REF.fullmatch(body["ref"]):
                     raise Refused("only release/vX.Y.Z branch refs may be created")
+            elif path not in POST_ALLOWLIST and not PR_LABELS_PATH.fullmatch(path):
+                raise Refused(f"POST {path} is not allowed in prepare/preview adapter")
         elif method != "GET":
             raise Refused(f"unsupported HTTP method {method}")
 
+        endpoint = f"/repos/{repository}" if not path else f"/repos/{repository}/{path}"
         client = http.client.HTTPSConnection("api.github.com", timeout=20)
         try:
             payload = None if body is None else json.dumps(body)
             client.request(
                 method,
-                f"/repos/{repository}/{path}",
+                endpoint,
                 payload,
                 {
                     "Authorization": "Bearer " + token,
@@ -453,6 +472,12 @@ def prepare_release(pin, repo_dir, github, state, *, now=time.time):
     base = pin["base"]
     root = Path(repo_dir)
 
+    repo_meta = github("")
+    require(
+        isinstance(repo_meta, dict)
+        and repo_meta.get("id") == pin["repository_id"]
+        and repo_meta.get("full_name") == repo
+    )
     _live_main(github, base)
     releases = github_paginated(github, "releases")
     info = compute_notes(repo, base, releases, repo_dir=root)
@@ -563,7 +588,7 @@ def prepare_release(pin, repo_dir, github, state, *, now=time.time):
                     "title": info["commit_message"],
                     "head": branch,
                     "base": "main",
-                    "body": info["notes"],
+                    "body": "",
                 },
                 method="POST",
             )
@@ -618,6 +643,18 @@ def _approved_preview(pin, plan, now):
     require(len(set(ids)) == len(ids))
     for value in (pin["project"], pin["ticket"], *ids):
         require(re.fullmatch(ID_PATTERN, value))
+    # Bind label state into every approved check argv so label changes produce a
+    # distinct plan_sha256 and server-computed request_id (crates/domain/src/ticket_ci.rs).
+    expected_label_arg = "true" if pin["has_phase_release_label"] else "false"
+    for check in checks:
+        argv = check.get("argv")
+        require(isinstance(argv, list) and all(isinstance(a, str) for a in argv))
+        flag_positions = [i for i, a in enumerate(argv) if a == "--phase-release-label"]
+        require(
+            len(flag_positions) == 1
+            and flag_positions[0] + 1 < len(argv)
+            and argv[flag_positions[0] + 1] == expected_label_arg
+        )
     target = dict(pin, head=plan["head"], repository=plan["repository"])
     return target, ids
 
@@ -755,15 +792,17 @@ def supersede_preview(pin, plan, key, github, tix, *, now=time.time):
     return [c["run_id"] for c in status["checks"] if c["state"] == "cancelled"]
 
 
-def report_preview(pin, verify, github, state):
-    """Post a neutral shadow preview check run idempotently."""
+def report_preview(pin, verify, github, state, *, repo_dir=None):
+    """Post a neutral shadow preview check run idempotently with live PR validation."""
     private(state, directory=True)
     validate_pin(pin)
-    current(pin, github)
-    _live_main(github, pin["base"])
+    pr = current(pin, github)
+    main_tip = github("git/ref/heads/main")["object"]
+    require(main_tip["type"] == "commit" and main_tip["sha"] == pin["base"])
     head = pin["head"]
     commit = github(f"git/commits/{head}")
     require(commit["sha"] == head and commit["tree"]["sha"] == pin["tree"])
+    releases = github_paginated(github, "releases")
     identity = sha256(json.dumps(pin, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     name = "Tix shadow preview " + identity[:24]
     query = urlencode({"check_name": name, "filter": "all", "per_page": 100})
@@ -772,6 +811,26 @@ def report_preview(pin, verify, github, state):
     require(len(rows) == listing["total_count"] and len(rows) <= 1)
     outcome = verify()
     require(outcome in ("passed", "failed"))
+    try:
+        validate_preview_offline(
+            pin["repository"],
+            pin["base"],
+            head,
+            pr,
+            releases,
+            repo_dir=repo_dir,
+            live_main=main_tip["sha"],
+        )
+        pr_valid = True
+    except Refused:
+        pr_valid = False
+    if not pr_valid:
+        outcome = "failed"
+    summary = (
+        "Informational Tix release-preview receipt for this commit."
+        if pr_valid
+        else "Informational Tix release-preview receipt for this commit; live PR validation failed."
+    )
     body = {
         "name": name,
         "external_id": identity,
@@ -780,11 +839,12 @@ def report_preview(pin, verify, github, state):
         "conclusion": "neutral",
         "output": {
             "title": "Shadow preview " + outcome,
-            "summary": "Informational Tix release-preview receipt for this commit.",
+            "summary": summary,
         },
     }
-    current(pin, github)
+    pr_after = current(pin, github)
     _live_main(github, pin["base"])
+    require(_has_label(pr_after) == _has_label(pr))
     if rows:
         result = rows[0]
     else:
@@ -799,61 +859,89 @@ def report_preview(pin, verify, github, state):
     return result["id"]
 
 
-def _self_check(mode):
-    root = Path(__file__).resolve().parents[2]
-    fixture_path = Path(__file__).with_name("fixtures") / "phase-v1.36.0.json"
+def _clone_fixture_bundle(bundle_path, dest_dir):
+    env = {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "LANG": "C",
+        "LC_ALL": "C",
+        "TZ": "UTC",
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+    }
+    proc = subprocess.run(
+        ["git", "clone", "--quiet", str(bundle_path), str(dest_dir)],
+        capture_output=True,
+        env=env,
+        timeout=60,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise Refused("git clone fixture bundle failed")
+
+
+def _self_check(mode, phase_release_label=None):
+    fixtures_dir = Path(__file__).with_name("fixtures")
+    fixture_path = fixtures_dir / "phase-v1.36.0.json"
+    bundle_path = fixtures_dir / "phase-v1.36.0.bundle"
     evidence = json.loads(fixture_path.read_text(encoding="utf-8"), object_pairs_hook=unique)
-    if mode == "prepare":
-        info = compute_notes(
-            evidence["repository"],
-            evidence["pull"]["base"]["sha"],
-            [{"tag_name": evidence["previous"]["tag"], "draft": False, "prerelease": False}],
-            repo_dir=root,
-            reject_existing_tag=False,
-        )
-        require(info["tag"] == evidence["release"]["tag_name"])
-        require(info["notes_sha256"] == evidence["notes_sha256"])
-        return {"mode": "prepare", "tag": info["tag"], "notes_sha256": info["notes_sha256"]}
-    if mode == "preview":
+    if mode not in ("prepare", "preview"):
+        raise Refused(f"unknown self-check mode {mode}")
+    if phase_release_label is not None and mode == "preview":
+        require(phase_release_label == ("true" if _has_label(evidence["pull"]) else "false"))
+    with tempfile.TemporaryDirectory(prefix="tix-selfcheck-") as scratch:
+        repo_dir = Path(scratch) / "repo"
+        _clone_fixture_bundle(bundle_path, repo_dir)
+        if mode == "prepare":
+            info = compute_notes(
+                evidence["repository"],
+                evidence["pull"]["base"]["sha"],
+                [{"tag_name": evidence["previous"]["tag"], "draft": False, "prerelease": False}],
+                repo_dir=repo_dir,
+                reject_existing_tag=False,
+            )
+            require(info["tag"] == evidence["release"]["tag_name"])
+            require(info["notes_sha256"] == evidence["notes_sha256"])
+            return {"mode": "prepare", "tag": info["tag"], "notes_sha256": info["notes_sha256"]}
+
         require(matches_release_notes_path(f"releases/{evidence['release']['tag_name']}.md"))
         require(not matches_release_notes_path("README.md"))
-        head_bytes = Path(__file__).with_name("fixtures").joinpath("phase-v1.36.0-head.txt").read_bytes()
-        with tempfile.TemporaryDirectory(prefix="tix-preview-selfcheck-") as scratch:
-            objects = Path(scratch) / "objects"
-            objects.mkdir()
-            alt_objects = git_output(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
-            env = {
-                "GIT_DIR": git_output(root, "rev-parse", "--absolute-git-dir"),
-                "GIT_OBJECT_DIRECTORY": str(objects),
-                "GIT_ALTERNATE_OBJECT_DIRECTORIES": alt_objects,
-            }
-            head = git_output(root, "hash-object", "-t", "commit", "-w", "--stdin", input_bytes=head_bytes, env=env)
-            pull = {
-                **evidence["pull"],
-                "state": "open",
-                "head": {**evidence["pull"]["head"], "repo": {"id": 1481722192, "full_name": evidence["repository"]}},
-                "base": {**evidence["pull"]["base"], "repo": {"id": 1481722192, "full_name": evidence["repository"]}},
-            }
-            old = {k: os.environ.get(k) for k in env}
-            os.environ.update(env)
-            try:
-                checked = validate_preview_offline(
-                    evidence["repository"],
-                    evidence["pull"]["base"]["sha"],
-                    head,
-                    pull,
-                    [{"tag_name": evidence["previous"]["tag"], "draft": False, "prerelease": False}],
-                    repo_dir=root,
-                    live_main=evidence["pull"]["base"]["sha"],
-                )
-            finally:
-                for key, value in old.items():
-                    if value is None:
-                        os.environ.pop(key, None)
-                    else:
-                        os.environ[key] = value
+        head_bytes = (fixtures_dir / "phase-v1.36.0-head.txt").read_bytes()
+        objects = Path(scratch) / "objects"
+        objects.mkdir()
+        alt_objects = git_output(repo_dir, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+        env = {
+            "GIT_DIR": git_output(repo_dir, "rev-parse", "--absolute-git-dir"),
+            "GIT_OBJECT_DIRECTORY": str(objects),
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES": alt_objects,
+        }
+        head = git_output(repo_dir, "hash-object", "-t", "commit", "-w", "--stdin", input_bytes=head_bytes, env=env)
+        require(head == evidence["pull"]["head"]["sha"])
+        pull = {
+            **evidence["pull"],
+            "state": "open",
+            "head": {**evidence["pull"]["head"], "repo": {"id": 1481722192, "full_name": evidence["repository"]}},
+            "base": {**evidence["pull"]["base"], "repo": {"id": 1481722192, "full_name": evidence["repository"]}},
+        }
+        old = {k: os.environ.get(k) for k in env}
+        os.environ.update(env)
+        try:
+            checked = validate_preview_offline(
+                evidence["repository"],
+                evidence["pull"]["base"]["sha"],
+                head,
+                pull,
+                [{"tag_name": evidence["previous"]["tag"], "draft": False, "prerelease": False}],
+                repo_dir=repo_dir,
+                live_main=evidence["pull"]["base"]["sha"],
+            )
+        finally:
+            for key, value in old.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
         return {"mode": "preview", "tag": checked["tag"], "number": checked["number"]}
-    raise Refused(f"unknown self-check mode {mode}")
 
 
 def _read_private(state, name):
@@ -868,6 +956,7 @@ def main():
 
     p_self = sub.add_parser("self-check", help="offline locked-container verification")
     p_self.add_argument("--mode", choices=("prepare", "preview"), required=True)
+    p_self.add_argument("--phase-release-label", choices=("true", "false"))
 
     p_notes = sub.add_parser("compute-notes", help="compute release notes offline from JSON releases")
     p_notes.add_argument("--repo", required=True)
@@ -906,10 +995,11 @@ def main():
     p_rep.add_argument("--tix", type=Path, required=True)
     p_rep.add_argument("--profile", required=True)
     p_rep.add_argument("--origin", required=True)
+    p_rep.add_argument("--repo-dir", type=Path, default=Path.cwd())
 
     args = parser.parse_args()
     if args.command == "self-check":
-        print(json.dumps(_self_check(args.mode), sort_keys=True))
+        print(json.dumps(_self_check(args.mode, args.phase_release_label), sort_keys=True))
         return
     if args.command == "compute-notes":
         releases = json.loads(args.releases.read_text(encoding="utf-8"), object_pairs_hook=unique)
@@ -948,7 +1038,12 @@ def main():
 
             gh = github_api(pin["repository"], token)
             verify = lambda: verify_attempt(pin, command, state / "trust.json", env)
-            print(json.dumps({"check_run_id": report_preview(pin, verify, gh, state)}, sort_keys=True))
+            print(
+                json.dumps(
+                    {"check_run_id": report_preview(pin, verify, gh, state, repo_dir=args.repo_dir)},
+                    sort_keys=True,
+                )
+            )
             return
 
         plan = json.loads(_read_private(state, "plan.json"), object_pairs_hook=unique)

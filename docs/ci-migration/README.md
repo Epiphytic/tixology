@@ -266,6 +266,9 @@ queued checks and retries permanently before you resume dispatch.
 
 See [prepare-preview.md](prepare-preview.md) for the review-only conversion of
 `prepare-release.yml` and `release-preview.yml`, the locked offline profiles in
-`docs/ci-migration/prepare_profile.py`, and the host-side GitHub adapters in
-`.github/scripts/tix_release_prepare.py`. Live GitHub Actions workflows stay
-authoritative until MCI-12.
+`docs/ci-migration/prepare_profile.py` (which run `self-check` against the
+declared `phase-v1.36.0.bundle` fixture with no host `.git`), and the host-side
+GitHub adapters in `.github/scripts/tix_release_prepare.py` (where
+`report-preview` validates the live PR, base SHA, live `main`, and fetched
+releases before reporting). Live GitHub Actions workflows stay authoritative
+until MCI-12.

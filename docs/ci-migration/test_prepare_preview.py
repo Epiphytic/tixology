@@ -510,7 +510,7 @@ class PreviewValidationTests(unittest.TestCase):
                 self.releases, repo_dir=Path.cwd(), live_main=self.work,
             )
 
-        # Renamed file (rename src.txt -> releases/v1.1.0.md).
+        # Renamed non-ontology file (rename src.txt -> releases/v1.1.0.md) must fail.
         self.git("reset", "--hard", self.work)
         (wt / self.path).parent.mkdir(parents=True, exist_ok=True)
         self.git("mv", "src.txt", self.path)
@@ -524,6 +524,67 @@ class PreviewValidationTests(unittest.TestCase):
                 {**self.pull, "head": {**self.pull["head"], "sha": ren_tip}},
                 self.releases, repo_dir=Path.cwd(), live_main=self.work,
             )
+
+        # Renamed ontology file (docs/ontology/a.ttl -> docs/ontology/b.ttl) matches phase.py (--no-renames).
+        self.git("reset", "--hard", self.work)
+        ont_base = self.commit("add ontology", {"docs/ontology/a.ttl": "@prefix tx: <urn:x:> .\n"})
+        self.git("update-ref", "refs/tags/v1.0.1", ont_base)
+        ont_releases = [{"tag_name": "v1.0.1", "draft": False, "prerelease": False}]
+        ont_work = self.commit("feat: ontology work", {"o.txt": "1"})
+        ont_info = mod.compute_notes("x/y", ont_work, ont_releases, repo_dir=Path.cwd())
+        self.git("mv", "docs/ontology/a.ttl", "docs/ontology/b.ttl")
+        (wt / ont_info["notes_path"]).parent.mkdir(parents=True, exist_ok=True)
+        (wt / ont_info["notes_path"]).write_text(ont_info["notes"])
+        self.git("add", ont_info["notes_path"])
+        self.git("-c", "commit.gpgsign=false", "commit", "-qm", "rename ontology")
+        ont_ren_tip = self.git("rev-parse", "HEAD")
+        ont_pull = {
+            **self.pull,
+            "base": {**self.pull["base"], "sha": ont_work},
+            "head": {**self.pull["head"], "sha": ont_ren_tip, "ref": f"release/{ont_info['tag']}"},
+        }
+        res_ren = mod.validate_preview_offline(
+            "x/y", ont_work, ont_ren_tip, ont_pull, ont_releases,
+            repo_dir=Path.cwd(), live_main=ont_work,
+        )
+        self.assertEqual(res_ren["tag"], ont_info["tag"])
+
+        # Symlinked notes file (mode 120000) must be rejected even if target bytes match.
+        self.git("reset", "--hard", self.work)
+        (wt / "notes-target.md").write_text(self.info["notes"])
+        (wt / self.path).parent.mkdir(parents=True, exist_ok=True)
+        os.symlink("../notes-target.md", wt / self.path)
+        self.git("add", "notes-target.md", self.path)
+        self.git("-c", "commit.gpgsign=false", "commit", "-qm", "symlink notes")
+        sym_tip = self.git("rev-parse", "HEAD")
+        # Also test symlink pointing to an existing tracked file without adding a second changed file.
+        self.git("reset", "--hard", self.work)
+        target_bytes = self.info["notes"]
+        sym_base = self.commit("add target", {"src.txt": target_bytes})
+        self.git("update-ref", "refs/tags/v1.0.2", sym_base)
+        sym_releases = [{"tag_name": "v1.0.2", "draft": False, "prerelease": False}]
+        sym_work = self.commit("feat: sym work", {"s.txt": "1"})
+        sym_info = mod.compute_notes("x/y", sym_work, sym_releases, repo_dir=Path.cwd())
+        sym_blob = self.git("hash-object", "-w", "--stdin") if False else subprocess.check_output(
+            ["git", "-C", str(Path.cwd()), "hash-object", "-w", "--stdin"],
+            input=sym_info["notes"].encode("utf-8"),
+            text=False,
+        ).decode("ascii").strip()
+        (wt / sym_info["notes_path"]).parent.mkdir(parents=True, exist_ok=True)
+        self.git("update-index", "--add", "--cacheinfo", f"120000,{sym_blob},{sym_info['notes_path']}")
+        self.git("-c", "commit.gpgsign=false", "commit", "-qm", "symlink mode notes")
+        sym_only_tip = self.git("rev-parse", "HEAD")
+        with self.assertRaisesRegex(mod.Refused, "100644"):
+            mod.validate_preview_offline(
+                "x/y", sym_work, sym_only_tip,
+                {
+                    **self.pull,
+                    "base": {**self.pull["base"], "sha": sym_work},
+                    "head": {**self.pull["head"], "sha": sym_only_tip, "ref": f"release/{sym_info['tag']}"},
+                },
+                sym_releases, repo_dir=Path.cwd(), live_main=sym_work,
+            )
+        self.assertNotEqual(sym_tip, sym_only_tip)
 
 
 class FakePrepareGitHub:
@@ -557,6 +618,8 @@ class FakePrepareGitHub:
             raise AssertionError("prepare_release must never create tags")
 
         if method == "GET":
+            if path == "":
+                return {"id": 10, "full_name": self.repo}
             if path == "git/ref/heads/main":
                 return {"object": {"type": "commit", "sha": self.main_sha}}
             if path.startswith("releases?"):
@@ -632,6 +695,7 @@ class FakePrepareGitHub:
                     "number": number,
                     "state": "open",
                     "title": body["title"],
+                    "body": body["body"],
                     "head": {"ref": body["head"], "sha": self.branches[body["head"]], "repo": {"id": 10, "full_name": self.repo}},
                     "base": {"ref": body["base"], "sha": self.main_sha, "repo": {"id": 10, "full_name": self.repo}},
                     "labels": [],
@@ -794,6 +858,7 @@ class PrepareReleaseAdapterTests(unittest.TestCase):
         res = mod.prepare_release(self.pin, self.repo, gh_exact, self.state, now=lambda: 100)
         self.assertEqual(res["pull_number"], 1)
         self.assertEqual(len(self.gh.pulls), 1)
+        self.assertEqual(self.gh.pulls[0]["body"], "")
         self.assertEqual([lbl["name"] for lbl in self.gh.pulls[0]["labels"]], ["phase-release"])
         self.assertEqual(len([c for c in self.gh.calls if c[0] == "POST" and c[1] == "pulls"]), 1)
 
@@ -861,6 +926,25 @@ class PrepareReleaseAdapterTests(unittest.TestCase):
             mod.prepare_release(self.pin, self.repo, gh_exact, self.state, now=lambda: 100)
         self.state.chmod(0o700)
 
+        # Mismatched repository_id rejected before any write.
+        with self.assertRaises(mod.Refused):
+            mod.prepare_release({**self.pin, "repository_id": 999}, self.repo, gh_exact, self.state, now=lambda: 100)
+
+        # Explicit POST allowlist blocks tags, releases, and unknown endpoints.
+        client = mod.github_api("x/y", "ghs_test_token")
+        for bad_path, bad_body in (
+            ("git/tags", {"tag": "v1.1.0"}),
+            ("git/refs/tags/v1.1.0", {"sha": self.work}),
+            ("git/refs", {"ref": "refs/tags/v1.1.0", "sha": self.work}),
+            ("git/refs", {"ref": "refs/heads/main", "sha": self.work}),
+            ("releases", {"tag_name": "v1.1.0"}),
+            ("releases/123/assets", {}),
+            ("merges", {"base": "main", "head": "release/v1.1.0"}),
+            ("issues/0/labels", {"labels": ["phase-release"]}),
+        ):
+            with self.assertRaises(mod.Refused, msg=f"POST {bad_path} should be refused"):
+                client(bad_path, bad_body, method="POST")
+
         # Duplicate JSON keys rejected by unique object_pairs_hook.
         with self.assertRaises(mod.Refused):
             json.loads('{"a": 1, "a": 2}', object_pairs_hook=mod.unique)
@@ -882,26 +966,8 @@ class PreviewWebhookAndReportTests(unittest.TestCase):
             "repository": self.repo,
             "pull_request": self.pull,
         }
-        self.plan = {
-            "repository": "example/code",
-            "head": "a" * 40,
-            "tree": "c" * 40,
-            "policy_sha256": "d" * 64,
-            "execution_sha256": "e" * 64,
-            "execution": {"approval": "f" * 64, "image": "sha256:" + "a" * 64},
-            "checks": [{"check_id": "preview", "kind": "command", "argv": ["fixture"], "version": "1"}],
-        }
-        self.pin = {
-            "repository_id": 20,
-            "pr": 7,
-            "base": "b" * 40,
-            "ticket": "preview-7",
-            "project": "example",
-            "revision": 1,
-            "has_phase_release_label": True,
-            "plan_sha256": canonical_digest(self.plan),
-            "expires_at": 200,
-        }
+        self.plan = self._make_plan(True)
+        self.pin = self._make_pin(True, self.plan)
         self.secret = b"s" * 32
         self.files = [{"filename": "releases/v1.2.0.md"}]
         self.tip = "b" * 40
@@ -909,6 +975,37 @@ class PreviewWebhookAndReportTests(unittest.TestCase):
         self.state = "waiting_for_listener"
         self.calls = []
         self.superseded_at = None
+
+    def _make_plan(self, has_label):
+        return {
+            "repository": "example/code",
+            "head": "a" * 40,
+            "tree": "c" * 40,
+            "policy_sha256": "d" * 64,
+            "execution_sha256": "e" * 64,
+            "execution": {"approval": "f" * 64, "image": "sha256:" + "a" * 64},
+            "checks": [
+                {
+                    "check_id": "preview",
+                    "kind": "command",
+                    "argv": ["fixture", "--phase-release-label", "true" if has_label else "false"],
+                    "version": "1",
+                }
+            ],
+        }
+
+    def _make_pin(self, has_label, plan):
+        return {
+            "repository_id": 20,
+            "pr": 7,
+            "base": "b" * 40,
+            "ticket": "preview-7",
+            "project": "example",
+            "revision": 1,
+            "has_phase_release_label": has_label,
+            "plan_sha256": canonical_digest(plan),
+            "expires_at": 200,
+        }
 
     def github(self, path, body=None, **kw):
         if path == "git/ref/heads/main":
@@ -921,16 +1018,18 @@ class PreviewWebhookAndReportTests(unittest.TestCase):
             return {"sha": "a" * 40, "tree": {"sha": "c" * 40}}
         raise AssertionError(path)
 
-    def _snapshot(self):
-        req = {k: self.plan[k] for k in ("repository", "head", "tree", "policy_sha256", "checks")}
-        req.update({k: self.pin[k] for k in ("project", "ticket", "revision", "plan_sha256")})
+    def _snapshot(self, pin=None, plan=None):
+        pin = self.pin if pin is None else pin
+        plan = self.plan if plan is None else plan
+        req = {k: plan[k] for k in ("repository", "head", "tree", "policy_sha256", "checks")}
+        req.update({k: pin[k] for k in ("project", "ticket", "revision", "plan_sha256")})
         req.update(state="ready_for_ci", version=1)
         req["request_id"] = canonical_digest(req)
         return req
 
-    def tix(self, *args):
+    def tix(self, *args, pin=None, plan=None):
         self.calls.append(args)
-        req = self._snapshot()
+        req = self._snapshot(pin, plan)
         if args[0] == "request":
             return req
         if args[0] == "supersede":
@@ -977,21 +1076,38 @@ class PreviewWebhookAndReportTests(unittest.TestCase):
         first_op = req_calls[0][req_calls[0].index("--operation-key") + 1]
         self.assertTrue(first_op.startswith("preview-v1-"))
 
-        # Label presence changes operation key on identical head SHA.
+        # Label change requires a distinct label-bound plan and produces a distinct request_id.
         unlabeled_pull = {**self.pull, "labels": []}
         self.live = unlabeled_pull
         self.event["pull_request"] = unlabeled_pull
         sig, raw = self._sign_event()
-        unlabeled_pin = {**self.pin, "has_phase_release_label": False}
-        mod.admit_preview(unlabeled_pin, self.plan, self.secret, sig, raw, self.github, self.tix, now=lambda: 100)
+        unlabeled_plan = self._make_plan(False)
+        unlabeled_pin = self._make_pin(False, unlabeled_plan)
+
+        # Reusing the old label's plan for the new label state must refuse.
+        with self.assertRaises(mod.Refused):
+            mod.admit_preview(unlabeled_pin, self.plan, self.secret, sig, raw, self.github, self.tix, now=lambda: 100)
+
+        unlabeled_tix = lambda *args: self.tix(*args, pin=unlabeled_pin, plan=unlabeled_plan)
+        labeled_req_id = next(iter(keys))
+        unlabeled_req_id = mod.admit_preview(
+            unlabeled_pin, unlabeled_plan, self.secret, sig, raw, self.github, unlabeled_tix, now=lambda: 100
+        )
+        self.assertNotEqual(labeled_req_id, unlabeled_req_id)
         new_op = [c for c in self.calls if c[0] == "request"][-1]
         second_op = new_op[new_op.index("--operation-key") + 1]
         self.assertNotEqual(first_op, second_op)
 
+        # superseding with the old label pin cannot cancel the new label's request.
+        sup_before = len([c for c in self.calls if c[0] == "supersede"])
+        with self.assertRaises(mod.Refused):
+            mod.supersede_preview(self.pin, self.plan, unlabeled_req_id, self.github, self.tix, now=lambda: 100)
+        self.assertEqual(len([c for c in self.calls if c[0] == "supersede"]), sup_before)
+
         # Non-release-notes PR files skip with zero Tix calls.
         self.calls.clear()
         self.files = [{"filename": "README.md"}]
-        res = mod.admit_preview(unlabeled_pin, self.plan, self.secret, sig, raw, self.github, self.tix, now=lambda: 100)
+        res = mod.admit_preview(unlabeled_pin, unlabeled_plan, self.secret, sig, raw, self.github, unlabeled_tix, now=lambda: 100)
         self.assertEqual(res, {"status": "skipped", "reason": "no_release_notes_path"})
         self.assertEqual(self.calls, [])
 
@@ -999,33 +1115,32 @@ class PreviewWebhookAndReportTests(unittest.TestCase):
         self.files = [{"filename": "releases/v1.2.0.md"}]
         sig_bad, raw_bad = self._sign_event(corrupt=True)
         with self.assertRaises(mod.Refused):
-            mod.admit_preview(unlabeled_pin, self.plan, self.secret, sig_bad, raw_bad, self.github, self.tix, now=lambda: 100)
+            mod.admit_preview(unlabeled_pin, unlabeled_plan, self.secret, sig_bad, raw_bad, self.github, unlabeled_tix, now=lambda: 100)
         for bad_action in ("closed", "edited"):
             sig_a, raw_a = self._sign_event({**self.event, "action": bad_action})
             with self.assertRaises(mod.Refused):
-                mod.admit_preview(unlabeled_pin, self.plan, self.secret, sig_a, raw_a, self.github, self.tix, now=lambda: 100)
+                mod.admit_preview(unlabeled_pin, unlabeled_plan, self.secret, sig_a, raw_a, self.github, unlabeled_tix, now=lambda: 100)
         self.tip = "f" * 40
         with self.assertRaises(mod.Refused):
-            mod.admit_preview(unlabeled_pin, self.plan, self.secret, sig, raw, self.github, self.tix, now=lambda: 100)
+            mod.admit_preview(unlabeled_pin, unlabeled_plan, self.secret, sig, raw, self.github, unlabeled_tix, now=lambda: 100)
         self.tip = "b" * 40
         self.state = "superseded"
         self.superseded_at = 123
         with self.assertRaises(mod.Superseded):
-            mod.admit_preview(unlabeled_pin, self.plan, self.secret, sig, raw, self.github, self.tix, now=lambda: 100)
+            mod.admit_preview(unlabeled_pin, unlabeled_plan, self.secret, sig, raw, self.github, unlabeled_tix, now=lambda: 100)
 
         # Post-submit PR/main drift raises Unconfirmed.
         self.state = "waiting_for_listener"
         self.superseded_at = None
-        orig_tix = self.tix
 
         def drift_on_submit(*args):
-            res = orig_tix(*args)
+            res = unlabeled_tix(*args)
             if args[0] == "request":
                 self.tip = "e" * 40
             return res
 
         with self.assertRaisesRegex(mod.Unconfirmed, "Inspect preview request"):
-            mod.admit_preview(unlabeled_pin, self.plan, self.secret, sig, raw, self.github, drift_on_submit, now=lambda: 100)
+            mod.admit_preview(unlabeled_pin, unlabeled_plan, self.secret, sig, raw, self.github, drift_on_submit, now=lambda: 100)
 
     def test_supersede_preview_on_label_change_and_lost_reply(self):
         mod = load_module()
@@ -1057,8 +1172,81 @@ class PreviewWebhookAndReportTests(unittest.TestCase):
         )
         self.assertEqual(len([c for c in self.calls if c[0] == "supersede"]), sup_calls)
 
+    def _make_preview_repo(self):
+        mod = load_module()
+        tmp = tempfile.TemporaryDirectory(prefix="mci08-rep-")
+        self.addCleanup(tmp.cleanup)
+        repo_dir = Path(tmp.name) / "repo"
+        repo_dir.mkdir()
+        env = {
+            "PATH": os.environ["PATH"],
+            "LANG": "C",
+            "LC_ALL": "C",
+            "TZ": "UTC",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_AUTHOR_NAME": "t",
+            "GIT_AUTHOR_EMAIL": "t@example.com",
+            "GIT_COMMITTER_NAME": "t",
+            "GIT_COMMITTER_EMAIL": "t@example.com",
+        }
+
+        def g(*args):
+            return subprocess.check_output(["git", "-C", str(repo_dir), *args], env=env, text=True).strip()
+
+        g("init", "-q", "-b", "main")
+        (repo_dir / "f.txt").write_text("base\n")
+        g("add", "f.txt")
+        g("-c", "commit.gpgsign=false", "commit", "-qm", "chore: initial")
+        base_tag = g("rev-parse", "HEAD")
+        g("update-ref", "refs/tags/v1.0.0", base_tag)
+        (repo_dir / "f.txt").write_text("feat\n")
+        g("add", "f.txt")
+        g("-c", "commit.gpgsign=false", "commit", "-qm", "feat: add item")
+        work = g("rev-parse", "HEAD")
+        releases = [{"tag_name": "v1.0.0", "draft": False, "prerelease": False}]
+        info = mod.compute_notes("example/code", work, releases, repo_dir=repo_dir)
+        notes_path = repo_dir / info["notes_path"]
+        notes_path.parent.mkdir(parents=True, exist_ok=True)
+        notes_path.write_text(info["notes"])
+        g("add", info["notes_path"])
+        g("-c", "commit.gpgsign=false", "commit", "-qm", info["commit_message"])
+        valid_tip = g("rev-parse", "HEAD")
+        valid_tree = g("rev-parse", f"{valid_tip}^{{tree}}")
+
+        # Tampered notes commit.
+        g("checkout", "-q", "--detach", work)
+        notes_path.parent.mkdir(parents=True, exist_ok=True)
+        notes_path.write_text(info["notes"] + "tampered\n")
+        g("add", info["notes_path"])
+        g("-c", "commit.gpgsign=false", "commit", "-qm", "tampered")
+        tampered_tip = g("rev-parse", "HEAD")
+        tampered_tree = g("rev-parse", f"{tampered_tip}^{{tree}}")
+
+        # Extra non-ontology file commit.
+        g("checkout", "-q", "--detach", work)
+        notes_path.parent.mkdir(parents=True, exist_ok=True)
+        notes_path.write_text(info["notes"])
+        (repo_dir / "extra.txt").write_text("unexpected\n")
+        g("add", info["notes_path"], "extra.txt")
+        g("-c", "commit.gpgsign=false", "commit", "-qm", "extra")
+        extra_tip = g("rev-parse", "HEAD")
+        extra_tree = g("rev-parse", f"{extra_tip}^{{tree}}")
+
+        return {
+            "repo_dir": repo_dir,
+            "work": work,
+            "releases": releases,
+            "info": info,
+            "valid": (valid_tip, valid_tree),
+            "tampered": (tampered_tip, tampered_tree),
+            "extra": (extra_tip, extra_tree),
+        }
+
     def test_report_preview_neutral_check_idempotent(self):
         mod = load_module()
+        fixture = self._make_preview_repo()
+        tip, tree = fixture["valid"]
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         state = Path(tmp.name)
@@ -1068,9 +1256,9 @@ class PreviewWebhookAndReportTests(unittest.TestCase):
             "repository_id": 20,
             "app": 18,
             "pr": 7,
-            "base": "b" * 40,
-            "head": "a" * 40,
-            "tree": "c" * 40,
+            "base": fixture["work"],
+            "head": tip,
+            "tree": tree,
             "project": "example",
             "ticket": "preview-7",
             "revision": 1,
@@ -1078,6 +1266,14 @@ class PreviewWebhookAndReportTests(unittest.TestCase):
             "run_id": "d" * 64,
             "check_id": "preview",
         }
+        pr = {
+            "number": 7,
+            "state": "open",
+            "labels": [{"name": "phase-release"}],
+            "base": {"sha": fixture["work"], "ref": "main", "repo": self.repo},
+            "head": {"sha": tip, "ref": fixture["info"]["branch"], "repo": self.repo},
+        }
+        main_sha = fixture["work"]
         rows = []
         writes = 0
         lose = True
@@ -1085,12 +1281,14 @@ class PreviewWebhookAndReportTests(unittest.TestCase):
         def gh(path, body=None, **kw):
             nonlocal writes, lose
             if path == "pulls/7":
-                return self.live
+                return pr
             if path == "git/ref/heads/main":
-                return {"object": {"type": "commit", "sha": self.tip}}
-            if path == "git/commits/" + "a" * 40:
-                return {"sha": "a" * 40, "tree": {"sha": "c" * 40}}
-            if path.startswith("commits/" + "a" * 40 + "/check-runs?"):
+                return {"object": {"type": "commit", "sha": main_sha}}
+            if path == f"git/commits/{tip}":
+                return {"sha": tip, "tree": {"sha": tree}}
+            if path.startswith("releases?"):
+                return fixture["releases"]
+            if path.startswith(f"commits/{tip}/check-runs?"):
                 return {"total_count": len(rows), "check_runs": rows}
             self.assertEqual(path, "check-runs")
             writes += 1
@@ -1101,8 +1299,8 @@ class PreviewWebhookAndReportTests(unittest.TestCase):
             return rows[-1]
 
         with self.assertRaises(TimeoutError):
-            mod.report_preview(pin, lambda: "passed", gh, state)
-        check_id = mod.report_preview(pin, lambda: "passed", gh, state)
+            mod.report_preview(pin, lambda: "passed", gh, state, repo_dir=fixture["repo_dir"])
+        check_id = mod.report_preview(pin, lambda: "passed", gh, state, repo_dir=fixture["repo_dir"])
         self.assertEqual(check_id, 42)
         self.assertEqual(writes, 1)
         self.assertTrue(rows[0]["name"].startswith("Tix shadow preview "))
@@ -1110,10 +1308,74 @@ class PreviewWebhookAndReportTests(unittest.TestCase):
         self.assertEqual(rows[0]["output"]["title"], "Shadow preview passed")
 
         # Stale main rejects before creating a check.
-        self.tip = "f" * 40
+        main_sha = "f" * 40
         with self.assertRaises(mod.Refused):
-            mod.report_preview({**pin, "request_id": "f" * 64}, lambda: "passed", gh, state)
+            mod.report_preview({**pin, "request_id": "f" * 64}, lambda: "passed", gh, state, repo_dir=fixture["repo_dir"])
         self.assertEqual(writes, 1)
+
+    def test_report_preview_live_pr_validation_failures(self):
+        mod = load_module()
+        fixture = self._make_preview_repo()
+        valid_tip, valid_tree = fixture["valid"]
+        tampered_tip, tampered_tree = fixture["tampered"]
+        extra_tip, extra_tree = fixture["extra"]
+        cases = [
+            ("tampered_notes", tampered_tip, tampered_tree, fixture["info"]["branch"], [{"name": "phase-release"}]),
+            ("extra_file", extra_tip, extra_tree, fixture["info"]["branch"], [{"name": "phase-release"}]),
+            ("wrong_head_ref", valid_tip, valid_tree, "feature/wrong", [{"name": "phase-release"}]),
+            ("missing_label", valid_tip, valid_tree, fixture["info"]["branch"], []),
+        ]
+        for label, tip, tree, head_ref, labels in cases:
+            with self.subTest(case=label):
+                tmp = tempfile.TemporaryDirectory()
+                self.addCleanup(tmp.cleanup)
+                state = Path(tmp.name)
+                state.chmod(0o700)
+                pin = {
+                    "repository": "example/code",
+                    "repository_id": 20,
+                    "app": 18,
+                    "pr": 7,
+                    "base": fixture["work"],
+                    "head": tip,
+                    "tree": tree,
+                    "project": "example",
+                    "ticket": "preview-7",
+                    "revision": 1,
+                    "request_id": "e" * 64,
+                    "run_id": "d" * 64,
+                    "check_id": "preview",
+                }
+                pr = {
+                    "number": 7,
+                    "state": "open",
+                    "labels": labels,
+                    "base": {"sha": fixture["work"], "ref": "main", "repo": self.repo},
+                    "head": {"sha": tip, "ref": head_ref, "repo": self.repo},
+                }
+                rows = []
+
+                def gh(path, body=None, **kw):
+                    if path == "pulls/7":
+                        return pr
+                    if path == "git/ref/heads/main":
+                        return {"object": {"type": "commit", "sha": fixture["work"]}}
+                    if path == f"git/commits/{tip}":
+                        return {"sha": tip, "tree": {"sha": tree}}
+                    if path.startswith("releases?"):
+                        return fixture["releases"]
+                    if path.startswith(f"commits/{tip}/check-runs?"):
+                        return {"total_count": len(rows), "check_runs": rows}
+                    self.assertEqual(path, "check-runs")
+                    rows.append({**body, "app": {"id": 18}, "id": 99})
+                    return rows[-1]
+
+                # Even when verify() reports "passed", live PR validation failure yields "Shadow preview failed".
+                check_id = mod.report_preview(pin, lambda: "passed", gh, state, repo_dir=fixture["repo_dir"])
+                self.assertEqual(check_id, 99)
+                self.assertEqual(rows[0]["conclusion"], "neutral")
+                self.assertEqual(rows[0]["output"]["title"], "Shadow preview failed")
+                self.assertIn("live PR validation failed", rows[0]["output"]["summary"])
 
 
 class ConversionProfileTests(unittest.TestCase):
@@ -1149,22 +1411,72 @@ class ConversionProfileTests(unittest.TestCase):
             self.assertFalse(plan1["active"])
             run_convert("--policy", str(policy_path), "--out", str(out_dir), "--verify", plan1["digest"])
 
+            import importlib.util
+            import io
+            import tarfile
+
+            runner_dir = ROOT / ".devcontainer/tix-ci"
+            sys.path.insert(0, str(runner_dir))
+            try:
+                spec = importlib.util.spec_from_file_location("tix_ci_runner", runner_dir / "runner.py")
+                runner = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(runner)
+            finally:
+                if sys.path and sys.path[0] == str(runner_dir):
+                    sys.path.pop(0)
+
             for row_id in info["row_ids"].values():
-                lock = json.loads((out_dir / row_id / "ci.lock.json").read_text())
+                bundle_dir = out_dir / row_id
+                lock = json.loads((bundle_dir / "ci.lock.json").read_text())
+                source_doc = json.loads((bundle_dir / "source.json").read_text())
                 self.assertEqual(lock["policy"]["network"], "none")
                 self.assertEqual(lock["plan"]["image"], CI_IMAGE)
+                self.assertIn("git", lock["plan"]["tools"])
+                self.assertIn(".github/scripts/fixtures/phase-v1.36.0.bundle", lock["plan"]["fixtures"])
+                _files, row_digest = runner.lock.render(ROOT, source_doc)
                 for check in lock["plan"]["checks"]:
                     self.assertLessEqual(check["timeout"], 900)
-                    # Execute the locked offline command directly with zero credentials.
-                    proc = subprocess.run(
-                        check["argv"],
-                        cwd=ROOT,
-                        env={"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1", "LANG": "C", "LC_ALL": "C", "TZ": "UTC"},
-                        text=True,
-                        capture_output=True,
-                        timeout=30,
-                    )
-                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    binding = {
+                        "approval": row_digest,
+                        "execution_sha256": lock["plan_sha256"],
+                        "policy_sha256": lock["policy_sha256"],
+                        "platform": lock["plan"]["platform"],
+                        "tools": lock["plan"]["tools"],
+                        "image": lock["plan"]["image"].split("@")[1],
+                        "run": f"mci08-test-{check['check_id']}",
+                        "check": check["check_id"],
+                        "request_check": {
+                            "kind": "command",
+                            "check_id": check["check_id"],
+                            "version": check["version"],
+                            "argv": check["argv"],
+                        },
+                        "remaining": check["timeout"] + 30,
+                    }
+                    _plan, tar_bytes = runner.prepare(ROOT, bundle_dir, binding)
+                    with tempfile.TemporaryDirectory(prefix="mci08-guest-") as guest_tmp:
+                        guest_dir = Path(guest_tmp)
+                        with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as tar:
+                            tar.extractall(guest_dir, filter="data")
+                        self.assertFalse((guest_dir / ".git").exists())
+                        # Execute the locked offline command inside the tar-staged workspace without .git or credentials.
+                        proc = subprocess.run(
+                            check["argv"],
+                            cwd=guest_dir,
+                            env={
+                                "PATH": os.environ["PATH"],
+                                "PYTHONDONTWRITEBYTECODE": "1",
+                                "LANG": "C",
+                                "LC_ALL": "C",
+                                "TZ": "UTC",
+                            },
+                            text=True,
+                            capture_output=True,
+                            timeout=60,
+                        )
+                        self.assertEqual(proc.returncode, 0, proc.stderr)
+                        payload = json.loads(proc.stdout)
+                        self.assertEqual(payload["tag"], "v1.36.0")
 
 
 if __name__ == "__main__":
