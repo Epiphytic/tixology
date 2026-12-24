@@ -207,12 +207,20 @@ def pin_session(path, session):
     return False
 
 
-def validate_local(activation, event, env, *, allow_open=False, policy_reset=False):
+def validate_local(activation, event, env, *, allow_open=False, policy_reset=False, allow_subagent=False):
     host = activation["host"]
     event_key = "hookEventName" if host == "agy" else "hook_event_name"
     session = event.get("conversationId" if host == "agy" else "session_id")
     if not session_id(session):
         raise ValueError("invalid assignment session")
+    if host == "agy" and "rootConversationId" in event:
+        root = event.get("rootConversationId")
+        if not session_id(root):
+            raise ValueError("invalid assignment session")
+        if root != session:
+            if not allow_subagent or event.get(event_key) == "SessionStart":
+                raise ValueError("hook session differs from the authorized assignment")
+            session = root
     cwd = event.get("cwd")
     if cwd is not None and (not isinstance(cwd, str) or not Path(cwd).is_absolute()
                             or str(Path(cwd).resolve()) != activation["workspace"]):

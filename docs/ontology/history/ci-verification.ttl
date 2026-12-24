@@ -1604,7 +1604,9 @@ tx:history tx:includes tx:mci03LiveEvidenceChange .
 
 tx:mci03LiveEvidenceChange a tx:PullRequest ;
     tx:number 781 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:de7a1acebe74ff931047151ce6ce36e5452e051e ;
+    tx:mergedAt "2026-12-24T19:39:35Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/781> ;
     rdfs:label "docs(ci): capture live release telemetry, billing and toolchain pins" ;
     tx:workItem "MCI-03" ;
