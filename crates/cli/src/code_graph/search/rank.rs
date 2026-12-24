@@ -4,11 +4,16 @@ use super::*;
 pub struct Options {
     #[arg(value_parser = validate)]
     pub(super) query: String,
-    #[arg(long, value_parser = ["rust", "python", "markdown", "ontology"])]
+    #[arg(long, value_parser = [
+        "rust", "python", "markdown", "ontology",
+        "javascript", "typescript", "js", "mjs", "cjs", "jsx", "ts", "tsx",
+        "shell", "sh", "bash", "zsh",
+        "sql",
+    ])]
     pub(super) lang: Option<String>,
     #[arg(long, value_parser = prefix)]
     pub(super) path: Option<String>,
-    #[arg(long, default_value = "all", value_parser = ["all", "symbol", "file", "capability"])]
+    #[arg(long, default_value = "all", value_parser = ["all", "symbol", "file", "capability", "const", "static", "macro"])]
     pub(super) kind: String,
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
     pub(super) limit: Option<u32>,

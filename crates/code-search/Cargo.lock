@@ -479,6 +479,7 @@ name = "tixology-code-search"
 version = "0.1.0"
 dependencies = [
  "hex",
+ "libc",
  "oxrdf",
  "oxttl",
  "pulldown-cmark",

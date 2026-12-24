@@ -255,7 +255,8 @@ impl HitRow {
             .into()
         });
         let files = self.files.and_then(|raw| {
-            let list: Vec<String> = raw.split_whitespace().map(str::to_owned).collect();
+            let list: Vec<String> = serde_json::from_str::<Vec<String>>(&raw)
+                .unwrap_or_else(|_| raw.split_whitespace().map(str::to_owned).collect());
             (!list.is_empty()).then_some(list)
         });
         let excerpt = concise(self.excerpt.as_deref().unwrap_or_default());

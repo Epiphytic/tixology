@@ -21,7 +21,7 @@ tix code search "supervisor" --json --limit 10
 
 - Default text output prints one compact line per hit: `path:line [lang:kind] signature`.
 - Add `--excerpt` to print up to 8 source lines for each hit.
-- Filter results with `--lang` (`rust`, `python`, `markdown`, `ontology`), `--path PREFIX`, `--kind` (`all`, `symbol`, `file`, `capability`), and `--limit` (`1..=100`).
+- Filter results with `--lang` (`rust`, `python`, `javascript`, `shell`, `sql`, `markdown`, `ontology`), `--path PREFIX`, `--kind` (`all`, `symbol`, `file`, `capability`, `const`, `static`, `macro`), and `--limit` (`1..=100`).
 - Use `--json` for structured output (version 3, including `elapsed_ms`, `indexed_files`, `total_matches`, and linked `capabilities`/`files`).
 - Check the local cache with `tix code status --json`.
 - Record advisory edited paths with `tix code dirty --path PATH`.

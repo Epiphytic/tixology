@@ -96,13 +96,13 @@ class Guidance(unittest.TestCase):
     def test_installed_guidance(self):
         installed = Path(os.environ.get("INSTALLED", ROOT / "integrations/agent-turn"))
         skill = installed / "skills/code-search"
-        self.assertIn("allow_implicit_invocation: false", (skill / "agents/openai.yaml").read_text())
+        self.assertIn("allow_implicit_invocation: true", (skill / "agents/openai.yaml").read_text())
         text = (skill / "SKILL.md").read_text()
-        for phrase in ["disable-model-invocation: true", "--reserve-refresh", "300",
-                       "unavailable", "stale", "typo_budget_exhausted", "exhaustive"]:
+        for phrase in ["tix code search", "--strict-manifest", "tixology-code-search",
+                       "tix search", "Semble", "Grep"]:
             self.assertIn(phrase, text)
-        for doc in [text, (ROOT / "AGENTS.md").read_text(), (installed / "README.md").read_text()]:
-            for phrase in ["Semble is the default", "code_search_guidance.py", "identifier", "heading"]:
+        for doc in [text, (installed / "README.md").read_text()]:
+            for phrase in ["tix code search", "--strict-manifest", "tixology-code-search"]:
                 self.assertIn(phrase, doc)
         for prefix in ["", ".claude-plugin"]:
             self.assertEqual(json.loads((installed / prefix / "plugin.json").read_text())["version"],

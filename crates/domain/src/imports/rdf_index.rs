@@ -492,8 +492,12 @@ impl Operation<'_> {
                     }
                 }
                 if let Some(prev_files) = prev["files"].as_str() {
-                    for item in prev_files.split_whitespace() {
-                        acc.files.insert(item.to_owned());
+                    if let Ok(parsed) = serde_json::from_str::<Vec<String>>(prev_files) {
+                        acc.files.extend(parsed);
+                    } else {
+                        for item in prev_files.split_whitespace() {
+                            acc.files.insert(item.to_owned());
+                        }
                     }
                 }
                 if let Some(prev_req) = prev["required_nodes"]
@@ -521,7 +525,7 @@ impl Operation<'_> {
                 1024,
             );
             let aliases = clip_bytes(&acc.aliases.into_iter().collect::<Vec<_>>().join(" "), 512);
-            let files = clip_bytes(&acc.files.into_iter().collect::<Vec<_>>().join(" "), 512);
+            let files = encode_files_json(&acc.files, 128, 8192);
             let req_json = json!(acc.required_nodes.into_iter().collect::<Vec<_>>()).to_string();
             let ev_json = json!(acc.evidence.into_iter().collect::<Vec<_>>()).to_string();
             upserts.push(json!([
@@ -572,9 +576,14 @@ impl Operation<'_> {
         self.query("DELETE FROM rdf_search_entities", &[])?;
         let revisions = self.query(
             "SELECT r.id FROM rdf_index_revisions r
-             JOIN import_graphs g ON g.destination=r.destination
-                AND g.source=r.source AND g.version=r.version
-             WHERE r.ready=1 AND r.retired=0",
+             WHERE r.retired=0 AND (
+                 r.ready=0 OR EXISTS (
+                     SELECT 1 FROM import_graphs g
+                     WHERE g.destination=r.destination
+                       AND g.source=r.source
+                       AND g.version=r.version
+                 )
+             )",
             &[],
         )?;
         for row in revisions {
@@ -937,6 +946,23 @@ fn ancestor_scope(destination: &str) -> String {
         parts.push(crate::search::hex_path(destination));
     }
     parts.join(" ")
+}
+
+fn encode_files_json(files: &std::collections::BTreeSet<String>, max_entries: usize, max_bytes: usize) -> String {
+    let mut kept = Vec::new();
+    let mut used = 2usize; // "[]"
+    for file in files.iter().take(max_entries) {
+        let Ok(encoded) = serde_json::to_string(file) else {
+            continue;
+        };
+        let extra = encoded.len() + usize::from(!kept.is_empty());
+        if used + extra > max_bytes {
+            break;
+        }
+        used += extra;
+        kept.push(file.as_str());
+    }
+    json!(kept).to_string()
 }
 
 fn clip_bytes(text: &str, max_bytes: usize) -> String {

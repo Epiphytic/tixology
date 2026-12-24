@@ -1,4 +1,4 @@
-//! Pure-Rust extractors for Rust, Python, Markdown, and Turtle ontology files.
+//! Pure-Rust extractors for Rust, Python, JS/TS, Shell, SQL, Markdown, and Turtle ontology files.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,6 +15,9 @@ const MAX_CAPS_PER_RECORD: usize = 4;
 pub enum Language {
     Rust,
     Python,
+    JavaScript,
+    Shell,
+    Sql,
     Markdown,
     Ontology,
 }
@@ -24,22 +27,25 @@ impl Language {
         match self {
             Self::Rust => "rust",
             Self::Python => "python",
+            Self::JavaScript => "javascript",
+            Self::Shell => "shell",
+            Self::Sql => "sql",
             Self::Markdown => "markdown",
             Self::Ontology => "ontology",
         }
     }
 
     pub fn from_path(path: &str) -> Option<Self> {
-        if path.ends_with(".rs") {
-            Some(Self::Rust)
-        } else if path.ends_with(".py") {
-            Some(Self::Python)
-        } else if path.ends_with(".md") {
-            Some(Self::Markdown)
-        } else if path.ends_with(".ttl") {
-            Some(Self::Ontology)
-        } else {
-            None
+        let (_, ext) = path.rsplit_once('.')?;
+        match ext.to_ascii_lowercase().as_str() {
+            "rs" => Some(Self::Rust),
+            "py" => Some(Self::Python),
+            "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" => Some(Self::JavaScript),
+            "sh" | "bash" | "zsh" => Some(Self::Shell),
+            "sql" => Some(Self::Sql),
+            "md" => Some(Self::Markdown),
+            "ttl" => Some(Self::Ontology),
+            _ => None,
         }
     }
 
@@ -47,6 +53,11 @@ impl Language {
         match value.to_ascii_lowercase().as_str() {
             "rust" | "rs" => Some(Self::Rust),
             "python" | "py" => Some(Self::Python),
+            "javascript" | "typescript" | "js" | "mjs" | "cjs" | "jsx" | "ts" | "tsx" => {
+                Some(Self::JavaScript)
+            }
+            "shell" | "sh" | "bash" | "zsh" => Some(Self::Shell),
+            "sql" => Some(Self::Sql),
             "markdown" | "md" => Some(Self::Markdown),
             "ontology" | "ttl" | "turtle" | "rdf" => Some(Self::Ontology),
             _ => None,
@@ -64,6 +75,8 @@ pub enum RecordKind {
     Trait,
     TypeAlias,
     Const,
+    Static,
+    Macro,
     Module,
     Class,
     Heading,
@@ -84,6 +97,8 @@ impl RecordKind {
             Self::Trait => "trait",
             Self::TypeAlias => "type",
             Self::Const => "const",
+            Self::Static => "static",
+            Self::Macro => "macro",
             Self::Module => "mod",
             Self::Class => "class",
             Self::Heading => "heading",
@@ -143,6 +158,9 @@ pub fn extract_file(path: &str, content: &str) -> Vec<SearchRecord> {
     let mut records = match language {
         Language::Rust => extract_rust(path, content),
         Language::Python => extract_python(path, content),
+        Language::JavaScript => extract_javascript(path, content),
+        Language::Shell => extract_shell(path, content),
+        Language::Sql => extract_sql(path, content),
         Language::Markdown => extract_markdown(path, content),
         Language::Ontology => extract_ontology(path, content),
     };
@@ -196,6 +214,55 @@ fn first_line_file_doc(language: Language, content: &str) -> String {
                     }
                 }
                 break;
+            }
+        }
+        Language::JavaScript => {
+            for line in content.lines().take(12) {
+                let t = line.trim();
+                if let Some(doc) = t
+                    .strip_prefix("//")
+                    .or_else(|| t.strip_prefix("/**"))
+                    .or_else(|| t.strip_prefix("/*"))
+                {
+                    let clean = doc
+                        .trim_end_matches("*/")
+                        .trim_start_matches('*')
+                        .trim();
+                    if !clean.is_empty() {
+                        return first_sentence(clean, MAX_DOC_CHARS);
+                    }
+                } else if !t.is_empty() {
+                    break;
+                }
+            }
+        }
+        Language::Shell => {
+            for line in content.lines().take(12) {
+                let t = line.trim();
+                if t.starts_with("#!") {
+                    continue;
+                }
+                if let Some(doc) = t.strip_prefix('#') {
+                    let s = doc.trim();
+                    if !s.is_empty() {
+                        return first_sentence(s, MAX_DOC_CHARS);
+                    }
+                } else if !t.is_empty() {
+                    break;
+                }
+            }
+        }
+        Language::Sql => {
+            for line in content.lines().take(12) {
+                let t = line.trim();
+                if let Some(doc) = t.strip_prefix("--") {
+                    let s = doc.trim();
+                    if !s.is_empty() {
+                        return first_sentence(s, MAX_DOC_CHARS);
+                    }
+                } else if !t.is_empty() {
+                    break;
+                }
             }
         }
         Language::Markdown => {
@@ -264,16 +331,44 @@ pub fn extract_rust(path: &str, content: &str) -> Vec<SearchRecord> {
             continue;
         }
 
-        if let Some(impl_target) = parse_rust_impl_target(trimmed) {
-            let delta = brace_delta(trimmed);
-            let open_depth = brace_depth + usize::from(trimmed.contains('{'));
-            if delta > 0 {
-                impl_stack.push((open_depth, impl_target));
+        if is_rust_impl_start(trimmed) {
+            let mut header_parts = vec![trimmed];
+            let mut end_idx = i;
+            let mut terminated = trimmed.contains('{') || trimmed.contains(';');
+            if !terminated {
+                for (offset, next_line) in lines[i + 1..].iter().take(7).enumerate() {
+                    let nt = next_line.trim();
+                    if nt.starts_with("//") || nt.is_empty() {
+                        continue;
+                    }
+                    header_parts.push(nt);
+                    end_idx = i + 1 + offset;
+                    if nt.contains('{') || nt.contains(';') {
+                        terminated = true;
+                        break;
+                    }
+                }
             }
-            update_braces(&mut brace_depth, &mut impl_stack, delta);
-            pending_doc.clear();
-            i += 1;
-            continue;
+            if terminated {
+                let header = header_parts.join(" ");
+                if let Some(impl_target) = parse_rust_impl_target(&header) {
+                    let mut delta = 0isize;
+                    let mut saw_open = false;
+                    for line in &lines[i..=end_idx] {
+                        let d = brace_delta(line);
+                        if line.contains('{') && d > 0 && !saw_open {
+                            saw_open = true;
+                            let open_depth = brace_depth + 1;
+                            impl_stack.push((open_depth, impl_target.clone()));
+                        }
+                        delta += d;
+                    }
+                    update_braces(&mut brace_depth, &mut impl_stack, delta);
+                    pending_doc.clear();
+                    i = end_idx + 1;
+                    continue;
+                }
+            }
         }
 
         if let Some((kind, name, sig_end_idx, sig)) = parse_rust_item(&lines, i) {
@@ -414,6 +509,19 @@ fn parse_ident_prefix(s: &str) -> Option<&str> {
     Some(ident)
 }
 
+fn is_rust_impl_start(trimmed: &str) -> bool {
+    let Some(rest) = trimmed
+        .strip_prefix("unsafe ")
+        .unwrap_or(trimmed)
+        .strip_prefix("impl")
+    else {
+        return false;
+    };
+    rest.chars()
+        .next()
+        .is_some_and(|c| c.is_whitespace() || c == '<')
+}
+
 fn parse_rust_impl_target(trimmed: &str) -> Option<String> {
     let rest = trimmed
         .strip_prefix("unsafe ")
@@ -477,6 +585,11 @@ fn parse_rust_item(lines: &[&str], start: usize) -> Option<(RecordKind, String, 
         (RecordKind::TypeAlias, r)
     } else if let Some(r) = stripped.strip_prefix("mod ") {
         (RecordKind::Module, r)
+    } else if let Some(r) = stripped.strip_prefix("macro_rules!") {
+        (RecordKind::Macro, r)
+    } else if let Some(r) = stripped.strip_prefix("static ") {
+        let after = r.strip_prefix("mut ").unwrap_or(r);
+        (RecordKind::Static, after)
     } else if stripped.starts_with("const ")
         || trimmed.starts_with("const ")
         || trimmed.starts_with("pub const ")
@@ -508,7 +621,10 @@ fn parse_rust_item(lines: &[&str], start: usize) -> Option<(RecordKind, String, 
             .unwrap_or(t)
             .trim_end_matches(';');
         sig_parts.push(cut.trim());
-        if t.contains('{') || t.contains(';') || matches!(kind, RecordKind::Const) {
+        if t.contains('{')
+            || t.contains(';')
+            || matches!(kind, RecordKind::Const | RecordKind::Static)
+        {
             break;
         }
     }
@@ -650,6 +766,486 @@ fn find_python_end_line(lines: &[&str], body_start: usize, base_indent: usize) -
         last_nonempty = offset + 1;
     }
     last_nonempty
+}
+
+fn extract_javascript_or_ts_decl(trimmed: &str) -> Option<(RecordKind, &str, bool)> {
+    let mut s = trimmed;
+    if let Some(rest) = s.strip_prefix("export ") {
+        s = rest.trim_start();
+    }
+    if let Some(rest) = s.strip_prefix("default ") {
+        s = rest.trim_start();
+    }
+    if let Some(rest) = s.strip_prefix("declare ") {
+        s = rest.trim_start();
+    }
+    if let Some(rest) = s.strip_prefix("async ") {
+        if let Some(after_fn) = rest.trim_start().strip_prefix("function") {
+            let after_star = after_fn
+                .trim_start()
+                .strip_prefix('*')
+                .unwrap_or(after_fn)
+                .trim_start();
+            if after_fn.starts_with(|c: char| c.is_whitespace() || c == '*')
+                && let Some(name) = parse_ident_prefix(after_star)
+            {
+                return Some((RecordKind::Function, name, false));
+            }
+        }
+        return None;
+    }
+    if let Some(after_fn) = s.strip_prefix("function")
+        && after_fn.starts_with(|c: char| c.is_whitespace() || c == '*')
+    {
+        let after_star = after_fn
+            .trim_start()
+            .strip_prefix('*')
+            .unwrap_or(after_fn)
+            .trim_start();
+        if let Some(name) = parse_ident_prefix(after_star) {
+            return Some((RecordKind::Function, name, false));
+        }
+        return None;
+    }
+    if let Some(rest) = s.strip_prefix("abstract ") {
+        s = rest.trim_start();
+    }
+    if let Some(rest) = s.strip_prefix("class ") {
+        return parse_ident_prefix(rest.trim_start()).map(|name| (RecordKind::Class, name, true));
+    }
+    if let Some(rest) = s.strip_prefix("interface ") {
+        return parse_ident_prefix(rest.trim_start()).map(|name| (RecordKind::Trait, name, false));
+    }
+    if let Some(rest) = s.strip_prefix("type ") {
+        return parse_ident_prefix(rest.trim_start())
+            .map(|name| (RecordKind::TypeAlias, name, false));
+    }
+    if let Some(rest) = s.strip_prefix("enum ") {
+        return parse_ident_prefix(rest.trim_start()).map(|name| (RecordKind::Enum, name, false));
+    }
+    if let Some(rest) = s
+        .strip_prefix("const ")
+        .or_else(|| s.strip_prefix("let "))
+        .or_else(|| s.strip_prefix("var "))
+    {
+        let rest = rest.trim_start();
+        let name = parse_ident_prefix(rest)?;
+        let after_name = &rest[name.len()..];
+        let (_, rhs) = after_name.split_once('=')?;
+        let rhs = rhs.trim_start();
+        let rhs_no_async = rhs
+            .strip_prefix("async ")
+            .map(str::trim_start)
+            .unwrap_or(rhs);
+        let is_fn_expr = rhs_no_async.starts_with("function")
+            && rhs_no_async
+                .strip_prefix("function")
+                .is_some_and(|r| r.is_empty() || r.starts_with(['(', ' ', '*']));
+        let is_arrow = rhs_no_async.contains("=>");
+        if is_fn_expr || is_arrow {
+            return Some((RecordKind::Function, name, false));
+        }
+    }
+    None
+}
+
+fn parse_js_class_method(trimmed: &str) -> Option<&str> {
+    let mut s = trimmed;
+    loop {
+        let mut matched = false;
+        for kw in [
+            "public ",
+            "private ",
+            "protected ",
+            "static ",
+            "readonly ",
+            "async ",
+            "override ",
+            "abstract ",
+            "get ",
+            "set ",
+        ] {
+            if let Some(rest) = s.strip_prefix(kw) {
+                s = rest.trim_start();
+                matched = true;
+                break;
+            }
+        }
+        if !matched {
+            break;
+        }
+    }
+    s = s.strip_prefix('*').unwrap_or(s).trim_start();
+    let name = parse_ident_prefix(s)?;
+    if matches!(
+        name,
+        "if" | "for"
+            | "while"
+            | "switch"
+            | "catch"
+            | "return"
+            | "super"
+            | "new"
+            | "typeof"
+            | "await"
+            | "throw"
+            | "delete"
+            | "void"
+            | "yield"
+            | "function"
+            | "class"
+            | "export"
+            | "import"
+            | "const"
+            | "let"
+            | "var"
+    ) {
+        return None;
+    }
+    let after = s[name.len()..].trim_start();
+    if after.starts_with('(') || after.starts_with('<') {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+/// Extract JavaScript/TypeScript functions, arrow functions, classes, methods, interfaces, types, and enums.
+pub fn extract_javascript(path: &str, content: &str) -> Vec<SearchRecord> {
+    let lines: Vec<&str> = content.lines().collect();
+    let mut records = Vec::new();
+    let mut brace_depth: usize = 0;
+    let mut class_stack: Vec<(usize, String)> = Vec::new();
+    let mut pending_doc: Vec<String> = Vec::new();
+    let mut in_block_comment = false;
+
+    for (idx, raw) in lines.iter().enumerate() {
+        let trimmed = raw.trim();
+        if in_block_comment {
+            if let Some(pos) = trimmed.find("*/") {
+                in_block_comment = false;
+                let rest = trimmed[pos + 2..].trim();
+                let delta = brace_delta(rest);
+                update_braces(&mut brace_depth, &mut class_stack, delta);
+            }
+            continue;
+        }
+        if trimmed.starts_with("/*") && !trimmed.contains("*/") {
+            in_block_comment = true;
+            continue;
+        }
+        if let Some(doc) = trimmed.strip_prefix("//") {
+            let text = doc.trim();
+            if !text.is_empty() {
+                pending_doc.push(text.to_owned());
+            }
+            continue;
+        }
+        if trimmed.is_empty() {
+            pending_doc.clear();
+            continue;
+        }
+
+        let current_class = class_stack
+            .last()
+            .filter(|(depth, _)| *depth == brace_depth)
+            .map(|(_, name)| name.clone());
+        let delta = brace_delta(trimmed);
+
+        if let Some((kind, name, is_class)) = extract_javascript_or_ts_decl(trimmed) {
+            let doc = if pending_doc.is_empty() {
+                String::new()
+            } else {
+                first_sentence(&pending_doc.join(" "), MAX_DOC_CHARS)
+            };
+            pending_doc.clear();
+            let sig = clip(
+                trimmed
+                    .split('{')
+                    .next()
+                    .unwrap_or(trimmed)
+                    .trim_end_matches(';'),
+                MAX_SIG_CHARS,
+            );
+            records.push(SearchRecord {
+                path: path.to_owned(),
+                language: Language::JavaScript,
+                kind,
+                name: name.to_owned(),
+                qualified_name: name.to_owned(),
+                line: idx + 1,
+                end_line: find_rust_end_line(&lines, idx, idx),
+                signature: sig,
+                doc,
+                capabilities: Vec::new(),
+                files: Vec::new(),
+            });
+            if is_class && delta > 0 {
+                class_stack.push((brace_depth + 1, name.to_owned()));
+            }
+            update_braces(&mut brace_depth, &mut class_stack, delta);
+            continue;
+        }
+
+        if let Some(cls) = current_class
+            && let Some(method_name) = parse_js_class_method(trimmed)
+        {
+            let doc = if pending_doc.is_empty() {
+                String::new()
+            } else {
+                first_sentence(&pending_doc.join(" "), MAX_DOC_CHARS)
+            };
+            pending_doc.clear();
+            let sig = clip(
+                trimmed
+                    .split('{')
+                    .next()
+                    .unwrap_or(trimmed)
+                    .trim_end_matches(';'),
+                MAX_SIG_CHARS,
+            );
+            records.push(SearchRecord {
+                path: path.to_owned(),
+                language: Language::JavaScript,
+                kind: RecordKind::Method,
+                name: method_name.to_owned(),
+                qualified_name: format!("{cls}.{method_name}"),
+                line: idx + 1,
+                end_line: find_rust_end_line(&lines, idx, idx),
+                signature: sig,
+                doc,
+                capabilities: Vec::new(),
+                files: Vec::new(),
+            });
+            update_braces(&mut brace_depth, &mut class_stack, delta);
+            continue;
+        }
+
+        pending_doc.clear();
+        update_braces(&mut brace_depth, &mut class_stack, delta);
+    }
+    records
+}
+
+fn parse_shell_function_name(trimmed: &str) -> Option<&str> {
+    if let Some(rest) = trimmed.strip_prefix("function ") {
+        let rest = rest.trim_start();
+        let end = rest
+            .find(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+            .unwrap_or(rest.len());
+        let name = &rest[..end];
+        if !name.is_empty()
+            && name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_alphabetic() || c == '_')
+        {
+            return Some(name);
+        }
+        return None;
+    }
+    let end = trimmed
+        .find(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
+        .unwrap_or(trimmed.len());
+    if end == 0 {
+        return None;
+    }
+    let name = &trimmed[..end];
+    if !name
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || c == '_')
+    {
+        return None;
+    }
+    let rest = trimmed[end..].trim_start();
+    let after_parens = rest.strip_prefix("()")?;
+    let tail = after_parens.trim_start();
+    if tail.is_empty() || tail.starts_with('{') || tail.starts_with('(') {
+        Some(name)
+    } else {
+        None
+    }
+}
+
+/// Extract shell function definitions (`name() {` and `function name`).
+pub fn extract_shell(path: &str, content: &str) -> Vec<SearchRecord> {
+    let mut records = Vec::new();
+    let mut pending_doc: Vec<String> = Vec::new();
+    for (idx, line) in content.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            pending_doc.clear();
+            continue;
+        }
+        if trimmed.starts_with("#!") {
+            continue;
+        }
+        if let Some(doc) = trimmed.strip_prefix('#') {
+            let text = doc.trim();
+            if !text.is_empty() {
+                pending_doc.push(text.to_owned());
+            }
+            continue;
+        }
+        if let Some(name) = parse_shell_function_name(trimmed) {
+            let doc = if pending_doc.is_empty() {
+                String::new()
+            } else {
+                first_sentence(&pending_doc.join(" "), MAX_DOC_CHARS)
+            };
+            records.push(SearchRecord {
+                path: path.to_owned(),
+                language: Language::Shell,
+                kind: RecordKind::Function,
+                name: name.to_owned(),
+                qualified_name: name.to_owned(),
+                line: idx + 1,
+                end_line: idx + 1,
+                signature: clip(trimmed.trim_end_matches('{').trim_end(), MAX_SIG_CHARS),
+                doc,
+                capabilities: Vec::new(),
+                files: Vec::new(),
+            });
+        }
+        pending_doc.clear();
+    }
+    records
+}
+
+fn unquote_sql_ident(raw: &str) -> &str {
+    let trimmed = raw
+        .trim()
+        .trim_end_matches(['(', ';', ',']);
+    trimmed
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .or_else(|| {
+            trimmed
+                .strip_prefix('`')
+                .and_then(|s| s.strip_suffix('`'))
+        })
+        .or_else(|| {
+            trimmed
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+        })
+        .unwrap_or(trimmed)
+}
+
+fn parse_sql_create(trimmed: &str) -> Option<(RecordKind, String)> {
+    let mut tokens = trimmed.split_whitespace().peekable();
+    if !tokens.next()?.eq_ignore_ascii_case("CREATE") {
+        return None;
+    }
+    // Optional modifiers before the object keyword.
+    let mut object_kind = None;
+    for tok in tokens.by_ref() {
+        if tok.eq_ignore_ascii_case("OR")
+            || tok.eq_ignore_ascii_case("REPLACE")
+            || tok.eq_ignore_ascii_case("TEMP")
+            || tok.eq_ignore_ascii_case("TEMPORARY")
+            || tok.eq_ignore_ascii_case("VIRTUAL")
+            || tok.eq_ignore_ascii_case("UNIQUE")
+        {
+            continue;
+        }
+        object_kind = if tok.eq_ignore_ascii_case("TABLE") {
+            Some(RecordKind::Struct)
+        } else if tok.eq_ignore_ascii_case("INDEX") {
+            Some(RecordKind::Const)
+        } else if tok.eq_ignore_ascii_case("VIEW") {
+            Some(RecordKind::TypeAlias)
+        } else if tok.eq_ignore_ascii_case("TRIGGER") {
+            Some(RecordKind::Function)
+        } else {
+            None
+        };
+        break;
+    }
+    let kind = object_kind?;
+    let mut name_tok = tokens.next()?;
+    if name_tok.eq_ignore_ascii_case("IF") {
+        if !tokens.next()?.eq_ignore_ascii_case("NOT")
+            || !tokens.next()?.eq_ignore_ascii_case("EXISTS")
+        {
+            return None;
+        }
+        name_tok = tokens.next()?;
+    }
+    let clean = name_tok.split('(').next().unwrap_or(name_tok);
+    let clean = clean.trim_end_matches(';');
+    if clean.is_empty() {
+        return None;
+    }
+    let qualified = clean
+        .split('.')
+        .map(unquote_sql_ident)
+        .collect::<Vec<_>>()
+        .join(".");
+    if qualified.is_empty() {
+        return None;
+    }
+    Some((kind, qualified))
+}
+
+/// Extract SQL `CREATE TABLE/INDEX/VIEW/TRIGGER` declarations.
+pub fn extract_sql(path: &str, content: &str) -> Vec<SearchRecord> {
+    let mut records = Vec::new();
+    let mut pending_doc: Vec<String> = Vec::new();
+    let mut in_block_comment = false;
+
+    for (idx, line) in content.lines().enumerate() {
+        let trimmed = line.trim();
+        if in_block_comment {
+            if trimmed.contains("*/") {
+                in_block_comment = false;
+            }
+            continue;
+        }
+        if trimmed.starts_with("/*") && !trimmed.contains("*/") {
+            in_block_comment = true;
+            continue;
+        }
+        if trimmed.is_empty() {
+            pending_doc.clear();
+            continue;
+        }
+        if let Some(doc) = trimmed.strip_prefix("--") {
+            let text = doc.trim();
+            if !text.is_empty() {
+                pending_doc.push(text.to_owned());
+            }
+            continue;
+        }
+        if let Some((kind, qualified)) = parse_sql_create(trimmed) {
+            let local = qualified
+                .rsplit('.')
+                .next()
+                .unwrap_or(&qualified)
+                .to_owned();
+            let doc = if pending_doc.is_empty() {
+                String::new()
+            } else {
+                first_sentence(&pending_doc.join(" "), MAX_DOC_CHARS)
+            };
+            records.push(SearchRecord {
+                path: path.to_owned(),
+                language: Language::Sql,
+                kind,
+                name: local,
+                qualified_name: qualified,
+                line: idx + 1,
+                end_line: idx + 1,
+                signature: clip(trimmed.trim_end_matches(';'), MAX_SIG_CHARS),
+                doc,
+                capabilities: Vec::new(),
+                files: Vec::new(),
+            });
+        }
+        pending_doc.clear();
+    }
+    records
 }
 
 /// Extract Markdown headings with hierarchy and first-line prose summaries.

@@ -19,6 +19,7 @@ use crate::{
 };
 
 const CACHE_VERSION: u8 = 3;
+const CACHE_SCHEMA_VERSION: u8 = 4;
 const CACHE_FILE: &str = "tix-code-search-live-v1.cache";
 const DIRTY_DIR: &str = "tix-code-index";
 const DIRTY_FILE: &str = "dirty";
@@ -61,7 +62,7 @@ impl LiveCache {
     fn load(path: &Path) -> Option<Self> {
         let bytes = fs::read(path).ok()?;
         let cache: Self = serde_json::from_slice(&bytes).ok()?;
-        (cache.version == CACHE_VERSION).then_some(cache)
+        (cache.version == CACHE_SCHEMA_VERSION).then_some(cache)
     }
 
     fn save(&self, git_dir: &Path, target: &Path) -> io::Result<()> {
@@ -169,8 +170,77 @@ fn tracked_files(root: &Path) -> Result<BTreeSet<String>, String> {
     Ok(files)
 }
 
+fn same_file(before: &fs::Metadata, after: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        before.dev() == after.dev()
+            && before.ino() == after.ino()
+            && before.ctime() == after.ctime()
+            && before.ctime_nsec() == after.ctime_nsec()
+            && before.mtime_nsec() == after.mtime_nsec()
+    }
+    #[cfg(not(unix))]
+    {
+        before.len() == after.len() && before.modified().ok() == after.modified().ok()
+    }
+}
+
+fn safe_path(root: &Path, rel: &str) -> Option<(PathBuf, fs::Metadata)> {
+    if !is_valid_repo_path(rel) {
+        return None;
+    }
+    let mut cur = root.to_path_buf();
+    let mut components = rel.split('/').peekable();
+    while let Some(part) = components.next() {
+        cur.push(part);
+        let meta = fs::symlink_metadata(&cur).ok()?;
+        if components.peek().is_none() {
+            if !meta.is_file() {
+                return None;
+            }
+            return Some((cur, meta));
+        } else if !meta.is_dir() {
+            return None;
+        }
+    }
+    None
+}
+
+fn safe_read_file(root: &Path, rel: &str, max_bytes: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let (full, expected_meta) = safe_path(root, rel)?;
+    if expected_meta.len() > max_bytes {
+        return None;
+    }
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = opts.open(&full).ok()?;
+    let before = file.metadata().ok()?;
+    if !before.is_file() || !same_file(&expected_meta, &before) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let mut capped = Read::take(&file, max_bytes.saturating_add(1));
+    capped.read_to_end(&mut bytes).ok()?;
+    if bytes.len() as u64 > max_bytes {
+        return None;
+    }
+    let after = file.metadata().ok()?;
+    let actual = fs::symlink_metadata(&full).ok()?;
+    if !same_file(&before, &after) || !same_file(&before, &actual) {
+        return None;
+    }
+    Some(bytes)
+}
+
 fn read_excerpt(root: &Path, path: &str, line: usize, end_line: usize) -> Option<String> {
-    let bytes = fs::read(root.join(path)).ok()?;
+    let bytes = safe_read_file(root, path, MAX_FILE_BYTES)?;
     let text = std::str::from_utf8(&bytes).ok()?;
     let start_idx = line.saturating_sub(1);
     let count = end_line
@@ -226,7 +296,7 @@ pub fn search_workspace(checkout: &Path, options: &QueryOptions) -> SearchRespon
     };
     let cache_path = git_dir.join(CACHE_FILE);
     let mut cache = LiveCache::load(&cache_path).unwrap_or(LiveCache {
-        version: CACHE_VERSION,
+        version: CACHE_SCHEMA_VERSION,
         files: BTreeMap::new(),
     });
     let prev_count = cache.files.len();
@@ -235,14 +305,16 @@ pub fn search_workspace(checkout: &Path, options: &QueryOptions) -> SearchRespon
     let mut reparsed_files = 0usize;
 
     for rel in &paths {
-        let full = root.join(rel);
-        let Ok(meta) = fs::symlink_metadata(&full) else {
+        let Some((_full, meta)) = safe_path(&root, rel) else {
             if cache.files.remove(rel).is_some() {
                 changed = true;
             }
             continue;
         };
         if !meta.is_file() || meta.len() > MAX_FILE_BYTES {
+            if cache.files.remove(rel).is_some() {
+                changed = true;
+            }
             continue;
         }
         let (len, mtime_sec, mtime_nsec, ctime_sec, ctime_nsec) = stat_key(&meta);
@@ -257,7 +329,10 @@ pub fn search_workspace(checkout: &Path, options: &QueryOptions) -> SearchRespon
         if reusable {
             continue;
         }
-        let Ok(bytes) = fs::read(&full) else {
+        let Some(bytes) = safe_read_file(&root, rel, MAX_FILE_BYTES) else {
+            if cache.files.remove(rel).is_some() {
+                changed = true;
+            }
             continue;
         };
         let digest = hex::encode(Sha256::digest(&bytes));
@@ -280,6 +355,9 @@ pub fn search_workspace(checkout: &Path, options: &QueryOptions) -> SearchRespon
             continue;
         }
         let Ok(content) = std::str::from_utf8(&bytes) else {
+            if cache.files.remove(rel).is_some() {
+                changed = true;
+            }
             continue;
         };
         let records = extract_file(rel, content);
@@ -315,8 +393,8 @@ pub fn search_workspace(checkout: &Path, options: &QueryOptions) -> SearchRespon
             hit.excerpt = read_excerpt(&root, &hit.path, hit.line, hit.end_line);
         }
     }
-    if changed {
-        let _ = cache.save(&git_dir, &cache_path);
+    if changed && cache.save(&git_dir, &cache_path).is_ok() {
+        let _ = fs::remove_file(git_dir.join(DIRTY_DIR).join(DIRTY_FILE));
     }
 
     SearchResponse {

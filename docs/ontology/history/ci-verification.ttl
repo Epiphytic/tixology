@@ -1744,7 +1744,9 @@ tx:history tx:includes tx:mci11ParityAndRollbackChange .
 
 tx:mci11ParityAndRollbackChange a tx:PullRequest ;
     tx:number 787 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:711b455594eb9143a534a66acb2be6bb8a90f1ff ;
+    tx:mergedAt "2026-12-24T21:47:53Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/787> ;
     rdfs:label "feat(ci): verify 8-workflow conversion parity and rehearse rollback (MCI-11)" ;
     tx:workItem "MCI-11" ;

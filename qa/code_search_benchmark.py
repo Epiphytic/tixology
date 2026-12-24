@@ -121,7 +121,7 @@ def sample(tool, query, command, env, cold=False):
     if tool == "semble":
         args = ["search", query, ".", "-k", "5", "--max-snippet-lines", "0", "--content", "code", "docs"]
     else:
-        args = [query, "--limit", "5", "--json"]
+        args = [query, "--limit", "5", "--json", "--strict-manifest"]
     out, duration = timed([*command, *args], env, timeout=300 if cold else 60)
     reply = json.loads(out)
     hits = decode(tool, query, reply, cold)

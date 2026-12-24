@@ -19,6 +19,9 @@ pub enum KindFilter {
     Symbol,
     File,
     Capability,
+    Const,
+    Static,
+    Macro,
 }
 
 impl KindFilter {
@@ -28,6 +31,9 @@ impl KindFilter {
             "symbol" | "symbols" | "fn" => Some(Self::Symbol),
             "file" | "files" => Some(Self::File),
             "capability" | "capabilities" | "cap" => Some(Self::Capability),
+            "const" => Some(Self::Const),
+            "static" => Some(Self::Static),
+            "macro" => Some(Self::Macro),
             _ => None,
         }
     }
@@ -36,6 +42,9 @@ impl KindFilter {
         match self {
             Self::All => true,
             Self::File => kind == RecordKind::File,
+            Self::Const => kind == RecordKind::Const,
+            Self::Static => kind == RecordKind::Static,
+            Self::Macro => kind == RecordKind::Macro,
             Self::Capability => matches!(
                 kind,
                 RecordKind::Capability
@@ -278,7 +287,7 @@ fn score_record(rec: &SearchRecord, q: &PreparedQuery, terms: &[String]) -> (usi
     let path_prefix_match = q
         .repo_path
         .as_deref()
-        .is_some_and(|p| rec.path.len() >= p.len() && rec.path[..p.len()].eq_ignore_ascii_case(p));
+        .is_some_and(|p| rec.path.get(..p.len()).is_some_and(|s| s.eq_ignore_ascii_case(p)));
     let path_contains_match = q.raw_lower.len() >= 4
         && (rec.path.to_ascii_lowercase().contains(&q.raw_lower)
             || rec

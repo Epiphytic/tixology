@@ -318,3 +318,330 @@ fn live_workspace_search_finds_repo_modules_and_tracks_dirty_edits() {
             .is_empty()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn rejects_symlinks_in_final_component_and_parent_directory_for_indexing_and_excerpt() {
+    use std::os::unix::fs::symlink;
+
+    let outside = tempfile::tempdir().unwrap();
+    let secret_file = outside.path().join("secret.rs");
+    std::fs::write(&secret_file, "pub fn outside_secret_token() {}\n").unwrap();
+    let secret_dir = outside.path().join("secret_dir");
+    std::fs::create_dir(&secret_dir).unwrap();
+    std::fs::write(
+        secret_dir.join("inside.rs"),
+        "pub fn parent_symlink_secret() {}\n",
+    )
+    .unwrap();
+
+    let repo = tempfile::tempdir().unwrap();
+    let dir = repo.path();
+    std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir)
+        .status()
+        .unwrap();
+
+    // Symlinked final component.
+    symlink(&secret_file, dir.join("link_file.rs")).unwrap();
+    // Symlinked parent directory with a regular file inside.
+    symlink(&secret_dir, dir.join("link_dir")).unwrap();
+    // Force-track both paths as if committed/staged as regular entries.
+    std::process::Command::new("git")
+        .args(["add", "-f", "link_file.rs", "link_dir"])
+        .current_dir(dir)
+        .status()
+        .unwrap();
+
+    // First index a regular file with the same name, then replace it with a symlink
+    // to verify --excerpt also refuses to follow symlinks.
+    std::fs::write(dir.join("swap.rs"), "pub fn safe_swap_fn() {}\n").unwrap();
+    std::fs::create_dir(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("sub/nested.rs"), "pub fn safe_nested_fn() {}\n").unwrap();
+    std::process::Command::new("git")
+        .args(["add", "swap.rs", "sub/nested.rs"])
+        .current_dir(dir)
+        .status()
+        .unwrap();
+
+    let mut q_file = QueryOptions::new("outside_secret_token");
+    q_file.excerpt = true;
+    assert!(
+        tixology_code_search::search_workspace(dir, &q_file)
+            .results
+            .is_empty(),
+        "symlinked final file leaked into search results"
+    );
+
+    let mut q_parent = QueryOptions::new("parent_symlink_secret");
+    q_parent.excerpt = true;
+    assert!(
+        tixology_code_search::search_workspace(dir, &q_parent)
+            .results
+            .is_empty(),
+        "file under symlinked parent dir leaked into search results"
+    );
+
+    // Populate cache for swap.rs and sub/nested.rs.
+    assert_eq!(
+        tixology_code_search::search_workspace(dir, &QueryOptions::new("safe_swap_fn"))
+            .results
+            .len(),
+        1
+    );
+    assert_eq!(
+        tixology_code_search::search_workspace(dir, &QueryOptions::new("safe_nested_fn"))
+            .results
+            .len(),
+        1
+    );
+
+    // Swap both to symlinks and verify neither returns results nor leaks excerpt.
+    std::fs::remove_file(dir.join("swap.rs")).unwrap();
+    symlink(&secret_file, dir.join("swap.rs")).unwrap();
+    std::fs::remove_dir_all(dir.join("sub")).unwrap();
+    symlink(&secret_dir, dir.join("sub")).unwrap();
+
+    let mut swap_opts = QueryOptions::new("safe_swap_fn");
+    swap_opts.excerpt = true;
+    assert!(
+        tixology_code_search::search_workspace(dir, &swap_opts)
+            .results
+            .is_empty(),
+        "stale cached swap.rs must be evicted when replaced with symlink"
+    );
+    let mut nested_opts = QueryOptions::new("safe_nested_fn");
+    nested_opts.excerpt = true;
+    assert!(
+        tixology_code_search::search_workspace(dir, &nested_opts)
+            .results
+            .is_empty(),
+        "stale cached sub/nested.rs must be evicted when parent becomes symlink"
+    );
+
+    // Verify status no longer counts evicted files.
+    let status = tixology_code_search::cache_status(dir).unwrap();
+    assert_eq!(status.indexed_files, 0, "{status:?}");
+}
+
+#[test]
+fn evicts_stale_cache_entries_for_oversized_and_invalid_utf8_files() {
+    let repo = tempfile::tempdir().unwrap();
+    let dir = repo.path();
+    std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir)
+        .status()
+        .unwrap();
+
+    std::fs::write(dir.join("big.rs"), "pub fn was_small_big() {}\n").unwrap();
+    std::fs::write(dir.join("bad.rs"), "pub fn was_valid_bad() {}\n").unwrap();
+    std::process::Command::new("git")
+        .args(["add", "big.rs", "bad.rs"])
+        .current_dir(dir)
+        .status()
+        .unwrap();
+
+    assert_eq!(
+        tixology_code_search::search_workspace(dir, &QueryOptions::new("was_small_big"))
+            .results
+            .len(),
+        1
+    );
+    assert_eq!(
+        tixology_code_search::search_workspace(dir, &QueryOptions::new("was_valid_bad"))
+            .results
+            .len(),
+        1
+    );
+
+    // Replace with >4 MiB file and invalid UTF-8 bytes.
+    std::fs::write(dir.join("big.rs"), vec![b' '; 4 * 1024 * 1024 + 1]).unwrap();
+    std::fs::write(dir.join("bad.rs"), [0xff, 0xfe, 0xfd]).unwrap();
+
+    assert!(
+        tixology_code_search::search_workspace(dir, &QueryOptions::new("was_small_big"))
+            .results
+            .is_empty(),
+        "oversized file kept stale cache entry"
+    );
+    assert!(
+        tixology_code_search::search_workspace(dir, &QueryOptions::new("was_valid_bad"))
+            .results
+            .is_empty(),
+        "invalid UTF-8 file kept stale cache entry"
+    );
+    let status = tixology_code_search::cache_status(dir).unwrap();
+    assert_eq!(status.indexed_files, 0, "{status:?}");
+}
+
+#[test]
+fn non_ascii_path_query_does_not_panic() {
+    let records = extract::extract_file("d/é.md", "# Café\nNotes.\n");
+    let (hits, _) = rank::search_records(&records, &QueryOptions::new("d/x"));
+    assert!(hits.len() <= 2);
+}
+
+#[test]
+fn extracts_js_ts_shell_and_sql_symbols_and_files() {
+    let mjs = r#"// Worker helper.
+export default async function handleRequest(req) {
+    return req;
+}
+export const helperArrow = async (x) => x + 1;
+const localFn = function(y) { return y; };
+"#;
+    let mjs_recs = extract::extract_file("web/worker.mjs", mjs);
+    assert!(
+        mjs_recs.iter().any(|r| r.kind == RecordKind::File && r.language.as_str() == "javascript"),
+        "expected javascript file record, got {mjs_recs:?}"
+    );
+    assert!(mjs_recs.iter().any(|r| r.name == "handleRequest" && r.kind == RecordKind::Function));
+    assert!(mjs_recs.iter().any(|r| r.name == "helperArrow" && r.kind == RecordKind::Function));
+    assert!(mjs_recs.iter().any(|r| r.name == "localFn" && r.kind == RecordKind::Function));
+
+    let ts = r#"
+export interface WidgetProps {
+    id: string;
+}
+export type WidgetId = string;
+export enum WidgetKind {
+    Small,
+}
+export class WidgetService {
+    async loadWidget(id: WidgetId): Promise<WidgetProps> {
+        return { id };
+    }
+}
+"#;
+    let ts_recs = extract::extract_file("web/widget.ts", ts);
+    assert!(ts_recs.iter().any(|r| r.name == "WidgetProps"));
+    assert!(ts_recs.iter().any(|r| r.name == "WidgetId"));
+    assert!(ts_recs.iter().any(|r| r.name == "WidgetKind" && r.kind == RecordKind::Enum));
+    assert!(ts_recs.iter().any(|r| r.name == "WidgetService" && r.kind == RecordKind::Class));
+    assert!(
+        ts_recs
+            .iter()
+            .any(|r| r.name == "loadWidget" && r.kind == RecordKind::Method && r.qualified_name == "WidgetService.loadWidget"),
+        "expected WidgetService.loadWidget method in {ts_recs:?}"
+    );
+
+    let sh = r#"#!/usr/bin/env bash
+# Deploy helper.
+deploy_all() {
+    echo ok
+}
+function cleanup-temp {
+    rm -rf /tmp/none
+}
+"#;
+    let sh_recs = extract::extract_file("scripts/deploy.sh", sh);
+    assert!(
+        sh_recs.iter().any(|r| r.kind == RecordKind::File && r.language.as_str() == "shell"),
+        "expected shell file record, got {sh_recs:?}"
+    );
+    assert!(sh_recs.iter().any(|r| r.name == "deploy_all" && r.kind == RecordKind::Function));
+    assert!(sh_recs.iter().any(|r| r.name == "cleanup-temp" && r.kind == RecordKind::Function));
+
+    let sql = r#"-- Ontology search migration.
+CREATE TABLE IF NOT EXISTS rdf_search_entities (
+    key INTEGER PRIMARY KEY
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_rdf_search_rev ON rdf_search_entities(key);
+CREATE TEMP VIEW IF NOT EXISTS active_entities AS SELECT * FROM rdf_search_entities;
+CREATE TRIGGER IF NOT EXISTS rdf_search_ai AFTER INSERT ON rdf_search_entities BEGIN
+    SELECT 1;
+END;
+"#;
+    let sql_recs = extract::extract_file("migrations/0164_rdf_ontology_search.sql", sql);
+    assert!(
+        sql_recs.iter().any(|r| r.kind == RecordKind::File && r.language.as_str() == "sql"),
+        "expected sql file record, got {sql_recs:?}"
+    );
+    assert!(sql_recs.iter().any(|r| r.name == "rdf_search_entities"));
+    assert!(sql_recs.iter().any(|r| r.name == "idx_rdf_search_rev"));
+    assert!(sql_recs.iter().any(|r| r.name == "active_entities"));
+    assert!(sql_recs.iter().any(|r| r.name == "rdf_search_ai"));
+
+    let mut all = Vec::new();
+    all.extend(mjs_recs);
+    all.extend(ts_recs);
+    all.extend(sh_recs);
+    all.extend(sql_recs);
+    let (hits, _) = rank::search_records(&all, &QueryOptions::new("0164_rdf_ontology_search.sql"));
+    assert_eq!(hits[0].path, "migrations/0164_rdf_ontology_search.sql");
+}
+
+#[test]
+fn extracts_rust_static_macro_rules_and_multiline_impl_methods() {
+    let src = r#"
+pub static COARSE_CHANGE_TIME: bool = false;
+static mut COUNTER: u64 = 0;
+
+#[macro_export]
+macro_rules! define_helper {
+    () => {};
+}
+
+impl<T>
+    MyService<T>
+where
+    T: Clone,
+{
+    pub fn render_admission(&self) -> bool {
+        true
+    }
+}
+"#;
+    let records = extract::extract_rust("crates/core/src/lib.rs", src);
+    let static_rec = records
+        .iter()
+        .find(|r| r.name == "COARSE_CHANGE_TIME")
+        .expect("static COARSE_CHANGE_TIME");
+    assert_eq!(static_rec.kind.as_str(), "static");
+    assert!(records.iter().any(|r| r.name == "COUNTER" && r.kind.as_str() == "static"));
+    let macro_rec = records
+        .iter()
+        .find(|r| r.name == "define_helper")
+        .expect("macro_rules! define_helper");
+    assert_eq!(macro_rec.kind.as_str(), "macro");
+    let method = records
+        .iter()
+        .find(|r| r.name == "render_admission")
+        .expect("method render_admission");
+    assert_eq!(method.kind, RecordKind::Method);
+    assert_eq!(method.qualified_name, "MyService::render_admission");
+}
+
+#[test]
+fn clears_dirty_log_after_successful_cache_save() {
+    let repo = tempfile::tempdir().unwrap();
+    let dir = repo.path();
+    std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir)
+        .status()
+        .unwrap();
+    std::fs::write(dir.join("app.rs"), "pub fn first_fn() {}\n").unwrap();
+    std::process::Command::new("git")
+        .args(["add", "app.rs"])
+        .current_dir(dir)
+        .status()
+        .unwrap();
+
+    tixology_code_search::record_dirty_paths(dir, &["app.rs".to_owned()]).unwrap();
+    assert_eq!(
+        tixology_code_search::cache_status(dir).unwrap().dirty_hints,
+        vec!["app.rs"]
+    );
+
+    tixology_code_search::search_workspace(dir, &QueryOptions::new("first_fn"));
+    assert!(
+        tixology_code_search::cache_status(dir)
+            .unwrap()
+            .dirty_hints
+            .is_empty(),
+        "dirty log should be cleared after successful cache save"
+    );
+}
