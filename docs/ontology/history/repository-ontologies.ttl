@@ -765,7 +765,9 @@ tx:history tx:includes tx:rustCliPluginDirectionChange .
 
 tx:rustCliPluginDirectionChange a tx:PullRequest ;
     tx:number 778 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:a5f6fdffb66507919ec3e43833896e0e01447f9a ;
+    tx:mergedAt "2026-12-24T18:41:41Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/778> ;
     rdfs:label "docs(agents): define modular Rust CLI, central config, and plugin direction" ;
     tx:workItem "rust-cli-platform" ;

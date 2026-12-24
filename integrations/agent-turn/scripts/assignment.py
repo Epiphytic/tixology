@@ -87,8 +87,8 @@ def prepare(env, binding):
             receipt["brief_startup"] = True
         policy = snapshot["execution_brief"]["payload"]["policy"]
         if policy.get("path_check") == "path-policy-v1":
-            if env[HOST] not in {"claude", "codex"}:
-                raise ValueError("this assigned host cannot enforce signed path policy; use Codex or Claude Code")
+            if env[HOST] not in {"claude", "codex", "agy"}:
+                raise ValueError("this assigned host cannot enforce signed path policy; use Codex, Claude Code, or Antigravity")
             receipt["path_policy"] = True
     if env[HOST] in {"codex", "claude"} and (selector := logical_session_selector(env)):
         receipt["notification_selector"] = selector
@@ -152,6 +152,15 @@ def under_host(pid, identity):
             return False
         child = parent
     return False
+
+
+def event_workspace(event, env):
+    if env.get(HOST) != "agy" or not isinstance(event, dict) or "cwd" not in event:
+        return None
+    cwd = event.get("cwd")
+    if not isinstance(cwd, str) or not Path(cwd).is_absolute():
+        raise ValueError("Antigravity hook event requires an absolute cwd")
+    return Path(cwd)
 
 
 def load(env, *, current_host=False, workspace=None):

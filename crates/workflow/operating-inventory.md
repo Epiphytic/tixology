@@ -48,13 +48,14 @@ applicable transition. The package supplies the selection rules.
 
 [Codex and Claude Code](../../integrations/agent-turn/hooks/hooks.json) use the
 same eleven command declarations. The `hook/claude/` inventory keys apply to both
-hosts. [Antigravity](../../integrations/agent-turn/hooks.json) uses the three
+hosts. [Antigravity](../../integrations/agent-turn/hooks.json) uses the four
 `hook/native/` declarations. Its event payload and context output have different
 fields. These manifests ship in agent-turn 0.27.0.
 
 | Key | Type | Procedure |
 | --- | --- | --- |
 | `hook/native/PreInvocation/turn-update.py comments --assigned-hook` | Adapter | Read later tix comments for the bound claim. |
+| `hook/native/PreToolUse/path_policy_hook.py` | Adapter | Check signed policy before a tool reads or changes repository files. |
 | `hook/native/SessionStart/intake-hook.py --assigned-hook` | Adapter | Load the bound tix context. |
 | `hook/native/Stop/turn-update.py stop --assigned-hook` | Adapter | Record the turn outcome for the bound claim. |
 | `hook/claude/PostToolUse/commit-notification-hook.py` | Adapter | Check for commit notices on the current file footprint. |

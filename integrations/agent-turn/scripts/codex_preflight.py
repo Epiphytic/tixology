@@ -287,9 +287,79 @@ except PermissionError:
     return result.get("exitCode") == 77
 
 
+def verify_agy_worker_hooks(env=None):
+    failure = "Antigravity worker hooks are unavailable or out of date; reinstall agent-turn in agy"
+    plugin = Path(__file__).resolve().parents[1]
+    try:
+        home_raw = (env if env is not None else os.environ).get("HOME")
+        home = Path(home_raw).resolve() if home_raw else Path.home().resolve()
+        installed = (home / ".gemini/config/plugins/agent-turn").resolve()
+        if not installed.is_dir():
+            raise ValueError
+        config = home / ".gemini/config/config.json"
+        if config.exists():
+            config_data = json.loads(config.read_bytes())
+            if not isinstance(config_data, dict):
+                raise ValueError
+            plugins = config_data.get("plugins", {})
+            if not isinstance(plugins, dict):
+                raise ValueError
+            entry = plugins.get("agent-turn", {})
+            if not isinstance(entry, dict) or entry.get("enabled", True) is not True:
+                raise ValueError
+        manifest_bytes = (plugin / "hooks.json").read_bytes()
+        if (installed / "hooks.json").read_bytes() != manifest_bytes:
+            raise ValueError
+        if (installed / "plugin.json").read_bytes() != (plugin / "plugin.json").read_bytes():
+            raise ValueError
+        source_scripts = sorted((plugin / "scripts").glob("*.py"))
+        if not source_scripts:
+            raise ValueError
+        for source_script in source_scripts:
+            relative = Path("scripts") / source_script.name
+            if (installed / relative).read_bytes() != source_script.read_bytes():
+                raise ValueError
+        definitions = json.loads(manifest_bytes)
+        if not isinstance(definitions, dict) or not any(
+            isinstance(group, dict) and group.get("PreToolUse") for group in definitions.values()
+        ):
+            raise ValueError
+        for group in definitions.values():
+            if not isinstance(group, dict):
+                raise ValueError
+            for entries in group.values():
+                if not isinstance(entries, list):
+                    raise ValueError
+                for entry in entries:
+                    handlers = entry.get("hooks", [entry]) if isinstance(entry, dict) else None
+                    if not isinstance(handlers, list) or not handlers:
+                        raise ValueError
+                    for handler in handlers:
+                        command = handler.get("command") if isinstance(handler, dict) else None
+                        if not isinstance(command, str) or not command.strip():
+                            raise ValueError
+                        script = command.split()[0]
+                        if script.startswith("./"):
+                            target = (installed / script).resolve()
+                            if not target.is_relative_to(installed):
+                                raise ValueError
+                            info = target.stat()
+                            if (not stat.S_ISREG(info.st_mode)
+                                    or not (stat.S_IMODE(info.st_mode) & 0o111)
+                                    or not os.access(target, os.X_OK)):
+                                raise ValueError
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, UnicodeError, json.JSONDecodeError):
+        raise SigningPreflightBlocked(failure) from None
+
+
 def signing_preflight(binary, host, env=None, *, worker_hooks=False, expected_signer=None, verified_brief=False,
                       manual=False, release=None, recipient_decoy=None, private_policy=None):
-    if Path(host[0]).name != "codex":
+    host_name = Path(host[0]).name
+    if host_name == "agy":
+        if worker_hooks:
+            verify_agy_worker_hooks(env)
+        return
+    if host_name != "codex":
         return
     command = manual_probe_command(host) if manual else probe_command(host)
     alias = Path(host[0]) == Path.cwd().parent.parent / "held-bin/codex"

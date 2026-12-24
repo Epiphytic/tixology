@@ -234,8 +234,8 @@ for SQLite. Use `--host workerd` for the local Worker.
 ## Check new paths during work (AK07)
 
 The execution brief gives `policy.path_check` when the service supports
-`path-policy-v1`. Use the reviewed agent-turn plugin with Codex or Claude
-Code for this brief. The plugin checks file operations before they run.
+`path-policy-v1`. Use the reviewed agent-turn plugin with Codex, Claude
+Code, or Antigravity for this brief. The plugin checks file operations before they run.
 It checks the current claim, assignment revision and signed rules. A
 rename checks its source and destination. A symbolic link checks its
 name and target. The hook stops the operation if it cannot check a

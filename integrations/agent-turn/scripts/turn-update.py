@@ -663,11 +663,14 @@ def run(mode, comment, evidence=None, registered=False):
     if mode in ("stop", "retry", "comments", "confirm-agy-exit"):
         deadline = recovery_deadline(4000) if mode == "comments" else recovery_deadline()
     if registered:
-        activation = assignment.load(os.environ)
-        if activation is None:
+        if not os.environ.get(assignment.ACTIVATION):
             print("{}")
             return 0
         event = json.load(sys.stdin)
+        activation = assignment.load(os.environ, workspace=assignment.event_workspace(event, os.environ))
+        if activation is None:
+            print("{}")
+            return 0
         if mode == "stop":
             if ("opencode_message_id" in event) != (activation["host"] == "opencode"):
                 raise ValueError("Stop event host differs from the authorized assignment")

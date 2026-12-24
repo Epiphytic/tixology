@@ -288,9 +288,12 @@ class AssignmentInventory(unittest.TestCase):
     def event(self, host, event):
         if host == "agy":
             session = "12345678-abcd-1234-abcd-123456789abc"
-            return {"hookEventName": event, "conversationId": session, "rootConversationId": session,
+            data = {"hookEventName": event, "conversationId": session, "rootConversationId": session,
                     "fullyIdle": True, "executionNum": 0, "continuationActive": False,
                     "terminationReason": "NO_TOOL_CALL", "transcriptPath": str(self.transcript)}
+            if event == "PreToolUse":
+                data["toolCall"] = {"id": "tc-1", "name": "write_file", "args": {"Path": str(self.context)}}
+            return data
         return {
             "hook_event_name": event, "session_id": "12345678-abcd-1234-abcd-123456789abc",
             "source": "resume" if event == "SessionStart" else "startup",
@@ -382,7 +385,8 @@ class AssignmentInventory(unittest.TestCase):
         self.calls.unlink(missing_ok=True)
         log = self.state / "path-policy-requests.jsonl"
         log.unlink(missing_ok=True)
-        with self.activate_path_policy(host, event["session_id"]) as env:
+        session = event["conversationId" if host == "agy" else "session_id"]
+        with self.activate_path_policy(host, session) as env:
             status, stdout, stderr = self.invoke_pair(script, args, event, **env)
         self.assertEqual((status, stderr), (0, ""))
         expected = dict(generation="a" * 64, revision=1, paths=["context.json"], access="edit", unknown=False)
@@ -390,6 +394,11 @@ class AssignmentInventory(unittest.TestCase):
             expected["include_declared_revision_paths"] = True
         self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], [expected])
         self.assertEqual(self.effect_calls(), [])
+        if host == "agy":
+            reply = json.loads(stdout)
+            self.assertEqual(reply["decision"], "deny")
+            self.assertIn("check fixture output", reply["reason"])
+            return
         reply = json.loads(stdout)["hookSpecificOutput"]
         self.assertEqual(reply["hookEventName"], event_name)
         if reset:

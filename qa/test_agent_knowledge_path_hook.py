@@ -247,6 +247,368 @@ class PathPolicyTests(TestCase):
                                 request_session, reset=mode == "reset")
                 self.assertEqual(bool(actual), expected == "1")
 
+    def test_agy_tool_call_footprints(self):
+        (self.root / "alias").symlink_to("source")
+        for tool, args, expected in (
+            ("read_file", {"Path": "alias/output.txt"}, ToolAccess("read", frozenset({"alias/output.txt", "source/output.txt"}))),
+            ("view_file", {"AbsolutePath": str(self.root / "source/output.txt")}, ToolAccess("read", frozenset({"source/output.txt"}))),
+            ("edit_file", {"Path": "source/output.txt"}, ToolAccess("edit", frozenset({"source/output.txt"}))),
+            ("write_file", {"Path": "source/new.txt"}, ToolAccess("edit", frozenset({"source/new.txt"}))),
+            ("write_to_file", {"TargetFile": "source/new.txt"}, ToolAccess("edit", frozenset({"source/new.txt"}))),
+            ("replace_file_content", {"TargetFile": "source/output.txt"}, ToolAccess("edit", frozenset({"source/output.txt"}))),
+            ("multi_replace_file_content", {"TargetFile": "source/output.txt"}, ToolAccess("edit", frozenset({"source/output.txt"}))),
+            ("run_command", {"CommandLine": "cat output.txt", "Cwd": "source"}, ToolAccess("read", frozenset({"source/output.txt"}))),
+            ("run_command", {"CommandLine": "mv -- source/output.txt source/renamed.txt"}, ToolAccess("edit", frozenset({"source/output.txt", "source/renamed.txt"}))),
+            ("grep_search", {"SearchPath": "source"}, ToolAccess("read", frozenset({"source"}), True)),
+            ("find_by_name", {"SearchDirectory": "source"}, ToolAccess("read", frozenset({"source"}), True)),
+            ("list_dir", {"DirectoryPath": "source"}, ToolAccess("read", frozenset({"source"}), True)),
+            ("unknown_agy_tool", {"Path": "source/output.txt"}, ToolAccess("edit", frozenset(), True)),
+        ):
+            with self.subTest(tool=tool, args=args):
+                event = {"hookEventName": "PreToolUse", "toolCall": {"id": "tc-1", "name": tool, "args": args}}
+                self.assertEqual(footprint(event, self.root), expected)
+        escape = {"hookEventName": "PreToolUse", "toolCall": {"id": "tc-2", "name": "read_file", "args": {"Path": "../outside"}}}
+        self.assertTrue(footprint(escape, self.root).unknown)
+        for tool in ("update_steps", "ask_question", "enter_plan_mode", "exit_plan_mode",
+                     "send_message"):
+            with self.subTest(no_repo_tool=tool):
+                event = {"hookEventName": "PreToolUse", "toolCall": {"id": "tc-3", "name": tool, "args": {}}}
+                self.assertIsNone(footprint(event, self.root))
+
+    def test_agy_output_format_and_ack(self):
+        self.policy = decision([RULE])
+        with Ledger(self.ledger, SESSION) as ledger:
+            denied = check_tool(ledger, ToolAccess("edit", frozenset({"source/output.txt"})), "tc-1", self.resolve, host="agy")
+        self.assertEqual(denied["decision"], "deny")
+        self.assertNotIn("hookSpecificOutput", denied)
+        self.assertIn("check-output", denied["reason"])
+        command = denied["reason"].splitlines()[-1]
+        with Ledger(self.ledger, SESSION) as ledger:
+            self.assertEqual(acknowledge(ledger, command, host="agy"), {})
+        with Ledger(self.ledger, SESSION) as ledger:
+            self.assertEqual(check_tool(ledger, ToolAccess("edit", frozenset({"source/output.txt"})), "tc-2", self.resolve, host="agy"), {})
+
+    def test_agy_end_to_end_plugin_cwd_and_fail_closed(self):
+        import hashlib
+        import json
+        import os
+        import assignment
+        from process_identity import process_start
+
+        scripts = ROOT / "integrations/agent-turn/scripts"
+        plugin_root = self.root / "plugin"
+        plugin_root.mkdir()
+        ws = self.root / "ws"
+        ws.mkdir()
+        (ws / "source").mkdir()
+        (ws / "source/output.txt").write_text("hi\n")
+        subprocess.run(["git", "-C", str(ws), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(ws), "config", "user.name", "Fixture"], check=True)
+        subprocess.run(["git", "-C", str(ws), "config", "user.email", "fixture@invalid"], check=True)
+        subprocess.run(["git", "-C", str(ws), "add", "source/output.txt"], check=True)
+        subprocess.run(["git", "-C", str(ws), "commit", "--no-gpg-sign", "-qm", "init"], check=True)
+        head = subprocess.check_output(["git", "-C", str(ws), "rev-parse", "HEAD"], text=True).strip()
+
+        state = self.root / "state"
+        state.mkdir(mode=0o700)
+        binding_path = state / "binding.json"
+        gen = "a" * 64
+        claim = "b" * 64
+        signer = "c" * 64
+        binding = {"ticket": "agy-task", "project": "proj", "claim": claim,
+                   "generation": gen, "signer": signer, "origin": "https://fixture.invalid"}
+        binding_path.write_text(json.dumps(binding))
+        binding_path.chmod(0o600)
+
+        fake_tix = state / "tix"
+        fake_tix.write_text(f"""#!{sys.executable}
+import json, sys
+args = sys.argv[1:]
+while args and args[0] in ('--origin', '--project'):
+    args = args[2:]
+if args == ['status', 'agy-task']:
+    print(json.dumps({{'id': 'agy-task', 'status': 'claimed', 'claimant': {signer!r}, 'generation': {gen!r}}}))
+elif args[:3] == ['request', 'POST', '/tasks/agy-task/policy/check']:
+    body = json.load(sys.stdin)
+    rules = [{json.dumps(RULE)}] if 'source/output.txt' in body['paths'] and body['access'] == 'edit' else []
+    print(json.dumps({{'format': 'path-policy-v1', 'project': 'proj', 'ticket': 'agy-task',
+                       'revision': 1, 'ready': True, 'unresolved_paths': False,
+                       'paths': body['paths'], 'rules': rules,
+                       'requirements': [r for rule in rules for r in rule['requirements']]}}))
+elif args[:3] == ['request', 'GET', '/tasks/agy-task/context/linked']:
+    print(json.dumps({{'project': 'proj', 'revision': 1, 'pending_revision': None}}))
+elif args == ['turn-update', '--stdin']:
+    req = json.load(sys.stdin)
+    print(json.dumps({{'accepted': True, 'ticket': req['ticket']}}))
+else:
+    raise SystemExit(f'unexpected tix args: {{args}}')
+""")
+        fake_tix.chmod(0o700)
+
+        context_path = state / "context.json"
+        brief = {
+            "format": "execution-brief-v1",
+            "project": "proj",
+            "task": {"id": "agy-task", "path": "/task/agy-task/", "title": "AGY task",
+                     "version": 1, "document": {}},
+            "revision": 1,
+            "generation": gen,
+            "rules": [],
+            "dependencies": [],
+            "pending_changes": [],
+            "policy": {"path_check": "path-policy-v1", "ready": True, "conflicts": [],
+                       "missing_permissions": [], "requirements": []},
+            "input_revisions": {"live": 1, "pinned": 1, "pending": None, "policy": []},
+            "references": [],
+            "requirements": {"format": "assignment-requirements-v1", "criteria": [],
+                             "external_references": [], "fields": {}, "files": [],
+                             "file_policy": "/policy/requirements", "references": [],
+                             "skills": [], "source": {"revision": 1, "schema": "v1", "ticket": "agy-task"}},
+            "workflow": {"authority": "legacy-claim", "role": "builder", "steps": []},
+            "progress": {"confidence": "reported", "conflicts": [], "history_truncated": False,
+                         "next_action": "check", "next_action_source": "ticket",
+                         "suggested_next_actions": [], "unknowns": [], "work_reports": []},
+            "state": None, "review": None, "blockers": [], "verification": [],
+        }
+        snapshot = {"revision": 1, "task": {"id": "agy-task"},
+                    "execution_brief": {"payload": brief, "sha256": hashlib.sha256(
+                        json.dumps(brief, sort_keys=True, separators=(",", ":")).encode()).hexdigest()}}
+        context_path.write_text(json.dumps(snapshot))
+        context_path.chmod(0o600)
+
+        env = {
+            "PATH": os.environ["PATH"], "HOME": str(self.root),
+            "TIXOLOGY_PROFILE": "fixture", "TIXOLOGY_TURN_BINARY": str(fake_tix),
+            "TIXOLOGY_TURN_BINDING": str(binding_path), "TIXOLOGY_CLAIM_CONTEXT": str(context_path),
+            "TIXOLOGY_INTAKE_HOST": "agy", "TIXOLOGY_INTAKE_SNAPSHOT": "d" * 64,
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        old_cwd = os.getcwd()
+        try:
+            os.chdir(ws)
+            act_path, act_receipt = assignment.prepare(env, binding)
+        finally:
+            os.chdir(old_cwd)
+        self.assertTrue(act_receipt["path_policy"])
+        assignment.publish(act_path, act_receipt, os.getpid(), process_start(os.getpid()))
+        env["TIXOLOGY_HOOK_ACTIVATION"] = str(act_path)
+
+        # Simulate Antigravity running hooks with cwd=plugin_root while event.cwd=ws.
+        session_event = {"hookEventName": "SessionStart", "conversationId": SESSION, "cwd": str(ws)}
+        init = subprocess.run([sys.executable, "-B", str(scripts / "intake-hook.py"), "--assigned-hook"],
+                              cwd=plugin_root, env=env, input=json.dumps(session_event),
+                              capture_output=True, text=True)
+        self.assertEqual(init.returncode, 0, init.stderr)
+        self.assertTrue(binding_path.with_suffix(".path-policy.json").is_file())
+
+        def pre(tool, args, id_="tc-1"):
+            ev = {"hookEventName": "PreToolUse", "conversationId": SESSION, "cwd": str(ws),
+                  "toolCall": {"id": id_, "name": tool, "args": args}}
+            return subprocess.run([sys.executable, "-B", str(scripts / "path_policy_hook.py")],
+                                  cwd=plugin_root, env=env, input=json.dumps(ev),
+                                  capture_output=True, text=True)
+
+        denied = pre("edit_file", {"Path": "source/output.txt"})
+        self.assertEqual(denied.returncode, 0, denied.stderr)
+        body = json.loads(denied.stdout)
+        self.assertEqual(body["decision"], "deny")
+        ack_cmd = body["reason"].splitlines()[-1]
+
+        ack = pre("run_command", {"CommandLine": ack_cmd}, id_="tc-2")
+        self.assertEqual(ack.returncode, 0, ack.stderr)
+        self.assertEqual(json.loads(ack.stdout), {})
+
+        allowed = pre("edit_file", {"Path": "source/output.txt"}, id_="tc-3")
+        self.assertEqual(allowed.returncode, 0, allowed.stderr)
+        self.assertEqual(json.loads(allowed.stdout), {})
+
+        # Relative JSON path in signed_tool must resolve against workspace, not plugin_root.
+        handoff_json = ws / "handoff.json"
+        handoff_json.write_text(json.dumps({"artifact_head": head}))
+        signed = pre("run_command", {"CommandLine": "tix request POST /tasks/agy-task/detached-review/submit --json handoff.json"}, id_="tc-4")
+        self.assertEqual(signed.returncode, 0, signed.stderr)
+        self.assertEqual(json.loads(signed.stdout), {})
+
+        # Subsequent acknowledged edit succeeds cleanly.
+        allowed_again = pre("edit_file", {"Path": "source/output.txt"}, id_="tc-5")
+        self.assertEqual(allowed_again.returncode, 0, allowed_again.stderr)
+        self.assertEqual(json.loads(allowed_again.stdout), {})
+        # Error path in agy MUST exit 0 with {"decision": "deny"} so Antigravity fails closed.
+        broken_env = {**env, "TIXOLOGY_INTAKE_SNAPSHOT": "f" * 64}
+        bad = subprocess.run([sys.executable, "-B", str(scripts / "path_policy_hook.py")],
+                             cwd=plugin_root, env=broken_env,
+                             input=json.dumps({"hookEventName": "PreToolUse", "conversationId": SESSION,
+                                               "cwd": str(ws), "toolCall": {"id": "tc-6", "name": "edit_file", "args": {"Path": "source/output.txt"}}}),
+                             capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 0, bad.stderr)
+        self.assertEqual(json.loads(bad.stdout)["decision"], "deny")
+
+        # Unexpected RecursionError / RuntimeError must fail closed via except Exception.
+        hook_path = str(scripts / "path_policy_hook.py")
+        nested_json = '{"hookEventName":"PreToolUse","conversationId":"' + SESSION + '","cwd":' + json.dumps(str(ws)) + ',"toolCall":{"id":"tc-nest","name":"write_to_file","args":{"TargetFile":"source/output.txt","extra":' + ('[' * 120) + '0' + (']' * 120) + '}}}'
+        # Verify real __main__ catch-all handles RecursionError cleanly without relying on C json depth.
+        rec_code = (
+            "import json, os, sys\n"
+            f"sys.path.insert(0, {str(scripts)!r})\n"
+            f"source = open({hook_path!r}).read()\n"
+            "import path_policy_hook as mod\n"
+            "def boom(*_a, **_kw): raise RecursionError('forced')\n"
+            "ns = dict(mod.__dict__)\n"
+            "ns['__name__'] = '__main__'\n"
+            "ns['handle'] = boom\n"
+            "exec(compile('if True:\\n' + source.rsplit('if __name__ == \"__main__\":\\n', 1)[1], 'path_policy_hook.py', 'exec'), ns)\n"
+        )
+        nested = subprocess.run([sys.executable, "-B", "-c", rec_code],
+                                cwd=plugin_root, env=env, input=nested_json,
+                                capture_output=True, text=True)
+        self.assertEqual(nested.returncode, 0, nested.stderr)
+        self.assertEqual(json.loads(nested.stdout)["decision"], "deny")
+
+        codex_env = {**env, "TIXOLOGY_INTAKE_HOST": "codex"}
+        nested_codex = subprocess.run([sys.executable, "-B", "-c", rec_code],
+                                      cwd=ws, env=codex_env, input=nested_json,
+                                      capture_output=True, text=True)
+        self.assertEqual(nested_codex.returncode, 2, nested_codex.stderr)
+        self.assertTrue(nested_codex.stderr.strip())
+
+        # Symlink loop in Cwd (RuntimeError on Python 3.9, non-raising inside ws on 3.15) must never fail open with non-zero exit.
+        sym_loop = ws / "loop"
+        sym_loop.symlink_to(sym_loop)
+        looped = pre("run_command", {"CommandLine": "ls", "Cwd": "loop"}, id_="tc-loop")
+        self.assertEqual(looped.returncode, 0, looped.stderr)
+        looped_body = json.loads(looped.stdout)
+        self.assertIn(looped_body.get("decision"), (None, "deny"))
+        if looped_body:
+            self.assertEqual(looped_body["decision"], "deny")
+
+        # turn-update.py stop --assigned-hook must accept cwd=plugin_root with event.cwd=ws.
+        stop_ev = {"hookEventName": "Stop", "conversationId": SESSION, "cwd": str(ws),
+                   "executionNum": 0, "continuationActive": False, "terminationReason": "NO_TOOL_CALL"}
+        stop = subprocess.run([sys.executable, "-B", str(scripts / "turn-update.py"), "stop", "--assigned-hook"],
+                              cwd=plugin_root, env=env, input=json.dumps(stop_ev),
+                              capture_output=True, text=True)
+        self.assertEqual(stop.returncode, 0, stop.stderr)
+
+    def test_agy_path_key_confusion_and_action_gating(self):
+        root = self.root.resolve()
+        # Multiple path keys must be treated as unknown rather than checking only Path.
+        write_confused = footprint(
+            {"toolCall": {"name": "write_to_file", "args": {"Path": "allowed.txt", "TargetFile": "protected.txt"}}},
+            root,
+        )
+        self.assertIsNotNone(write_confused)
+        self.assertEqual(write_confused.kind, "edit")
+        self.assertTrue(write_confused.unknown)
+
+        view_confused = footprint(
+            {"toolCall": {"name": "view_file", "args": {"Path": "allowed.txt", "AbsolutePath": "protected.txt"}}},
+            root,
+        )
+        self.assertIsNotNone(view_confused)
+        self.assertEqual(view_confused.kind, "read")
+        self.assertTrue(view_confused.unknown)
+
+        # manage_task list/status/kill are safe; send_input and schedule are unknown edits.
+        self.assertIsNone(footprint({"toolCall": {"name": "manage_task", "args": {"Action": "list"}}}, root))
+        self.assertIsNone(footprint({"toolCall": {"name": "manage_task", "args": {"Action": "status", "TaskId": "t1"}}}, root))
+        self.assertIsNone(footprint({"toolCall": {"name": "manage_task", "args": {"Action": "kill", "TaskId": "t1"}}}, root))
+        send_input = footprint(
+            {"toolCall": {"name": "manage_task", "args": {"Action": "send_input", "TaskId": "t1", "Input": "rm -rf ."}}},
+            root,
+        )
+        self.assertIsNotNone(send_input)
+        self.assertEqual(send_input.kind, "edit")
+        self.assertTrue(send_input.unknown)
+
+        sched = footprint(
+            {"toolCall": {"name": "schedule", "args": {"DurationSeconds": 10, "Prompt": "check"}}},
+            root,
+        )
+        self.assertIsNotNone(sched)
+        self.assertEqual(sched.kind, "edit")
+        self.assertTrue(sched.unknown)
+
+        self.assertIsNone(footprint({"toolCall": {"name": "manage_subagents", "args": {"Action": "list"}}}, root))
+        sub_unknown = footprint({"toolCall": {"name": "manage_subagents", "args": {"Action": "unknown"}}}, root)
+        self.assertIsNotNone(sub_unknown)
+        self.assertEqual(sub_unknown.kind, "edit")
+        self.assertTrue(sub_unknown.unknown)
+
+    def test_agy_signing_preflight_verifies_installed_plugin(self):
+        import json
+        import shutil
+        import codex_preflight
+
+        plugin = ROOT / "integrations/agent-turn"
+        fake_home = self.root / "agy-home"
+        installed = fake_home / ".gemini/config/plugins/agent-turn"
+        env = {"HOME": str(fake_home)}
+
+        # Missing installed plugin must fail closed.
+        with self.assertRaises(codex_preflight.SigningPreflightBlocked):
+            codex_preflight.signing_preflight("tix", ["agy"], env, worker_hooks=True)
+
+        # Matching installed plugin with executable hook scripts must pass.
+        shutil.copytree(plugin, installed)
+        codex_preflight.signing_preflight("tix", ["agy"], env, worker_hooks=True)
+
+        # Drifted hooks.json must fail closed.
+        (installed / "hooks.json").write_text("{}")
+        with self.assertRaises(codex_preflight.SigningPreflightBlocked):
+            codex_preflight.signing_preflight("tix", ["agy"], env, worker_hooks=True)
+        shutil.copy2(plugin / "hooks.json", installed / "hooks.json")
+
+        # Drifted script must fail closed.
+        (installed / "scripts/assignment.py").write_text("# drifted\n")
+        with self.assertRaises(codex_preflight.SigningPreflightBlocked):
+            codex_preflight.signing_preflight("tix", ["agy"], env, worker_hooks=True)
+        shutil.copy2(plugin / "scripts/assignment.py", installed / "scripts/assignment.py")
+
+        # Non-executable hook script must fail closed.
+        hook_script = installed / "scripts/path_policy_hook.py"
+        hook_script.chmod(0o644)
+        with self.assertRaises(codex_preflight.SigningPreflightBlocked):
+            codex_preflight.signing_preflight("tix", ["agy"], env, worker_hooks=True)
+        hook_script.chmod(0o755)
+        codex_preflight.signing_preflight("tix", ["agy"], env, worker_hooks=True)
+
+        # Missing helper script (e.g. imported module) must fail closed.
+        helper = installed / "scripts/execution_brief.py"
+        helper_bytes = helper.read_bytes()
+        helper.unlink()
+        with self.assertRaises(codex_preflight.SigningPreflightBlocked):
+            codex_preflight.signing_preflight("tix", ["agy"], env, worker_hooks=True)
+        helper.write_bytes(helper_bytes)
+        codex_preflight.signing_preflight("tix", ["agy"], env, worker_hooks=True)
+
+        # Disabled or malformed plugin config.json must fail closed; enabled must pass.
+        config_path = fake_home / ".gemini/config/config.json"
+        config_path.write_text(json.dumps({"plugins": {"agent-turn": {"enabled": False}}}))
+        with self.assertRaises(codex_preflight.SigningPreflightBlocked):
+            codex_preflight.signing_preflight("tix", ["agy"], env, worker_hooks=True)
+        config_path.write_text("{not-json")
+        with self.assertRaises(codex_preflight.SigningPreflightBlocked):
+            codex_preflight.signing_preflight("tix", ["agy"], env, worker_hooks=True)
+        config_path.write_text("[]")
+        with self.assertRaises(codex_preflight.SigningPreflightBlocked):
+            codex_preflight.signing_preflight("tix", ["agy"], env, worker_hooks=True)
+        config_path.write_text(json.dumps({"plugins": {"agent-turn": {"enabled": True}}}))
+        codex_preflight.signing_preflight("tix", ["agy"], env, worker_hooks=True)
+
+    def test_agy_manifest_hook_scripts_are_executable(self):
+        import json
+        import os
+        plugin = ROOT / "integrations/agent-turn"
+        manifest = json.loads((plugin / "hooks.json").read_text())
+        for group in manifest.values():
+            for entries in group.values():
+                for entry in entries:
+                    handlers = entry.get("hooks", [entry])
+                    for handler in handlers:
+                        script = handler["command"].split()[0]
+                        path = (plugin / script).resolve()
+                        self.assertTrue(os.access(path, os.X_OK), f"hook script not executable: {path}")
+
 
 if __name__ == "__main__":
     main()

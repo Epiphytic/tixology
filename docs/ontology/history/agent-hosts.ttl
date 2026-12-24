@@ -893,3 +893,55 @@ tx:compactKnowledgeReceiptCheck a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/486/files>,
         <https://github.com/Epiphytic/tixology/blob/ae7e0df63367f756f1c942d4ad3bf03ac375a1cc/qa/agent_knowledge_guidance.py>,
         commit:ae7e0df63367f756f1c942d4ad3bf03ac375a1cc .
+
+tx:history tx:includes tx:agyPathPolicyChange .
+
+tx:agyPathPolicyChange a tx:PullRequest ;
+    tx:number 779 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/779> ;
+    rdfs:label "fix(agent-turn): enforce signed path-policy-v1 on Antigravity (agy)" ;
+    tx:workItem "finding-faccde26c1074cdee7184c6e71997b02135dcf83307ae01b02b393df188886fc" ;
+    tx:follows tx:compactKnowledgeReceiptCheck, tx:durableCiSupersessionChange ;
+    tx:affects tx:verifiedBriefDelivery, tx:signedPathPolicy, tx:hostTurnHooks, tx:repositoryOntologies ;
+    rdfs:comment "Enable signed path-policy-v1 enforcement on Antigravity (agy) alongside Codex and Claude Code. Register PreToolUse (./scripts/path_policy_hook.py, mode 100755, timeout 30) in integrations/agent-turn/hooks.json and update crates/workflow/operating-inventory.md and docs/agent-knowledge.md. Resolve Antigravity hook workspace from absolute event.cwd rather than the plugin root cwd, resolve signed_tool JSON paths against workspace, enforce strict per-tool path keys and action-gated manage_task/manage_subagents (with schedule treated as an unknown edit), fail closed on any Exception by exiting 0 with {\"decision\":\"deny\",\"reason\":...}, and verify installed plugin files, executable bits and config.json enabled status in verify_agy_worker_hooks(). Reconcile PR 777 merge metadata (2c79183ca94b8287741e581fbf7deb5d75b96b84 at 2026-12-24T18:04:59Z) and update specification comments without adding specification triples." ;
+    tx:verification "66 Python unit tests passed across qa/test_agent_knowledge_path_hook.py, qa/test_assignment_inventory.py, qa/test_agent_replay.py and qa/test_agent_knowledge_trials.py. qa/native_other_host_lifecycle.py agy passed on Antigravity 1.6.4 in 430 ms. workflow_inventory passed (1 test). Claude Code Opus 5.6 auto-mode reviews: v1 REQUEST_CHANGES (4 blocking findings resolved), v2 REQUEST_CHANGES (disabled-plugin config.json check resolved), v3 APPROVE (0 blocking findings, 3 non-blocking advisories). Repository ontology test passed (8 passed, 0 failed, 1 ignored)." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/intake-hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/turn-update.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/path_policy.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/path_policy_hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_preflight.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/agent-knowledge.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/operating-inventory.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_path_hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_assignment_inventory.py> .
+
+tx:failClosedAgyPreToolUseHook a tx:Decision ;
+    rdfs:label "Fail closed in Antigravity PreToolUse hooks with exit 0 deny JSON" ;
+    rdfs:comment "Because Antigravity user and plugin PreToolUse hooks fail open on non-zero exit codes, path_policy_hook.py catches Exception and prints {\"decision\":\"deny\",\"reason\":...} with exit 0 for agy while keeping stderr and exit 2 for Codex and Claude Code. Register ./scripts/path_policy_hook.py with mode 100755 and timeout 30, and resolve workspace from absolute event.cwd rather than the plugin root cwd." ;
+    tx:recordedIn tx:agyPathPolicyChange ;
+    tx:affects tx:verifiedBriefDelivery, tx:signedPathPolicy, tx:hostTurnHooks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/assignment.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/path_policy_hook.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_path_hook.py> .
+
+tx:strictToolPathKeysAndActionGating a tx:Decision ;
+    rdfs:label "Enforce strict per-tool path keys and action-gated Antigravity tools" ;
+    rdfs:comment "Check each supported read, edit and search tool only against its declared argument key and treat any extra key from ALL_PATH_KEYS or empty/invalid value as unknown to prevent path-key confusion. Gate manage_task to list, status and kill without Input and manage_subagents to list, kill and kill_all; treat send_input, schedule and unknown tools as unknown edits." ;
+    tx:recordedIn tx:agyPathPolicyChange ;
+    tx:affects tx:signedPathPolicy, tx:verifiedBriefDelivery ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/path_policy.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_path_hook.py> .
+
+tx:verifyInstalledAgyPluginHooks a tx:Decision ;
+    rdfs:label "Verify installed Antigravity plugin files, modes and enabled config" ;
+    rdfs:comment "Run verify_agy_worker_hooks() during signing_preflight(..., worker_hooks=True) for agy launches to confirm ~/.gemini/config/plugins/agent-turn matches source hooks.json, plugin.json and all scripts/*.py, contains a PreToolUse handler, keeps every ./ hook script as a regular executable file inside the plugin root, and has plugins.agent-turn.enabled not false or malformed in ~/.gemini/config/config.json (defaulting to true when absent)." ;
+    tx:recordedIn tx:agyPathPolicyChange ;
+    tx:affects tx:verifiedBriefDelivery, tx:hostTurnHooks ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/codex_preflight.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/agent-launch.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_agent_knowledge_path_hook.py> .

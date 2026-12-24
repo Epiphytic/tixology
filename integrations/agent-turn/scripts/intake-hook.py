@@ -63,12 +63,14 @@ if __name__ == "__main__":
     try:
         event = json.load(sys.stdin) if os.environ.get(REFERENCE) else None
         if sys.argv[1:] == [assignment.FLAG]:
-            activation = assignment.load(os.environ)
-            if activation is None:
+            if not os.environ.get(assignment.ACTIVATION):
                 if event is not None:
                     note_startup(event, os.environ)
                 print("{}")
                 sys.exit(0)
+            if event is None:
+                event = json.load(sys.stdin)
+            activation = assignment.load(os.environ, workspace=assignment.event_workspace(event, os.environ))
         else:
             activation = None
         if event is None:
@@ -77,7 +79,8 @@ if __name__ == "__main__":
             assignment.authorize(activation, event, os.environ, brief_startup=True)
             if activation.get("path_policy"):
                 snapshot, _ = read_snapshot(Path(activation["context"]))
-                initialize(receipt_path(Path(activation["binding_path"])), event["session_id"],
+                session = event["conversationId" if activation["host"] == "agy" else "session_id"]
+                initialize(receipt_path(Path(activation["binding_path"])), session,
                            Path(activation["workspace"]), snapshot["execution_brief"]["payload"])
         result = startup(event, os.environ)
         note_startup(event, os.environ)
