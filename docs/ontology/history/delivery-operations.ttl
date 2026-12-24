@@ -5194,6 +5194,8 @@ tx:history tx:includes tx:phaseRelease1510 .
 tx:phaseRelease1510 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.51.0" ;
     tx:number 769 ; tx:state "merged" ;
+    tx:verification "Release run 51585022772 was cancelled after the ARM64 unit job reported ten missing ssh-keygen errors. No tag was created." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51585022772/job/159436772897> ;
     tx:mergeCommit commit:3ba4f15683b07560ecb03b2e86c841cfbc2c1ab5 ;
     tx:mergedAt "2026-12-24T12:28:14Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/769> ;
@@ -5225,7 +5227,9 @@ tx:phaseImageOpenSshChange a tx:PullRequest ;
 tx:history tx:includes tx:phaseOpenSshPinsChange .
 
 tx:phaseOpenSshPinsChange a tx:PullRequest ;
-    tx:number 771 ; tx:state "open" ;
+    tx:number 771 ; tx:state "merged" ;
+    tx:mergeCommit commit:9787f5dd10ac1839bebfc807004e7524a2805380 ;
+    tx:mergedAt "2026-12-24T13:00:36Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/771> ;
     rdfs:label "fix(ci): pin verified signing images and Rust cache inputs" ;
     tx:follows tx:phaseImageOpenSshChange ;
@@ -5237,3 +5241,17 @@ tx:phaseOpenSshPinsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/6eb3000d1b7d8ef82a7f12bcf55e0b2195ab2953/.github/workflows/phase-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/6eb3000d1b7d8ef82a7f12bcf55e0b2195ab2953/.github/workflows/release-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/6eb3000d1b7d8ef82a7f12bcf55e0b2195ab2953/.github/workflows/workflow-handoffs.yml> .
+
+tx:history tx:includes tx:phaseRelease1510AfterOpenSshFix .
+
+tx:phaseRelease1510AfterOpenSshFix a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.51.0" ;
+    tx:number 772 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/772> ;
+    tx:follows tx:phaseRelease1510, tx:phaseImageOpenSshChange, tx:phaseOpenSshPinsChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Replace the unpublished candidate from PR 769. Record the merge of PR 771 and regenerate v1.51.0 notes through it to include both the OpenSSH image fix and the updated image and cache digests." ;
+    tx:verification "Preparation run 51590267588 succeeded at 9787f5dd. All 25 entries in 66d17155 match the first-parent commit IDs and subjects in order since v1.50.0." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51590267588>,
+        <https://github.com/Epiphytic/tixology/blob/66d17155f88ffbe046d084d8a214774a807e75c8/releases/v1.51.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.50.0...9787f5dd10ac1839bebfc807004e7524a2805380> .
