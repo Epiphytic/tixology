@@ -18,7 +18,7 @@ jobs:
       group: epiphytic-ci
       labels: [self-hosted, Linux, X64, bel-ci]
     container:
-      image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+      image: ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8
       credentials:
         username: ${{ github.actor }}
         password: ${{ github.token }}
@@ -35,7 +35,7 @@ jobs:
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: ./.github/actions/rust-cache
         with:
-          image: ghcr.io/epiphytic/tixology-ci@sha256:a7467472fbc4fb7be24f8e81117e8bce9aafc26ab5a70b815de857544680d35d
+          image: ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8
           suite: workflow-handoffs
       - name: Verify worker handoffs and observer restartability on SQLite and local workerd
         run: |
