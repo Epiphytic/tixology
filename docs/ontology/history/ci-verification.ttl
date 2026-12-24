@@ -1742,8 +1742,11 @@ tx:failClosedShadowGateDelivery a tx:Decision ;
 
 tx:history tx:includes tx:mci11ParityAndRollbackChange .
 
-tx:mci11ParityAndRollbackChange a tx:Change ;
-    rdfs:label "feat(ci): verify side-by-side conversion parity, sample repository, and zero-gap rollback" ;
+tx:mci11ParityAndRollbackChange a tx:PullRequest ;
+    tx:number 787 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/787> ;
+    rdfs:label "feat(ci): verify 8-workflow conversion parity and rehearse rollback (MCI-11)" ;
     tx:workItem "MCI-11" ;
     tx:follows tx:mci06ImagesAndMacosConversionChange, tx:ciMigrationPreparePreviewChange, tx:mci07PhaseChecksConversionChange, tx:mci09ReleasePublishConversionChange ;
     tx:affects tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
