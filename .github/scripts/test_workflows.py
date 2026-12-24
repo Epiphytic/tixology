@@ -75,7 +75,8 @@ class PhaseWorkflow(unittest.TestCase):
     def test_pr_checks_only_the_selected_inputs(self):
         steps = workflow("phase-checks.yml")["jobs"]["smoke"]["steps"]
         commands = [step.get("run", "") for step in steps]
-        for target in ("test_split_qa.py", "test_composable_plan.py", "python3 -B qa/test_assignment_inventory.py"):
+        for target in ("test_split_qa.py", "test_composable_plan.py", "python3 -B qa/test_assignment_inventory.py",
+                       "python3 -B qa/test_assignment_telemetry.py"):
             self.assertTrue(any(target in command for command in commands), target)
         for target in ("cargo build", "make check", "composable_trial.py", "worker-build", "apt-get"):
             self.assertTrue(all(target not in command for command in commands), target)
@@ -229,6 +230,18 @@ esac
                 self.assertEqual(child["if"], MAIN_PUSH)
                 checkout = next(step for step in child["steps"] if step.get("uses", "").startswith("actions/checkout@"))
                 self.assertEqual(checkout["with"]["ref"], MAIN_SHA)
+
+    def test_worker_images_match_each_quality_runner(self):
+        jobs = workflow("phase-checks.yml")["jobs"]
+        path = "integrations/agent-turn/skills/devcontainer-setup/assets/Dockerfile"
+        self.assertEqual(select([path]), {"rust": "", "release": "true", "plugin": "true"})
+        recipe = WORKFLOWS.parents[1] / path
+        images = {arch: image for image, arch in re.findall(
+            r"^FROM (\S+) AS ci-(arm64|amd64)$", recipe.read_text(), re.MULTILINE)}
+        self.assertEqual(set(images), {"arm64", "amd64"})
+        for row in jobs["quality"]["strategy"]["matrix"]["include"]:
+            arch = "arm64" if row["labels"] == LINUX_ARM else "amd64"
+            self.assertEqual(images[arch], row["image"], row["suite"])
 
     def test_quality_suite_uses_checked_compiler_and_publishes_failures(self):
         job = workflow("phase-checks.yml")["jobs"]["quality"]

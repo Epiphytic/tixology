@@ -5246,7 +5246,9 @@ tx:history tx:includes tx:phaseRelease1510AfterOpenSshFix .
 
 tx:phaseRelease1510AfterOpenSshFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.51.0" ;
-    tx:number 772 ; tx:state "open" ;
+    tx:number 772 ; tx:state "merged" ;
+    tx:mergeCommit commit:f7e1a2d8d7c57502a94662939a10d63282cd4890 ;
+    tx:mergedAt "2026-12-24T13:04:51Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/772> ;
     tx:follows tx:phaseRelease1510, tx:phaseImageOpenSshChange, tx:phaseOpenSshPinsChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
@@ -5255,3 +5257,22 @@ tx:phaseRelease1510AfterOpenSshFix a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51590267588>,
         <https://github.com/Epiphytic/tixology/blob/66d17155f88ffbe046d084d8a214774a807e75c8/releases/v1.51.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.50.0...9787f5dd10ac1839bebfc807004e7524a2805380> .
+
+tx:history tx:includes tx:workerOpenSshPinsChange .
+
+tx:workerOpenSshPinsChange a tx:PullRequest ;
+    tx:number 773 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/773> ;
+    rdfs:label "fix(ci): align worker image pins and check them before release" ;
+    tx:follows tx:phaseRelease1510AfterOpenSshFix, tx:phaseOpenSshPinsChange ;
+    tx:affects tx:devContainerSetup, tx:agentWorkflows, tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 772. Its ARM64 unit job found a stale worker image digest. Ship the updated ARM64 and AMD64 pins in agent-turn 0.35.8. Check architecture matches and plugin versions in pull request smoke tests to catch drift before release." ;
+    tx:verification "The new workflow assertions failed before the fix. All 80 worker tests, seven plugin discovery tests and seven telemetry tests passed. An isolated Codex installation matched version 0.35.8. All 92 workflow tests passed. Eight ontology tests passed with one ignored." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51590943472/job/159456460221>,
+        <https://github.com/Epiphytic/tixology/blob/bd9d9f29dd58a0896d88e0de5e777b82b81271ca/integrations/agent-turn/skills/devcontainer-setup/assets/Dockerfile>,
+        <https://github.com/Epiphytic/tixology/blob/bd9d9f29dd58a0896d88e0de5e777b82b81271ca/integrations/agent-turn/plugin.json>,
+        <https://github.com/Epiphytic/tixology/blob/bd9d9f29dd58a0896d88e0de5e777b82b81271ca/integrations/agent-turn/.claude-plugin/plugin.json>,
+        <https://github.com/Epiphytic/tixology/blob/bd9d9f29dd58a0896d88e0de5e777b82b81271ca/.github/scripts/pr_smoke.py>,
+        <https://github.com/Epiphytic/tixology/blob/bd9d9f29dd58a0896d88e0de5e777b82b81271ca/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/bd9d9f29dd58a0896d88e0de5e777b82b81271ca/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/bd9d9f29dd58a0896d88e0de5e777b82b81271ca/qa/test_assignment_telemetry.py> .

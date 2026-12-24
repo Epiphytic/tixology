@@ -50,7 +50,9 @@ def select(paths):
             if crate in PROVIDER_INPUTS:
                 crates.add(PROVIDER_SUITE)
 
-    release = any(path.startswith(".github/") for path in paths)
+    release = any(path.startswith(".github/")
+                  or path == "integrations/agent-turn/skills/devcontainer-setup/assets/Dockerfile"
+                  for path in paths)
     plugin = any(path.startswith("integrations/agent-turn/") or path in PLUGIN_TESTS for path in paths)
     return {
         "rust": " ".join(manifest for manifest in sorted(crates) if (REPO_ROOT / manifest).is_file()),
