@@ -1671,7 +1671,10 @@ tx:isolateShadowImagePublication a tx:Decision ;
 
 tx:history tx:includes tx:ciMigrationPreparePreviewChange .
 
-tx:ciMigrationPreparePreviewChange a tx:Change ;
+tx:ciMigrationPreparePreviewChange a tx:PullRequest ;
+    tx:number 784 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/784> ;
     rdfs:label "feat(ci): convert phase release preparation and preview to Tix CI" ;
     tx:workItem "MCI-08" ;
     tx:follows tx:mci03LiveEvidenceChange, tx:agySubagentPathPolicyChange, tx:mci06ImagesAndMacosConversionChange ;
