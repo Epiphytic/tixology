@@ -118,3 +118,49 @@ a valid response is saved can cost another call. Saved responses resume
 without further charges. Reports in `batch-*.json` include call counts,
 coverage and evidence references. A repeated observation with the same
 category and competing explanations does not spend another call.
+
+## Preview and file improvements
+
+Keep the supervisor read-only. Use a separate writer profile with read and
+write grants on the intended parent branch. Use a single stable signing
+principal for retries since Tix scopes capture keys by principal. Pass
+only trusted, owner-only reports produced by the scheduled or manual job.
+Select up to 50 distinct source tickets under one parent across the files.
+
+```bash
+writer=integrations/native-pool/retrospective_findings.py
+python3 -I -B "$writer" --profile "$profile" --signer "$public_key" \
+  --parent native-build-pool --confidence medium --minimum 2 "$batch"
+```
+
+Inspect the JSON preview. Repeat with `--apply` to submit eligible changes.
+The writer checks the dev project and pinned signer, pages through readable
+work including completed tickets, rereads source events and verifies each
+native capture preview. If a reply is lost, repeat with the same inputs.
+A proposal-only grant cannot file directly. Review missing permissions,
+changed evidence or incomplete source histories before retrying.
+
+By default two distinct tickets must report the same operation and category
+at medium confidence or higher. The writer uses the lowest supplied
+confidence across observations after keeping the strongest review of each reference. It publishes opaque references and
+measurements. Use the batch IDs to locate the private report and map event
+references back to source tickets. Keep those reports for verification.
+
+Use `--policy decisions.json` for an operator-reviewed, owner-only JSON
+file. Keep rejection reasons and fix times with the review record.
+
+```json
+{
+  "status/help": {"target": "existing-issue"},
+  "review/steps": {"target": "completed-issue", "fixed_at_us": 1798000000000000},
+  "claim/retry": {"reject": "Expected contention during a deliberate race"}
+}
+```
+
+To clear a false similarity match use `{"distinct": true}` for that key.
+A target selects an existing match. For completed work, verify the deployed
+fix and supply its UTC epoch time in microseconds. Older observations are
+historical. A recurring post-fix symptom starts a regression generation
+keyed by the fixed ticket. A timestamp alone cannot establish causality.
+Inspect affected versions and keep uncertain matches under human review.
+Use the same decisions on subsequent runs to retain suppression.

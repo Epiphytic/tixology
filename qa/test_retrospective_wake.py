@@ -272,3 +272,14 @@ class Wake(unittest.TestCase):
         ):
             with self.assertRaisesRegex(wake.history.Gap, "read_failed"):
                 wake.history.cli("status", "a")
+
+    def test_skip_generated_work(self):
+        self.assertEqual(
+            wake.scheduled_tasks(
+                [
+                    dict(id="a", title="normal"),
+                    dict(id="b", title="[tix-retrospective] Improve tix status help"),
+                ]
+            ),
+            ["a"],
+        )
