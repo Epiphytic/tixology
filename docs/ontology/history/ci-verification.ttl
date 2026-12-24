@@ -1355,7 +1355,9 @@ tx:ciCancellationRefreshChange a tx:PullRequest ;
 tx:history tx:includes tx:ciShadowTimingChange .
 
 tx:ciShadowTimingChange a tx:PullRequest ;
-    tx:number 761 ; tx:state "open" ;
+    tx:number 761 ; tx:state "merged" ;
+    tx:mergeCommit commit:9f2a8051d5eb9c81c9abad835de7b6bc82e87252 ;
+    tx:mergedAt "2026-12-24T10:42:14Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/761> ;
     rdfs:label "feat(ci): measure shadow listener timing and slot usage" ;
     tx:workItem "MCI-05" ;

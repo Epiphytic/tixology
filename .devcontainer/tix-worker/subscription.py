@@ -130,7 +130,7 @@ def claim(ticket):
             "generation": status["generation"], "expires": status["expires_at"], "revision": revision}
 
 
-def dispatch(host, image, files, ssh_config, rust_test=None):
+def dispatch(host, image, files, ssh_config, rust_test=None, *, policy=None):
     if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9-]{0,62}", host):
         raise ValueError("expected trusted SSH alias")
     if rust_test is not None:
@@ -147,8 +147,12 @@ def dispatch(host, image, files, ssh_config, rust_test=None):
             entry = tarfile.TarInfo(name)
             entry.size = len(data)
             archive.addfile(entry, io.BytesIO(data))
-    result = subprocess.run(["ssh", "-F", ssh_config, "-a", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
-                             "-oClearAllForwardings=yes", host, shlex.join(runner(image, rust=rust_test is not None))],
+    ssh = ["ssh", "-F", ssh_config, "-a", "-T", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
+           "-oClearAllForwardings=yes", host]
+    if policy is not None and "receipt_key" in policy:
+        import receipt
+        return receipt.request(ssh, payload.getvalue(), image, rust_test is not None, policy)
+    result = subprocess.run([*ssh, shlex.join(runner(image, rust=rust_test is not None))],
                             timeout=150, env=model_env(), input=payload.getvalue(), stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
     result.check_returncode()
@@ -315,10 +319,13 @@ def pilot(ticket, model, host, image, files, policy, ssh_config="/dev/null", rus
         from harness import ORCHESTRATOR
         if model != ORCHESTRATOR:
             raise ValueError("unsupported_mode")
+    if "receipt_key" in policy:
+        import receipt
+        receipt.validate(policy["receipt_key"])
     preflight(ticket, model, policy)
-    digest = dispatch(host, image, files, ssh_config, rust_test)
+    result = dispatch(host, image, files, ssh_config, rust_test, policy=policy)
     check(ticket, model, policy)
-    return digest
+    return result
 
 
 if __name__ == "__main__":
@@ -329,6 +336,8 @@ if __name__ == "__main__":
     mode.add_argument("--allocate", action="store_true")
     mode.add_argument("--preflight", action="store_true")
     mode.add_argument("--rust-test", metavar="MODULE")
+    parser.add_argument("--require-receipt", action="store_true",
+                        help="Refuse unsigned dispatch if the policy omits receipt_key")
     parser.add_argument("--policy", required=True)
     parser.add_argument("--host")
     parser.add_argument("--image")
@@ -346,6 +355,11 @@ if __name__ == "__main__":
         except BlockingIOError:
             parser.error("this policy is in use")
         policy = json.load(lock)
+        if args.require_receipt:
+            if args.allocate or args.preflight or args.propose is not None:
+                parser.error("--require-receipt applies only to remote tests")
+            if "receipt_key" not in policy:
+                parser.error("--require-receipt requires receipt_key in the operator policy")
         if args.allocate:
             try:
                 allocate(args.ticket, args.model, policy)
