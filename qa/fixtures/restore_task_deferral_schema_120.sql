@@ -51,6 +51,7 @@ DROP TABLE IF EXISTS workspace_artifacts;
 DROP TABLE IF EXISTS task_lease_releases;
 DROP TRIGGER IF EXISTS nodes_ticket_ci_completion_guard;
 DROP VIEW IF EXISTS ticket_ci_passing_requests;
+DROP TABLE IF EXISTS ticket_ci_supersessions;
 DROP TABLE IF EXISTS ticket_ci_reruns;
 DROP TABLE IF EXISTS ticket_ci_assignments;
 DROP TABLE IF EXISTS ticket_ci_listeners;

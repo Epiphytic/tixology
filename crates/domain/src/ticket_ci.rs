@@ -244,6 +244,10 @@ impl Operation<'_> {
                 self.ci_request(task, request)?;
                 self.ci_attempt(request, run, None)?.ok_or_else(not_found)?
             }
+            ("POST", ["requests", request, "supersede"]) if exact => {
+                self.require_ci_supervisor()?;
+                self.supersede_ci_request(task, request)?
+            }
             ("POST", ["requests", request, "reruns"]) if exact => {
                 self.require_ci_supervisor()?;
                 self.authorize_ci_rerun(task, request)?
@@ -462,11 +466,19 @@ impl Operation<'_> {
     }
 
     fn require_current_ci(&self, task: &str, request: &str) -> Result<(), Failure> {
-        let row = self.query(
-            "SELECT request_id, revision FROM ticket_ci_requests WHERE task_id=?1 ORDER BY sequence DESC LIMIT 1",
-            &[json!(task)],
-        )?.pop().ok_or_else(conflict)?;
-        if row["request_id"] != request || row["revision"] != self.ci_work_revision(task)? {
+        let row = self
+            .query(
+                "SELECT q.request_id,q.revision,s.superseded_at FROM ticket_ci_requests q
+             LEFT JOIN ticket_ci_supersessions s USING(request_id)
+             WHERE q.task_id=?1 ORDER BY q.sequence DESC LIMIT 1",
+                &[json!(task)],
+            )?
+            .pop()
+            .ok_or_else(conflict)?;
+        if row["request_id"] != request
+            || !row["superseded_at"].is_null()
+            || row["revision"] != self.ci_work_revision(task)?
+        {
             return Err(conflict());
         }
         Ok(())
@@ -567,6 +579,7 @@ impl Operation<'_> {
         {
             return Err(Failure::bad_request("unapproved CI check"));
         }
+        self.reject_superseded_ci(request)?;
         if let Some(old) = self.ci_attempt(request, &input.run_id, Some("queued"))? {
             return if old["attempt"] == input.attempt && old["check_id"] == input.check_id {
                 Ok(old)
@@ -644,6 +657,9 @@ impl Operation<'_> {
     ) -> Result<Value, Failure> {
         let state = input.state.as_str();
         self.ci_request(task, request)?;
+        if matches!(input.state, RunState::Leased | RunState::Running) {
+            self.reject_superseded_ci(request)?;
+        }
         if let Some(old) = self.ci_attempt(request, run, Some(state))? {
             return if old["generation"] == input.generation {
                 Ok(old)
