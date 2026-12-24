@@ -3783,7 +3783,9 @@ tx:retrospectiveReviewChange a tx:PullRequest ;
 tx:history tx:includes tx:retrospectiveWakeChange .
 
 tx:retrospectiveWakeChange a tx:PullRequest ;
-    tx:number 755 ; tx:state "open" ;
+    tx:number 755 ; tx:state "merged" ;
+    tx:mergeCommit commit:51f7879876e86ce429508a9830af91233701fef2 ;
+    tx:mergedAt "2026-12-24T09:28:37Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/755> ;
     rdfs:label "feat(agents): schedule resumable read-only retrospective reviews" ;
     tx:workItem "HR03" ;
@@ -3796,3 +3798,20 @@ tx:retrospectiveWakeChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/be73b0deca22760a2ce460ebb5ad7529677b00be/integrations/native-pool/retrospective_history.py>,
         <https://github.com/Epiphytic/tixology/blob/be73b0deca22760a2ce460ebb5ad7529677b00be/integrations/native-pool/retrospective_review.py>,
         <https://github.com/Epiphytic/tixology/blob/be73b0deca22760a2ce460ebb5ad7529677b00be/qa/test_retrospective_wake.py> .
+
+tx:history tx:includes tx:retrospectiveFindingCaptureChange .
+
+tx:retrospectiveFindingCaptureChange a tx:Change ;
+    rdfs:label "Capture scoped improvements from retrospective review evidence" ;
+    tx:workItem "HR04" ;
+    tx:follows tx:retrospectiveWakeChange ;
+    tx:affects tx:scopedFindingCapture, tx:tasks, tx:observeScopedBuildActivity, tx:hourlyBuildSupervision, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 755. Separate the scoped writer from the read-only supervisor. Recheck source observations and preview native captures before applying them. Use stable capture keys for retry and explicit fix times to separate regressions from historical observations. Exclude generated titles from scheduled scans and generated attachments from symptom extraction. Consolidate existing upload, browser recording and retention audit comments within the specification statement limit." ;
+    tx:verification "python3 -B -m unittest discover -s qa -p 'test_retrospective*.py' passed 57 tests. PYTHONPATH=$PWD/crates/native/scripts:$PWD/qa:$PWD/integrations/native-pool python3 -B qa/retrospective_finding_hosts.py exercised signed CLI capture on SQLite in 5.172 seconds and local workerd in 1.452 seconds. Two concurrent attempts and lost replies produced one issue. Replaying the attachment left one comment. The fixture checked writer denial, a foreign link and rescan." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/retrospective_wake.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retrospective_history.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retrospective_history.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retrospective_findings.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_retrospective_wake.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/retrospective_finding_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_retrospective_findings.py> .

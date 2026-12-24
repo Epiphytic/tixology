@@ -224,6 +224,14 @@ def job(root, options):
     return spec
 
 
+def scheduled_tasks(items):
+    return [
+        supervisor.task_id(row)
+        for row in items
+        if not row["title"].startswith("[tix-retrospective]")
+    ]
+
+
 def run(args):
     root = args.root.resolve()
     supervisor.require(
@@ -270,7 +278,7 @@ def run(args):
             page = fetch(
                 "list", "--status", "completed", "--json", "--limit", str(size), *suffix
             )
-            tickets = [supervisor.task_id(row) for row in page["items"]]
+            tickets = scheduled_tasks(page["items"])
             following = page["next_cursor"]
             supervisor.require(
                 len(tickets) <= size

@@ -60,6 +60,8 @@ SIGNALS = {
 def friction(text, *, command=False):
     """Project only fixed labels and bounded numeric measurements."""
     text = text[:16384].lower()
+    if not command and re.match(r"\[tix-retrospective\] improve tix [^\n]+\n\nobservation set [a-f0-9]{64}\nreview batches [a-f0-9]{64}", text):
+        return {}
     pattern = r"tix(?:ology)?\s+([a-z_-]+|\[redacted\])"
     fields = {}
     if command:
@@ -114,7 +116,7 @@ def scan(db, scope, task, fetch=cli, pages=2):
         body = dict(source=source, ref=ref, kind=kind, time_us=number(at),
                     revision=revision, attempt=attempt, outcome=outcome)
         if source in ("actions", "comments"):
-            body.update(extractor=1, **fields)
+            body.update(extractor=2, **fields)
         encoded = json.dumps(body, sort_keys=True)
         previous = db.execute("SELECT body FROM evidence WHERE scope=? AND ref=?", (key, ref)).fetchone()
         if previous and json.loads(previous[0]).get("extractor") != body.get("extractor"):
@@ -236,9 +238,9 @@ def scan(db, scope, task, fetch=cli, pages=2):
         with db:
             db.execute("BEGIN IMMEDIATE")
             before = status()
-            if db.execute("SELECT version FROM extractor WHERE scope=?", (key,)).fetchone() != (1,):
+            if db.execute("SELECT version FROM extractor WHERE scope=?", (key,)).fetchone() != (2,):
                 db.execute("DELETE FROM progress WHERE scope=?", (key,))
-                db.execute("INSERT OR REPLACE INTO extractor VALUES (?,1)", (key,))
+                db.execute("INSERT OR REPLACE INTO extractor VALUES (?,2)", (key,))
             gaps.update(r[0] for r in db.execute("SELECT reason FROM missing WHERE scope=?", (key,)))
             review = fetch("review", "inspect", task)
             if review["task_id"] != task:
@@ -267,7 +269,7 @@ def scan(db, scope, task, fetch=cli, pages=2):
                 raise Gap("workspace_changed")
             events = [json.loads(row[0]) for row in db.execute(
                 "SELECT body FROM evidence WHERE scope=? ORDER BY ref", (key,))]
-            if any(e["source"] in ("actions", "comments") and e.get("extractor") != 1 for e in events):
+            if any(e["source"] in ("actions", "comments") and e.get("extractor") != 2 for e in events):
                 gaps.add("history:unenriched")
             if "revision:unavailable" in gaps:
                 events = [e for e in events if e["source"] != "revision"]
