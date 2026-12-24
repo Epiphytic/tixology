@@ -1373,15 +1373,17 @@ tx:ciShadowTimingChange a tx:PullRequest ;
 
 tx:history tx:includes tx:manualShadowQualificationChange .
 
-tx:manualShadowQualificationChange a tx:Change ;
-    rdfs:label "Add manual shadow qualification on the self-hosted fleet" ;
+tx:manualShadowQualificationChange a tx:PullRequest ;
+    tx:number 764 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/764> ;
+    rdfs:label "feat(ci): exercise signed listener fixtures across the self-hosted fleet" ;
     tx:workItem "MCI-05" ;
     tx:follows tx:subscriptionDispatchChange, tx:ciShadowTimingChange ;
     tx:affects tx:parallelPhaseChecks, tx:verification, tx:ticketCiState, tx:ticketCheckContract, tx:repositoryOntologies ;
     rdfs:comment "Record the merge of PR 763. Require a reviewed main SHA for the read-only qualification matrix and preserve the original inventory for revisions before the workflow. Keep client acknowledgement intervals separate from server eligibility and production cost. Combine existing phase gate comments and retain the Cloudflare write budget guide as verification evidence to fit the statement limit." ;
-    tx:verification "Nine migration tests and nine listener tests passed. The driver suite passed 48 tests with two live tests skipped. The signed SQLite fixture passed. These checks do not establish a completed fleet run." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/tix-shadow.yml>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/inventory.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_shadow.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_hosts.py> .
+    tx:verification "Nine migration tests and nine listener tests passed. The driver suite passed 48 tests with two live tests skipped. The signed fixture passed on SQLite and local workerd. Claude review found no blockers. Eight ontology tests passed with one ignored. These checks do not establish a completed fleet run." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/71cb10e532e8c582e2eeaba5407b14fc1d758430/.github/workflows/tix-shadow.yml>,
+        <https://github.com/Epiphytic/tixology/blob/71cb10e532e8c582e2eeaba5407b14fc1d758430/docs/ci-migration/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/71cb10e532e8c582e2eeaba5407b14fc1d758430/docs/ci-migration/inventory.py>,
+        <https://github.com/Epiphytic/tixology/blob/71cb10e532e8c582e2eeaba5407b14fc1d758430/docs/ci-migration/test_shadow.py>,
+        <https://github.com/Epiphytic/tixology/blob/71cb10e532e8c582e2eeaba5407b14fc1d758430/qa/ticket_ci_hosts.py> .
