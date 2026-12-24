@@ -5055,6 +5055,8 @@ tx:history tx:includes tx:phaseRelease1500AfterFixtureFix .
 tx:phaseRelease1500AfterFixtureFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.50.0" ;
     tx:number 742 ; tx:state "merged" ;
+    tx:verification "Release CLI run 51465680906 failed and skipped publication." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51465680906/job/159128277886> ;
     tx:mergeCommit commit:7d24e06c681cec60a98a3d75c87a4398846a69a0 ;
     tx:mergedAt "2026-12-23T23:40:43Z"^^xsd:dateTime ;
     tx:verification "Release CLI run 51465680906 failed three native HTTP tests with WouldBlock on a response read configured with a three-second timeout at tests/http.rs line 115 on the first attempt. All three passed on the second attempt, which then reported 435 CLI tests passed, eight delegated helper failures and 22 ignored." ;
@@ -5073,7 +5075,9 @@ tx:history tx:includes tx:unprivilegedHelperFixturesChange .
 
 tx:unprivilegedHelperFixturesChange a tx:PullRequest ;
     rdfs:label "fix(cli): exercise delegated helper tests as an unprivileged user" ;
-    tx:number 743 ; tx:state "open" ;
+    tx:number 743 ; tx:state "merged" ;
+    tx:mergeCommit commit:051e1aad832de3bf3c8968e196a7af8aa7d2743d ;
+    tx:mergedAt "2026-12-24T02:43:36Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/743> ;
     tx:workItem "release-35a1a556" ;
     tx:follows tx:phaseRelease1500AfterFixtureFix ;
@@ -5086,3 +5090,17 @@ tx:unprivilegedHelperFixturesChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/13ae1a0706b09451efdbd6e4de717d8db229a624/crates/cli/src/secrets_runtime/manager.rs>,
         <https://github.com/Epiphytic/tixology/blob/13ae1a0706b09451efdbd6e4de717d8db229a624/crates/cli/src/secrets_runtime/delegated.rs>,
         <https://github.com/Epiphytic/tixology/blob/13ae1a0706b09451efdbd6e4de717d8db229a624/crates/cli/src/secrets_runtime/managed/consumer.rs> .
+
+tx:history tx:includes tx:phaseRelease1500AfterHelperFix .
+
+tx:phaseRelease1500AfterHelperFix a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.50.0" ;
+    tx:number 744 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/744> ;
+    tx:follows tx:phaseRelease1500AfterFixtureFix, tx:unprivilegedHelperFixturesChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Replace the unpublished candidate from PR 742. Regenerate v1.50.0 notes through the merge of PR 743 to include the delegated helper and merge parser test repairs." ;
+    tx:verification "Preparation run 51494029904 succeeded at 051e1aad. The 82 entries in 3caa6b41 match the ordered first-parent commit IDs and subjects since v1.49.2." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51494029904>,
+        <https://github.com/Epiphytic/tixology/blob/3caa6b4116087ecec670de609fb01c2f6ddeb137/releases/v1.50.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.49.2...051e1aad832de3bf3c8968e196a7af8aa7d2743d> .
