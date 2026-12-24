@@ -180,3 +180,119 @@ class Friction(unittest.TestCase):
     def test_attribution(self):
         self.assertEqual(history.friction("tix status worked. tix review: unknown flag")["operation"], "review")
         self.assertEqual(history.friction("tix status and tix review: unknown flag")["operation"], "harness")
+
+    def test_explicit_usability_reports(self):
+        cases = [
+            ("Queue usability finding. tix comments returns next_cursor but --cursor is rejected.", "comments", "syntax"),
+            ("Usability finding: tix review has inspect but no resume. Required a raw POST to private.", "review", "steps"),
+            ("Usability: heartbeat --help lists a default and omits the range.", "harness", "help"),
+            ("CLI usability observation: tix phase status private returns HTTP 404 and suggests phase list.", "phase", "help"),
+            ("Managed signer usability finding. Profiles are absent after exit. Reprovision with new enrollments.", "harness", "steps"),
+            ("Usability during inspection: tix pool is not a subcommand. Tool --help omits private.", "harness", "help"),
+        ]
+        for text, operation, category in cases:
+            with self.subTest(text=text):
+                row = history.friction(text)
+                self.assertEqual(row.get("operation"), operation)
+                self.assertIn(category, row["signals"])
+                self.assertNotIn("private", str(row))
+
+    def test_explicit_usability_controls(self):
+        for text in (
+            "No usability finding. tix comments --cursor is rejected.",
+            "Usability: tix status --help no longer omits the range.",
+            "Usability finding: tix review never required a raw POST.",
+            'Usability: "tix phase status returns HTTP 404".',
+            "Usability: tix list --help works correctly.",
+            "Usability: --cursor was rejected but no longer is.",
+            "Usability: tix status --help doesn't fail.",
+            "Usability: tix status --help doesn't omit anything.",
+
+            "Usability: tix status --flag is not rejected.",
+            "PR merged queue-operator-usability. tix status returns HTTP 404.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(history.friction(text), {})
+
+    def check(self, cases):
+        for text, operation, signals in cases:
+            with self.subTest(text=text):
+                fields = history.friction(text)
+                self.assertEqual(fields.get("signals", []), signals)
+                self.assertEqual(fields.get("operation"), operation)
+
+    def test_usability_statements(self):
+        self.check([
+            ("tix comments rejected --cursor", "comments", ["syntax"]),
+            ("`tix comments` does not accept `--cursor`.", "comments", ["syntax"]),
+            ("--json was rejected by tix phase status", "phase", ["syntax"]),
+            ("tix comments needed a raw API workaround", "comments", ["steps"]),
+            ("Had to use tix request GET because tix graph omits the field", "graph", ["steps"]),
+            ("There is no help for tix review release", "review", ["help"]),
+            ("tix claim --help doesn't explain the heartbeat limit", "claim", ["help"]),
+            ("Phase status diagnostics are confusing", "phase", ["help"]),
+            ("tix phase status returned a misleading error", "phase", ["help"]),
+            ("The signer expired mid-task", "harness", ["human"]),
+            ("Signing session lifetime is unclear in tix credentials", "credentials", ["human"]),
+        ])
+
+    def test_negated_statements(self):
+        self.check([(text, None, []) for text in (
+            "tix comments didn't reject --cursor",
+            "tix comments no longer rejects --cursor",
+            "No missing help in tix review",
+            "It is not true that there is no help for tix review",
+            "tix phase status isn't confusing",
+            "The signer never expired mid-task",
+            "tix graph worked without a raw API workaround",
+            "Tests confirm tix comments rejects --bogus",
+        )])
+
+    def test_quoted_examples(self):
+        self.check([(text, None, []) for text in (
+            "> tix comments rejected --cursor",
+            "Example: tix comments rejected --cursor",
+            "Use a clear message, e.g. tix comments rejected --cursor",
+            "The fixture says 'tix comments rejected --cursor'",
+            "The fixture says \u201ctix comments rejected --cursor\u201d",
+            "The fixture says `tix comments: unknown flag --cursor`",
+            "~~~\ntix comments rejected --cursor\n~~~",
+        )])
+
+    def test_new_signals_keep_corrections_and_competing_causes(self):
+        self.check([
+            ("tix comments rejected --cursor during a provider outage", "comments", ["syntax", "outage"]),
+            ("tix comments rejected --cursor. Operator error: my typo.", "comments", ["syntax", "operator"]),
+            ("Correction to #7: tix comments rejected --cursor", None, ["correction"]),
+        ])
+
+    def test_clauses_before_and_after_examples(self):
+        self.check([
+            ("Usability: tix review was slow but no errors.", None, []),
+            ("Usability: tix review was slow but no command failed.", None, []),
+            ("Usability: tix review was slow but no retry was needed.", None, []),
+            ("Tests confirm tix 1.2.3 rejects --bogus", None, []),
+            ("Usability: tix review was slow but no issues.", None, []),
+            ("tix comments: unknown flag, e.g. --cursor", "comments", ["syntax"]),
+            ("Tests confirm the fix. tix review: unknown flag --x", "review", ["syntax"]),
+            ("Usability: tix add hides duplicates. Explain when tix list is needed.", "harness", ["help"]),
+        ])
+
+    def test_troubleshooting_notes(self):
+        self.check([
+            ("Tix status returns open even when dependencies show blocking. Clarify readiness.", "status", ["help"]),
+            ("Additional observed syntax friction: tix widget is invalid.", "harness", ["syntax"]),
+            ("Setup required a separate accept and a manual note.", "harness", ["steps"]),
+            ("Transfer required manually copying the payload without a newline.", "harness", ["steps"]),
+            ("HAC06 usability: hold is safe but surprising. Explain recovery after failure.", "harness", ["help"]),
+            ("Hand-signing POST requests is unreasonable.", "harness", ["steps"]),
+            ("tix artifact --help suggests heartbeat because commands are not released. Document version checks.", "harness", ["help"]),
+            ("tix artifact --help never suggests heartbeat. Document version checks.", None, []),
+            ("tix artifact --help suggests another command. Document version checks.", "harness", ["help"]),
+            ("Suggest explicit mismatch diagnosis for tix status.", "status", ["help"]),
+            ("tix context suggests a new key for missing profile. Point users to recovery.", "harness", ["help"]),
+            ("Setup never required manually copying the payload.", None, []),
+            ("No hand-signing POST required.", None, []),
+            ("tix context suggests a valid next step.", None, []),
+            ("tix status returns open as expected.", None, []),
+        ])

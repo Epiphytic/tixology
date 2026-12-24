@@ -46,15 +46,59 @@ def label(value, allowed):
 OPERATIONS = set("actions approvals claim comments complete credentials graph history list phase "
                  "read ready release review session show status workflow why".split())
 SIGNALS = {
-    "syntax": r"wrong (?:cli )?syntax|unexpected argument|unknown flag|rejects --",
-    "help": r"incomplete (?:help|docs)|missing (?:help|documentation)|descriptions blank|undocumented",
-    "steps": r"redundant steps|unnecessary steps|multiple steps|too many steps",
-    "human": r"avoidable human intervention|repeated (?:keychain |approval )?prompts|unnecessary approval",
+    "syntax": r"\bsyntax friction\b|wrong (?:cli )?syntax|unexpected argument|unknown flag|reject(?:s|ed) --|--[\w-]+ (?:was |is )?rejected by tix",
+    "help": r"\bsuggest (?:an? |explicit )?(?:mismatch |error )?diagnos(?:is|tics)\b|"
+            r"\btix status\b.{0,100}\breturns (?:open|ready) even (?:when|though)\b|"
+            r"incomplete (?:help|docs)|missing (?:help|documentation)|descriptions blank|undocumented|phase status (?:diagnostics are confusing|returned a misleading error)",
+    "steps": r"\brequired? (?:manually (?:copying|pasting|typing)|.{0,80}separate .{0,60}manual)\b|"
+             r"\bhand-signing (?:post|put|delete|patch)\b.{0,120}\bunreasonable\b|"
+             r"redundant steps|unnecessary steps|multiple steps|too many steps|raw api workaround",
+    "human": r"avoidable human intervention|repeated (?:keychain |approval )?prompts|unnecessary approval|signer expired mid-task|signing session lifetime is unclear",
     "tokens": r"excess (?:token use|tokens)|wasted tokens",
     "complexity": r"task complexity|complex task|complex migration",
     "operator": r"operator (?:mistake|error)|my typo|one.off typo",
     "outage": r"provider outage|rate limit|service unavailable|quota exhausted",
 }
+
+
+EXTRACTOR_VERSION = 4
+
+# Require an explicit report before treating ordinary HTTP errors or workarounds
+# as a usability symptom. Multiple commands can make attribution ambiguous.
+REPORT = re.compile(
+    r"^\s*(?:[a-z0-9]+ ){0,5}usability(?:\s+(?:findings?|issue|observation|during\b[^:\n]{1,80}))?(?:[:.]| from\b)"
+)
+MISSING_OPERATION = r"\bbut no (?:resume|retry|recovery|command|option|subcommand)\s*$"
+REPORTED = {
+    "syntax": r"--[a-z][\w-]* (?:is |was )?rejected\b",
+    "steps": r"\braw (?:post|put|patch|delete)\b|\breprovision\b.{0,80}\benrollments?\b|" + MISSING_OPERATION,
+    "help": r"(?:--help|\bhelp\b).{0,120}\b(?:omits?|fails?|leaves?)\b|\breturns? http 404\b|"
+            r"\b(?:improve help|explain recovery|explain when|reports? only|expose effective|cannot inspect)\b",
+}
+
+
+def reported_clauses(text):
+    heading = REPORT.match(text)
+    # A suggested alternative alone is normal. Require a request to correct
+    # guidance in the same report before treating it as a symptom.
+    evidence = {}
+    if re.search(r"(?:^|[.!?]\s+)(?:document|clarify|point users to)\b", text):
+        for clause in re.split(r"\.(?!\d)|[!?\n;]", text):
+            clause = clause.partition(" because ")[0]
+            if (re.search(r"\btix [a-z_-]+\b.{0,70}\bsuggests?\b", clause)
+                    and not re.search(r"\b(no|never|not|without|correction)\b|n't\b", clause)):
+                evidence.setdefault("help", []).append(clause)
+    if not heading or re.search(r"\b(no|not|never|without|correction)\b", heading[0]):
+        return evidence
+    for part in re.split(r"\.(?!\d)|[!?\n;]", text):
+        # A missing operation is positive evidence in "has X but no Y".
+        if re.search(r"\b(no|not|never|without|correction)\b|n't\b",
+                     re.sub(MISSING_OPERATION, "", part)):
+            continue
+        for name, probe in REPORTED.items():
+            if re.search(probe, part):
+                evidence.setdefault(name, []).append(part)
+    return evidence
 
 
 def friction(text, *, command=False):
@@ -72,15 +116,32 @@ def friction(text, *, command=False):
     correction = re.match(r"correction to #([0-9]{1,15})\b", text)
     if correction:
         return dict(signals=["correction"], corrects=digest(["comments", int(correction[1])]))
-    text = re.sub(r'\x60{3}.*?\x60{3}|"[^"]*"', " ", text, flags=re.S)
+    text = re.sub(r'\x60{3}.*?\x60{3}|~~~.*?~~~|"[^"]*"|“[^”]*”|(?<!\w)\x27[^\x27\n]*\x27', " ", text, flags=re.S)
+    text = re.sub(r"(?m)^[ \t]*>.*$", " ", text)
+    text = re.sub(r"\b(?:examples?[: ]+tix|fixtures? says|tests? confirm|e\.g\.)(?:[^.!?;\n]|\.(?=\d))*", " ", text)
+    # Normalize explicit descriptions of absent functionality before rejecting
+    # negated errors. Keep the qualifying command in the same clause.
+    text = text.replace(chr(96), "")
+    text = re.sub(r"does(?: not|n't) accept (--[\w-]+)", r"rejected \1", text)
+    text = re.sub(r"(--help) does(?: not|n't) explain", r"\1 missing help for", text)
+    text = text.replace("there is no help for", "missing help for")
+    text = re.sub(r"without (?:an? )?(?:trailing )?(?:newline|line break)\b", "", text)
+    text = re.sub(r"\bphase status diagnostics", "tix phase status diagnostics", text)
+    text = re.sub(r"had to use tix request (?:get|post|put|delete) because ", "raw api workaround for ", text)
     sentences = [part for part in re.split(r"\.(?!\d)|[!?\n;]", text)
-                 if not re.search(r"\b(no|not|without|never|correction)\b", part)]
+                 if not re.search(r"\b(no|not|without|never|correction)\b|n't\b", part)]
     signals = [name for name, pattern in SIGNALS.items()
                if any(re.search(pattern, part) for part in sentences)]
+    explicit = reported_clauses(text)
+    signals = [k for k in SIGNALS if k in signals or k in explicit]
     if signals:
         fields["signals"] = signals
         evidence = [part for part in sentences if any(re.search(SIGNALS[k], part) for k in signals)]
+        evidence.extend(part for parts in explicit.values() for part in parts)
         operations = {op for part in evidence for op in re.findall(r"\b" + pattern, part)}
+        if "help" in explicit:
+            # Avoid attributing a missing feature to its suggested workaround.
+            operations.update(re.findall(r"\b" + pattern, text))
         fields["operation"] = next(iter(operations)) if len(operations) == 1 and operations <= OPERATIONS else "harness"
         version = re.search(r"\btix(?:ology)?\s+v?(\d{1,5}\.\d{1,5}\.\d{1,5})\b", text)
         if version:
@@ -116,7 +177,7 @@ def scan(db, scope, task, fetch=cli, pages=2):
         body = dict(source=source, ref=ref, kind=kind, time_us=number(at),
                     revision=revision, attempt=attempt, outcome=outcome)
         if source in ("actions", "comments"):
-            body.update(extractor=2, **fields)
+            body.update(extractor=EXTRACTOR_VERSION, **fields)
         encoded = json.dumps(body, sort_keys=True)
         previous = db.execute("SELECT body FROM evidence WHERE scope=? AND ref=?", (key, ref)).fetchone()
         if previous and json.loads(previous[0]).get("extractor") != body.get("extractor"):
@@ -238,9 +299,9 @@ def scan(db, scope, task, fetch=cli, pages=2):
         with db:
             db.execute("BEGIN IMMEDIATE")
             before = status()
-            if db.execute("SELECT version FROM extractor WHERE scope=?", (key,)).fetchone() != (2,):
+            if db.execute("SELECT version FROM extractor WHERE scope=?", (key,)).fetchone() != (EXTRACTOR_VERSION,):
                 db.execute("DELETE FROM progress WHERE scope=?", (key,))
-                db.execute("INSERT OR REPLACE INTO extractor VALUES (?,2)", (key,))
+                db.execute("INSERT OR REPLACE INTO extractor VALUES (?,?)", (key, EXTRACTOR_VERSION))
             gaps.update(r[0] for r in db.execute("SELECT reason FROM missing WHERE scope=?", (key,)))
             review = fetch("review", "inspect", task)
             if review["task_id"] != task:
@@ -269,7 +330,7 @@ def scan(db, scope, task, fetch=cli, pages=2):
                 raise Gap("workspace_changed")
             events = [json.loads(row[0]) for row in db.execute(
                 "SELECT body FROM evidence WHERE scope=? ORDER BY ref", (key,))]
-            if any(e["source"] in ("actions", "comments") and e.get("extractor") != 2 for e in events):
+            if any(e["source"] in ("actions", "comments") and e.get("extractor") != EXTRACTOR_VERSION for e in events):
                 gaps.add("history:unenriched")
             if "revision:unavailable" in gaps:
                 events = [e for e in events if e["source"] != "revision"]

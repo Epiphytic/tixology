@@ -291,3 +291,110 @@ the last observation ages out. List successive fixes for a problem in
 chronological order. The last one supplies the default ticket link.
 An explicit decision takes precedence. A phase containing only part of a
 comparison retains the authorized target link and omits the comparison.
+
+## December 24 dev pilot (HR07)
+
+A read-only pilot used the private supervisor profile on the tixology dev
+project. The first scheduled launchd run scanned two completed tickets at
+Unix time 1798106677. Neither had a candidate in the 30-day window. It
+exited successfully without calling the model. Repeating the scheduled
+invocation before the next hour returned `early`. The pilot job was then
+unloaded. No finding writer was enabled.
+
+### Historical replay
+
+The two-ticket dry run above can be repeated with
+`native-build-pool queue-operator-usability`. Compare each returned evidence
+reference to `digest(["comments", sequence])`. The original detector found
+none of the six reports. Extractor 3 found all six in 4.176 seconds.
+
+| Comment | Reported symptom | Group |
+| --- | --- | --- |
+| 3712 | Rejected pagination option | comments/syntax |
+| 3734 | Resume required a raw request | harness/steps |
+| 3736 | Missing heartbeat range | harness/help |
+| 3749 | Phase lookup guidance | phase/help |
+| 3759 | Signer reprovisioning after worker exit | harness/steps |
+| 3768 | Missing slot inspection usage | harness/help |
+
+All four groups map to existing work on `queue-operator-usability`.
+Comment 3781 records the merge of [PR 645](https://github.com/Epiphytic/tixology/pull/645)
+at `e740a02fb8b7081011d332fec4bc7b693f125945`, included in v1.49.0.
+This establishes neither worker adoption nor a savings figure. Signer
+lifetime still needs operational evidence. Both tickets lacked workflow
+pins. Four collection passes took 16.491 seconds in total. One model call
+classified all four groups at low confidence. A 2.924-second manual
+replay returned unchanged with zero new calls, batches or tickets.
+
+### Separate sample
+
+The sampling frame was the 95 tickets returned by
+`tix list --status completed --newer-than-seconds 259200 --limit 100 --json`.
+Reading one action page and one comment page per ticket took 32.91 seconds.
+Six had recorded action streams. Reading through those streams showed
+six successful endings, eight failed Git commands and one interrupted Git
+command. Comments 3715, 3718, 3720 and 3722 identify worker failures.
+Reassignment and later integration are recorded in 3725–3729, 3733
+and 3752. A successful recorded end alone cannot prove a worker handoff.
+No failed terminal run was available in these six streams.
+
+The separate 12-ticket replay used five of the six action-bearing tickets
+plus seven completed tickets with recent comments. It included six reports
+labelled by inspection (3878, 4083, 4089, 4099, 4101 and 4105), five
+recovery or execution controls and the HR06 completion comment as a
+negative control. Every ticket lacked a workflow pin and all five action
+streams had coverage gaps. There were no captured Tix command retries.
+Only comment detection can be evaluated on this sample.
+
+The original dry run detected 4099 alone in 21.250 seconds. After tuning,
+the same selection took 20.997 seconds. Six unique observed references
+matched six labelled reports, with zero misses, false positives or
+duplicate references. This gives 6/6 precision on a small tuning sample.
+The reports informed the rules, so this is not an independent estimate
+of production accuracy. Keep the two-ticket and medium-confidence filing
+thresholds. Explicit reports can identify missing options or documentation,
+but contextual errors such as a 404 require an explicit usability heading.
+Ambiguous commands retain the generic harness label. Corrections, quoted
+examples and negated statements require separate handling.
+
+### Further tuning and independent check
+
+Five additional tickets contained nine troubleshooting observations
+(3908, 3922, 3933, 3950, 3986, 3992, 4001, 4012 and 4018). Extractor 3
+missed all nine in 8.388 seconds. Extractor 4 recognizes explicit manual
+handoffs, conflicting status guidance and requests to correct suggestions.
+It detected all nine once in 8.291 seconds after tuning. The two previous
+dry runs still returned the same six unique references each in 4.191
+and 20.640 seconds respectively. No model calls were needed for dry runs.
+
+With the rules frozen, a separate check read 38 comments across five
+tickets in 6.373 seconds through the scoped reader and in-memory snapshot
+collector. The tickets were the HAC storage review
+`plan-28daf7e4702526e5c8b1a1de96e2d6d73a4a2f0c1c7c9575e36da12498723d8e`,
+`plan-7b4f74440586960455b54a8b8b6ffb8b94a3e31f3dec886256ae34329a0ca7d9`,
+`macos-retired-nostr-key-cleanup`, `dc-build-connector-662` and
+`gcp-compute-plugin`. All five had gaps. Of three labelled usability
+comments, the detector caught the rejected JSON option (3873). It missed
+the missing release command (3885) and a manual merge hold (3895).
+Precision was 1/1, recall 1/3 and duplicate references 0/1. A negative
+scan cannot establish the absence of friction. Review explicit reports
+manually, especially those containing negation or implicit workarounds.
+
+### Pilot operations
+
+The 12-ticket review took 76.347 seconds across four passes. Together
+with the historical replay it used two anonymous Opus calls out of a
+three-call daily cap. All groups were low confidence. No new ticket met
+the filing threshold. No ticket was created or changed by the reader.
+Token and dollar costs are unavailable from the restricted reviewer.
+Do not infer net savings. The private report keeps the historical duplicates
+scoped to their batch and leaves newer observations for operator review.
+
+To inspect the pilot, use the supervisor root and report command above
+with `--ledger "$root/pilot-ledger.json" --since 0`. Add `--publish` to
+refresh `$root/report.json`. Check health, next due, gaps and daily calls.
+Compare `progress.json` and the private batches under the signer directory
+if no new report appears. Reuse the launchd instructions above from a
+stable checkout to resume, setting `--size 2 --budget 3` to reproduce the
+pilot limits. Pause with bootout before changing the checkout or signer.
+Keep the ledger, reports and cache private and retire them with the grant.
