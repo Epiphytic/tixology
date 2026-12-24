@@ -163,3 +163,43 @@ Both files are unsigned and optional. Writes happen after the attempt while
 holding the slot lock and may delay the next poll. A hard stop can lose
 samples. Recovery never reconstructs them. Treat malformed or missing rows
 as gaps and reconcile against the assignment inventory before analysis.
+
+### Reconcile one shadow trial offline
+
+Freeze an independent inventory of **claimed** assignments from the trusted
+scheduler for one project, trial and listener. Preserve the SHA-256 of the
+exact JSONL bytes in the trial manifest before collecting listener logs.
+Do not generate the inventory from the logs. Use one object per claim,
+including failed attempts, retries and claims lost during restart.
+
+* Copy `request_id` to `run` and copy `repository`, `head`, `tree`,
+  `plan_sha256`, `ticket` and `revision` from the request.
+* Copy the offer's positive integer `attempt`, the assignment's `run` to
+  `job`, and `platform` and `image` from its binding. Omit signing data.
+
+Stop sampling and copy the two JSONL files into a private snapshot directory.
+Use an empty file for a completely missing stream and record the loss in the
+manifest. Each file, including the inventory, is limited to 64 MiB.
+Run the manual checks from the repository root.
+
+~~~sh
+python3 -B -m unittest discover -s docs/ci-migration -p test_observations.py
+python3 -B docs/ci-migration/observations.py "$INVENTORY" "$SNAPSHOT" "$INVENTORY_SHA256"
+~~~
+
+The command rejects empty inventories and repeated assignment keys.
+It collapses equivalent rows per (run, attempt, job, event) and one cost
+per (run, attempt, job). Conflicts invalidate the whole attempt. Inspect
+malformed and unmatched row counts separately before using any aggregate.
+Expected attempts partition into missing, invalid, partial and complete
+event chains. A valid prefix counts as partial. Only complete chains
+contribute runner outcomes and summed reservation-to-runner and runner
+seconds. These are local monotonic samples with a 100 ms wall clock
+consistency check. They do not measure eligibility, remote queue time,
+end-to-end latency or trusted verdicts.
+
+Slot seconds are a separate subtotal. Costs bind only by assignment key,
+with the meter and period checked against any available events. A partial
+chain can still have measured occupancy. Unknown slots count attempts
+without usable quantity, including invalid attempts. Never extrapolate
+from the subtotal to a full trial or infer zero cost from absent samples.
