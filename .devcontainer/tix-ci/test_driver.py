@@ -71,6 +71,88 @@ class Driver(unittest.TestCase):
             driver.tick(self.state, host)
         self.assertEqual(host.dispatch.call_count, 2)
 
+    def test_shadow_timing(self):
+        req = self.offer["request"]
+        req.update(repository="repo", head="a"*40, tree="b"*40, plan_sha256="c"*64)
+        self.assignment["request_sha256"] = driver.digest(req)
+        self.host.submit.side_effect = [OSError(), self.host.submit.return_value]
+        with patch("driver.runner.run", side_effect=self.attempt):
+            with self.assertRaises(OSError):
+                driver.tick(self.state, self.host, shadow_timing=True)
+            driver.tick(self.state, self.host, shadow_timing=True)
+        events = self.state/"shadow-events.jsonl"
+        self.assertEqual(events.stat().st_mode & 0o777, 0o600)
+        self.assertNotIn("operator", events.read_text())
+        self.assertNotIn("private-log", events.read_text())
+        rows = list(map(json.loads, events.read_text().splitlines()))
+        self.assertEqual([r["event"] for r in rows], ["assigned","started","finished"])
+        for row in rows:
+            self.assertEqual((row["run"],row["attempt"],row["job"]), ("q",1,"a"*64))
+            self.assertEqual(row["head"], req["head"])
+            self.assertTrue(row["gap"])
+            self.assertIsNone(row["receipt"])
+        self.assertEqual(rows[-1]["parents"], [rows[1]["event_id"]])
+        self.assertEqual(rows[-1]["outcome"], "success")
+        cost = json.loads((self.state/"shadow-costs.jsonl").read_text())
+        self.assertIsNone(cost["quantity"])
+        self.assertIsNone(cost["rate"])
+
+    def test_shadow_write_error_preserves_verdict(self):
+        other = self.state/"unrelated"
+        other.touch()
+        (self.state/"shadow-events.jsonl").symlink_to(other)
+        with patch("driver.runner.run", side_effect=self.attempt):
+            driver.tick(self.state, self.host, shadow_timing=True)
+        self.assertFalse(other.read_bytes())
+        self.host.finish.assert_called_once()
+
+    def test_shadow_cost_refusal_preserves_events(self):
+        cost = self.state/"shadow-costs.jsonl"
+        cost.touch()
+        cost.chmod(0o644)
+        events = self.state/"shadow-events.jsonl"
+        events.write_text("partial")
+        events.chmod(0o600)
+        with patch("driver.runner.run", side_effect=self.attempt):
+            driver.tick(self.state, self.host, shadow_timing=True)
+        self.assertFalse(cost.read_bytes())
+        lines = events.read_text().splitlines()
+        self.assertEqual(lines[0], "partial")
+        self.assertEqual(len(lines), 4)
+
+    def test_shadow_limit(self):
+        import shadow
+        path = self.state/"limit"
+        with patch.object(shadow, "MAX_BYTES", 10, create=True):
+            shadow.append(path, {})
+            with self.assertRaises(OSError):
+                shadow.append(path, {"too":"long"})
+        self.assertEqual(path.read_text(), "{}\n")
+
+    def test_shadow_occupancy(self):
+        with patch("driver.runner.run", side_effect=self.attempt):
+            driver.tick(self.state, self.host, shadow_timing=True)
+        cost = json.loads((self.state/"shadow-costs.jsonl").read_text())
+        self.assertGreater(cost["quantity"], 0)
+        self.assertEqual(cost["unit"], "slot_second")
+
+    def test_shadow_failure_boundaries(self):
+        for failure in ("reserve","running","archive","runner"):
+            with self.subTest(failure=failure), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                target = self.host if failure != "runner" else driver.runner
+                name = failure if failure != "runner" else "run"
+                with patch.object(target, name, side_effect=OSError("original")):
+                    with self.assertRaisesRegex(OSError, "original"):
+                        driver.tick(root, self.host, shadow_timing=True)
+                self.assertIsNone(json.loads((root/"shadow-costs.jsonl").read_text())["quantity"])
+                events = root/"shadow-events.jsonl"
+                if failure == "reserve":
+                    self.assertFalse(events.exists())
+                else:
+                    rows = list(map(json.loads, events.read_text().splitlines()))
+                    self.assertEqual(rows[-1]["outcome"], "failure" if failure=="runner" else "pending")
+
     def test_ack_loss(self):
         with patch("driver.runner.run", side_effect=self.attempt) as run:
             self.host.submit.side_effect = [OSError(), self.host.submit.return_value]
@@ -81,6 +163,7 @@ class Driver(unittest.TestCase):
             run.assert_called_once()
             self.host.seal.assert_called_once()
             self.host.finish.assert_called_once()
+            self.assertFalse(list(self.state.glob("shadow-*")))
             self.assertEqual(self.host.submit.call_args_list[0], self.host.submit.call_args_list[1])
 
     def test_orphan(self):
@@ -324,7 +407,9 @@ class Driver(unittest.TestCase):
         self.host.review_enabled = True
         self.host.run_review.return_value = dict(result="passed")
         with patch("driver.runner.run") as command:
-            self.assertEqual(driver.tick(self.state,self.host)["outcome"],"passed")
+            self.assertEqual(driver.tick(self.state,self.host,shadow_timing=True)["outcome"],"passed")
+            rows = (self.state/"shadow-events.jsonl").read_text().splitlines()
+            self.assertEqual(json.loads(rows[-1])["outcome"],"success")
             command.assert_not_called()
             self.host.run_review.assert_called_once()
             self.host.source.assert_not_called()

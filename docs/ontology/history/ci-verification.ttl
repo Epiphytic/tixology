@@ -1351,3 +1351,18 @@ tx:ciCancellationRefreshChange a tx:PullRequest ;
     tx:verification "python3 -B -m unittest discover -s .devcontainer/tix-ci exposed three failures before the fix. Afterward 42 tests passed and two were skipped. The regressions cover a two-second poll followed by supersession during fast creation, repeated superseded status and immediate review cancellation." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/cadeca28de6b8f9ce1773c193ed2b5c65e0be357/.devcontainer/tix-ci/driver.py>,
         <https://github.com/Epiphytic/tixology/blob/cadeca28de6b8f9ce1773c193ed2b5c65e0be357/.devcontainer/tix-ci/test_driver.py> .
+
+tx:history tx:includes tx:ciShadowTimingChange .
+
+tx:ciShadowTimingChange a tx:Change ;
+    rdfs:label "Record optional local listener timings for shadow comparisons" ;
+    tx:workItem "MCI-05" ;
+    tx:follows tx:cloudflareOnboardingChange, tx:ciCancellationRefreshChange ;
+    tx:affects tx:ciCommandDriver, tx:ticketCheckContract, tx:prReviewEvidence, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 760. Keep local listener samples unsigned and separate from authoritative receipts. Join the event and slot usage files by run, attempt and job. Missing samples remain gaps after recovery. Consolidate existing scoped knowledge guidance comments within the specification statement limit." ;
+    tx:verification "New driver tests failed before implementation. In .devcontainer/tix-ci, python3 -B -m unittest discover passed 48 tests with two skipped. The tests cover local timing, slot occupancy, failure boundaries, the 64 MiB per-file limit, independent event writes after a cost file error and verdict preservation on write errors." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/shadow.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/test_driver.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/benchmark.md> .

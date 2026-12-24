@@ -13,6 +13,7 @@ if __name__ == "__main__":
     import sys
     sys.path.insert(0,str(Path(__file__).resolve().parent))
 import runner
+import shadow
 
 require = runner.require
 
@@ -94,7 +95,7 @@ def reconcile(host, path, entry):
     return result
 
 
-def tick(root, host):
+def tick(root, host, *, shadow_timing=False):
     """Poll only after resolving the previous run, even after host restart."""
     metadata = root.lstat()
     require(root.is_dir() and not root.is_symlink()
@@ -122,50 +123,60 @@ def tick(root, host):
         require(host.claim(signed)["assignment"] == a)
         entry["phase"] = "reserve"
         save(path,entry)
-        host.reserve(signed)
-        host.running(a)
-        entry["phase"] = "running"
-        save(path,entry)
-
-        # Throttle only the command stream. Never reuse a pre-create poll
-        # after journaling the container or across review refreshes.
-        next_poll = 0
-        def record(run,image,cid):
-            nonlocal next_poll
-            next_poll = 0
-            require(run == a["run"] and image == image_id)
-            entry["guest"] = [run,image,cid]
+        with shadow.observe(root, offer, shadow_timing) as mark:
+            host.reserve(signed)
+            mark("assigned")
+            host.running(a)
+            entry["phase"] = "running"
             save(path,entry)
 
-        exhausted = False
-        def cancelled():
-            nonlocal exhausted, next_poll
-            exhausted = remaining(a) <= 10
-            if exhausted:
-                return True
-            now = time.monotonic()
-            if now < next_poll:
-                return False
-            if not host.current(offer):
-                return True
-            next_poll = time.monotonic() + 1
-            return False
+            # Throttle only the command stream. Never reuse a pre-create poll
+            # after journaling the container or across review refreshes.
+            next_poll = 0
+            def record(run,image,cid):
+                nonlocal next_poll
+                next_poll = 0
+                require(run == a["run"] and image == image_id)
+                entry["guest"] = [run,image,cid]
+                save(path,entry)
 
-        binding["remaining"] = remaining(a)
-        archive = host.archive(offer)
-        if is_review:
-            result = host.run_review(offer,approved,archive)
-        else:
-            result = runner.run(source,bundle,binding,image_id,archive.emit,cancelled,record)
-            if exhausted and result["result"] == "cancelled":
-                result["result"] = "timeout"
-        entry.pop("guest",None)
-        evidence = archive.finish()
-        receipt = host.seal(offer,result,evidence)
-        require(receipt["run_id"] == a["run"])
-        entry.update(receipt=receipt,result=result["result"])
-        save(path,entry)
-        return reconcile(host,path,entry)
+            exhausted = False
+            def cancelled():
+                nonlocal exhausted, next_poll
+                exhausted = remaining(a) <= 10
+                if exhausted:
+                    return True
+                now = time.monotonic()
+                if now < next_poll:
+                    return False
+                if not host.current(offer):
+                    return True
+                next_poll = time.monotonic() + 1
+                return False
+
+            binding["remaining"] = remaining(a)
+            archive = host.archive(offer)
+            mark("started")
+            try:
+                if is_review:
+                    result = host.run_review(offer,approved,archive)
+                else:
+                    result = runner.run(source,bundle,binding,image_id,archive.emit,cancelled,record)
+                    if exhausted and result["result"] == "cancelled":
+                        result["result"] = "timeout"
+            except BaseException:
+                mark("finished")
+                raise
+            mark("finished",result["result"])
+            entry.pop("guest",None)
+            evidence = archive.finish()
+            receipt = host.seal(offer,result,evidence)
+            require(receipt["run_id"] == a["run"])
+            entry.update(receipt=receipt,result=result["result"])
+            save(path,entry)
+            response = reconcile(host,path,entry)
+            mark("released")
+            return response
 
 
 class Archive:
@@ -456,12 +467,14 @@ def main():
     parser = argparse.ArgumentParser(description="Poll one enrolled CI command slot")
     parser.add_argument("config",type=Path)
     parser.add_argument("--once",action="store_true")
+    parser.add_argument("--shadow-timing", action="store_true",
+                        help="Append private listener events and slot seconds in the state directory")
     args = parser.parse_args()
     host = load_host(args.config)
     root = Path(host.config["state"])
     while True:
         try:
-            result = tick(root,host)
+            result = tick(root,host,shadow_timing=args.shadow_timing)
             if result:
                 print(json.dumps(result),flush=True)
         except Exception as exc:

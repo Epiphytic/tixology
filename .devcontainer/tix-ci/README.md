@@ -94,6 +94,8 @@ The configuration takes the following fields.
 python3 -IB .devcontainer/tix-ci/driver.py "$CONFIG" --once
 ~~~
 
+Add `--shadow-timing` for [private benchmark events and slot usage](../../docs/ci-migration/benchmark.md#shadow-listener-sampling).
+
 Omit --once for five-second polling. A slot handles one check at a time.
 Keep the journal if the issuer, archive or daemon becomes unavailable.
 After retry the listener resubmits a saved receipt byte-for-byte. It stops
