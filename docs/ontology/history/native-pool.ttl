@@ -3860,14 +3860,16 @@ tx:retrospectiveReportChange a tx:PullRequest ;
 
 tx:history tx:includes tx:retrospectivePilotChange .
 
-tx:retrospectivePilotChange a tx:Change ;
-    rdfs:label "Tune retrospective comment detection against scoped pilot evidence" ;
+tx:retrospectivePilotChange a tx:PullRequest ;
+    tx:number 759 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/759> ;
+    rdfs:label "fix(agents): recognize reported friction in retrospective reviews" ;
     tx:workItem "HR07" ;
     tx:follows tx:retrospectiveReportChange ;
     tx:affects tx:observeScopedBuildActivity, tx:continuousOntologyReview, tx:hourlyBuildSupervision, tx:repositoryOntologies ;
     rdfs:comment "Record the merge of PR 758. Expand detection of explicit usability reports while filtering quoted examples and negated observations. Keep the filing threshold because the comments informed detector tuning. Limited action coverage precludes a command retry assessment." ;
     tx:verification "python3 -B -m unittest discover -s qa -p 'test_retrospective*.py' passed 98 tests. Extractor 3 identified six historical reports on two tickets but missed nine observations on five additional tickets. After tuning, extractor 4 detected all nine in 8.291 seconds and retained six references each on the two-ticket and twelve-ticket replays." ;
     tx:verification "The independent check read 38 comments across five tickets in 6.373 seconds. It caught comment 3873 and missed 3885 and 3895. Precision was 1/1, recall 1/3 and duplicate references zero. All five tickets had gaps. Historical and twelve-ticket reviews used two of three allowed daily calls. All groups were low confidence and no new finding qualified for filing. Token costs and net savings remain unknown." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retrospective_history.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retrospective_history.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/test_retrospective_history.py> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/a83cf8ea6739c56398f8c65949b6e60a3f86c6f1/integrations/native-pool/retrospective_history.md>,
+        <https://github.com/Epiphytic/tixology/blob/a83cf8ea6739c56398f8c65949b6e60a3f86c6f1/integrations/native-pool/retrospective_history.py>,
+        <https://github.com/Epiphytic/tixology/blob/a83cf8ea6739c56398f8c65949b6e60a3f86c6f1/qa/test_retrospective_history.py> .
