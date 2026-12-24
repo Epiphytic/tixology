@@ -40,9 +40,32 @@ def critical(rows):
     return path
 
 
+def attach_cancellations(jobs, audit):
+    def key(row):
+        return row["run"], row["attempt"], row["job"]
+
+    pending = {key(row): row for row in audit}
+    if len(pending) != len(audit):
+        raise ValueError("duplicate cancellation evidence")
+    for job in jobs:
+        if job["outcome"] != "cancelled":
+            continue
+        row = pending.pop(key(job), None)
+        if not row or row["assigned"] not in ("0", "1") or not row["steps"].isdecimal():
+            raise ValueError("missing or invalid cancellation evidence")
+        if (row["assigned"] == "1") != (int(row["steps"]) > 0):
+            raise ValueError("ambiguous cancellation evidence")
+        job["assigned"] = int(row["assigned"])
+    if pending:
+        raise ValueError("unexpected cancellation evidence")
+
+
 def read(name):
     with (HERE / "historical" / (name + ".csv")).open() as stream:
-        return list(csv.DictReader(stream))
+        rows = list(csv.DictReader(stream))
+    if name == "jobs":
+        attach_cancellations(rows, read("cancellations"))
+    return rows
 
 
 def executions(attempts, jobs):
@@ -71,7 +94,7 @@ def report():
     for job in jobs:
         groups[job["run"], job["attempt"]].append(job)
     print("jobs", len(jobs), "unique", len({j["job"] for j in jobs}))
-    print("invalid durations", Counter(j["outcome"] for j in jobs if duration(j) is None))
+    print("excluded durations", Counter(j["outcome"] for j in jobs if duration(j) is None))
     actual = executions(attempts, jobs)
     for lane in ("pr", "release"):
         batch = [a for a in attempts if a["lane"] == lane]

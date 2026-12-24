@@ -1465,3 +1465,21 @@ tx:shadowClaimInventoryChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/988ced6893a3677aee3c322902a9337ec45e8d91/docs/ci-migration/test_claims.py>,
         <https://github.com/Epiphytic/tixology/blob/988ced6893a3677aee3c322902a9337ec45e8d91/docs/ci-migration/benchmark.md>,
         <https://github.com/Epiphytic/tixology/blob/988ced6893a3677aee3c322902a9337ec45e8d91/qa/ticket_ci_hosts.py> .
+
+tx:history tx:includes tx:historicalCancellationAuditChange .
+
+tx:historicalCancellationAuditChange a tx:PullRequest ;
+    tx:number 775 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/775> ;
+    rdfs:label "fix(ci): exclude unassigned cancellations from runner timing" ;
+    tx:workItem "MCI-03" ;
+    tx:follows tx:phaseRelease1510AfterWorkerPinFix ;
+    tx:supersedes tx:historicalActionsBaselineChange ;
+    tx:affects tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 774. Replace the runner timing estimates from PR 748 while preserving its original observations. Timestamps alone do not establish occupancy. Keep 12 cancellations with both assignment and step evidence and exclude 16 without either. Release Linux x64 job seconds fall from 204452 to 176714 and peak overlap from seven to one. PR Linux ARM64 job seconds fall from 3758 to 3687." ;
+    tx:verification "All 53 migration tests passed. An independent GitHub capture matched all 28 frozen cancellation rows. Running python3 -B docs/ci-migration/report.py on 1092 jobs produced 285 release Linux x64 and 33 PR Linux ARM64 start delays." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/80d4b2c145ec9164e825e91cb105eda9cffb5c22/docs/ci-migration/baseline.py>,
+        <https://github.com/Epiphytic/tixology/blob/80d4b2c145ec9164e825e91cb105eda9cffb5c22/docs/ci-migration/report.py>,
+        <https://github.com/Epiphytic/tixology/blob/80d4b2c145ec9164e825e91cb105eda9cffb5c22/docs/ci-migration/historical/cancellations.csv>,
+        <https://github.com/Epiphytic/tixology/blob/80d4b2c145ec9164e825e91cb105eda9cffb5c22/docs/ci-migration/historical.md>,
+        <https://github.com/Epiphytic/tixology/blob/80d4b2c145ec9164e825e91cb105eda9cffb5c22/docs/ci-migration/test_baseline.py> .

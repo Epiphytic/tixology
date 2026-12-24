@@ -61,6 +61,33 @@ class Baseline(unittest.TestCase):
         actual = executions(read("attempts"), jobs)
         self.assertEqual(len(actual), 1092 - 200 - 216)
         self.assertEqual(sum(duration(r) or 0 for r in actual
-                             if r["pool"] == "linux-x64"), 204452)
+                             if r["pool"] == "linux-x64"), 176714)
         with self.assertRaises(ValueError):
             executions(read("attempts"), [j for j in jobs if j["attempt"] != "1"])
+
+    def test_cancelled_intervals_need_runner_and_steps(self):
+        from baseline import cancellation_row
+        job = dict(id=1, run_id=2, run_attempt=1, conclusion="cancelled",
+                   runner_id=1234, steps=[{"name": "private"}])
+        self.assertEqual(cancellation_row(job),
+                         dict(run=2, attempt=1, job=1, assigned=1, steps=1))
+        row = dict(outcome="cancelled", start="2026-12-24T00:00:01Z",
+                   end="2026-12-24T00:00:05Z")
+        self.assertEqual(duration(dict(row, **cancellation_row(job))), 4)
+        for override in (dict(runner_id=None), dict(runner_id=0), dict(steps=[])):
+            with self.assertRaises(ValueError):
+                cancellation_row(dict(job, **override))
+        for override in (dict(runner_id=None, steps=[]), dict(runner_id=0, steps=[])):
+            self.assertIsNone(duration(dict(row, **cancellation_row(dict(job, **override)))))
+        self.assertIsNone(duration(row))
+
+    def test_cancellation_evidence_must_match_exactly(self):
+        from report import attach_cancellations, read
+        jobs = read("jobs")
+        audit = read("cancellations")
+        self.assertEqual(len(audit), 28)
+        self.assertEqual(sum(duration(j) is not None for j in jobs
+                             if j["outcome"] == "cancelled"), 12)
+        for altered in (audit[:-1], audit + audit[:1], [dict(audit[0], run="0")] + audit[1:]):
+            with self.assertRaises(ValueError):
+                attach_cancellations(jobs, altered)
