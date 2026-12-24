@@ -154,7 +154,7 @@ class NeonReadiness(unittest.TestCase):
                 subscription.preflight("ticket", model, dict(self.policy, mode=mode))
         with patch("subscription.source", return_value=b"pass"), self.assertRaises(ValueError):
             subscription.propose("ticket", self.model, ["x.py"], "test", self.policy)
-        for model in ("gemini-4-neon", "gemini-pro-orchestrator-neon"):
+        for model in ("gemini-4-neon", "gemini-pro-orchestrator"):
             with self.assertRaises(ValueError):
                 subscription.preflight("ticket", model, self.policy)
         run.assert_not_called()
@@ -202,3 +202,76 @@ class NeonReadiness(unittest.TestCase):
         for _ in range(3):
             with self.assertRaisesRegex(ValueError, "^native_probe_failed$"):
                 harness.neon_ready(self.model)
+
+    orchestrator = "gemini-pro-orchestrator-neon"
+
+    def stream(self, reply, step="agent_response"):
+        events = [dict(event="init"),
+                  dict(event="step_update", step_update=dict(step_type="user_input", state="DONE")),
+                  dict(event="step_update", step_update=dict(step_type=step, state="ACTIVE")),
+                  dict(event="step_update", step_update=dict(step_type=step, state="DONE")),
+                  dict(event="result", result=reply)]
+        return subprocess.CompletedProcess([], 0, b"\n".join(json.dumps(e).encode() for e in events))
+
+    @patch("subscription.check")
+    @patch("subprocess.run")
+    def test_orchestrator_proposal(self, run, check):
+        import subscription
+        reply = dict(self.success, response="pass")
+        run.return_value = self.stream(reply)
+        with patch("subscription.source", return_value=b"selected"):
+            answer = subscription.propose("ticket", self.orchestrator, ["x.py"], "fix", self.policy)
+        self.assertEqual(answer, b"pass")
+        self.assertEqual(check.call_count, 2)
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[argv.index("--mode")+1], "auto")
+        self.assertIn("--sandbox", argv)
+        self.assertIn("--disable-slash-commands", argv)
+        self.assertNotIn("--dangerously-skip-permissions", argv)
+        self.assertNotIn("selected", str(argv))
+        opts = run.call_args.kwargs
+        self.assertIn("selected", json.loads(opts["input"])["message"]["content"])
+        self.assertEqual(set(opts["env"]), {"HOME", "PATH", "USER"})
+        self.assertFalse(os.path.exists(opts["cwd"]))
+
+    @patch("subscription.check")
+    @patch("subprocess.run")
+    def test_existing_build_only_host(self, run, check):
+        import subscription
+        run.side_effect = [result(self.success), subprocess.CompletedProcess([], 0)]
+        with patch.dict(os.environ, GOOGLE_API_KEY="secret", SSH_AUTH_SOCK="socket"):
+            subscription.pilot("ticket", self.orchestrator, "worker", "a"*64,
+                               ["test_placement.py"], self.policy)
+        self.assertEqual(check.call_count, 3)
+        self.assertEqual(run.call_args.args[0][0], "ssh")
+        self.assertEqual(set(run.call_args.kwargs["env"]), {"HOME", "PATH", "USER"})
+
+    @patch("subprocess.run")
+    def test_no_permission_escalation(self, run):
+        import subscription
+        for extra in (dict(permissions=["read"]), dict(dangerously_skip_permissions=True)):
+            with self.assertRaises(ValueError):
+                subscription.turn(self.orchestrator, b"prompt", dict(self.policy, **extra))
+        run.assert_not_called()
+
+    @patch("subprocess.run")
+    def test_invalid_stream(self, run):
+        import subscription
+        for change in [dict(status="ERROR"), dict(response=" "), dict(num_turns=2),
+                       dict(response="a"*65537), dict(denied_actions=["tool"]), dict(finished_reason="error")]:
+            run.return_value = self.stream(dict(self.success, **change))
+            with self.assertRaisesRegex(ValueError, "^turn_failed$"):
+                subscription.turn(self.orchestrator, b"prompt", self.policy)
+
+    @patch("subprocess.run")
+    def test_reject_unexpected_steps_and_partial_streams(self, run):
+        import subscription
+        for raw in (self.stream(self.success, "run_command").stdout,
+                    self.stream(self.success).stdout.replace(b"\"DONE\"", b"\"ACTIVE\"", 1),
+                    self.stream(self.success).stdout.replace(b"\"DONE\"", b"\"ACTIVE\""),
+                    self.stream(self.success, "unknown").stdout,
+                    result(dict(event="result", result=self.success)).stdout,
+                    b'{"event":"init"}', b'{"event":"unknown"}'):
+            with self.subTest(raw=raw), self.assertRaisesRegex(ValueError, "^turn_failed$"):
+                run.return_value = subprocess.CompletedProcess([], 0, raw)
+                subscription.turn(self.orchestrator, b"prompt", self.policy)
