@@ -1,0 +1,66 @@
+# CI migration source contract (MCI-01)
+
+GitHub Actions remains authoritative. This is a proposed translation for MCI-05
+through MCI-09. Nothing here enables a runner or authorizes publication.
+
+Use a full clone with Python 3.11+ and PyYAML 6.0.3. Run from the root.
+
+```sh
+python3 -B -m unittest discover -s docs/ci-migration
+python3 docs/ci-migration/inventory.py | jq '.jobs'
+git fetch origin main
+diff -u <(python3 docs/ci-migration/inventory.py) <(python3 docs/ci-migration/inventory.py --ref origin/main)
+gh api repos/Epiphytic/tixology/rules/branches/main
+gh api repos/Epiphytic/tixology/branches/main/protection/required_status_checks
+```
+
+The default is main at 6e62997b184c2eb0d6d3aae79fa469e73e2b0d8a.
+On 2026-12-24 the first API returned pull_request, non_fast_forward and
+deletion. The classic protection endpoint returned 404 Branch not protected.
+No named required status appeared. Preserve PR review and check consumers.
+Before cutover save fresh authorized responses, compare App IDs and names,
+inspect every input diff and block on unknown policy, parsing failures or
+unmapped changes. Rehearse against the exact candidate SHA.
+
+## Reading the mapping
+
+Join each jobs entry by workflow stem and job ID to workflows[stem].jobs[id].
+The target prefix is the destination MCI ticket. Eight workflows produce 16
+definitions and 33 rows including three call sites. A call expands the named
+workflow under its caller's event, SHA and permission ceiling. Count leaf
+work once per invocation. JSON preserves source expressions and scalar
+spellings as strings, including false and empty values. Evaluate with GitHub
+semantics before scheduling. Never coerce the string false by truthiness.
+
+| Source in export | Required Tix translation and gate |
+| --- | --- |
+| on, if, paths, types, branches | Trusted event adapter verifies repository, base, head and changed paths. Map PR events to revision-specific ready_for_ci requests, main pushes to immutable commit requests and dispatch to authorized operator requests. Preserve same-repo and main guards, labels and skipped outcomes. Deduplicate by event, revision and plan digest. |
+| concurrency, strategy, needs, calls, outputs | Scheduler uses exact group expressions, replaces pending jobs and cancels running leases only under source cancellation policy. First PR trials supersede by number, retries use their own group. Preview supersedes per PR. Serialize images per ref and releases per SHA. Retain run and attempt distinctions in nested groups. Expand rows with original fail-fast behavior. Resolve dependency results and typed outputs before conditional assignment. |
+| runs-on, container, options, timeout-minutes | Bind each row to epiphytic-ci platform labels, image digest and isolation settings including tmpfs. Match Apple Silicon for both Darwin targets. Linux offline guests cannot substitute for macOS, network installs or privileged image builds. Pin mutable Ubuntu tags and live apt/npm inputs in approved profiles. Split jobs beyond 900 seconds into verified checkpoints or qualify renewal before use. |
+| permissions, env, secrets, with | Each permission is a maximum for the trusted adapter. Preserve narrower caller limits. Bind token references to scoped broker operations for checkout, PR reads, package pulls, registry writes, branch creation, OIDC attestation and publication. No tokens in guests, caches or logs. Deny fork writes and stale heads. |
+| steps, defaults, actions, inputs | Run ordered shell commands with matching shell, cwd, environment, exit handling and step predicates. Checkout maps to exact ref and history depth with ephemeral credentials. Resolve local rust-cache via actions, preserving key, paths, limits and trust partition. inputs maps every tracked path to Git mode, type and object ID, including Dockerfile, Make targets, QA, setup and transitive scripts. Inspect with git cat-file before approving profiles. |
+| upload/download, attest, summaries, logs | Require a separate validated artifact store with exact names, selectors, retention, hashes and producer receipts. Preserve quality diagnostics on failure. Map summaries to sanitized check reports and signed receipts to archived logs. Guest logs alone cannot carry binaries. Require independent provenance verification and installer trust migration before replacing actions/attest. |
+
+MCI-05 must qualify the listener, assignment, receipt and GitHub check bridge
+against [the check schema](../checks/v1.schema.json). MCI-06 owns GHCR
+digests consumed by smoke and quality and native file qualification. MCI-07
+owns nested checks consumed by PRs and release. MCI-08 hands the new notes
+branch to the human PR author and validates the labeled PR. MCI-09 consumes
+select outputs and successful checks, stages four binaries and the plugin
+bundle for installers and adoption. Preserve existing tag and bytes on retry.
+MCI-14 privacy review gates public signatures. Follow the
+[measurement protocol](benchmark.md) before deciding parity.
+
+## Recovery
+
+MCI-11 requires duplicate, interrupted, fork, stale and rerun drills.
+The repository administrator owns event delivery and protection. The
+release operator owns the publishing lock and asset reconciliation. Record
+named on-call holders before MCI-12. On any wrong verdict, privilege leak,
+missing receipt, digest mismatch or failed performance gate freeze native
+dispatch and publishing immediately. Within 15 minutes drain or revoke
+leases, reconcile outstanding writes by SHA and tag, restore reviewed
+Actions definitions and validate original App checks before retiring the
+native requirement. Preserve protection throughout. Transfer the single
+publisher lock only after proving the old writer stopped. If uncertain,
+keep writes frozen and escalate. Resume only missing work and verify install.

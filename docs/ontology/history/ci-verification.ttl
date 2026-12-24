@@ -1278,3 +1278,20 @@ tx:buildEvidenceChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/7117379dca3f686b6fe52e4c35961b22b8db5eec/crates/domain/src/ticket_ci/read.rs>,
         <https://github.com/Epiphytic/tixology/blob/7117379dca3f686b6fe52e4c35961b22b8db5eec/qa/ticket_ci_receipts.py>,
         <https://github.com/Epiphytic/tixology/blob/7117379dca3f686b6fe52e4c35961b22b8db5eec/docs/workspace/build-evidence.md> .
+
+tx:history tx:includes tx:ciMigrationBaselineChange .
+
+tx:ciMigrationBaselineChange a tx:PullRequest ;
+    tx:number 747 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/747> ;
+    rdfs:label "docs(ci): map Actions workflows and define release comparison protocol" ;
+    tx:workItem "MCI-01", "MCI-02" ;
+    tx:follows tx:phaseRelease1500AfterTmpfsFix ;
+    tx:affects tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 746 and use its tree as the reproducible source for mapping GitHub jobs to Tix. Keep publishing under one authority during comparison to avoid duplicate writes. Define the paired workloads and decision thresholds before collecting results." ;
+    tx:verification "python3 -B -m unittest discover -s docs/ci-migration passed one test covering repeatable export of eight workflows and sixteen job definitions, selected matrices, a reusable call, a local action and a publishing input. The benchmark remains a protocol for future measurements." ;
+    tx:evidence commit:6e62997b184c2eb0d6d3aae79fa469e73e2b0d8a,
+        <https://github.com/Epiphytic/tixology/blob/832ef367f4f79617f1a0fa89000d0a5c5c58c6ef/docs/ci-migration/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/832ef367f4f79617f1a0fa89000d0a5c5c58c6ef/docs/ci-migration/benchmark.md>,
+        <https://github.com/Epiphytic/tixology/blob/832ef367f4f79617f1a0fa89000d0a5c5c58c6ef/docs/ci-migration/inventory.py>,
+        <https://github.com/Epiphytic/tixology/blob/832ef367f4f79617f1a0fa89000d0a5c5c58c6ef/docs/ci-migration/test_inventory.py> .

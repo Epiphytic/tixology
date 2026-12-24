@@ -5135,7 +5135,9 @@ tx:history tx:includes tx:phaseRelease1500AfterTmpfsFix .
 
 tx:phaseRelease1500AfterTmpfsFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.50.0" ;
-    tx:number 746 ; tx:state "open" ;
+    tx:number 746 ; tx:state "merged" ;
+    tx:mergeCommit commit:6e62997b184c2eb0d6d3aae79fa469e73e2b0d8a ;
+    tx:mergedAt "2026-12-24T03:59:03Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/746> ;
     tx:follows tx:phaseRelease1500AfterHelperFix, tx:unitTestTemporaryFilesystemChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
