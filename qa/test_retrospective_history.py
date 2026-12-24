@@ -117,3 +117,66 @@ class Reader(unittest.TestCase):
         self.assertIn("reject-task-transition", str(data))
         self.assertIn("approve-tix-transition", str(data))
         self.assertNotIn("private", str(data))
+
+    def test_friction_extraction(self):
+        self.actions[0]["payload"].update(command="tix status private", duration_ms=130, exit_code=2)
+        def fetch(*args):
+            page = self.fetch(*args)
+            if args[0] == "comments":
+                page["updates"][0]["comment"] = (
+                    "private tix 1.50.0 tix status wrong syntax, incomplete help, redundant steps, "
+                    "avoidable human intervention, 1000 excess tokens")
+            return page
+        data = history.scan(self.db, self.scope, "task", fetch)
+        action, comment = data["events"][:2]
+        self.assertEqual(action["operation"], "status")
+        self.assertEqual(action["duration_ms"], 130)
+        self.assertEqual(comment["version"], "1.50.0")
+        self.assertEqual(comment["excess_tokens"], 1000)
+        self.assertEqual(set(comment["signals"]), {"syntax", "help", "steps", "human", "tokens"})
+        self.assertNotIn("private", str(data))
+
+    def test_redacted_and_exclusions(self):
+        self.actions[0]["payload"] = dict(command="tix [redacted]", signal=9, completed_at_ms=9876)
+        data = self.scan()
+        action = data["events"][0]
+        self.assertEqual(action["operation"], "tix")
+        self.assertEqual(action["outcome"], "failed")
+        self.assertEqual(action["time_us"], 9876000)
+        self.assertNotIn("syntax", history.friction("No wrong syntax in tix status").get("signals", []))
+        self.assertIn("outage", history.friction("tix status wrong syntax during provider outage")["signals"])
+
+    def test_upgrade(self):
+        self.actions[0]["payload"]["command"] = "tix status private"
+        data = self.scan()
+        with self.db:
+            self.db.execute("DELETE FROM extractor")
+            self.db.execute("UPDATE evidence SET body=json_remove(body,'$.operation','$.extractor')")
+        again = self.scan()
+        self.assertEqual(data, again)
+
+    def test_correction(self):
+        self.assertEqual(history.friction("Correction to #4092: tix phase status already emits JSON. Improve tix status error guidance.")["signals"], ["correction"])
+
+
+class Friction(unittest.TestCase):
+    def test_collector(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]/"integrations/agent-turn/scripts"))
+        self.addCleanup(sys.path.pop, 0)
+        import command_activity
+        for operation in history.OPERATIONS:
+            redacted = command_activity.redact(f"tix {operation} private")
+            self.assertEqual(redacted, f"tix {operation} [redacted]")
+            self.assertEqual(history.friction(redacted, command=True), {"operation": operation})
+        self.assertEqual(command_activity.redact("tix private"), "tix [redacted]")
+
+        for cmd in ("bash -lc 'tix show X && cargo test'", "tix status X|grep foo", "tix show X; false"):
+            self.assertEqual(command_activity.redact(cmd), "tix [redacted]")
+
+    def test_counts(self):
+        self.assertEqual(history.friction("12,500 excess tokens")["excess_tokens"], 12500)
+        self.assertNotIn("excess_tokens", history.friction("1.5 wasted tokens"))
+
+    def test_attribution(self):
+        self.assertEqual(history.friction("tix status worked. tix review: unknown flag")["operation"], "review")
+        self.assertEqual(history.friction("tix status and tix review: unknown flag")["operation"], "harness")

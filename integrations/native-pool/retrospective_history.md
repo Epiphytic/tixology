@@ -43,3 +43,39 @@ For QA run these commands from the checkout with the Tix CLI on PATH.
 python3 -B -m unittest discover -s qa -p test_retrospective_history.py
 PYTHONPATH="$PWD/crates/native/scripts" python3 -B qa/retrospective_hosts.py
 ```
+
+## Review recurring friction
+
+Pipe fresh snapshots for one project and signer to the local subscription
+reviewer. Use the same account that collected the snapshots.
+
+```bash
+python3 -B integrations/native-pool/retrospective_history.py \
+  --state "$HOME/.tix-retrospective" ci-migration-runners ci-migration-inventory |
+  python3 -B integrations/native-pool/retrospective_review.py
+```
+
+Check collection success before acting on a report. For authoritative runs
+save collector output to a private file, check its exit code, then redirect
+the file to the reviewer. Recollect from the source after an upgrade. On
+first use the extractor restarts both cursors and marks older rows that
+cannot yet be enriched. Keep collecting while more pages are available.
+
+The local reader recognizes English symptom phrases in comments, explicit
+Tix versions and reported excess token counts. It keeps only fixed labels,
+references and numeric fields. A correction naming a comment sequence
+makes that observation ambiguous. Older command records identify only
+the program. With debug history enabled, the Codex collector now retains
+a fixed set of top-level Tix operation names and drops all arguments.
+Codex supplies no durations, so those repeats have no time estimate. Equal completion times cannot establish recovery order.
+A later success in the same run and operation indicates possible recovery.
+Different invocations of the same command family may concern different work.
+
+Claude Code runs in a temporary directory without tools or MCP servers.
+It sees anonymous groups of up to 24 summaries per call. It cannot assign
+ticket references, write fixes or supply cost values. Classification is
+probabilistic. Check each proposed fix against the source before acting.
+Look at excluded observations and coverage gaps too. A ticket with missing
+evidence is not a clean control. Counts of distinct attempts omit unattributed
+comments. The time estimate covers measured repeat commands only. Token
+estimates come from reports and can overlap. No dollar rate is assumed.

@@ -890,7 +890,8 @@ If you do not set the variable to `1`, the launcher starts Codex with its
 usual stdout and does not read its command events.
 
 The command record contains a name from a fixed list and a redaction marker.
-For other commands, the record contains only the redaction marker. The
+For Tix, the name can include a recognized top-level subcommand so repeated
+failures can be grouped. For other unrecognized commands, the record contains only the redaction marker. The
 collector discards command arguments, paths, the environment and command
 output before it writes the record. It uses the local time when it reads
 the completion event. Codex exec does not supply the command duration.

@@ -15,6 +15,7 @@ import workflow_rework_profile as flow
 
 sys.path.insert(0, str(ROOT/"integrations/native-pool"))
 import retrospective_history as history
+import retrospective_review as review
 
 
 def exercise(origin, signer, state):
@@ -54,10 +55,10 @@ def exercise(origin, signer, state):
          run_id=run, worktree_id="3"*32, host="codex"), expect=(200, 201))
     for i in range(21):
         send("POST", route+"/turn", dict(token=claim["token"], claim=claim["claim_id"],
-             turn_id=f"turn-{i}", comment="PRIVATE"))
+             turn_id=f"turn-{i}", comment="PRIVATE tix status wrong syntax on tix 1.50.0" if i == 0 else "PRIVATE"))
     for i in range(101):
         event = dict(event_id=f"event-{i}", observed_at=now//1000, type="command_execution", version=1,
-                     payload=dict(command="PRIVATE", completed_at_ms=now, exit_code=int(i == 0)))
+                     payload=dict(command="tix status PRIVATE", duration_ms=15, completed_at_ms=now-100+i, exit_code=int(i < 2)))
         send("POST", route+"/actions", dict(run_id=run, events=[event]), expect=(200, 201))
     for i, outcome in enumerate(("interrupted", "success")):
         if i:
@@ -74,8 +75,15 @@ def exercise(origin, signer, state):
         assert {e["attempt"] for e in wf["events"] if e["source"] == "review_receipts"} == {1, 2}, wf
         data = read("events", "visible", db)
         assert data["status"] == "completed" and len(data["events"]) == 125, data.get("gaps")
-        assert sum(e["outcome"] == "failed" for e in data["events"]) == 1
+        assert sum(e["outcome"] == "failed" for e in data["events"]) == 2
+        report = review.analyze([data], lambda _: json.dumps([
+            dict(id=i, cause="harness", confidence="high") for i in range(2)]))
+        retry, = report["excluded"]
+        assert retry["category"] == "retry" and retry["recovered"] == 1 and retry["avoidable_ms"] == 15
+        assert report["findings"][0]["category"] == "syntax"
         assert {e["outcome"] for e in data["events"] if e["kind"] == "run_end"} == {"interrupted", "success"}
+        assert any(e.get("signals") == ["syntax"] for e in data["events"])
+        assert sum(e.get("duration_ms", 0) for e in data["events"]) == 1515
         assert data == read("events", "visible", db)
         assert read("events", "hidden", db)["events"] == []
         assert "PRIVATE" not in json.dumps(data) and b"PRIVATE" not in (state/"cache").read_bytes()

@@ -19,6 +19,8 @@ PROGRAMS = frozenset({
     "bash", "cargo", "cat", "curl", "git", "make", "node", "npm", "python",
     "python3", "rg", "sh", "tix", "uv", "zsh",
 })
+TIX_OPERATIONS = set("actions approvals claim comments complete credentials graph history list phase "
+                 "read ready release review session show status workflow why".split())
 SHELLS = frozenset({"bash", "sh", "zsh"})
 
 
@@ -47,9 +49,14 @@ def redact(command):
     try:
         words = shlex.split(command)
         if len(words) == 3 and Path(words[0]).name in SHELLS and words[1] in ("-c", "-lc"):
-            words = shlex.split(words[2])
+            command = words[2]
+            words = shlex.split(command)
     except ValueError:
         return "[redacted]"
+    # Compound commands report the shell's status, which may belong to another program.
+    if (len(words) >= 2 and words[0] == "tix" and words[1] in TIX_OPERATIONS
+            and not any(c in command.strip() for c in ";&|<>\n\x60$()")):
+        return f"tix {words[1]} [redacted]"
     return f"{words[0]} [redacted]" if words and words[0] in PROGRAMS else "[redacted]"
 
 

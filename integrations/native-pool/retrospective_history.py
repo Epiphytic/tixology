@@ -40,6 +40,52 @@ def label(value, allowed):
     return value if isinstance(value, str) and value in allowed.split() else "other"
 
 
+OPERATIONS = set("actions approvals claim comments complete credentials graph history list phase "
+                 "read ready release review session show status workflow why".split())
+SIGNALS = {
+    "syntax": r"wrong (?:cli )?syntax|unexpected argument|unknown flag|rejects --",
+    "help": r"incomplete (?:help|docs)|missing (?:help|documentation)|descriptions blank|undocumented",
+    "steps": r"redundant steps|unnecessary steps|multiple steps|too many steps",
+    "human": r"avoidable human intervention|repeated (?:keychain |approval )?prompts|unnecessary approval",
+    "tokens": r"excess (?:token use|tokens)|wasted tokens",
+    "complexity": r"task complexity|complex task|complex migration",
+    "operator": r"operator (?:mistake|error)|my typo|one.off typo",
+    "outage": r"provider outage|rate limit|service unavailable|quota exhausted",
+}
+
+
+def friction(text, *, command=False):
+    """Project only fixed labels and bounded numeric measurements."""
+    text = text[:16384].lower()
+    pattern = r"tix(?:ology)?\s+([a-z_-]+|\[redacted\])"
+    fields = {}
+    if command:
+        match = re.match(r"\s*" + pattern, text)
+        if match:
+            fields["operation"] = match[1] if match[1] in OPERATIONS else "tix"
+        return fields
+    correction = re.match(r"correction to #([0-9]{1,15})\b", text)
+    if correction:
+        return dict(signals=["correction"], corrects=digest(["comments", int(correction[1])]))
+    text = re.sub(r'\x60{3}.*?\x60{3}|"[^"]*"', " ", text, flags=re.S)
+    sentences = [part for part in re.split(r"\.(?!\d)|[!?\n;]", text)
+                 if not re.search(r"\b(no|not|without|never|correction)\b", part)]
+    signals = [name for name, pattern in SIGNALS.items()
+               if any(re.search(pattern, part) for part in sentences)]
+    if signals:
+        fields["signals"] = signals
+        evidence = [part for part in sentences if any(re.search(SIGNALS[k], part) for k in signals)]
+        operations = {op for part in evidence for op in re.findall(r"\b" + pattern, part)}
+        fields["operation"] = next(iter(operations)) if len(operations) == 1 and operations <= OPERATIONS else "harness"
+        version = re.search(r"\btix(?:ology)?\s+v?(\d{1,5}\.\d{1,5}\.\d{1,5})\b", text)
+        if version:
+            fields["version"] = version[1]
+        tokens = re.search(r"(?<![\w,.])([0-9]{1,3}(?:,[0-9]{3}){1,2}|[0-9]{1,9}) (?:excess|wasted) tokens\b", "\n".join(evidence))
+        if tokens and "tokens" in signals:
+            fields["excess_tokens"] = int(tokens[1].replace(",", ""))
+    return fields
+
+
 def scan(db, scope, task, fetch=cli, pages=2):
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,127}", task) or not 1 <= pages <= 20:
         raise ValueError("invalid selection")
@@ -47,6 +93,7 @@ def scan(db, scope, task, fetch=cli, pages=2):
     db.execute("CREATE TABLE IF NOT EXISTS evidence(scope TEXT, ref TEXT, body TEXT, PRIMARY KEY(scope,ref))")
     db.execute("CREATE TABLE IF NOT EXISTS progress(scope TEXT, source TEXT, cursor, PRIMARY KEY(scope,source))")
     db.execute("CREATE TABLE IF NOT EXISTS missing(scope TEXT, reason TEXT, PRIMARY KEY(scope,reason))")
+    db.execute("CREATE TABLE IF NOT EXISTS extractor(scope TEXT PRIMARY KEY, version INTEGER)")
     gaps = set()
 
     def persistent_gap(reason):
@@ -59,13 +106,17 @@ def scan(db, scope, task, fetch=cli, pages=2):
             raise Gap("wrong_ticket")
         return value
 
-    def emit(source, identity, kind, at, *, revision=None, attempt=None, outcome=None):
+    def emit(source, identity, kind, at, *, revision=None, attempt=None, outcome=None, **fields):
         ref = digest([source, identity])
         body = dict(source=source, ref=ref, kind=kind, time_us=number(at),
                     revision=revision, attempt=attempt, outcome=outcome)
+        if source in ("actions", "comments"):
+            body.update(extractor=1, **fields)
         encoded = json.dumps(body, sort_keys=True)
         previous = db.execute("SELECT body FROM evidence WHERE scope=? AND ref=?", (key, ref)).fetchone()
-        if previous and previous[0] != encoded:
+        if previous and json.loads(previous[0]).get("extractor") != body.get("extractor"):
+            db.execute("UPDATE evidence SET body=? WHERE scope=? AND ref=?", (encoded, key, ref))
+        elif previous and json.loads(previous[0]) != body:
             persistent_gap(source + ":conflicting_duplicate")
         else:
             db.execute("INSERT OR IGNORE INTO evidence VALUES (?,?,?)", (key, ref, encoded))
@@ -102,15 +153,25 @@ def scan(db, scope, task, fetch=cli, pages=2):
                     code = payload.get("exit_code")
                     outcome = ("success" if code == 0 else "failed") if type(code) is int else label(
                         payload.get("outcome"), "success failure interrupted unknown failed completed cancelled abandoned recovered timeout")
-                    emit(source, [run, item["event_id"]], kind, number(item["observed_at"])*1000000,
+                    fields = {}
+                    at = number(item["observed_at"])*1000000
+                    if kind == "command_execution":
+                        fields = friction(payload.get("command", ""), command=True)
+                        if payload.get("signal") is not None:
+                            outcome = "failed"
+                        if payload.get("completed_at_ms") is not None:
+                            at = number(payload["completed_at_ms"])*1000
+                        if payload.get("duration_ms") is not None:
+                            fields["duration_ms"] = number(payload["duration_ms"])
+                    emit(source, [run, item["event_id"]], kind, at, **fields,
                          attempt=digest(run), outcome=outcome)
                 else:
                     if item["task_id"] != task:
                         raise Gap("wrong_ticket")
-                    claim = item.get("claim_id")
+                    claim = item.get("claim_id") if item["kind"] == "turn_update" else None
                     emit(source, number(item["sequence"]), label(item["kind"], "turn_update comment"),
                          number(item["recorded_at"])*1000000, attempt=digest(claim) if claim else None,
-                         outcome=label(item.get("state"), "failed abandoned recovered blocked completed cancelled"))
+                         **friction(item.get("comment") or ""), outcome=label(item.get("state"), "failed abandoned recovered blocked completed cancelled"))
             new = data["next_cursor"] if actions else data["cursor"]
             more = data["has_more"] if actions else data["next_cursor"] is not None
             if new is not None:
@@ -172,6 +233,9 @@ def scan(db, scope, task, fetch=cli, pages=2):
         with db:
             db.execute("BEGIN IMMEDIATE")
             before = status()
+            if db.execute("SELECT version FROM extractor WHERE scope=?", (key,)).fetchone() != (1,):
+                db.execute("DELETE FROM progress WHERE scope=?", (key,))
+                db.execute("INSERT OR REPLACE INTO extractor VALUES (?,1)", (key,))
             gaps.update(r[0] for r in db.execute("SELECT reason FROM missing WHERE scope=?", (key,)))
             review = fetch("review", "inspect", task)
             if review["task_id"] != task:
@@ -200,6 +264,8 @@ def scan(db, scope, task, fetch=cli, pages=2):
                 raise Gap("workspace_changed")
             events = [json.loads(row[0]) for row in db.execute(
                 "SELECT body FROM evidence WHERE scope=? ORDER BY ref", (key,))]
+            if any(e["source"] in ("actions", "comments") and e.get("extractor") != 1 for e in events):
+                gaps.add("history:unenriched")
             if "revision:unavailable" in gaps:
                 events = [e for e in events if e["source"] != "revision"]
     except Gap as error:
