@@ -1,0 +1,618 @@
+{
+  "captured_utc": "2026-12-24T18:56:34Z",
+  "commits": {
+    "6e62997b184c2eb0d6d3aae79fa469e73e2b0d8a": {
+      "files": {
+        ".github/actions/rust-cache/action.yml": {
+          "mode": "100644",
+          "oid": "ba252be8841d73f6bbb0b32a0968090ebf511fb2",
+          "type": "blob"
+        },
+        ".github/ci/Dockerfile": {
+          "mode": "100644",
+          "oid": "f6155a2bec126fb2168bea1a7ef123b252a64127",
+          "type": "blob"
+        },
+        ".github/scripts/apple_release.py": {
+          "mode": "100644",
+          "oid": "0d6ed09622dc4e9415763adb2eb5daa68222438e",
+          "type": "blob"
+        },
+        ".github/scripts/bundle_codex_release.py": {
+          "mode": "100644",
+          "oid": "d9d8aa0b08f9d9d99d5431fb2cfd62de41192726",
+          "type": "blob"
+        },
+        ".github/scripts/check-apt-mirror.py": {
+          "mode": "100644",
+          "oid": "db6a70a9a466357f05cc3ab9b52e3fd5ab013fa4",
+          "type": "blob"
+        },
+        ".github/scripts/fixtures/phase-v1.36.0-head.txt": {
+          "mode": "100644",
+          "oid": "9e74d822072b1006463bd4e6e663ceef5c8b6bdb",
+          "type": "blob"
+        },
+        ".github/scripts/fixtures/phase-v1.36.0.json": {
+          "mode": "100644",
+          "oid": "035dfc3cccca4a30a1207dbb98b6343f03cb4b76",
+          "type": "blob"
+        },
+        ".github/scripts/install-ci-deps.sh": {
+          "mode": "100644",
+          "oid": "07fe128b4e38e7bae0c18a5ab995023e15ce3b04",
+          "type": "blob"
+        },
+        ".github/scripts/phase.py": {
+          "mode": "100644",
+          "oid": "9312c22b5c35db5b0938b30c4a78ef46a9ddb366",
+          "type": "blob"
+        },
+        ".github/scripts/post_release_codex_adoption.py": {
+          "mode": "100644",
+          "oid": "d26ceba79bee86a6cf7c11447acb4b600d746171",
+          "type": "blob"
+        },
+        ".github/scripts/pr_smoke.py": {
+          "mode": "100644",
+          "oid": "8d664f4e696ad7f6baf7dd539206de0d8e754dc1",
+          "type": "blob"
+        },
+        ".github/scripts/publish.sh": {
+          "mode": "100644",
+          "oid": "f42cf8d89e709cc7ae8a62b12de1ca62c141a2f3",
+          "type": "blob"
+        },
+        ".github/scripts/release.py": {
+          "mode": "100644",
+          "oid": "2539608e49c923dfe6e88e1ede0c75f94c1251b6",
+          "type": "blob"
+        },
+        ".github/scripts/runner-gh.sh": {
+          "mode": "100644",
+          "oid": "e53a9610ab64fede34a004cd4dc31664ed3ac835",
+          "type": "blob"
+        },
+        ".github/scripts/runner-rust.sh": {
+          "mode": "100644",
+          "oid": "5c4b606f38dd725033127e97061e38fd9e8937de",
+          "type": "blob"
+        },
+        ".github/scripts/stage_codex_release.py": {
+          "mode": "100644",
+          "oid": "fb73f655219bc43b7c7cb057bac387b7e33f2436",
+          "type": "blob"
+        },
+        ".github/scripts/test_apple_release.py": {
+          "mode": "100644",
+          "oid": "3e46ee459ebf7eb51c0ce44561bd50dd30a1eb53",
+          "type": "blob"
+        },
+        ".github/scripts/test_ci_images.py": {
+          "mode": "100644",
+          "oid": "ee05c1d5e826de040be1ae92b0864709760c4c38",
+          "type": "blob"
+        },
+        ".github/scripts/test_phase.py": {
+          "mode": "100644",
+          "oid": "1db7c2dee5c600be93e013033ce62056f182868e",
+          "type": "blob"
+        },
+        ".github/scripts/test_post_release_codex_adoption.py": {
+          "mode": "100644",
+          "oid": "8b3ba22f724539547e7fdf31fdc3454ab623ff00",
+          "type": "blob"
+        },
+        ".github/scripts/test_publish.py": {
+          "mode": "100644",
+          "oid": "83452e4676d1006fdde733d0b78d7f490f80c89b",
+          "type": "blob"
+        },
+        ".github/scripts/test_release.py": {
+          "mode": "100644",
+          "oid": "314ecd1f74d45895e01a9a7775ae7168defcb9ce",
+          "type": "blob"
+        },
+        ".github/scripts/test_release_inputs.py": {
+          "mode": "100644",
+          "oid": "c8ffa78c0f6fec760534842a2d113be789cc3076",
+          "type": "blob"
+        },
+        ".github/scripts/test_workflows.py": {
+          "mode": "100644",
+          "oid": "1fd0b687890169f14354d9cf449a1ee3fc5742ed",
+          "type": "blob"
+        },
+        ".github/workflows/ci-images.yml": {
+          "mode": "100644",
+          "oid": "97023ad5c5eed9b37906b077cc53e664a00bbee1",
+          "type": "blob"
+        },
+        ".github/workflows/macos-file-events.yml": {
+          "mode": "100644",
+          "oid": "090607388a8b17b4f1dc7da7e15964df809d7296",
+          "type": "blob"
+        },
+        ".github/workflows/phase-checks.yml": {
+          "mode": "100644",
+          "oid": "0c467a643cd2fe852f52009e44cf636c3f7293c2",
+          "type": "blob"
+        },
+        ".github/workflows/prepare-release.yml": {
+          "mode": "100644",
+          "oid": "fb6fbdd6861b4f0575572c81aeebc0b1281ffdda",
+          "type": "blob"
+        },
+        ".github/workflows/release-checks.yml": {
+          "mode": "100644",
+          "oid": "658e0e700deae13e5b4940135259566872325748",
+          "type": "blob"
+        },
+        ".github/workflows/release-preview.yml": {
+          "mode": "100644",
+          "oid": "9f273b9c6b563f86a2daf5f7b67c21c10d300580",
+          "type": "blob"
+        },
+        ".github/workflows/release.yml": {
+          "mode": "100644",
+          "oid": "bb3eb37c89ad069078390eb709b96f9f002d1970",
+          "type": "blob"
+        },
+        ".github/workflows/workflow-handoffs.yml": {
+          "mode": "100644",
+          "oid": "e4dcf06fc162ea4545e9ac68273b71390270f4d1",
+          "type": "blob"
+        },
+        "Cargo.lock": {
+          "mode": "100644",
+          "oid": "3682ff3d1eb725c78585e8c961e076b3f2cac08b",
+          "type": "blob"
+        }
+      },
+      "tree": "d3b18d2270d1bfd75af39718ad83e355b6029c26"
+    },
+    "9364ce76bb4c81d827d8e2d71e71e262a5422dd4": {
+      "files": {
+        ".github/actions/rust-cache/action.yml": {
+          "mode": "100644",
+          "oid": "ba252be8841d73f6bbb0b32a0968090ebf511fb2",
+          "type": "blob"
+        },
+        ".github/ci/Dockerfile": {
+          "mode": "100644",
+          "oid": "0d050c12948a9c5537417ce841af5671c869499d",
+          "type": "blob"
+        },
+        ".github/scripts/apple_release.py": {
+          "mode": "100644",
+          "oid": "0d6ed09622dc4e9415763adb2eb5daa68222438e",
+          "type": "blob"
+        },
+        ".github/scripts/bundle_codex_release.py": {
+          "mode": "100644",
+          "oid": "d9d8aa0b08f9d9d99d5431fb2cfd62de41192726",
+          "type": "blob"
+        },
+        ".github/scripts/check-apt-mirror.py": {
+          "mode": "100644",
+          "oid": "db6a70a9a466357f05cc3ab9b52e3fd5ab013fa4",
+          "type": "blob"
+        },
+        ".github/scripts/fixtures/phase-v1.36.0-head.txt": {
+          "mode": "100644",
+          "oid": "9e74d822072b1006463bd4e6e663ceef5c8b6bdb",
+          "type": "blob"
+        },
+        ".github/scripts/fixtures/phase-v1.36.0.json": {
+          "mode": "100644",
+          "oid": "035dfc3cccca4a30a1207dbb98b6343f03cb4b76",
+          "type": "blob"
+        },
+        ".github/scripts/install-ci-deps.sh": {
+          "mode": "100644",
+          "oid": "07fe128b4e38e7bae0c18a5ab995023e15ce3b04",
+          "type": "blob"
+        },
+        ".github/scripts/phase.py": {
+          "mode": "100644",
+          "oid": "9312c22b5c35db5b0938b30c4a78ef46a9ddb366",
+          "type": "blob"
+        },
+        ".github/scripts/post_release_codex_adoption.py": {
+          "mode": "100644",
+          "oid": "d26ceba79bee86a6cf7c11447acb4b600d746171",
+          "type": "blob"
+        },
+        ".github/scripts/pr_smoke.py": {
+          "mode": "100644",
+          "oid": "c91f1fd1cc9e6196a2e3d5c31bb26bbf8a0acd33",
+          "type": "blob"
+        },
+        ".github/scripts/publish.sh": {
+          "mode": "100644",
+          "oid": "f42cf8d89e709cc7ae8a62b12de1ca62c141a2f3",
+          "type": "blob"
+        },
+        ".github/scripts/release.py": {
+          "mode": "100644",
+          "oid": "2539608e49c923dfe6e88e1ede0c75f94c1251b6",
+          "type": "blob"
+        },
+        ".github/scripts/runner-gh.sh": {
+          "mode": "100644",
+          "oid": "e53a9610ab64fede34a004cd4dc31664ed3ac835",
+          "type": "blob"
+        },
+        ".github/scripts/runner-rust.sh": {
+          "mode": "100644",
+          "oid": "5c4b606f38dd725033127e97061e38fd9e8937de",
+          "type": "blob"
+        },
+        ".github/scripts/stage_codex_release.py": {
+          "mode": "100644",
+          "oid": "fb73f655219bc43b7c7cb057bac387b7e33f2436",
+          "type": "blob"
+        },
+        ".github/scripts/test_apple_release.py": {
+          "mode": "100644",
+          "oid": "3e46ee459ebf7eb51c0ce44561bd50dd30a1eb53",
+          "type": "blob"
+        },
+        ".github/scripts/test_ci_images.py": {
+          "mode": "100644",
+          "oid": "9e082efe181a5c30246e3ca857eba31ecfb77913",
+          "type": "blob"
+        },
+        ".github/scripts/test_phase.py": {
+          "mode": "100644",
+          "oid": "1db7c2dee5c600be93e013033ce62056f182868e",
+          "type": "blob"
+        },
+        ".github/scripts/test_post_release_codex_adoption.py": {
+          "mode": "100644",
+          "oid": "8b3ba22f724539547e7fdf31fdc3454ab623ff00",
+          "type": "blob"
+        },
+        ".github/scripts/test_publish.py": {
+          "mode": "100644",
+          "oid": "83452e4676d1006fdde733d0b78d7f490f80c89b",
+          "type": "blob"
+        },
+        ".github/scripts/test_release.py": {
+          "mode": "100644",
+          "oid": "314ecd1f74d45895e01a9a7775ae7168defcb9ce",
+          "type": "blob"
+        },
+        ".github/scripts/test_release_inputs.py": {
+          "mode": "100644",
+          "oid": "c8ffa78c0f6fec760534842a2d113be789cc3076",
+          "type": "blob"
+        },
+        ".github/scripts/test_workflows.py": {
+          "mode": "100644",
+          "oid": "59bb88842fb016fa39141ecadd73205a36173716",
+          "type": "blob"
+        },
+        ".github/scripts/tix_event.py": {
+          "mode": "100644",
+          "oid": "e685c347571c45b27bdf73affd6e75393aa0f34a",
+          "type": "blob"
+        },
+        ".github/scripts/tix_shadow.py": {
+          "mode": "100644",
+          "oid": "49f83742fa23dd88af934569c804b4efec05d149",
+          "type": "blob"
+        },
+        ".github/workflows/ci-images.yml": {
+          "mode": "100644",
+          "oid": "490e44d2709c728d3c2c3d2f84eb57d9b0fc4e41",
+          "type": "blob"
+        },
+        ".github/workflows/macos-file-events.yml": {
+          "mode": "100644",
+          "oid": "090607388a8b17b4f1dc7da7e15964df809d7296",
+          "type": "blob"
+        },
+        ".github/workflows/phase-checks.yml": {
+          "mode": "100644",
+          "oid": "d2ad239c37e269e887f238f16172eeacd258d4be",
+          "type": "blob"
+        },
+        ".github/workflows/prepare-release.yml": {
+          "mode": "100644",
+          "oid": "fb6fbdd6861b4f0575572c81aeebc0b1281ffdda",
+          "type": "blob"
+        },
+        ".github/workflows/release-checks.yml": {
+          "mode": "100644",
+          "oid": "68bdd3449dbfdd833fc3154b9e4a50584a2f505f",
+          "type": "blob"
+        },
+        ".github/workflows/release-preview.yml": {
+          "mode": "100644",
+          "oid": "9f273b9c6b563f86a2daf5f7b67c21c10d300580",
+          "type": "blob"
+        },
+        ".github/workflows/release.yml": {
+          "mode": "100644",
+          "oid": "bb3eb37c89ad069078390eb709b96f9f002d1970",
+          "type": "blob"
+        },
+        ".github/workflows/tix-shadow.yml": {
+          "mode": "100644",
+          "oid": "728bdf701e0396ac19cdc565ab513ab3b67acbe4",
+          "type": "blob"
+        },
+        ".github/workflows/workflow-handoffs.yml": {
+          "mode": "100644",
+          "oid": "b4482dc2ff8922c04da2cde0b4cf71c60b82978d",
+          "type": "blob"
+        },
+        "Cargo.lock": {
+          "mode": "100644",
+          "oid": "3682ff3d1eb725c78585e8c961e076b3f2cac08b",
+          "type": "blob"
+        }
+      },
+      "tree": "2858ea5b38e97bcca26bdad7bdca2fbce7b822e9"
+    },
+    "d39cfb5387ab2cc3895eca726dbf9bb5b8f67023": {
+      "files": {
+        ".github/actions/rust-cache/action.yml": {
+          "mode": "100644",
+          "oid": "ba252be8841d73f6bbb0b32a0968090ebf511fb2",
+          "type": "blob"
+        },
+        ".github/ci/Dockerfile": {
+          "mode": "100644",
+          "oid": "f6155a2bec126fb2168bea1a7ef123b252a64127",
+          "type": "blob"
+        },
+        ".github/scripts/apple_release.py": {
+          "mode": "100644",
+          "oid": "0d6ed09622dc4e9415763adb2eb5daa68222438e",
+          "type": "blob"
+        },
+        ".github/scripts/bundle_codex_release.py": {
+          "mode": "100644",
+          "oid": "d9d8aa0b08f9d9d99d5431fb2cfd62de41192726",
+          "type": "blob"
+        },
+        ".github/scripts/check-apt-mirror.py": {
+          "mode": "100644",
+          "oid": "db6a70a9a466357f05cc3ab9b52e3fd5ab013fa4",
+          "type": "blob"
+        },
+        ".github/scripts/fixtures/phase-v1.36.0-head.txt": {
+          "mode": "100644",
+          "oid": "9e74d822072b1006463bd4e6e663ceef5c8b6bdb",
+          "type": "blob"
+        },
+        ".github/scripts/fixtures/phase-v1.36.0.json": {
+          "mode": "100644",
+          "oid": "035dfc3cccca4a30a1207dbb98b6343f03cb4b76",
+          "type": "blob"
+        },
+        ".github/scripts/install-ci-deps.sh": {
+          "mode": "100644",
+          "oid": "07fe128b4e38e7bae0c18a5ab995023e15ce3b04",
+          "type": "blob"
+        },
+        ".github/scripts/phase.py": {
+          "mode": "100644",
+          "oid": "9312c22b5c35db5b0938b30c4a78ef46a9ddb366",
+          "type": "blob"
+        },
+        ".github/scripts/post_release_codex_adoption.py": {
+          "mode": "100644",
+          "oid": "d26ceba79bee86a6cf7c11447acb4b600d746171",
+          "type": "blob"
+        },
+        ".github/scripts/pr_smoke.py": {
+          "mode": "100644",
+          "oid": "8d664f4e696ad7f6baf7dd539206de0d8e754dc1",
+          "type": "blob"
+        },
+        ".github/scripts/publish.sh": {
+          "mode": "100644",
+          "oid": "f42cf8d89e709cc7ae8a62b12de1ca62c141a2f3",
+          "type": "blob"
+        },
+        ".github/scripts/release.py": {
+          "mode": "100644",
+          "oid": "2539608e49c923dfe6e88e1ede0c75f94c1251b6",
+          "type": "blob"
+        },
+        ".github/scripts/runner-gh.sh": {
+          "mode": "100644",
+          "oid": "e53a9610ab64fede34a004cd4dc31664ed3ac835",
+          "type": "blob"
+        },
+        ".github/scripts/runner-rust.sh": {
+          "mode": "100644",
+          "oid": "5c4b606f38dd725033127e97061e38fd9e8937de",
+          "type": "blob"
+        },
+        ".github/scripts/stage_codex_release.py": {
+          "mode": "100644",
+          "oid": "fb73f655219bc43b7c7cb057bac387b7e33f2436",
+          "type": "blob"
+        },
+        ".github/scripts/test_apple_release.py": {
+          "mode": "100644",
+          "oid": "3e46ee459ebf7eb51c0ce44561bd50dd30a1eb53",
+          "type": "blob"
+        },
+        ".github/scripts/test_ci_images.py": {
+          "mode": "100644",
+          "oid": "ee05c1d5e826de040be1ae92b0864709760c4c38",
+          "type": "blob"
+        },
+        ".github/scripts/test_phase.py": {
+          "mode": "100644",
+          "oid": "1db7c2dee5c600be93e013033ce62056f182868e",
+          "type": "blob"
+        },
+        ".github/scripts/test_post_release_codex_adoption.py": {
+          "mode": "100644",
+          "oid": "8b3ba22f724539547e7fdf31fdc3454ab623ff00",
+          "type": "blob"
+        },
+        ".github/scripts/test_publish.py": {
+          "mode": "100644",
+          "oid": "83452e4676d1006fdde733d0b78d7f490f80c89b",
+          "type": "blob"
+        },
+        ".github/scripts/test_release.py": {
+          "mode": "100644",
+          "oid": "314ecd1f74d45895e01a9a7775ae7168defcb9ce",
+          "type": "blob"
+        },
+        ".github/scripts/test_release_inputs.py": {
+          "mode": "100644",
+          "oid": "c8ffa78c0f6fec760534842a2d113be789cc3076",
+          "type": "blob"
+        },
+        ".github/scripts/test_workflows.py": {
+          "mode": "100644",
+          "oid": "7bc6ab7e925afad68d8467c1b43ec4aba25df5bc",
+          "type": "blob"
+        },
+        ".github/workflows/ci-images.yml": {
+          "mode": "100644",
+          "oid": "97023ad5c5eed9b37906b077cc53e664a00bbee1",
+          "type": "blob"
+        },
+        ".github/workflows/macos-file-events.yml": {
+          "mode": "100644",
+          "oid": "090607388a8b17b4f1dc7da7e15964df809d7296",
+          "type": "blob"
+        },
+        ".github/workflows/phase-checks.yml": {
+          "mode": "100644",
+          "oid": "f06efade30b7c150c86af77373cd98971709905a",
+          "type": "blob"
+        },
+        ".github/workflows/prepare-release.yml": {
+          "mode": "100644",
+          "oid": "fb6fbdd6861b4f0575572c81aeebc0b1281ffdda",
+          "type": "blob"
+        },
+        ".github/workflows/release-checks.yml": {
+          "mode": "100644",
+          "oid": "658e0e700deae13e5b4940135259566872325748",
+          "type": "blob"
+        },
+        ".github/workflows/release-preview.yml": {
+          "mode": "100644",
+          "oid": "9f273b9c6b563f86a2daf5f7b67c21c10d300580",
+          "type": "blob"
+        },
+        ".github/workflows/release.yml": {
+          "mode": "100644",
+          "oid": "bb3eb37c89ad069078390eb709b96f9f002d1970",
+          "type": "blob"
+        },
+        ".github/workflows/workflow-handoffs.yml": {
+          "mode": "100644",
+          "oid": "e4dcf06fc162ea4545e9ac68273b71390270f4d1",
+          "type": "blob"
+        },
+        "Cargo.lock": {
+          "mode": "100644",
+          "oid": "3682ff3d1eb725c78585e8c961e076b3f2cac08b",
+          "type": "blob"
+        }
+      },
+      "tree": "9903c40a010e596e2e6f7a9b7fce771a2d7e857c"
+    }
+  },
+  "cost_rates": {
+    "gap": "Approved hardware depreciation, power meters, maintenance, reserved capacity, and CAD FX rates are not supplied.",
+    "rates": null
+  },
+  "release_v1_51_0": {
+    "assets": [
+      {
+        "digest": "sha256:d8657f9aea2a2ba785ef7c1e7295e89bc829405c1c5762d9ae6904b29e9ec8dd",
+        "name": "tix-aarch64-apple-darwin",
+        "size": 23930240
+      },
+      {
+        "digest": "sha256:b451981f66be9a23c94dfa3ef122c62e8cf121c8cc3341a8c8b16c58dc5868d5",
+        "name": "tix-aarch64-unknown-linux-gnu",
+        "size": 30083752
+      },
+      {
+        "digest": "sha256:e5c17c0d6cb6cf83dcb2d40b1c92886240bcbdbaabf1689f95ef22e746c6cab3",
+        "name": "tix-agent-turn.zip",
+        "size": 883305
+      },
+      {
+        "digest": "sha256:a0b60c2e272c4c41d254d1f0e6122925d2d933451a62110d11a00393e0735246",
+        "name": "tix-macos-developer-id.zip",
+        "size": 19686698
+      },
+      {
+        "digest": "sha256:e85bdca24d15c4393a53648cbcabe74a639b898a84e99acc9b36962840d9df8a",
+        "name": "tix-x86_64-apple-darwin",
+        "size": 26460736
+      },
+      {
+        "digest": "sha256:3832989556874cf66f6ad53993ea31dcd44ca1d3fa0e680f0c564ceea63bf4e6",
+        "name": "tix-x86_64-unknown-linux-gnu",
+        "size": 33509744
+      }
+    ],
+    "created_at": "2026-12-24T13:16:43Z",
+    "published_at": "2026-12-24T16:20:50Z",
+    "tag": "v1.51.0",
+    "target_commitish": "9364ce76bb4c81d827d8e2d71e71e262a5422dd4"
+  },
+  "runners": {
+    "bel_ci": {
+      "gap": "Organization runner API returned HTTP 403 and bel-ci supervisor config is not readable from this host.",
+      "job_limits": null,
+      "runner_version": null
+    },
+    "laptop_ci": {
+      "architecture": "arm64",
+      "discovery_seconds": 300,
+      "job_limits": {
+        "linux-arm64": 4,
+        "macos": 4
+      },
+      "max_ready_listeners": 32,
+      "platform": "darwin",
+      "poll_seconds": 10,
+      "runner_sha256": {
+        "linux-arm64": "670adb2f268fe21dcbb58b3db0e0aa9d5b3bddfe2c651481336e561ff86de945",
+        "linux-x64": "baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40",
+        "osx-arm64": "25a065af409ffa317ab4d5a3b614dd15fc9c40f2172bc1b35a1b1258e919a388"
+      },
+      "runner_version": "2.338.2",
+      "supervisor_cpu_count": 16,
+      "supervisor_memory_mib": 16384,
+      "tart_version": "2.40.1"
+    }
+  },
+  "schema_version": 1,
+  "toolchains": {
+    "gap": "Live apt-get and npm installs during job execution were not frozen as lock digests.",
+    "mutable_packages": null,
+    "v1_51_0": {
+      "dockerfile_base_images": [
+        "rust:1.100.1-slim-bookworm@sha256:e7e97f5b70b6b2ddad4aa07a235d2cf56863618ea254483aebf9e93fbac6f3bc",
+        "node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070",
+        "ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391"
+      ],
+      "gh_cli": "2.106.0",
+      "lean4": "4.36.0",
+      "rdflib": "7.4.0",
+      "rust_toolchain": "1.100.1",
+      "sccache": "0.21.0",
+      "worker_build": "0.9.0",
+      "wrangler": "4.170.0"
+    }
+  }
+}

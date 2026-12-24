@@ -1568,7 +1568,9 @@ tx:history tx:includes tx:ciQueueTelemetryChange .
 
 tx:ciQueueTelemetryChange a tx:PullRequest ;
     tx:number 780 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:348b5fd3993f377784ef7bb9c5c347c867b6ccb5 ;
+    tx:mergedAt "2026-12-24T19:37:23Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/780> ;
     rdfs:label "feat(ci): add project CI queue telemetry and capacity qualification" ;
     tx:workItem "MCI-05" ;
@@ -1597,3 +1599,30 @@ tx:sanitizeCiQueueTelemetry a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/migrations/0163_ticket_ci_request_recorded_at.sql>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/dispatch.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/receipt/tests.rs> .
+
+tx:history tx:includes tx:mci03LiveEvidenceChange .
+
+tx:mci03LiveEvidenceChange a tx:PullRequest ;
+    tx:number 781 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/781> ;
+    rdfs:label "docs(ci): capture live release telemetry, billing and toolchain pins" ;
+    tx:workItem "MCI-03" ;
+    tx:follows tx:historicalCancellationAuditChange, tx:agyPathPolicyChange, tx:ciQueueTelemetryChange ;
+    tx:affects tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Store sanitized MCI-03 live v1.51.0 release runs, case-study runner telemetry, December 2026 Actions billing usage, and pinned Git/toolchain manifests under docs/ci-migration/evidence/ without changing frozen historical/ CSVs. Add evidence.py, test_evidence.py, and evidence.md, and link evidence.md from historical.md. Record 20 case-study telemetry rows (9 linux-arm64 and 11 macos-arm64, correcting comment 4138's manual 8/12 tally via primary CSV join), 4 live attempts and 91 job rows across runs 51585022772, 51590943472, and 51592902277 (16 carried-forward results excluded on 51592902277 attempt 2; 11047 s merge-to-publish; 20495 assigned job seconds; job 159436772517 proving GitHub timestamp ambiguity), 26 billing rows (net 0.0 USD; 803.516070369 GBh storage Dec 18-24), and pins.json with 33/33/36 verified Git blobs for d39cfb53, 6e62997b, and 9364ce76 (using supervisor_cpu_count/supervisor_memory_mib budgets sorted canonically). Fix _git in evidence.py to run at the repository root so relative pathspecs match, validate billing arithmetic (gross - discount == net), and enforce exact evidence file set and SHA-256 verification against evidence.md. Keep bel-ci capacity, bel-ci runner version, mutable packages, and cost rates null with explicit gaps. Also reconcile PR 779 (e4718d9c) and PR 780 (348b5fd3) merge metadata and drop two reciprocal rdfs:seeAlso triples in ci-verification.ttl to preserve the 10240-statement specification limit." ;
+    tx:verification "75 tests passed with PyYAML (/Users/newuser/.pyenv/versions/3.14.5/bin/python3 -B -m unittest discover -s docs/ci-migration), including billing arithmetic, tamper detection, missing/extra file checks, and sorted pins.json digest 9cf5c54f185886c8ec99117c1035b460c28f3b974e0d16aee56fd21a0dca69da. Claude Code Opus 5.6 auto-mode reviews: v1 REQUEST_CHANGES (2 blocking resolved), v2 APPROVE (3 advisories resolved). repository_ontology passed (8 passed, 1 ignored)." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51494735589>,
+        <https://github.com/Epiphytic/tixology/actions/runs/51505053660>,
+        <https://github.com/Epiphytic/tixology/actions/runs/51585022772>,
+        <https://github.com/Epiphytic/tixology/actions/runs/51590943472>,
+        <https://github.com/Epiphytic/tixology/actions/runs/51592902277>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/evidence.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_evidence.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/evidence.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/historical.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/evidence/billing_2026_12.csv>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/evidence/case_study_telemetry.csv>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/evidence/live_attempts.csv>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/evidence/live_jobs.csv>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/evidence/pins.json> .

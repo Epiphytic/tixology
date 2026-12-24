@@ -126,3 +126,5 @@ sampled attempt. Preserve source digests in any derived event records.
 This capture performs read-only API requests. The isolated workload trials,
 listener telemetry, rate ledger and verified-install observations are still
 outstanding. No cutover decision follows from these historical results.
+See [evidence.md](evidence.md) for the separate live v1.51.0 observations,
+case-study runner telemetry, billing ledger, and toolchain pins.
