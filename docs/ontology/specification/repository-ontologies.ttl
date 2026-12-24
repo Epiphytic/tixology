@@ -267,15 +267,44 @@ tx:repositoryCodePerformance a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_performance_budgets.py> .
 
 tx:repositoryCodeSearchBenchmark a tx:Capability ;
-    rdfs:label "Compare ranked code search and Semble" ;
-    rdfs:comment "Compare fixed cases on one disposable revision. Report top-five recall, line accuracy, cold and warm latency, and eligibility by query type." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/code_search_benchmark.py> ;
+    rdfs:label "Compare ranked code search, Semble, and ripgrep" ;
+    rdfs:comment "Compare fixed cases on one disposable revision with qa/code_search_benchmark.py for legacy v2 checks and qa/code_search_comparative_benchmark.py for live comparative checks across tix, semble, and rg. Report exact match, top-five recall, MRR, NDCG@5, precision@5, true negative rate, output bytes, estimated tokens, cold latency, and warm p50/p95 latency across dev and held-out query sets. Measure unified search parity across SQLite and local workerd. Use crates/code-search/src/benchmark.rs for shared metric and schema logic. Publish canonical results in docs/benchmarks/code-search.json and docs/benchmarks/code-search.md with commit-tagged progression history. Every search or ontology improvement ticket and PR must run qa/code_search_comparative_benchmark.py --update-published and preserve earlier history rows." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/code_search_benchmark.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/code_search_comparative_benchmark.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/src/benchmark.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/code-search.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/code-search.md> ;
     tx:partOf tx:repositoryCodePerformance ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_search_benchmark.py> .
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_search_benchmark.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_search_comparative_benchmark.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/tests/benchmark_metrics.rs> .
+
+tx:repositoryCodeSearchTelemetry a tx:Capability ;
+    rdfs:label "Record bounded privacy-safe search telemetry" ;
+    rdfs:comment "Record bounded local search telemetry events under the Git directory when enabled in .tixology/code-search.json. Log query metadata, ranking score breakdowns, returned top-k paths, estimated token counts, latency, and query refinement signals within configured event and byte limits. Omit secrets and file contents. Keep the telemetry module WASM-compatible in crates/code-search/src/telemetry.rs and expose controls through tix code telemetry and --no-telemetry." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/src/telemetry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/src/rank.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/improver_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/search.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/knowledge.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.tixology/code-search.json> ;
+    tx:partOf tx:repositoryCodeSearch ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/tests/telemetry_and_improver.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/improver_cli.rs> .
+
+tx:repositoryCodeSearchImprover a tx:Capability ;
+    rdfs:label "Run the self-stopping Code Search Improver" ;
+    rdfs:comment "Analyze bounded telemetry on an optional configured interval in .tixology/code-search.json to propose generalizable search improvements. Enforce the anti-overfitting gate to reject query-specific tuning. Require a proof gate with before/after measurements, held-out non-regression, and an updated published benchmark report with preserved progression history. Check for duplicate tickets with tix list before filing work with tix add. Shut off both telemetry and the improver automatically after the configured no-improvement threshold (default 6 consecutive runs)." ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/src/improver.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/improver_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.tixology/code-search.json> ;
+    tx:partOf tx:repositoryCodeSearch ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/tests/telemetry_and_improver.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/improver_cli.rs> .
 
 tx:repositoryCodeSearchGuidance a tx:Capability ;
     rdfs:label "Guide agent code and ontology search" ;
-    rdfs:comment "Agent skills and execution briefs direct agents to run tix code search for compact local code and capability discovery and tix search (including /spec/repository/) for server-side ontology and work discovery before planning or writing new code, using Semble and Grep as complements. The local qualification script remains available for explicit v2 manifest checks." ;
+    rdfs:comment "Agent skills (code-search, tix-knowledge, record-findings) and execution briefs direct agents to run tix code search for local discovery and tix search (including /spec/repository/) for server-side ontology and work discovery before planning or writing code. Use Semble and Grep as complements. The guidance documents .tixology/code-search.json, bounded telemetry, the optional Code Search Improver, the mandatory proof gate, automatic 6-run dual shutoff, and the required update to docs/benchmarks/code-search.json and docs/benchmarks/code-search.md for search and ontology improvements. The local qualification script remains available for explicit v2 manifest checks." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/code-search/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/tix-knowledge/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,

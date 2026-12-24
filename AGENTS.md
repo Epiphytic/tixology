@@ -175,6 +175,17 @@ exhaustive literal searches across the whole repository. Pass
 `--strict-manifest` to `tix code search` only when you explicitly require the
 verified v2 `docs/ontology/code/manifest/root.json` index.
 
+`.tixology/code-search.json` enables bounded, privacy-safe search debug
+telemetry (`tix code telemetry`) and the optional self-stopping Code Search
+Improver (`tix code improver`). The improver enforces an anti-overfitting gate,
+mandatory before/after proof without held-out regression, and automatic dual
+shutoff after 6 consecutive no-improvement runs. Published comparative benchmark
+results are tracked in `docs/benchmarks/code-search.md` and
+`docs/benchmarks/code-search.json`; every search or ontology improvement ticket
+and PR must re-run `python3 -B qa/code_search_comparative_benchmark.py
+--update-published` and preserve previous commit-tagged rows in the progression
+history table.
+
 ## Branch finishing preference
 
 After successful verification, always push the feature branch and create a

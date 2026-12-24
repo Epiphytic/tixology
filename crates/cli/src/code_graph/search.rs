@@ -102,6 +102,9 @@ pub(super) fn execute(options: &Options) -> Result<()> {
         return result.reason.map_or(Ok(()), Err);
     }
     let default_limit = if options.json { 20 } else { 8 };
+    let record_telemetry = !options.no_telemetry
+        && tixology_code_search::telemetry::workspace_telemetry_enabled(Path::new(".")).is_some();
+    let want_breakdown = options.explain || record_telemetry;
     let query_opts = tixology_code_search::QueryOptions {
         query: options.query.clone(),
         lang: options
@@ -112,8 +115,31 @@ pub(super) fn execute(options: &Options) -> Result<()> {
         kind: tixology_code_search::KindFilter::parse(&options.kind).unwrap_or_default(),
         limit: options.limit.unwrap_or(default_limit) as usize,
         excerpt: options.excerpt,
+        include_breakdown: want_breakdown,
     };
-    let response = tixology_code_search::search_workspace(Path::new("."), &query_opts);
+    let (mut response, used_soft_fallback) =
+        tixology_code_search::search_workspace_detailed(Path::new("."), &query_opts);
+    let telemetry_hits = if record_telemetry {
+        response
+            .results
+            .iter()
+            .map(|h| tixology_code_search::telemetry::TelemetryHit {
+                path: Some(h.path.clone()),
+                line: Some(h.line),
+                kind: h.kind.as_str().to_owned(),
+                language: Some(h.language.as_str().to_owned()),
+                score: h.score,
+                breakdown: h.score_breakdown.clone(),
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    if !options.explain {
+        for hit in &mut response.results {
+            hit.score_breakdown = None;
+        }
+    }
     let rendered = tixology_code_search::render_text(
         &response,
         tixology_code_search::FormatOptions {
@@ -121,6 +147,29 @@ pub(super) fn execute(options: &Options) -> Result<()> {
             excerpt: options.excerpt,
         },
     );
+    if record_telemetry {
+        tixology_code_search::telemetry::record_search_event(
+            Path::new("."),
+            "code_search",
+            &options.query,
+            "live",
+            tixology_code_search::telemetry::TelemetryFilters {
+                lang: options.lang.clone(),
+                path: options.path.clone(),
+                kind: Some(options.kind.clone()),
+                limit: query_opts.limit,
+                excerpt: options.excerpt,
+                completion: None,
+            },
+            response.elapsed_ms,
+            response.indexed_files,
+            response.total_matches,
+            response.results.len(),
+            rendered.len(),
+            used_soft_fallback,
+            telemetry_hits,
+        );
+    }
     print!("{rendered}");
     if response.status == tixology_code_search::SearchStatus::Unavailable {
         return Err(response

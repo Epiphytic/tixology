@@ -807,7 +807,9 @@ tx:history tx:includes tx:ontologyAndCodeSearchDiscoverabilityChange .
 
 tx:ontologyAndCodeSearchDiscoverabilityChange a tx:PullRequest ;
     tx:number 788 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:ded5c313499803db37b0d257e88719197be98862 ;
+    tx:mergedAt "2026-12-24T22:39:54Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/788> ;
     rdfs:label "Index RDF ontologies in unified search, add modular Rust code-search crate, and expand spec staging budget" ;
     tx:workItem "finding-b4456d58d07c736925190b65962648f68b98e1af8ecfb5230c3bf81f15ffe039" ;
@@ -838,3 +840,48 @@ tx:indexRdfOntologiesAndRustCodeSearch a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/Cargo.toml>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_index.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md> .
+
+tx:history tx:includes tx:codeSearchBenchmarkTelemetryImproverChange .
+
+tx:codeSearchBenchmarkTelemetryImproverChange a tx:Change ;
+    rdfs:label "Add comparative search benchmarks, bounded telemetry, and the self-stopping Code Search Improver" ;
+    tx:workItem "finding-4da9e318f51c42633f0798670ce49e7f8869f056d5464cc60b40c32be021363c" ;
+    tx:follows tx:ontologyAndCodeSearchDiscoverabilityChange ;
+    tx:affects tx:repositoryCodeSearch,
+        tx:repositoryCodeSearchBenchmark,
+        tx:repositoryCodeSearchTelemetry,
+        tx:repositoryCodeSearchImprover,
+        tx:repositoryCodeSearchGuidance ;
+    rdfs:comment "Add comparative search benchmark tooling (qa/code_search_comparative_benchmark.py, crates/code-search/src/benchmark.rs) covering tix, semble, and rg across dev and held-out query sets plus SQLite and local workerd unified search parity. Publish canonical artifacts in docs/benchmarks/code-search.json and docs/benchmarks/code-search.md with commit-tagged progression history. Add bounded privacy-safe telemetry (crates/code-search/src/telemetry.rs) and the optional self-stopping Code Search Improver (crates/code-search/src/improver.rs) with CLI wiring (crates/cli/src/code_graph/improver_cli.rs) and central config (.tixology/code-search.json). Update agent skills (code-search, tix-knowledge, record-findings), README, and AGENTS.md to document telemetry, improver proof gates, automatic 6-run dual shutoff, and required published benchmark updates. Reconcile PR #788 to merged at commit ded5c313499803db37b0d257e88719197be98862." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.tixology/code-search.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/src/benchmark.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/src/telemetry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/src/improver.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/src/rank.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/tests/benchmark_metrics.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/tests/telemetry_and_improver.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/improver_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/code_graph/search.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/knowledge.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/code_search_comparative_benchmark.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_code_search_comparative_benchmark.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/code-search.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/code-search.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/code-search/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/tix-knowledge/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/record-findings/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md> .
+
+tx:enforceAntiOverfittingAndDualShutoffForSearchImprover a tx:Decision ;
+    rdfs:label "Enforce generalizable improvements, mandatory proof gates, and 6-run dual shutoff" ;
+    tx:recordedIn tx:codeSearchBenchmarkTelemetryImproverChange ;
+    tx:affects tx:repositoryCodeSearchBenchmark,
+        tx:repositoryCodeSearchTelemetry,
+        tx:repositoryCodeSearchImprover,
+        tx:repositoryCodeSearchGuidance ;
+    rdfs:comment "Allow only generalizable search improvements and reject query-specific tuning. Require mandatory before/after measurements, held-out non-regression, and an updated published benchmark report (docs/benchmarks/code-search.json and docs/benchmarks/code-search.md) with preserved progression history. Shut off both telemetry and the improver automatically after 6 consecutive no-improvement runs by default." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.tixology/code-search.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/src/improver.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/tests/telemetry_and_improver.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/code_search_comparative_benchmark.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/code-search.md> .

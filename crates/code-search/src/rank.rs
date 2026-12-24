@@ -72,6 +72,8 @@ pub struct QueryOptions {
     pub kind: KindFilter,
     pub limit: usize,
     pub excerpt: bool,
+    #[serde(default)]
+    pub include_breakdown: bool,
 }
 
 impl QueryOptions {
@@ -83,8 +85,43 @@ impl QueryOptions {
             kind: KindFilter::All,
             limit: 8,
             excerpt: false,
+            include_breakdown: false,
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScoreBreakdown {
+    pub term_score: u32,
+    pub exact_name_bonus: u32,
+    pub exact_qualified_bonus: u32,
+    pub path_bonus: u32,
+    pub phrase_bonus: u32,
+    pub all_terms_bonus: u32,
+    pub impl_bonus: u32,
+    pub spec_bonus: u32,
+    pub penalty: u32,
+}
+
+impl ScoreBreakdown {
+    pub fn total(&self) -> u32 {
+        self.term_score
+            .saturating_add(self.exact_name_bonus)
+            .saturating_add(self.exact_qualified_bonus)
+            .saturating_add(self.path_bonus)
+            .saturating_add(self.phrase_bonus)
+            .saturating_add(self.all_terms_bonus)
+            .saturating_add(self.impl_bonus)
+            .saturating_add(self.spec_bonus)
+            .saturating_sub(self.penalty)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetailedSearchResult {
+    pub hits: Vec<SearchHit>,
+    pub total_matches: usize,
+    pub used_soft_fallback: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,6 +149,8 @@ pub struct SearchHit {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<String>,
     pub score: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub score_breakdown: Option<ScoreBreakdown>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub excerpt: Option<String>,
 }
@@ -172,9 +211,22 @@ impl PreparedQuery {
 
 /// Rank in-memory records deterministically against `options`.
 pub fn search_records(records: &[SearchRecord], options: &QueryOptions) -> (Vec<SearchHit>, usize) {
+    let detailed = search_records_detailed(records, options);
+    (detailed.hits, detailed.total_matches)
+}
+
+/// Rank in-memory records and return soft-AND fallback status plus optional score breakdowns.
+pub fn search_records_detailed(
+    records: &[SearchRecord],
+    options: &QueryOptions,
+) -> DetailedSearchResult {
     let query = PreparedQuery::from_raw(&options.query);
     if query.tokens.is_empty() && query.raw_lower.is_empty() {
-        return (Vec::new(), 0);
+        return DetailedSearchResult {
+            hits: Vec::new(),
+            total_matches: 0,
+            used_soft_fallback: false,
+        };
     }
     let limit = options.limit.clamp(1, 100);
     let path_filter = options
@@ -205,7 +257,8 @@ pub fn search_records(records: &[SearchRecord], options: &QueryOptions) -> (Vec<
         {
             continue;
         }
-        let (matched, score) = score_record(rec, &query, active_tokens);
+        let (matched, breakdown) = score_record_breakdown(rec, &query, active_tokens);
+        let score = breakdown.total();
         if matched == 0 || score == 0 {
             continue;
         }
@@ -222,6 +275,7 @@ pub fn search_records(records: &[SearchRecord], options: &QueryOptions) -> (Vec<
             capabilities: rec.capabilities.clone(),
             files: rec.files.clone(),
             score,
+            score_breakdown: options.include_breakdown.then_some(breakdown),
             excerpt: None,
         };
         if matched == active_tokens.len() {
@@ -231,6 +285,7 @@ pub fn search_records(records: &[SearchRecord], options: &QueryOptions) -> (Vec<
         }
     }
 
+    let used_soft_fallback = strict.is_empty() && !soft.is_empty();
     let mut chosen = if !strict.is_empty() { strict } else { soft };
     chosen.sort_by(|a, b| {
         b.score
@@ -239,13 +294,21 @@ pub fn search_records(records: &[SearchRecord], options: &QueryOptions) -> (Vec<
             .then_with(|| a.line.cmp(&b.line))
             .then_with(|| a.name.cmp(&b.name))
     });
-    let total = chosen.len();
+    let total_matches = chosen.len();
     chosen.truncate(limit);
-    (chosen, total)
+    DetailedSearchResult {
+        hits: chosen,
+        total_matches,
+        used_soft_fallback,
+    }
 }
 
-fn score_record(rec: &SearchRecord, q: &PreparedQuery, terms: &[String]) -> (usize, u32) {
-    let mut total: u32 = 0;
+fn score_record_breakdown(
+    rec: &SearchRecord,
+    q: &PreparedQuery,
+    terms: &[String],
+) -> (usize, ScoreBreakdown) {
+    let mut bd = ScoreBreakdown::default();
     let mut matched = 0usize;
 
     for term in terms {
@@ -271,7 +334,7 @@ fn score_record(rec: &SearchRecord, q: &PreparedQuery, terms: &[String]) -> (usi
         }
         if best > 0 {
             matched += 1;
-            total += best;
+            bd.term_score = bd.term_score.saturating_add(best);
         }
     }
 
@@ -297,35 +360,35 @@ fn score_record(rec: &SearchRecord, q: &PreparedQuery, terms: &[String]) -> (usi
                 .any(|f| f.to_ascii_lowercase().contains(&q.raw_lower)));
 
     if exact_name {
-        total += 400;
+        bd.exact_name_bonus = 400;
     } else if exact_qual {
-        total += 320;
+        bd.exact_qualified_bonus = 320;
     }
     if exact_file {
-        total += if rec.kind == RecordKind::File {
+        bd.path_bonus = if rec.kind == RecordKind::File {
             280
         } else {
             160
         };
     } else if path_prefix_match {
-        total += if rec.kind == RecordKind::File {
+        bd.path_bonus = if rec.kind == RecordKind::File {
             180
         } else {
             110
         };
     } else if path_contains_match {
-        total += 80;
+        bd.path_bonus = 80;
     }
 
     // Phrase match bonuses in signature / doc.
     if q.raw_lower.len() >= 4 && rec.signature.to_ascii_lowercase().contains(&q.raw_lower) {
-        total += 30;
+        bd.phrase_bonus = 30;
     } else if q.raw_lower.len() >= 4 && rec.doc.to_ascii_lowercase().contains(&q.raw_lower) {
-        total += 12;
+        bd.phrase_bonus = 12;
     }
 
     if matched == terms.len() && !terms.is_empty() {
-        total += 100;
+        bd.all_terms_bonus = 100;
     }
 
     // Prefer implementation code and specification capabilities over tests/history.
@@ -339,22 +402,22 @@ fn score_record(rec: &SearchRecord, q: &PreparedQuery, terms: &[String]) -> (usi
     let is_test_or_hist = is_test_or_history_path(&rec.path);
 
     if is_impl && !matches!(rec.kind, RecordKind::File) {
-        total += 45;
+        bd.impl_bonus = 45;
     } else if is_impl {
-        total += 25;
+        bd.impl_bonus = 25;
     } else if is_spec {
-        total += 40;
+        bd.spec_bonus = 40;
     } else if is_test_or_hist && !q.wants_tests && !q.wants_history {
-        total = total.saturating_sub(35);
+        bd.penalty = bd.penalty.saturating_add(35);
     }
 
     // Keep primary code symbols ahead of raw Markdown prose when scores are close.
     if rec.language == Language::Markdown && !q.wants_history {
-        total = total.saturating_sub(20);
+        bd.penalty = bd.penalty.saturating_add(20);
     }
 
     if matched == 0 && (exact_name || exact_file || path_prefix_match) {
         matched = 1;
     }
-    (matched, total)
+    (matched, bd)
 }

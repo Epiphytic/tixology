@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "telemetry": {
+    "enabled": true,
+    "max_events": 500,
+    "max_bytes": 1048576,
+    "top_k_logged": 5,
+    "refinement_window_secs": 120
+  },
+  "improver": {
+    "enabled": true,
+    "interval_seconds": 3600,
+    "no_improvement_threshold": 6,
+    "benchmark_json_path": "docs/benchmarks/code-search.json",
+    "benchmark_md_path": "docs/benchmarks/code-search.md",
+    "min_telemetry_events": 10,
+    "max_tickets_per_run": 2
+  }
+}
