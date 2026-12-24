@@ -54,3 +54,13 @@ class Baseline(unittest.TestCase):
             self.assertEqual({(r["run"], r["attempt"]) for r in rows}, expected)
         self.assertEqual(len(jobs), 1092)
         self.assertEqual(len({j["job"] for j in jobs}), len(jobs))
+
+    def test_retained_jobs_are_not_executed_twice(self):
+        from report import executions, read
+        jobs = read("jobs")
+        actual = executions(read("attempts"), jobs)
+        self.assertEqual(len(actual), 1092 - 200 - 216)
+        self.assertEqual(sum(duration(r) or 0 for r in actual
+                             if r["pool"] == "linux-x64"), 204452)
+        with self.assertRaises(ValueError):
+            executions(read("attempts"), [j for j in jobs if j["attempt"] != "1"])

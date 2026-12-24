@@ -23,7 +23,12 @@ observed. Every outcome group is sparse.
 
 There were 34 PR attempts (24 successes, eight cancellations, two failures)
 and 43 release attempts (13 successes, two cancellations, 28 failures).
-The observation tables retain all 1,092 job IDs. Exclude 200 skips and
+The observation tables retain all 1,092 job IDs. Partial
+release retries carry forward 216 non-skipped results with new job IDs.
+Exclude these from occupancy and start delays only after matching each
+pre-attempt start to an earlier attempt in the same run with identical
+stage, row, platform, interval and outcome. Stop on unmatched early starts.
+Exclude 200 skips and
 three cancelled rows with invalid intervals from duration estimates.
 For start delays use positive-duration jobs only. No clock correction was
 possible. Times are GitHub UTC at second resolution.
@@ -31,9 +36,9 @@ possible. Times are GitHub UTC at second resolution.
 | Lane and pool | Union busy seconds | Job seconds | Peak overlap | Start delay n | Median | p95 | Max |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | PR Linux ARM64 | 3515 | 3758 | 2 | 34 | 2 | 614 | 709 |
-| Release Linux ARM64 | 82158 | 265802 | 8 | 178 | 2 | 644 | 1060 |
-| Release Linux x64 | 176845 | 286171 | 7 | 296 | 1561 | 6134 | 7675 |
-| Release macOS ARM64 | 19339 | 67698 | 12 | 164 | 456 | 820 | 1092 |
+| Release Linux ARM64 | 82158 | 208183 | 4 | 178 | 2 | 644 | 1060 |
+| Release Linux x64 | 176845 | 204452 | 7 | 296 | 1561 | 6134 | 7675 |
+| Release macOS ARM64 | 19339 | 52360 | 4 | 164 | 456 | 820 | 1092 |
 
 Overlap counts simultaneous GitHub job intervals. Pool capacity, utilization
 fraction and eligibility-to-assignment delay remain unknown. Job creation

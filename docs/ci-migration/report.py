@@ -45,6 +45,25 @@ def read(name):
         return list(csv.DictReader(stream))
 
 
+def executions(attempts, jobs):
+    """Partial reruns reuse prior timestamps under fresh job IDs."""
+    starts = {(a["run"], a["attempt"]): a["start"] for a in attempts}
+    producers = {}
+    actual = []
+    for job in sorted(jobs, key=lambda j: int(j["attempt"])):
+        if job["outcome"] == "skipped":
+            continue
+        key = tuple(job[k] for k in ("run", "stage", "row", "pool", "start", "end", "outcome"))
+        start = starts[job["run"], job["attempt"]]
+        if job["start"] and start and job["start"] < start:
+            if key not in producers or int(producers[key]) >= int(job["attempt"]):
+                raise ValueError("no earlier producer for retained job")
+            continue
+        producers[key] = job["attempt"]
+        actual.append(job)
+    return actual
+
+
 def report():
     attempts = read("attempts")
     jobs = read("jobs")
@@ -53,6 +72,7 @@ def report():
         groups[job["run"], job["attempt"]].append(job)
     print("jobs", len(jobs), "unique", len({j["job"] for j in jobs}))
     print("invalid durations", Counter(j["outcome"] for j in jobs if duration(j) is None))
+    actual = executions(attempts, jobs)
     for lane in ("pr", "release"):
         batch = [a for a in attempts if a["lane"] == lane]
         final = {a["run"]: a for a in batch}
@@ -61,7 +81,7 @@ def report():
         for status in sorted({r["outcome"] for r in final.values()}):
             print(status, distribution([seconds(a["created"], a["end"])
                                         for a in final.values() if a["outcome"] == status]))
-        rows = [j for j in jobs if j["run"] in final and j["outcome"] != "skipped"]
+        rows = [j for j in actual if j["run"] in final]
         for pool in sorted({r["pool"] for r in rows}):
             subset = [r for r in rows if r["pool"] == pool]
             print(pool, occupancy(subset), "combined wait",
