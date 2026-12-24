@@ -33,8 +33,18 @@ pub enum Mode {
 
 #[derive(clap::Subcommand)]
 pub enum CodeCommand {
-    /// Search the current local code index
+    /// Search code symbols, files, and linked ontology capabilities in this checkout
     Search(search::Options),
+    /// Show live incremental code-search cache status and dirty hints
+    Status {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Record advisory edited file paths in the private worktree dirty log
+    Dirty {
+        #[arg(long = "path", required = true)]
+        paths: Vec<String>,
+    },
     /// Check or refresh the local code ontology
     Index {
         #[command(subcommand)]
@@ -71,6 +81,29 @@ impl CodeCommand {
                 rust_analyzer,
             } => (action, rust_analyzer),
             Self::Search(options) => return search::execute(options),
+            Self::Status { json } => {
+                let status = tixology_code_search::cache_status(Path::new("."))?;
+                if *json {
+                    println!(
+                        "{}",
+                        serde_json::to_string(&status).map_err(|e| e.to_string())?
+                    );
+                } else {
+                    println!(
+                        "cache={} files={} records={} dirty_hints={}",
+                        if status.present { "present" } else { "absent" },
+                        status.indexed_files,
+                        status.indexed_records,
+                        status.dirty_hints.len()
+                    );
+                }
+                return Ok(());
+            }
+            Self::Dirty { paths } => {
+                let written = tixology_code_search::record_dirty_paths(Path::new("."), paths)?;
+                println!("{written}");
+                return Ok(());
+            }
         };
         let checkout = std::env::current_dir().map_err(|e| e.to_string())?;
         let limits = bounds::Limits::CODE;

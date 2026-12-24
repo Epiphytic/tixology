@@ -97,7 +97,7 @@ fn current_sizes(
     }
     let hashes = proof["parts"]
         .as_array()
-        .filter(|p| p.len() <= 64)
+        .filter(|p| p.len() <= 128)
         .ok_or_else(invalid)?;
     let mut raw = String::new();
     for (index, hash) in hashes.iter().enumerate() {

@@ -1116,7 +1116,9 @@ python3 -B qa/rdf_staging_bounds.py --native crates/native/target/release/tixolo
 
 The greedy fixture packs 39 parts of 256 short statements, 24 parts of one
 48 KiB statement, and a 232-statement tail of 16 KiB. Together these reach
-64 parts, 2.5 MiB and 10,240 distinct statements. A signed read verifies every
+64 parts, 2.5 MiB and 10,240 distinct statements (the historical baseline
+measured below; current single-stage specification limits are 128 parts,
+5 MiB and 20,480 distinct statements). A signed read verifies every
 published byte. Traversal reaches depth two with 64 entities on the first
 page and one on the second. Depth three and page size 65 must fail.
 

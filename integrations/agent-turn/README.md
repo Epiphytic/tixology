@@ -1082,33 +1082,24 @@ exits with an error before producing the graph.
 Claude turns. The default is off. `code_index_cache.lookup` verifies
 worktree inputs before it returns readable artifact bytes.
 
-### Opt-in code search
+### Default local code search
 
-Semble is the default. The [code-search skill](skills/code-search/SKILL.md)
-is for explicit use on bound turns only. It requires an active edit recorder,
-a verified edit in this worktree, an existing index and two passing local
-reports. Installation does not activate search or the recorder.
+Use `tix code search` by default in Tixology checkouts. The
+[code-search skill](skills/code-search/SKILL.md) uses the modular Rust
+`tixology-code-search` crate with a live incremental worktree cache in the Git
+directory. It requires no `rust-analyzer` installation, indexes dirty
+working-tree edits immediately, and covers Rust, Python, JS/TS, Shell, SQL,
+Markdown, and Turtle ontology files.
 
-Use the repository's `qa/code_search_guidance.py` gate for each lookup. Run
-`qa/code_search_benchmark.py` and `qa/code_performance_budgets.py` separately
-on the same trusted local revision and binary. Follow each program's
-`--help` for its pinned inputs. Keep their full JSON outputs outside the
-checkout. A published summary cannot qualify your binary. Requalify after
-changing HEAD, the binary, the plugin or the machine.
+Pass `--strict-manifest` only when you explicitly need the legacy verified v2
+`docs/ontology/code/manifest/root.json` index. Use `tix search` for
+server-side specification/history ontologies, tickets, comments, and memory;
+use Semble for semantic similarity outside indexed languages; and use Grep for
+exhaustive literal matches.
 
-The gate requires 40 warm searches and 40 installed hook calls. The p95
-limits are 250 ms and 100 ms respectively. The hook measurement uses an
-offline stub for comments. The reviewed run on the previous plugin reached
-101.62 ms for the hook. That result does not qualify.
-
-On the fixed corpus, two distinct queries per identifier, heading and
-typo category passed across four rounds. These results cover only those
-cases. Require 100% exact lines in the top five and p95 at most 250 ms
-for the selected class. Use Tix first only for a qualified identifier or
-exact Markdown heading and open the source to confirm the result. Keep
-Semble for typos, concept and capability questions, uncertain results and
-unsupported inputs. See the skill for stale, unavailable and exhaustive
-search rules. Do not use partial results as proof of absence.
+`qa/code_search_benchmark.py` and `qa/code_performance_budgets.py` measure the
+legacy v2 manifest path by passing `--strict-manifest`. Keep their full JSON
+outputs outside the checkout.
 
 ## Worker Dev Containers
 

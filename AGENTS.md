@@ -119,7 +119,7 @@ Codex copies the plugin from the local marketplace into its cache. If the cache 
 
 For **every repository update**, including changes to code, tests, configuration, documentation, or the ontologies themselves, assign an ontology-maintenance subagent before finishing the change. Give it the base revision, the complete change diff (including pending work), relevant tests, and the PR URL when available. Ask it to reconcile **both** graphs in the same change.
 
-- In the relevant module imported by `docs/ontology/specification.ttl`, update the affected capability, its parent, its observable contract, and its implementation and verification links. Preserve stable capability IRIs across renames. If behavior and evidence are unchanged, the subagent should report why the existing entries still apply.
+- In the relevant module imported by `docs/ontology/specification.ttl`, update the affected capability, its parent, its observable contract, and its implementation and verification links. Preserve stable capability IRIs and `rdfs:seeAlso` cross-links across edits and renames. Keep `rdfs:comment` concise and link exact `tx:implementedBy` and `tx:verifiedBy` paths. The expanded single-stage publication budget allows up to 20,480 statements, 5 MiB of wire N-Triples, and 128 parts; if the graph approaches that ceiling, shard topic modules instead of stripping cross-links. If behavior and evidence are unchanged, the subagent should report why the existing entries still apply.
 - In the relevant module imported by `docs/ontology/history.ttl`, record what changed, the affected capability IRIs, and supported design decisions, with primary evidence. Use one PR node per PR. Reuse its stable IRI when its title, state, or merge metadata becomes available. For a change awaiting a PR number, use a stable change IRI and associate the actual PR when opened. For changes landing directly on the base branch, cite the actual commit.
 - At the start of each update, have the subagent reconcile previously open entries against GitHub and the base branch. Add the exact merge commit and merge time only after merge. Retain superseded decisions and link their replacements. The history entry describing an ontology maintenance change also covers edits made to that entry.
 - Review the subagent's patch, check its evidence against the diff, tests and PR metadata, and run `cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology`. Include the ontology changes in the same PR. Clean up any temporary subagent worktrees after integration.
@@ -157,16 +157,23 @@ The index is built on first run and cached automatically. If `semble` is not on 
 6. Use Grep only when you need every occurrence of a literal string across the whole repo (e.g., all callers of a renamed function).
 <!-- SEMBLE_END -->
 
-## Qualified local code search
+## Code and ontology search
 
-Semble is the default. Use the [code-search skill](integrations/agent-turn/skills/code-search/SKILL.md)
-only on explicit request. Require an active, bound edit recorder and a verified
-local index. Run `qa/code_search_guidance.py` with the two local reports.
-Only after this check passes, use `tix code search` first for a known identifier
-or an exact Markdown heading. Open the returned source at the indicated line.
-Confirm the match. Follow the skill for one bounded refresh on stale data.
-Use Semble for unavailable data, uncertain matches, typos and other queries.
-Keep Grep for exhaustive literal searches.
+Run `tix code search "<query>" --limit 5` first to find existing functions,
+files, and linked specification capabilities in the local checkout. It uses the
+modular, WASM-compatible Rust `tixology-code-search` crate with a live
+incremental cache, ranks implementation code and specification capabilities
+above tests and history, and outputs one concise line per hit. Add `--path`,
+`--lang`, `--kind`, `--excerpt`, or `--json` as needed.
+
+Run `tix search "<query>" --path /spec/repository/ --limit 5` (or omit
+`--path`) to search published server-side RDF ontologies together with specs,
+history, unfinished tix, substantive comments, and live memory.
+
+Use Semble for semantic similarity outside indexed languages. Keep Grep for
+exhaustive literal searches across the whole repository. Pass
+`--strict-manifest` to `tix code search` only when you explicitly require the
+verified v2 `docs/ontology/code/manifest/root.json` index.
 
 ## Branch finishing preference
 

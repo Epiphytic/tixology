@@ -48,6 +48,7 @@ class ReleaseInputs(unittest.TestCase):
                      "crates/cli/Cargo.toml", "crates/cli/build.rs", ".cargo/config.toml",
                      "crates/ontology/Cargo.toml", "crates/ontology/src/lib.rs",
                      "crates/ontology/src/navigation.rs",
+                     "crates/code-search/Cargo.toml", "crates/code-search/src/lib.rs",
                      "crates/agent-transport/Cargo.toml", "crates/agent-transport/src/lib.rs",
                      "integrations/agent-turn/plugin.json", "integrations/agent-turn/hooks/hooks.json",
                      "integrations/agent-turn/scripts/codex_release_launch.py",

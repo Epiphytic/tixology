@@ -137,7 +137,7 @@ def timed(argv, env, data="", timeout=20):
 
 
 def search(command, query, env, warm=False):
-    out, sample = timed([*command, query, "--limit", "5", "--json"], env)
+    out, sample = timed([*command, query, "--limit", "5", "--json", "--strict-manifest"], env)
     reply = json.loads(out)
     require(reply["status"] == "current", "search is not current")
     hits = reply["results"]

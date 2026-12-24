@@ -1399,9 +1399,9 @@ fn staged_capabilities_describe_legacy_and_wire_limits() {
     let caps = p.check(1, "GET", STAGE, None, 200);
     assert_eq!(caps["protocol"], "rdf-stage-v1");
     assert_eq!(caps["publication"]["validation"], "generation-v1");
-    assert_eq!(caps["max_parts"], 64);
-    assert_eq!(caps["max_bytes"], 2_621_440);
-    assert_eq!(caps["max_statements"], 10_240);
+    assert_eq!(caps["max_parts"], 128);
+    assert_eq!(caps["max_bytes"], 5_242_880);
+    assert_eq!(caps["max_statements"], 20_480);
     assert_eq!(caps["max_part_bytes"], 48 * 1024);
     assert_eq!(
         caps["transfer_reservation"],

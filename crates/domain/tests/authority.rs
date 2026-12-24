@@ -3212,6 +3212,8 @@ mod managed_stream;
 mod rdf_linked_intake;
 #[path = "authority/rdf_neighborhood.rs"]
 mod rdf_neighborhood;
+#[path = "authority/rdf_search.rs"]
+mod rdf_search;
 #[path = "authority/rdf_stage.rs"]
 mod rdf_stage;
 

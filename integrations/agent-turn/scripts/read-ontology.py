@@ -13,9 +13,9 @@ import time
 from intake import CONTEXT, MAX_INTAKE_BYTES, RDF_STAGE_PROTOCOL, RDF_STAGE_READ
 from tix_command import tix_binary
 
-MAX_PARTS = 64
+MAX_PARTS = 128
 # Match the single-publication limit in crates/domain/src/imports/stage.rs.
-MAX_BYTES = 5 * 1024 * 1024 // 2
+MAX_BYTES = 5 * 1024 * 1024
 READ_SECONDS = 120
 
 

@@ -1,12 +1,18 @@
 Tix help for knowledge
 
 Find or reread readable sources
+  tix code search "role_standby" --limit 5
   tix list --phase demo-phase --status blocked --json
   tix ready --stage build --phase demo-phase
   tix knowledge --ticket demo-17 --evidence
   tix search replay --path /task/demo-phase/ --limit 10 --json
+  tix search "supervisor" --path /spec/repository/ --limit 10 --json
   tix knowledge read replay-observation --kind memory --json
 
+  Use tix code search to find exact functions, files, and linked ontology
+  capabilities in the local checkout with compact output. Use tix search to
+  search server-side specs, repository ontologies, history, unfinished tix,
+  substantive comments, and live memory together.
   Use tix list for readable unfinished tix, including blocked tix, holds,
   live leases, and pending reviews. Use tix ready for work you can claim.
   List and search omit completed tix by default. Use --include-completed

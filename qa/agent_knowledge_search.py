@@ -148,6 +148,31 @@ def run(host, state, signer, predecessor, profile):
         call("POST", "/search/rebuild", {})
         assert search(query="expiryfixture")["total"] == 0
 
+        # Verify RDF ontology unified search and zero-leak node gating on both hosts.
+        ttl = (
+            "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n"
+            "@prefix tx: <urn:tixology:repo:> .\n"
+            "tx:standbySupervisorFixture a tx:Capability ;\n"
+            '    rdfs:label "Supervise role standby queues" ;\n'
+            '    rdfs:comment "Coordinates standby workers and custody handoffs." ;\n'
+            "    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/"
+            "integrations/agent-turn/scripts/role_standby.py> .\n"
+            "tx:restrictedStandbyFixture a tx:Capability ;\n"
+            '    rdfs:label "Restricted role standby capability" ;\n'
+            "    tx:evidence <urn:tixology:node:ak10-search:hidden> ;\n"
+            "    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/"
+            "integrations/agent-turn/scripts/role_standby.py> .\n"
+        )
+        call("POST", "/imports", {
+            "destination": "/spec/public/", "source": "specification",
+            "format": "turtle", "content": ttl,
+        })
+        rdf_result = search(query="role_standby.py", scope={"path": "/spec/public/"})
+        assert rdf_result["total"] == 1, rdf_result
+        cap = rdf_result["hits"][0]
+        assert cap["kind"] == "capability" and cap["id"] == "urn:tixology:repo:standbySupervisorFixture"
+        assert "integrations/agent-turn/scripts/role_standby.py" in cap["files"]
+
         if profile:
             profile_search(node, memory, search, profile)
 

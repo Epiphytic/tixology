@@ -335,6 +335,7 @@ def execution_content(snapshot, binding):
                      + json.dumps(snapshot["stop_checkpoint"], ensure_ascii=False, separators=(",", ":")) + "\n")
     else:
         guidance += stop_guidance(snapshot)
+    guidance += 'Use `tix code search "<query>" --limit 5` and `tix search "<query>" --limit 5` for compact code and ontology discovery.\n'
     return guidance + brief_content(envelope, wire)
 
 
@@ -408,6 +409,7 @@ def worker_content(path, binding):
     else:
         lines.append("Phase: no verified phase ID in the claim snapshot. See the current tix.")
     lines.append(f"Pinned assignment and rules: `jq '[.task.document, .context.rules]' {context}`.")
+    lines.append('For compact code and ontology discovery, run `tix code search "<query>" --limit 5` and `tix search "<query>" --limit 5`.')
     if checkpoint := stop_guidance(snapshot):
         lines.append(checkpoint.rstrip())
 

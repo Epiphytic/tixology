@@ -254,7 +254,7 @@ An unchanged import that the selected policy skips needs no new validation.
 
 For staged publication, each advance checks up to 64 whole subjects,
 1,024 assertions and 256 KiB of indexed terms. A larger subject returns
-413. The upload allows 10,240 statements and 65,536 evaluator checks.
+413. The single-stage upload allows 20,480 statements and 65,536 evaluator checks.
 Duplicate statements may require one extra advance per part to verify
 the index. An unavailable index returns 429.
 

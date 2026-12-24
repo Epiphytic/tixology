@@ -44,14 +44,14 @@ def fixture(over=None):
     lines = [f"<urn:root> <urn:p> <{iri}> .\n".encode() for iri in BRANCH]
     lines.append(b"<urn:b:00> <urn:p> <urn:end> .\n")
     lines.extend(f'<{iri}> <urn:p> "leaf" .\n'.encode() for iri in BRANCH[1:] + ["urn:end"])
-    # 39 count-limited parts, then 24 or 25 byte-limited parts, then the tail.
-    short = 39 * 256
-    long = 24 + (over == "parts")
+    # 79 count-limited parts, then 48 or 49 byte-limited parts, then the tail.
+    short = 79 * 256
+    long = 48 + (over == "parts")
     tail = 16 * 1024 + (over == "bytes")
-    budget = 5 * 512 * 1024 - long * LIMIT - 16 * 1024
+    budget = 5 * 1024 * 1024 - long * LIMIT - 16 * 1024
     lines.extend(fill(len(lines), short-len(lines), budget - sum(map(len, lines))))
     lines.extend(literal(short+i, LIMIT) for i in range(long))
-    lines.extend(fill(short+long, 10240 + (over == "statements") - short - long, tail))
+    lines.extend(fill(short+long, 20480 + (over == "statements") - short - long, tail))
     return pack(lines)
 
 
@@ -144,7 +144,7 @@ def exercise(origin, signer, state):
     post("/bootstrap", {"recipient": OPERATOR}, 201)
     caps = signed_get(origin, signer, ROUTE, SECRET)
     if (caps["max_parts"], caps["max_bytes"], caps["max_statements"], caps["max_part_bytes"],
-            caps["manifest_wire"]["max_statements_per_part"]) != (64, 5 * 512 * 1024, 10240, LIMIT, 256):
+            caps["manifest_wire"]["max_statements_per_part"]) != (128, 5 * 1024 * 1024, 20480, LIMIT, 256):
         raise ValueError("unexpected advertised staging limits")
 
     timings = {"part": [], "advance": [], "commit": [], "read": []}

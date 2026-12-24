@@ -20,6 +20,7 @@ WHERE knowledge_search_fts MATCH ?1
 const PAGE: &str = "
 WITH ranked AS MATERIALIZED (
     SELECT d.key, d.path, d.kind, d.id,
+           0 AS is_rdf,
            4 * (highlight(knowledge_search_fts, 0, '[', ']') != d.title) +
            2 * (highlight(knowledge_search_fts, 1, '[', ']') != d.body) +
                (highlight(knowledge_search_fts, 2, '[', ']') != d.aliases) AS score
@@ -57,45 +58,81 @@ WITH ranked AS MATERIALIZED (
           WHEN 'comment' THEN t.rowid IS NOT NULL
           ELSE n.id IS NOT NULL
       END
+    UNION ALL
+    SELECT e.key, e.destination AS path, e.entity_kind AS kind, e.subject AS id,
+           1 AS is_rdf,
+           4 * (highlight(rdf_search_fts, 0, '[', ']') != e.title) +
+           3 * (highlight(rdf_search_fts, 3, '[', ']') != e.files) +
+           2 * (highlight(rdf_search_fts, 2, '[', ']') != e.aliases) +
+               (highlight(rdf_search_fts, 1, '[', ']') != e.body) AS score
+    FROM rdf_search_fts
+    CROSS JOIN rdf_search_entities e ON e.key = rdf_search_fts.rowid
+    CROSS JOIN rdf_index_revisions r ON r.id = e.revision AND r.ready = 1 AND r.retired = 0
+    CROSS JOIN import_graphs g ON g.destination = r.destination AND g.source = r.source AND g.version = r.version
+    WHERE ?7 IS NOT NULL AND rdf_search_fts MATCH coalesce(?7, '\"\"')
+      AND NOT EXISTS (
+          SELECT 1 FROM json_each(e.required_nodes) req
+          LEFT JOIN nodes rn ON rn.id = req.value
+          WHERE rn.id IS NULL OR NOT EXISTS (
+              SELECT 1 FROM json_each(?6) readable
+              WHERE substr(rn.path, 1, length(readable.value)) = readable.value
+          )
+      )
 ), page AS MATERIALIZED (
-    SELECT key, path, kind, id, score FROM ranked
+    SELECT key, path, kind, id, is_rdf, score FROM ranked
     ORDER BY score DESC, path, kind, id
     LIMIT ?3 OFFSET ?4
 ), excerpts AS MATERIALIZED (
-    SELECT rowid, snippet(knowledge_search_fts, 1, '', '', ' … ', 24) AS excerpt
+    SELECT rowid, 0 AS is_rdf, snippet(knowledge_search_fts, 1, '', '', ' … ', 24) AS excerpt
     FROM knowledge_search_fts
-    WHERE knowledge_search_fts MATCH ?1 AND rowid IN (SELECT key FROM page)
+    WHERE knowledge_search_fts MATCH ?1 AND rowid IN (SELECT key FROM page WHERE is_rdf = 0)
+    UNION ALL
+    SELECT rowid, 1 AS is_rdf, snippet(rdf_search_fts, 1, '', '', ' … ', 24) AS excerpt
+    FROM rdf_search_fts
+    WHERE ?7 IS NOT NULL AND rdf_search_fts MATCH coalesce(?7, '\"\"')
+      AND rowid IN (SELECT key FROM page WHERE is_rdf = 1)
 )
 SELECT counts.total, page.kind, page.score, page.path,
-       CASE page.kind WHEN 'comment' THEN t.turn_id ELSE page.id END AS id,
-       CASE page.kind WHEN 'memory' THEN NULL ELSE n.title END AS title,
-       m.confidence, m.evidence, m.expires_at, m.challenged,
+       CASE WHEN page.is_rdf = 1 THEN page.id
+            WHEN page.kind = 'comment' THEN t.turn_id
+            ELSE page.id END AS id,
+       CASE WHEN page.is_rdf = 1 THEN re.title
+            WHEN page.kind = 'memory' THEN NULL
+            ELSE n.title END AS title,
+       m.confidence,
+       CASE WHEN page.is_rdf = 1 THEN re.evidence ELSE m.evidence END AS evidence,
+       m.expires_at, m.challenged,
        COALESCE(m.created_at, t.recorded_at, h.recorded_at, s.completed_at,
                 r.recorded_at, n.accepted_at / 1000000) AS recorded_at,
        t.task_id AS ticket_id, t.rowid AS sequence, h.commit_hash, h.kind AS history_kind,
-       CASE WHEN page.kind = 'ticket' THEN
+       CASE WHEN page.is_rdf = 0 AND page.kind = 'ticket' THEN
            CASE WHEN s.completed_at IS NOT NULL THEN 'completed'
                 WHEN n.task_open = 0 THEN 'resolved'
                 ELSE 'active' END
        END AS status,
-       CASE page.kind WHEN 'ticket' THEN COALESCE(w.effective_revision, n.version)
-                      WHEN 'comment' THEN t.revision ELSE n.version END AS version,
-       CASE WHEN t.revision IS NOT NULL THEN t.revision <> COALESCE(w.effective_revision, n.version) END AS stale,
+       CASE WHEN page.is_rdf = 1 THEN rev.version
+            WHEN page.kind = 'ticket' THEN COALESCE(w.effective_revision, n.version)
+            WHEN page.kind = 'comment' THEN t.revision ELSE n.version END AS version,
+       CASE WHEN page.is_rdf = 0 AND t.revision IS NOT NULL THEN t.revision <> COALESCE(w.effective_revision, n.version) END AS stale,
+       CASE WHEN page.is_rdf = 1 THEN re.files END AS files,
        excerpts.excerpt
 FROM (SELECT count(*) AS total FROM ranked) counts
 LEFT JOIN page ON TRUE
-LEFT JOIN excerpts ON excerpts.rowid = page.key
-LEFT JOIN nodes n ON n.id = CASE page.kind WHEN 'comment' THEN page.id ->> '$[0]' ELSE page.id END
+LEFT JOIN excerpts ON excerpts.rowid = page.key AND excerpts.is_rdf = page.is_rdf
+LEFT JOIN rdf_search_entities re ON page.is_rdf = 1 AND re.key = page.key
+LEFT JOIN rdf_index_revisions rev ON page.is_rdf = 1 AND rev.id = re.revision
+LEFT JOIN nodes n ON page.is_rdf = 0
+    AND n.id = CASE page.kind WHEN 'comment' THEN page.id ->> '$[0]' ELSE page.id END
     AND page.kind <> 'memory'
-LEFT JOIN task_turn_updates t ON page.kind = 'comment' AND t.task_id = n.id
+LEFT JOIN task_turn_updates t ON page.is_rdf = 0 AND page.kind = 'comment' AND t.task_id = n.id
     AND t.owner = CASE page.kind WHEN 'comment' THEN page.id ->> '$[1]' END
     AND t.claim_id = CASE page.kind WHEN 'comment' THEN page.id ->> '$[2]' END
     AND t.turn_id = CASE page.kind WHEN 'comment' THEN page.id ->> '$[3]' END
-LEFT JOIN history_entries h ON page.kind = 'history' AND h.id = n.id
-LEFT JOIN task_state s ON page.kind = 'ticket' AND s.task_id = n.id
-LEFT JOIN task_work_state w ON page.kind IN ('ticket', 'comment') AND w.task_id = n.id
-LEFT JOIN task_work_revisions r ON r.task_id = n.id AND r.revision = w.effective_revision
-LEFT JOIN knowledge_memory m ON page.kind = 'memory' AND m.id = page.id
+LEFT JOIN history_entries h ON page.is_rdf = 0 AND page.kind = 'history' AND h.id = n.id
+LEFT JOIN task_state s ON page.is_rdf = 0 AND page.kind = 'ticket' AND s.task_id = n.id
+LEFT JOIN task_work_state w ON page.is_rdf = 0 AND page.kind IN ('ticket', 'comment') AND w.task_id = n.id
+LEFT JOIN task_work_revisions r ON page.is_rdf = 0 AND r.task_id = n.id AND r.revision = w.effective_revision
+LEFT JOIN knowledge_memory m ON page.is_rdf = 0 AND page.kind = 'memory' AND m.id = page.id
 ORDER BY page.score DESC, page.path, page.kind, page.id";
 
 #[derive(Default)]
@@ -157,6 +194,8 @@ pub(crate) struct UnifiedSearchHit {
     pub expires_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub challenged: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -179,12 +218,24 @@ struct HitRow {
     expires_at: Option<i64>,
     challenged: Option<i64>,
     commit_hash: Option<String>,
+    files: Option<String>,
 }
 
 impl HitRow {
     fn into_hit(self) -> Result<UnifiedSearchHit, Failure> {
         let evidence = if let Some(evidence) = self.evidence {
-            serde_json::from_str(&evidence).map_err(|_| Failure::internal())?
+            let parsed: Vec<String> =
+                serde_json::from_str(&evidence).map_err(|_| Failure::internal())?;
+            if parsed.is_empty()
+                && matches!(
+                    self.kind.as_str(),
+                    "capability" | "decision" | "pull_request" | "change" | "symbol" | "ontology"
+                )
+            {
+                vec![self.id.clone()]
+            } else {
+                parsed
+            }
         } else if let Some(commit) = self.commit_hash {
             vec![commit]
         } else if let (Some(ticket), Some(sequence)) = (&self.ticket_id, self.sequence) {
@@ -197,10 +248,16 @@ impl HitRow {
             match self.kind.as_str() {
                 "comment" => "reported",
                 "ticket" => "recorded",
-                "spec" | "history" => "source",
+                "spec" | "history" | "capability" | "decision" | "pull_request" | "change"
+                | "symbol" | "ontology" => "source",
                 _ => "unknown",
             }
             .into()
+        });
+        let files = self.files.and_then(|raw| {
+            let list: Vec<String> = serde_json::from_str::<Vec<String>>(&raw)
+                .unwrap_or_else(|_| raw.split_whitespace().map(str::to_owned).collect());
+            (!list.is_empty()).then_some(list)
         });
         let excerpt = concise(self.excerpt.as_deref().unwrap_or_default());
         Ok(UnifiedSearchHit {
@@ -221,6 +278,7 @@ impl HitRow {
             status: self.status,
             expires_at: self.expires_at,
             challenged: self.challenged.map(|value| value == 1),
+            files,
         })
     }
 }
@@ -285,6 +343,11 @@ impl Operation<'_> {
                 scopes.push(path);
             }
         }
+        let rdf_scope_terms: Vec<String> = scopes
+            .iter()
+            .filter(|path| path.starts_with("/spec/") || path.starts_with("/history/"))
+            .map(|path| hex_path(path))
+            .collect();
         let mut scope_terms = scopes.into_iter().map(hex_path).collect::<Vec<_>>();
         if !visible_memories.is_empty() {
             scope_terms.push("MEMORY".into());
@@ -297,6 +360,14 @@ impl Operation<'_> {
             });
         }
         let query = format!("{content} AND scope : ({})", scope_terms.join(" OR "));
+        let rdf_query = (!matches!(completion, Completion::Completed)
+            && !rdf_scope_terms.is_empty())
+        .then(|| {
+            format!(
+                "{{title body aliases files}} : ({terms}) AND scope : ({})",
+                rdf_scope_terms.join(" OR ")
+            )
+        });
         let rows = self.query(
             PAGE,
             &[
@@ -306,6 +377,7 @@ impl Operation<'_> {
                 json!(offset),
                 json!(completion),
                 json!(json!(branches).to_string()),
+                json!(rdf_query),
             ],
         )?;
         let total = rows
@@ -341,6 +413,7 @@ impl Operation<'_> {
              SELECT kind, id, path, title, body, aliases, scope FROM knowledge_search_sources",
             &[],
         )?;
+        self.rebuild_rdf_search_index()?;
         Ok(())
     }
 }

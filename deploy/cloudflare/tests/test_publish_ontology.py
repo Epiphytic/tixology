@@ -33,7 +33,7 @@ OTHER = b"<urn:s> <urn:p> 22 ."
 
 class Publication(unittest.TestCase):
     def assert_mutable_source_fits(self, graph):
-        self.assertLessEqual(len(graph), 10_240)
+        self.assertLessEqual(len(graph), 20_480)
 
     def test_check_uses_complete_mutable_graphs_without_publication(self):
         repo = SCRIPT.parents[2]
@@ -50,10 +50,10 @@ class Publication(unittest.TestCase):
     def test_mutable_source_statement_boundary(self):
         graph = Graph()
         subject, predicate = URIRef("urn:subject"), URIRef("urn:predicate")
-        for i in range(10_240):
+        for i in range(20_480):
             graph.add((subject, predicate, Literal(i)))
         self.assert_mutable_source_fits(graph)
-        graph.add((subject, predicate, Literal(10_240)))
+        graph.add((subject, predicate, Literal(20_480)))
         with self.assertRaises(AssertionError):
             self.assert_mutable_source_fits(graph)
 
@@ -732,8 +732,8 @@ class HistoryPublication(unittest.TestCase):
                 self.assertFalse(fit(**{key: value}))
 
     def test_immutable_history_partition_survives_larger_stage_limits(self):
-        caps = {"protocol": "rdf-stage-v1", "max_parts": 64, "max_bytes": 2621440,
-                "max_statements": 10240, "max_part_bytes": 49152,
+        caps = {"protocol": "rdf-stage-v1", "max_parts": 128, "max_bytes": 5242880,
+                "max_statements": 20480, "max_part_bytes": 49152,
                 "manifest_wire": {"max_begin_body_bytes": 65536}}
         publisher = publication.SignedPublication(["tix"], "a" * 40, None)
         # v1 history partitioning is part of the signed manifest identity.

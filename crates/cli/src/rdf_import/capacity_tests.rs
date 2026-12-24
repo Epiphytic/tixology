@@ -102,11 +102,11 @@ fn check_does_not_trust_substituted_part_bytes() {
 
 #[test]
 fn check_profiles_full_statement_budget() {
-    let raw = "<urn:s> <urn:p> <urn:o> .\n".repeat(10240);
+    let raw = "<urn:s> <urn:p> <urn:o> .\n".repeat(20480);
     let (mut upload, mut cap) = fixture();
-    cap["max_statements"] = json!(10240);
-    cap["max_parts"] = json!(64);
-    cap["max_bytes"] = json!(2621440);
+    cap["max_statements"] = json!(20480);
+    cap["max_parts"] = json!(128);
+    cap["max_bytes"] = json!(5242880);
     let start = std::time::Instant::now();
     upload.turtle = PreparedTurtle::pack(&raw, None).unwrap();
     upload.turtle.verify_spool().unwrap();
@@ -116,10 +116,10 @@ fn check_profiles_full_statement_budget() {
             Ok(json!({"version":0}))
         })
         .unwrap();
-    eprintln!("checked 10240 statements in {:?}", start.elapsed());
+    eprintln!("checked 20480 statements in {:?}", start.elapsed());
     assert_eq!(report["fits"], true);
     assert_eq!(report["remaining"]["statements"], 0);
-    assert_eq!(report["remaining"]["parts"], 24);
+    assert_eq!(report["remaining"]["parts"], 48);
     assert_eq!(report["current"]["parts"], 0);
 }
 

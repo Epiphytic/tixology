@@ -76,29 +76,58 @@ fn stale(reason: impl Into<String>) -> Failure {
 }
 
 pub(super) fn execute(options: &Options) -> Result<()> {
-    let result = request(Path::new("."), &options.query, Some(options), source_bytes);
-    if options.json {
-        println!(
-            "{}",
-            serde_json::to_string(&result).map_err(|e| e.to_string())?
-        );
-    } else {
-        for h in result.results {
-            let pos = |n: Option<usize>| n.map_or_else(|| "?".into(), |n| n.to_string());
+    if options.strict_manifest {
+        let result = request(Path::new("."), &options.query, Some(options), source_bytes);
+        if options.json {
             println!(
-                "{}:{}:{} [{}] {}",
-                h.path,
-                pos(h.line),
-                pos(h.column),
-                h.language,
-                h.name
+                "{}",
+                serde_json::to_string(&result).map_err(|e| e.to_string())?
             );
-            if let Some(text) = h.excerpt {
-                println!("{text}");
+        } else {
+            for h in result.results {
+                let pos = |n: Option<usize>| n.map_or_else(|| "?".into(), |n| n.to_string());
+                println!(
+                    "{}:{}:{} [{}] {}",
+                    h.path,
+                    pos(h.line),
+                    pos(h.column),
+                    h.language,
+                    h.name
+                );
+                if let Some(text) = h.excerpt {
+                    println!("{text}");
+                }
             }
         }
+        return result.reason.map_or(Ok(()), Err);
     }
-    result.reason.map_or(Ok(()), Err)
+    let default_limit = if options.json { 20 } else { 8 };
+    let query_opts = tixology_code_search::QueryOptions {
+        query: options.query.clone(),
+        lang: options
+            .lang
+            .as_deref()
+            .and_then(tixology_code_search::Language::parse),
+        path: options.path.clone(),
+        kind: tixology_code_search::KindFilter::parse(&options.kind).unwrap_or_default(),
+        limit: options.limit.unwrap_or(default_limit) as usize,
+        excerpt: options.excerpt,
+    };
+    let response = tixology_code_search::search_workspace(Path::new("."), &query_opts);
+    let rendered = tixology_code_search::render_text(
+        &response,
+        tixology_code_search::FormatOptions {
+            json: options.json,
+            excerpt: options.excerpt,
+        },
+    );
+    print!("{rendered}");
+    if response.status == tixology_code_search::SearchStatus::Unavailable {
+        return Err(response
+            .reason
+            .unwrap_or_else(|| "code search unavailable".into()));
+    }
+    Ok(())
 }
 
 pub fn query(checkout: &Path, label: &str) -> Query {
@@ -347,7 +376,7 @@ fn matches(
             (std::cmp::Reverse(score), path, start_byte, id),
             (kind, language, end_byte),
         );
-        if options.is_some_and(|o| best.len() > o.limit as usize) {
+        if options.is_some_and(|o| best.len() > o.limit.unwrap_or(20) as usize) {
             best.pop_last();
         }
     }

@@ -11,8 +11,8 @@ import rdf_staging_bounds as bounds
 
 class Boundaries(unittest.TestCase):
     def test_only_one_limit_changes_and_manifest_matches(self):
-        for variant, totals in [(None, (64, 2621440, 10240)), ("parts", (65, 2621440, 10240)),
-                                ("bytes", (64, 2621441, 10240)), ("statements", (64, 2621440, 10241))]:
+        for variant, totals in [(None, (128, 5242880, 20480)), ("parts", (129, 5242880, 20480)),
+                                ("bytes", (128, 5242881, 20480)), ("statements", (128, 5242880, 20481))]:
             parts = bounds.fixture(variant)
             lines = [p.splitlines(keepends=True) for p in parts]
             self.assertEqual((len(parts), sum(map(len, parts)), sum(map(len, lines))), totals)

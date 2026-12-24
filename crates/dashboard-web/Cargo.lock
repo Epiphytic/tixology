@@ -609,12 +609,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "tixology-code-search"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "tixology-dashboard-web"
 version = "0.1.0"
 dependencies = [
  "hex",
  "js-sys",
  "serde_json",
+ "tixology-code-search",
  "tixology-identity",
  "tixology-ontology",
  "wasm-bindgen",

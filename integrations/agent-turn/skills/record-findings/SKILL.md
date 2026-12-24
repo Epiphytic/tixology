@@ -8,7 +8,7 @@ Record a learning or workaround that the next worker can use. Record a bug, issu
 ## Check your scope and capture the finding
 
 1. Use the current project's authorized signer and workspace. If the session has no authorized signer, give the finding to the coordinator. Installing this skill gives no sign or write permission.
-2. For a known tix, read it with `tix read TICKET_ID`. Verify that it covers the finding. For a known pending proposal, use `tix approvals show PROPOSAL_ID` if your scope permits it.
+2. For a known tix, read it with `tix read TICKET_ID`. Verify that it covers the finding. For a known pending proposal, use `tix approvals show PROPOSAL_ID` if your scope permits it. Before filing a new finding, run `tix code search "<topic>" --limit 5` and `tix search "<topic>" --path /spec/repository/ --limit 5` so the record cites existing implementation modules and capabilities.
 3. For new work, run `tix add "FINDING TITLE" --parent PARENT_ID --description "$finding" --idempotency-key FINDING_KEY`. Omit the parent only when the current turn supplies a binding. Add `--dry-run` when you must choose the destination before writing. Read the `duplicates` field in the reply. The reply ranks readable unfinished tix and gives the match reasons.
 4. Compare the symptom, component, and intended fix with the relevant candidates. If an existing tix covers the finding, attach the evidence to it. If a policy blocks the new record, give the coordinator the candidates or use an authorized attachment. If the reply marks the scan as incomplete and you need more information, use one narrow lookup or ask the coordinator.
 

@@ -24,11 +24,11 @@ pub(super) struct CheckedPublication(());
 
 const PROTOCOL: &str = "rdf-stage-v1";
 const READ_ROUTE: &str = "/imports/rdf-stage/read";
-pub(super) const MAX_PARTS: usize = 64;
-const MAX_BYTES: usize = 5 * 1024 * 1024 / 2;
+pub(super) const MAX_PARTS: usize = 128;
+const MAX_BYTES: usize = 5 * 1024 * 1024;
 const MAX_RESERVED_UPLOAD_BYTES: usize = 64 * 1024 * 1024;
 const MAX_RESERVED_PROJECT_BYTES: usize = 256 * 1024 * 1024;
-const MAX_STATEMENTS: usize = 10_240;
+const MAX_STATEMENTS: usize = 20_480;
 const MAX_LINKS: usize = 2048;
 const IDLE_TTL: i64 = 24 * 60 * 60;
 const RECEIPT_TTL: i64 = 7 * 24 * 60 * 60;

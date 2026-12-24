@@ -34,7 +34,7 @@ applicable transition. The package supplies the selection rules.
 | Key | Type | Procedure |
 | --- | --- | --- |
 | `skill/access-recovery` | Adapter | Request the missing project permission in a private channel. Verify access before you retry the blocked task. |
-| `skill/code-search` | Adapter | Use Semble by default. Only use local code search on explicit request in a trusted, bound checkout with opt-in edit hooks and passing search receipts. |
+| `skill/code-search` | Adapter | Use `tix code search` by default in Tixology checkouts to find symbols, files, and linked specification capabilities via the Rust `tixology-code-search` crate. |
 | `skill/dashboard-invite` | Adapter | Use the authorized issuer and the private host channel to send, replace or cancel a read-only invitation for the confirmed scope. |
 | `skill/devcontainer-setup` | Adapter | Fit the worker image to project toolchains and verify the isolated workspace. |
 | `skill/ci-setup` | Adapter | Prepare and verify approved deterministic CI profiles without executing project hooks. |
