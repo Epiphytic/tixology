@@ -199,3 +199,37 @@ granularity. The compressed shell was 7,201 bytes, worker 1,294 bytes,
 authorization glue 5,494 bytes and authorization Wasm 46,311 bytes.
 The separate qa/rdf_neighborhood.py split and combined fixtures produced the
 same four entities and SHA-256 on both hosts.
+
+## Cloudflare onboarding
+
+The deployment script builds the browser assets with the tools listed above
+and runs `deploy/cloudflare/bundle_dashboard.py` with Python 3. The generated
+`onboarding.js` entry point serves the public landing page at `/` and the
+dashboard at `/dashboard/`. Only the listed files ship. In particular,
+synthetic test vectors stay local. All other requests go to the existing
+Worker, including the cold-root access page at `/v1/deployment/request`
+and the signed APIs. Deploying an updated version to one site leaves
+other sites unchanged until their next deployment.
+
+To test a disposable bundle from the repository root with Chrome installed,
+run the following in a subshell. The browser test creates an isolated local
+issuer and checks the approved scope against a second, unreadable ticket.
+
+```sh
+(
+set -eu
+mkdir -p crates/worker/build
+bundle=$(mktemp -d crates/worker/build/check.XXXXXXXX)
+trap 'rm -r "$bundle"' EXIT
+(cd crates/worker && worker-build --release --locked --out-dir "${bundle#crates/worker/}")
+mkdir "$bundle/web"
+bash qa/dashboard-web/build.sh "$bundle/web"
+python3 deploy/cloudflare/bundle_dashboard.py "$bundle/web" "$bundle/onboarding.js"
+sed -e '/^\[build\]/,+1d' -e 's#build/worker/shim.mjs#onboarding.js#' \
+  crates/worker/wrangler.toml > "$bundle/test.toml"
+node --test deploy/cloudflare/tests/onboarding.test.mjs
+export PYTHONPATH=qa:crates/native/scripts
+uv run --no-project --with playwright==1.66.1 python -B qa/dashboard-web/onboarding.py "$bundle/test.toml"
+uv run --no-project --with playwright==1.66.1 python -B qa/iam_browser.py --host workerd --worker-config "$bundle/test.toml"
+)
+```

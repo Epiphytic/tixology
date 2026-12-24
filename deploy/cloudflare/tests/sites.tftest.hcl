@@ -38,7 +38,7 @@ run "dev_site" {
   }
 
   assert {
-    condition     = cloudflare_worker_version.site.main_module == "index.js" && cloudflare_worker_version.site.deploy && toset([for m in cloudflare_worker_version.site.modules : "${m.name}:${m.content_type}"]) == toset(["index.js:application/javascript+module", "index_bg.wasm:application/wasm"])
+    condition     = cloudflare_worker_version.site.main_module == "onboarding.js" && cloudflare_worker_version.site.deploy && toset([for m in cloudflare_worker_version.site.modules : "${m.name}:${m.content_type}"]) == toset(["onboarding.js:application/javascript+module", "index.js:application/javascript+module", "index_bg.wasm:application/wasm"])
     error_message = "The deployment must activate a version containing the JavaScript entrypoint and its Wasm module."
   }
 

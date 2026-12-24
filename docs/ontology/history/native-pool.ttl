@@ -3861,7 +3861,9 @@ tx:retrospectiveReportChange a tx:PullRequest ;
 tx:history tx:includes tx:retrospectivePilotChange .
 
 tx:retrospectivePilotChange a tx:PullRequest ;
-    tx:number 759 ; tx:state "open" ;
+    tx:number 759 ; tx:state "merged" ;
+    tx:mergeCommit commit:4dd52bb83f93a7d5ef1e720948860c25747777d2 ;
+    tx:mergedAt "2026-12-24T10:11:36Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/759> ;
     rdfs:label "fix(agents): recognize reported friction in retrospective reviews" ;
     tx:workItem "HR07" ;

@@ -23,6 +23,19 @@ if (location.hash) history.replaceState(null, "", "/v1/deployment/request");
 </header>
 <section aria-labelledby="identity-heading" class="identity">
   <h2 id="identity-heading">Choose your account</h2>
+  <details>
+    <summary>New here? Create or connect a Nostr identity</summary>
+    <p>Create a key in a NIP-07 browser signer and choose Connect browser signer below.
+    Or run <code>tix signup --profile personal</code> locally and enter only the public key.
+    Never paste a private key or recovery phrase here.</p>
+    <p>Ask the project owner for the project name and scope. Request only the permissions you need.
+    Review the exact URL and body before signing with your browser signer or providing a signed
+    authorization header from your local signer. CLI users can also run <code>tix access request --help</code>.
+    Sending a request starts review. Access requires explicit approval.</p>
+    <p>After approval, <a href="/passkeys">register a passkey</a> and confirm the handoff with
+    <code>tix passkey register-finish</code> using the same profile and site.
+    A passkey signs you in. You still need your Nostr signer for signed requests.</p>
+  </details>
   <label for="account">Nostr public key</label>
   <input id="account" placeholder="npub… or 64 hexadecimal characters" autocomplete="off" spellcheck="false">
   <div class="actions">

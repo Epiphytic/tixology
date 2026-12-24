@@ -17,6 +17,12 @@ cd "$HOME/checkout"
 printf disposable | gnome-keyring-daemon --unlock --components=secrets >/dev/null
 # These stand-ins allow a plan. Any attempted apply is a test failure.
 printf '#!/bin/sh\nexit 0\n' > "$HOME/bin/worker-build"
+mkdir -p qa/dashboard-web
+printf 'exit 0\n' > qa/dashboard-web/build.sh
+printf 'import sys\nopen(sys.argv[2], "w").close()\n' > deploy/cloudflare/bundle_dashboard.py
+for tool in wasm-bindgen wasm-opt brotli; do
+    printf '#!/bin/sh\necho wasm-bindgen 0.2.130\n' > "$HOME/bin/$tool"
+done
 cat > "$HOME/bin/terraform" <<'TF'
 #!/bin/sh
 printf '%s\n' "$1" >> "$HOME/terraform-calls"
