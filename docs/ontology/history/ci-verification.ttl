@@ -1507,12 +1507,14 @@ tx:staleShadowCancellationChange a tx:PullRequest ;
 
 tx:history tx:includes tx:durableCiSupersessionChange .
 
-tx:durableCiSupersessionChange a tx:Change ;
-    rdfs:label "feat(ci): supersede profiled requests durably" ;
+tx:durableCiSupersessionChange a tx:PullRequest ;
+    tx:number 777 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/777> ;
+    rdfs:label "feat(ci): supersede stale shadow CI requests durably" ;
     tx:workItem "MCI-05" ;
     tx:follows tx:staleShadowCancellationChange ;
     tx:affects tx:ticketCiState, tx:ticketCheckContract, tx:ticketCiSurface, tx:ciCommandDriver, tx:repositoryOntologies ;
-    rdfs:comment "Add operator-only tix ci supersede TICKET REQUEST and signed POST /projects/{project}/tasks/{ticket}/ci/requests/{request}/supersede with {}. Migration 0162 adds ticket_ci_supersessions(request_id, superseded_at), an AFTER INSERT trigger atomically cancelling queued, leased, or running attempts without receipts, and excludes superseded requests from ticket_ci_passing_requests. Dispatch status exposes positive integer superseded_at only for operator tombstones. Listener POST /ci/update permits post-expiry cancelled acknowledgement only when the attempt is already recorded as cancelled. Add tix_event.py --supersede-stale REQUEST_ID (mutually exclusive with --cancel-stale and --submit), update Host.terminal() in driver.py to acknowledge the exact stopped cancelled run before returning on superseded (failing closed if checks is missing), and document that reusing a request digest cannot revive a superseded request and that reopen, base-only, or target-branch-only changes require a new ticket revision or different plan digest. Pending PR number association once opened." ;
+    rdfs:comment "Add operator-only tix ci supersede TICKET REQUEST and signed POST /projects/{project}/tasks/{ticket}/ci/requests/{request}/supersede with {}. Migration 0162 adds ticket_ci_supersessions(request_id, superseded_at), an AFTER INSERT trigger atomically cancelling queued, leased, or running attempts without receipts, and excludes superseded requests from ticket_ci_passing_requests. Dispatch status exposes positive integer superseded_at only for operator tombstones. Listener POST /ci/update permits post-expiry cancelled acknowledgement only when the attempt is already recorded as cancelled. Add tix_event.py --supersede-stale REQUEST_ID (mutually exclusive with --cancel-stale and --submit), update Host.terminal() in driver.py to acknowledge the exact stopped cancelled run before returning on superseded (failing closed if checks is missing), and document that reusing a request digest cannot revive a superseded request and that reopen, base-only, or target-branch-only changes require a new ticket revision or different plan digest." ;
     tx:verification "Commit 1c9b3b6a and follow-up uncommitted changes passed Claude Opus 5.6 auto-mode review (APPROVE) with advisories 1-3, 6, 7, and 8 resolved. Added and updated tests in crates/domain/src/ticket_ci/receipt/tests.rs, docs/ci-migration/test_event.py, .devcontainer/tix-ci/test_driver.py, qa/event_fixture.py, and qa/ticket_ci_receipts.py covering queued/active/slot/retry/gate/reopen/restart lifecycles, expired non-cancelled refusal, post-expiry already-cancelled ack, lost-reply re-inspection, replay consistency, mutual exclusivity, and exact-run driver ack." ;
     tx:evidence commit:1c9b3b6af4531a00c4c17c82fdd6e6bfc8531f7c,
         <https://github.com/Epiphytic/tixology/blob/main/migrations/0162_ticket_ci_supersession.sql>,
