@@ -61,12 +61,28 @@ PREVIEW_ACTIONS = frozenset(
 PHASE_RELEASE_LABEL = "phase-release"
 
 
+MISSING_OBJECT_MARKERS = (
+    "promisor",
+    "unable to read",
+    "could not read",
+    "missing object",
+    "bad object",
+)
+
+
 class LocalRepoIncomplete(Exception):
-    """Raised when --repo-dir is shallow or lacks commits/tags needed for preview validation."""
+    """Raised when --repo-dir is shallow, partial, or lacks objects/tags needed for preview validation."""
+
+
+def _raise_git_error(args, exc):
+    stderr_text = (exc.stderr or b"").decode("utf-8", errors="replace").lower()
+    if any(marker in stderr_text for marker in MISSING_OBJECT_MARKERS):
+        raise LocalRepoIncomplete(f"local repo object error during git {args[0]}") from exc
+    raise Refused(f"git {args[0]} failed") from exc
 
 
 def _verify_local_repo_objects(repo_dir, base, tip, releases):
-    """Confirm --repo-dir is full and has base, tip, and published stable release tags."""
+    """Confirm --repo-dir is full (non-shallow, non-partial) and has base, tip, trees, and published tags."""
     root = Path(repo_dir)
     if not root.is_dir():
         raise LocalRepoIncomplete("local repo is missing or shallow")
@@ -80,6 +96,30 @@ def _verify_local_repo_objects(repo_dir, base, tip, releases):
     )
     if shallow.returncode != 0 or shallow.stdout.strip() != "false":
         raise LocalRepoIncomplete("local repo is missing or shallow")
+    partial = subprocess.run(
+        ["git", "-C", str(root), "config", "--get", "extensions.partialclone"],
+        capture_output=True,
+        text=True,
+        env=_git_env(root),
+        timeout=30,
+        check=False,
+    )
+    if partial.returncode == 0 and partial.stdout.strip():
+        raise LocalRepoIncomplete("local repo is a partial clone")
+    promisor = subprocess.run(
+        ["git", "-C", str(root), "config", "--get-regexp", r"^remote\..*\.promisor$"],
+        capture_output=True,
+        text=True,
+        env=_git_env(root),
+        timeout=30,
+        check=False,
+    )
+    if promisor.returncode == 0 and any(
+        line.strip().lower().endswith("true")
+        for line in promisor.stdout.splitlines()
+        if line.strip()
+    ):
+        raise LocalRepoIncomplete("local repo has a promisor remote")
     for label, oid in (("base", base), ("PR head", tip)):
         check = subprocess.run(
             ["git", "-C", str(root), "cat-file", "-e", f"{oid}^{{commit}}"],
@@ -90,6 +130,15 @@ def _verify_local_repo_objects(repo_dir, base, tip, releases):
         )
         if check.returncode != 0:
             raise LocalRepoIncomplete(f"local repo lacks {label} commit {oid}")
+        tree_check = subprocess.run(
+            ["git", "-C", str(root), "cat-file", "-e", f"{oid}^{{tree}}"],
+            capture_output=True,
+            env=_git_env(root),
+            timeout=30,
+            check=False,
+        )
+        if tree_check.returncode != 0:
+            raise LocalRepoIncomplete(f"local repo lacks {label} tree {oid}")
     require(isinstance(releases, list))
     for rel in releases:
         require(isinstance(rel, dict) and isinstance(rel.get("tag_name"), str))
@@ -139,7 +188,7 @@ def git_output(repo_dir, *args, input_bytes=None, env=None):
             check=True,
         )
     except subprocess.CalledProcessError as exc:
-        raise Refused(f"git {args[0]} failed") from exc
+        _raise_git_error(args, exc)
     return proc.stdout.decode("utf-8").rstrip("\n")
 
 
@@ -153,7 +202,7 @@ def git_bytes(repo_dir, *args):
             check=True,
         )
     except subprocess.CalledProcessError as exc:
-        raise Refused(f"git {args[0]} failed") from exc
+        _raise_git_error(args, exc)
     return proc.stdout
 
 

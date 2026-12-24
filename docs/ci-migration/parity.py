@@ -3,6 +3,8 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -43,6 +45,15 @@ EXPECTED_REUSABLE_ROWS = 3
 EXPECTED_RENDERED_ROWS = 7
 EXPECTED_MISSING_ROWS = 23
 
+DEFAULT_PR_TYPES = frozenset({"opened", "synchronize", "reopened"})
+PREVIEW_CHECK_RE = re.compile(r"^Tix shadow preview [0-9a-f]{24}$")
+PHASE_CHECKS_GROUP_EXPR = (
+    "${{ github.event_name == 'pull_request' && github.run_attempt == 1 "
+    "&& format('phase-trial-{0}', github.event.pull_request.number) "
+    "|| format('phase-suite-{0}-{1}', github.run_id, github.run_attempt) }}"
+)
+PHASE_CHECKS_CANCEL_EXPR = "${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}"
+
 # Normalized admission rules keyed by repository-relative workflow path.
 WORKFLOW_ADMISSION_SPECS = {
     ".github/workflows/ci-images.yml": {
@@ -79,12 +90,8 @@ WORKFLOW_ADMISSION_SPECS = {
         "workflow_dispatch": False,
         "ref_guard": None,
         "concurrency": {
-            "group": (
-                "${{ github.event_name == 'pull_request' && github.run_attempt == 1 "
-                "&& format('phase-trial-{0}', github.event.pull_request.number) "
-                "|| format('phase-suite-{0}-{1}', github.run_id, github.run_attempt) }}"
-            ),
-            "cancel_in_progress": False,
+            "group": PHASE_CHECKS_GROUP_EXPR,
+            "cancel_in_progress": "pull_request_attempt_1",
         },
         "fail_fast": False,
         "permissions": {"contents": "read", "packages": "read"},
@@ -440,6 +447,98 @@ def verify_all_workflows(root=REPO_ROOT):
         }
 
 
+def _resolve_concurrency_group(group_expr, event):
+    ev_name = event["event"]
+    attempt = event.get("run_attempt", 1)
+    pr_number = event.get("pr_number", 0)
+    run_id = event.get("run_id", 0)
+    if group_expr == PHASE_CHECKS_GROUP_EXPR:
+        if ev_name == "pull_request" and attempt == 1:
+            return f"phase-trial-{pr_number}"
+        return f"phase-suite-{run_id}-{attempt}"
+    resolved = group_expr
+    for token, value in (
+        ("${{ github.ref }}", event.get("ref", "")),
+        ("${{ github.sha }}", event.get("sha", "a" * 40)),
+        ("${{ github.event_name }}", ev_name),
+        ("${{ github.event.pull_request.number }}", str(pr_number)),
+        ("${{ github.run_id }}", str(run_id)),
+        ("${{ github.run_attempt }}", str(attempt)),
+    ):
+        resolved = resolved.replace(token, value)
+    if "${{" in resolved:
+        raise ValueError(f"unresolved concurrency group expression: {group_expr}")
+    return resolved
+
+
+def _eval_yaml_concurrency(doc, event):
+    """Parse concurrency.group and concurrency.cancel-in-progress from live YAML."""
+    conc = doc.get("concurrency")
+    if conc is None:
+        return None
+    if not isinstance(conc, dict):
+        raise ValueError("unexpected non-mapping concurrency block")
+    group = _resolve_concurrency_group(conc["group"], event)
+    raw_cancel = conc.get("cancel-in-progress")
+    ev_name = event["event"]
+    attempt = event.get("run_attempt", 1)
+    if raw_cancel is None or raw_cancel is False or raw_cancel == "false":
+        cancel = False
+    elif raw_cancel is True or raw_cancel == "true":
+        cancel = True
+    elif raw_cancel == PHASE_CHECKS_CANCEL_EXPR:
+        cancel = (ev_name == "pull_request" and attempt == 1)
+    elif raw_cancel == "${{ github.event_name == 'pull_request' }}":
+        cancel = (ev_name == "pull_request")
+    else:
+        raise ValueError(f"unsupported YAML cancel-in-progress expression: {raw_cancel!r}")
+    return (group, cancel)
+
+
+def _eval_converted_concurrency(adm, event):
+    """Evaluate converted admission.json concurrency rule for an event."""
+    conc = adm.get("concurrency")
+    if conc is None:
+        return None
+    group = _resolve_concurrency_group(conc["group"], event)
+    cip = conc["cancel_in_progress"]
+    ev_name = event["event"]
+    attempt = event.get("run_attempt", 1)
+    if type(cip) is bool:
+        cancel = cip
+    elif cip == "pull_request_attempt_1":
+        cancel = (ev_name == "pull_request" and attempt == 1)
+    elif cip == "pull_request":
+        cancel = (ev_name == "pull_request")
+    else:
+        raise ValueError(f"unsupported converted cancel_in_progress token: {cip!r}")
+    return (group, cancel)
+
+
+def _extract_yaml_write_scopes(doc):
+    """Extract union of write permission scopes across top-level and job-level permissions."""
+    writes = set()
+    scopes = [doc.get("permissions")]
+    for job in (doc.get("jobs") or {}).values():
+        if isinstance(job, dict) and "permissions" in job:
+            scopes.append(job.get("permissions"))
+    for perm in scopes:
+        if perm is None:
+            continue
+        if isinstance(perm, str):
+            if perm == "write-all":
+                writes.add("*")
+            elif perm != "read-all":
+                raise ValueError(f"unsupported string permissions value: {perm!r}")
+        elif isinstance(perm, dict):
+            for key, level in perm.items():
+                if level == "write":
+                    writes.add(key)
+        else:
+            raise ValueError(f"unsupported permissions value: {perm!r}")
+    return sorted(writes)
+
+
 def _eval_yaml_workflow(doc, event):
     """Evaluate a GitHub Actions workflow YAML trigger and top-level ref/repo guards."""
     on = doc.get("on", {})
@@ -467,8 +566,8 @@ def _eval_yaml_workflow(doc, event):
         branches = cfg.get("branches")
         if branches and event.get("base_ref", "main") not in branches:
             return False
-        types = cfg.get("types")
-        if types and event.get("action", "opened") not in types:
+        types = cfg.get("types") or DEFAULT_PR_TYPES
+        if event.get("action", "opened") not in types:
             return False
         paths = cfg.get("paths")
         if paths and not any(_match_path(p, c) for p in paths for c in changed):
@@ -476,6 +575,8 @@ def _eval_yaml_workflow(doc, event):
         return True
     if ev_name == "workflow_dispatch":
         return ref == "refs/heads/main"
+    if ev_name == "workflow_call":
+        return True
     return False
 
 
@@ -507,18 +608,21 @@ def _eval_converted_admission(adm, event):
             return False
         if "branches" in pr_cfg and event.get("base_ref", "main") not in pr_cfg["branches"]:
             return False
-        if "types" in pr_cfg and event.get("action", "opened") not in pr_cfg["types"]:
+        types = pr_cfg.get("types") or DEFAULT_PR_TYPES
+        if event.get("action", "opened") not in types:
             return False
         if "paths" in pr_cfg:
             changed = event.get("changed_paths", [])
             if not any(_match_path(p, c) for p in pr_cfg["paths"] for c in changed):
                 return False
         return True
+    if ev_name == "workflow_call":
+        return True
     return False
 
 
 def evaluate_side_by_side(root=REPO_ROOT):
-    """Compare original YAML definitions and converted admission, privilege, and check rules."""
+    """Compare original YAML definitions and converted admission, concurrency, privilege, and check rules."""
     root = Path(root).resolve()
     yaml_docs = {rel: _load_yaml_doc(root / rel) for rel in ORIGINAL_WORKFLOWS}
     phase_pr_paths = list(yaml_docs[".github/workflows/phase-checks.yml"]["on"]["pull_request"]["paths"])
@@ -536,8 +640,35 @@ def evaluate_side_by_side(root=REPO_ROOT):
             "action": "synchronize",
             "base_ref": "main",
             "ref": "refs/pull/42/merge",
+            "pr_number": 42,
+            "run_id": 100,
+            "run_attempt": 1,
             "same_repo": True,
             "changed_paths": ["crates/cli/src/main.rs", ".github/scripts/tix_event.py"],
+        },
+        {
+            "name": "internal_pr_rust_attempt_2",
+            "event": "pull_request",
+            "action": "synchronize",
+            "base_ref": "main",
+            "ref": "refs/pull/42/merge",
+            "pr_number": 42,
+            "run_id": 101,
+            "run_attempt": 2,
+            "same_repo": True,
+            "changed_paths": ["crates/cli/src/main.rs"],
+        },
+        {
+            "name": "internal_pr_rust_labeled",
+            "event": "pull_request",
+            "action": "labeled",
+            "base_ref": "main",
+            "ref": "refs/pull/42/merge",
+            "pr_number": 42,
+            "run_id": 102,
+            "run_attempt": 1,
+            "same_repo": True,
+            "changed_paths": ["crates/cli/src/main.rs"],
         },
         {
             "name": "internal_pr_docs_only",
@@ -545,6 +676,9 @@ def evaluate_side_by_side(root=REPO_ROOT):
             "action": "opened",
             "base_ref": "main",
             "ref": "refs/pull/43/merge",
+            "pr_number": 43,
+            "run_id": 103,
+            "run_attempt": 1,
             "same_repo": True,
             "changed_paths": ["docs/ci-migration/parity.md"],
         },
@@ -554,6 +688,9 @@ def evaluate_side_by_side(root=REPO_ROOT):
             "action": "opened",
             "base_ref": "main",
             "ref": "refs/pull/44/merge",
+            "pr_number": 44,
+            "run_id": 104,
+            "run_attempt": 1,
             "same_repo": False,
             "changed_paths": [".github/workflows/release.yml", "releases/v1.52.0.md"],
         },
@@ -563,6 +700,9 @@ def evaluate_side_by_side(root=REPO_ROOT):
             "action": "opened",
             "base_ref": "main",
             "ref": "refs/pull/45/merge",
+            "pr_number": 45,
+            "run_id": 105,
+            "run_attempt": 1,
             "same_repo": True,
             "changed_paths": ["releases/v1.52.0.md"],
         },
@@ -572,6 +712,9 @@ def evaluate_side_by_side(root=REPO_ROOT):
             "action": "labeled",
             "base_ref": "main",
             "ref": "refs/pull/45/merge",
+            "pr_number": 45,
+            "run_id": 106,
+            "run_attempt": 1,
             "same_repo": True,
             "changed_paths": ["releases/v1.52.0.md"],
         },
@@ -581,6 +724,9 @@ def evaluate_side_by_side(root=REPO_ROOT):
             "action": "unlabeled",
             "base_ref": "main",
             "ref": "refs/pull/45/merge",
+            "pr_number": 45,
+            "run_id": 107,
+            "run_attempt": 1,
             "same_repo": True,
             "changed_paths": ["releases/v1.52.0.md"],
         },
@@ -590,6 +736,9 @@ def evaluate_side_by_side(root=REPO_ROOT):
             "action": "ready_for_review",
             "base_ref": "main",
             "ref": "refs/pull/45/merge",
+            "pr_number": 45,
+            "run_id": 108,
+            "run_attempt": 1,
             "same_repo": True,
             "changed_paths": ["releases/v1.52.0.md"],
         },
@@ -599,6 +748,9 @@ def evaluate_side_by_side(root=REPO_ROOT):
             "action": "closed",
             "base_ref": "main",
             "ref": "refs/pull/45/merge",
+            "pr_number": 45,
+            "run_id": 109,
+            "run_attempt": 1,
             "same_repo": True,
             "changed_paths": ["releases/v1.52.0.md"],
         },
@@ -606,6 +758,9 @@ def evaluate_side_by_side(root=REPO_ROOT):
             "name": "push_main_dockerfile",
             "event": "push",
             "ref": "refs/heads/main",
+            "sha": "a" * 40,
+            "run_id": 110,
+            "run_attempt": 1,
             "same_repo": True,
             "changed_paths": [".github/ci/Dockerfile"],
         },
@@ -613,6 +768,9 @@ def evaluate_side_by_side(root=REPO_ROOT):
             "name": "push_main_release_notes",
             "event": "push",
             "ref": "refs/heads/main",
+            "sha": "b" * 40,
+            "run_id": 111,
+            "run_attempt": 1,
             "same_repo": True,
             "changed_paths": ["releases/v1.52.0.md"],
         },
@@ -620,6 +778,9 @@ def evaluate_side_by_side(root=REPO_ROOT):
             "name": "push_feature_branch_dockerfile_and_notes",
             "event": "push",
             "ref": "refs/heads/feature/test",
+            "sha": "c" * 40,
+            "run_id": 112,
+            "run_attempt": 1,
             "same_repo": True,
             "changed_paths": [".github/ci/Dockerfile", "releases/v1.52.0.md"],
         },
@@ -627,6 +788,9 @@ def evaluate_side_by_side(root=REPO_ROOT):
             "name": "workflow_dispatch_main",
             "event": "workflow_dispatch",
             "ref": "refs/heads/main",
+            "sha": "d" * 40,
+            "run_id": 113,
+            "run_attempt": 1,
             "same_repo": True,
             "changed_paths": [],
         },
@@ -634,120 +798,139 @@ def evaluate_side_by_side(root=REPO_ROOT):
             "name": "workflow_dispatch_feature_branch",
             "event": "workflow_dispatch",
             "ref": "refs/heads/feature/test",
+            "sha": "e" * 40,
+            "run_id": 114,
+            "run_attempt": 1,
+            "same_repo": True,
+            "changed_paths": [],
+        },
+        {
+            "name": "workflow_call_main",
+            "event": "workflow_call",
+            "ref": "refs/heads/main",
+            "sha": "f" * 40,
+            "run_id": 115,
+            "run_attempt": 1,
             "same_repo": True,
             "changed_paths": [],
         },
     ]
 
+    external_trigger_workflows = []
+    workflow_call_only_workflows = []
+    for rel in ORIGINAL_WORKFLOWS:
+        on = yaml_docs[rel].get("on", {})
+        if isinstance(on, str):
+            on_keys = {on}
+        elif isinstance(on, list):
+            on_keys = set(on)
+        else:
+            on_keys = set(on.keys())
+        if on_keys == {"workflow_call"}:
+            workflow_call_only_workflows.append(rel)
+        else:
+            external_trigger_workflows.append(rel)
+
     comparisons = []
     mismatches = []
+    concurrency_checked_events = []
+    rejected_by_default_pr_types = []
     for event in events:
         for rel in ORIGINAL_WORKFLOWS:
-            # Skip workflow_call-only workflows when comparing external trigger filters.
-            if rel in (".github/workflows/release-checks.yml", ".github/workflows/workflow-handoffs.yml"):
-                yaml_ok = False
-                conv_ok = False
-            else:
-                yaml_ok = _eval_yaml_workflow(yaml_docs[rel], event)
-                conv_ok = _eval_converted_admission(converted_adm[rel], event)
+            yaml_ok = _eval_yaml_workflow(yaml_docs[rel], event)
+            conv_ok = _eval_converted_admission(converted_adm[rel], event)
             # Also cross-check release-notes helper parity.
             if rel == ".github/workflows/release-preview.yml" and event["event"] == "pull_request":
                 notes_match = any(prepare_mod.matches_release_notes_path(p) for p in event["changed_paths"])
                 if not notes_match and conv_ok:
                     mismatches.append(f"notes_filter_mismatch:{event['name']}")
+            if rel == ".github/workflows/phase-checks.yml" and event["name"] == "internal_pr_rust_labeled":
+                if yaml_ok or conv_ok:
+                    mismatches.append(f"default_pr_types_mismatch:{event['name']}:{rel}")
+                else:
+                    rejected_by_default_pr_types.append(event["name"])
+            conc_match = True
+            yaml_conc = None
+            conv_conc = None
+            if yaml_ok and conv_ok:
+                yaml_conc = _eval_yaml_concurrency(yaml_docs[rel], event)
+                conv_conc = _eval_converted_concurrency(converted_adm[rel], event)
+                conc_match = (yaml_conc == conv_conc)
+                if rel == ".github/workflows/phase-checks.yml":
+                    concurrency_checked_events.append(event["name"])
+                if not conc_match:
+                    mismatches.append(
+                        f"concurrency_mismatch:{event['name']}:{rel}:yaml={yaml_conc}:conv={conv_conc}"
+                    )
             comparisons.append({
                 "event": event["name"],
                 "workflow": rel,
                 "yaml_admitted": yaml_ok,
                 "converted_admitted": conv_ok,
-                "match": yaml_ok == conv_ok,
+                "yaml_concurrency": yaml_conc,
+                "converted_concurrency": conv_conc,
+                "match": (yaml_ok == conv_ok) and conc_match,
             })
             if yaml_ok != conv_ok:
                 mismatches.append(f"{event['name']}:{rel}:yaml={yaml_ok}:conv={conv_ok}")
 
-    # Privilege boundary checks.
-    privilege_matrix = {
-        ".github/workflows/ci-images.yml": {
-            "write_scopes": ["packages"],
-            "shadow_isolation": True,
-            "guest_tokens": False,
-        },
-        ".github/workflows/macos-file-events.yml": {
-            "write_scopes": [],
-            "shadow_isolation": False,
-            "guest_tokens": False,
-        },
-        ".github/workflows/phase-checks.yml": {
-            "write_scopes": [],
-            "shadow_isolation": False,
-            "guest_tokens": False,
-        },
-        ".github/workflows/prepare-release.yml": {
-            "write_scopes": ["contents"],
-            "shadow_isolation": True,
-            "guest_tokens": False,
-        },
-        ".github/workflows/release-checks.yml": {
-            "write_scopes": [],
-            "shadow_isolation": False,
-            "guest_tokens": False,
-        },
-        ".github/workflows/release-preview.yml": {
-            "write_scopes": [],
-            "shadow_isolation": False,
-            "guest_tokens": False,
-        },
-        ".github/workflows/release.yml": {
-            "write_scopes": ["contents", "id-token", "attestations"],
-            "shadow_isolation": True,
-            "guest_tokens": False,
-        },
-        ".github/workflows/workflow-handoffs.yml": {
-            "write_scopes": [],
-            "shadow_isolation": False,
-            "guest_tokens": False,
-        },
-    }
-    for rel, priv in privilege_matrix.items():
+    # Privilege boundary checks derived directly from live YAML top-level + job-level permissions.
+    privilege_boundaries = {}
+    for rel in ORIGINAL_WORKFLOWS:
+        yaml_writes = _extract_yaml_write_scopes(yaml_docs[rel])
         adm_perms = converted_adm[rel]["permissions"]
         declared_writes = sorted(k for k, v in adm_perms.items() if v == "write")
-        if declared_writes != sorted(priv["write_scopes"]):
-            mismatches.append(f"privilege_mismatch:{rel}:{declared_writes}!={priv['write_scopes']}")
-        if declared_writes and not converted_adm[rel]["shadow_isolation"]:
+        shadow_iso = bool(converted_adm[rel]["shadow_isolation"])
+        if declared_writes != yaml_writes:
+            mismatches.append(f"privilege_mismatch:{rel}:conv={declared_writes}:yaml={yaml_writes}")
+        if declared_writes and not shadow_iso:
             mismatches.append(f"missing_shadow_isolation:{rel}")
+        privilege_boundaries[rel] = {
+            "write_scopes": yaml_writes,
+            "shadow_isolation": shadow_iso,
+            "guest_tokens": False,
+        }
 
-    # Artifact and required-check disjointness checks.
-    required_checks = [
+    # Artifact and required-check disjointness checks (no silent slicing).
+    shadow_gate_checks = [
         {
             "check_id": "phase-checks/smoke",
-            "github_check_name": "Phase checks / smoke",
+            "github_check_name": "smoke",
             "shadow_check_name": "Tix shadow / smoke",
         },
         {
-            "check_id": "release-preview/preview",
-            "github_check_name": "Validate release notes / preview",
-            "shadow_check_name": "Tix shadow preview / preview",
-        },
-        {
             "check_id": "release/publish",
-            "github_check_name": "Release CLI / publish",
+            "github_check_name": "publish",
             "shadow_check_name": "Tix shadow / release-publish",
         },
     ]
-    shadow_gate.validate_identities(
-        required_checks[:1] + required_checks[2:],
-        ["Phase checks / smoke", "Release CLI / publish"],
-        ["Phase checks / smoke"],
+    preview_check_name = "Tix shadow preview " + sha256(b"mci11-preview-identity").hexdigest()[:24]
+    existing_gh_checks = ["smoke", "preview", "publish"]
+    protected_contexts = ["smoke"]
+    shadow_gate.validate_identities(shadow_gate_checks, existing_gh_checks, protected_contexts)
+
+    all_shadow_gate_names = {item["shadow_check_name"] for item in shadow_gate_checks}
+    preview_check_disjoint = (
+        PREVIEW_CHECK_RE.fullmatch(preview_check_name) is not None
+        and preview_check_name not in existing_gh_checks
+        and preview_check_name not in protected_contexts
+        and preview_check_name not in all_shadow_gate_names
     )
+    if not preview_check_disjoint:
+        mismatches.append(f"preview_check_identity_invalid_or_collides:{preview_check_name}")
 
     if mismatches:
         raise ValueError(f"side-by-side parity mismatches: {mismatches}")
 
     return {
         "events_tested": len(events),
+        "external_trigger_workflows": len(external_trigger_workflows),
+        "workflow_call_only_workflows": len(workflow_call_only_workflows),
         "comparisons": len(comparisons),
+        "concurrency_checked_events": sorted(set(concurrency_checked_events)),
+        "rejected_by_default_pr_types": sorted(set(rejected_by_default_pr_types)),
         "mismatches": mismatches,
-        "privilege_boundaries": privilege_matrix,
+        "privilege_boundaries": privilege_boundaries,
         "artifacts": {
             "phase_quality": {
                 "pattern": "phase-<suite>-<attempt>",
@@ -767,6 +950,7 @@ def evaluate_side_by_side(root=REPO_ROOT):
             },
         },
         "shadow_checks_disjoint": True,
+        "preview_check_disjoint": preview_check_disjoint,
     }
 
 
@@ -981,7 +1165,7 @@ jobs:
                 "ref_guard": None,
                 "concurrency": {
                     "group": "sample-ci-${{ github.event_name }}-${{ github.ref }}",
-                    "cancel_in_progress": False,
+                    "cancel_in_progress": "pull_request",
                 },
                 "fail_fast": True,
                 "permissions": {"contents": "read"},
@@ -1023,16 +1207,37 @@ jobs:
             if artifact.is_file() and b"CANARY" in artifact.read_bytes():
                 raise ValueError(f"scalar canary leaked into {artifact}")
 
-        # Validate v2 change produces a distinct source and candidate digest, then roll back to v1.
+        # Build and verify an actual v2 bundle, then roll back to v1.
         ci_v2 = ci_v1.replace("echo CANARY_STEP", "echo CANARY_STEP_V2")
         (repo / ".github/workflows/ci.yml").write_text(ci_v2, encoding="utf-8")
         preview_v2 = run_convert()
         if preview_v2["source"] == preview["source"]:
             raise ValueError("expected distinct source hash after sample workflow update")
+        policy_v2 = {"source": preview_v2["source"], "profiles": profiles, "admission": admission}
+        p2_path = base / "policy-v2.json"
+        p2_path.write_text(json.dumps(policy_v2, sort_keys=True), encoding="utf-8")
+        v2_dir = base / "v2"
+        plan_v2 = run_convert("--policy", str(p2_path), "--out", str(v2_dir))
+        if plan_v2["digest"] == plan_v1["digest"]:
+            raise ValueError("expected distinct candidate digest for sample v2 bundle")
+        run_convert("--policy", str(p2_path), "--out", str(v2_dir), "--verify", plan_v2["digest"])
+        for artifact in v2_dir.rglob("*"):
+            if artifact.is_file() and b"CANARY" in artifact.read_bytes():
+                raise ValueError(f"scalar canary leaked into {artifact}")
 
-        # Roll back frozen source input to v1 and verify previous bundle against approved v1 digest.
+        # Roll back frozen source input to v1: v1_dir verifies against digest_v1; v2_dir does not.
         (repo / ".github/workflows/ci.yml").write_text(ci_v1, encoding="utf-8")
         run_convert("--policy", str(p1_path), "--out", str(v1_dir), "--verify", plan_v1["digest"])
+        stale_v2 = subprocess.run(
+            [
+                sys.executable, "-I", "-B", str(CONVERT_SCRIPT), str(repo),
+                "--policy", str(p1_path), "--out", str(v2_dir), "--verify", plan_v1["digest"],
+            ],
+            cwd=base,
+            capture_output=True,
+        )
+        if stale_v2.returncode == 0:
+            raise ValueError("v2 bundle unexpectedly passed verification against v1 digest")
 
         # Confirm tampered output fails verification.
         (v1_dir / "admission.json").write_text("{}")
@@ -1051,6 +1256,7 @@ jobs:
             "source_v1": plan_v1["source"],
             "source_v2": preview_v2["source"],
             "digest_v1": plan_v1["digest"],
+            "digest_v2": plan_v2["digest"],
             "files_count": len(plan_v1["files"]),
             "jobs_count": len(plan_v1["jobs"]),
             "profiles_rendered": sorted(plan_v1["profiles"]),
@@ -1074,6 +1280,7 @@ class RollbackRehearsal:
         active_leases=0,
         remote_state="partial_draft",
         ambiguous_remote=False,
+        already_uploaded=(),
     ):
         self.expected_workflow_digests = dict(expected_workflow_digests)
         self.native_required_check = native_required_check
@@ -1091,6 +1298,8 @@ class RollbackRehearsal:
         self.required_checks = [native_required_check]
         self.min_required_checks_seen = len(self.required_checks)
         self.publisher_lock_holder = "tix-ci"
+        self.uploaded_assets = set(already_uploaded)
+        self.published = False
         self.duplicate_publications = 0
         self.duplicate_tags = 0
         self.install_verified = False
@@ -1149,7 +1358,7 @@ class RollbackRehearsal:
                 self.required_checks.append(check_name)
         self._record("add_original_required_checks")
 
-    def validate_original_app_checks(self, observed_checks):
+    def validate_original_app_checks(self, observed_checks, *, expected_sha):
         by_name = {row["name"]: row for row in observed_checks}
         for name in self.original_required_checks:
             row = by_name.get(name)
@@ -1157,10 +1366,16 @@ class RollbackRehearsal:
                 raise RollbackRefused(f"missing original check {name}")
             if row.get("app_id") != self.expected_app_id:
                 raise RollbackRefused(f"unexpected App ID for {name}")
+            if row.get("head_sha") != expected_sha:
+                raise RollbackRefused(f"head_sha mismatch for {name}")
             if row.get("status") != "completed" or row.get("conclusion") != "success":
                 raise RollbackRefused(f"original check {name} is not green")
         self.original_checks_validated = True
-        self._record("validate_original_app_checks", checks_verified=len(self.original_required_checks))
+        self._record(
+            "validate_original_app_checks",
+            checks_verified=len(self.original_required_checks),
+            expected_sha=expected_sha,
+        )
 
     def retire_native_required_check(self):
         if not self.original_checks_validated:
@@ -1189,7 +1404,19 @@ class RollbackRehearsal:
         if not existing_tag_preserved:
             self.duplicate_tags += 1
             raise RollbackRefused("existing release tag was not preserved")
-        self._record("resume_missing_release_work", uploaded_missing=list(missing_assets))
+        if self.published:
+            self.duplicate_publications += 1
+            raise RollbackRefused("release is already published; refusing duplicate publication")
+        assets_list = list(missing_assets)
+        seen = set()
+        for asset in assets_list:
+            if asset in self.uploaded_assets or asset in seen:
+                self.duplicate_publications += 1
+                raise RollbackRefused(f"asset {asset} was already uploaded; refusing duplicate upload")
+            seen.add(asset)
+        self.uploaded_assets.update(assets_list)
+        self.published = True
+        self._record("resume_missing_release_work", uploaded_missing=assets_list)
 
     def verify_install(self, ok=True):
         if not ok:
@@ -1209,34 +1436,78 @@ class RollbackRehearsal:
         }
 
 
-def rehearse_rollback(root=REPO_ROOT):
-    """Run the deterministic zero-gap rollback rehearsal against frozen workflow digests."""
-    digests = _workflow_paths_from_root(root)
+def rehearse_rollback(
+    root=REPO_ROOT,
+    *,
+    expected_sha=None,
+    missing_assets=None,
+    already_uploaded=(),
+    remote_state="partial_draft",
+):
+    """Run the deterministic zero-gap rollback rehearsal using an independent scratch restore."""
+    root = Path(root).resolve()
+    if expected_sha is None:
+        expected_sha = subprocess.check_output(
+            ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
+        ).strip()
+    if missing_assets is None:
+        missing_assets = ["tix-x86_64-unknown-linux-gnu", "tix-agent-turn.zip"]
+
+    # Freeze baseline bytes and digests into separate snapshots.
+    frozen_bytes = {rel: (root / rel).read_bytes() for rel in ORIGINAL_WORKFLOWS}
+    baseline_digests = {rel: sha256(data).hexdigest() for rel, data in frozen_bytes.items()}
+
+    with tempfile.TemporaryDirectory(prefix="mci11-rollback-scratch-") as tmp:
+        scratch = Path(tmp)
+        for rel, data in frozen_bytes.items():
+            dest = scratch / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+
+        # Simulate drift/tampering in the scratch copy, then restore from the frozen snapshot.
+        target_rel = ORIGINAL_WORKFLOWS[0]
+        target_path = scratch / target_rel
+        target_path.write_bytes(frozen_bytes[target_rel] + b"\n# mutated\n")
+        if _sha256_file(target_path) == baseline_digests[target_rel]:
+            raise ValueError("scratch workflow mutation did not change digest")
+        target_path.write_bytes(frozen_bytes[target_rel])
+
+        # Independently recompute restored workflow digests from disk.
+        restored_digests = {rel: _sha256_file(scratch / rel) for rel in ORIGINAL_WORKFLOWS}
+
     rehearsal = RollbackRehearsal(
-        expected_workflow_digests=digests,
+        expected_workflow_digests=baseline_digests,
         native_required_check="Tix CI / phase-checks",
-        original_required_checks=["Phase checks / smoke", "Validate release notes / preview"],
+        original_required_checks=["smoke", "preview"],
         expected_app_id=15368,
         active_leases=2,
-        remote_state="partial_draft",
+        remote_state=remote_state,
+        already_uploaded=already_uploaded,
     )
     rehearsal.freeze_native()
     rehearsal.drain_or_revoke_leases(prove_writer_stopped=True)
     rehearsal.reconcile_writes(tag_present=True, draft_present=True, markers_match=True)
-    rehearsal.restore_actions_workflows(digests)
+    rehearsal.restore_actions_workflows(restored_digests)
     rehearsal.add_original_required_checks()
-    rehearsal.validate_original_app_checks([
-        {"name": "Phase checks / smoke", "app_id": 15368, "status": "completed", "conclusion": "success"},
-        {"name": "Validate release notes / preview", "app_id": 15368, "status": "completed", "conclusion": "success"},
-    ])
+    rehearsal.validate_original_app_checks(
+        [
+            {"name": "smoke", "app_id": 15368, "head_sha": expected_sha, "status": "completed", "conclusion": "success"},
+            {"name": "preview", "app_id": 15368, "head_sha": expected_sha, "status": "completed", "conclusion": "success"},
+        ],
+        expected_sha=expected_sha,
+    )
     rehearsal.retire_native_required_check()
     rehearsal.transfer_publisher_lock("github-actions")
     rehearsal.resume_missing_release_work(
-        missing_assets=["tix-x86_64-unknown-linux-gnu", "tix-agent-turn.zip"],
+        missing_assets=missing_assets,
         existing_tag_preserved=True,
     )
     rehearsal.verify_install(ok=True)
-    return rehearsal.summary()
+    summary = rehearsal.summary()
+    summary["expected_sha"] = expected_sha
+    summary["remote_state"] = remote_state
+    summary["missing_assets"] = list(missing_assets)
+    return summary
 
 
 def main():

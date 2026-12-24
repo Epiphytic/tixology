@@ -44,6 +44,7 @@ PRODUCTION_PREFIXES = (
     "gcr.io/",
     "registry-1.docker.io/",
 )
+ALLOWED_CANCEL_IN_PROGRESS_RULES = ("pull_request_attempt_1", "pull_request")
 
 
 class Loader(yaml.BaseLoader):
@@ -287,7 +288,10 @@ def render_admission(files, jobs, raw_profiles, admission):
         if conc is not None:
             require(type(conc) is dict and set(conc) == {"group", "cancel_in_progress"})
             require(isinstance(conc["group"], str) and conc["group"])
-            require(type(conc["cancel_in_progress"]) is bool)
+            require(
+                type(conc["cancel_in_progress"]) is bool
+                or conc["cancel_in_progress"] in ALLOWED_CANCEL_IN_PROGRESS_RULES
+            )
         require(type(entry["fail_fast"]) is bool)
         perms = entry["permissions"]
         require(type(perms) is dict)

@@ -451,7 +451,19 @@ jobs:
         self.assertEqual(saved["0"]["push"], {"branches": ["main"]})
         self.assertEqual(saved["0"]["pull_request"]["same_repo_only"], True)
 
-        # Reject malformed pull_request filter, empty push filter, and mismatched events.
+        # Both reviewed cancel_in_progress policy tokens pass validation and --verify.
+        for token in ("pull_request_attempt_1", "pull_request"):
+            tok_adm = json.loads(json.dumps(admission))
+            tok_adm["0"]["concurrency"]["cancel_in_progress"] = token
+            tok_out = self.base / f"candidate-{token}"
+            config.write_text(json.dumps(dict(source=preview["source"], profiles={"j0r0": profile}, admission=tok_adm)))
+            tok_args = ["--workflow", ".github/workflows/check.yml", "--policy", config, "--out", tok_out]
+            tok_plan = self.call(*tok_args)
+            self.call(*tok_args, "--verify", tok_plan["digest"])
+            tok_saved = json.loads((tok_out / "admission.json").read_text())
+            self.assertEqual(tok_saved["0"]["concurrency"]["cancel_in_progress"], token)
+
+        # Reject malformed pull_request filter, empty push filter, mismatched events, and arbitrary cancel_in_progress values.
         for mutate in (
             lambda a: a["0"].update(push={}),
             lambda a: a["0"].update(pull_request={}),
@@ -460,6 +472,9 @@ jobs:
             lambda a: a["0"]["pull_request"].update(types=["opened", "opened"]),
             lambda a: a["0"].update(events=["push"]),
             lambda a: a["0"].update(ref_guard=""),
+            lambda a: a["0"]["concurrency"].update(cancel_in_progress="${{ github.event_name == 'pull_request' }}"),
+            lambda a: a["0"]["concurrency"].update(cancel_in_progress="always"),
+            lambda a: a["0"]["concurrency"].update(cancel_in_progress=1),
         ):
             bad_adm = json.loads(json.dumps(admission))
             mutate(bad_adm)

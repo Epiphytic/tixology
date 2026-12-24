@@ -71,13 +71,65 @@ class Mci11CoverageAndSampleTests(unittest.TestCase):
         report = parity.evaluate_side_by_side(ROOT)
         self.assertEqual(report["mismatches"], [])
         self.assertTrue(report["shadow_checks_disjoint"])
-        self.assertGreaterEqual(report["events_tested"], 13)
+        self.assertTrue(report["preview_check_disjoint"])
+        self.assertEqual(report["external_trigger_workflows"], 6)
+        self.assertEqual(report["workflow_call_only_workflows"], 2)
+        self.assertGreaterEqual(report["events_tested"], 16)
         self.assertEqual(report["comparisons"], report["events_tested"] * 8)
+        self.assertIn("internal_pr_rust_labeled", report["rejected_by_default_pr_types"])
+        self.assertIn("internal_pr_rust_attempt_2", report["concurrency_checked_events"])
         # Ensure packages/contents write scopes enforce shadow isolation.
         for wf, priv in report["privilege_boundaries"].items():
             self.assertFalse(priv["guest_tokens"], wf)
             if priv["write_scopes"]:
                 self.assertTrue(priv["shadow_isolation"], wf)
+
+    def test_phase_checks_converted_concurrency_controller(self):
+        phase_adm = parity.WORKFLOW_ADMISSION_SPECS[".github/workflows/phase-checks.yml"]
+        ctrl = mci06_images.ConcurrencyController()
+        pr_attempt_1_a = {
+            "event": "pull_request",
+            "pr_number": 42,
+            "run_id": 100,
+            "run_attempt": 1,
+        }
+        pr_attempt_1_b = {
+            "event": "pull_request",
+            "pr_number": 42,
+            "run_id": 101,
+            "run_attempt": 1,
+        }
+        pr_attempt_2_a = {
+            "event": "pull_request",
+            "pr_number": 42,
+            "run_id": 102,
+            "run_attempt": 2,
+        }
+        pr_attempt_2_b = {
+            "event": "pull_request",
+            "pr_number": 42,
+            "run_id": 102,
+            "run_attempt": 2,
+        }
+        g1, c1 = parity._eval_converted_concurrency(phase_adm, pr_attempt_1_a)
+        self.assertEqual((g1, c1), ("phase-trial-42", True))
+        first = ctrl.submit(g1, "run-1", cancel_in_progress=c1)
+        self.assertEqual(first["status"], "running")
+
+        g1b, c1b = parity._eval_converted_concurrency(phase_adm, pr_attempt_1_b)
+        self.assertEqual((g1b, c1b), ("phase-trial-42", True))
+        second = ctrl.submit(g1b, "run-2", cancel_in_progress=c1b)
+        self.assertEqual(second["status"], "running")
+        self.assertEqual(second["cancelled"], "run-1")
+
+        g2, c2 = parity._eval_converted_concurrency(phase_adm, pr_attempt_2_a)
+        self.assertEqual((g2, c2), ("phase-suite-102-2", False))
+        rerun1 = ctrl.submit(g2, "rerun-1", cancel_in_progress=c2)
+        self.assertEqual(rerun1["status"], "running")
+        g2b, c2b = parity._eval_converted_concurrency(phase_adm, pr_attempt_2_b)
+        rerun2 = ctrl.submit(g2b, "rerun-2", cancel_in_progress=c2b)
+        self.assertEqual(rerun2["status"], "queued")
+        self.assertIsNone(rerun2["cancelled"])
 
     def test_separate_sample_repo_and_bundle_rollback(self):
         report = parity.verify_sample_repo()
@@ -85,6 +137,7 @@ class Mci11CoverageAndSampleTests(unittest.TestCase):
         self.assertEqual(report["jobs_count"], 4)
         self.assertEqual(report["missing"], [])
         self.assertNotEqual(report["source_v1"], report["source_v2"])
+        self.assertNotEqual(report["digest_v1"], report["digest_v2"])
         self.assertFalse(report["canary_leaked"])
         self.assertTrue(report["rollback_v2_to_v1_verified"])
         self.assertTrue(report["tamper_rejected"])
@@ -451,7 +504,7 @@ class Mci11RollbackRehearsalTests(unittest.TestCase):
         r1 = parity.RollbackRehearsal(
             expected_workflow_digests=digests,
             native_required_check="Tix CI / phase-checks",
-            original_required_checks=["Phase checks / smoke"],
+            original_required_checks=["smoke"],
             expected_app_id=15368,
         )
         r1.freeze_native()
@@ -463,7 +516,7 @@ class Mci11RollbackRehearsalTests(unittest.TestCase):
         r2 = parity.RollbackRehearsal(
             expected_workflow_digests=digests,
             native_required_check="Tix CI / phase-checks",
-            original_required_checks=["Phase checks / smoke"],
+            original_required_checks=["smoke"],
             expected_app_id=15368,
             active_leases=1,
         )
@@ -478,7 +531,7 @@ class Mci11RollbackRehearsalTests(unittest.TestCase):
         r3 = parity.RollbackRehearsal(
             expected_workflow_digests=digests,
             native_required_check="Tix CI / phase-checks",
-            original_required_checks=["Phase checks / smoke"],
+            original_required_checks=["smoke"],
             expected_app_id=15368,
             ambiguous_remote=True,
         )
@@ -495,7 +548,7 @@ class Mci11RollbackRehearsalTests(unittest.TestCase):
         r4 = parity.RollbackRehearsal(
             expected_workflow_digests=digests,
             native_required_check="Tix CI / phase-checks",
-            original_required_checks=["Phase checks / smoke"],
+            original_required_checks=["smoke"],
             expected_app_id=15368,
         )
         r4.freeze_native()
@@ -503,6 +556,51 @@ class Mci11RollbackRehearsalTests(unittest.TestCase):
         bad_digests[parity.ORIGINAL_WORKFLOWS[0]] = "0" * 64
         with self.assertRaises(parity.RollbackRefused):
             r4.restore_actions_workflows(bad_digests)
+
+        # 5. Wrong head_sha on original App check refuses validation.
+        r5 = parity.RollbackRehearsal(
+            expected_workflow_digests=digests,
+            native_required_check="Tix CI / phase-checks",
+            original_required_checks=["smoke"],
+            expected_app_id=15368,
+        )
+        r5.freeze_native()
+        r5.drain_or_revoke_leases(prove_writer_stopped=True)
+        r5.reconcile_writes()
+        r5.restore_actions_workflows(digests)
+        r5.add_original_required_checks()
+        with self.assertRaises(parity.RollbackRefused):
+            r5.validate_original_app_checks(
+                [{"name": "smoke", "app_id": 15368, "head_sha": "f" * 40, "status": "completed", "conclusion": "success"}],
+                expected_sha="a" * 40,
+            )
+
+        # 6. Duplicate resume (already-uploaded asset or already published) increments duplicate_publications and refuses.
+        r6 = parity.RollbackRehearsal(
+            expected_workflow_digests=digests,
+            native_required_check="Tix CI / phase-checks",
+            original_required_checks=["smoke"],
+            expected_app_id=15368,
+            already_uploaded=["tix-aarch64-apple-darwin"],
+        )
+        r6.freeze_native()
+        r6.drain_or_revoke_leases(prove_writer_stopped=True)
+        r6.reconcile_writes()
+        r6.restore_actions_workflows(digests)
+        r6.add_original_required_checks()
+        r6.validate_original_app_checks(
+            [{"name": "smoke", "app_id": 15368, "head_sha": "a" * 40, "status": "completed", "conclusion": "success"}],
+            expected_sha="a" * 40,
+        )
+        r6.retire_native_required_check()
+        r6.transfer_publisher_lock("github-actions")
+        with self.assertRaises(parity.RollbackRefused):
+            r6.resume_missing_release_work(missing_assets=["tix-aarch64-apple-darwin"])
+        self.assertEqual(r6.duplicate_publications, 1)
+        r6.resume_missing_release_work(missing_assets=["tix-agent-turn.zip"])
+        with self.assertRaises(parity.RollbackRefused):
+            r6.resume_missing_release_work(missing_assets=["statement.json"])
+        self.assertEqual(r6.duplicate_publications, 2)
 
 
 if __name__ == "__main__":

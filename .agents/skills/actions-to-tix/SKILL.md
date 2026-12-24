@@ -110,7 +110,9 @@ Three profile kinds are supported:
 Supply an optional `admission` object keyed by stringified workflow file
 index to bind reviewed `events`, optional `push` filter (`branches`, `paths`,
 or both), optional `pull_request` filter (`branches`, `paths`, `types`, and
-`same_repo_only`), `workflow_dispatch`, nullable `ref_guard`, `concurrency`,
+`same_repo_only`), `workflow_dispatch`, nullable `ref_guard`, `concurrency` (where
+`cancel_in_progress` is a boolean or one of the reviewed policy tokens
+`"pull_request_attempt_1"` or `"pull_request"`),
 `fail_fast`, `permissions`, and `shadow_isolation` into `admission.json`. Set
 `shadow_isolation` to `true` whenever `permissions.packages` is `"write"` or a
 job row uses `image-builder`. The converter includes `admission.json` in the

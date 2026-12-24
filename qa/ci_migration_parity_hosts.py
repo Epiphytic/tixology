@@ -417,10 +417,26 @@ def exercise_host(label, origin, signer, assignment_signer, cli):
                 interrupted = True
             assert interrupted
 
-            rb = parity.rehearse_rollback(ROOT)
+            uploaded_so_far = [n for k, n in gh_state.writes if k == "upload"]
+            missing_assets = sorted(set(pub.ALL_PUBLISHED_ASSETS) - set(uploaded_so_far))
+            assert len(uploaded_so_far) == 2 and len(missing_assets) == 4
+            assert len(gh_state.refs) == 1
+
+            # Recovery path (b): rollback rehearsal bound to the exact interrupted state's commit, preserved tag, and missing assets.
+            rb = parity.rehearse_rollback(
+                ROOT,
+                expected_sha=commit,
+                missing_assets=missing_assets,
+                already_uploaded=uploaded_so_far,
+                remote_state=f"interrupted_upload:{len(uploaded_so_far)}_of_{len(pub.ALL_PUBLISHED_ASSETS)}",
+            )
+            assert rb["expected_sha"] == commit
+            assert rb["missing_assets"] == missing_assets
             assert rb["min_required_checks_seen"] >= 1
             assert rb["publisher_lock_holder"] == "github-actions"
+            assert rb["duplicate_publications"] == 0
 
+            # Recovery path (a): native retry resuming the remaining 4 assets cleanly.
             published = pub.publish_release(**common)
             assert published["status"] == "published"
             assert pub.publish_release(**common)["status"] == "already_published"

@@ -20,14 +20,20 @@ On base revision `d32ae164d190a91f550e48920e3b42237d32cb43`:
 
 - `active`: `false` (review-only bundle, validated by `tix workflow validate`)
 - `source`: `675663b4ecca34d0a831f4855f18b1c5b149efc1a457944d6bcfaf00ff7490dd`
-- `digest`: `0522fdb637e79f54c46e1116ad694e377ed77cf6acc8a15d1f255cf739710b78`
-- `converter`: `6a3c4ea2a6788b176c44d0edd8bb89de41f5873ea05931baeb05e0fda6bcec46`
+- `digest`: `0b0817d62bff5b8ad60788ae632ec25c9077b81f5ac67ad60bda134579ff9d42`
+- `converter`: `512b453ec27a9f8ccbcc8f0f2cc8265d8a1d787de54a98f988b658fc7cdee068`
 - `renderer`: `5abea488344ad5ed820fd725995cb1472de44e03c5ac0dbc215274e78dd974bb`
 - Graph counts: `9` files, `16` job definitions, `33` rows (`3` reusable calls,
   `7` rendered executable rows, `23` missing executable rows)
 - Wave ordering: valid (all callees and `needs` ordered before callers)
 - Idempotence and tamper rejection: verified on `admission.json` and a rendered
   lock file; zero lock directories exist for any missing row
+
+Executor distinction: the 4 `container` rows (`j6r0`, `j10r0`, `j11r0`,
+`j14r0`) render `ci.lock.json` and stage through `runner.prepare()`, whereas
+the 3 MCI-06 rows (`j0r0`, `j0r1` via `builder.lock.json`; `j1r0` via
+`host.lock.json`) use the dedicated MCI-06 image-builder and native-host
+executors rather than `runner.prepare()`.
 
 | Row partition | Owner | Count | Status |
 | --- | --- | ---: | --- |
@@ -45,26 +51,36 @@ On base revision `d32ae164d190a91f550e48920e3b42237d32cb43`:
 ## Side-by-side parity matrix
 
 `docs/ci-migration/parity.py evaluate-side-by-side` compares the original YAML
-definitions against the converted `admission.json` and adapter rules across
-`13` representative events (`104` workflow-event comparisons, `0` mismatches):
+definitions against the converted `admission.json` and adapter rules uniformly
+across all 8 workflows (`6` external-trigger workflows and `2`
+`workflow_call`-only workflows) and `16` representative events (`128`
+workflow-event comparisons, `0` mismatches):
 
-- **Triggers and filters**: internal PRs touching Rust/CI files, internal PRs
-  touching docs only, untrusted fork PRs touching workflows and release notes,
-  release-notes PRs (`opened`, `labeled`, `unlabeled`, `ready_for_review`,
-  ignored `closed`), pushes to `main` touching Dockerfile or `releases/v*.md`,
-  pushes to non-`main` branches, and `workflow_dispatch` on `main` versus
-  non-`main`.
-- **Privilege boundaries**: read-only workflows declare zero write scopes;
-  `ci-images.yml` (`packages: write`), `prepare-release.yml`
-  (`contents: write`), and `release.yml` (`contents`, `id-token`,
-  `attestations` write) enforce `shadow_isolation: true`. No guest container
-  receives GitHub tokens, webhook secrets, or signing credentials.
+- **Triggers, default PR types, and concurrency**: internal PRs touching Rust/CI
+  files on both `run_attempt: 1` (`phase-trial-42`, `cancel_in_progress: true`)
+  and `run_attempt: 2` (`phase-suite-101-2`, `cancel_in_progress: false`), an
+  internal PR with `action: "labeled"` rejected for `phase-checks.yml` by
+  GitHub's default `pull_request` types (`opened`, `synchronize`, `reopened`),
+  internal PRs touching docs only, untrusted fork PRs touching workflows and
+  release notes, release-notes PRs (`opened`, `labeled`, `unlabeled`,
+  `ready_for_review`, ignored `closed`), pushes to `main` touching Dockerfile or
+  `releases/v*.md`, pushes to non-`main` branches, `workflow_dispatch` on
+  `main` versus non-`main`, and `workflow_call` on `main`.
+- **Privilege boundaries**: expected write scopes are extracted directly from
+  live YAML top-level and job-level `permissions:` blocks. Read-only workflows
+  declare zero write scopes; `ci-images.yml` (`packages: write`),
+  `prepare-release.yml` (`contents: write`), and `release.yml` (`attestations`,
+  `contents`, `id-token` write) enforce `shadow_isolation: true`. No guest
+  container receives GitHub tokens, webhook secrets, or signing credentials.
 - **Artifacts and required checks**: quality jobs retain
   `phase-<suite>-<attempt>` (`suite.log`, `result.md`) for 30 days; release
   publication carries the four binaries, `tix-agent-turn.zip`, and
-  `statement.json` (plus optional `tix-macos-developer-id.zip`). Shadow check
-  names start with `Tix shadow / ` and remain disjoint from authoritative
-  GitHub Actions check runs and `protected_contexts`.
+  `statement.json` (plus optional `tix-macos-developer-id.zip`). Shadow gate
+  names start with `Tix shadow / ` (validated by
+  `shadow_gate.validate_identities`); informational release preview checks match
+  `Tix shadow preview <hash>` (24-hex suffix, matching
+  `tix_release_prepare.py`). Both remain disjoint from authoritative GitHub
+  Actions check runs (`smoke`, `preview`, `publish`) and `protected_contexts`.
 
 ## Failure and recovery drill results
 
@@ -78,7 +94,7 @@ exercise all six required drill categories:
 | Reruns | `images.run_image_matrix` rejects stale `recipe_sha256` on selective rerun; `tix_shadow_gate` refuses publication while `retry_authorized` is set; `tix_release_publish.publish_release` stays idempotent on already-published retry | Passed |
 | Duplicate delivery | `tix_event.admit` and live hosts return identical `request_id` on replay; `prepare_release` reconciles reservation markers with zero duplicate branches | Passed |
 | Stale heads | `tix_event.admit` raises `AwaitingPlan` when PR head moves; `supersede_stale` records durable `superseded_at` on SQLite and `workerd`; `tix_shadow_gate` refuses superseded requests with zero GitHub writes; resubmission raises `Superseded` | Passed |
-| Interrupted publication | `prepare_release` recovers after lost `git/refs` reply; `publish_release` recovers from `interrupt_after="upload:2"`, uploads only missing assets (6 total, zero duplicates), preserves the signed tag, and verifies `setup.sh` install of `tix` and `tixology` | Passed |
+| Interrupted publication | `prepare_release` recovers after lost `git/refs` reply. For `publish_release` interrupted at `interrupt_after="upload:2"`, two recovery paths are verified separately: (a) native retry resumes the remaining 4 assets cleanly (6 total, zero duplicates, preserved signed tag, `setup.sh` install verified); (b) `parity.rehearse_rollback` is bound to the exact interrupted state's `commit`, preserved `tag`, already-uploaded 2 assets, and missing 4 assets | Passed |
 
 ## Sample repository verification
 
@@ -93,18 +109,21 @@ diagnostics, and zero canary scalar leakage.
 
 - `source_v1`: `9d76411fad816fee288a2a116317d2c4707f9b9f2c00d0af7503c1079e65f0e1`
 - `source_v2`: `814f67c968533c0a8797bfb9b04756570e622a2a6dfb662f1786e5fbcbeca2ce`
-- `digest_v1`: `75ec2bb5f1f35e9cd727e627ff67d3b23f83e2464fe70534bc552e0d59531832`
+- `digest_v1`: `a7782d027cfde29d30b8541125a09077d5540f8e9b164f956471c2ff03027830`
+- `digest_v2`: `921bef12fbfeab6723a76fff2d5575022b4fb101240089c3aa575178f7f8882a`
 - Rendered profiles: `j1r0`, `j1r1`, `j1r2`, `j1r3`, `j2r0`, `j3r0` (`missing: []`)
-- Rollback `v2 -> v1`: verified against `digest_v1`; tampered `admission.json`
-  rejected
+- Rollback `v2 -> v1`: both `v1` and `v2` bundles are built, verified against
+  their distinct digests with zero canary leakage, and rolled back so `v1_dir`
+  passes `digest_v1` while `v2_dir` fails `digest_v1`; tampered `admission.json`
+  is rejected
 
 ## Discrepancies and resolutions
 
 | Item | Finding | Resolution |
 | --- | --- | --- |
-| `actions-to-tix` `admission.json` | Schema rejected `pull_request` filters, partial `push` filters (`branches` only), and nullable `ref_guard`. | Extended `convert.py` `render_admission()` and `SKILL.md` to validate optional `pull_request` (`branches`, `paths`, `types`, `same_repo_only`), subset `push` keys, and nullable `ref_guard`. Covered by `test_convert.py`. |
+| `actions-to-tix` `admission.json` | Schema rejected `pull_request` filters, partial `push` filters (`branches` only), nullable `ref_guard`, and reviewed dynamic `cancel_in_progress` tokens. | Extended `convert.py` `render_admission()` and `SKILL.md` to validate optional `pull_request` (`branches`, `paths`, `types`, `same_repo_only`), subset `push` keys, nullable `ref_guard`, and closed `ALLOWED_CANCEL_IN_PROGRESS_RULES` (`"pull_request_attempt_1"`, `"pull_request"`) while rejecting arbitrary expressions. Covered by `test_convert.py`. |
 | `actions-to-tix` concurrency diagnostic | Dynamic `concurrency.cancel-in-progress` expressions emitted no fixed review tag. | Added fixed tag `dynamic-concurrency` in `convert.py` `_review_concurrency()` without leaking source scalars. Covered by `test_convert.py`. |
-| MCI-08 advisory #1 (`tix_release_prepare.py`) | `report_preview` could post a permanent `"Shadow preview failed"` check run when `--repo-dir` was shallow or lacked base, head, or published stable release tags. | Added `LocalRepoIncomplete` and `_verify_local_repo_objects()` in `report_preview()` before `verify()`, reservation, or `POST check-runs`. Distinguish exit code `1` (non-ancestor `Refused`) from other `git merge-base` errors (`LocalRepoIncomplete`). Covered by `test_prepare_preview.py`. |
+| MCI-08 advisory #1 (`tix_release_prepare.py`) | `report_preview` could post a permanent `"Shadow preview failed"` check run when `--repo-dir` was shallow, a partial clone with a promisor remote, or lacked base/head commits, trees, or published stable release tags. | Added `LocalRepoIncomplete` and `_verify_local_repo_objects()` checking non-shallow status, `extensions.partialclone`, `remote.*.promisor`, commit and tree objects, and published stable release tags before `verify()`, reservation, or `POST check-runs`. Classified promisor/missing-object stderr errors in `git_output`/`git_bytes` as `LocalRepoIncomplete`, while keeping `git merge-base --is-ancestor` exit code `1` as non-ancestor `Refused`. Covered by `test_prepare_preview.py`. |
 | `images.evaluate_trigger` path match | `images.evaluate_trigger()` uses exact membership for `push.paths`, which fits `ci-images.yml` but not glob `releases/v*.md` in `release.yml`. | `parity.py` evaluates `push.paths` with glob matching (`_match_path`) for side-by-side parity while retaining `images.evaluate_trigger()` for exact-path workflows. |
 | Sample `release-sample.yml` YAML | A `strategy:` mapping with `fail-fast: false` and no `matrix:` key is flagged `unsupported-matrix` by `convert.py`. | Added explicit `matrix: {arch: [amd64]}` to the sample fixture; `convert.py` behavior stays fail-closed. |
 | 23 unrendered workflow rows | 19 MCI-07 rows and 4 MCI-09 `release/build` rows lack native macOS runners, self-contained drivers, prebuilt Ubuntu 22.04 Rust images, `tmpfs`/full-history config, or workspace input snapshots. | Kept explicitly in `missing` with categorized blocking reasons and zero unrunnable locks. These remain cutover prerequisites before MCI-12. |
@@ -113,7 +132,10 @@ diagnostics, and zero canary scalar leakage.
 
 Before MCI-12 cutover, record named on-call holders for the **repository
 administrator** (event delivery and branch protection) and the **release
-operator** (single-publisher lock and asset reconciliation).
+operator** (single-publisher lock and asset reconciliation). Note that `main`
+currently has no required checks configured, and `phase-checks.yml` and
+`release-preview.yml` are path-filtered today; MCI-12 must configure
+unconditional required check contexts before cutover.
 
 Execute these steps in order within the 15-minute recovery target when a wrong
 verdict, privilege leak, missing receipt, digest mismatch, or failed gate
@@ -151,11 +173,14 @@ For conversion bundle rollback (`v2 -> v1`), restore the previous frozen source
 tree, converter, renderer, and policy, then run `convert.py --verify` against
 the recorded `v1` approval digest.
 
-`parity.py rehearse-rollback` verifies the happy path
+`parity.py rehearse-rollback` verifies the happy path against live check names
+(`"smoke"`, `"preview"`), binding `head_sha` to `expected_sha` and restoring
+from a frozen snapshot into an independent scratch directory after mutation
 (`min_required_checks_seen: 1`, `publisher_lock_holder: "github-actions"`,
 `duplicate_publications: 0`, `duplicate_tags: 0`, `install_verified: true`).
 `test_parity.py` verifies refusal of protection gaps, unsafe lock transfers,
-ambiguous remote state escalation, and tampered workflow SHA-256 digests.
+ambiguous remote state escalation, tampered workflow SHA-256 digests, wrong
+`head_sha` on original App checks, and duplicate asset/release resumes.
 
 ## Measured results and verification commands
 
@@ -165,8 +190,8 @@ synthetic keys, loopback HTTP GitHub Releases endpoint):
 | Check | Result |
 | --- | --- |
 | MCI-06 native macOS check (`images.py qualify-macos --expected-head d32ae164d190a91f550e48920e3b42237d32cb43`) | `passed`, macOS `26.6`, `arm64`, pinned `rustc 1.100.1`, `5/5` trials in `75.752` s |
-| Dual-host SQLite (`qa/ci_migration_parity_hosts.py`) | `fork_refusal_and_dup_delivery_ms`: `2227.9` ms, `supersede_and_failed_gate_ms`: `441.9` ms, `interrupted_publish_rollback_install_ms`: `9191.3` ms |
-| Dual-host local `workerd` (`qa/ci_migration_parity_hosts.py`) | `fork_refusal_and_dup_delivery_ms`: `206.7` ms, `supersede_and_failed_gate_ms`: `128.2` ms, `interrupted_publish_rollback_install_ms`: `4417.7` ms |
+| Dual-host SQLite (`qa/ci_migration_parity_hosts.py`) | `fork_refusal_and_dup_delivery_ms`: `726.7` ms, `supersede_and_failed_gate_ms`: `435.3` ms, `interrupted_publish_rollback_install_ms`: `5861.4` ms |
+| Dual-host local `workerd` (`qa/ci_migration_parity_hosts.py`) | `fork_refusal_and_dup_delivery_ms`: `121.4` ms, `supersede_and_failed_gate_ms`: `72.4` ms, `interrupted_publish_rollback_install_ms`: `1948.6` ms |
 
 Run these commands from the repository root:
 

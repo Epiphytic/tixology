@@ -1525,6 +1525,92 @@ class PreviewWebhookAndReportTests(unittest.TestCase):
         self.assertEqual(rows5[0]["output"]["title"], "Shadow preview failed")
         self.assertIn("live PR validation failed", rows5[0]["output"]["summary"])
 
+    def test_report_preview_refuses_partial_clone_and_missing_object_errors(self):
+        mod = load_module()
+        fixture = self._make_preview_repo()
+        valid_tip, valid_tree = fixture["valid"]
+
+        def make_state():
+            tmp = tempfile.TemporaryDirectory(prefix="mci08-partial-state-")
+            self.addCleanup(tmp.cleanup)
+            state = Path(tmp.name)
+            state.chmod(0o700)
+            return state
+
+        # Build a bare origin repo that allows partial-clone filtering, clone with --filter=blob:none, then remove origin.
+        bare_origin = Path(tempfile.mkdtemp(prefix="mci08-origin-bare-"))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(bare_origin)], check=False))
+        subprocess.check_call(["git", "clone", "--quiet", "--bare", str(fixture["repo_dir"]), str(bare_origin)])
+        subprocess.check_call(["git", "-C", str(bare_origin), "config", "uploadpack.allowfilter", "true"])
+        subprocess.check_call(["git", "-C", str(bare_origin), "config", "uploadpack.allowanysha1inwant", "true"])
+        subprocess.check_call(["git", "-C", str(bare_origin), "branch", "-f", "main", valid_tip])
+
+        partial_dir = Path(tempfile.mkdtemp(prefix="mci08-partial-clone-"))
+        self.addCleanup(lambda: subprocess.run(["rm", "-rf", str(partial_dir)], check=False))
+        subprocess.check_call(
+            ["git", "clone", "--quiet", "--filter=blob:none", f"file://{bare_origin}", str(partial_dir)]
+        )
+        subprocess.check_call(["rm", "-rf", str(bare_origin)])
+
+        state_partial = make_state()
+        pin = {
+            "repository": "example/code",
+            "repository_id": 20,
+            "app": 18,
+            "pr": 7,
+            "base": fixture["work"],
+            "head": valid_tip,
+            "tree": valid_tree,
+            "project": "example",
+            "ticket": "preview-7",
+            "revision": 1,
+            "request_id": "e" * 64,
+            "run_id": "d" * 64,
+            "check_id": "preview",
+        }
+        pr = {
+            "number": 7,
+            "state": "open",
+            "labels": [{"name": "phase-release"}],
+            "base": {"sha": fixture["work"], "ref": "main", "repo": self.repo},
+            "head": {"sha": valid_tip, "ref": fixture["info"]["branch"], "repo": self.repo},
+        }
+        writes = []
+
+        def gh(path, body=None, **kw):
+            if path == "pulls/7":
+                return pr
+            if path == "git/ref/heads/main":
+                return {"object": {"type": "commit", "sha": fixture["work"]}}
+            if path == f"git/commits/{valid_tip}":
+                return {"sha": valid_tip, "tree": {"sha": valid_tree}}
+            if path.startswith("releases?"):
+                return fixture["releases"]
+            if path.startswith(f"commits/{valid_tip}/check-runs?"):
+                return {"total_count": 0, "check_runs": []}
+            writes.append((path, body))
+            return {**body, "app": {"id": 18}, "id": 101}
+
+        with self.assertRaises(mod.LocalRepoIncomplete):
+            mod.report_preview(pin, lambda: "passed", gh, state_partial, repo_dir=partial_dir)
+        self.assertEqual(writes, [])
+        self.assertEqual(list(state_partial.iterdir()), [])
+
+        # Missing object / promisor stderr errors in git_output and git_bytes must raise LocalRepoIncomplete.
+        for msg in (
+            b"fatal: could not fetch promisor object",
+            b"fatal: unable to read tree abc",
+            b"error: could not read abc",
+            b"fatal: missing object abc",
+            b"fatal: bad object abc",
+        ):
+            fake_err = subprocess.CalledProcessError(128, ["git"], stderr=msg)
+            with patch.object(mod.subprocess, "run", side_effect=fake_err):
+                with self.assertRaises(mod.LocalRepoIncomplete):
+                    mod.git_output(fixture["repo_dir"], "cat-file", "-p", valid_tip)
+                with self.assertRaises(mod.LocalRepoIncomplete):
+                    mod.git_bytes(fixture["repo_dir"], "cat-file", "blob", f"{valid_tip}:README.md")
+
 
 class ConversionProfileTests(unittest.TestCase):
     def test_actions_to_tix_conversion_and_offline_argv(self):
