@@ -5247,6 +5247,8 @@ tx:history tx:includes tx:phaseRelease1510AfterOpenSshFix .
 tx:phaseRelease1510AfterOpenSshFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.51.0" ;
     tx:number 772 ; tx:state "merged" ;
+    tx:verification "Release run 51590943472 was cancelled after the ARM64 unit job detected a stale worker image digest. No tag was created." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51590943472/job/159456460221> ;
     tx:mergeCommit commit:f7e1a2d8d7c57502a94662939a10d63282cd4890 ;
     tx:mergedAt "2026-12-24T13:04:51Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/772> ;
@@ -5261,7 +5263,9 @@ tx:phaseRelease1510AfterOpenSshFix a tx:PullRequest ;
 tx:history tx:includes tx:workerOpenSshPinsChange .
 
 tx:workerOpenSshPinsChange a tx:PullRequest ;
-    tx:number 773 ; tx:state "open" ;
+    tx:number 773 ; tx:state "merged" ;
+    tx:mergeCommit commit:fb680a997986e7127fdefdb6bd60a37e9aed070b ;
+    tx:mergedAt "2026-12-24T13:12:52Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/773> ;
     rdfs:label "fix(ci): align worker image pins and check them before release" ;
     tx:follows tx:phaseRelease1510AfterOpenSshFix, tx:phaseOpenSshPinsChange ;
@@ -5276,3 +5280,17 @@ tx:workerOpenSshPinsChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/bd9d9f29dd58a0896d88e0de5e777b82b81271ca/.github/scripts/test_workflows.py>,
         <https://github.com/Epiphytic/tixology/blob/bd9d9f29dd58a0896d88e0de5e777b82b81271ca/.github/workflows/phase-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/bd9d9f29dd58a0896d88e0de5e777b82b81271ca/qa/test_assignment_telemetry.py> .
+
+tx:history tx:includes tx:phaseRelease1510AfterWorkerPinFix .
+
+tx:phaseRelease1510AfterWorkerPinFix a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.51.0" ;
+    tx:number 774 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/774> ;
+    tx:follows tx:phaseRelease1510AfterOpenSshFix, tx:workerOpenSshPinsChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Replace the unpublished candidate from PR 772. Record the merge of PR 773 and regenerate v1.51.0 notes through it to include the worker image pins and pre-release checks." ;
+    tx:verification "Preparation run 51592261342 succeeded at fb680a99. All 27 entries in 019c15af match the first-parent commit IDs and subjects in order since v1.50.0." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51592261342>,
+        <https://github.com/Epiphytic/tixology/blob/019c15af20ef438388a9a3c0ef089154c5ea5b9d/releases/v1.51.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.50.0...fb680a997986e7127fdefdb6bd60a37e9aed070b> .
