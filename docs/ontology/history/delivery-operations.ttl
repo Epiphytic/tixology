@@ -5077,10 +5077,12 @@ tx:unprivilegedHelperFixturesChange a tx:PullRequest ;
     tx:url <https://github.com/Epiphytic/tixology/pull/743> ;
     tx:workItem "release-35a1a556" ;
     tx:follows tx:phaseRelease1500AfterFixtureFix ;
-    tx:affects tx:secretDelivery, tx:delegatedCredentialHelper, tx:managedSecretRecipients, tx:repositoryOntologies ;
-    rdfs:comment "Record the merge of PR 742 and distinguish its two unit job failures. The production verifier refuses root. Keep that check and exercise the delegated helper and managed consumer paths in unprivileged test processes on root runners. Require each child to report exactly one passing test." ;
+    tx:affects tx:cliWorkflowConditionalMerge, tx:cliWorkflowIntegrationPreview, tx:secretDelivery, tx:delegatedCredentialHelper, tx:managedSecretRecipients, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 742 and distinguish its two unit job failures. The production verifier refuses root. Keep that check and exercise the delegated helper and managed consumer paths in unprivileged test processes on root runners. Require each child to report exactly one passing test. Give only the typed merge preflight parser test a dedicated 4 MiB stack and propagate panics through the thread join." ;
     tx:verification "A Linux ARM64 Podman container running as root with rust:1-bookworm, Rust 1.100.1 and umask 0002 reproduced the eight CLI failures. After the fixture change cargo test --locked --manifest-path crates/cli/Cargo.toml --bin tixology secrets_runtime passed all 38 tests on Linux and macOS." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51465680906/job/159111375105>,
+    tx:verification "On Linux ARM64 with Rust 1.100.1, cargo test --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --bin tixology conditional_merge overflowed the default 2 MiB test stack. All three tests then passed on Linux and macOS. A separate offline Linux root run passed 1465 CLI tests and downstream suites through agentd." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/8c36c22d22270e1c420d78c172b9d090a44d2f76/crates/cli/src/workflow_integration.rs>,
+        <https://github.com/Epiphytic/tixology/actions/runs/51465680906/job/159111375105>,
         <https://github.com/Epiphytic/tixology/blob/13ae1a0706b09451efdbd6e4de717d8db229a624/crates/cli/src/secrets_runtime/manager.rs>,
         <https://github.com/Epiphytic/tixology/blob/13ae1a0706b09451efdbd6e4de717d8db229a624/crates/cli/src/secrets_runtime/delegated.rs>,
         <https://github.com/Epiphytic/tixology/blob/13ae1a0706b09451efdbd6e4de717d8db229a624/crates/cli/src/secrets_runtime/managed/consumer.rs> .
