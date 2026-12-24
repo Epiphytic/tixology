@@ -146,15 +146,20 @@ def summarize(key, rows, gaps):
                 avoidable_ms=sum(elapsed) if elapsed else None, excess_tokens=sum(tokens.values()) if tokens else None)
 
 
-def analyze(snapshots, reviewer=classify):
+def analyze(snapshots, reviewer=classify, checkpoint=None):
     groups, gaps = candidates(snapshots)
-    findings, excluded = [], []
     rows = [summarize(k, groups[k], gaps) for k in sorted(groups)]
+    return analyze_rows(rows, gaps, reviewer, checkpoint)
+
+
+def analyze_rows(rows, gaps, reviewer, checkpoint):
+    findings, excluded = [], []
     for start in range(0, len(rows), 24):
         batch = rows[start:start+24]
         public = [dict(id=i, **{k: row[k] for k in ("operation", "category", "tickets", "attempts",
                       "recovered", "competing", "missing")}) for i, row in enumerate(batch)]
-        decisions = json.loads(reviewer((PROMPT + json.dumps(public)).encode()))
+        prompt = (PROMPT + json.dumps(public)).encode()
+        decisions = json.loads(reviewer(prompt))
         if not isinstance(decisions, list) or len(decisions) != len(batch):
             raise ValueError("incomplete review")
         remaining = set(range(len(batch)))
@@ -183,6 +188,8 @@ def analyze(snapshots, reviewer=classify):
                 findings.append(dict(row, fix=FIX[row["category"]]))
             else:
                 excluded.append(row)
+        if checkpoint:
+            checkpoint(prompt, decisions)
     findings.sort(key=lambda r: (-r["tickets"], -(r["avoidable_ms"] or 0), -(r["excess_tokens"] or 0),
                                  r["operation"], r["category"]))
     return dict(findings=findings, excluded=excluded, gaps=gaps,
