@@ -144,7 +144,7 @@ def cancel_stale(pin, plan, key, github, tix, now=time.time):
             pass  # A lost reply can follow a committed cancellation. Verify before any retry.
         status = inspect()
         observed = status["checks"][index]
-        if observed["run_id"] == job and observed["state"] in ("passed", "failed"):
+        if observed["run_id"] == job and observed["state"] in ("passed", "failed", "timeout", "infrastructure_error"):
             continue
         if observed["run_id"] != job or observed["state"] != "cancelled":
             raise Unconfirmed(f"Inspect {key} attempt {job}. Cancellation unconfirmed.")

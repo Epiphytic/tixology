@@ -215,7 +215,7 @@ class Admission(unittest.TestCase):
         def transport(*args):
             if args[0] == "cancel":
                 self.writes.append(args)
-                next(c for c in self.rows if c["run_id"] == args[-1])["state"] = self.finish
+                next(c for c in self.rows if c["run_id"] == args[-1])["state"] = self.finish if len(self.writes) == 1 else "cancelled"
                 if self.lose_reply:
                     raise TimeoutError
                 return {}
@@ -314,7 +314,8 @@ class Admission(unittest.TestCase):
 
     def test_completed_during_cancel(self):
         self.live = dict(self.pull, state="closed")
-        for outcome in ("passed", "failed"):
+        for outcome in ("passed", "failed", "timeout", "infrastructure_error"):
+            self.state = "superseded"
             cancel = self.cancellation()
             self.finish = outcome
             self.lose_reply = True
@@ -332,3 +333,19 @@ class Admission(unittest.TestCase):
                                     capture_output=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b"Cancellation", result.stderr)
+
+
+    def test_final_timeout_does_not_prevent_second_cancellation(self):
+        self.plan["checks"].append(dict(self.plan["checks"][0], check_id="other"))
+        self.pin["plan_sha256"] = digest(self.plan)
+        self.live = dict(self.pull, state="closed")
+        for state in ("timeout", "infrastructure_error"):
+            cancel = self.cancellation()
+            op = self.key + ".1"
+            second = sha256(f'ci-run:"{op}":1'.encode()).hexdigest()
+            self.rows.append(dict(self.check, operation_id=op, check_id="other", run_id=second))
+            self.check.update(attempt=3, run_id=sha256(f'ci-run:"{self.key}.0":3'.encode()).hexdigest())
+            self.finish = state
+            self.lose_reply = True
+            self.assertEqual(cancel(), [second])
+            self.assertEqual(len(self.writes), 2)
