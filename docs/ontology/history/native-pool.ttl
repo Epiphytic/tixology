@@ -3822,15 +3822,17 @@ tx:retrospectiveFindingCaptureChange a tx:PullRequest ;
 
 tx:history tx:includes tx:retrospectiveMeasurementChange .
 
-tx:retrospectiveMeasurementChange a tx:Change ;
-    rdfs:label "Measure adopted harness improvements against matched attempts" ;
+tx:retrospectiveMeasurementChange a tx:PullRequest ;
+    tx:number 757 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/757> ;
+    rdfs:label "feat(agents): measure friction after harness adoption" ;
     tx:workItem "HR05" ;
     tx:follows tx:retrospectiveFindingCaptureChange ;
     tx:affects tx:observeScopedBuildActivity, tx:continuousOntologyReview, tx:scopedFindingCapture, tx:tasks, tx:repositoryOntologies ;
     rdfs:comment "Record the merge of PR 756. Separate merge time from verified adoption so attempts on older versions cannot count as post-fix evidence. Deduplicate review costs and withhold net token savings for incomplete or unbalanced samples. Return recurring evidence through capture preview only. Consolidate existing conversation and attachment delegation comments within the specification statement limit." ;
     tx:verification "python3 -B -m unittest discover -s qa -p 'test_retrospective*.py' passed 76 tests. qa/retrospective_hosts.py measured six signed attempts on SQLite in 0.280 seconds and local workerd in 0.074 seconds." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retrospective_history.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retrospective_measure.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retrospective_findings.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/retrospective_hosts.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/test_retrospective_measure.py> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/a4f29a30728e6fe50a6c2594880676843492c347/integrations/native-pool/retrospective_history.md>,
+        <https://github.com/Epiphytic/tixology/blob/a4f29a30728e6fe50a6c2594880676843492c347/integrations/native-pool/retrospective_measure.py>,
+        <https://github.com/Epiphytic/tixology/blob/a4f29a30728e6fe50a6c2594880676843492c347/integrations/native-pool/retrospective_findings.py>,
+        <https://github.com/Epiphytic/tixology/blob/a4f29a30728e6fe50a6c2594880676843492c347/qa/retrospective_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/a4f29a30728e6fe50a6c2594880676843492c347/qa/test_retrospective_measure.py> .
