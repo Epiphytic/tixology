@@ -62,14 +62,27 @@ class Statement(unittest.TestCase):
         receipt.update(changes)
         put(self.archive / "approval.sig", self.issuer.sign(encode(receipt)))
 
-    def invoke(self, mode="export", ok=True, tag=TAG):
+    def invoke(self, mode="export", ok=True, tag=TAG, repository=None):
         args = [sys.executable, "-I", "-B", TOOL, mode, tag, HEAD, "assets", "pin", "out"]
+        if repository is not None:
+            args += ["--repository", repository]
         if mode == "export":
             args += ["--archive", "archive", "--issuer", "issuer", "--key", "key"]
         result = subprocess.run(args, cwd=self.root, capture_output=True)
         self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
         self.assertEqual(result.stdout, b"")
         self.assertEqual(result.stderr, b"" if ok else b"Release statement withheld.\n")
+
+    def test_disposable_repository_isolation(self):
+        disposable = "disposable-org/tixology-rehearsal"
+        self.statement["repository"] = disposable
+        self.approve()
+        self.invoke(repository=disposable)
+        envelope = json.loads(self.public.read_bytes())
+        self.assertEqual(envelope["statement"]["repository"], disposable)
+        self.invoke("verify", repository=disposable)
+        self.invoke("verify", ok=False)
+        self.invoke("verify", ok=False, repository="other-org/tixology-rehearsal")
 
     def test_independent_verification_and_retry(self):
         self.invoke()

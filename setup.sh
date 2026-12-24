@@ -399,17 +399,380 @@ print(path)
     printf '%s\n' "$installed"
 }
 
+validate_trust_policy() {
+    local policy_path=$1
+    command -v python3 >/dev/null 2>&1 ||
+        fail "Install Python 3 to validate TIX_TRUST_POLICY_FILE."
+    python3 -I -B - "$policy_path" <<'PYTHON'
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+
+SEMVER = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+REPO = re.compile(r"[A-Za-z0-9_-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*")
+HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]*")
+HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def require(ok, msg):
+    if not ok:
+        raise ValueError(msg)
+
+
+def unique_pairs(pairs):
+    obj = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError("duplicate JSON key")
+        obj[k] = v
+    return obj
+
+
+def trusted_parents(path):
+    uid = os.getuid()
+    for index, parent in enumerate(path.absolute().parents):
+        info = parent.lstat()
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid in (0, uid), "untrusted policy parent")
+        if info.st_mode & 0o022:
+            require(index > 0 and info.st_uid == 0 and bool(info.st_mode & stat.S_ISVTX), "writable policy parent")
+
+
+def opt_semver(value):
+    require(value is None or (isinstance(value, str) and SEMVER.fullmatch(value) is not None), "invalid semver bound")
+
+
+path = Path(sys.argv[1])
+require(path.is_absolute(), "trust policy path must be absolute")
+trusted_parents(path)
+fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+with os.fdopen(fd, "rb") as stream:
+    info = os.fstat(fd)
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "trust policy must be a regular single-link file")
+    require(info.st_uid in (0, os.getuid()) and not (info.st_mode & 0o022), "trust policy permissions are unsafe")
+    require(0 < info.st_size <= 65536, "trust policy size out of bounds")
+    raw = stream.read(65537)
+policy = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_pairs)
+require(isinstance(policy, dict) and policy.get("format") == 1, "unsupported trust policy format")
+require(isinstance(policy.get("repository"), str) and REPO.fullmatch(policy["repository"]), "invalid repository")
+require(isinstance(policy.get("host"), str) and HOST.fullmatch(policy["host"]), "invalid host")
+require(isinstance(policy.get("source_ref"), str) and policy["source_ref"].startswith("refs/"), "invalid source_ref")
+
+gha = policy.get("github_actions")
+require(isinstance(gha, dict) and type(gha.get("enabled")) is bool, "invalid github_actions policy")
+require(isinstance(gha.get("workflow"), str) and gha["workflow"].startswith(".github/workflows/"), "invalid workflow")
+require(isinstance(gha.get("oidc_issuer"), str) and gha["oidc_issuer"].startswith("https://"), "invalid oidc_issuer")
+require(isinstance(gha.get("runner_environment"), str) and gha["runner_environment"], "invalid runner_environment")
+opt_semver(gha.get("max_version"))
+
+native = policy.get("native_tix")
+require(isinstance(native, dict) and type(native.get("enabled")) is bool, "invalid native_tix policy")
+opt_semver(native.get("min_version"))
+keys = native.get("keys")
+require(isinstance(keys, list), "invalid native_tix keys")
+seen_ids = set()
+for entry in keys:
+    require(isinstance(entry, dict), "invalid native key entry")
+    kid = entry.get("id")
+    require(isinstance(kid, str) and kid and kid not in seen_ids, "invalid or duplicate key id")
+    seen_ids.add(kid)
+    require(isinstance(entry.get("pubkey_hex"), str) and HEX64.fullmatch(entry["pubkey_hex"]), "invalid pubkey_hex")
+    require(type(entry.get("revoked")) is bool, "invalid revoked flag")
+    opt_semver(entry.get("min_version"))
+    opt_semver(entry.get("max_version"))
+
+tag_ver = policy.get("tag_verification")
+if tag_ver is not None:
+    require(isinstance(tag_ver, dict) and type(tag_ver.get("required")) is bool, "invalid tag_verification")
+    if tag_ver["required"]:
+        require(isinstance(tag_ver.get("principal"), str) and tag_ver["principal"] and "\n" not in tag_ver["principal"], "invalid tag principal")
+        signers = tag_ver.get("allowed_signers")
+        require(isinstance(signers, list) and signers and all(isinstance(s, str) and s.strip() for s in signers), "invalid allowed_signers")
+
+if not gha["enabled"] and not native["enabled"]:
+    raise ValueError("at least one provenance backend must be enabled")
+
+print(policy["repository"])
+print(policy["host"])
+print(policy["source_ref"])
+PYTHON
+}
+
+select_provenance_mode() {
+    local policy_path=$1 target_tag=$2
+    python3 -I -B - "$policy_path" "$target_tag" <<'PYTHON'
+import json
+import re
+import sys
+
+SEMVER = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+
+
+def parse_ver(tag):
+    m = SEMVER.fullmatch(tag)
+    if not m:
+        raise ValueError("invalid semver tag")
+    return tuple(map(int, m.groups()))
+
+
+policy = json.loads(open(sys.argv[1], "rb").read().decode("utf-8"))
+ver = parse_ver(sys.argv[2])
+native = policy["native_tix"]
+gha = policy["github_actions"]
+tag_ver = policy.get("tag_verification") or {}
+
+native_min = parse_ver(native["min_version"]) if native.get("min_version") is not None else None
+gha_max = parse_ver(gha["max_version"]) if gha.get("max_version") is not None else None
+
+if native["enabled"] and (native_min is None or ver >= native_min):
+    mode = "native_tix"
+elif gha["enabled"] and (gha_max is None or ver <= gha_max):
+    mode = "github_actions"
+else:
+    raise SystemExit("no provenance mode enabled for tag")
+
+print(mode)
+print("yes" if (mode == "native_tix" and tag_ver.get("required") is True) else "no")
+print(gha["workflow"])
+print(gha["oidc_issuer"])
+print(gha["runner_environment"])
+PYTHON
+}
+
+verify_annotated_tag_ssh() {
+    local policy_path=$1 tag_json_path=$2 expected_tag=$3 expected_commit=$4
+    command -v ssh-keygen >/dev/null 2>&1 || return 1
+    python3 -I -B - "$policy_path" "$tag_json_path" "$expected_tag" "$expected_commit" <<'PYTHON'
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+policy = json.loads(Path(sys.argv[1]).read_bytes().decode("utf-8"))
+tag_obj = json.loads(Path(sys.argv[2]).read_bytes().decode("utf-8"))
+expected_tag, expected_commit = sys.argv[3], sys.argv[4]
+
+target = tag_obj.get("object") or {}
+if target.get("type") != "commit" or target.get("sha") != expected_commit:
+    sys.exit(1)
+verification = tag_obj.get("verification") or {}
+payload = verification.get("payload")
+signature = verification.get("signature")
+if not isinstance(payload, str) or not isinstance(signature, str):
+    sys.exit(1)
+if "\n\n" not in payload:
+    sys.exit(1)
+header_text, body_text = payload.split("\n\n", 1)
+if not body_text:
+    sys.exit(1)
+headers = {}
+for line in header_text.splitlines():
+    if " " not in line:
+        sys.exit(1)
+    k, v = line.split(" ", 1)
+    if k in headers:
+        sys.exit(1)
+    headers[k] = v
+if (headers.get("object") != expected_commit
+        or headers.get("type") != "commit"
+        or headers.get("tag") != expected_tag):
+    sys.exit(1)
+
+tag_ver = policy["tag_verification"]
+principal = tag_ver["principal"]
+allowed_text = "\n".join(line.strip() for line in tag_ver["allowed_signers"]) + "\n"
+with tempfile.TemporaryDirectory() as tmp:
+    tmp_dir = Path(tmp)
+    sig_file = tmp_dir / "tag.sig"
+    signers_file = tmp_dir / "allowed_signers"
+    sig_file.write_text(signature, "ascii")
+    signers_file.write_text(allowed_text, "utf-8")
+    proc = subprocess.run(
+        ["ssh-keygen", "-Y", "verify", "-f", str(signers_file), "-I", principal, "-n", "git", "-s", str(sig_file)],
+        input=payload.encode("utf-8"),
+        capture_output=True,
+        timeout=30,
+    )
+    sys.exit(0 if proc.returncode == 0 else 1)
+PYTHON
+}
+
+verify_native_release_statement() {
+    local policy_path=$1 statement_path=$2 artifact_path=$3 asset_name=$4 expected_repo=$5 expected_tag=$6 expected_commit=$7
+    local backend="${TIX_NATIVE_VERIFY_BACKEND:-auto}"
+    python3 -I -B - "$policy_path" "$statement_path" "$artifact_path" "$asset_name" "$expected_repo" "$expected_tag" "$expected_commit" "$backend" <<'PYTHON'
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+ASSETS = (
+    "tix-agent-turn.zip",
+    "tix-aarch64-apple-darwin",
+    "tix-x86_64-apple-darwin",
+    "tix-aarch64-unknown-linux-gnu",
+    "tix-x86_64-unknown-linux-gnu",
+)
+SEMVER = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+HEX128 = re.compile(r"[0-9a-f]{128}")
+ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
+
+
+def require(ok):
+    if not ok:
+        raise ValueError("native provenance rejected")
+
+
+def unique_pairs(pairs):
+    obj = {}
+    for k, v in pairs:
+        if k in obj:
+            raise ValueError("duplicate JSON key")
+        obj[k] = v
+    return obj
+
+
+def encode(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode("ascii")
+
+
+def parse_ver(tag):
+    m = SEMVER.fullmatch(tag)
+    require(m is not None)
+    return tuple(map(int, m.groups()))
+
+
+def verify_sig_cryptography(pubkey_bytes, message, signature_bytes):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    Ed25519PublicKey.from_public_bytes(pubkey_bytes).verify(signature_bytes, message)
+
+
+def verify_sig_openssl(pubkey_bytes, message, signature_bytes):
+    openssl_bin = shutil.which("openssl")
+    require(openssl_bin is not None)
+    der = ED25519_SPKI_PREFIX + pubkey_bytes
+    pem = "-----BEGIN PUBLIC KEY-----\n" + base64.encodebytes(der).decode("ascii") + "-----END PUBLIC KEY-----\n"
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        pub_path = tmp_dir / "pub.pem"
+        msg_path = tmp_dir / "message"
+        sig_path = tmp_dir / "signature"
+        pub_path.write_text(pem, "ascii")
+        msg_path.write_bytes(message)
+        sig_path.write_bytes(signature_bytes)
+        proc = subprocess.run(
+            [openssl_bin, "pkeyutl", "-verify", "-pubin", "-inkey", str(pub_path),
+             "-rawin", "-in", str(msg_path), "-sigfile", str(sig_path)],
+            capture_output=True,
+            timeout=15,
+        )
+        require(proc.returncode == 0)
+
+
+policy_path, stmt_path, artifact_path, asset_name, expected_repo, expected_tag, expected_commit, backend = sys.argv[1:]
+require(backend in ("auto", "cryptography", "openssl"))
+require(asset_name in ASSETS)
+
+policy = json.loads(Path(policy_path).read_bytes().decode("utf-8"), object_pairs_hook=unique_pairs)
+raw = Path(stmt_path).read_bytes()
+require(0 < len(raw) <= 4096)
+envelope = json.loads(raw.decode("ascii"), object_pairs_hook=unique_pairs)
+require(isinstance(envelope, dict) and set(envelope) == {"statement", "signature"})
+signature = envelope["signature"]
+require(isinstance(signature, str) and HEX128.fullmatch(signature) is not None)
+stmt = envelope["statement"]
+require(isinstance(stmt, dict) and set(stmt) == {"type", "repository", "tag", "commit", "sha256"})
+require(stmt["type"] == "tix-release-approval-v1")
+require(stmt["repository"] == expected_repo)
+require(stmt["tag"] == expected_tag)
+require(stmt["commit"] == expected_commit)
+sha_map = stmt["sha256"]
+require(isinstance(sha_map, dict) and set(sha_map) == set(ASSETS))
+require(all(isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v) for v in sha_map.values()))
+require(raw == encode({"statement": stmt, "signature": signature}))
+
+fd = os.open(artifact_path, os.O_RDONLY | os.O_NOFOLLOW)
+with os.fdopen(fd, "rb") as stream:
+    info = os.fstat(fd)
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and 0 < info.st_size <= 256 * 1024 * 1024)
+    actual_digest = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        actual_digest.update(chunk)
+    actual_sha = actual_digest.hexdigest()
+require(actual_sha == sha_map[asset_name])
+
+ver = parse_ver(expected_tag)
+eligible_keys = []
+for entry in policy["native_tix"]["keys"]:
+    if entry.get("revoked") is True:
+        continue
+    min_v = parse_ver(entry["min_version"]) if entry.get("min_version") is not None else None
+    max_v = parse_ver(entry["max_version"]) if entry.get("max_version") is not None else None
+    if min_v is not None and ver < min_v:
+        continue
+    if max_v is not None and ver > max_v:
+        continue
+    eligible_keys.append(bytes.fromhex(entry["pubkey_hex"]))
+require(bool(eligible_keys))
+
+message = encode(stmt)
+sig_bytes = bytes.fromhex(signature)
+use_crypto = backend in ("auto", "cryptography")
+if use_crypto:
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey as _Check  # noqa: F401
+        has_crypto = True
+    except ImportError:
+        has_crypto = False
+else:
+    has_crypto = False
+
+if backend == "cryptography" and not has_crypto:
+    raise SystemExit(1)
+
+verified = False
+for pub_bytes in eligible_keys:
+    try:
+        if has_crypto:
+            verify_sig_cryptography(pub_bytes, message, sig_bytes)
+        else:
+            verify_sig_openssl(pub_bytes, message, sig_bytes)
+        verified = True
+        break
+    except Exception:
+        continue
+if not verified:
+    raise SystemExit(1)
+PYTHON
+}
+
 verify_release_attestation() {
-    local artifact=$1 result
+    local artifact=$1 result asset_name
+    asset_name=$(basename "$artifact")
+    if [[ "$provenance_mode" == native_tix ]]; then
+        verify_native_release_statement "$trust_policy_file" "$download_stage/statement.json" \
+            "$artifact" "$asset_name" "$repo" "$tag" "$object_sha"
+        return $?
+    fi
     result=$(gh attestation verify "$artifact" \
         --hostname "$host" \
         --repo "$repo" \
-        --cert-identity "https://$host/$repo/.github/workflows/release.yml@$source_ref" \
-        --cert-oidc-issuer https://token.actions.githubusercontent.com \
+        --cert-identity "https://$host/$repo/$gha_workflow@$source_ref" \
+        --cert-oidc-issuer "$gha_oidc_issuer" \
         --source-ref "$source_ref" \
         --source-digest "$object_sha" \
         --format json \
-        --jq 'any(.[]; .verificationResult.signature.certificate.runnerEnvironment == "self-hosted")') ||
+        --jq "any(.[]; .verificationResult.signature.certificate.runnerEnvironment == \"$gha_runner_env\")") ||
         return 1
     [[ "$result" == true ]]
 }
@@ -666,6 +1029,13 @@ main() {
     local repo=Epiphytic/tixology
     local host=github.com
     local source_ref=refs/heads/main
+    local trust_policy_file="${TIX_TRUST_POLICY_FILE:-}"
+    local provenance_mode=github_actions
+    local tag_verify_required=no
+    local gha_workflow=.github/workflows/release.yml
+    local gha_oidc_issuer=https://token.actions.githubusercontent.com
+    local gha_runner_env=self-hosted
+    local annotated_tag_sha=
     local install_dir="${TIX_INSTALL_DIR:-${HOME:?Set HOME or TIX_INSTALL_DIR}/.local/bin}"
     local os arch platform asset tag object_type object_sha tag_depth=0
     local codex_checkout= review_codex=no installed_plugin= enroll_codex=no
@@ -695,6 +1065,10 @@ main() {
         --enable-auto-updates|--disable-auto-updates)
             [[ "$#" == 1 || ( "$1" == --enable-auto-updates && "$#" == 2 ) ]] ||
                 fail "Usage: bash setup.sh --enable-auto-updates [MINUTES] [--local-repo DIR] | --disable-auto-updates"
+            if [[ "$1" == --enable-auto-updates && -n "$trust_policy_file" ]]; then
+                validate_trust_policy "$trust_policy_file" >/dev/null ||
+                    fail "Invalid TIX_TRUST_POLICY_FILE."
+            fi
             [[ -f "$0" ]] || fail "Save setup.sh to a file before you configure automatic updates."
             python3 -I -B - "$(uname -s)" "$0" "$install_dir" "$local_repo" "$@" <<'PYTHON'
 """Install or remove one user timer. Keep a private copy of the reviewed installer."""
@@ -740,6 +1114,8 @@ def configure(platform, installer, destination, local_repo, operation, minutes="
                "GH_PROMPT_DISABLED": "1"}
         if os.environ.get("TIX_LOCAL_DEVELOPER_ID_SHA1"):
             env["TIX_LOCAL_DEVELOPER_ID_SHA1"] = os.environ["TIX_LOCAL_DEVELOPER_ID_SHA1"]
+        if os.environ.get("TIX_TRUST_POLICY_FILE"):
+            env["TIX_TRUST_POLICY_FILE"] = os.environ["TIX_TRUST_POLICY_FILE"]
         exports = "".join(f"export {k}={shlex.quote(v)}\n" for k, v in env.items())
         publish(script, Path(installer).read_bytes())
         source = " --local-repo " + shlex.quote(local_repo) if local_repo else ""
@@ -861,6 +1237,16 @@ PYTHON
         install_local
         return
     fi
+    if [[ -n "$trust_policy_file" ]]; then
+        local policy_lines
+        policy_lines=$(validate_trust_policy "$trust_policy_file") ||
+            fail "Invalid TIX_TRUST_POLICY_FILE."
+        {
+            IFS= read -r repo
+            IFS= read -r host
+            IFS= read -r source_ref
+        } <<< "$policy_lines"
+    fi
     command -v gh >/dev/null 2>&1 ||
         fail "Install the current GitHub CLI from https://cli.github.com and run 'gh auth login --hostname $host'."
     tag=$(gh api --hostname "$host" "repos/$repo/releases/latest" --jq .tag_name) ||
@@ -921,6 +1307,9 @@ PYTHON
         case "$object_type" in
             commit) break ;;
             tag)
+                if [[ -z "$annotated_tag_sha" ]]; then
+                    annotated_tag_sha=$object_sha
+                fi
                 ((tag_depth < 16)) || fail "Release tag $tag has too many nested tag objects."
                 tag_depth=$((tag_depth + 1))
                 object=$(gh api --hostname "$host" "repos/$repo/git/tags/$object_sha" --jq '.object | [.type, .sha] | @tsv') ||
@@ -929,6 +1318,19 @@ PYTHON
             *) fail "Release tag $tag does not identify a commit." ;;
         esac
     done
+
+    if [[ -n "$trust_policy_file" ]]; then
+        local mode_lines
+        mode_lines=$(select_provenance_mode "$trust_policy_file" "$tag") ||
+            fail "No authorized provenance mode for release $tag."
+        {
+            IFS= read -r provenance_mode
+            IFS= read -r tag_verify_required
+            IFS= read -r gha_workflow
+            IFS= read -r gha_oidc_issuer
+            IFS= read -r gha_runner_env
+        } <<< "$mode_lines"
+    fi
 
     if [[ -n "${TIX_EXPECTED_RELEASE_TAG:-}${TIX_EXPECTED_RELEASE_COMMIT:-}" &&
         ( "${TIX_EXPECTED_RELEASE_TAG:-}" != "$tag" || "${TIX_EXPECTED_RELEASE_COMMIT:-}" != "$object_sha" ) ]]; then
@@ -949,11 +1351,29 @@ PYTHON
     trap 'rm -rf -- "$download_stage"; if [[ -n "$stage" ]]; then rm -rf -- "$stage"; fi' EXIT
     trap 'exit 1' HUP INT TERM
 
+    if [[ "$provenance_mode" == native_tix ]]; then
+        if [[ "$tag_verify_required" == yes ]]; then
+            [[ -n "$annotated_tag_sha" ]] ||
+                fail "Release tag $tag must be a signed annotated tag."
+            gh api --hostname "$host" "repos/$repo/git/tags/$annotated_tag_sha" > "$download_stage/tag.json" ||
+                fail "Cannot read annotated tag object for $tag."
+            verify_annotated_tag_ssh "$trust_policy_file" "$download_stage/tag.json" "$tag" "$object_sha" ||
+                fail "Annotated tag signature verification failed for $tag ($object_sha)."
+        fi
+        gh release download "$tag" --repo "$host/$repo" --pattern statement.json --output "$download_stage/statement.json" ||
+            fail "Cannot download native provenance statement.json for $tag."
+    fi
+
     gh release download "$tag" --repo "$host/$repo" --pattern "$asset" --output "$download_stage/$asset" ||
         fail "Cannot download $asset from $tag. Check that the release includes the asset and your credentials can read it."
     # Require the runner environment from a verified signing certificate.
-    verify_release_attestation "$download_stage/$asset" ||
-        fail "Attestation verification failed for $asset at $tag ($object_sha). Require the release workflow and a verified self-hosted runner."
+    if [[ "$provenance_mode" == native_tix ]]; then
+        verify_release_attestation "$download_stage/$asset" ||
+            fail "Native provenance verification failed for $asset at $tag ($object_sha). Check the trust policy keys, statement.json, and asset digest."
+    else
+        verify_release_attestation "$download_stage/$asset" ||
+            fail "Attestation verification failed for $asset at $tag ($object_sha). Require the release workflow and a verified self-hosted runner."
+    fi
 
     if [[ -n "$local_identity" ]]; then
         local_signature sign-download "$download_stage/$asset" ||

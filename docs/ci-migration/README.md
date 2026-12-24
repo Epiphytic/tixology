@@ -273,3 +273,12 @@ GitHub adapters in `.github/scripts/tix_release_prepare.py` (where
 `report-preview` validates the live PR, base SHA, live `main`, and fetched
 releases before reporting). Live GitHub Actions workflows stay authoritative
 until MCI-12.
+
+### Signed GitHub Release publication and native provenance (MCI-09)
+
+See [publish.md](publish.md) for the review-only conversion of `release.yml`,
+the locked offline profiles in `docs/ci-migration/publish_profile.py`, the
+publisher and verifier in `.github/scripts/tix_release_publish.py`, the
+`setup.sh` native provenance trust policy and historical release compatibility,
+and the dual-host qualification in `qa/ci_migration_publish_hosts.py`. Live
+GitHub Actions workflows stay authoritative until MCI-12.
