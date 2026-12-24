@@ -1449,15 +1449,17 @@ tx:shadowObservationChange a tx:PullRequest ;
 
 tx:history tx:includes tx:shadowClaimInventoryChange .
 
-tx:shadowClaimInventoryChange a tx:Change ;
-    rdfs:label "Export claimed shadow assignments from scheduler records" ;
+tx:shadowClaimInventoryChange a tx:PullRequest ;
+    tx:number 768 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/768> ;
+    rdfs:label "feat(ci): export claimed attempts for shadow runner reconciliation" ;
     tx:workItem "MCI-05" ;
     tx:follows tx:shadowObservationChange ;
     tx:affects tx:parallelPhaseChecks, tx:verification, tx:ticketCiState, tx:ticketCheckContract, tx:repositoryOntologies ;
     rdfs:comment "Use assignment existence to distinguish claims from manual attempts. Retain retries independently of listener logs. Reject active attempts before freezing the inventory. Compare claim identities because listener and lease status can change without another claim. Record the merge of PR 767. Keep links from archive preview and agent memory lifecycle to verification and drop the reciprocal links to fit the statement limit." ;
     tx:verification "51 migration tests passed. The host harness distinguished manual and claimed attempts on both hosts. In the initial run, collecting three claims including retries one per page and reconciling all three as missing without listener samples took 261 ms on SQLite and 70 ms on local workerd." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/claims.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_claims.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/benchmark.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/qa/ticket_ci_hosts.py> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/988ced6893a3677aee3c322902a9337ec45e8d91/crates/domain/src/ticket_ci.rs>,
+        <https://github.com/Epiphytic/tixology/blob/988ced6893a3677aee3c322902a9337ec45e8d91/docs/ci-migration/claims.py>,
+        <https://github.com/Epiphytic/tixology/blob/988ced6893a3677aee3c322902a9337ec45e8d91/docs/ci-migration/test_claims.py>,
+        <https://github.com/Epiphytic/tixology/blob/988ced6893a3677aee3c322902a9337ec45e8d91/docs/ci-migration/benchmark.md>,
+        <https://github.com/Epiphytic/tixology/blob/988ced6893a3677aee3c322902a9337ec45e8d91/qa/ticket_ci_hosts.py> .
