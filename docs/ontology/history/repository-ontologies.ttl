@@ -802,3 +802,31 @@ tx:standardizePluginsSkillsAndLeanDriftChecks a tx:Decision ;
         tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/plans/rust-cli-platform-phase.json> .
+
+tx:history tx:includes tx:ontologyAndCodeSearchDiscoverabilityChange .
+
+tx:ontologyAndCodeSearchDiscoverabilityChange a tx:Change ;
+    rdfs:label "Index RDF ontologies in unified search, add modular Rust code-search crate, and expand spec staging budget" ;
+    tx:workItem "finding-b4456d58d07c736925190b65962648f68b98e1af8ecfb5230c3bf81f15ffe039" ;
+    tx:follows tx:rustCliPluginDirectionChange ;
+    tx:affects tx:unifiedKnowledgeSearch,
+        tx:repositoryCodeSearch,
+        tx:repositoryCodeSearchGuidance,
+        tx:repositoryOntologyChecksumPublication,
+        tx:portableDashboardBrowserClient ;
+    rdfs:comment "Add WASM-compatible Rust crate crates/code-search (tixology-code-search) for live incremental local code, Markdown, and ontology search with compact one-line-per-hit output, wire it into crates/cli (tix code search, status, dirty) and crates/dashboard-web, add migration 0164_rdf_ontology_search.sql indexing active RDF revisions in unified search with zero-leak required_nodes gating, expand single-stage specification staging limits from 64 parts / 2.5 MiB / 10,240 statements to 128 parts / 5 MiB / 20,480 statements while keeping immutable v1 history ceilings unchanged, and align agent-turn skills, intake briefs, and AGENTS.md." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0164_rdf_ontology_search.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/search/unified.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/stage.rs> .
+
+tx:indexRdfOntologiesAndRustCodeSearch a tx:Decision ;
+    rdfs:label "Use modular Rust/WASM code-search crate, FTS5 RDF entity index, and 2x single-stage spec budget" ;
+    rdfs:comment "Share tokenization, extraction, ranking, and compact formatting in crates/code-search across CLI, domain, and dashboard-web with zero external tool dependency for default local search. Index active RDF revisions into rdf_search_entities and rdf_search_fts gated by destination scope and required_nodes before scoring. Double single-stage mutable specification limits to 128 parts / 5 MiB / 20,480 statements so cross-links stay intact, while keeping v1 immutable history packing unchanged." ;
+    tx:recordedIn tx:ontologyAndCodeSearchDiscoverabilityChange ;
+    tx:affects tx:unifiedKnowledgeSearch,
+        tx:repositoryCodeSearch,
+        tx:repositoryOntologyChecksumPublication ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/imports/rdf_index.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md> .

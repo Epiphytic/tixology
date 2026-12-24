@@ -2911,6 +2911,7 @@ dependencies = [
  "tixology-agent-provider",
  "tixology-agent-transport",
  "tixology-agentd",
+ "tixology-code-search",
  "tixology-identity",
  "tixology-ontology",
  "tixology-workflow",
@@ -2924,6 +2925,21 @@ dependencies = [
  "webpki-roots 1.0.12",
  "zbus",
  "zeroize",
+]
+
+[[package]]
+name = "tixology-code-search"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "oxrdf",
+ "oxttl",
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tree-sitter",
+ "tree-sitter-python",
 ]
 
 [[package]]

@@ -228,7 +228,7 @@ pub(super) fn prefix_terms(query: &str) -> Result<String, Failure> {
     Ok(terms)
 }
 
-pub(super) fn hex_path(path: &str) -> String {
+pub(crate) fn hex_path(path: &str) -> String {
     const DIGITS: &[u8; 16] = b"0123456789ABCDEF";
     let mut hex = String::with_capacity(path.len() * 2);
     for byte in path.bytes() {

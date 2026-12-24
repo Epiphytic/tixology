@@ -569,14 +569,14 @@ fn staged_publication_accepts_the_expanded_statement_and_byte_limits() {
     activate_fixture_schema(&mut host);
 
     let mut content = String::new();
-    for index in 0..10_240 {
+    for index in 0..20_480 {
         use std::fmt::Write;
         let prefix = format!("<urn:s:{index:05}> <urn:p> \"");
         let suffix = "\" .\n";
         let literal = "x".repeat(251 - prefix.len() - suffix.len());
         write!(content, "{prefix}{index:05}{literal}{suffix}").unwrap();
     }
-    assert_eq!(content.len(), 2_621_440);
+    assert_eq!(content.len(), 5_242_880);
     let (manifest, parts) = packed(&content);
     assert_eq!(parts.iter().map(Vec::len).sum::<usize>(), content.len());
     let stage = upload(
@@ -588,7 +588,7 @@ fn staged_publication_accepts_the_expanded_statement_and_byte_limits() {
     );
     let advances = validate(&mut host, ROOT, &stage);
     eprintln!(
-        "10,240 statements at 2.5 MiB under an enforcing schema completed in {advances} advances"
+        "20,480 statements at 5 MiB under an enforcing schema completed in {advances} advances"
     );
     let schema_accepted: bool = host.conn.query_row(
         "SELECT json_extract(progress, '$.schema.accepted') FROM rdf_stage_validation WHERE stage_id=?1",

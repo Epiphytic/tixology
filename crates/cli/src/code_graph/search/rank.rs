@@ -4,14 +4,21 @@ use super::*;
 pub struct Options {
     #[arg(value_parser = validate)]
     pub(super) query: String,
-    #[arg(long, value_parser = LANGUAGES)]
+    #[arg(long, value_parser = ["rust", "python", "markdown", "ontology"])]
     pub(super) lang: Option<String>,
     #[arg(long, value_parser = prefix)]
     pub(super) path: Option<String>,
-    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=100))]
-    pub(super) limit: u32,
+    #[arg(long, default_value = "all", value_parser = ["all", "symbol", "file", "capability"])]
+    pub(super) kind: String,
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
+    pub(super) limit: Option<u32>,
+    #[arg(long)]
+    pub(super) excerpt: bool,
     #[arg(long)]
     pub(super) json: bool,
+    /// Require the checked-in docs/ontology/code/manifest/root.json v2 index
+    #[arg(long)]
+    pub(super) strict_manifest: bool,
 }
 
 fn prefix(raw: &str) -> Result<String> {
@@ -136,8 +143,11 @@ fn skipped_fuzzy_errors_are_not_silent() {
             query: label.into(),
             lang: None,
             path: None,
-            limit: 1,
+            kind: "all".into(),
+            limit: Some(1),
+            excerpt: false,
             json: true,
+            strict_manifest: true,
         };
         let mut skipped = 0;
         let mut shard = Shard::default();

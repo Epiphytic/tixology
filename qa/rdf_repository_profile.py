@@ -25,7 +25,7 @@ LIMITS = dict(parts=64, wire_bytes=2 * 1024**2, statements=8192,
               part_bytes=48 * 1024, part_statements=256, blank_nodes=256)
 
 
-STAGE_LIMITS = dict(LIMITS, wire_bytes=5 * 512 * 1024, statements=10240)
+STAGE_LIMITS = dict(LIMITS, parts=128, wire_bytes=5 * 1024**2, statements=20480)
 
 
 def canonical(value):

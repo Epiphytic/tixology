@@ -29,9 +29,9 @@ class LargeOntologyIntake(unittest.TestCase):
     def test_read_limit_matches_single_publication_and_allows_filtered_parts(self):
         with mock.patch.object(sys, "path", [str(PLUGIN / "scripts"), *sys.path]):
             read = runpy.run_path(str(PLUGIN / "scripts/read-ontology.py"))["read_source"]
-        limit = 5 * 1024 * 1024 // 2
+        limit = 5 * 1024 * 1024
         delivery = dict(protocol="rdf-stage-v1", route="/imports/rdf-stage/read",
-                        parts=64, bytes=limit)
+                        parts=128, bytes=limit)
         source = dict(destination="/spec/repository/", source="specification",
                       version=7, delivery=delivery)
 
@@ -39,16 +39,16 @@ class LargeOntologyIntake(unittest.TestCase):
             query = json.loads(kwargs["input"])
             index = query["part"]
             return mock.Mock(stdout=json.dumps(dict(
-                **query, turtle="é" * (limit // 128),
-                next_part=index + 1 if index < 63 else None,
+                **query, turtle="é" * (limit // 256),
+                next_part=index + 1 if index < 127 else None,
             )))
 
         with mock.patch.dict(read.__globals__, tix_binary=lambda: "tix"), \
                 mock.patch.object(subprocess, "run", side_effect=part) as run:
             self.assertEqual(len(read(source)), limit)
-            self.assertEqual(run.call_count, 64)
+            self.assertEqual(run.call_count, 128)
             run.reset_mock()
-            for field, value in (("bytes", limit + 1), ("parts", 65)):
+            for field, value in (("bytes", limit + 1), ("parts", 129)):
                 with self.assertRaises(ValueError):
                     read(dict(source, delivery={**delivery, field: value}))
             run.assert_not_called()

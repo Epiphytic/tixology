@@ -146,6 +146,13 @@ Use [record-findings](../record-findings/SKILL.md) to record learnings, bugs, is
 
 Use [tix-knowledge](../tix-knowledge/SKILL.md) when earlier work or a decision can resolve an open dependency question. Verify the cited evidence.
 
+Before opening new phase tasks or designing replacements, check existing modules and capabilities with compact searches:
+
+```sh
+tix code search "role_standby" --limit 5
+tix search "supervisor" --path /spec/repository/ --limit 5
+```
+
 ## Choose a queue read
 
 For a question about tix, show unfinished work by default. Run `tix list --json`.
@@ -267,7 +274,7 @@ Start a separate reviewer before dispatch. Give each worker `read` and `suggest`
 ### Worker
 
 1. When a contract, prerequisite, or design decision changes, read the **complete** live source graph and its version together. Use the project's designated specification binding. In this repository that is destination `/spec/repository/`, source `specification`. A signed `POST /exports/turtle` with `mode: import`, destination and source returns Turtle and the `Tixology-Graph-Version` response header on native SQLite and Workers. The CLI's `tix export turtle -` prints the Turtle body only. The `context.project_ontologies` entry in a claim response can supply a paired `turtle` and `version`. For a live claim, its holder can also read `tix request GET /tasks/TICKET_ID/context` and follow `next_cursor` as needed. Claim context may be pinned to an older revision. Refresh live state before using it and let the server check the version on submission. Exports can omit triples that reference unreadable local terms. If completeness or the version cannot be established, ask the scoped coordinator for a verified baseline.
-2. Prepare the full replacement Turtle, preserving unrelated assertions and stable IRIs. Include affected capabilities and predecessors, observable behavior, and evidence anchored to the tix, plan, exact commit or PR head, test command and result as applicable. Mark decisions under design or awaiting integration as planned. Use shipped status only with verification and integration evidence. Record the intended semantic diff and the evidence where the reviewer can find it, such as on the phase tix.
+2. Prepare the full replacement Turtle, preserving unrelated assertions, `rdfs:seeAlso` cross-links, and stable IRIs. Keep `rdfs:comment` concise and link exact `tx:implementedBy` and `tx:verifiedBy` repository paths. Include affected capabilities and predecessors, observable behavior, and evidence anchored to the tix, plan, exact commit or PR head, test command and result as applicable. Mark decisions under design or awaiting integration as planned. Use shipped status only with verification and integration evidence. Record the intended semantic diff and the evidence where the reviewer can find it, such as on the phase tix. The expanded single-stage publication budget allows up to 20,480 statements, 5 MiB of wire N-Triples, and 128 parts; if the graph approaches that limit, shard topic modules under separate `specification-<topic>` sources instead of stripping cross-links.
 3. With the scoped worker signer selected, set `graph_version` to the observed version and use the complete proposed graph in `candidate.ttl`. This example targets the repository specification.
 
    ```sh

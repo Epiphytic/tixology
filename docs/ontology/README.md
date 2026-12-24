@@ -179,16 +179,19 @@ Beads accepts an issue, an array of issues, or one issue per line. Use `-` as th
 An explicit `--policy` overrides the sync default. Beads supplies its own `updated_at`. For Turtle, supply the graph revision with `--updated-at 2026-12-03T12:00:00Z` to participate in clock comparisons. Relative Turtle IRIs require an in-document base or an absolute `--base` IRI. With `--base`, the CLI sends resolved statements. The 64 KiB request limit includes JSON escaping and any expansion from resolving IRIs. Give each Turtle file its own source name to replace and export its assertions independently.
 
 A Turtle file that exceeds the single-request limit can use signed staged
-publication on a supporting service. The expanded service accepts up to 2.5 MiB of emitted
-N-Triples, 10,240 statements, and 64 parts. Individual parts fit in 48 KiB.
+publication on a supporting service. The expanded service accepts up to 5 MiB of emitted
+N-Triples, 20,480 statements, and 128 parts. Individual parts fit in 48 KiB.
 Check the signed service capabilities before uploading. Older hosts may
-still advertise 2 MiB and 8,192 statements. The v1 history publisher keeps
-those lower ceilings even on newer hosts so a retry reproduces the same
-immutable shard identities.
+still advertise 2.5 MiB / 10,240 statements / 64 parts, or 2 MiB / 8,192 statements.
+The v1 history publisher keeps the 2 MiB and 8,192-statement ceilings even on newer
+hosts so a retry reproduces the same immutable shard identities.
 The repository tests count distinct statements in the specification and
-vocabulary separately. Each must fit within 10,240 statements. The count
+vocabulary separately. Each must fit within 20,480 statements. The count
 alone cannot predict the encoded size or part count. Check the actual
 upload manifest and the destination's signed limits before publishing.
+If the specification graph approaches 20,480 statements, shard mutable topic
+modules into separate `specification-<topic>` sources under `/spec/repository/`
+while keeping stable capability IRIs across modules.
 Staging needs read and write access to a specification destination or read and
 append access to a history destination. A source revision becomes visible
 when all parts validate and an atomic commit succeeds against the expected

@@ -27,6 +27,20 @@ A high, medium or low score can fall with age. The launcher can configure
 `brand_new_seconds`. Read lower scores on demand only when needed. Do not
 fetch a second copy of advice already present.
 
+## Discover existing code and capabilities
+
+Before planning new code or creating a tix, run compact local and server searches so you reuse existing modules, crates, and capabilities.
+
+```sh
+tix code search "supervisor custody" --limit 5
+tix search "supervisor" --path /spec/repository/ --limit 5
+```
+
+- `tix code search` searches the local checkout with the Rust `tixology-code-search` crate, ranks implementation symbols and specification capabilities above tests and history, and returns one concise line per hit.
+- `tix search` queries published server-side RDF ontologies together with specs, history, unfinished tix, substantive comments, and live memory.
+- Ontology hits use kinds `capability`, `decision`, `pull_request`, `change`, `symbol`, and `ontology`, and include linked `files` when present.
+- Reread an ontology entity with `tix knowledge read <IRI> --kind rdf --full`.
+
 ## Find applicable work
 
 These examples use the display component, the tix `display`, and the repository path `src/output.rs`. Use the subjects from your task. Set a small result limit first. Use `tix knowledge --current-ticket` or `tix knowledge --current-phase` only with the current signed turn binding. Otherwise, use a known readable `--ticket` or `--phase` in authorized work.

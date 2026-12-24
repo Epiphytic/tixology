@@ -305,6 +305,9 @@ impl Operation<'_> {
              WHERE excluded.first_part<rdf_assertions.first_part",
             &[json!(revision), json!(rows.to_string()), json!(part)],
         )?;
+        if self.has_rdf_search()? {
+            self.index_rdf_search_entities(revision, triples)?;
+        }
         if self.has_rdf_adjacency()?
             && !self
                 .query(
@@ -316,6 +319,314 @@ impl Operation<'_> {
             self.assign_rdf_adjacency(revision, triples)?;
         }
         Ok(())
+    }
+
+    fn index_rdf_search_entities(&self, revision: &str, triples: &[Triple]) -> Result<(), Failure> {
+        use std::collections::{BTreeMap, BTreeSet};
+        use tixology_code_search::tokenize::{extract_repo_path, iri_local_name, tokenize_text};
+
+        if triples.is_empty() {
+            return Ok(());
+        }
+        let Some(rev_row) = self
+            .query(
+                "SELECT destination, source FROM rdf_index_revisions WHERE id=?1",
+                &[json!(revision)],
+            )?
+            .pop()
+        else {
+            return Ok(());
+        };
+        let destination = rev_row["destination"]
+            .as_str()
+            .ok_or_else(Failure::internal)?;
+        let source = rev_row["source"].as_str().ok_or_else(Failure::internal)?;
+        let scope = ancestor_scope(destination);
+        let node_prefix = format!("urn:tixology:node:{}:", self.project);
+
+        #[derive(Default)]
+        struct Acc {
+            entity_kind: String,
+            title: String,
+            body_parts: BTreeSet<String>,
+            aliases: BTreeSet<String>,
+            files: BTreeSet<String>,
+            required_nodes: BTreeSet<String>,
+            evidence: BTreeSet<String>,
+        }
+
+        let mut accs: BTreeMap<String, Acc> = BTreeMap::new();
+        for triple in triples {
+            let oxrdf::NamedOrBlankNode::NamedNode(subject) = &triple.subject else {
+                continue;
+            };
+            let subj = subject.as_str().to_owned();
+            let entry = accs.entry(subj.clone()).or_insert_with(|| {
+                let mut acc = Acc {
+                    entity_kind: "ontology".into(),
+                    ..Default::default()
+                };
+                let local = iri_local_name(&subj);
+                acc.aliases.insert(local.to_owned());
+                let split = tokenize_text(local);
+                if !split.is_empty() {
+                    acc.aliases.insert(split);
+                }
+                acc.aliases.insert(source.to_owned());
+                if destination.starts_with("/spec/repository/")
+                    || destination.starts_with("/history/repository/")
+                {
+                    acc.aliases.insert("ontology".into());
+                    acc.aliases.insert("repository".into());
+                }
+                acc
+            });
+
+            // Track every local node reference so hidden nodes can gate visibility before scoring.
+            for (iri, _) in iris(triple.as_ref()) {
+                if let Some(id) = iri.strip_prefix(&node_prefix) {
+                    entry.required_nodes.insert(id.to_owned());
+                }
+            }
+
+            let pred = triple.predicate.as_str();
+            let pred_local = iri_local_name(pred);
+            match &triple.object {
+                oxrdf::Term::NamedNode(node) => {
+                    let obj = node.as_str();
+                    match pred_local {
+                        "type" => {
+                            let kind = match iri_local_name(obj) {
+                                "Capability" => Some("capability"),
+                                "Decision" => Some("decision"),
+                                "PullRequest" => Some("pull_request"),
+                                "Change" | "Commit" => Some("change"),
+                                "Symbol" => Some("symbol"),
+                                _ => None,
+                            };
+                            if let Some(kind) = kind {
+                                entry.entity_kind = kind.into();
+                            }
+                        }
+                        "implementedBy" | "verifiedBy" | "evidence" | "url" | "mergeCommit" => {
+                            if entry.evidence.len() < 12 {
+                                entry.evidence.insert(obj.to_owned());
+                            }
+                            if let Some(repo_path) = extract_repo_path(obj) {
+                                entry.files.insert(repo_path);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                oxrdf::Term::Literal(lit) => {
+                    let val = lit.value().trim();
+                    if val.is_empty() {
+                        continue;
+                    }
+                    match pred_local {
+                        "label" if entry.title.is_empty() => {
+                            entry.title = clip_bytes(val, 240);
+                        }
+                        "comment" | "documentation" | "contract" => {
+                            entry.body_parts.insert(clip_bytes(val, 512));
+                        }
+                        "file" | "physicalPath" => {
+                            if let Some(repo_path) = extract_repo_path(val) {
+                                entry.files.insert(repo_path);
+                            }
+                        }
+                        "component" | "workItem" | "phase" | "signature" | "capabilityLabel" => {
+                            entry.aliases.insert(clip_bytes(val, 160));
+                            let split = tokenize_text(val);
+                            if !split.is_empty() {
+                                entry.aliases.insert(clip_bytes(&split, 160));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                oxrdf::Term::BlankNode(_) => {}
+            }
+        }
+        if accs.is_empty() {
+            return Ok(());
+        }
+
+        let subjects: Vec<String> = accs.keys().cloned().collect();
+        let existing_rows = self.query(
+            "SELECT subject, entity_kind, title, body, aliases, files, required_nodes, evidence
+             FROM rdf_search_entities
+             WHERE revision=?1 AND subject IN (SELECT value FROM json_each(?2))",
+            &[json!(revision), json!(json!(subjects).to_string())],
+        )?;
+        let mut existing: BTreeMap<String, Value> = BTreeMap::new();
+        for row in existing_rows {
+            if let Some(subject) = row["subject"].as_str() {
+                existing.insert(subject.to_owned(), row);
+            }
+        }
+
+        let mut upserts = Vec::with_capacity(accs.len());
+        for (subject, mut acc) in accs {
+            if let Some(prev) = existing.get(&subject) {
+                if acc.entity_kind == "ontology"
+                    && let Some(prev_kind) = prev["entity_kind"].as_str()
+                    && prev_kind != "ontology"
+                {
+                    acc.entity_kind = prev_kind.to_owned();
+                }
+                if acc.title.is_empty()
+                    && let Some(prev_title) = prev["title"].as_str()
+                {
+                    acc.title = prev_title.to_owned();
+                }
+                if let Some(prev_body) = prev["body"].as_str()
+                    && !prev_body.is_empty()
+                {
+                    acc.body_parts.insert(prev_body.to_owned());
+                }
+                if let Some(prev_aliases) = prev["aliases"].as_str() {
+                    for token in prev_aliases.split_whitespace() {
+                        acc.aliases.insert(token.to_owned());
+                    }
+                }
+                if let Some(prev_files) = prev["files"].as_str() {
+                    for item in prev_files.split_whitespace() {
+                        acc.files.insert(item.to_owned());
+                    }
+                }
+                if let Some(prev_req) = prev["required_nodes"]
+                    .as_str()
+                    .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
+                {
+                    acc.required_nodes.extend(prev_req);
+                }
+                if let Some(prev_ev) = prev["evidence"]
+                    .as_str()
+                    .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
+                {
+                    for item in prev_ev {
+                        if acc.evidence.len() < 12 {
+                            acc.evidence.insert(item);
+                        }
+                    }
+                }
+            }
+            if acc.title.is_empty() {
+                acc.title = clip_bytes(&tokenize_text(iri_local_name(&subject)), 240);
+            }
+            let body = clip_bytes(
+                &acc.body_parts.into_iter().collect::<Vec<_>>().join(" "),
+                1024,
+            );
+            let aliases = clip_bytes(&acc.aliases.into_iter().collect::<Vec<_>>().join(" "), 512);
+            let files = clip_bytes(&acc.files.into_iter().collect::<Vec<_>>().join(" "), 512);
+            let req_json = json!(acc.required_nodes.into_iter().collect::<Vec<_>>()).to_string();
+            let ev_json = json!(acc.evidence.into_iter().collect::<Vec<_>>()).to_string();
+            upserts.push(json!([
+                subject,
+                acc.entity_kind,
+                acc.title,
+                body,
+                aliases,
+                files,
+                req_json,
+                ev_json,
+            ]));
+        }
+
+        self.query(
+            "INSERT INTO rdf_search_entities(
+                 revision, destination, source, subject, entity_kind,
+                 title, body, aliases, files, scope, required_nodes, evidence
+             )
+             SELECT ?1, ?2, ?3,
+                    value->>0, value->>1, value->>2, value->>3,
+                    value->>4, value->>5, ?4, value->>6, value->>7
+             FROM json_each(?5) WHERE true
+             ON CONFLICT(revision, subject) DO UPDATE SET
+                 entity_kind=excluded.entity_kind,
+                 title=excluded.title,
+                 body=excluded.body,
+                 aliases=excluded.aliases,
+                 files=excluded.files,
+                 scope=excluded.scope,
+                 required_nodes=excluded.required_nodes,
+                 evidence=excluded.evidence",
+            &[
+                json!(revision),
+                json!(destination),
+                json!(source),
+                json!(scope),
+                json!(json!(upserts).to_string()),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn rebuild_rdf_search_index(&self) -> Result<(), Failure> {
+        if !self.has_rdf_search()? {
+            return Ok(());
+        }
+        self.query("DELETE FROM rdf_search_entities", &[])?;
+        let revisions = self.query(
+            "SELECT r.id FROM rdf_index_revisions r
+             JOIN import_graphs g ON g.destination=r.destination
+                AND g.source=r.source AND g.version=r.version
+             WHERE r.ready=1 AND r.retired=0",
+            &[],
+        )?;
+        for row in revisions {
+            let revision = row["id"].as_str().ok_or_else(Failure::internal)?;
+            let mut after = (String::new(), String::new(), String::new());
+            loop {
+                let batch = self.query(
+                    "SELECT subject, predicate, object FROM rdf_assertions
+                     WHERE revision=?1 AND (subject, predicate, object)>(?2, ?3, ?4)
+                     ORDER BY subject, predicate, object LIMIT 256",
+                    &[
+                        json!(revision),
+                        json!(after.0),
+                        json!(after.1),
+                        json!(after.2),
+                    ],
+                )?;
+                if batch.is_empty() {
+                    break;
+                }
+                let mut triples = Vec::with_capacity(batch.len());
+                for item in &batch {
+                    let s = item["subject"].as_str().ok_or_else(Failure::internal)?;
+                    let p = item["predicate"].as_str().ok_or_else(Failure::internal)?;
+                    let o = item["object"].as_str().ok_or_else(Failure::internal)?;
+                    let line = format!("{s} <{p}> {o} .");
+                    if let Some(Ok(triple)) =
+                        NTriplesParser::new().for_slice(line.as_bytes()).next()
+                    {
+                        triples.push(triple);
+                    }
+                    after = (s.to_owned(), p.to_owned(), o.to_owned());
+                }
+                self.index_rdf_search_entities(revision, &triples)?;
+                if batch.len() < 256 {
+                    break;
+                }
+            }
+        }
+        self.query(
+            "INSERT INTO rdf_search_fts(rdf_search_fts) VALUES ('rebuild')",
+            &[],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn has_rdf_search(&self) -> Result<bool, Failure> {
+        self.query(
+            "SELECT 1 FROM sqlite_schema WHERE name='rdf_search_entities'",
+            &[],
+        )
+        .map(|rows| !rows.is_empty())
     }
 
     pub(super) fn has_rdf_adjacency(&self) -> Result<bool, Failure> {
@@ -567,9 +878,23 @@ pub(super) fn sweep_retired_rdf_index(
     .pop() else {
         return Ok(());
     };
+    let has_search = !query(
+        "SELECT 1 FROM sqlite_schema WHERE name='rdf_search_entities'",
+        &[],
+    )?
+    .is_empty();
     let args = [row["id"].clone()];
     // The part trigger can delete at most one content row per reference.
-    // One sweep deletes at most 24 + 24 + 24 + 1 index rows.
+    // One sweep deletes at most 24 + 24 + 24 + 24 + 1 index rows.
+    if has_search {
+        query(
+            "DELETE FROM rdf_search_entities WHERE revision=?1 AND key IN (
+                    SELECT key FROM rdf_search_entities WHERE revision=?1
+                    ORDER BY key LIMIT 24
+                 )",
+            &args,
+        )?;
+    }
     query(
         "DELETE FROM rdf_assertions WHERE revision=?1 AND (subject,predicate,object) IN (
                 SELECT subject,predicate,object FROM rdf_assertions WHERE revision=?1
@@ -583,11 +908,40 @@ pub(super) fn sweep_retired_rdf_index(
              )",
         &args,
     )?;
+    let no_search = if has_search {
+        "AND NOT EXISTS (SELECT 1 FROM rdf_search_entities WHERE revision=?1)"
+    } else {
+        ""
+    };
     query(
-        "DELETE FROM rdf_index_revisions WHERE id=?1
+        &format!(
+            "DELETE FROM rdf_index_revisions WHERE id=?1
+                {no_search}
                 AND NOT EXISTS (SELECT 1 FROM rdf_index_parts WHERE revision=?1)
-                AND NOT EXISTS (SELECT 1 FROM rdf_assertions WHERE revision=?1)",
+                AND NOT EXISTS (SELECT 1 FROM rdf_assertions WHERE revision=?1)"
+        ),
         &args,
     )?;
     Ok(())
+}
+
+fn ancestor_scope(destination: &str) -> String {
+    let mut parts = Vec::new();
+    let bytes = destination.as_bytes();
+    for (idx, &byte) in bytes.iter().enumerate() {
+        if byte == b'/' && idx > 0 {
+            parts.push(crate::search::hex_path(&destination[..=idx]));
+        }
+    }
+    if parts.is_empty() {
+        parts.push(crate::search::hex_path(destination));
+    }
+    parts.join(" ")
+}
+
+fn clip_bytes(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    text[..text.floor_char_boundary(max_bytes)].to_owned()
 }

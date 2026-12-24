@@ -12,7 +12,7 @@ const BLOB: &str = "https://github.com/Epiphytic/tixology/blob/main/";
 const TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
 fn check_single_stage_statement_limit(family: &str, count: usize) -> Result<(), String> {
-    const MAX_STATEMENTS: usize = 10_240;
+    const MAX_STATEMENTS: usize = 20_480;
     if count > MAX_STATEMENTS {
         return Err(format!(
             "{family} has {count} statements, exceeding the single-source limit of {MAX_STATEMENTS}"
@@ -24,13 +24,13 @@ fn check_single_stage_statement_limit(family: &str, count: usize) -> Result<(), 
 #[test]
 fn mutable_repository_statement_guard_accepts_limit_and_rejects_next_statement() {
     assert_eq!(
-        check_single_stage_statement_limit("specification", 10_240),
+        check_single_stage_statement_limit("specification", 20_480),
         Ok(())
     );
     assert_eq!(
-        check_single_stage_statement_limit("specification", 10_241),
+        check_single_stage_statement_limit("specification", 20_481),
         Err(
-            "specification has 10241 statements, exceeding the single-source limit of 10240".into()
+            "specification has 20481 statements, exceeding the single-source limit of 20480".into()
         )
     );
 }

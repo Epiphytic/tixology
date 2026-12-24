@@ -314,6 +314,17 @@ fn brief_row(out: &mut impl Write, row: &Value) -> io::Result<()> {
     if let Some(summary) = summary(row) {
         writeln!(out, "  {}", short(summary))?;
     }
+    if let Some(files) = row["files"].as_array().filter(|list| !list.is_empty()) {
+        let preview: Vec<String> = files
+            .iter()
+            .filter_map(|v| v.as_str())
+            .take(3)
+            .map(short)
+            .collect();
+        if !preview.is_empty() {
+            writeln!(out, "  -> {}", preview.join(", "))?;
+        }
+    }
     if row["stale"] == true || row["applicability"]["stale"] == true {
         writeln!(out, "  From an earlier ticket revision")?;
     }

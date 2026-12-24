@@ -47,11 +47,11 @@ class RepositoryProfile(unittest.TestCase):
 
     def test_specification_can_outgrow_immutable_history_partitions(self):
         data = {k.replace("history", "specification"): v.replace(b"history", b"specification")
-                for k, v in files(rows(10237), DUP).items()}
+                for k, v in files(rows(20477), DUP).items()}
         report = profile.family(data.__getitem__, "specification")
-        self.assertEqual(report["closure"]["statements"], 10240)
+        self.assertEqual(report["closure"]["statements"], 20480)
         self.assertEqual(report["closure"]["exceeded"], [])
-        data[A.replace("history", "specification")] = rows(10238)
+        data[A.replace("history", "specification")] = rows(20478)
         over = profile.family(data.__getitem__, "specification")
         self.assertEqual(over["closure"]["exceeded"], ["statements"])
 
