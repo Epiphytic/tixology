@@ -62,6 +62,14 @@ class Conversion(unittest.TestCase):
         self.flow.write_text(SAMPLE.replace("push", "pull_request"))
         self.call("--policy", config, ok=False)
 
+        self.flow.write_text("on: push\njobs: {caller: {uses: ./.github/workflows/leaf.yml}}")
+        self.flow.with_name("leaf.yml").write_text(SAMPLE.replace("push", "workflow_call"))
+        source = self.call()["source"]
+        config.write_text(json.dumps(dict(source=source, profiles={"j0r0": profile})))
+        self.call("--policy", config, ok=False)
+        config.write_text(json.dumps(dict(source=source, profiles={"j1r0": profile})))
+        self.assertEqual(self.call("--policy", config)["missing"], [])
+
     def test_graph_and_untrusted_values(self):
         self.flow.write_text(SAMPLE + """    strategy:
       matrix:
