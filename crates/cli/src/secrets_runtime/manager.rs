@@ -927,11 +927,62 @@ fn relay_loop(
 }
 
 #[cfg(test)]
+pub(super) fn rerun_as_unprivileged() -> bool {
+    use std::os::unix::{
+        fs::{PermissionsExt, chown},
+        process::CommandExt,
+    };
+
+    // SAFETY: geteuid has no preconditions or side effects.
+    if unsafe { libc::geteuid() } != 0 {
+        return false;
+    }
+
+    let home = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir_in("/tmp")
+        .unwrap();
+    let executable = home.path().join("test");
+    std::fs::copy(env::current_exe().unwrap(), &executable).unwrap();
+
+    // An explicit numeric identity works on runners without a nobody account.
+    let unprivileged = 65534;
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    chown(home.path(), Some(unprivileged), Some(unprivileged)).unwrap();
+    let thread = thread::current();
+    let test = thread.name().expect("libtest names its test threads");
+    let output = Command::new(executable)
+        .args(["--exact", test])
+        .current_dir(home.path())
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", home.path())
+        .env("TMPDIR", home.path())
+        .uid(unprivileged)
+        .gid(unprivileged)
+        .output()
+        .unwrap();
+
+    assert!(
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+        "unprivileged test {test} exited with {}\n{}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    true
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn delegated_recipe_requires_consent_pin_and_explicit_provider_allowlist() {
+        if rerun_as_unprivileged() {
+            return;
+        }
         let private = tempfile::Builder::new()
             .permissions(
                 <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o700),
