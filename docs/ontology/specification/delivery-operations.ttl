@@ -329,7 +329,7 @@ tx:cliReleasePublication a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.49.0.md>,
         tx:phaseRelease1491,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.49.1.md>,
-        tx:phaseRelease1500AfterFixtureFix,
+        tx:phaseRelease1500AfterHelperFix,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.50.0.md>,
         tx:phaseRelease1492,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.49.2.md>,
@@ -880,7 +880,7 @@ tx:cliWorkflowStatus a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0/crates/cli/tests/http.rs> .
 
 tx:release a tx:Capability ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51451719178> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51494029904> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51044979081> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51014641035> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/50985445019> ;
