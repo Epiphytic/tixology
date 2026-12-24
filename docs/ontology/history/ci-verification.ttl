@@ -1450,7 +1450,9 @@ tx:shadowObservationChange a tx:PullRequest ;
 tx:history tx:includes tx:shadowClaimInventoryChange .
 
 tx:shadowClaimInventoryChange a tx:PullRequest ;
-    tx:number 768 ; tx:state "open" ;
+    tx:number 768 ; tx:state "merged" ;
+    tx:mergeCommit commit:eb59f8b11f32f7ade33e425c20cd6ad1fe47c6b3 ;
+    tx:mergedAt "2026-12-24T12:05:30Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/768> ;
     rdfs:label "feat(ci): export claimed attempts for shadow runner reconciliation" ;
     tx:workItem "MCI-05" ;
