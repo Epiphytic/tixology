@@ -19,8 +19,11 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def cli(*args):
-    response = subprocess.run(["tix", *args], capture_output=True, timeout=30)
+def cli(*args, command=("tix",), env=None, timeout=30):
+    try:
+        response = subprocess.run([*command, *args], capture_output=True, timeout=timeout, env=env)
+    except subprocess.TimeoutExpired:
+        raise Gap("read_failed") from None
     if response.returncode:
         if b"HTTP 410" in response.stderr:
             raise Gap("archived")

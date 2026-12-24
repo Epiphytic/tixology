@@ -3762,7 +3762,9 @@ tx:retrospectiveHistoryChange a tx:PullRequest ;
 tx:history tx:includes tx:retrospectiveReviewChange .
 
 tx:retrospectiveReviewChange a tx:PullRequest ;
-    tx:number 754 ; tx:state "open" ;
+    tx:number 754 ; tx:state "merged" ;
+    tx:mergeCommit commit:a1f8b9b5dd406844bb6e117f37b73a5203e2fd80 ;
+    tx:mergedAt "2026-12-24T09:19:43Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/754> ;
     rdfs:label "feat(agents): classify recurring harness friction from scoped history" ;
     tx:workItem "HR02" ;
@@ -3777,3 +3779,20 @@ tx:retrospectiveReviewChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/ff4364b462b062850ddc3caf9f10a4a58e029919/qa/retrospective_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/ff4364b462b062850ddc3caf9f10a4a58e029919/qa/test_retrospective_history.py>,
         <https://github.com/Epiphytic/tixology/blob/ff4364b462b062850ddc3caf9f10a4a58e029919/qa/test_retrospective_review.py> .
+
+tx:history tx:includes tx:retrospectiveWakeChange .
+
+tx:retrospectiveWakeChange a tx:PullRequest ;
+    tx:number 755 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/755> ;
+    rdfs:label "feat(agents): schedule resumable read-only retrospective reviews" ;
+    tx:workItem "HR03" ;
+    tx:follows tx:retrospectiveReviewChange ;
+    tx:affects tx:hourlyBuildSupervision, tx:agentWorkflows, tx:observeScopedBuildActivity, tx:continuousOntologyReview, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 754. Reuse the blocker supervisor enrollment with a separate launchd job and private state. Reserve calls before dispatch so failures consume budget. Checkpoint validated decisions to avoid paying again after interruption. Consolidate existing conversation attachment comments within the specification statement limit." ;
+    tx:verification "python3 -B -m unittest discover -s qa -p 'test_retrospective*.py' passed 42 tests. With a private copy of the supervisor configuration and grant, python3 -I -B deploy/hourly-build-check/retrospective_wake.py --root $root ci-migration-inventory ci-migration-runners plan-2180f87f5cbaff41f3c4a7072d90eaf0abd84b37fa06ef7db886930599e1827e reviewed three tickets and two groups in one model call in 8.361 seconds. Replay took 4.257 seconds with no additional calls." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/be73b0deca22760a2ce460ebb5ad7529677b00be/deploy/hourly-build-check/retrospective_wake.py>,
+        <https://github.com/Epiphytic/tixology/blob/be73b0deca22760a2ce460ebb5ad7529677b00be/integrations/native-pool/retrospective_history.md>,
+        <https://github.com/Epiphytic/tixology/blob/be73b0deca22760a2ce460ebb5ad7529677b00be/integrations/native-pool/retrospective_history.py>,
+        <https://github.com/Epiphytic/tixology/blob/be73b0deca22760a2ce460ebb5ad7529677b00be/integrations/native-pool/retrospective_review.py>,
+        <https://github.com/Epiphytic/tixology/blob/be73b0deca22760a2ce460ebb5ad7529677b00be/qa/test_retrospective_wake.py> .

@@ -79,3 +79,42 @@ Look at excluded observations and coverage gaps too. A ticket with missing
 evidence is not a clean control. Counts of distinct attempts omit unattributed
 comments. The time estimate covers measured repeat commands only. Token
 estimates come from reports and can overlap. No dollar rate is assumed.
+
+## Schedule read-only reviews
+
+Use a stable trusted checkout and the private read-only blocker supervisor
+directory. The two jobs share the enrollment and ten-minute launchd wake
+schedule. Each has its own lock, journal and log. Scheduling is opt-in.
+
+```bash
+root="$HOME/.local/state/tixology/blocker-review"
+wake=deploy/hourly-build-check/retrospective_wake.py
+python3 -I -B "$wake" --root "$root" --dry-run ci-migration-inventory ci-migration-runners
+python3 -I -B "$wake" --root "$root" --enabled --plist \
+  --cadence 3600 --lookback 2592000 --size 10 --budget 8 > "$root/retro.plist"
+launchctl bootstrap "gui/$(id -u)" "$root/retro.plist"
+```
+
+Pause with `launchctl bootout "gui/$(id -u)" "$root/retro.plist"`. Resume
+with the bootstrap command. Run with explicit ticket IDs and omit
+`--dry-run` for a manual backfill, including history on an open epic.
+Repeat the same selection to resume an interrupted manual run. Dry runs
+preview candidate evidence with no model calls or progress writes. They
+read up to 20 pages per source in memory. Real runs persist two pages per
+source per pass and return `collecting` while more remain.
+
+Cadence and lookback use seconds. Scheduled runs scan one page of completed
+tickets per due wake in path order. Missed intervals coalesce. Choose
+a lookback longer than a full traversal and allow for retries. Each batch
+groups only its own tickets. Use explicit backfills for cross-page samples.
+The ticket limit is 50 and the collection deadline is 270 seconds. Start
+with 10 and lower it for slow reads. After three transient failures the
+report retains coverage gaps and the scan can continue to the next page.
+
+Inspect `retrospective.log` and the signer-scoped `retrospectives/*/progress.json`
+under the private root. The shared daily budget counts model calls in UTC,
+including failed calls. Each reservation precedes its request. A crash before
+a valid response is saved can cost another call. Saved responses resume
+without further charges. Reports in `batch-*.json` include call counts,
+coverage and evidence references. A repeated observation with the same
+category and competing explanations does not spend another call.
