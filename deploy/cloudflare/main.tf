@@ -87,12 +87,13 @@ variable "federated_auth_config" {
 
 variable "bundle_directory" {
   type        = string
-  description = "Directory containing the JavaScript and Wasm built by worker-build."
+  description = "Directory containing the Worker build and generated onboarding.js."
   default     = "../../crates/worker/build"
 }
 
 locals {
   module_types = {
+    "onboarding.js" = "application/javascript+module"
     "index.js"      = "application/javascript+module"
     "index_bg.wasm" = "application/wasm"
   }
@@ -128,7 +129,7 @@ resource "cloudflare_worker_version" "site" {
   account_id         = var.account_id
   worker_id          = cloudflare_worker.site.id
   compatibility_date = "2026-07-17"
-  main_module        = "index.js"
+  main_module        = "onboarding.js"
   deploy             = true
 
   modules = [for name, content_type in local.module_types : {

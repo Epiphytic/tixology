@@ -207,6 +207,17 @@ PYTHON
         exit 2
     fi
 }
+for tool in wasm-opt brotli python3 "${WASM_BINDGEN:-wasm-bindgen}"; do
+    if ! command -v "$tool" >/dev/null; then
+        printf 'Missing dashboard build tool %s. See docs/operations.md.\n' "$tool" >&2
+        exit 2
+    fi
+done
+if [[ "$("${WASM_BINDGEN:-wasm-bindgen}" --version)" != "wasm-bindgen 0.2.130" ]]; then
+    printf 'Install wasm-bindgen-cli 0.2.130 or set WASM_BINDGEN to the matching executable.\n' >&2
+    exit 2
+fi
+
 worker_dir="$root/crates/worker"
 mkdir -p "$worker_dir/build"
 bundle="$(mktemp -d "$worker_dir/build/deploy.XXXXXXXX")"
@@ -214,6 +225,10 @@ trap 'rm -rf -- "$bundle" "$scratch"' EXIT
 export TF_VAR_bundle_directory="$bundle"
 
 (cd "$worker_dir" && worker-build --release --out-dir "${bundle#"$worker_dir/"}" --locked)
+
+mkdir "$scratch/dashboard"
+TIX_DASHBOARD_SYNTHETIC_VECTOR=0 bash "$root/qa/dashboard-web/build.sh" "$scratch/dashboard"
+python3 "$directory/bundle_dashboard.py" "$scratch/dashboard" "$bundle/onboarding.js"
 
 export CLOUDFLARE_API_TOKEN="$(setting CLOUDFLARE_API_TOKEN)"
 export TF_VAR_account_id="$(setting CLOUDFLARE_ACCOUNT_ID)"

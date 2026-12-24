@@ -35,11 +35,12 @@ Sign a read at the new origin and verify a known node or decision before switchi
 
 Use `tixology setup` from a Tixology checkout to configure and deploy the dev site. Use `tixology setup prod` for production. You can also choose a site name such as `tixology setup staging`. Each site has its own Worker, custom domain, Terraform state, and SQLite-backed Durable Object namespace. Both workers.dev and version preview URLs are disabled.
 
-Install Terraform 1.12 or newer, the Wasm target, and the pinned Rust Worker build tool. Build the CLI and put it on your `PATH`.
+Install Terraform 1.12 or newer, the Wasm target, and the pinned Rust build tools. The dashboard also requires Python 3, Binaryen (`wasm-opt`) and `brotli` on your `PATH`. Set `WASM_BINDGEN` to the matching executable if you keep multiple versions. Build the CLI and put it on your `PATH`.
 
 ```sh
 rustup target add wasm32-unknown-unknown
 cargo install worker-build --version 0.9.0 --locked
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
 cargo install --path crates/cli --locked
 ```
 

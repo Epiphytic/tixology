@@ -21,6 +21,14 @@ class DeployTests(unittest.TestCase):
         self.script.parent.mkdir(parents=True)
         shutil.copytree(ROOT / "deploy/cloudflare", self.script.parent, dirs_exist_ok=True, ignore=shutil.ignore_patterns(".terraform", "state"))
         (self.root / "crates/worker").mkdir(parents=True)
+        web = self.root / "qa/dashboard-web"
+        web.mkdir(parents=True)
+        (web / "build.sh").write_text("""
+set -eu
+test "$TIX_DASHBOARD_SYNTHETIC_VECTOR" = 0
+test -z "${AWS_SECRET_ACCESS_KEY:-}${CLOUDFLARE_API_TOKEN:-}"
+touch "$1"/{index.html,dashboard.css,dashboard.mjs,client-worker.mjs,explorer.mjs,session.mjs,selection.mjs,auth.js,graph.js,auth_bg.wasm,graph_bg.wasm}
+""")
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.log = self.root / "calls"
@@ -76,6 +84,18 @@ with open(os.environ["CALL_LOG"], "a") as log:
             command = self.bin / name
             command.write_text(recorder)
             command.chmod(0o755)
+
+        for name in ("wasm-bindgen", "wasm-opt", "brotli"):
+            tool = self.bin / name
+            tool.write_text("#!/bin/sh\necho wasm-bindgen 0.2.130\n")
+            tool.chmod(0o755)
+
+    def test_wrong_browser_tool_version_stops_before_build(self):
+        (self.bin / "wasm-bindgen").write_text("#!/bin/sh\necho wasm-bindgen 0.2.125\n")
+        result = self.run_deploy("dev", "plan")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("wasm-bindgen-cli 0.2.130", result.stderr)
+        self.assertFalse(self.log.exists())
 
     def run_deploy(self, *args, script=None, input=None):
         script = self.script if script is None else script
@@ -134,7 +154,8 @@ with open(os.environ["CALL_LOG"], "a") as log:
         other_script = other_checkout / self.script.relative_to(self.root)
         other_script.parent.mkdir(parents=True)
         (other_checkout / "crates/worker").mkdir(parents=True)
-        shutil.copy2(self.script, other_script)
+        shutil.copytree(self.script.parent, other_script.parent, dirs_exist_ok=True)
+        shutil.copytree(self.root / "qa", other_checkout / "qa")
         shutil.copy2(self.env_file, other_checkout / ".env")
 
         for script in (self.script, other_script):
