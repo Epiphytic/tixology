@@ -138,3 +138,28 @@ estimated lifetimes, utilization and prices. Missing rates or quantities
 make totals unknown. Show known subtotals. Divide each total by all attempts
 and separately by verified successes, keeping failed and retry spend in
 both numerators. Report zero successes as undefined.
+
+## Shadow listener sampling
+
+Run the trusted listener with `--shadow-timing` only in the shadow lane.
+The serial slot appends two private mode 0600 files in its state directory.
+Each file stops accepting rows at 64 MiB. Rotate both while the listener is stopped. Keep the raw files
+restricted and join them to the pair manifest before reporting.
+
+* `shadow-events.jsonl` records a successful local reservation as
+  `assigned`, dispatch into the command or review runner as `started`,
+  and its return or exception as `finished`. Dispatch includes preparation
+  and can end before container creation. The outcome describes the runner
+  alone. Verify the signed verdict separately. Join upstream eligibility,
+  guest start, calibrated clock data and verified receipts independently.
+  Exclude uncalibrated intervals from cross-host comparisons.
+* `shadow-costs.jsonl` uses the same system, run, attempt and job keys.
+  The listener meter estimates slot seconds from reservation acknowledgement
+  through release and journal cleanup. The period gives UTC endpoints.
+  Missing endpoints or wall and monotonic durations differing by more than
+  100 ms leave quantity unknown. Supply billing data separately.
+
+Both files are unsigned and optional. Writes happen after the attempt while
+holding the slot lock and may delay the next poll. A hard stop can lose
+samples. Recovery never reconstructs them. Treat malformed or missing rows
+as gaps and reconcile against the assignment inventory before analysis.

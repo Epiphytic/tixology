@@ -5168,7 +5168,9 @@ tx:offlineReleaseApprovalChange a tx:PullRequest ;
 tx:history tx:includes tx:cloudflareOnboardingChange .
 
 tx:cloudflareOnboardingChange a tx:PullRequest ;
-    tx:number 760 ; tx:state "open" ;
+    tx:number 760 ; tx:state "merged" ;
+    tx:mergeCommit commit:9cc22774e67b994655c82dcd1ad232f6b396cf89 ;
+    tx:mergedAt "2026-12-24T10:27:05Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/760> ;
     rdfs:label "fix(worker): serve public onboarding and scoped dashboard invitations" ;
     tx:follows tx:retrospectivePilotChange ;
