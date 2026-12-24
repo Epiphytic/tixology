@@ -5193,7 +5193,9 @@ tx:history tx:includes tx:phaseRelease1510 .
 
 tx:phaseRelease1510 a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.51.0" ;
-    tx:number 769 ; tx:state "open" ;
+    tx:number 769 ; tx:state "merged" ;
+    tx:mergeCommit commit:3ba4f15683b07560ecb03b2e86c841cfbc2c1ab5 ;
+    tx:mergedAt "2026-12-24T12:28:14Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/769> ;
     tx:follows tx:phaseRelease1500AfterTmpfsFix, tx:shadowClaimInventoryChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
@@ -5202,3 +5204,18 @@ tx:phaseRelease1510 a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51584314269>,
         <https://github.com/Epiphytic/tixology/blob/8a16bd932be2b8e84c98cbf81c7ce987482b6691/releases/v1.51.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.50.0...eb59f8b11f32f7ade33e425c20cd6ad1fe47c6b3> .
+
+tx:history tx:includes tx:phaseImageOpenSshChange .
+
+tx:phaseImageOpenSshChange a tx:PullRequest ;
+    tx:number 770 ; tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/770> ;
+    rdfs:label "fix(ci): include OpenSSH in signed worker test images" ;
+    tx:follows tx:phaseRelease1510 ;
+    tx:affects tx:phaseCiImages, tx:verification, tx:repositoryOntologies ;
+    rdfs:comment "Record the merge of PR 769. Its ARM64 unit job reported ten missing ssh-keygen errors. Install openssh-client explicitly and exercise signing and verification offline before publishing either image. Update consumer digest pins separately after the image builds." ;
+    tx:verification "Two image tests failed before the fix. All four passed afterward. The extracted offline commands signed and verified a sample locally. All 91 workflow tests and 80 worker tests passed. Eight ontology tests passed with one ignored." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51585022772/job/159436772897>,
+        <https://github.com/Epiphytic/tixology/blob/0a6718d366bddbc4eb5955fdef1d460a4febaa9c/.github/ci/Dockerfile>,
+        <https://github.com/Epiphytic/tixology/blob/0a6718d366bddbc4eb5955fdef1d460a4febaa9c/.github/workflows/ci-images.yml>,
+        <https://github.com/Epiphytic/tixology/blob/0a6718d366bddbc4eb5955fdef1d460a4febaa9c/.github/scripts/test_ci_images.py> .

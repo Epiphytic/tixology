@@ -75,6 +75,12 @@ jobs:
             cargo clippy --version
             cargo fmt --version
             test "$(worker-build --version)" = 0.9.0
+            proof=$(mktemp -d)
+            ssh-keygen -q -t ed25519 -N "" -f "$proof/key"
+            echo "worker $(cat "$proof/key.pub")" > "$proof/allowed"
+            echo receipt > "$proof/input"
+            ssh-keygen -Y sign -f "$proof/key" -n tix-ci "$proof/input"
+            ssh-keygen -Y verify -f "$proof/allowed" -I worker -n tix-ci -s "$proof/input.sig" < "$proof/input"
             sccache --version
             gh --version
             node --version | grep "^v22\."
