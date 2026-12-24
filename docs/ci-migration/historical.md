@@ -28,16 +28,21 @@ release retries carry forward 216 non-skipped results with new job IDs.
 Exclude these from occupancy and start delays only after matching each
 pre-attempt start to an earlier attempt in the same run with identical
 stage, row, platform, interval and outcome. Stop on unmatched early starts.
-Exclude 200 skips and
-three cancelled rows with invalid intervals from duration estimates.
+Exclude 200 skips and 16 cancellations without a runner or steps from
+duration estimates. These 16 include three reversed intervals and one
+zero interval. The other twelve would add 27,738 release x64 seconds
+and 71 PR ARM64 seconds. Keep the 12 cancellations with assigned runners
+and steps. The cancellations table joins on run, attempt and job. It
+records only whether the runner ID was positive and the step count.
+Missing or contradictory evidence stops the report.
 For start delays use positive-duration jobs only. No clock correction was
 possible. Times are GitHub UTC at second resolution.
 
 | Lane and pool | Union busy seconds | Job seconds | Peak overlap | Start delay n | Median | p95 | Max |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| PR Linux ARM64 | 3515 | 3758 | 2 | 34 | 2 | 614 | 709 |
+| PR Linux ARM64 | 3444 | 3687 | 2 | 33 | 2 | 614 | 709 |
 | Release Linux ARM64 | 82158 | 208183 | 4 | 178 | 2 | 644 | 1060 |
-| Release Linux x64 | 176845 | 204452 | 7 | 296 | 1561 | 6134 | 7675 |
+| Release Linux x64 | 176714 | 176714 | 1 | 285 | 1705 | 6134 | 7675 |
 | Release macOS ARM64 | 19339 | 52360 | 4 | 164 | 456 | 820 | 1092 |
 
 Overlap counts simultaneous GitHub job intervals. Pool capacity, utilization
@@ -55,7 +60,8 @@ denominator. Both incremental and fully allocated costs remain unknown.
 [51494735589](https://github.com/Epiphytic/tixology/actions/runs/51494735589)
 ended cancelled after 3,948 seconds. Codex 0.178.0 qualification failed
 after 149 seconds and unit-tests failed after 2,821 seconds. Eight jobs
-were cancelled. No complete publication path exists. Between this and
+were cancelled. Only job 159139324492 among them had a runner and steps.
+No complete publication path exists. Between this and
 the next sampled release the only workflow change added tmpfs options
 for unit-tests. These observations alone do not establish causality.
 
@@ -114,6 +120,7 @@ sampled attempt. Preserve source digests in any derived event records.
 | CSV | SHA-256 |
 | --- | --- |
 | attempts | 8ccb4fe20a4bea2d7ae9d8ea2124011ebc342fa88d897ce8d112ce7e358f99f0 |
+| cancellations | 84011f7b2bbce0aa10af4cb7f6162aca6a0a0d9c96c10adff86239a37d5ebe59 |
 | jobs | bdbd48cb7e5661a898028113316942f27db2a59851b7ced1a219302a041c6b5f |
 
 This capture performs read-only API requests. The isolated workload trials,

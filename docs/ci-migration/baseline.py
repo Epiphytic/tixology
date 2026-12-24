@@ -61,7 +61,21 @@ def seconds(start, end):
     return int((datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds())
 
 
+def cancellation_row(job):
+    runner = job["runner_id"]
+    if not isinstance(job["steps"], list):
+        raise ValueError("missing step evidence")
+    assigned = int(runner is not None and number(runner) > 0)
+    steps = len(job["steps"])
+    if bool(assigned) != bool(steps):
+        raise ValueError("ambiguous cancellation evidence")
+    return dict(run=number(job["run_id"]), attempt=number(job["run_attempt"]),
+                job=number(job["id"]), assigned=assigned, steps=steps)
+
+
 def duration(row):
+    if row["outcome"] == "cancelled" and row.get("assigned") != 1:
+        return None
     if row["outcome"] != "skipped":
         return seconds(row["start"], row["end"])
 
@@ -80,7 +94,7 @@ def api(path):
 
 def collect(spec):
     lane, run, count = spec
-    attempts, jobs = [], []
+    attempts, jobs, cancellations = [], [], []
     timing = api(f"{run}/timing")
     for index in range(1, count+1):
         path = f"{run}/attempts/{index}"
@@ -99,7 +113,9 @@ def collect(spec):
             if job["run_id"] != run or job["run_attempt"] != index:
                 raise ValueError("job mismatch")
             jobs.append(job_row(job))
-    return attempts, jobs
+            if job["conclusion"] == "cancelled":
+                cancellations.append(cancellation_row(job))
+    return attempts, jobs, cancellations
 
 
 def export(directory):
@@ -111,10 +127,11 @@ def export(directory):
     with concurrent.futures.ThreadPoolExecutor(4) as pool:
         results = list(pool.map(collect, specs))
     directory.mkdir(exist_ok=False)
-    for i, name in enumerate(("attempts", "jobs")):
+    for i, name in enumerate(("attempts", "jobs", "cancellations")):
         rows = [row for result in results for row in result[i]]
         with (directory / (name + ".csv")).open("x", newline="") as stream:
-            writer = csv.DictWriter(stream, fieldnames=list(rows[0]), lineterminator="\n")
+            fields = list(rows[0]) if rows else ["run", "attempt", "job", "assigned", "steps"]
+            writer = csv.DictWriter(stream, fieldnames=fields, lineterminator="\n")
             writer.writeheader()
             writer.writerows(rows)
 
