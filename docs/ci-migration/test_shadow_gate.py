@@ -174,6 +174,7 @@ class ShadowGate(unittest.TestCase):
         self.assertEqual(posted["name"], "Tix shadow / phase-checks")
         self.assertEqual(posted["conclusion"], "neutral")
         self.assertEqual(posted["output"]["title"], "Shadow gate passed")
+        self.assertNotIn("optional failed", posted["output"]["summary"])
         self.assertNotIn("shadow-arm", json.dumps(posted))
         self.assertNotIn("shadow-amd", json.dumps(posted))
 
@@ -300,6 +301,15 @@ class ShadowGate(unittest.TestCase):
             )
         self.assertEqual(self.writes, 0)
 
+    def test_empty_protected_contexts_rejected(self):
+        pin = make_pin(protected_contexts=[])
+        with self.assertRaises(Refused):
+            gate.validate_gate_pin(pin)
+        verifiers = {p["pool_id"]: (lambda p=p: all_passed(p)) for p in pin["pools"]}
+        with self.assertRaises(Refused):
+            gate.publish_gate(pin, verifiers, self.github, self.state)
+        self.assertEqual(self.writes, 0)
+
     def test_gate_name_collision_with_existing_check_or_protected_context_refused(self):
         pin = make_pin(gate_name="Tix shadow / phase-checks")
         verifiers = {p["pool_id"]: (lambda p=p: all_passed(p)) for p in pin["pools"]}
@@ -397,6 +407,7 @@ class ShadowGate(unittest.TestCase):
         gate.publish_gate(pin, verifiers, self.github, self.state)
         self.assertEqual(self.writes, 1)
         self.assertEqual(self.created_runs[0]["output"]["title"], "Shadow gate passed")
+        self.assertIn("3 passed, 0 failed (1 optional failed)", self.created_runs[0]["output"]["summary"])
 
     def test_verify_pool_rejects_unlisted_checks_and_pinned_mismatches(self):
         pool = {

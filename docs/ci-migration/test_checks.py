@@ -2,6 +2,7 @@
 from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -62,6 +63,9 @@ class ChecksCatalog(unittest.TestCase):
         macos_rows = [r for r in rows if r["platform"] == "darwin/arm64"]
         self.assertEqual(len(linux_rows), 14)
         self.assertEqual(len(macos_rows), 5)
+        self.assertEqual(len(catalog["converted_linux_check_ids"]), 11)
+        self.assertEqual(sorted(catalog["deferred_driver_check_ids"]), ["handoffs", "install", "smoke"])
+        self.assertEqual(len(catalog["macos_native_check_ids"]), 5)
 
         pools = catalog["pools"]
         self.assertEqual(
@@ -102,6 +106,16 @@ class ChecksCatalog(unittest.TestCase):
                     self.assertTrue(row["step_conditions"]["codex_hook_marketplace_native"])
                 elif row["job"] == "codex-native":
                     self.assertFalse(row["step_conditions"]["codex_hook_marketplace_native"])
+                if row["job"] == "codex-native":
+                    reqs = row["checkpoint_requirements"]
+                    ver = row["matrix_variant"]["codex"]
+                    self.assertEqual(reqs[f"codex-upgrade-{ver}"]["env"]["TIX_QA_NATIVE_ASSIGNMENT_UPGRADE"], "1")
+                    self.assertEqual(reqs[f"codex-launch-{ver}"]["env"]["PYTHONPATH"], "qa")
+                    self.assertEqual(reqs[f"codex-registry-{ver}"]["env"]["PYTHONPATH"], "qa")
+                    self.assertEqual(row["conversion_status"], "missing_macos_native")
+                if row["job"] in ("smoke", "install", "handoffs"):
+                    self.assertEqual(row["conversion_status"], "missing_driver")
+                    self.assertTrue(row["blocking_reasons"])
                 if row["check_id"] == "rdf-preflight/x86_64-apple-darwin":
                     self.assertTrue(row["step_conditions"]["rosetta_required"])
                 elif row["job"] == "rdf-preflight":
@@ -114,17 +128,61 @@ class ChecksCatalog(unittest.TestCase):
                     )
                     self.assertEqual(row["rust_cache"]["image"], row["image"])
 
-    def test_convert_skill_renders_14_linux_rows_and_excludes_5_macos_rows(self):
+    def test_convert_skill_renders_11_linux_rows_and_excludes_8_missing_rows(self):
         report = checks.verify_conversion(ROOT)
         self.assertFalse(report["active"])
-        self.assertEqual(len(report["rendered_mci07_rows"]), 14)
+        self.assertEqual(len(report["rendered_mci07_rows"]), 11)
         self.assertEqual(len(report["macos_native_rows"]), 5)
-        self.assertTrue(set(report["rendered_mci07_rows"]).isdisjoint(report["macos_native_rows"]))
-        self.assertTrue(set(report["macos_native_rows"]).issubset(report["missing"]))
+        self.assertEqual(len(report["deferred_driver_rows"]), 3)
+        mci07_missing = set(report["macos_native_rows"]) | set(report["deferred_driver_rows"])
+        self.assertEqual(len(mci07_missing), 8)
+        self.assertTrue(set(report["rendered_mci07_rows"]).isdisjoint(mci07_missing))
+        self.assertTrue(mci07_missing.issubset(report["missing"]))
         self.assertEqual(len(report["digest"]), 64)
         self.assertTrue(report["verified"])
         self.assertTrue(report["tamper_rejected"])
         self.assertEqual(report["waves_valid"], True)
+
+    def test_no_python_c_wrappers_or_unexpanded_vars_in_rendered_or_catalog_argv(self):
+        var_re = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*")
+        catalog = checks.build_catalog(ROOT)
+        for row in catalog["rows"]:
+            for cp in row["checkpoints"]:
+                argv = cp["argv"]
+                with self.subTest(row=row["check_id"], cp=cp["check_id"]):
+                    self.assertFalse(
+                        len(argv) >= 2 and Path(argv[0]).name.startswith("python") and "-c" in argv[1:]
+                    )
+                    for arg in argv:
+                        self.assertIsNone(var_re.search(arg))
+
+        # Also inspect rendered ci.lock.json files directly.
+        converter = ROOT / ".agents/skills/actions-to-tix/scripts/convert.py"
+        with tempfile.TemporaryDirectory(prefix="tix-mci07-argv-") as tmp:
+            work = Path(tmp)
+            preview = json.loads(
+                subprocess.check_output([sys.executable, "-I", "-B", str(converter), str(ROOT)], cwd=work, text=True)
+            )
+            built = checks.build_convert_policy(ROOT, preview)
+            self.assertEqual(len(built["rendered_mci07_rows"]), 11)
+            policy_path = work / "policy.json"
+            out_dir = work / "candidate"
+            policy_path.write_text(json.dumps(built["policy"], sort_keys=True))
+            subprocess.check_output(
+                [sys.executable, "-I", "-B", str(converter), str(ROOT), "--policy", str(policy_path), "--out", str(out_dir)],
+                cwd=work, text=True,
+            )
+            for row_key in built["rendered_mci07_rows"]:
+                lock_doc = json.loads((out_dir / row_key / "ci.lock.json").read_text())
+                rendered_checks = lock_doc["plan"]["checks"]
+                self.assertTrue(rendered_checks)
+                for check in rendered_checks:
+                    argv = check["argv"]
+                    self.assertFalse(
+                        len(argv) >= 2 and Path(argv[0]).name.startswith("python") and "-c" in argv[1:]
+                    )
+                    for arg in argv:
+                        self.assertIsNone(var_re.search(arg))
 
     def test_drift_detection_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -225,6 +283,28 @@ class ChecksCatalog(unittest.TestCase):
         # Ensure all rows stay within checkpoint count limit (<= 32)
         for row in catalog["rows"]:
             self.assertLessEqual(len(row["checkpoints"]), 32)
+
+        # Verify complete env requirement metadata on deferred driver rows
+        smoke_reqs = by_id["smoke"]["checkpoint_requirements"]
+        self.assertEqual(smoke_reqs["smoke-release-scripts"]["env"]["PYTHONPATH"], ".github/scripts")
+        self.assertEqual(smoke_reqs["smoke-release-scripts"]["umask"], "0002")
+        self.assertEqual(smoke_reqs["smoke-check-rust"]["env"]["RUST_MANIFESTS"], "steps.changed.outputs.rust")
+        self.assertIn("CARGO_TARGET_DIR", smoke_reqs["smoke-check-rust"]["env"])
+
+        install_reqs = by_id["install"]["checkpoint_requirements"]
+        self.assertIn("GIT_CONFIG_VALUE_0", install_reqs["install-ci-scripts"]["env"])
+        self.assertIn("GIT_CONFIG_VALUE_0", install_reqs["install-verify-dep-info"]["env"])
+        self.assertEqual(install_reqs["install-verify-dep-info"]["env"]["GIT_CONFIG_KEY_0"], "safe.directory")
+        for cp_id in ("install-workflow-tests", "install-cli-workflow-tests", "install-cargo-install", "install-build-release-cli"):
+            self.assertEqual(install_reqs[cp_id]["env"]["TIX_RELEASE_VERSION"], "9.8.7")
+            self.assertIn("CARGO_TARGET_DIR", install_reqs[cp_id]["env"])
+        for cp_id in ("install-cli-tix-version", "install-cli-tixology-version", "install-cli-init-help", "install-secret-service", "install-double-tix-init"):
+            self.assertIn("RUNNER_TEMP", install_reqs[cp_id]["env"])
+
+        handoffs_reqs = by_id["handoffs"]["checkpoint_requirements"]
+        for cp_id in ("handoffs-build-cli", "handoffs-ordinary-handoff", "handoffs-observer-restartability-native", "handoffs-observer-restartability-workerd"):
+            self.assertIn("CARGO_TARGET_DIR", handoffs_reqs[cp_id]["env"])
+            self.assertIn("RUNNER_TEMP", handoffs_reqs[cp_id]["env"])
 
     def test_cli_catalog_and_verify_conversion(self):
         script = Path(__file__).with_name("checks.py")

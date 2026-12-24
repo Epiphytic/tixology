@@ -61,6 +61,7 @@ EXPECTED_QUALITY_SUITES = {
     "lean",
     "profile",
 }
+DEFERRED_DRIVER_JOBS = ("smoke", "install", "handoffs")
 EXPECTED_RDF_TARGETS = {
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
@@ -359,6 +360,13 @@ def build_catalog(root):
         "fail_fast": False,
         "concurrency": {"group": "phase-trial-<pr> | phase-suite-<run>-<attempt>", "cancel_attempt_1": True},
         "timeout_minutes": 20,
+        "conversion_status": "missing_driver",
+        "blocking_reasons": [
+            "pr_diff_env",
+            "umask_0002",
+            "conditional_rust_manifests",
+            "missing_driver_script_inputs",
+        ],
         "host_prerequisites": ["git_safe_directory", "pr_diff_base_head"],
         "step_conditions": {
             "release_scripts": "steps.changed.outputs.release == 'true'",
@@ -500,9 +508,21 @@ def build_catalog(root):
             },
         ],
         "checkpoint_requirements": {
+            "smoke-plan-inventory": {
+                "env": {
+                    "CARGO_BUILD_JOBS": "2",
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                    "GIT_CONFIG_COUNT": "1",
+                    "GIT_CONFIG_KEY_0": "safe.directory",
+                    "GIT_CONFIG_VALUE_0": "<GITHUB_WORKSPACE>",
+                    "BASE_SHA": "<BASE_SHA>",
+                    "HEAD_SHA": "<HEAD_SHA>",
+                    "GITHUB_OUTPUT": "<GITHUB_OUTPUT>",
+                },
+            },
             "smoke-release-scripts": {
                 "condition": "steps.changed.outputs.release == 'true'",
-                "env": {"PYTHONPATH": ".github/scripts"},
+                "env": {"PYTHONPATH": ".github/scripts", "PYTHONDONTWRITEBYTECODE": "1"},
                 "umask": "0002",
             },
             "smoke-plugin-discovery": {"condition": "steps.changed.outputs.plugin == 'true'", "umask": "0002"},
@@ -515,7 +535,8 @@ def build_catalog(root):
                 "condition": "steps.changed.outputs.rust != ''",
                 "env": {
                     "RUST_MANIFESTS": "steps.changed.outputs.rust",
-                    "CARGO_TARGET_DIR": "$RUNNER_TEMP/pr-smoke-target",
+                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/pr-smoke-target",
+                    "RUNNER_TEMP": "<RUNNER_TEMP>",
                 },
                 "requires_rust_cache": True,
             },
@@ -570,6 +591,7 @@ def build_catalog(root):
             "fail_fast": False,
             "concurrency": {"group": "phase-suite-<run>-<attempt>", "cancel_attempt_1": False},
             "timeout_minutes": 90,
+            "conversion_status": "converted",
             "host_prerequisites": prereqs,
             "step_conditions": {"always_report_and_upload": True, "extract_profile_p95": suite == "profile"},
             "fetch_refs": [],
@@ -608,6 +630,15 @@ def build_catalog(root):
         "fail_fast": False,
         "concurrency": {"group": "release-checks-rerun-<run>-<attempt>", "cancel_attempt_1": False},
         "timeout_minutes": 30,
+        "conversion_status": "missing_driver",
+        "blocking_reasons": [
+            "umask_0002",
+            "shared_build_artifacts",
+            "bash_scripts",
+            "dbus_keyring_session",
+            "env_isolation",
+            "missing_driver_script_inputs",
+        ],
         "host_prerequisites": ["full_git_history", "dbus_run_session_keyring", "umask_0002"],
         "step_conditions": {"signed_apt_fixture": True, "secret_service_double_init": True},
         "fetch_refs": [],
@@ -671,10 +702,7 @@ def build_catalog(root):
             {
                 "check_id": "install-installer-script",
                 "version": "1",
-                "argv": [
-                    "python3", "-B", "-c",
-                    "import subprocess,sys; sys.exit(subprocess.call(['bash','qa/installer.sh']))",
-                ],
+                "argv": ["bash", "qa/installer.sh"],
                 "cwd": ".",
                 "timeout": 600,
             },
@@ -695,7 +723,7 @@ def build_catalog(root):
             {
                 "check_id": "install-cargo-install",
                 "version": "1",
-                "argv": ["cargo", "install", "--locked", "--path", "crates/cli", "--root", "$RUNNER_TEMP/cli"],
+                "argv": ["cargo", "install", "--locked", "--path", "crates/cli"],
                 "cwd": ".",
                 "timeout": 900,
             },
@@ -714,29 +742,29 @@ def build_catalog(root):
                 "version": "1",
                 "argv": [
                     "python3", ".github/scripts/release.py",
-                    "--verify-dep-info", "$CARGO_TARGET_DIR/release/tix.d",
+                    "--verify-dep-info",
                 ],
                 "cwd": ".",
                 "timeout": 300,
             },
             {
-                "check_id": "install-cli-versions",
+                "check_id": "install-cli-tix-version",
                 "version": "1",
-                "argv": [
-                    "python3", "-B", "-c",
-                    "import os,subprocess as s; r=os.environ['RUNNER_TEMP']; "
-                    "assert all(s.check_output([f'{r}/cli/bin/{n}','--version'],cwd=r,text=True).strip()==f'{n} 9.8.7' for n in ('tix','tixology'))",
-                ],
+                "argv": ["cli/bin/tix", "--version"],
+                "cwd": ".",
+                "timeout": 300,
+            },
+            {
+                "check_id": "install-cli-tixology-version",
+                "version": "1",
+                "argv": ["cli/bin/tixology", "--version"],
                 "cwd": ".",
                 "timeout": 300,
             },
             {
                 "check_id": "install-cli-init-help",
                 "version": "1",
-                "argv": [
-                    "python3", "-B", "-c",
-                    "import os,subprocess as s; r=os.environ['RUNNER_TEMP']; s.check_call([r+'/cli/bin/tix','init','--help'],cwd=r)",
-                ],
+                "argv": ["cli/bin/tix", "init", "--help"],
                 "cwd": ".",
                 "timeout": 300,
             },
@@ -751,9 +779,8 @@ def build_catalog(root):
                 "check_id": "install-secret-service",
                 "version": "1",
                 "argv": [
-                    "python3", "-B", "-c",
-                    "import os,subprocess,sys; r=os.environ['RUNNER_TEMP']; "
-                    "sys.exit(subprocess.call(['bash','qa/secret-service.sh',r+'/cli/bin/tix','crates/native/target/debug/tixology-native']))",
+                    "bash", "qa/secret-service.sh",
+                    "cli/bin/tix", "crates/native/target/debug/tixology-native",
                 ],
                 "cwd": ".",
                 "timeout": 600,
@@ -761,34 +788,97 @@ def build_catalog(root):
             {
                 "check_id": "install-double-tix-init",
                 "version": "1",
-                "argv": [
-                    "python3", "-B", "-c",
-                    "import os,subprocess as s,sys;e=os.environ;r=e['RUNNER_TEMP'];c=r+'/client';"
-                    "os.makedirs(c+'/run',0o700,True);"
-                    "s.check_call(['dbus-run-session','--','bash','-seu','-c',sys.argv[1]],"
-                    "env=dict(PATH=r+'/cli/bin:'+e['PATH'],HOME=c,XDG_RUNTIME_DIR=c+'/run'))",
-                    'cd "$HOME"; printf disposable|gnome-keyring-daemon --unlock --components=secrets>/dev/null; '
-                    'tix init; k=$(tix pubkey); [[ $k =~ ^[0-9a-f]{64}$ ]]; '
-                    'tix init; test "$(tixology pubkey)" = "$k"; test "$(stat -c %a .config/tixology/client.env)" = 600',
-                ],
+                "argv": ["dbus-run-session", "--", "bash", "-seu"],
                 "cwd": ".",
                 "timeout": 300,
             },
         ],
         "checkpoint_requirements": {
-            "install-ci-scripts": {"env": {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory"}},
+            "install-ci-scripts": {
+                "env": {
+                    "GIT_CONFIG_COUNT": "1",
+                    "GIT_CONFIG_KEY_0": "safe.directory",
+                    "GIT_CONFIG_VALUE_0": "<GITHUB_WORKSPACE>",
+                },
+            },
             "install-phased-worker": {"umask": "0002"},
             "install-agent-turn": {"umask": "0002"},
             "install-agent-activity": {"umask": "0002"},
             "install-command-activity": {"umask": "0002"},
             "install-installer-script": {"wrapper": "bash"},
-            "install-cargo-install": {"env": {"TIX_RELEASE_VERSION": "9.8.7", "CARGO_TARGET_DIR": "$RUNNER_TEMP/cli-target"}},
-            "install-build-release-cli": {"env": {"TIX_RELEASE_VERSION": "9.8.7", "CARGO_TARGET_DIR": "$RUNNER_TEMP/cli-target"}},
-            "install-verify-dep-info": {"env": {"CARGO_TARGET_DIR": "$RUNNER_TEMP/cli-target", "GIT_CONFIG_COUNT": "1"}},
-            "install-cli-versions": {"env": {"TIX_RELEASE_VERSION": "9.8.7", "RUNNER_TEMP": "$RUNNER_TEMP"}, "cwd_note": "$RUNNER_TEMP"},
-            "install-cli-init-help": {"env": {"RUNNER_TEMP": "$RUNNER_TEMP"}, "cwd_note": "$RUNNER_TEMP"},
-            "install-secret-service": {"wrapper": "bash", "env": {"RUNNER_TEMP": "$RUNNER_TEMP"}},
-            "install-double-tix-init": {"wrapper": "dbus-run-session+bash", "requires": ["gnome-keyring-daemon"]},
+            "install-workflow-tests": {
+                "env": {
+                    "TIX_RELEASE_VERSION": "9.8.7",
+                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/cli-target",
+                    "RUNNER_TEMP": "<RUNNER_TEMP>",
+                },
+            },
+            "install-cli-workflow-tests": {
+                "env": {
+                    "TIX_RELEASE_VERSION": "9.8.7",
+                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/cli-target",
+                    "RUNNER_TEMP": "<RUNNER_TEMP>",
+                },
+            },
+            "install-cargo-install": {
+                "env": {
+                    "TIX_RELEASE_VERSION": "9.8.7",
+                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/cli-target",
+                    "RUNNER_TEMP": "<RUNNER_TEMP>",
+                },
+                "args_note": "--root <RUNNER_TEMP>/cli",
+            },
+            "install-build-release-cli": {
+                "env": {
+                    "TIX_RELEASE_VERSION": "9.8.7",
+                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/cli-target",
+                    "RUNNER_TEMP": "<RUNNER_TEMP>",
+                },
+            },
+            "install-verify-dep-info": {
+                "env": {
+                    "TIX_RELEASE_VERSION": "9.8.7",
+                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/cli-target",
+                    "RUNNER_TEMP": "<RUNNER_TEMP>",
+                    "GIT_CONFIG_COUNT": "1",
+                    "GIT_CONFIG_KEY_0": "safe.directory",
+                    "GIT_CONFIG_VALUE_0": "<GITHUB_WORKSPACE>",
+                },
+                "args_note": "<CARGO_TARGET_DIR>/release/tix.d",
+            },
+            "install-cli-tix-version": {
+                "env": {"TIX_RELEASE_VERSION": "9.8.7", "RUNNER_TEMP": "<RUNNER_TEMP>"},
+                "cwd_note": "<RUNNER_TEMP>",
+                "expected_stdout": "tix 9.8.7",
+            },
+            "install-cli-tixology-version": {
+                "env": {"TIX_RELEASE_VERSION": "9.8.7", "RUNNER_TEMP": "<RUNNER_TEMP>"},
+                "cwd_note": "<RUNNER_TEMP>",
+                "expected_stdout": "tixology 9.8.7",
+            },
+            "install-cli-init-help": {
+                "env": {"RUNNER_TEMP": "<RUNNER_TEMP>"},
+                "cwd_note": "<RUNNER_TEMP>",
+            },
+            "install-secret-service": {
+                "wrapper": "bash",
+                "env": {"RUNNER_TEMP": "<RUNNER_TEMP>"},
+                "args_note": "first arg at <RUNNER_TEMP>/cli/bin/tix",
+            },
+            "install-double-tix-init": {
+                "wrapper": "dbus-run-session+bash",
+                "requires": ["gnome-keyring-daemon"],
+                "env": {
+                    "RUNNER_TEMP": "<RUNNER_TEMP>",
+                    "HOME": "<RUNNER_TEMP>/client",
+                    "XDG_RUNTIME_DIR": "<RUNNER_TEMP>/client/run",
+                    "PATH": "<RUNNER_TEMP>/cli/bin:<PATH>",
+                },
+                "script_note": (
+                    "unlock gnome-keyring-daemon, run tix init twice, verify 64-hex pubkey "
+                    "matches tixology pubkey and .config/tixology/client.env mode is 600"
+                ),
+            },
         },
         "log_contract": {"streams": ["stdout", "stderr"], "error_tail_limit": 10},
         "artifact_contract": None,
@@ -841,6 +931,7 @@ def build_catalog(root):
             "fail_fast": False,
             "concurrency": {"group": "release-checks-rerun-<run>-<attempt>", "cancel_attempt_1": False},
             "timeout_minutes": 45,
+            "conversion_status": "converted" if is_linux else "missing_macos_native",
             "host_prerequisites": prereqs,
             "step_conditions": {
                 "install_linux_deps": is_linux,
@@ -913,6 +1004,33 @@ def build_catalog(root):
                 "cwd": ".",
                 "timeout": 600,
             })
+        codex_requirements = {
+            f"codex-upgrade-{version}": {
+                "env": {
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                    "TIX_QA_NATIVE_ASSIGNMENT_UPGRADE": "1",
+                },
+                "requires": ["isolated_env", "pinned_python_3_12_16", f"codex_{version}"],
+            },
+            f"codex-launch-{version}": {
+                "env": {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": "qa"},
+                "requires": ["isolated_env", "pinned_python_3_12_16", f"codex_{version}"],
+            },
+            f"codex-registry-{version}": {
+                "env": {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": "qa"},
+                "requires": ["isolated_env", "pinned_python_3_12_16", f"codex_{version}"],
+            },
+        }
+        if is_marketplace:
+            codex_requirements[f"codex-hook-marketplace-{version}"] = {
+                "env": {"PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": "qa:<scratch>/terminal"},
+                "requires": [
+                    "isolated_env",
+                    "pinned_python_3_12_16",
+                    f"codex_{version}",
+                    "pinned_terminal_wheels",
+                ],
+            }
         add_row({
             "check_id": f"codex-native/{version}",
             "gate_family": "codex-native",
@@ -936,6 +1054,7 @@ def build_catalog(root):
             "fail_fast": False,
             "concurrency": {"group": "release-checks-rerun-<run>-<attempt>", "cancel_attempt_1": False},
             "timeout_minutes": 18,
+            "conversion_status": "missing_macos_native",
             "host_prerequisites": ["apple_silicon_host", "full_git_history", "disposable_terminal"],
             "step_conditions": {"codex_hook_marketplace_native": is_marketplace},
             "pinned_inputs": {
@@ -946,6 +1065,7 @@ def build_catalog(root):
             },
             "fetch_refs": ["python-build-standalone", "npm-registry"] + (["pypi-wheels"] if is_marketplace else []),
             "checkpoints": checkpoints,
+            "checkpoint_requirements": codex_requirements,
             "log_contract": {"streams": ["stdout", "stderr"], "error_tail_limit": 10},
             "artifact_contract": None,
         })
@@ -974,6 +1094,13 @@ def build_catalog(root):
         "fail_fast": False,
         "concurrency": {"group": "workflow-handoffs-rerun-<run>", "cancel_attempt_1": False},
         "timeout_minutes": 60,
+        "conversion_status": "missing_driver",
+        "blocking_reasons": [
+            "shared_build_artifacts",
+            "bash_script",
+            "local_workerd",
+            "missing_driver_script_inputs",
+        ],
         "host_prerequisites": ["full_git_history", "dbus_run_session", "local_workerd"],
         "step_conditions": {},
         "fetch_refs": [],
@@ -1051,11 +1178,7 @@ def build_catalog(root):
             {
                 "check_id": "handoffs-ordinary-handoff",
                 "version": "1",
-                "argv": [
-                    "python3", "-B", "-c",
-                    "import os,subprocess,sys; t=os.environ['CARGO_TARGET_DIR']; "
-                    "sys.exit(subprocess.call(['bash','qa/ordinary-handoff.sh',t+'/debug/tix',t+'/debug/tixology-native']))",
-                ],
+                "argv": ["bash", "qa/ordinary-handoff.sh"],
                 "cwd": ".",
                 "timeout": 600,
             },
@@ -1071,8 +1194,6 @@ def build_catalog(root):
                 "version": "1",
                 "argv": [
                     "python3", "-B", "qa/test_native_pool_observer_restartability.py", "native",
-                    "--cli", "$CARGO_TARGET_DIR/debug/tix",
-                    "--native-executable", "$CARGO_TARGET_DIR/debug/tixology-native",
                 ],
                 "cwd": ".",
                 "timeout": 900,
@@ -1082,19 +1203,52 @@ def build_catalog(root):
                 "version": "1",
                 "argv": [
                     "python3", "-B", "qa/test_native_pool_observer_restartability.py", "workerd",
-                    "--cli", "$CARGO_TARGET_DIR/debug/tix",
                 ],
                 "cwd": ".",
                 "timeout": 900,
             },
         ],
         "checkpoint_requirements": {
-            "handoffs-build-cli": {"env": {"CARGO_TARGET_DIR": "$RUNNER_TEMP/handoff-target"}},
-            "handoffs-build-native": {"env": {"CARGO_TARGET_DIR": "$RUNNER_TEMP/handoff-target"}},
-            "handoffs-build-worker": {"env": {"CARGO_TARGET_DIR": "$RUNNER_TEMP/handoff-target"}},
-            "handoffs-ordinary-handoff": {"wrapper": "bash", "env": {"CARGO_TARGET_DIR": "$RUNNER_TEMP/handoff-target"}},
-            "handoffs-observer-restartability-native": {"env": {"CARGO_TARGET_DIR": "$RUNNER_TEMP/handoff-target"}},
-            "handoffs-observer-restartability-workerd": {"env": {"CARGO_TARGET_DIR": "$RUNNER_TEMP/handoff-target"}},
+            "handoffs-build-cli": {
+                "env": {
+                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/handoff-target",
+                    "RUNNER_TEMP": "<RUNNER_TEMP>",
+                },
+            },
+            "handoffs-build-native": {
+                "env": {
+                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/handoff-target",
+                    "RUNNER_TEMP": "<RUNNER_TEMP>",
+                },
+            },
+            "handoffs-build-worker": {
+                "env": {
+                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/handoff-target",
+                    "RUNNER_TEMP": "<RUNNER_TEMP>",
+                },
+            },
+            "handoffs-ordinary-handoff": {
+                "wrapper": "bash",
+                "env": {
+                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/handoff-target",
+                    "RUNNER_TEMP": "<RUNNER_TEMP>",
+                },
+                "args_note": "<CARGO_TARGET_DIR>/debug/tix <CARGO_TARGET_DIR>/debug/tixology-native",
+            },
+            "handoffs-observer-restartability-native": {
+                "env": {
+                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/handoff-target",
+                    "RUNNER_TEMP": "<RUNNER_TEMP>",
+                },
+                "args_note": "--cli <CARGO_TARGET_DIR>/debug/tix --native-executable <CARGO_TARGET_DIR>/debug/tixology-native",
+            },
+            "handoffs-observer-restartability-workerd": {
+                "env": {
+                    "CARGO_TARGET_DIR": "<RUNNER_TEMP>/handoff-target",
+                    "RUNNER_TEMP": "<RUNNER_TEMP>",
+                },
+                "args_note": "--cli <CARGO_TARGET_DIR>/debug/tix",
+            },
         },
         "log_contract": {"streams": ["stdout", "stderr"], "error_tail_limit": 10},
         "artifact_contract": None,
@@ -1108,6 +1262,14 @@ def build_catalog(root):
         "reusable_calls": reusable_calls,
         "rows": rows,
         "pools": pools,
+        "converted_linux_check_ids": [
+            r["check_id"]
+            for r in rows
+            if r["platform"].startswith("linux/") and r["job"] not in DEFERRED_DRIVER_JOBS
+        ],
+        "deferred_driver_check_ids": [
+            r["check_id"] for r in rows if r["job"] in DEFERRED_DRIVER_JOBS
+        ],
         "macos_native_check_ids": [r["check_id"] for r in rows if r["platform"] == "darwin/arm64"],
         "linux_check_ids": [r["check_id"] for r in rows if r["platform"].startswith("linux/")],
     }
@@ -1158,7 +1320,7 @@ def _row_inputs(row):
 
 
 def build_convert_policy(root, preview):
-    """Map MCI-07 Linux rows to actions-to-tix policy profiles; keep macOS rows missing."""
+    """Map converted MCI-07 Linux rows to actions-to-tix profiles; leave macOS and driver-blocked rows missing."""
     catalog = build_catalog(root)
     digest_to_file = {entry["sha256"]: idx for idx, entry in enumerate(preview["files"])}
     path_to_file = {}
@@ -1169,6 +1331,7 @@ def build_convert_policy(root, preview):
 
     profiles = {}
     macos_native_rows = []
+    deferred_driver_rows = []
     for row in catalog["rows"]:
         file_idx = path_to_file[row["workflow_path"]]
         job_matches = [
@@ -1187,6 +1350,9 @@ def build_convert_policy(root, preview):
 
         if row["platform"] == "darwin/arm64":
             macos_native_rows.append(row_key)
+            continue
+        if row["job"] in DEFERRED_DRIVER_JOBS:
+            deferred_driver_rows.append(row_key)
             continue
 
         if row["lock_image"] == IMAGE_AMD64:
@@ -1211,7 +1377,25 @@ def build_convert_policy(root, preview):
         "policy": {"source": preview["source"], "profiles": profiles},
         "rendered_mci07_rows": sorted(profiles),
         "macos_native_rows": sorted(macos_native_rows),
+        "deferred_driver_rows": sorted(deferred_driver_rows),
     }
+
+
+def _check_rendered_argv(row_key, lock_doc):
+    var_re = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*")
+    rendered_checks = lock_doc["plan"]["checks"]
+    _require(rendered_checks, f"rendered profile {row_key} has no checks")
+    for check in rendered_checks:
+        argv = check["argv"]
+        _require(
+            not (len(argv) >= 2 and Path(argv[0]).name.startswith("python") and "-c" in argv[1:]),
+            f"rendered check {row_key}/{check.get('check_id')} uses disallowed python -c wrapper",
+        )
+        for arg in argv:
+            _require(
+                var_re.search(arg) is None,
+                f"rendered check {row_key}/{check.get('check_id')} contains unexpanded variable: {arg}",
+            )
 
 
 def verify_conversion(root):
@@ -1267,10 +1451,35 @@ def verify_conversion(root):
         )
         tamper_rejected = tamper.returncode != 0
 
-        # Ensure every rendered Linux row wrote ci.lock.json, devcontainer.json, source.json
+        # Ensure expected MCI-07 split: 11 rendered Linux rows and 8 missing (5 macOS + 3 Linux driver-blocked)
+        _require(
+            len(built["rendered_mci07_rows"]) == 11,
+            f"expected 11 rendered MCI-07 rows, got {len(built['rendered_mci07_rows'])}",
+        )
+        _require(
+            len(built["macos_native_rows"]) == 5,
+            f"expected 5 macOS native rows, got {len(built['macos_native_rows'])}",
+        )
+        _require(
+            len(built["deferred_driver_rows"]) == 3,
+            f"expected 3 deferred Linux driver rows, got {len(built['deferred_driver_rows'])}",
+        )
+        missing_set = set(plan["missing"])
+        _require(
+            set(built["macos_native_rows"]) <= missing_set,
+            "macOS native rows missing from convert.py missing list",
+        )
+        _require(
+            set(built["deferred_driver_rows"]) <= missing_set,
+            "deferred Linux driver rows missing from convert.py missing list",
+        )
+
+        # Ensure every rendered Linux row wrote valid ci.lock.json, devcontainer.json, source.json
         for row_key in built["rendered_mci07_rows"]:
             for name in ("ci.lock.json", "devcontainer.json", "source.json"):
                 _require((out_dir / row_key / name).is_file(), f"missing {row_key}/{name}")
+            lock_doc = json.loads((out_dir / row_key / "ci.lock.json").read_text())
+            _check_rendered_argv(row_key, lock_doc)
         _require((out_dir / "workflow.ttl").is_file(), "missing workflow.ttl")
         _require((out_dir / "map.json").is_file(), "missing map.json")
 
@@ -1281,6 +1490,7 @@ def verify_conversion(root):
             "waves_valid": bool(plan["waves"]),
             "rendered_mci07_rows": built["rendered_mci07_rows"],
             "macos_native_rows": built["macos_native_rows"],
+            "deferred_driver_rows": built["deferred_driver_rows"],
             "missing": plan["missing"],
             "verified": True,
             "tamper_rejected": tamper_rejected,

@@ -71,7 +71,11 @@ def validate_gate_pin(pin):
     require(ID_RE.fullmatch(pin["project"]))
     require(type(pin["enforce_head_current"]) is bool)
     protected = pin["protected_contexts"]
-    require(isinstance(protected, list) and all(isinstance(c, str) and c for c in protected))
+    require(
+        isinstance(protected, list)
+        and len(protected) >= 1
+        and all(isinstance(c, str) and c for c in protected)
+    )
     require(pin["gate_name"] not in set(protected))
     require(isinstance(pin["upstream_dependencies"], dict))
     for dep, status in pin["upstream_dependencies"].items():
@@ -142,6 +146,7 @@ def evaluate_pools(pin, pool_verifiers):
 
     passed_checks = 0
     failed_checks = 0
+    optional_failed_checks = 0
     pool_states = {}
     for pool in pin["pools"]:
         pool_id = pool["pool_id"]
@@ -175,6 +180,8 @@ def evaluate_pools(pin, pool_verifiers):
                 passed_checks += 1
             elif is_required:
                 failed_checks += 1
+            else:
+                optional_failed_checks += 1
         require(len(required_entries) > 0)
         require(
             (result["dispatch_state"] == "passed")
@@ -191,6 +198,7 @@ def evaluate_pools(pin, pool_verifiers):
         "verdict": verdict,
         "passed_checks": passed_checks,
         "failed_checks": failed_checks,
+        "optional_failed_checks": optional_failed_checks,
         "failed_dependencies": failed_deps,
         "pool_states": pool_states,
     }
@@ -238,15 +246,17 @@ def publish_gate(pin, pool_verifiers, github, state, protected_contexts=()):
         pin, pool_verifiers, github, identity=identity, protected_contexts=protected_contexts
     )
     verdict = evaluation["verdict"]
+    opt_failed = evaluation["optional_failed_checks"]
+    opt_note = f" ({opt_failed} optional failed)" if opt_failed else ""
     if evaluation["failed_dependencies"]:
         summary = (
             f"Upstream dependency blocked gate pass ({len(evaluation['failed_dependencies'])} non-passing). "
-            f"Checks: {evaluation['passed_checks']} passed, {evaluation['failed_checks']} failed."
+            f"Checks: {evaluation['passed_checks']} passed, {evaluation['failed_checks']} failed{opt_note}."
         )
     else:
         summary = (
             f"Informational Tix shadow gate across {len(pin['pools'])} pool(s): "
-            f"{evaluation['passed_checks']} passed, {evaluation['failed_checks']} failed."
+            f"{evaluation['passed_checks']} passed, {evaluation['failed_checks']} failed{opt_note}."
         )
     body = {
         "name": pin["gate_name"],
@@ -372,6 +382,7 @@ def main():
             "verdict": evaluation["verdict"],
             "passed_checks": evaluation["passed_checks"],
             "failed_checks": evaluation["failed_checks"],
+            "optional_failed_checks": evaluation["optional_failed_checks"],
             "pool_states": evaluation["pool_states"],
         }))
         return

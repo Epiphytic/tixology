@@ -29,15 +29,29 @@ combination. Every checkpoint timeout is at most 900 seconds.
 
 ## Explicit boundaries
 
-- The `actions-to-tix` converter renders all 14 Linux executable rows into
-  `ci.lock.json`, `devcontainer.json`, and `source.json` profiles.
-- The five `darwin/arm64` rows remain explicitly in `missing`. Linux
-  containers cannot substitute for native macOS execution or Rosetta checks.
+- The `actions-to-tix` converter renders **11 converted Linux executable rows**
+  (`quality` × 9 and Linux `rdf-preflight` × 2) into `ci.lock.json`,
+  `devcontainer.json`, and `source.json` profiles. Each rendered profile uses
+  direct argv with zero `python3 -c` shell wrappers and zero literal `$VAR`
+  arguments.
+- **Eight MCI-07 rows remain explicitly in `missing`** (unrendered):
+  - Five `darwin/arm64` native rows (`rdf-preflight` Apple targets × 2 and
+    `codex-native` × 3). Linux containers cannot substitute for native macOS
+    execution or Rosetta checks.
+  - Three Linux rows (`smoke`, `install`, and `handoffs`) marked
+    `conversion_status: "missing_driver"`. They require reviewed self-contained
+    Python drivers that declare all script inputs, preserve `umask 0002`, handle
+    PR diff and environment requirements (`GIT_CONFIG_VALUE_0`,
+    `TIX_RELEASE_VERSION`, `CARGO_TARGET_DIR`, `RUST_MANIFESTS`, `PYTHONPATH`,
+    `RUNNER_TEMP`), share build artifacts inside a single check, and explicitly
+    review any indirect `bash` or `dbus-run-session` keyring calls.
 - The `rdf-preflight` Linux jobs use Ubuntu 22.04 (`glibc` 2.35) with
   `ubuntu-apt` and `rustup-dist` fetch references for bootstrap dependencies.
 - The `codex-native` rows pin standalone Python `3.12.16` and Codex releases
   `0.177.4`, `0.178.0`, and `0.179.0`. Only `0.179.0` runs
-  `qa/codex_hook_marketplace_native.py` with the three hash-pinned wheels.
+  `qa/codex_hook_marketplace_native.py` with the three hash-pinned wheels. Their
+  catalog `checkpoint_requirements` record `TIX_QA_NATIVE_ASSIGNMENT_UPGRADE=1`
+  and `PYTHONPATH=qa` (plus `<scratch>/terminal` for `0.179.0`).
 - Only `quality/unit-tests` sets `fetch-depth: 0`, mounts `/tmp` as `tmpfs`,
   and uses a private temporary `HOME` under `/root`.
 - The `rust-cache` composite action keeps `SCCACHE_CACHE_SIZE=256M` and keys
@@ -46,18 +60,19 @@ combination. Every checkpoint timeout is at most 900 seconds.
 - The `quality` jobs keep `suite.log`, `result.md`, and the
   `phase-<suite>-<attempt>` artifact for 30 days on both success and failure.
   The `profile` report extracts `^(native|worker) signed .* p95=` lines.
-- All steps from `smoke`, `install`, and `handoffs` have explicit checkpoints
-  in `docs/ci-migration/checks.py` (17 checkpoints in `smoke` including the
-  conditional release-script, agent-turn, and `pr_smoke.py check-rust` steps;
-  19 checkpoints in `install` including umask `0002` agent-turn fixtures,
-  `qa/installer.sh`, `cargo install`, release build, `--verify-dep-info`,
-  outside-checkout CLI checks, native build, `qa/secret-service.sh`, and double
-  `tix init`; 14 checkpoints in `handoffs` including `qa/ordinary-handoff.sh`
-  and both `test_native_pool_observer_restartability.py` runs). Shell-script
-  and keyring steps wrap `bash` or `dbus-run-session` via `python3` in
-  `ci.lock.json` so the lock keeps the pinned tool policy; conditional,
-  `umask`, and environment requirements are recorded in each row's
-  `checkpoint_requirements`.
+- All steps from `smoke`, `install`, and `handoffs` remain cataloged with
+  explicit checkpoints and `checkpoint_requirements` in
+  `docs/ci-migration/checks.py` (17 checkpoints in `smoke` including conditional
+  release-script, agent-turn, and `pr_smoke.py check-rust` steps; 20 checkpoints
+  in `install` including umask `0002` agent-turn fixtures, `qa/installer.sh`,
+  `cargo install`, release build, `--verify-dep-info`, outside-checkout `tix`
+  and `tixology` version checks, native build, `qa/secret-service.sh`, and
+  double `tix init`; 14 checkpoints in `handoffs` including
+  `qa/ordinary-handoff.sh` and both
+  `test_native_pool_observer_restartability.py` runs). Catalog entries record
+  direct command argv, `blocking_reasons`, and exact environment requirements
+  using `<RUNNER_TEMP>`, `<CARGO_TARGET_DIR>`, and `<GITHUB_WORKSPACE>`
+  placeholders rather than unexpanded `$VAR` literals or `python3 -c` wrappers.
 - `load_sources` pins the exact SHA-256 digests of the three workflows and
   `rust-cache/action.yml` so step-command, concurrency, permission, or matrix
   edits fail `build_catalog` immediately.
@@ -72,9 +87,9 @@ and report one neutral check run on GitHub.
 1. Give every shadow check a name that starts with `Tix shadow / `.
 2. Keep every shadow check name disjoint from all authoritative GitHub Actions
    check names, existing check runs, and branch protection required contexts.
-   `gate.json` requires `protected_contexts`, and `main()` passes it to
-   `publish_gate()` (and `validate_gate_pin()` / `evaluate_gate()` reject
-   collisions).
+   `gate.json` requires a non-empty `protected_contexts` list, and `main()`
+   passes it to `publish_gate()` (and `validate_gate_pin()` / `evaluate_gate()`
+   reject empty lists and collisions).
 3. Verify the live GitHub pull request or `main` reference and commit tree
    before reading pools and again immediately before posting. Check-run listing
    paginates across all pages (`per_page=100`).
@@ -90,7 +105,9 @@ and report one neutral check run on GitHub.
    leased, running, expired, cancelled, timed out, in `infrastructure_error`,
    marked `retry_authorized`, or lacks a complete verified archive.
 7. Report `Shadow gate failed` (with `conclusion: "neutral"`) when any
-   upstream dependency is not `passed` or any required check is `failed`.
+   upstream dependency is not `passed` or any required check is `failed`. When
+   any optional check fails, the summary includes `(<n> optional failed)` so
+   optional failures are never hidden as `0 failed`.
    **Note:** upstream dependency status (`upstream_dependencies`) and
    `protected_contexts` come from the operator-reviewed `gate.json` pin and
    are not fetched live from GitHub.
@@ -122,7 +139,9 @@ uv run --no-project qa/ci_migration_checks_hosts.py
 
 ## Measured local qualification timings
 
-Measured on 2026-12-24 (ARM64 macOS, disposable local hosts, synthetic keys):
+Measured on 2026-12-24 (ARM64 macOS, disposable local hosts, synthetic keys).
+These timings **predate this revision** (before moving `smoke`, `install`, and
+`handoffs` to `missing_driver` and tightening `tix_shadow_gate.py`):
 
 | Scenario | SQLite (`native`) ms | Local `workerd` ms |
 | --- | ---: | ---: |
