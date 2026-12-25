@@ -1,18 +1,18 @@
 # Agent-turn hook latency benchmark (Python vs. Rust `tix turn`)
 
-Commit: `bf45ab8effd15008f16da13f4b356f33014d6c30` (dirty working tree)  
+Commit: `0865ca94612a4c3953841f8270b9869ca36ee018`  
 Build mode: `release`  
-Generated: `2026-12-25T04:31:13Z`  
+Generated: `2026-12-25T04:53:40Z`  
 Warm rounds per scenario: `30`
 
 | Scenario | Parity | Python p50 (ms) | Python p95 (ms) | Rust p50 (ms) | Rust p95 (ms) | Speedup (p50) | Speedup (p95) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| SessionStart (claude) | `ok` | 86.60 | 89.42 | 91.20 | 96.32 | 0.95x | 0.93x |
-| PreToolUse allow (claude) | `ok` | 67.97 | 71.35 | 43.90 | 52.07 | 1.55x | 1.37x |
-| PreToolUse deny obligation (claude) | `ok` | 69.54 | 71.43 | 45.59 | 60.95 | 1.53x | 1.17x |
-| PreToolUse allow (codex) | `ok` | 70.38 | 80.11 | 51.32 | 53.39 | 1.37x | 1.50x |
-| PreToolUse allow (agy) | `ok` | 74.05 | 95.56 | 49.16 | 54.15 | 1.51x | 1.76x |
-| Stop (claude) | `ok` | 104.03 | 107.54 | 95.24 | 100.07 | 1.09x | 1.07x |
+| SessionStart (claude) | `ok` | 73.38 | 77.74 | 63.94 | 66.91 | 1.15x | 1.16x |
+| PreToolUse allow (claude) | `ok` | 57.83 | 60.61 | 34.37 | 40.78 | 1.68x | 1.49x |
+| PreToolUse deny obligation (claude) | `ok` | 58.45 | 61.12 | 42.51 | 49.55 | 1.37x | 1.23x |
+| PreToolUse allow (codex) | `ok` | 57.80 | 61.77 | 33.47 | 41.54 | 1.73x | 1.49x |
+| PreToolUse allow (agy) | `ok` | 57.87 | 60.00 | 29.39 | 39.50 | 1.97x | 1.52x |
+| Stop (claude) | `ok` | 84.44 | 93.19 | 59.06 | 62.40 | 1.43x | 1.49x |
 
 Reproduce with:
 
