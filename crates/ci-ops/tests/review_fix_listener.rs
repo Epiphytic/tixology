@@ -22,8 +22,8 @@ use tixology_ci_ops::{
         ReviewFixWorkItem, ReviewHandoffClient, TicketOwnership, TicketSnapshot,
         VerificationOutcome, VerificationRunner, WorktreeHandle, WorktreeManager,
         assert_no_self_approve_or_self_merge, classify_ticket_ownership, parse_broker_endpoint_url,
-        render_review_fix_prompt, resolve_review_fix_listener_config, run_review_fix_tick,
-        validate_review_fix_grant_boundary, verify_consumed_verdict,
+        render_review_fix_prompt, resolve_review_fix_listener_config, run_approved_delivery_prep,
+        run_review_fix_tick, validate_review_fix_grant_boundary, verify_consumed_verdict,
     },
 };
 use tixology_config_core::model::CentralConfig;
@@ -532,15 +532,25 @@ fn resolve_review_fix_config_supports_multiple_harnesses_and_rejects_bad_config(
         "forbidden_listener_signer_ref"
     );
 
-    // S4: strict url::Url broker endpoint parsing
+    // S4 + Nit: strict url::Url broker endpoint parsing
     assert!(parse_broker_endpoint_url("https://broker.example/rpc", false).is_ok());
     assert!(parse_broker_endpoint_url("http://127.0.0.1:9911/rpc", false).is_err());
+    assert!(parse_broker_endpoint_url("https://127.0.0.1:9911/rpc", false).is_err());
+    assert!(parse_broker_endpoint_url("https://[::ffff:127.0.0.1]/rpc", false).is_err());
+    assert!(parse_broker_endpoint_url("https://localhost:9911/rpc", false).is_err());
     assert!(parse_broker_endpoint_url("http://127.0.0.1:9911/rpc", true).is_ok());
     for bad in [
         "https://169.254.169.254/",
         "https://10.0.0.1/",
+        "https://0.1.2.3/",
+        "https://2852039166/",
+        "https://metadata.google.internal/",
         "https://[fe80::1]/",
+        "https://[fec0::1]/",
         "https://[fc00::1]/",
+        "https://[::169.254.169.254]/",
+        "https://[64:ff9b::a9fe:a9fe]/",
+        "https://[2002:a9fe:a9fe::]/",
         "https://0.0.0.0/",
         "https://[::]/",
         "https://broker.example/rpc?token=abc",
@@ -1190,19 +1200,45 @@ fn approve_prep_routes_merge_to_integrator_and_requeues_when_rebase_changes_head
         "stale_verdict"
     );
 
-    // Valid APPROVE delivery prep uses state="accepted", requeue_reason=None
+    // NS1 (Option A): run_review_fix_tick MUST strictly reject state="accepted"!
     let mut item = sample_item("task-approve", &approved_head, env, None, None);
     item.snapshot.state = "accepted".into();
+    assert_eq!(
+        run_review_fix_tick(
+            &ctx,
+            &harness,
+            &grants,
+            &item,
+            &wt_ff,
+            &fixer,
+            &onto,
+            &verifier,
+            &broker_ff,
+            &handoff,
+            &InMemoryRetryStore::new(3),
+            &mut || false,
+        )
+        .unwrap_err()
+        .code,
+        "not_owned_by_review_fix"
+    );
 
-    // 1. Fast-forward: emits IntegratorMergeHandoff with self_merge_prohibited = true
+    let key = RetryAttemptKey {
+        task_id: item.snapshot.task_id.clone(),
+        handoff_operation_id: item.handoff_operation_id.clone(),
+        artifact_head: item.artifact_head.clone(),
+        verdict_sha256: "0".repeat(64),
+    };
+
+    // 1. Fast-forward via reusable AAF-03 helper: emits IntegratorMergeHandoff
     let retry_ff = InMemoryRetryStore::new(3);
-    let out_ff = run_review_fix_tick(
+    let out_ff = run_approved_delivery_prep(
         &ctx,
-        &harness,
-        &grants,
         &item,
+        &key.verdict_sha256,
+        1,
+        &key,
         &wt_ff,
-        &fixer,
         &onto,
         &verifier,
         &broker_ff,
@@ -1233,13 +1269,13 @@ fn approve_prep_routes_merge_to_integrator_and_requeues_when_rebase_changes_head
     let wt_rb = StubWorktree::new(&rebased_head);
     let broker_rb = StubBroker::passing(&rebased_head);
     let retry_rb = InMemoryRetryStore::new(3);
-    let out_rb = run_review_fix_tick(
+    let out_rb = run_approved_delivery_prep(
         &ctx,
-        &harness,
-        &grants,
         &item,
+        &key.verdict_sha256,
+        1,
+        &key,
         &wt_rb,
-        &fixer,
         &onto,
         &verifier,
         &broker_rb,
@@ -1269,13 +1305,13 @@ fn approve_prep_routes_merge_to_integrator_and_requeues_when_rebase_changes_head
     let wt_cf = StubWorktree::new(&approved_head);
     *wt_cf.rebase_head.borrow_mut() = Err(CiOpsError::new("rebase_conflict", "merge conflict"));
     let retry_cf = InMemoryRetryStore::new(3);
-    let out_cf = run_review_fix_tick(
+    let out_cf = run_approved_delivery_prep(
         &ctx,
-        &harness,
-        &grants,
         &item,
+        &key.verdict_sha256,
+        1,
+        &key,
         &wt_cf,
-        &fixer,
         &onto,
         &verifier,
         &broker_ff,
@@ -1293,7 +1329,7 @@ fn approve_prep_routes_merge_to_integrator_and_requeues_when_rebase_changes_head
         }
     ));
 
-    // 4. Pending/failed required CI check: BlockedOnCi and cleans up worktree
+    // 4. NS11: Failed required CI counts against retries and escalates when cap exhausted
     let broker_ci = StubBroker {
         pushes: RefCell::new(Vec::new()),
         prs: RefCell::new(Vec::new()),
@@ -1304,14 +1340,15 @@ fn approve_prep_routes_merge_to_integrator_and_requeues_when_rebase_changes_head
             failed_checks: vec!["unit".into()],
         }),
     };
-    let retry_ci = InMemoryRetryStore::new(3);
-    let out_ci = run_review_fix_tick(
+    let retry_ci = InMemoryRetryStore::new(1);
+    let _ = retry_ci.reserve(&key, 100).unwrap();
+    let out_ci = run_approved_delivery_prep(
         &ctx,
-        &harness,
-        &grants,
         &item,
+        &key.verdict_sha256,
+        1,
+        &key,
         &wt_ff,
-        &fixer,
         &onto,
         &verifier,
         &broker_ci,
@@ -1323,12 +1360,14 @@ fn approve_prep_routes_merge_to_integrator_and_requeues_when_rebase_changes_head
     assert!(matches!(
         out_ci,
         ReviewFixOutcome::BlockedOnCi {
+            state: CiCheckState::Failed,
             worktree_cleaned: true,
             ..
         }
     ));
+    assert_eq!(retry_ci.attempts_used("task-approve"), 1);
 
-    // 5. Empty required_checks must fail closed as BlockedOnCi (Pending)
+    // 5. Empty required_checks must fail closed as BlockedOnCi (Pending) and release reservation
     let broker_empty_ci = StubBroker {
         pushes: RefCell::new(Vec::new()),
         prs: RefCell::new(Vec::new()),
@@ -1340,13 +1379,14 @@ fn approve_prep_routes_merge_to_integrator_and_requeues_when_rebase_changes_head
         }),
     };
     let retry_empty_ci = InMemoryRetryStore::new(3);
-    let out_empty_ci = run_review_fix_tick(
+    let _ = retry_empty_ci.reserve(&key, 100).unwrap();
+    let out_empty_ci = run_approved_delivery_prep(
         &ctx,
-        &harness,
-        &grants,
         &item,
+        &key.verdict_sha256,
+        1,
+        &key,
         &wt_ff,
-        &fixer,
         &onto,
         &verifier,
         &broker_empty_ci,
@@ -1363,6 +1403,53 @@ fn approve_prep_routes_merge_to_integrator_and_requeues_when_rebase_changes_head
             ..
         }
     ));
+    assert_eq!(retry_empty_ci.attempts_used("task-approve"), 0);
+
+    // 6. NS7: broker PR number mismatch must be rejected!
+    struct WrongPrBroker(String);
+    impl PrBrokerClient for WrongPrBroker {
+        fn push_branch(&self, _wt: &WorktreeHandle, _branch: &str, _head: &str) -> CiResult<()> {
+            Ok(())
+        }
+        fn upsert_pr(
+            &self,
+            _item: &ReviewFixWorkItem,
+            _branch: &str,
+            head: &str,
+            _title: &str,
+            _body: &str,
+        ) -> CiResult<PrUpsertResult> {
+            Ok(PrUpsertResult {
+                pr_number: 999,
+                url: "https://github.com/Epiphytic/tixology/pull/999".into(),
+                head: head.to_owned(),
+            })
+        }
+        fn check_required_ci(&self, _pr_number: u32, _head: &str) -> CiResult<CiStatusReport> {
+            Ok(CiStatusReport {
+                head: self.0.clone(),
+                state: CiCheckState::Passed,
+                required_checks: vec!["unit".into()],
+                failed_checks: Vec::new(),
+            })
+        }
+    }
+    let wrong_pr_err = run_approved_delivery_prep(
+        &ctx,
+        &item,
+        &key.verdict_sha256,
+        1,
+        &key,
+        &wt_ff,
+        &onto,
+        &verifier,
+        &WrongPrBroker(approved_head),
+        &handoff,
+        &InMemoryRetryStore::new(3),
+        &mut || false,
+    )
+    .unwrap_err();
+    assert_eq!(wrong_pr_err.code, "pr_number_mismatch");
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -1510,7 +1597,7 @@ fn b6_ci_polls_release_reservation_and_fix_rounds_do_not_exhaust_approve_cap() {
     let mut item_ok = sample_item("task-b6", &head_2, env_ok, None, None);
     item_ok.snapshot.state = "accepted".into();
     let wt_ok = StubWorktree::new(&head_2);
-    let fixer_unused = StubFixer {
+    let _fixer_unused = StubFixer {
         result: RefCell::new(Ok(FixApplyResult {
             new_head: head_1,
             summary: "unused".into(),
@@ -1527,14 +1614,27 @@ fn b6_ci_polls_release_reservation_and_fix_rounds_do_not_exhaust_approve_cap() {
             failed_checks: Vec::new(),
         }),
     };
+    let key_ok = RetryAttemptKey {
+        task_id: item_ok.snapshot.task_id.clone(),
+        handoff_operation_id: item_ok.handoff_operation_id.clone(),
+        artifact_head: item_ok.artifact_head.clone(),
+        verdict_sha256: "9".repeat(64),
+    };
     for _ in 0..4 {
-        let out = run_review_fix_tick(
+        let _ = retries
+            .reserve_in_bucket(
+                &key_ok,
+                tixology_ci_ops::review_fix::RetryBucket::ApproveDelivery,
+                100,
+            )
+            .unwrap();
+        let out = run_approved_delivery_prep(
             &ctx,
-            &harness,
-            &grants,
             &item_ok,
+            &key_ok.verdict_sha256,
+            1,
+            &key_ok,
             &wt_ok,
-            &fixer_unused,
             &onto,
             &verifier,
             &broker_pending,
@@ -1554,13 +1654,20 @@ fn b6_ci_polls_release_reservation_and_fix_rounds_do_not_exhaust_approve_cap() {
     }
 
     let broker_pass = StubBroker::passing(&head_2);
-    let final_out = run_review_fix_tick(
+    let _ = retries
+        .reserve_in_bucket(
+            &key_ok,
+            tixology_ci_ops::review_fix::RetryBucket::ApproveDelivery,
+            200,
+        )
+        .unwrap();
+    let final_out = run_approved_delivery_prep(
         &ctx,
-        &harness,
-        &grants,
         &item_ok,
+        &key_ok.verdict_sha256,
+        1,
+        &key_ok,
         &wt_ok,
-        &fixer_unused,
         &onto,
         &verifier,
         &broker_pass,
@@ -1626,11 +1733,30 @@ fn b7_b8_s6_worktree_protects_branches_fetches_origin_and_classifies_missing_ref
     )
     .unwrap();
 
-    // B7: protected / base branches refused
-    for bad in ["main", "master", "HEAD", "origin/main"] {
+    // B7 + Nit: protected / base branches refused across normalized forms
+    for bad in [
+        "main",
+        "Main",
+        "heads/main",
+        "master",
+        "HEAD",
+        "origin/main",
+    ] {
         assert!(
             mgr.create_worktree("t-prot", &feat_head, bad).is_err(),
             "protected branch {bad} must be refused"
+        );
+    }
+    let mgr_dev = LocalGitWorktreeManager::with_base_branch(
+        repo.clone(),
+        root.path().join("wt-dev"),
+        "refs/remotes/origin/develop",
+    )
+    .unwrap();
+    for bad in ["develop", "refs/heads/develop", "origin/develop"] {
+        assert!(
+            mgr_dev.create_worktree("t-dev", &feat_head, bad).is_err(),
+            "base branch alias {bad} must be refused"
         );
     }
 
@@ -1638,16 +1764,27 @@ fn b7_b8_s6_worktree_protects_branches_fetches_origin_and_classifies_missing_ref
     let wt = mgr
         .create_worktree("t-feat", &feat_head, "feat")
         .expect("using logical branch name feat on detached/rf branch must succeed");
-    // B8: rebase_onto fetches fresh origin/main even though repo had stale tracking ref!
-    let rebased = mgr
-        .rebase_onto(&wt, "origin/main")
-        .expect("rebase must fetch and succeed");
-    assert_ne!(rebased, feat_head);
-    let ancestors = git(&wt.path, &["log", "--format=%H"]);
-    assert!(
-        ancestors.contains(&remote_main),
-        "rebased history must include freshly fetched remote main commit"
-    );
+    // B8 + NS6: rebase_onto fetches fresh remote commits for all ref forms!
+    for base_form in [
+        "main",
+        "refs/heads/main",
+        "origin/main",
+        "refs/remotes/origin/main",
+    ] {
+        let wt_form = mgr
+            .create_worktree("t-form", &feat_head, "feat")
+            .expect("create for base_form");
+        let rebased = mgr
+            .rebase_onto(&wt_form, base_form)
+            .unwrap_or_else(|e| panic!("rebase_onto({base_form}) failed: {e:?}"));
+        assert_ne!(rebased, feat_head);
+        let ancestors = git(&wt_form.path, &["log", "--format=%H"]);
+        assert!(
+            ancestors.contains(&remote_main),
+            "rebase_onto({base_form}) missed freshly fetched remote main commit"
+        );
+        mgr.cleanup_worktree(&wt_form).unwrap();
+    }
 
     // S6: missing ref is NOT mislabelled rebase_conflict
     let missing_err = mgr
@@ -1655,7 +1792,15 @@ fn b7_b8_s6_worktree_protects_branches_fetches_origin_and_classifies_missing_ref
         .expect_err("missing ref must fail");
     assert_ne!(missing_err.code, "rebase_conflict");
 
-    mgr.cleanup_worktree(&wt).unwrap();
+    // NB2: cleanup_worktree_keep_branch preserves rf/* branch ref while removing dir!
+    let saved_branch = wt.created_branch.clone().unwrap();
+    mgr.cleanup_worktree_keep_branch(&wt).unwrap();
+    assert!(!wt.path.exists());
+    assert!(
+        !git(&repo, &["branch", "--list", &saved_branch]).is_empty(),
+        "rf/* branch must be preserved when push is unconfirmed"
+    );
+    git(&repo, &["branch", "-D", &saved_branch]);
     assert_eq!(git(&repo, &["rev-parse", "refs/heads/feat"]), feat_tip);
     assert_eq!(git(&repo, &["rev-parse", "refs/heads/main"]), main_tip);
 }
@@ -1901,5 +2046,27 @@ fn s1_s2_s8_panic_cleanup_redaction_cancellation_and_pr_head_check() {
         .unwrap_err()
         .code,
         "git_failed"
+    );
+
+    // Nit: redaction covers file, code, zero-width space, and longest-first ordering.
+    let mut rec_redact = make_record(
+        Verdict::ChangesRequested,
+        &old_head,
+        "task-sec",
+        vec![ReviewFinding {
+            severity: ReviewFindingSeverity::Blocking,
+            file: "src/SECRET_LONG.rs".into(),
+            line: 1,
+            end_line: None,
+            code: Some("SECRET_LONG".into()),
+            message: "msg SECRET\u{200B}_LONG".into(),
+        }],
+    );
+    rec_redact.canonicalize();
+    let lits = vec![b"SECRET".to_vec(), b"SECRET_LONG".to_vec()];
+    let p_redact = render_review_fix_prompt(&item, &rec_redact, &lits).unwrap();
+    assert!(
+        !p_redact.contains("_LONG"),
+        "longest-first / zero-width / file+code redaction failed: {p_redact}"
     );
 }

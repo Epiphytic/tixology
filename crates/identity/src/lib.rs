@@ -54,10 +54,13 @@ pub fn validate_review_fix_grants_canonical(
     }
     let mut saw_task_claim = false;
     for (tree, branch, actions) in grants {
+        let branch_lower = branch.to_ascii_lowercase();
         if !branch.starts_with('/')
             || !branch.ends_with('/')
             || branch.contains("..")
             || branch.contains("//")
+            || branch.contains('*')
+            || branch_lower.contains("%2e")
             || branch.chars().any(|c| c.is_control() || c.is_whitespace())
         {
             return Err(("invalid_grants", "invalid grant branch path".into()));

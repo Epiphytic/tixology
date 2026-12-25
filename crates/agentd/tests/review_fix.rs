@@ -175,8 +175,12 @@ fn retry_ledger_enforces_private_perms_idempotency_caps_and_crash_recovery() {
     };
     assert_eq!(a1, 1);
 
-    // Crash recovery marks in-flight as failed WITHOUT resetting retry counter
-    let recovered = ledger.recover_abandoned(110).unwrap();
+    // NS3: Live PID within TTL must NOT be reclaimed by recover_abandoned.
+    assert_eq!(ledger.recover_abandoned(110).unwrap(), 0);
+    // Expired TTL DOES reclaim the abandoned attempt WITHOUT resetting retry counter.
+    let recovered = ledger
+        .recover_abandoned(100 + tixology_agentd::review_fix::DEFAULT_ABANDONED_TTL_SECS)
+        .unwrap();
     assert_eq!(recovered, 1);
 
     // Next attempt is attempt 2 (max_retries == 2)
@@ -311,7 +315,14 @@ fn retry_ledger_accepts_real_69_byte_plan_ticket_ids_and_guards_completed_entrie
 
 #[test]
 fn grant_ceiling_rejects_bare_task_and_double_slash_and_control_chars() {
-    for bad_branch in ["/task/", "/task//", "/task/aaf\x01/", "/task/./"] {
+    for bad_branch in [
+        "/task/",
+        "/task//",
+        "/task/aaf\x01/",
+        "/task/./",
+        "/task/%2e%2e/",
+        "/task/*/",
+    ] {
         let grants = vec![TreeGrant {
             tree: TreeKind::Task,
             branch: bad_branch.into(),
@@ -322,4 +333,68 @@ fn grant_ceiling_rejects_bare_task_and_double_slash_and_control_chars() {
             "branch {bad_branch:?} must be rejected"
         );
     }
+}
+
+#[test]
+fn retry_ledger_serializes_concurrent_threads_and_protects_live_inflight_owners() {
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let ledger = Arc::new(RetryLedger::open(dir.path(), 16).unwrap());
+
+    // NS4: 8 concurrent threads reserving/completing distinct attempts must have zero lock errors.
+    let mut handles = Vec::new();
+    for i in 0..8u8 {
+        let l = Arc::clone(&ledger);
+        handles.push(std::thread::spawn(move || {
+            let k = AttemptKey {
+                task_id: format!("task-conc-{i}"),
+                handoff_operation_id: format!("op-{i}"),
+                artifact_head: format!("{:02x}", i + 1).repeat(20),
+                verdict_sha256: format!("{:02x}", i + 10).repeat(32),
+            };
+            let res = l.reserve(&k, 1000).expect("bounded lock must succeed");
+            assert_eq!(res, Reservation::Reserved { attempt: 1 });
+            l.complete(
+                &k,
+                RecordedOutcome {
+                    action: "resubmitted_for_review".into(),
+                    resulting_head: None,
+                    summary: "ok".into(),
+                },
+                1001,
+            )
+            .expect("complete must succeed under contention");
+        }));
+    }
+    for h in handles {
+        h.join().unwrap();
+    }
+    assert_eq!(ledger.summary().unwrap().completed, 8);
+
+    // NS3: dead owner PID on same host IS reclaimed immediately even within TTL.
+    let k_dead = AttemptKey {
+        task_id: "task-dead-pid".into(),
+        handoff_operation_id: "op-dead".into(),
+        artifact_head: "a".repeat(40),
+        verdict_sha256: "b".repeat(64),
+    };
+    let child_pid = {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        let pid = child.id();
+        let _ = child.wait().unwrap();
+        pid
+    };
+    ledger.reserve(&k_dead, 2000).unwrap();
+    let state_path = dir.path().join("review-fix-ledger.json");
+    let mut json_val: serde_json::Value =
+        serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+    for rec in json_val["records"].as_object_mut().unwrap().values_mut() {
+        if rec["key"]["task_id"] == "task-dead-pid" {
+            rec["owner_pid"] = serde_json::json!(child_pid);
+        }
+    }
+    fs::write(&state_path, serde_json::to_vec(&json_val).unwrap()).unwrap();
+    fs::set_permissions(&state_path, fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(ledger.recover_abandoned(2005).unwrap(), 1);
 }

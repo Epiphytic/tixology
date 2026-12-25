@@ -82,6 +82,7 @@ signer_ref = "secret://roles/reviewer"
 [listeners.review_fix]
 enabled = true
 harness = "codex"
+args = ["exec"]
 placement = "local"
 signer_ref = "secret://roles/review-fixer"
 max_slots = 1

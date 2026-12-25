@@ -34,12 +34,12 @@ use tixology_ci_ops::{
     },
     review_fix::{
         CiCheckState, CiStatusReport, CommandOntologyReconciler, CommandVerificationRunner,
-        EscalationReason, ExpectedVerdictBinding, LocalGitWorktreeManager, PrBrokerClient,
-        PrUpsertResult, ProcessFixExecutor, RetryAttemptKey, RetryBucket, RetryReservation,
-        RetryStateStore, ReviewFixConfigOverrides, ReviewFixContext, ReviewFixOutcome,
-        ReviewFixWorkItem, ReviewHandoffClient, TicketSnapshot, classify_ticket_ownership,
-        parse_broker_endpoint_url, resolve_review_fix_listener_config, run_review_fix_tick,
-        verify_consumed_verdict,
+        EscalationReason, ExpectedVerdictBinding, LocalGitWorktreeManager, OntologyReconciler,
+        PrBrokerClient, PrUpsertResult, ProcessFixExecutor, RetryAttemptKey, RetryBucket,
+        RetryReservation, RetryStateStore, ReviewFixConfigOverrides, ReviewFixContext,
+        ReviewFixOutcome, ReviewFixWorkItem, ReviewHandoffClient, TicketSnapshot,
+        VerificationRunner, classify_ticket_ownership, parse_broker_endpoint_url,
+        resolve_review_fix_listener_config, run_review_fix_tick, verify_consumed_verdict,
     },
     schemas,
 };
@@ -172,11 +172,11 @@ pub enum ReviewFixCmd {
         allow_loopback_http: bool,
         #[arg(long)]
         fixer_executable: Option<String>,
-        #[arg(long = "verify-cmd")]
+        #[arg(long = "verify-cmd", allow_hyphen_values = true)]
         verify_cmd: Vec<String>,
-        #[arg(long = "ontology-cmd")]
+        #[arg(long = "ontology-cmd", allow_hyphen_values = true)]
         ontology_cmd: Vec<String>,
-        #[arg(long = "lean-drift-cmd")]
+        #[arg(long = "lean-drift-cmd", allow_hyphen_values = true)]
         lean_drift_cmd: Vec<String>,
         #[arg(long = "redact-env")]
         redact_envs: Vec<String>,
@@ -184,8 +184,6 @@ pub enum ReviewFixCmd {
         timeout_seconds: u64,
         #[arg(long)]
         recover_abandoned: bool,
-        #[arg(long, default_value_t = true)]
-        once: bool,
     },
     /// Classify ticket ownership for Review-Fix routing
     Classify {
@@ -2325,15 +2323,18 @@ fn signed_json_http_call(
 
 /// Honest HTTP/JSON adapter for the cross-wave `AAF-05` push/PR broker.
 /// Intentionally exposes NO merge or tag-push method.
+/// Delivers real verified `git bundle` bytes and never follows redirects.
 struct HttpPrBrokerClient {
     agent: ureq::Agent,
     endpoint: Option<String>,
+    repository: String,
     signer_secret: Option<Zeroizing<String>>,
 }
 
 impl HttpPrBrokerClient {
     fn new(
         endpoint: Option<String>,
+        repository: String,
         allow_loopback_http: bool,
         signer_secret: Option<Zeroizing<String>>,
     ) -> CiResult<Self> {
@@ -2355,12 +2356,14 @@ impl HttpPrBrokerClient {
         let agent = ureq::Agent::new_with_config(
             ureq::Agent::config_builder()
                 .timeout_global(Some(Duration::from_secs(30)))
+                .max_redirects(0)
                 .http_status_as_error(false)
                 .build(),
         );
         Ok(Self {
             agent,
             endpoint: validated,
+            repository,
             signer_secret,
         })
     }
@@ -2373,24 +2376,175 @@ impl HttpPrBrokerClient {
             )
         })
     }
+
+    fn require_signer(&self) -> CiResult<&Zeroizing<String>> {
+        self.signer_secret.as_ref().ok_or_else(|| {
+            CiOpsError::new(
+                "invalid_config",
+                "review-fix HTTP broker calls require --key-file authentication",
+            )
+        })
+    }
+
+    fn create_verified_bundle(
+        wt: &tixology_ci_ops::review_fix::WorktreeHandle,
+        head: &str,
+    ) -> CiResult<Vec<u8>> {
+        use std::io::Read as _;
+        let tmp_dir = tempfile::tempdir()?;
+        let bundle_path = tmp_dir.path().join("fix.bundle");
+        let bundle_str = bundle_path
+            .to_str()
+            .ok_or_else(|| CiOpsError::new("invalid_input", "bundle path not valid UTF-8"))?;
+        let mut env = BTreeMap::new();
+        for key in ["PATH", "HOME", "USER", "LANG", "TMPDIR"] {
+            if let Ok(v) = std::env::var(key) {
+                env.insert(key.to_owned(), v);
+            }
+        }
+        env.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
+        env.insert("GIT_CONFIG_GLOBAL".into(), "/dev/null".into());
+
+        // Prefer incremental bundle <initial>..<head> when initial_head is a strict
+        // ancestor; otherwise bundle the full history at HEAD so it is always self-contained.
+        let mut args = vec!["bundle".into(), "create".into(), bundle_str.to_owned()];
+        let is_ancestor = run_with_deadline(
+            "git",
+            &[
+                "merge-base".into(),
+                "--is-ancestor".into(),
+                wt.initial_head.clone(),
+                head.to_owned(),
+            ],
+            &ProcessOptions {
+                cwd: Some(&wt.path),
+                env: Some(&env),
+                clear_env: true,
+                stdin: None,
+                timeout: Duration::from_secs(30),
+                cancel_grace: Duration::from_secs(5),
+                max_output_bytes: 16 * 1024,
+            },
+            None,
+        )
+        .ok()
+        .is_some_and(|o| o.status == 0 && wt.initial_head != head);
+        if is_ancestor {
+            if let Some(ref created_branch) = wt.created_branch {
+                args.push(format!("{}..{created_branch}", wt.initial_head));
+            } else {
+                args.push(format!("{}..HEAD", wt.initial_head));
+            }
+        } else {
+            args.push("HEAD".into());
+        }
+        let create_out = run_with_deadline(
+            "git",
+            &args,
+            &ProcessOptions {
+                cwd: Some(&wt.path),
+                env: Some(&env),
+                clear_env: true,
+                stdin: None,
+                timeout: Duration::from_secs(60),
+                cancel_grace: Duration::from_secs(5),
+                max_output_bytes: 64 * 1024,
+            },
+            None,
+        )?;
+        if create_out.status != 0
+            || create_out.timed_out
+            || create_out.cancelled
+            || create_out.truncated
+        {
+            return Err(CiOpsError::new(
+                "git_failed",
+                format!("git bundle create failed (status {})", create_out.status),
+            ));
+        }
+        let verify_out = run_with_deadline(
+            "git",
+            &["bundle".into(), "verify".into(), bundle_str.to_owned()],
+            &ProcessOptions {
+                cwd: Some(&wt.path),
+                env: Some(&env),
+                clear_env: true,
+                stdin: None,
+                timeout: Duration::from_secs(30),
+                cancel_grace: Duration::from_secs(5),
+                max_output_bytes: 64 * 1024,
+            },
+            None,
+        )?;
+        if verify_out.status != 0 || verify_out.timed_out || verify_out.cancelled {
+            return Err(CiOpsError::new(
+                "git_failed",
+                format!("git bundle verify failed (status {})", verify_out.status),
+            ));
+        }
+        let mut bytes = Vec::new();
+        File::open(&bundle_path)?
+            .take(16 * 1024 * 1024 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > 16 * 1024 * 1024 {
+            return Err(CiOpsError::new(
+                "invalid_input",
+                "git bundle exceeds 16 MiB transport limit",
+            ));
+        }
+        Ok(bytes)
+    }
 }
 
 impl PrBrokerClient for HttpPrBrokerClient {
+    fn ensure_configured(&self) -> CiResult<()> {
+        let _ = self.require_endpoint()?;
+        let _ = self.require_signer()?;
+        Ok(())
+    }
+
     fn push_branch(
         &self,
-        _wt: &tixology_ci_ops::review_fix::WorktreeHandle,
+        wt: &tixology_ci_ops::review_fix::WorktreeHandle,
         branch: &str,
         head: &str,
     ) -> CiResult<()> {
+        use base64::Engine as _;
         let ep = self.require_endpoint()?;
-        let _ = signed_json_http_call(
+        let signer = self.require_signer()?;
+        let bundle_bytes = Self::create_verified_bundle(wt, head)?;
+        let bundle_sha256 = sha256_hex(&bundle_bytes);
+        let bundle_base64 = base64::engine::general_purpose::STANDARD.encode(&bundle_bytes);
+        let val = signed_json_http_call(
             &self.agent,
             ep,
             "POST",
             "/v1/push",
-            Some(&json!({ "branch": branch, "head": head })),
-            self.signer_secret.as_ref(),
+            Some(&json!({
+                "repository": self.repository,
+                "branch": branch,
+                "expected_old_head": wt.initial_head,
+                "head": head,
+                "bundle_base64": bundle_base64,
+                "bundle_sha256": bundle_sha256,
+            })),
+            Some(signer),
         )?;
+        let confirmed = val
+            .get("confirmed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            || val
+                .get("object_stored")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+        let resp_head = val.get("head").and_then(Value::as_str);
+        if !confirmed || resp_head != Some(head) {
+            return Err(CiOpsError::new(
+                "push_unconfirmed",
+                "broker did not confirm durable storage of expected head commit",
+            ));
+        }
         Ok(())
     }
 
@@ -2403,6 +2557,7 @@ impl PrBrokerClient for HttpPrBrokerClient {
         body: &str,
     ) -> CiResult<PrUpsertResult> {
         let ep = self.require_endpoint()?;
+        let signer = self.require_signer()?;
         let val = signed_json_http_call(
             &self.agent,
             ep,
@@ -2417,7 +2572,7 @@ impl PrBrokerClient for HttpPrBrokerClient {
                 "body": body,
                 "pr_number": item.pr_number,
             })),
-            self.signer_secret.as_ref(),
+            Some(signer),
         )?;
         serde_json::from_value(val)
             .map_err(|_| CiOpsError::new("invalid_json", "invalid PrUpsertResult from broker"))
@@ -2425,15 +2580,9 @@ impl PrBrokerClient for HttpPrBrokerClient {
 
     fn check_required_ci(&self, pr_number: u32, head: &str) -> CiResult<CiStatusReport> {
         let ep = self.require_endpoint()?;
+        let signer = self.require_signer()?;
         let route = format!("/v1/pulls/{pr_number}/ci?head={head}");
-        let val = signed_json_http_call(
-            &self.agent,
-            ep,
-            "GET",
-            &route,
-            None,
-            self.signer_secret.as_ref(),
-        )?;
+        let val = signed_json_http_call(&self.agent, ep, "GET", &route, None, Some(signer))?;
         let report: CiStatusReport = serde_json::from_value(val)
             .map_err(|_| CiOpsError::new("invalid_json", "invalid CiStatusReport from broker"))?;
         if matches!(report.state, CiCheckState::Passed) && report.required_checks.is_empty() {
@@ -2447,6 +2596,7 @@ impl PrBrokerClient for HttpPrBrokerClient {
 }
 
 /// Honest HTTP/JSON adapter for the cross-wave `AAF-03` review-handoff service.
+/// Never follows redirects.
 struct HttpReviewHandoffClient {
     agent: ureq::Agent,
     endpoint: Option<String>,
@@ -2477,6 +2627,7 @@ impl HttpReviewHandoffClient {
         let agent = ureq::Agent::new_with_config(
             ureq::Agent::config_builder()
                 .timeout_global(Some(Duration::from_secs(30)))
+                .max_redirects(0)
                 .http_status_as_error(false)
                 .build(),
         );
@@ -2495,9 +2646,24 @@ impl HttpReviewHandoffClient {
             )
         })
     }
+
+    fn require_signer(&self) -> CiResult<&Zeroizing<String>> {
+        self.signer_secret.as_ref().ok_or_else(|| {
+            CiOpsError::new(
+                "invalid_config",
+                "review-fix HTTP handoff calls require --key-file authentication",
+            )
+        })
+    }
 }
 
 impl ReviewHandoffClient for HttpReviewHandoffClient {
+    fn ensure_configured(&self) -> CiResult<()> {
+        let _ = self.require_endpoint()?;
+        let _ = self.require_signer()?;
+        Ok(())
+    }
+
     fn resubmit_for_review(
         &self,
         task_id: &str,
@@ -2506,6 +2672,7 @@ impl ReviewHandoffClient for HttpReviewHandoffClient {
         evidence: &str,
     ) -> CiResult<String> {
         let ep = self.require_endpoint()?;
+        let signer = self.require_signer()?;
         let val = signed_json_http_call(
             &self.agent,
             ep,
@@ -2517,7 +2684,7 @@ impl ReviewHandoffClient for HttpReviewHandoffClient {
                 "new_head": new_head,
                 "evidence": evidence,
             })),
-            self.signer_secret.as_ref(),
+            Some(signer),
         )?;
         val.get("resubmit_operation_id")
             .and_then(Value::as_str)
@@ -2537,6 +2704,7 @@ impl ReviewHandoffClient for HttpReviewHandoffClient {
         redacted_detail: &str,
     ) -> CiResult<()> {
         let ep = self.require_endpoint()?;
+        let signer = self.require_signer()?;
         let _ = signed_json_http_call(
             &self.agent,
             ep,
@@ -2547,7 +2715,7 @@ impl ReviewHandoffClient for HttpReviewHandoffClient {
                 "reason": reason,
                 "detail": redacted_detail,
             })),
-            self.signer_secret.as_ref(),
+            Some(signer),
         )?;
         Ok(())
     }
@@ -2792,7 +2960,6 @@ fn execute_review_fix_cmd(cmd: &ReviewFixCmd) -> Result<(), (u8, String)> {
             redact_envs,
             timeout_seconds,
             recover_abandoned,
-            once: _,
         } => {
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             let loaded = load_workspace_config(
@@ -2821,6 +2988,50 @@ fn execute_review_fix_cmd(cmd: &ReviewFixCmd) -> Result<(), (u8, String)> {
             let resolved =
                 resolve_review_fix_listener_config(&loaded.config, &overrides).map_err(map_err)?;
             let grant_tuples = load_and_validate_review_fix_grants(grants)?;
+
+            // NB3: require --key-file and derive canonical BIP-340 pubkey before any work.
+            let key_path = key_file.as_ref().ok_or_else(|| {
+                (
+                    2,
+                    "invalid_config: review-fix tick requires --key-file to authenticate signer identity"
+                        .to_owned(),
+                )
+            })?;
+            let signer_secret = read_private_key_hex(key_path)?;
+            let derived_fixer_hex =
+                tixology_identity::public_key(&signer_secret).map_err(|_| {
+                    (
+                        2,
+                        "invalid_pubkey: failed to derive pubkey from --key-file".to_owned(),
+                    )
+                })?;
+            let derived_fixer_bytes =
+                tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                    &derived_fixer_hex,
+                )
+                .map_err(|_| {
+                    (
+                        2,
+                        "invalid_pubkey: derived signer pubkey is invalid".to_owned(),
+                    )
+                })?;
+            let arg_fixer_bytes =
+                tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(fixer_pubkey)
+                    .map_err(|_| (2, "invalid_pubkey: --fixer-pubkey is invalid".to_owned()))?;
+            if derived_fixer_bytes != arg_fixer_bytes {
+                return Err((
+                    2,
+                    "signer_key_mismatch: --key-file public key does not match --fixer-pubkey"
+                        .to_owned(),
+                ));
+            }
+            let arg_reviewer_bytes =
+                tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                    reviewer_pubkey,
+                )
+                .map_err(|_| (2, "invalid_pubkey: --reviewer-pubkey is invalid".to_owned()))?;
+
+            let mut effective_max_retries = resolved.max_retries;
             let mut enrollment_project = None;
             if let Some(enroll_path) = enrollment {
                 let raw = read_bounded_file(enroll_path, 64 * 1024, "enrollment JSON")?;
@@ -2828,6 +3039,67 @@ fn execute_review_fix_cmd(cmd: &ReviewFixCmd) -> Result<(), (u8, String)> {
                     serde_json::from_slice(&raw)
                         .map_err(|_| (2, "invalid ReviewFixEnrollment JSON".to_owned()))?;
                 enr.validate().map_err(|e| (2, e.to_string()))?;
+                let enr_fixer_bytes =
+                    tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                        &enr.fixer_npub,
+                    )
+                    .map_err(|_| {
+                        (
+                            2,
+                            "enrollment_mismatch: invalid enrollment fixer_npub".to_owned(),
+                        )
+                    })?;
+                let enr_reviewer_bytes =
+                    tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                        &enr.reviewer_npub,
+                    )
+                    .map_err(|_| {
+                        (
+                            2,
+                            "enrollment_mismatch: invalid enrollment reviewer_npub".to_owned(),
+                        )
+                    })?;
+                let enr_integrator_bytes =
+                    tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                        &enr.integrator_npub,
+                    )
+                    .map_err(|_| {
+                        (
+                            2,
+                            "enrollment_mismatch: invalid enrollment integrator_npub".to_owned(),
+                        )
+                    })?;
+                if enr_fixer_bytes != derived_fixer_bytes {
+                    return Err((
+                        2,
+                        "enrollment_mismatch: --key-file does not match enrollment fixer_npub"
+                            .to_owned(),
+                    ));
+                }
+                if enr_reviewer_bytes != arg_reviewer_bytes {
+                    return Err((
+                        2,
+                        "enrollment_mismatch: --reviewer-pubkey does not match enrollment reviewer_npub"
+                            .to_owned(),
+                    ));
+                }
+                if enr_integrator_bytes == derived_fixer_bytes {
+                    return Err((
+                        2,
+                        "forbidden_self_merge: enrollment integrator_npub matches fixer key"
+                            .to_owned(),
+                    ));
+                }
+                if let Some(explicit_proj) = project
+                    && explicit_proj != &enr.project
+                {
+                    return Err((
+                        2,
+                        "enrollment_mismatch: --project does not match enrollment project"
+                            .to_owned(),
+                    ));
+                }
+                effective_max_retries = effective_max_retries.min(enr.max_retries);
                 enrollment_project = Some(enr.project);
             }
             let effective_project = project.clone().or(enrollment_project).ok_or_else(|| {
@@ -2839,15 +3111,60 @@ fn execute_review_fix_cmd(cmd: &ReviewFixCmd) -> Result<(), (u8, String)> {
             let item_bytes = read_bounded_file(work_item, 256 * 1024, "work item JSON")?;
             let item: ReviewFixWorkItem = serde_json::from_slice(&item_bytes)
                 .map_err(|_| (2, "invalid ReviewFixWorkItem JSON".to_owned()))?;
-            let signer_secret = match key_file {
-                Some(p) => Some(read_private_key_hex(p)?),
-                None => None,
-            };
             let redaction_literals = resolve_redaction_env_literals(redact_envs)?;
             let timeout = Duration::from_secs((*timeout_seconds).max(1));
 
+            let effective_broker = broker_endpoint.clone().or(resolved.broker_endpoint.clone());
+            let broker = HttpPrBrokerClient::new(
+                effective_broker,
+                item.repository.clone(),
+                *allow_loopback_http,
+                Some(signer_secret.clone()),
+            )
+            .map_err(map_err)?;
+            let handoff = HttpReviewHandoffClient::new(
+                handoff_endpoint.clone(),
+                *allow_loopback_http,
+                Some(signer_secret),
+            )
+            .map_err(map_err)?;
+
+            // NS2: install real OS signal cancellation guard (SIGINT/SIGTERM/SIGHUP).
+            let _sig_guard = SignalCancelGuard::install();
+            let verifier = CommandVerificationRunner {
+                command: if verify_cmd.is_empty() {
+                    None
+                } else {
+                    Some(verify_cmd.clone())
+                },
+                timeout,
+                redaction_literals: redaction_literals.clone(),
+                cancel_check: Some(SignalCancelGuard::is_cancelled),
+            };
+            let ontology = CommandOntologyReconciler {
+                ontology_command: if ontology_cmd.is_empty() {
+                    None
+                } else {
+                    Some(ontology_cmd.clone())
+                },
+                lean_drift_command: if lean_drift_cmd.is_empty() {
+                    None
+                } else {
+                    Some(lean_drift_cmd.clone())
+                },
+                timeout,
+                redaction_literals: redaction_literals.clone(),
+                cancel_check: Some(SignalCancelGuard::is_cancelled),
+            };
+
+            // NS9 + NB4: fail closed before opening ledger / launching harness / reserving retries.
+            broker.ensure_configured().map_err(map_err)?;
+            handoff.ensure_configured().map_err(map_err)?;
+            verifier.ensure_configured().map_err(map_err)?;
+            ontology.ensure_configured().map_err(map_err)?;
+
             let ledger =
-                tixology_agentd::review_fix::RetryLedger::open(state_dir, resolved.max_retries)
+                tixology_agentd::review_fix::RetryLedger::open(state_dir, effective_max_retries)
                     .map_err(|e| (2, e.to_string()))?;
             if *recover_abandoned {
                 let now = u64::try_from(now_unix_secs()).unwrap_or(0);
@@ -2892,54 +3209,18 @@ fn execute_review_fix_cmd(cmd: &ReviewFixCmd) -> Result<(), (u8, String)> {
                 redaction_literals: redaction_literals.clone(),
                 extra_env: BTreeMap::new(),
             };
-            let verifier = CommandVerificationRunner {
-                command: if verify_cmd.is_empty() {
-                    None
-                } else {
-                    Some(verify_cmd.clone())
-                },
-                timeout,
-                redaction_literals: redaction_literals.clone(),
-            };
-            let ontology = CommandOntologyReconciler {
-                ontology_command: if ontology_cmd.is_empty() {
-                    None
-                } else {
-                    Some(ontology_cmd.clone())
-                },
-                lean_drift_command: if lean_drift_cmd.is_empty() {
-                    None
-                } else {
-                    Some(lean_drift_cmd.clone())
-                },
-                timeout,
-                redaction_literals: redaction_literals.clone(),
-            };
-            let effective_broker = broker_endpoint.clone().or(resolved.broker_endpoint.clone());
-            let broker = HttpPrBrokerClient::new(
-                effective_broker,
-                *allow_loopback_http,
-                signer_secret.clone(),
-            )
-            .map_err(map_err)?;
-            let handoff = HttpReviewHandoffClient::new(
-                handoff_endpoint.clone(),
-                *allow_loopback_http,
-                signer_secret,
-            )
-            .map_err(map_err)?;
             let ctx = ReviewFixContext {
                 project: effective_project,
                 model: resolved.model,
                 args: resolved.args,
-                fixer_pubkey: fixer_pubkey.clone(),
+                fixer_pubkey: derived_fixer_hex,
                 reviewer_pubkey: reviewer_pubkey.clone(),
                 fixer_signer_ref: resolved.signer_ref,
                 reviewer_signer_ref: loaded.config.listeners.review.signer_ref,
                 integrator_signer_ref: tixology_ci_ops::review_fix::INTEGRATOR_ROLE_SIGNER_REF
                     .to_owned(),
                 base_branch: resolved.base_branch,
-                max_retries: resolved.max_retries,
+                max_retries: effective_max_retries,
                 redaction_literals,
             };
             let outcome: ReviewFixOutcome = run_review_fix_tick(
@@ -2954,7 +3235,7 @@ fn execute_review_fix_cmd(cmd: &ReviewFixCmd) -> Result<(), (u8, String)> {
                 &broker,
                 &handoff,
                 &retry_store,
-                &mut || false,
+                &mut SignalCancelGuard::is_cancelled,
             )
             .map_err(map_err)?;
             print_json(&json!({
@@ -6127,7 +6408,6 @@ mod tests {
         fs::write(repo.join("feat.txt"), "v1\n").unwrap();
         git(&repo, &["add", "feat.txt"]);
         git(&repo, &["commit", "-m", "feat"]);
-        let feat_head = git(&repo, &["rev-parse", "HEAD"]);
         git(&repo, &["checkout", "main"]);
 
         // Real executable fake fixer script that commits a fix in the isolated worktree.
@@ -6140,12 +6420,89 @@ mod tests {
         fs::set_permissions(&fixer_script, fs::Permissions::from_mode(0o755)).unwrap();
 
         // Real loopback mock HTTP server for AAF-05 broker + AAF-03 handoff.
+        // Verifies NIP-98 Authorization header, bundle SHA-256, and `git bundle verify`!
+        let reviewer_secret = format!("{:064x}", 31);
+        let fixer_secret = format!("{:064x}", 32);
+        let integrator_secret = format!("{:064x}", 33);
+        let issuer_secret = format!("{:064x}", 34);
+        let reviewer_pub = tixology_identity::public_key(&reviewer_secret).unwrap();
+        let fixer_pub = tixology_identity::public_key(&fixer_secret).unwrap();
+        let integrator_pub = tixology_identity::public_key(&integrator_secret).unwrap();
+        let issuer_pub = tixology_identity::public_key(&issuer_secret).unwrap();
+        let to_npub = |hex_pk: &str| {
+            let hrp = bech32::Hrp::parse("npub").unwrap();
+            let raw = hex::decode(hex_pk).unwrap();
+            bech32::encode::<bech32::Bech32>(hrp, &raw).unwrap()
+        };
+
+        let fixer_key_file = tmp.path().join("fixer.key");
+        fs::write(&fixer_key_file, &fixer_secret).unwrap();
+        fs::set_permissions(&fixer_key_file, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let reviewer_key_file = tmp.path().join("reviewer.key");
+        fs::write(&reviewer_key_file, &reviewer_secret).unwrap();
+        fs::set_permissions(&reviewer_key_file, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let enrollment_path = tmp.path().join("enrollment.json");
+        fs::write(
+            &enrollment_path,
+            serde_json::to_vec(&json!({
+                "id": "rf-e2e",
+                "project": "tixology",
+                "audience": "tix-dev",
+                "fixer_npub": to_npub(&fixer_pub),
+                "reviewer_npub": to_npub(&reviewer_pub),
+                "issuer_npub": to_npub(&issuer_pub),
+                "integrator_npub": to_npub(&integrator_pub),
+                "capacity": 1,
+                "max_retries": 3,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        // Copy real docs/ontology/ into the temp repo so NB1 (37k lines) cannot regress!
+        let copy_dir = |src: &Path, dst: &Path| {
+            fs::create_dir_all(dst).unwrap();
+            for entry in fs::read_dir(src).unwrap() {
+                let e = entry.unwrap();
+                let sp = e.path();
+                let dp = dst.join(e.file_name());
+                if sp.is_dir() {
+                    fs::create_dir_all(&dp).unwrap();
+                    for sub in fs::read_dir(&sp).unwrap() {
+                        let se = sub.unwrap();
+                        if se.path().is_file() {
+                            fs::copy(se.path(), dp.join(se.file_name())).unwrap();
+                        }
+                    }
+                } else if sp.is_file() {
+                    fs::copy(&sp, &dp).unwrap();
+                }
+            }
+        };
+        copy_dir(
+            &repo_root().join("docs/ontology"),
+            &repo.join("docs/ontology"),
+        );
+        git(&repo, &["checkout", "feat"]);
+        git(&repo, &["add", "docs/ontology"]);
+        git(&repo, &["commit", "-m", "include real repo ontology"]);
+        let feat_head = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["checkout", "main"]);
+        // Also seed bare origin with feat_head so `git bundle verify` in bare repo verifies incremental bundle!
+        git(&repo, &["push", "origin", "feat"]);
+
+        let bare_for_verify = bare.clone();
+        let expected_fixer_pub = fixer_pub.clone();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let base_url = format!("http://{addr}");
         let seen_routes: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
         let seen_bg = Arc::clone(&seen_routes);
+        let server_url = base_url.clone();
         let server_thread = std::thread::spawn(move || {
+            use base64::Engine as _;
             for _ in 0..3 {
                 let Ok((mut stream, _)) = listener.accept() else {
                     break;
@@ -6154,25 +6511,76 @@ mod tests {
                 let mut request_line = String::new();
                 reader.read_line(&mut request_line).unwrap();
                 let parts: Vec<&str> = request_line.split_whitespace().collect();
+                let method = parts.first().copied().unwrap_or("").to_owned();
                 let path = parts.get(1).copied().unwrap_or("").to_owned();
                 let mut content_len = 0usize;
+                let mut auth_header = String::new();
                 loop {
                     let mut line = String::new();
                     reader.read_line(&mut line).unwrap();
                     if line.trim().is_empty() {
                         break;
                     }
-                    if let Some(rest) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    let lower = line.to_ascii_lowercase();
+                    if let Some(rest) = lower.strip_prefix("content-length:") {
                         content_len = rest.trim().parse().unwrap_or(0);
+                    }
+                    if lower.starts_with("authorization:") {
+                        auth_header = line.split_once(':').unwrap().1.trim().to_owned();
                     }
                 }
                 let mut body = vec![0u8; content_len];
                 if content_len > 0 {
                     reader.read_exact(&mut body).unwrap();
                 }
+                // NB3: verify NIP-98 Authorization header matches derived fixer key!
+                assert!(
+                    !auth_header.is_empty(),
+                    "missing Authorization header on {path}"
+                );
+                let full_url = format!("{server_url}{path}");
+                let verified = tixology_identity::verify(
+                    &auth_header,
+                    &full_url,
+                    &method,
+                    &body,
+                    now_unix_secs(),
+                )
+                .expect("NIP-98 signature must verify");
+                assert_eq!(verified.principal, expected_fixer_pub);
+
                 let req_json: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
                 let resp_json = match path.as_str() {
-                    "/v1/push" => json!({"ok": true}),
+                    "/v1/push" => {
+                        // NB2: verify bundle SHA-256 and `git bundle verify` in bare origin!
+                        let b64 = req_json["bundle_base64"].as_str().expect("bundle_base64");
+                        let expected_sha =
+                            req_json["bundle_sha256"].as_str().expect("bundle_sha256");
+                        let bundle_bytes = base64::engine::general_purpose::STANDARD
+                            .decode(b64)
+                            .expect("valid base64 bundle");
+                        assert_eq!(sha256_hex(&bundle_bytes), expected_sha);
+                        let bdir = tempfile::tempdir().unwrap();
+                        let bpath = bdir.path().join("rx.bundle");
+                        fs::write(&bpath, &bundle_bytes).unwrap();
+                        let verify = Command::new("git")
+                            .current_dir(&bare_for_verify)
+                            .args(["bundle", "verify", bpath.to_str().unwrap()])
+                            .env("GIT_CONFIG_NOSYSTEM", "1")
+                            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                            .output()
+                            .unwrap();
+                        assert!(
+                            verify.status.success(),
+                            "received bundle failed verification: {}",
+                            String::from_utf8_lossy(&verify.stderr)
+                        );
+                        json!({
+                            "confirmed": true,
+                            "object_stored": true,
+                            "head": req_json.get("head").cloned().unwrap_or(Value::Null),
+                        })
+                    }
                     "/v1/pulls/upsert" => json!({
                         "pr_number": 77,
                         "url": "https://github.com/Epiphytic/tixology/pull/77",
@@ -6194,10 +6602,6 @@ mod tests {
             }
         });
 
-        let reviewer_secret = format!("{:064x}", 31);
-        let fixer_secret = format!("{:064x}", 32);
-        let reviewer_pub = tixology_identity::public_key(&reviewer_secret).unwrap();
-        let fixer_pub = tixology_identity::public_key(&fixer_secret).unwrap();
         let task_id = "plan-0d08885dd38264cafc15a071e1a283223302ad46ed30d5facfa852781f79a4df";
         let rec: ReviewRecord = serde_json::from_value(json!({
             "schema_version": 1,
@@ -6272,6 +6676,85 @@ mod tests {
         fs::write(&item_path, serde_json::to_vec(&item).unwrap()).unwrap();
 
         let cfg = repo_root().join(".tixology/config.toml");
+
+        // NB3: mismatched --key-file (reviewer key vs --fixer-pubkey) MUST fail closed!
+        let bad_key_err = execute_review_fix_cmd(&ReviewFixCmd::Tick {
+            config: Some(cfg.clone()),
+            overlay: None,
+            no_overlay: true,
+            harness: None,
+            placement: None,
+            model: None,
+            args: Vec::new(),
+            profile: None,
+            preset: None,
+            max_slots: None,
+            max_retries: None,
+            base_branch: None,
+            state_dir: state_dir.clone(),
+            repo_root: repo.clone(),
+            worktree_root: wt_root.clone(),
+            work_item: item_path.clone(),
+            grants: grants_path.clone(),
+            enrollment: Some(enrollment_path.clone()),
+            project: Some("tixology".into()),
+            reviewer_pubkey: reviewer_pub.clone(),
+            fixer_pubkey: fixer_pub.clone(),
+            key_file: Some(reviewer_key_file),
+            broker_endpoint: Some(base_url.clone()),
+            handoff_endpoint: Some(base_url.clone()),
+            allow_loopback_http: true,
+            fixer_executable: Some(fixer_script.to_str().unwrap().to_owned()),
+            verify_cmd: vec!["true".into()],
+            ontology_cmd: vec!["true".into()],
+            lean_drift_cmd: vec!["true".into()],
+            redact_envs: Vec::new(),
+            timeout_seconds: 30,
+            recover_abandoned: false,
+        })
+        .unwrap_err();
+        assert_eq!(bad_key_err.0, 2);
+        assert!(bad_key_err.1.contains("signer_key_mismatch"));
+
+        // NB4: missing --lean-drift-cmd MUST fail closed with ontology_unconfigured!
+        let no_lean_err = execute_review_fix_cmd(&ReviewFixCmd::Tick {
+            config: Some(cfg.clone()),
+            overlay: None,
+            no_overlay: true,
+            harness: None,
+            placement: None,
+            model: None,
+            args: Vec::new(),
+            profile: None,
+            preset: None,
+            max_slots: None,
+            max_retries: None,
+            base_branch: None,
+            state_dir: state_dir.clone(),
+            repo_root: repo.clone(),
+            worktree_root: wt_root.clone(),
+            work_item: item_path.clone(),
+            grants: grants_path.clone(),
+            enrollment: Some(enrollment_path.clone()),
+            project: Some("tixology".into()),
+            reviewer_pubkey: reviewer_pub.clone(),
+            fixer_pubkey: fixer_pub.clone(),
+            key_file: Some(fixer_key_file.clone()),
+            broker_endpoint: Some(base_url.clone()),
+            handoff_endpoint: Some(base_url.clone()),
+            allow_loopback_http: true,
+            fixer_executable: Some(fixer_script.to_str().unwrap().to_owned()),
+            verify_cmd: vec!["true".into()],
+            ontology_cmd: vec!["true".into()],
+            lean_drift_cmd: Vec::new(),
+            redact_envs: Vec::new(),
+            timeout_seconds: 30,
+            recover_abandoned: false,
+        })
+        .unwrap_err();
+        assert_eq!(no_lean_err.0, 2);
+        assert!(no_lean_err.1.contains("ontology_unconfigured"));
+
         let tick_cmd = ReviewFixCmd::Tick {
             config: Some(cfg.clone()),
             overlay: None,
@@ -6290,22 +6773,21 @@ mod tests {
             worktree_root: wt_root,
             work_item: item_path.clone(),
             grants: grants_path.clone(),
-            enrollment: None,
+            enrollment: Some(enrollment_path.clone()),
             project: Some("tixology".into()),
             reviewer_pubkey: reviewer_pub.clone(),
             fixer_pubkey: fixer_pub.clone(),
-            key_file: None,
+            key_file: Some(fixer_key_file.clone()),
             broker_endpoint: Some(base_url.clone()),
             handoff_endpoint: Some(base_url),
             allow_loopback_http: true,
             fixer_executable: Some(fixer_script.to_str().unwrap().to_owned()),
             verify_cmd: vec!["true".into()],
             ontology_cmd: vec!["true".into()],
-            lean_drift_cmd: Vec::new(),
+            lean_drift_cmd: vec!["true".into()],
             redact_envs: Vec::new(),
             timeout_seconds: 30,
             recover_abandoned: false,
-            once: true,
         };
 
         execute_review_fix_cmd(&tick_cmd).expect("e2e review-fix tick must succeed");
@@ -6322,6 +6804,10 @@ mod tests {
         assert_eq!(routes[2].0, "/v1/review-handoff/resubmit");
         let pushed_head = routes[0].1["head"].as_str().unwrap();
         assert_ne!(pushed_head, feat_head);
+        assert_eq!(
+            routes[0].1["expected_old_head"].as_str().unwrap(),
+            feat_head
+        );
         assert_eq!(routes[1].1["head"].as_str().unwrap(), pushed_head);
         assert_eq!(routes[2].1["new_head"].as_str().unwrap(), pushed_head);
 
@@ -6338,7 +6824,7 @@ mod tests {
         let ledger = tixology_agentd::review_fix::RetryLedger::open(&state_dir, 3).unwrap();
         assert_eq!(ledger.summary().unwrap().completed, 1);
 
-        // Verify unconfigured broker returns honest structured error (exit 2).
+        // NS9: unconfigured broker returns honest structured error BEFORE reserving/launching.
         let unconf_state_dir = tmp.path().join("ledger-unconf");
         fs::create_dir(&unconf_state_dir).unwrap();
         fs::set_permissions(&unconf_state_dir, fs::Permissions::from_mode(0o700)).unwrap();
@@ -6355,27 +6841,26 @@ mod tests {
             max_slots: None,
             max_retries: None,
             base_branch: None,
-            state_dir: unconf_state_dir,
+            state_dir: unconf_state_dir.clone(),
             repo_root: repo,
             worktree_root: tmp.path().join("wt2"),
             work_item: item_path,
             grants: grants_path,
-            enrollment: None,
+            enrollment: Some(enrollment_path),
             project: Some("tixology".into()),
             reviewer_pubkey: reviewer_pub,
             fixer_pubkey: fixer_pub,
-            key_file: None,
+            key_file: Some(fixer_key_file),
             broker_endpoint: None,
             handoff_endpoint: None,
             allow_loopback_http: false,
             fixer_executable: Some(fixer_script.to_str().unwrap().to_owned()),
             verify_cmd: vec!["true".into()],
             ontology_cmd: vec!["true".into()],
-            lean_drift_cmd: Vec::new(),
+            lean_drift_cmd: vec!["true".into()],
             redact_envs: Vec::new(),
             timeout_seconds: 30,
             recover_abandoned: false,
-            once: true,
         })
         .unwrap_err();
         assert_eq!(unconf_err.0, 2);
@@ -6383,5 +6868,9 @@ mod tests {
             unconf_err.1.contains("broker_unconfigured"),
             "unexpected error: {unconf_err:?}"
         );
+        // Ledger must have 0 records because broker check failed BEFORE reserving!
+        let unconf_ledger =
+            tixology_agentd::review_fix::RetryLedger::open(&unconf_state_dir, 3).unwrap();
+        assert_eq!(unconf_ledger.summary().unwrap().total_records, 0);
     }
 }

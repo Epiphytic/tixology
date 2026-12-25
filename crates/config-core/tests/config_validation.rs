@@ -1058,15 +1058,21 @@ signer_ref = "secret://roles/ci-worker"
         err.diagnostics
     );
 
-    // S3: Forbidden fleet role signer_refs (including detached-integrator)
+    // S3 / NS8: Forbidden fleet role signer_refs (including prefixes and non-review-fixer refs)
     for forbidden_sr in [
         "secret://roles/detached-integrator",
         "secret://roles/Detached-Integrator",
+        "secret://roles/detached-integrator/key",
+        "secret://roles/detached_integrator",
         "secret://roles/builder",
+        "secret://roles/builder/slot-1",
         "secret://roles/reviewer",
+        "secret://roles/reviewer/slot-1",
         "secret://roles/release-agent",
+        "secret://roles/release-agent/key",
         "secret://roles/fleet-orchestrator",
         "secret://roles/agent-doctor",
+        "secret://roles/custom-other-role",
     ] {
         let toml = format!(
             "schema_version = 1\n[listeners.review_fix]\nenabled = true\nharness = \"codex\"\nplacement = \"local\"\nsigner_ref = {}\n",
@@ -1083,6 +1089,16 @@ signer_ref = "secret://roles/ci-worker"
             err.diagnostics
         );
     }
+
+    // NS8: Slotted review-fixer signer_ref must pass
+    resolve_central_config(
+        Some(
+            "schema_version = 1\n[listeners.review_fix]\nenabled = true\nharness = \"codex\"\nplacement = \"local\"\nsigner_ref = \"secret://roles/review-fixer/slot-1\"\n",
+        ),
+        None,
+        &CliOverrides::default(),
+    )
+    .expect("secret://roles/review-fixer/slot-1 must be allowed");
 
     // max_retries bounds: 0 and 17
     for bad_retries in [0, 17] {
@@ -1159,7 +1175,7 @@ max_slots = {bad_slots}
         );
     }
 
-    // Invalid broker_endpoint values (including S4)
+    // Invalid broker_endpoint values (including S4 and v2 nits)
     for bad_ep in [
         "http://example.com/broker",
         "https://user:pass@broker.example/rpc",
@@ -1169,10 +1185,17 @@ max_slots = {bad_slots}
         "https://172.16.0.1/rpc",
         "https://192.168.1.1/rpc",
         "https://0.0.0.0/",
+        "https://0.1.2.3/",
+        "https://2852039166/",
+        "https://metadata.google.internal/",
         "https://[::]/",
         "https://[fe80::1]/",
+        "https://[fec0::1]/",
         "https://[fc00::1]/",
         "https://[fd00::1]/",
+        "https://[::169.254.169.254]/",
+        "https://[64:ff9b::a9fe:a9fe]/",
+        "https://[2002:a9fe:a9fe::]/",
         "https://:443",
         "http://localhost:bad",
         "http://localhost:0/rpc",

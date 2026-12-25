@@ -23,10 +23,39 @@ use crate::{
 
 pub const MIN_MAX_RETRIES: u32 = 1;
 pub const MAX_MAX_RETRIES: u32 = 16;
+pub const DEFAULT_ABANDONED_TTL_SECS: u64 = 15 * 60;
+const LOCK_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+const LOCK_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(15);
 const LEDGER_FILE: &str = "review-fix-ledger.json";
 const LOCK_FILE: &str = "review-fix-ledger.lock";
 const PENDING_FILE: &str = ".review-fix-ledger.json.pending";
 const MAX_LEDGER_BYTES: usize = 2 * 1024 * 1024;
+
+fn current_hostname() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: buf is a valid writable buffer of size buf.len().
+    let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+    if rc != 0 {
+        return "unknown".into();
+    }
+    let len = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+    String::from_utf8_lossy(&buf[..len]).into_owned()
+}
+
+fn pid_is_definitely_dead(pid: u32) -> bool {
+    let Ok(pid_i32) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    if pid_i32 <= 0 {
+        return true;
+    }
+    // SAFETY: signal 0 performs existence/permission check only.
+    let rc = unsafe { libc::kill(pid_i32, 0) };
+    if rc == 0 {
+        return false;
+    }
+    io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
 const MAX_REVIEW_FIX_ID_BYTES: usize = 128;
 
 fn hex_digest(value: &str, len: usize) -> bool {
@@ -216,6 +245,12 @@ pub struct AttemptRecord {
     pub state: AttemptState,
     pub updated_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<RecordedOutcome>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_code: Option<String>,
@@ -301,13 +336,19 @@ impl RetryLedger {
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
             .open(&lock_path)?;
         private_file(&lock.metadata()?)?;
-        // SAFETY: lock is a valid open file descriptor owned by this scope.
-        if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return Err(format!(
-                "could not acquire review-fix ledger lock: {}",
-                io::Error::last_os_error()
-            )
-            .into());
+        let deadline = std::time::Instant::now() + LOCK_WAIT_TIMEOUT;
+        loop {
+            // SAFETY: lock is a valid open file descriptor owned by this scope.
+            if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                break;
+            }
+            let err = io::Error::last_os_error();
+            let would_block = err.raw_os_error() == Some(libc::EWOULDBLOCK)
+                || err.raw_os_error() == Some(libc::EAGAIN);
+            if !would_block || std::time::Instant::now() >= deadline {
+                return Err(format!("could not acquire review-fix ledger lock: {err}").into());
+            }
+            std::thread::sleep(LOCK_POLL_INTERVAL);
         }
         let mut state = self.load_locked()?;
         let (out, dirty) = f(&mut state)?;
@@ -424,6 +465,9 @@ impl RetryLedger {
                                 bucket,
                                 state: AttemptState::InFlight,
                                 updated_at: now_secs,
+                                started_at: Some(now_secs),
+                                owner_pid: Some(std::process::id()),
+                                owner_host: Some(current_hostname()),
                                 outcome: None,
                                 failure_code: None,
                             },
@@ -458,6 +502,9 @@ impl RetryLedger {
                     bucket,
                     state: AttemptState::InFlight,
                     updated_at: now_secs,
+                    started_at: Some(now_secs),
+                    owner_pid: Some(std::process::id()),
+                    owner_host: Some(current_hostname()),
                     outcome: None,
                     failure_code: None,
                 },
@@ -561,11 +608,29 @@ impl RetryLedger {
 
     /// Mark orphaned `InFlight` attempts as `Failed` after a crash WITHOUT
     /// resetting `task_attempts`, so crashes can never bypass `max_retries`.
+    /// Only reclaims an entry when its local owner PID is dead (`ESRCH`) OR
+    /// its lease TTL (`DEFAULT_ABANDONED_TTL_SECS`) has expired.
     pub fn recover_abandoned(&self, now_secs: u64) -> Result<usize> {
+        self.recover_abandoned_with_ttl(now_secs, DEFAULT_ABANDONED_TTL_SECS)
+    }
+
+    pub fn recover_abandoned_with_ttl(&self, now_secs: u64, ttl_secs: u64) -> Result<usize> {
+        let host = current_hostname();
         self.with_lock(|state| {
             let mut recovered = 0usize;
             for record in state.records.values_mut() {
-                if record.state == AttemptState::InFlight {
+                if record.state != AttemptState::InFlight {
+                    continue;
+                }
+                let started = record.started_at.unwrap_or(record.updated_at);
+                let ttl_expired = now_secs.saturating_sub(started) >= ttl_secs;
+                let owner_dead = match (record.owner_host.as_deref(), record.owner_pid) {
+                    (Some(owner_host), Some(pid)) if owner_host == host => {
+                        pid_is_definitely_dead(pid)
+                    }
+                    _ => false,
+                };
+                if owner_dead || ttl_expired {
                     record.state = AttemptState::Failed;
                     record.updated_at = now_secs;
                     record.failure_code = Some("abandoned_after_crash".to_owned());

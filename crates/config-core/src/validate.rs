@@ -23,27 +23,48 @@ pub const VALID_PLACEMENTS: &[&str] = &["local", "devcontainer", "localvm", "kub
 pub const VALID_LOCAL_PROVIDERS: &[&str] = &["codex", "claude", "antigravity"];
 pub const VALID_REVIEW_MODES: &[&str] = &["auto", "manual", "dry-run"];
 
-/// Fleet role signer references that Review-Fix must never reuse (AAF-01 Section 3.3).
-pub const FORBIDDEN_REVIEW_FIX_SIGNER_REFS: &[&str] = &[
+/// Fleet role signer prefixes that Review-Fix must never reuse (AAF-01 Section 3.3).
+pub const FORBIDDEN_REVIEW_FIX_SIGNER_PREFIXES: &[&str] = &[
     "secret://roles/builder",
     "secret://roles/reviewer",
     "secret://roles/detached-integrator",
+    "secret://roles/detached_integrator",
     "secret://roles/integrator",
     "secret://roles/release-agent",
+    "secret://roles/release_agent",
     "secret://roles/release",
     "secret://roles/fleet-orchestrator",
+    "secret://roles/fleet_orchestrator",
     "secret://roles/orchestrator",
     "secret://roles/agent-doctor",
+    "secret://roles/agent_doctor",
     "secret://roles/doctor",
     "secret://roles/ci",
     "secret://roles/ci-worker",
+    "secret://roles/ci_worker",
 ];
+
+pub fn is_allowed_review_fix_signer_ref(signer_ref: &str) -> bool {
+    if signer_ref == "secret://roles/review-fixer" {
+        return true;
+    }
+    if let Some(slot) = signer_ref.strip_prefix("secret://roles/review-fixer/") {
+        return !slot.is_empty() && !slot.contains('/') && is_valid_identifier(slot);
+    }
+    false
+}
 
 pub fn is_forbidden_review_fix_signer_ref(signer_ref: &str) -> bool {
     let lower = signer_ref.to_ascii_lowercase();
-    FORBIDDEN_REVIEW_FIX_SIGNER_REFS
-        .iter()
-        .any(|forbidden| lower == *forbidden)
+    if FORBIDDEN_REVIEW_FIX_SIGNER_PREFIXES.iter().any(|prefix| {
+        lower == *prefix
+            || lower
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('/'))
+    }) {
+        return true;
+    }
+    !is_allowed_review_fix_signer_ref(signer_ref)
 }
 
 const INLINE_SECRET_MARKERS: &[&str] = &[
@@ -305,6 +326,7 @@ pub fn is_valid_git_ref(git_ref: &str) -> bool {
 fn is_disallowed_broker_ipv4(ip: std::net::Ipv4Addr) -> bool {
     let o = ip.octets();
     let is_cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
+    let is_this_net = o[0] == 0;
     ip.is_private()
         || ip.is_link_local()
         || ip.is_unspecified()
@@ -312,16 +334,69 @@ fn is_disallowed_broker_ipv4(ip: std::net::Ipv4Addr) -> bool {
         || ip.is_broadcast()
         || ip.is_documentation()
         || is_cgnat
+        || is_this_net
 }
 
-fn is_disallowed_broker_ipv6(ip: std::net::Ipv6Addr) -> bool {
+fn is_disallowed_broker_ipv6(ip: std::net::Ipv6Addr, allow_loopback: bool) -> bool {
     if let Some(v4) = ip.to_ipv4_mapped() {
-        return is_disallowed_broker_ipv4(v4);
+        return is_disallowed_broker_ipv4(v4) || (!allow_loopback && v4.is_loopback());
     }
-    let first = ip.segments()[0];
+    let segs = ip.segments();
+    // IPv4-compatible ::a.b.c.d
+    if segs[0..6] == [0; 6] && !ip.is_unspecified() && !ip.is_loopback() {
+        let v4 = std::net::Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            segs[6] as u8,
+            (segs[7] >> 8) as u8,
+            segs[7] as u8,
+        );
+        return is_disallowed_broker_ipv4(v4) || (!allow_loopback && v4.is_loopback());
+    }
+    // NAT64 64:ff9b::/96
+    if segs[0] == 0x0064 && segs[1] == 0xff9b {
+        let v4 = std::net::Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            segs[6] as u8,
+            (segs[7] >> 8) as u8,
+            segs[7] as u8,
+        );
+        return is_disallowed_broker_ipv4(v4) || (!allow_loopback && v4.is_loopback());
+    }
+    // 6to4 2002::/16
+    if segs[0] == 0x2002 {
+        let v4 = std::net::Ipv4Addr::new(
+            (segs[1] >> 8) as u8,
+            segs[1] as u8,
+            (segs[2] >> 8) as u8,
+            segs[2] as u8,
+        );
+        return is_disallowed_broker_ipv4(v4) || (!allow_loopback && v4.is_loopback());
+    }
+    let first = segs[0];
     let is_link_local = (first & 0xffc0) == 0xfe80;
+    let is_site_local = (first & 0xffc0) == 0xfec0;
     let is_ula = (first & 0xfe00) == 0xfc00;
-    ip.is_unspecified() || is_link_local || is_ula || ip.is_multicast()
+    ip.is_unspecified()
+        || is_link_local
+        || is_site_local
+        || is_ula
+        || ip.is_multicast()
+        || (!allow_loopback && ip.is_loopback())
+}
+
+fn is_disallowed_broker_hostname(host: &str) -> bool {
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if lower == "metadata.google.internal" || lower == "metadata.goog" {
+        return true;
+    }
+    // Reject decimal/hex/octal integer IPv4 encodings (e.g. 2852039166, 0xa9fea9fe).
+    let last_label = lower.rsplit('.').next().unwrap_or("");
+    if !last_label.is_empty()
+        && (last_label.bytes().all(|b| b.is_ascii_digit()) || last_label.starts_with("0x"))
+    {
+        return true;
+    }
+    false
 }
 
 fn parse_broker_authority(authority: &str) -> Option<(&str, Option<u16>)> {
@@ -405,7 +480,10 @@ pub fn is_valid_broker_endpoint(endpoint: &str) -> bool {
         return !is_disallowed_broker_ipv4(v4);
     }
     if let Ok(v6) = host.parse::<std::net::Ipv6Addr>() {
-        return !is_disallowed_broker_ipv6(v6);
+        return !is_disallowed_broker_ipv6(v6, true);
+    }
+    if is_disallowed_broker_hostname(host) {
+        return false;
     }
     // Require valid DNS hostname labels (no IPv6 brackets leaked, no empty/invalid labels)
     host.len() <= 253
