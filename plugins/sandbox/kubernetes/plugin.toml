@@ -1,0 +1,35 @@
+schema_version = 1
+id = "kubernetes"
+kind = "sandbox"
+version = "0.1.0"
+display_name = "Kubernetes Sandbox Plugin"
+description = "Unified sandbox adapter for Kubernetes worker pods and broker custody composing tixology-agent-kubernetes."
+platforms = ["macos", "linux"]
+capabilities = ["sandbox.prepare", "sandbox.exec", "sandbox.teardown", "preflight.check", "lifecycle.health"]
+conformance_dir = "conformance"
+ontology_capabilities = ["tx:cloudAndSandboxPlugins"]
+
+[entrypoint]
+crate = "tixology-plugin-sandbox-kubernetes"
+symbol = "register_plugin"
+execution_mode = "in_process"
+
+[permissions]
+filesystem = "workspace_read"
+network = "outbound"
+process_exec = false
+env_read = []
+secret_scopes = ["secret://sandboxes/kubernetes"]
+
+[config]
+section = "sandboxes.kubernetes"
+required_keys = ["namespace"]
+optional_keys = ["context", "profiles"]
+secret_refs = []
+schema_path = "schema.json"
+
+[lifecycle]
+preflight_timeout_seconds = 30
+shutdown_timeout_seconds = 30
+supports_replay_idempotency = true
+supports_health_check = true

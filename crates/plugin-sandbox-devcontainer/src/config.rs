@@ -1,0 +1,203 @@
+//! Central configuration resolution for the DevContainer/Podman sandbox plugin.
+//! Zero hardcoded resource defaults: memory, cpus, pids_limit, and network come
+//! solely from central configuration or profile overrides.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use tixology_config_core::{model::CentralConfig, placement::resolve_effective_placement};
+use tixology_plugin_sdk::{PluginConfig, PluginError, PluginErrorKind, PluginPermissions};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DevcontainerResolvedConfig {
+    pub image_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpus: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pids_limit: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+}
+
+impl DevcontainerResolvedConfig {
+    pub fn to_plugin_config(
+        &self,
+        revision: u64,
+        granted_permissions: PluginPermissions,
+    ) -> PluginConfig {
+        let mut values = Map::new();
+        values.insert(
+            "image_digest".to_owned(),
+            Value::String(self.image_digest.clone()),
+        );
+        if let Some(network) = &self.network {
+            values.insert("network".to_owned(), Value::String(network.clone()));
+        }
+        if let Some(memory) = &self.memory {
+            values.insert("memory".to_owned(), Value::String(memory.clone()));
+        }
+        if let Some(cpus) = self.cpus
+            && let Some(num) = serde_json::Number::from_f64(cpus)
+        {
+            values.insert("cpus".to_owned(), Value::Number(num));
+        }
+        if let Some(pids) = self.pids_limit {
+            values.insert("pids_limit".to_owned(), Value::Number(pids.into()));
+        }
+        values.insert("profiles".to_owned(), Value::Object(Map::new()));
+
+        PluginConfig {
+            plugin_id: "devcontainer".to_owned(),
+            revision,
+            values,
+            secret_refs: BTreeMap::new(),
+            granted_permissions,
+        }
+    }
+}
+
+pub fn is_valid_image_digest(digest: &str) -> bool {
+    let Some(rest) = digest.strip_prefix("sha256:") else {
+        return false;
+    };
+    rest == "placeholder"
+        || (rest.len() == 64
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+}
+
+pub fn validate_devcontainer_fields(values: &Map<String, Value>) -> Result<(), PluginError> {
+    match values.get("image_digest").and_then(Value::as_str) {
+        Some(s) if is_valid_image_digest(s) => {}
+        _ => {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_image_digest",
+                "sandboxes.devcontainer.image_digest must be sha256:placeholder or a 64-hex digest",
+            ));
+        }
+    }
+    if let Some(v) = values.get("network") {
+        let s = v.as_str().ok_or_else(|| {
+            PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_network",
+                "sandboxes.devcontainer.network must be a string",
+            )
+        })?;
+        if s.trim().is_empty() || s.len() > 64 {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_network",
+                "sandboxes.devcontainer.network must be 1..=64 characters",
+            ));
+        }
+    }
+    if let Some(v) = values.get("memory") {
+        let s = v.as_str().ok_or_else(|| {
+            PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_memory",
+                "sandboxes.devcontainer.memory must be a string",
+            )
+        })?;
+        if s.trim().is_empty() || s.len() > 32 {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_memory",
+                "sandboxes.devcontainer.memory must be 1..=32 characters",
+            ));
+        }
+    }
+    if let Some(v) = values.get("cpus") {
+        let c = v.as_f64().ok_or_else(|| {
+            PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_cpus",
+                "sandboxes.devcontainer.cpus must be a positive number",
+            )
+        })?;
+        if !c.is_finite() || c <= 0.0 || c > 128.0 {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_cpus",
+                "sandboxes.devcontainer.cpus must be in (0, 128]",
+            ));
+        }
+    }
+    if let Some(v) = values.get("pids_limit") {
+        let p = v.as_u64().ok_or_else(|| {
+            PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_pids_limit",
+                "sandboxes.devcontainer.pids_limit must be an integer",
+            )
+        })?;
+        if !(1..=65536).contains(&p) {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_pids_limit",
+                "sandboxes.devcontainer.pids_limit must be between 1 and 65536",
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn resolve_devcontainer_config(
+    central: &CentralConfig,
+    profile: Option<&str>,
+) -> Result<DevcontainerResolvedConfig, PluginError> {
+    resolve_effective_placement(&central.placement, Some("devcontainer"))
+        .map_err(PluginError::from)?;
+
+    let base = &central.sandboxes.devcontainer;
+    let mut image_digest = base.image_digest.clone();
+    let mut network = base.network.clone();
+    let mut memory = base.memory.clone();
+    let mut cpus = base.cpus;
+    let mut pids_limit = base.pids_limit;
+
+    if let Some(name) = profile {
+        let ov = base.profiles.get(name).ok_or_else(|| {
+            PluginError::new(
+                PluginErrorKind::NotFound,
+                "unknown_devcontainer_profile",
+                "requested devcontainer profile is not defined in central configuration",
+            )
+        })?;
+        if let Some(v) = &ov.image_digest {
+            image_digest = v.clone();
+        }
+        if let Some(v) = &ov.network {
+            network = Some(v.clone());
+        }
+        if let Some(v) = &ov.memory {
+            memory = Some(v.clone());
+        }
+        if let Some(v) = ov.cpus {
+            cpus = Some(v);
+        }
+        if let Some(v) = ov.pids_limit {
+            pids_limit = Some(v);
+        }
+    }
+
+    let resolved = DevcontainerResolvedConfig {
+        image_digest,
+        network,
+        memory,
+        cpus,
+        pids_limit,
+        profile: profile.map(str::to_owned),
+    };
+    let tmp = resolved.to_plugin_config(1, crate::manifest().permissions);
+    validate_devcontainer_fields(&tmp.values)?;
+    Ok(resolved)
+}

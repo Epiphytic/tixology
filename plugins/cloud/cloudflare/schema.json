@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tixology.dev/plugins/cloud/cloudflare/schema.json",
+  "title": "Cloudflare Cloud Plugin Configuration v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["enabled", "account_ref"],
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "account_ref": {
+      "type": "string",
+      "pattern": "^secret://[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
+    },
+    "worker_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "profiles": {
+      "type": "object"
+    }
+  }
+}

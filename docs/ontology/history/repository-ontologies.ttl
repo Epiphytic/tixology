@@ -1104,7 +1104,9 @@ tx:history tx:includes tx:rcp04LeanOntologyDriftChange .
 
 tx:rcp04LeanOntologyDriftChange a tx:PullRequest ;
     tx:number 793 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:4b891018c34908bf53bef7d92e71c664ab39b503 ;
+    tx:mergedAt "2026-12-25T03:44:36Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/793> ;
     rdfs:label "feat(workflow-lean): add Lean 4 ontology-to-code drift proofs and conformance gates (RCP-04)" ;
     tx:workItem "plan-c15c0f0e7986c6bc35afde917c6001e64da0ae36082eadd493466c3933a6d340" ;
@@ -1155,3 +1157,49 @@ tx:proveOntologyToCodeAlignmentInLean a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/schema_contract.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/schema_contract.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/README.md> .
+
+tx:history tx:includes tx:rcp07CloudSandboxPluginsChange .
+
+tx:rcp07CloudSandboxPluginsChange a tx:Change ;
+    rdfs:label "feat(plugins): unify cloud and sandbox plugins behind plugin-sdk and config-core (RCP-07)" ;
+    tx:workItem "plan-6efbbce3832e83cf545f95e59c96e948ae1089670d2d4bd32b08d78e1f06f3ad" ;
+    tx:phase "rust-cli-platform-v2" ;
+    tx:follows tx:rcp04LeanOntologyDriftChange ;
+    tx:affects tx:cloudAndSandboxPlugins,
+        tx:rustCliPlatformArchitecture,
+        tx:unifiedPluginArchitectureSdk,
+        tx:centralConfigurationSchema,
+        tx:cli,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #793 (RCP-04) to merged at commit 4b891018c34908bf53bef7d92e71c664ab39b503 (2026-12-25T03:44:36Z). Add five Layer 3 cloud and sandbox plugin crates (crates/plugin-cloud-gcp, crates/plugin-cloud-cloudflare, crates/plugin-sandbox-devcontainer, crates/plugin-sandbox-localvm, crates/plugin-sandbox-kubernetes) and their plugin manifest directories under plugins/cloud/{gcp,cloudflare}/ and plugins/sandbox/{devcontainer,localvm,kubernetes}/ (plugin.toml, schema.json, conformance/scenarios.json; skill_path omitted until RCP-10). Compose existing tixology-agent-cloud, tixology-agent-localvm, tixology-agent-kubernetes, and tixology-agent-provider crates behind TixPlugin, CloudPlugin/SandboxPlugin, and ConformanceHooks, resolving all settings from central config-core profiles with zero hardcoded script defaults. Port runtime helpers from deploy/cloudflare/{credentials,discovery,write_budget,bundle_dashboard}.py and .devcontainer/{tix-worker/{launch,receipt,subscription},tix-ci/prebuild}.py into modular Rust while keeping Python compatibility until RCP-11. Wire all five crates into crates/cli (register_builtin_cloud_and_sandbox_plugins and tix plugin resolve), qa/ci_qualification.py, .github/scripts/release.py RELEASE_INPUTS, .github/scripts/test_release_inputs.py (preserving exact Python line counts), and Makefile UNIT_CRATES. This entry also covers the ontology maintenance edits reconciling specification/repository-ontologies.ttl and history/repository-ontologies.ttl for RCP-07." ;
+    tx:verification "Verified with CARGO_TARGET_DIR=/tmp/rcp07-target: cargo fmt --check, cargo clippy --locked --offline --all-targets -- -D warnings, and cargo test --locked --offline passed across all five new crates (plugin-cloud-gcp 4/4, plugin-cloud-cloudflare 6/6, plugin-sandbox-devcontainer 4/4, plugin-sandbox-localvm 3/3, plugin-sandbox-kubernetes 3/3; all five 8-scenario SDK conformance suites passed). crates/cli passed fmt, clippy -D warnings, plugin_cmd 3/3, and bin tix build. crates/workflow-lean --bin workflow-lean passed 12/12 and Lean 4.36.0 kernel replay --test ontology_drift passed 4/4 (416.88s). qa repository_ontology passed 8/8 (1 ignored) and python_migration_inventory passed 3/3. Python suites passed: .github/scripts 93/93, .devcontainer/tix-worker 80/80, .devcontainer/tix-ci 51/51 (2 skipped), deploy/cloudflare/tests non-rdflib 59/59 and rdflib ontology tests 86/86. release.py --verify-dep-info and qa/test_ci_qualification.py verified on committed HEAD." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/plugins/cloud/gcp/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/cloud/cloudflare/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/sandbox/devcontainer/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/sandbox/localvm/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/sandbox/kubernetes/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-gcp/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-devcontainer/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-localvm/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-kubernetes/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/plugin_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:unifyCloudAndSandboxPluginsBehindSdk a tx:Decision ;
+    rdfs:label "Unify GCP, Cloudflare, DevContainer, LocalVM, and Kubernetes adapters behind plugin-sdk and central config" ;
+    tx:recordedIn tx:rcp07CloudSandboxPluginsChange ;
+    tx:affects tx:cloudAndSandboxPlugins,
+        tx:rustCliPlatformArchitecture,
+        tx:unifiedPluginArchitectureSdk,
+        tx:centralConfigurationSchema,
+        tx:cli ;
+    rdfs:comment "Wrap existing tixology-agent-cloud, tixology-agent-localvm, and tixology-agent-kubernetes crates behind Layer 3 plugin crates implementing CloudPlugin or SandboxPlugin and ConformanceHooks. Resolve cloud projects, regions, zones, connections, sandbox image digests, resource bounds, and namespaces centrally from .tixology/config.toml profiles with zero hardcoded script defaults. Keep existing deploy/cloudflare/ and .devcontainer/ Python scripts intact until RCP-11 deprecation and omit skill_path until SKILL.md authoring ships in RCP-10." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-gcp/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-devcontainer/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-localvm/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-kubernetes/src/lib.rs> .

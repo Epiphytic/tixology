@@ -1,0 +1,39 @@
+schema_version = 1
+id = "gcp"
+kind = "cloud"
+version = "0.1.0"
+display_name = "Google Cloud Provider Plugin"
+description = "Unified cloud adapter for Google Compute Engine placement, secret-reference readiness, and managed VM provisioning."
+platforms = ["macos", "linux"]
+capabilities = ["cloud.provision", "cloud.teardown", "placement.resolve", "preflight.check", "lifecycle.health"]
+conformance_dir = "conformance"
+ontology_capabilities = ["tx:cloudAndSandboxPlugins"]
+
+[entrypoint]
+crate = "tixology-plugin-cloud-gcp"
+symbol = "register_plugin"
+execution_mode = "in_process"
+
+[permissions]
+filesystem = "none"
+network = "outbound"
+process_exec = false
+env_read = []
+secret_scopes = ["secret://clouds/gcp"]
+
+[config]
+section = "clouds.gcp"
+required_keys = ["enabled", "project_id", "region", "secret_ref"]
+optional_keys = ["zone", "connection", "profiles"]
+schema_path = "schema.json"
+
+[[config.secret_refs]]
+config_key = "secret_ref"
+required = true
+default_ref = "secret://clouds/gcp/default"
+
+[lifecycle]
+preflight_timeout_seconds = 15
+shutdown_timeout_seconds = 15
+supports_replay_idempotency = true
+supports_health_check = true

@@ -1,0 +1,35 @@
+schema_version = 1
+id = "devcontainer"
+kind = "sandbox"
+version = "0.1.0"
+display_name = "DevContainer / Podman Sandbox Plugin"
+description = "Unified sandbox adapter for isolated Podman devcontainer execution, worker receipts, subscription placement, and CI prebuild profiles."
+platforms = ["macos", "linux"]
+capabilities = ["sandbox.prepare", "sandbox.exec", "sandbox.teardown", "preflight.check", "lifecycle.health"]
+conformance_dir = "conformance"
+ontology_capabilities = ["tx:cloudAndSandboxPlugins"]
+
+[entrypoint]
+crate = "tixology-plugin-sandbox-devcontainer"
+symbol = "register_plugin"
+execution_mode = "in_process"
+
+[permissions]
+filesystem = "workspace_write"
+network = "loopback"
+process_exec = true
+env_read = ["HOME", "PATH", "CONTAINER_CONNECTION", "XDG_RUNTIME_DIR", "TMPDIR"]
+secret_scopes = ["secret://sandboxes/devcontainer"]
+
+[config]
+section = "sandboxes.devcontainer"
+required_keys = ["image_digest"]
+optional_keys = ["network", "memory", "cpus", "pids_limit", "profiles"]
+secret_refs = []
+schema_path = "schema.json"
+
+[lifecycle]
+preflight_timeout_seconds = 30
+shutdown_timeout_seconds = 30
+supports_replay_idempotency = true
+supports_health_check = true

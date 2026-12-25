@@ -4,10 +4,23 @@ use std::path::{Path, PathBuf};
 
 use tixology_config_core::{CliOverrides, native::load_workspace_config};
 use tixology_plugin_sdk::{
-    PLUGIN_MANIFEST_SCHEMA_JSON, PluginError, PluginErrorKind, PluginPlatform, StartupPolicy,
+    PLUGIN_MANIFEST_SCHEMA_JSON, PluginError, PluginErrorKind, PluginPlatform, PluginRegistry,
+    StartupPolicy,
     manifest::manifest_digest_sha256,
     native::{load_registry_from_dir, load_template_manifest},
 };
+
+/// Register the five built-in Layer 3 cloud and sandbox plugins.
+pub fn register_builtin_cloud_and_sandbox_plugins(
+    registry: &mut PluginRegistry,
+) -> Result<(), PluginError> {
+    tixology_plugin_cloud_gcp::register_plugin(registry)?;
+    tixology_plugin_cloud_cloudflare::register_plugin(registry)?;
+    tixology_plugin_sandbox_devcontainer::register_plugin(registry)?;
+    tixology_plugin_sandbox_localvm::register_plugin(registry)?;
+    tixology_plugin_sandbox_kubernetes::register_plugin(registry)?;
+    Ok(())
+}
 
 #[derive(clap::Subcommand)]
 pub enum PluginCommand {
@@ -51,6 +64,27 @@ pub enum PluginCommand {
         /// Path to plugins directory (defaults to plugins/)
         #[arg(long)]
         plugins_dir: Option<PathBuf>,
+        /// Emit canonical JSON output
+        #[arg(long)]
+        json: bool,
+    },
+    /// Resolve central configuration for a cloud or sandbox plugin target
+    Resolve {
+        /// Target plugin ID (gcp, cloudflare, devcontainer, localvm, kubernetes)
+        #[arg(long)]
+        target: String,
+        /// Optional named profile override from central configuration
+        #[arg(long)]
+        profile: Option<String>,
+        /// Path to repository config TOML (defaults to .tixology/config.toml)
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Path to private host overlay TOML (requires 0600 permissions)
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        /// Ignore the default host overlay (~/.config/tixology/config.toml)
+        #[arg(long)]
+        no_overlay: bool,
         /// Emit canonical JSON output
         #[arg(long)]
         json: bool,
@@ -241,6 +275,124 @@ impl PluginCommand {
                     }
                 }
             }
+            Self::Resolve {
+                target,
+                profile,
+                config,
+                overlay,
+                no_overlay,
+                json,
+            } => {
+                let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+                let resolved = load_workspace_config(
+                    &cwd,
+                    config.as_deref(),
+                    overlay.as_deref(),
+                    !*no_overlay,
+                    &CliOverrides::default(),
+                )
+                .map_err(|err| {
+                    let perr = PluginError::from(err);
+                    if *json {
+                        println!("{}", err_envelope(&perr));
+                        (exit_code_for_error(&perr), String::new())
+                    } else {
+                        (exit_code_for_error(&perr), perr.to_string())
+                    }
+                })?;
+                let value_res: Result<serde_json::Value, PluginError> = match target.as_str() {
+                    "gcp" => tixology_plugin_cloud_gcp::resolve_gcp_config(
+                        &resolved.config,
+                        profile.as_deref(),
+                    )
+                    .and_then(|c| {
+                        serde_json::to_value(c).map_err(|_| {
+                            PluginError::new(
+                                PluginErrorKind::InvalidConfig,
+                                "serialize_error",
+                                "failed to serialize resolved GCP config",
+                            )
+                        })
+                    }),
+                    "cloudflare" => tixology_plugin_cloud_cloudflare::resolve_cloudflare_config(
+                        &resolved.config,
+                        profile.as_deref(),
+                    )
+                    .and_then(|c| {
+                        serde_json::to_value(c).map_err(|_| {
+                            PluginError::new(
+                                PluginErrorKind::InvalidConfig,
+                                "serialize_error",
+                                "failed to serialize resolved Cloudflare config",
+                            )
+                        })
+                    }),
+                    "devcontainer" => {
+                        tixology_plugin_sandbox_devcontainer::resolve_devcontainer_config(
+                            &resolved.config,
+                            profile.as_deref(),
+                        )
+                        .and_then(|c| {
+                            serde_json::to_value(c).map_err(|_| {
+                                PluginError::new(
+                                    PluginErrorKind::InvalidConfig,
+                                    "serialize_error",
+                                    "failed to serialize resolved devcontainer config",
+                                )
+                            })
+                        })
+                    }
+                    "localvm" => tixology_plugin_sandbox_localvm::resolve_localvm_config(
+                        &resolved.config,
+                        profile.as_deref(),
+                    )
+                    .and_then(|c| {
+                        serde_json::to_value(c).map_err(|_| {
+                            PluginError::new(
+                                PluginErrorKind::InvalidConfig,
+                                "serialize_error",
+                                "failed to serialize resolved localvm config",
+                            )
+                        })
+                    }),
+                    "kubernetes" => tixology_plugin_sandbox_kubernetes::resolve_kubernetes_config(
+                        &resolved.config,
+                        profile.as_deref(),
+                    )
+                    .and_then(|c| {
+                        serde_json::to_value(c).map_err(|_| {
+                            PluginError::new(
+                                PluginErrorKind::InvalidConfig,
+                                "serialize_error",
+                                "failed to serialize resolved kubernetes config",
+                            )
+                        })
+                    }),
+                    _ => Err(PluginError::new(
+                        PluginErrorKind::InvalidConfig,
+                        "unknown_plugin_target",
+                        "expected target gcp, cloudflare, devcontainer, localvm, or kubernetes",
+                    )),
+                };
+                match value_res {
+                    Ok(value) => {
+                        if *json {
+                            println!("{}", ok_envelope(&value));
+                        } else {
+                            println!("{value}");
+                        }
+                        Ok(())
+                    }
+                    Err(err) => {
+                        if *json {
+                            println!("{}", err_envelope(&err));
+                            Err((exit_code_for_error(&err), String::new()))
+                        } else {
+                            Err((exit_code_for_error(&err), err.to_string()))
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -278,5 +430,67 @@ mod tests {
         let err = parse_platform(Some("solaris")).unwrap_err();
         assert_eq!(exit_code_for_error(&err), 2);
         assert_eq!(err.code, "invalid_platform");
+    }
+
+    #[test]
+    fn builtin_cloud_and_sandbox_plugins_validate_and_resolve() {
+        let mut registry = PluginRegistry::new();
+        register_builtin_cloud_and_sandbox_plugins(&mut registry)
+            .expect("all five built-in cloud and sandbox plugins must register");
+        assert_eq!(registry.len(), 5);
+
+        let config_path = repo_root().join(".tixology/config.toml");
+        let resolved = load_workspace_config(
+            repo_root(),
+            Some(&config_path),
+            None,
+            false,
+            &CliOverrides::default(),
+        )
+        .expect("repo central config must load");
+        let policy = StartupPolicy {
+            platform: PluginPlatform::Macos,
+            permission_ceiling: Default::default(),
+            require_enabled_registered: false,
+            available_secrets: Some(
+                [
+                    "secret://clouds/gcp/default".to_owned(),
+                    "secret://clouds/cloudflare/account".to_owned(),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        };
+        let report = registry
+            .validate_startup(&resolved.config, &policy)
+            .expect("all five built-in plugins must pass startup validation");
+        assert!(report.valid);
+        assert_eq!(report.validated_plugins.len(), 5);
+
+        let validate_cmd = PluginCommand::Validate {
+            plugins_dir: Some(repo_root().join("plugins")),
+            config: Some(config_path.clone()),
+            overlay: None,
+            no_overlay: true,
+            platform: Some("macos".to_owned()),
+            require_enabled: false,
+            json: true,
+        };
+        validate_cmd
+            .execute()
+            .expect("CLI validate must succeed on repository plugins/");
+
+        for target in ["gcp", "cloudflare", "devcontainer", "localvm", "kubernetes"] {
+            let cmd = PluginCommand::Resolve {
+                target: target.to_owned(),
+                profile: None,
+                config: Some(config_path.clone()),
+                overlay: None,
+                no_overlay: true,
+                json: true,
+            };
+            cmd.execute()
+                .unwrap_or_else(|(_, msg)| panic!("resolve {target} failed: {msg}"));
+        }
     }
 }
