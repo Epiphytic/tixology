@@ -2166,3 +2166,191 @@ exit 0
     fx.assert_denied(&stale_out, "stale");
     assert!(!fx.root.join("ran-stale").exists());
 }
+
+// ---------------------------------------------------------------------------
+// pcr-04 v4 regression tests (G3, G4, G5)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn g3_stdin_open_exits_immediately_on_signals() {
+    use std::os::unix::process::CommandExt;
+    let fx = DispatchFixture::new();
+    let p = path_with_prefix(&fx.root);
+    let cases: Vec<Vec<String>> = vec![
+        vec![
+            "devcontainer".into(),
+            "harness".into(),
+            "claude-turn".into(),
+            "--model".into(),
+            "opus".into(),
+        ],
+        vec![
+            "devcontainer".into(),
+            "harness".into(),
+            "agy-turn".into(),
+            "--model".into(),
+            "gemini-pro-orchestrator-neon".into(),
+        ],
+        vec![
+            "devcontainer".into(),
+            "receipt".into(),
+            "execute".into(),
+            "--mode".into(),
+            "python".into(),
+            "--image".into(),
+            fx.image.clone(),
+            "--context-sha256".into(),
+            "b".repeat(64),
+            "--nonce".into(),
+            "c".repeat(64),
+            "--config-dir".into(),
+            fx.root.to_str().unwrap().into(),
+        ],
+    ];
+    for args in &cases {
+        for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            let mut child = Command::new(env!("CARGO_BIN_EXE_tix"))
+                .args(args)
+                .env("PATH", &p)
+                .process_group(0)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            // Keep stdin open while signalling!
+            std::thread::sleep(std::time::Duration::from_millis(80));
+            let start = std::time::Instant::now();
+            unsafe {
+                libc::kill(-(child.id() as libc::pid_t), sig);
+            }
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while std::time::Instant::now() < deadline {
+                if child.try_wait().unwrap().is_some() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            if child.try_wait().unwrap().is_none() {
+                unsafe {
+                    libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+                }
+                let _ = child.wait();
+                panic!("cmd={args:?} sig={sig} ignored signal while reading stdin");
+            }
+            assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        }
+    }
+}
+
+#[test]
+fn g4_sig_ign_sighup_nohup_lets_agy_turn_finish() {
+    use std::os::unix::process::CommandExt;
+    let fx = DispatchFixture::new();
+    let p = path_with_prefix(&fx.root);
+    let stream = [
+        json!({"event":"init"}),
+        json!({"event":"step_update","step_update":{"step_type":"user_input","state":"DONE"}}),
+        json!({"event":"step_update","step_update":{"step_type":"agent_response","state":"DONE"}}),
+        json!({"event":"result","result":{"status":"SUCCESS","num_turns":1,"response":"NOHUP_OK"}}),
+    ]
+    .into_iter()
+    .map(|v| v.to_string())
+    .collect::<Vec<_>>()
+    .join("\n");
+    let started = fx.root.join("agy-nohup-started");
+    fx.install(
+        "agy",
+        &format!(
+            "cat >/dev/null\ntouch '{}'\nsleep 0.5\nprintf '%s\\n' '{stream}'",
+            started.display()
+        ),
+    );
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_tix"));
+    cmd.args([
+        "devcontainer",
+        "harness",
+        "agy-turn",
+        "--model",
+        "gemini-pro-orchestrator-neon",
+    ])
+    .env("PATH", &p)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::signal(libc::SIGHUP, libc::SIG_IGN);
+            Ok(())
+        });
+    }
+    let child = cmd.spawn().unwrap();
+    for _ in 0..100 {
+        if started.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(started.exists());
+    unsafe {
+        libc::kill(child.id() as libc::pid_t, libc::SIGHUP);
+    }
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "nohup SIGHUP should be ignored; stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "NOHUP_OK");
+}
+
+#[test]
+fn g5_agy_ready_signals_kill_leader_and_grandchild() {
+    use std::os::unix::process::CommandExt;
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        let fx = DispatchFixture::new();
+        let p = path_with_prefix(&fx.root);
+        let lpid_f = fx.root.join("agyr-leader.pid");
+        let gpid_f = fx.root.join("agyr-gc.pid");
+        fx.install(
+            "agy",
+            &format!(
+                "echo $$ > '{l}'\n(sleep 30) &\necho $! > '{g}'\nwait\n",
+                l = lpid_f.display(),
+                g = gpid_f.display(),
+            ),
+        );
+        let child = Command::new(env!("CARGO_BIN_EXE_tix"))
+            .args([
+                "devcontainer",
+                "harness",
+                "agy-ready",
+                "--model",
+                "gemini-4-neon-high",
+            ])
+            .env("PATH", &p)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        for _ in 0..100 {
+            if gpid_f.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(gpid_f.exists(), "agy-ready did not start");
+        let lpid = read_pid_file(&lpid_f);
+        let gpid = read_pid_file(&gpid_f);
+        unsafe {
+            libc::kill(-(child.id() as libc::pid_t), sig);
+        }
+        let out = child.wait_with_output().unwrap();
+        assert_ne!(out.status.code(), Some(0));
+        assert!(wait_pid_dead(lpid, std::time::Duration::from_secs(2)));
+        assert!(wait_pid_dead(gpid, std::time::Duration::from_secs(2)));
+    }
+}

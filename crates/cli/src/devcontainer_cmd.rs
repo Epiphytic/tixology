@@ -54,29 +54,36 @@ extern "C" fn handle_interrupt(_sig: libc::c_int) {
 }
 
 struct InterruptGuard {
-    old_int: libc::sigaction,
-    old_term: libc::sigaction,
-    old_hup: libc::sigaction,
+    old_int: Option<libc::sigaction>,
+    old_term: Option<libc::sigaction>,
+    old_hup: Option<libc::sigaction>,
 }
 
 impl InterruptGuard {
+    fn install_one(sig: libc::c_int, sa: &libc::sigaction) -> Option<libc::sigaction> {
+        let mut prev: libc::sigaction = unsafe { std::mem::zeroed() };
+        let rc = unsafe { libc::sigaction(sig, std::ptr::null(), &mut prev) };
+        if rc == 0 && prev.sa_sigaction == libc::SIG_IGN {
+            // Respect inherited SIG_IGN (e.g. `nohup`) instead of overriding or restoring it.
+            return None;
+        }
+        unsafe {
+            libc::sigaction(sig, sa, &mut prev);
+        }
+        Some(prev)
+    }
+
     fn install() -> Self {
         INTERRUPTED.store(false, Ordering::SeqCst);
-        let mut old_int: libc::sigaction = unsafe { std::mem::zeroed() };
-        let mut old_term: libc::sigaction = unsafe { std::mem::zeroed() };
-        let mut old_hup: libc::sigaction = unsafe { std::mem::zeroed() };
         let mut sa: libc::sigaction = unsafe { std::mem::zeroed() };
         sa.sa_sigaction = handle_interrupt as *const () as libc::sighandler_t;
         unsafe {
             libc::sigemptyset(&mut sa.sa_mask);
-            libc::sigaction(libc::SIGINT, &sa, &mut old_int);
-            libc::sigaction(libc::SIGTERM, &sa, &mut old_term);
-            libc::sigaction(libc::SIGHUP, &sa, &mut old_hup);
         }
         Self {
-            old_int,
-            old_term,
-            old_hup,
+            old_int: Self::install_one(libc::SIGINT, &sa),
+            old_term: Self::install_one(libc::SIGTERM, &sa),
+            old_hup: Self::install_one(libc::SIGHUP, &sa),
         }
     }
 }
@@ -84,9 +91,15 @@ impl InterruptGuard {
 impl Drop for InterruptGuard {
     fn drop(&mut self) {
         unsafe {
-            libc::sigaction(libc::SIGINT, &self.old_int, std::ptr::null_mut());
-            libc::sigaction(libc::SIGTERM, &self.old_term, std::ptr::null_mut());
-            libc::sigaction(libc::SIGHUP, &self.old_hup, std::ptr::null_mut());
+            if let Some(old) = &self.old_int {
+                libc::sigaction(libc::SIGINT, old, std::ptr::null_mut());
+            }
+            if let Some(old) = &self.old_term {
+                libc::sigaction(libc::SIGTERM, old, std::ptr::null_mut());
+            }
+            if let Some(old) = &self.old_hup {
+                libc::sigaction(libc::SIGHUP, old, std::ptr::null_mut());
+            }
         }
     }
 }
@@ -1509,7 +1522,6 @@ fn run_prepare_policy(args: &PreparePolicyArgs) -> Result<(), (u8, String)> {
 }
 
 fn run_receipt(cmd: &ReceiptCommand) -> Result<(), (u8, String)> {
-    let _sig = InterruptGuard::install();
     match cmd {
         ReceiptCommand::Execute {
             mode,
@@ -1523,6 +1535,8 @@ fn run_receipt(cmd: &ReceiptCommand) -> Result<(), (u8, String)> {
                 .take((MAX_INPUT_BYTES + 1) as u64)
                 .read_to_end(&mut data)
                 .map_err(|_| (2, "invalid worker input".to_owned()))?;
+            // Install handlers only after stdin EOF so read_to_end never swallows signals.
+            let _sig = InterruptGuard::install();
             let rmode = match mode.as_str() {
                 "python" => ReceiptMode::Python,
                 "rust" => ReceiptMode::Rust,
@@ -1725,7 +1739,6 @@ fn run_receipt(cmd: &ReceiptCommand) -> Result<(), (u8, String)> {
 }
 
 fn run_harness(cmd: &HarnessCommand) -> Result<(), (u8, String)> {
-    let _sig = InterruptGuard::install();
     let runner = SystemProcessRunner::with_interrupt(&INTERRUPTED);
     let map_err = |e: tixology_plugin_sdk::PluginError| {
         if e.code == "process_interrupted" {
@@ -1740,6 +1753,7 @@ fn run_harness(cmd: &HarnessCommand) -> Result<(), (u8, String)> {
             io::stdin()
                 .read_to_end(&mut prompt)
                 .map_err(|_| (2, "turn_failed".to_owned()))?;
+            let _sig = InterruptGuard::install();
             let env_map = model_env().map_err(|r| (2, r))?;
             let out = run_claude_native_turn(&runner, "claude", model, &prompt, &env_map)
                 .map_err(map_err)?;
@@ -1749,6 +1763,7 @@ fn run_harness(cmd: &HarnessCommand) -> Result<(), (u8, String)> {
             Ok(())
         }
         HarnessCommand::AgyReady { model } => {
+            let _sig = InterruptGuard::install();
             let env_map = model_env().map_err(|r| (2, r))?;
             let pw = current_passwd().map_err(|_| (2, "native_probe_failed".to_owned()))?;
             if env_map.get("HOME").map(String::as_str) != Some(pw.dir.as_str()) {
@@ -1762,6 +1777,7 @@ fn run_harness(cmd: &HarnessCommand) -> Result<(), (u8, String)> {
             io::stdin()
                 .read_to_end(&mut prompt)
                 .map_err(|_| (2, "turn_failed".to_owned()))?;
+            let _sig = InterruptGuard::install();
             let env_map = model_env().map_err(|r| (2, r))?;
             let pw = current_passwd().map_err(|_| (2, "turn_failed".to_owned()))?;
             if env_map.get("HOME").map(String::as_str) != Some(pw.dir.as_str()) {
@@ -1853,9 +1869,33 @@ mod tests {
 
     #[test]
     fn wait_helper_with_timeout_returns_helper_timeout_and_kills_group() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lpid_f = tmp.path().join("leader.pid");
+        let gpid_f = tmp.path().join("gc.pid");
         let mut cmd = Command::new("/bin/sh");
-        cmd.args(["-c", "sleep 10"]).process_group(0);
-        let err = wait_helper_with_timeout(cmd, Duration::from_millis(150)).unwrap_err();
+        cmd.args([
+            "-c",
+            &format!(
+                "echo $$ > '{}'\n(sleep 30) &\necho $! > '{}'\nwait\n",
+                lpid_f.display(),
+                gpid_f.display()
+            ),
+        ])
+        .process_group(0);
+        let err = wait_helper_with_timeout(cmd, Duration::from_millis(300)).unwrap_err();
         assert_eq!(err, "helper_timeout");
+        for f in [&lpid_f, &gpid_f] {
+            let pid: libc::pid_t = fs::read_to_string(f).unwrap().trim().parse().unwrap();
+            let mut dead = false;
+            for _ in 0..40 {
+                let rc = unsafe { libc::kill(pid, 0) };
+                if rc != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                    dead = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            assert!(dead, "process {pid} still alive after helper_timeout");
+        }
     }
 }

@@ -2304,3 +2304,393 @@ esac
         "R2 token was not revoked after SIGINT:\n{cf_calls}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// pcr-04 v4 regression tests (G1, G2, G5)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn g1_multiple_signals_before_cleanup_still_complete_delete() {
+    use std::os::unix::process::CommandExt;
+    let account = "a".repeat(32);
+    let zone = "b".repeat(32);
+    let tok_id = "c".repeat(32);
+    let perm_id = "d".repeat(32);
+
+    // Case A: HUP + TERM during verify -> healthy delete completes!
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        init_git_repo_ignoring_env(root);
+        fs::write(
+            root.join(".env"),
+            format!("CLOUDFLARE_ACCOUNT_ID={account}\nDEV_ZONE_ID={zone}\n"),
+        )
+        .unwrap();
+        let verify_marker = root.join("verifying");
+        let del_done = root.join("delete_done");
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        install_script(
+            &bin,
+            "cf",
+            &format!(
+                r#"
+case "$*" in
+  *"permission-groups list"*)
+    echo '[{{"id":"{perm_id}","name":"Workers Scripts Write","is_selectable":true}},{{"id":"{perm_id}","name":"Workers Routes Write","is_selectable":true}}]' ;;
+  *"tokens create"*)
+    echo '{{"id":"{tok_id}","value":"g1-verify-tok-123456"}}' ;;
+  *"tokens verify"*)
+    touch '{verify_marker}'
+    sleep 15 ;;
+  *"tokens delete {tok_id} --force"*)
+    sleep 0.25
+    touch '{del_done}'
+    echo '{{"id":"{tok_id}"}}' ;;
+  *) exit 1 ;;
+esac
+"#,
+                verify_marker = verify_marker.display(),
+                del_done = del_done.display(),
+            ),
+        );
+        let p = path_with_prefix(&bin);
+        let child = Command::new(env!("CARGO_BIN_EXE_tix"))
+            .args([
+                "cloudflare",
+                "credentials",
+                "terraform",
+                "--root",
+                root.to_str().unwrap(),
+            ])
+            .env_remove("CLOUDFLARE_API_TOKEN")
+            .env("PATH", &p)
+            .process_group(0)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        for _ in 0..100 {
+            if verify_marker.exists() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(verify_marker.exists());
+        unsafe {
+            libc::kill(-(child.id() as libc::pid_t), libc::SIGHUP);
+            libc::kill(-(child.id() as libc::pid_t), libc::SIGTERM);
+        }
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(
+            del_done.exists(),
+            "HUP+TERM during verify aborted healthy delete; stderr:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    // Case B: 2x SIGINT during verify (before cleanup starts) -> healthy delete still completes!
+    // (2x SIGINT *while* tokens create is still running intentionally escapes create with a warning per G2.)
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        init_git_repo_ignoring_env(root);
+        fs::write(
+            root.join(".env"),
+            format!("CLOUDFLARE_ACCOUNT_ID={account}\nDEV_ZONE_ID={zone}\n"),
+        )
+        .unwrap();
+        let verify_marker = root.join("verifying");
+        let del_done = root.join("delete_done");
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        install_script(
+            &bin,
+            "cf",
+            &format!(
+                r#"
+case "$*" in
+  *"permission-groups list"*)
+    echo '[{{"id":"{perm_id}","name":"Workers Scripts Write","is_selectable":true}},{{"id":"{perm_id}","name":"Workers Routes Write","is_selectable":true}}]' ;;
+  *"tokens create"*)
+    echo '{{"id":"{tok_id}","value":"g1-verify2-tok-123456"}}' ;;
+  *"tokens verify"*)
+    touch '{verify_marker}'
+    sleep 15 ;;
+  *"tokens delete {tok_id} --force"*)
+    sleep 0.25
+    touch '{del_done}'
+    echo '{{"id":"{tok_id}"}}' ;;
+  *) exit 1 ;;
+esac
+"#,
+                verify_marker = verify_marker.display(),
+                del_done = del_done.display(),
+            ),
+        );
+        let p = path_with_prefix(&bin);
+        let child = Command::new(env!("CARGO_BIN_EXE_tix"))
+            .args([
+                "cloudflare",
+                "credentials",
+                "terraform",
+                "--root",
+                root.to_str().unwrap(),
+            ])
+            .env_remove("CLOUDFLARE_API_TOKEN")
+            .env("PATH", &p)
+            .process_group(0)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        for _ in 0..100 {
+            if verify_marker.exists() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(verify_marker.exists());
+        unsafe {
+            libc::kill(-(child.id() as libc::pid_t), libc::SIGINT);
+        }
+        thread::sleep(std::time::Duration::from_millis(10));
+        unsafe {
+            libc::kill(-(child.id() as libc::pid_t), libc::SIGINT);
+        }
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(
+            del_done.exists(),
+            "2xINT during verify aborted healthy delete; stderr:\n{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn g2_hung_create_escapes_on_second_signal_and_warns_token_name() {
+    use std::os::unix::process::CommandExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_git_repo_ignoring_env(root);
+    let account = "a".repeat(32);
+    let zone = "b".repeat(32);
+    let perm_id = "d".repeat(32);
+    fs::write(
+        root.join(".env"),
+        format!("CLOUDFLARE_ACCOUNT_ID={account}\nDEV_ZONE_ID={zone}\n"),
+    )
+    .unwrap();
+    let create_marker = root.join("creating");
+    let bin = root.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    install_script(
+        &bin,
+        "cf",
+        &format!(
+            r#"
+case "$*" in
+  *"permission-groups list"*)
+    echo '[{{"id":"{perm_id}","name":"Workers Scripts Write","is_selectable":true}},{{"id":"{perm_id}","name":"Workers Routes Write","is_selectable":true}}]' ;;
+  *"tokens create"*)
+    touch '{create_marker}'
+    sleep 30 ;;
+  *) exit 1 ;;
+esac
+"#,
+            create_marker = create_marker.display(),
+        ),
+    );
+    let p = path_with_prefix(&bin);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tix"))
+        .args([
+            "cloudflare",
+            "credentials",
+            "terraform",
+            "--root",
+            root.to_str().unwrap(),
+        ])
+        .env_remove("CLOUDFLARE_API_TOKEN")
+        .env("PATH", &p)
+        .process_group(0)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    for _ in 0..100 {
+        if create_marker.exists() {
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(create_marker.exists());
+    let start = std::time::Instant::now();
+    unsafe {
+        libc::kill(-(child.id() as libc::pid_t), libc::SIGINT);
+    }
+    thread::sleep(std::time::Duration::from_millis(100));
+    unsafe {
+        libc::kill(-(child.id() as libc::pid_t), libc::SIGINT);
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        if child.try_wait().unwrap().is_some() {
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if child.try_wait().unwrap().is_none() {
+        unsafe {
+            libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+        }
+        let _ = child.wait();
+        panic!("hung tokens create ignored second SIGINT");
+    }
+    let out = child.wait_with_output().unwrap();
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("Tixology local Terraform"),
+        "expected token name warning in stderr:\n{stderr}"
+    );
+}
+
+#[test]
+fn g5_cleanup_double_interrupt_escape_and_hung_tokens_get_timeout() {
+    use std::os::unix::process::CommandExt;
+    let account = "a".repeat(32);
+    let zone = "b".repeat(32);
+    let tok_id = "c".repeat(32);
+    let perm_id = "d".repeat(32);
+
+    // 1. Double-interrupt during hung delete escapes immediately and prints token ID.
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        init_git_repo_ignoring_env(root);
+        fs::write(
+            root.join(".env"),
+            format!("CLOUDFLARE_ACCOUNT_ID={account}\nDEV_ZONE_ID={zone}\n"),
+        )
+        .unwrap();
+        let del_marker = root.join("deleting");
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        install_script(
+            &bin,
+            "cf",
+            &format!(
+                r#"
+case "$*" in
+  *"permission-groups list"*)
+    echo '[{{"id":"{perm_id}","name":"Workers Scripts Write","is_selectable":true}},{{"id":"{perm_id}","name":"Workers Routes Write","is_selectable":true}}]' ;;
+  *"tokens create"*)
+    echo '{{"id":"{tok_id}","value":"esc-del-tok-123456"}}' ;;
+  *"tokens verify"*)
+    echo '{{"id":"{tok_id}","status":"inactive"}}' ;;
+  *"tokens delete {tok_id} --force"*)
+    touch '{del_marker}'
+    sleep 30 ;;
+  *) exit 1 ;;
+esac
+"#,
+                del_marker = del_marker.display(),
+            ),
+        );
+        let p = path_with_prefix(&bin);
+        let child = Command::new(env!("CARGO_BIN_EXE_tix"))
+            .args([
+                "cloudflare",
+                "credentials",
+                "terraform",
+                "--root",
+                root.to_str().unwrap(),
+            ])
+            .env_remove("CLOUDFLARE_API_TOKEN")
+            .env("PATH", &p)
+            .process_group(0)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        for _ in 0..100 {
+            if del_marker.exists() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(del_marker.exists());
+        let start = std::time::Instant::now();
+        unsafe {
+            libc::kill(-(child.id() as libc::pid_t), libc::SIGINT);
+        }
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(3),
+            "interrupt during cleanup took {:?}",
+            start.elapsed()
+        );
+        assert_eq!(out.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&out.stderr).contains(&tok_id));
+    }
+
+    // 2. Hung tokens get (after empty delete response) times out and prints token ID.
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        init_git_repo_ignoring_env(root);
+        fs::write(
+            root.join(".env"),
+            format!("CLOUDFLARE_ACCOUNT_ID={account}\nDEV_ZONE_ID={zone}\n"),
+        )
+        .unwrap();
+        let get_marker = root.join("getting");
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        install_script(
+            &bin,
+            "cf",
+            &format!(
+                r#"
+case "$*" in
+  *"permission-groups list"*)
+    echo '[{{"id":"{perm_id}","name":"Workers Scripts Write","is_selectable":true}},{{"id":"{perm_id}","name":"Workers Routes Write","is_selectable":true}}]' ;;
+  *"tokens create"*)
+    echo '{{"id":"{tok_id}","value":"hang-get-tok-123456"}}' ;;
+  *"tokens verify"*)
+    echo '{{"id":"{tok_id}","status":"inactive"}}' ;;
+  *"tokens delete {tok_id} --force"*)
+    exit 0 ;;
+  *"tokens get {tok_id}"*)
+    touch '{get_marker}'
+    sleep 30 ;;
+  *) exit 1 ;;
+esac
+"#,
+                get_marker = get_marker.display(),
+            ),
+        );
+        let p = path_with_prefix(&bin);
+        let start = std::time::Instant::now();
+        let out = tix(
+            &[
+                "cloudflare",
+                "credentials",
+                "terraform",
+                "--root",
+                root.to_str().unwrap(),
+            ],
+            &[("PATH", &p)],
+            &["CLOUDFLARE_API_TOKEN"],
+        );
+        assert!(start.elapsed() < std::time::Duration::from_secs(15));
+        assert_eq!(out.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(stderr.contains(&tok_id), "stderr:\n{stderr}");
+        assert!(stderr.contains("Could not confirm revocation"));
+    }
+}

@@ -42,6 +42,7 @@ use tixology_plugin_cloud_cloudflare::{
 use tixology_plugin_sdk::{PluginError, PluginErrorKind};
 
 const OFFICIAL_GRAPHQL_URL: &str = "https://api.cloudflare.com/client/v4/graphql";
+const CREATE_TOKEN_TIMEOUT: Duration = Duration::from_secs(60);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(10);
 static CF_INTERRUPTED: AtomicBool = AtomicBool::new(false);
 static CF_INTERRUPT_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -274,7 +275,7 @@ fn run_cf(
     token: Option<&str>,
     missing_bucket: bool,
 ) -> Result<Option<Value>, PluginError> {
-    run_cf_inner(args, account, token, missing_bucket, true, None)
+    run_cf_inner(args, account, token, missing_bucket, true, None, None)
 }
 
 fn spawn_accumulating_reader<R: Read + Send + 'static>(
@@ -319,6 +320,7 @@ fn run_cf_inner(
     missing_bucket: bool,
     honor_interrupt: bool,
     timeout: Option<Duration>,
+    escape_after_count: Option<usize>,
 ) -> Result<Option<Value>, PluginError> {
     if honor_interrupt && CF_INTERRUPTED.load(Ordering::SeqCst) {
         return Err(cf_interrupted_err());
@@ -381,8 +383,11 @@ fn run_cf_inner(
             let _ = child.wait();
             return Err(cf_interrupted_err());
         }
-        if !honor_interrupt && timeout.is_some() && CF_INTERRUPT_COUNT.load(Ordering::SeqCst) >= 2 {
-            // A second interrupt while cleanup is running lets the operator escape.
+        if !honor_interrupt
+            && let Some(baseline) = escape_after_count
+            && CF_INTERRUPT_COUNT.load(Ordering::SeqCst) > baseline
+        {
+            // A signal arriving after this phase's escape baseline lets the operator break out.
             unsafe {
                 libc::kill(-pgid, libc::SIGKILL);
             }
@@ -513,7 +518,18 @@ fn cf_pages(resource: &str, filters: &[&str]) -> Result<Vec<Value>, String> {
     Ok(all_rows)
 }
 
-struct CfTokenApi;
+#[derive(Default)]
+struct CfTokenApi {
+    cleanup_baseline: Option<usize>,
+}
+
+impl CfTokenApi {
+    fn cleanup_escape_baseline(&mut self) -> usize {
+        *self
+            .cleanup_baseline
+            .get_or_insert_with(|| CF_INTERRUPT_COUNT.load(Ordering::SeqCst))
+    }
+}
 
 fn parse_bucket_metadata(
     account: &str,
@@ -634,8 +650,10 @@ impl CloudflareTokenApi for CfTokenApi {
                 "failed to encode token policies",
             )
         })?;
-        // Run create without aborting mid-flight so a created token's ID is never dropped.
-        let val = run_cf_inner(
+        // Run create without aborting on the first signal so a created token's ID is never dropped.
+        // A second signal during create (or CREATE_TOKEN_TIMEOUT) escapes with a clear warning.
+        let create_baseline = CF_INTERRUPT_COUNT.load(Ordering::SeqCst);
+        let val = match run_cf_inner(
             &[
                 "accounts",
                 "tokens",
@@ -649,8 +667,19 @@ impl CloudflareTokenApi for CfTokenApi {
             None,
             false,
             false,
-            None,
-        )?
+            Some(CREATE_TOKEN_TIMEOUT),
+            Some(create_baseline.saturating_add(1)),
+        ) {
+            Ok(v) => v,
+            Err(err) => {
+                if err.code == "interrupted" || err.code == "cf_timeout" {
+                    eprintln!(
+                        "Token creation did not complete cleanly; a token named {name} may have been created and must be inspected and revoked in the Cloudflare dashboard."
+                    );
+                }
+                return Err(err);
+            }
+        }
         .ok_or_else(|| {
             PluginError::new(
                 PluginErrorKind::Lifecycle,
@@ -678,7 +707,9 @@ impl CloudflareTokenApi for CfTokenApi {
         account: &str,
         token_id: &str,
     ) -> Result<Option<String>, PluginError> {
-        // Cleanup runs even after the first operator interrupt, bounded by CLEANUP_TIMEOUT.
+        // Cleanup shares one escape baseline across delete_token and get_token_exists so
+        // signals received before cleanup began cannot abort a healthy revocation.
+        let baseline = self.cleanup_escape_baseline();
         let res = run_cf_inner(
             &["accounts", "tokens", "delete", token_id, "--force"],
             Some(account),
@@ -686,11 +717,13 @@ impl CloudflareTokenApi for CfTokenApi {
             false,
             false,
             Some(CLEANUP_TIMEOUT),
+            Some(baseline),
         )?;
         Ok(res.and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_owned)))
     }
 
     fn get_token_exists(&mut self, account: &str, token_id: &str) -> Result<bool, PluginError> {
+        let baseline = self.cleanup_escape_baseline();
         Ok(run_cf_inner(
             &["accounts", "tokens", "get", token_id],
             Some(account),
@@ -698,6 +731,7 @@ impl CloudflareTokenApi for CfTokenApi {
             false,
             false,
             Some(CLEANUP_TIMEOUT),
+            Some(baseline),
         )?
         .is_some())
     }
@@ -1354,7 +1388,7 @@ fn run_credentials_inner(cmd: &CredentialsCommand) -> Result<(), String> {
                 None,
             )
             .map_err(|e| e.message)?;
-            let mut api = CfTokenApi;
+            let mut api = CfTokenApi::default();
             issue_token_with_rollback(
                 &mut api,
                 &account,
@@ -1417,7 +1451,7 @@ fn run_credentials_inner(cmd: &CredentialsCommand) -> Result<(), String> {
             )
             .map_err(|e| e.message)?
             .to_owned();
-            let mut api = CfTokenApi;
+            let mut api = CfTokenApi::default();
             ensure_private_r2_bucket(&mut api, &account, &bucket).map_err(|e| e.message)?;
             let grants =
                 build_token_policies(CredentialPurpose::R2, &account, &groups, &[], Some(&bucket))
