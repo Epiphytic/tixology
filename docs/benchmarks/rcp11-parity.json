@@ -1,0 +1,290 @@
+{
+  "schema_version": 1,
+  "commit": "d222f60c7e275ef2395547d13841dea0097de5ee",
+  "dirty": false,
+  "host": "macOS-26.6-arm64-arm-64bit-Mach-O (arm64)",
+  "load_average": "3.09 / 3.29 / 3.67",
+  "build_mode": "release",
+  "generated_at": "2026-12-25T10:18:25Z",
+  "warm_rounds": 30,
+  "python_footprint": {
+    "baseline_commit": "641a2bb01249ed08c7d2b79ce225f72f00a9109d",
+    "baseline_files": 210,
+    "baseline_lines": 63604,
+    "retired_files": 1,
+    "retired_lines": 153,
+    "remaining_files": 209,
+    "remaining_lines": 63451,
+    "file_reduction_pct": 0.5,
+    "line_reduction_pct": 0.2
+  },
+  "baseline_cli_binary": null,
+  "cli_binary": {
+    "path": "/private/tmp/tixqueue.ZvetTdPk/target-rcp11/release/tix",
+    "raw_bytes": 30419648,
+    "gzip_bytes": 12614081
+  },
+  "dashboard_web_wasm": {
+    "source_commit": "04dbcd50559e68dd86984b4ca1cb142aa00676d8",
+    "auth_raw_bytes": 123547,
+    "auth_gzip_bytes": 55255,
+    "auth_brotli_bytes": 46350,
+    "platform_raw_bytes": 740603,
+    "platform_gzip_bytes": 285630,
+    "platform_brotli_bytes": 230401,
+    "cold_load_p50_ms": 8.0,
+    "cold_load_p95_ms": 8.6
+  },
+  "latency": {
+    "turn_hooks": [
+      {
+        "scenario": "SessionStart (claude)",
+        "parity": "ok",
+        "exit_code": 0,
+        "python": {
+          "cold_ms": 81.03,
+          "min_ms": 77.31,
+          "p50_ms": 79.17,
+          "mean_ms": 79.32,
+          "p95_ms": 81.63,
+          "max_ms": 81.95,
+          "samples": 30
+        },
+        "rust": {
+          "cold_ms": 67.15,
+          "min_ms": 49.75,
+          "p50_ms": 57.32,
+          "mean_ms": 57.91,
+          "p95_ms": 63.92,
+          "max_ms": 63.95,
+          "samples": 30
+        },
+        "speedup_p50": 1.38,
+        "speedup_p95": 1.28
+      },
+      {
+        "scenario": "PreToolUse allow (claude)",
+        "parity": "ok",
+        "exit_code": 0,
+        "python": {
+          "cold_ms": 66.5,
+          "min_ms": 63.21,
+          "p50_ms": 64.92,
+          "mean_ms": 65.03,
+          "p95_ms": 68.58,
+          "max_ms": 69.67,
+          "samples": 30
+        },
+        "rust": {
+          "cold_ms": 29.8,
+          "min_ms": 27.22,
+          "p50_ms": 29.18,
+          "mean_ms": 30.59,
+          "p95_ms": 35.91,
+          "max_ms": 36.06,
+          "samples": 30
+        },
+        "speedup_p50": 2.22,
+        "speedup_p95": 1.91
+      },
+      {
+        "scenario": "PreToolUse deny obligation (claude)",
+        "parity": "ok",
+        "exit_code": 0,
+        "python": {
+          "cold_ms": 65.0,
+          "min_ms": 64.28,
+          "p50_ms": 65.93,
+          "mean_ms": 66.25,
+          "p95_ms": 68.78,
+          "max_ms": 69.46,
+          "samples": 30
+        },
+        "rust": {
+          "cold_ms": 45.2,
+          "min_ms": 35.13,
+          "p50_ms": 37.78,
+          "mean_ms": 38.3,
+          "p95_ms": 43.28,
+          "max_ms": 43.44,
+          "samples": 30
+        },
+        "speedup_p50": 1.75,
+        "speedup_p95": 1.59
+      },
+      {
+        "scenario": "PreToolUse allow (codex)",
+        "parity": "ok",
+        "exit_code": 0,
+        "python": {
+          "cold_ms": 66.78,
+          "min_ms": 63.12,
+          "p50_ms": 64.94,
+          "mean_ms": 65.17,
+          "p95_ms": 67.49,
+          "max_ms": 67.97,
+          "samples": 30
+        },
+        "rust": {
+          "cold_ms": 29.73,
+          "min_ms": 27.89,
+          "p50_ms": 29.5,
+          "mean_ms": 30.84,
+          "p95_ms": 35.81,
+          "max_ms": 36.26,
+          "samples": 30
+        },
+        "speedup_p50": 2.2,
+        "speedup_p95": 1.88
+      },
+      {
+        "scenario": "PreToolUse allow (agy)",
+        "parity": "ok",
+        "exit_code": 0,
+        "python": {
+          "cold_ms": 65.9,
+          "min_ms": 63.27,
+          "p50_ms": 64.81,
+          "mean_ms": 65.38,
+          "p95_ms": 71.05,
+          "max_ms": 71.33,
+          "samples": 30
+        },
+        "rust": {
+          "cold_ms": 28.74,
+          "min_ms": 27.25,
+          "p50_ms": 29.17,
+          "mean_ms": 30.55,
+          "p95_ms": 40.0,
+          "max_ms": 42.04,
+          "samples": 30
+        },
+        "speedup_p50": 2.22,
+        "speedup_p95": 1.78
+      },
+      {
+        "scenario": "Stop (claude)",
+        "parity": "ok",
+        "exit_code": 0,
+        "python": {
+          "cold_ms": 97.66,
+          "min_ms": 96.39,
+          "p50_ms": 98.05,
+          "mean_ms": 98.41,
+          "p95_ms": 101.09,
+          "max_ms": 101.57,
+          "samples": 30
+        },
+        "rust": {
+          "cold_ms": 61.32,
+          "min_ms": 51.4,
+          "p50_ms": 54.16,
+          "mean_ms": 54.98,
+          "p95_ms": 59.61,
+          "max_ms": 60.0,
+          "samples": 30
+        },
+        "speedup_p50": 1.81,
+        "speedup_p95": 1.7
+      }
+    ],
+    "ops": [
+      {
+        "scenario": "ci release bump",
+        "parity": "ok",
+        "python": {
+          "cold_ms": 20.51,
+          "p50_ms": 19.29,
+          "p95_ms": 20.16
+        },
+        "rust": {
+          "cold_ms": 5.38,
+          "p50_ms": 4.03,
+          "p95_ms": 4.53
+        },
+        "speedup_p50": 4.79,
+        "speedup_p95": 4.45
+      },
+      {
+        "scenario": "ci bridge beads-digest",
+        "parity": "ok",
+        "python": {
+          "cold_ms": 23.74,
+          "p50_ms": 23.86,
+          "p95_ms": 26.09
+        },
+        "rust": {
+          "cold_ms": 9.16,
+          "p50_ms": 4.05,
+          "p95_ms": 4.64
+        },
+        "speedup_p50": 5.89,
+        "speedup_p95": 5.63
+      },
+      {
+        "scenario": "ci bridge queue-watcher-poll",
+        "parity": "ok",
+        "python": {
+          "cold_ms": 36.03,
+          "p50_ms": 35.56,
+          "p95_ms": 36.85
+        },
+        "rust": {
+          "cold_ms": 17.51,
+          "p50_ms": 13.01,
+          "p95_ms": 14.18
+        },
+        "speedup_p50": 2.73,
+        "speedup_p95": 2.6
+      },
+      {
+        "scenario": "pool roster slots",
+        "parity": "ok",
+        "python": {
+          "cold_ms": 20.15,
+          "p50_ms": 16.65,
+          "p95_ms": 17.84
+        },
+        "rust": {
+          "cold_ms": 5.14,
+          "p50_ms": 4.06,
+          "p95_ms": 4.38
+        },
+        "speedup_p50": 4.1,
+        "speedup_p95": 4.08
+      },
+      {
+        "scenario": "pool scheduler-guard owns",
+        "parity": "ok",
+        "python": {
+          "cold_ms": 18.66,
+          "p50_ms": 18.64,
+          "p95_ms": 19.31
+        },
+        "rust": {
+          "cold_ms": 5.31,
+          "p50_ms": 4.04,
+          "p95_ms": 4.43
+        },
+        "speedup_p50": 4.61,
+        "speedup_p95": 4.36
+      },
+      {
+        "scenario": "ontology batch status",
+        "parity": "ok",
+        "python": {
+          "cold_ms": 28.46,
+          "p50_ms": 27.42,
+          "p95_ms": 29.22
+        },
+        "rust": {
+          "cold_ms": 4.5,
+          "p50_ms": 4.02,
+          "p95_ms": 4.39
+        },
+        "speedup_p50": 6.82,
+        "speedup_p95": 6.65
+      }
+    ]
+  }
+}

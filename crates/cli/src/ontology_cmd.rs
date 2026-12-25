@@ -142,14 +142,17 @@ impl OntologyCommand {
                 match merge_preview::preview(repo, base, head) {
                     Ok(out) => print_json(&out),
                     Err(err) => {
-                        let report = json!({
-                            "base": base,
-                            "head": head,
-                            "status": "rework_required",
-                            "reason": err.message,
-                            "details": err.details,
-                        });
-                        let _ = print_json(&report);
+                        let mut report = serde_json::Map::new();
+                        report.insert("base".to_owned(), json!(base));
+                        report.insert("head".to_owned(), json!(head));
+                        report.insert("status".to_owned(), json!("rework_required"));
+                        report.insert("reason".to_owned(), json!(err.message));
+                        if let Some(serde_json::Value::Object(details)) = err.details {
+                            for (key, value) in details {
+                                report.entry(key).or_insert(value);
+                            }
+                        }
+                        let _ = print_json(&serde_json::Value::Object(report));
                         Err((1, String::new()))
                     }
                 }

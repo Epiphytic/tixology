@@ -1,4 +1,4 @@
-//! 3-way RDF ontology merge preview matching
+//! 3-way RDF ontology merge preview matching the retired
 //! `integrations/agent-turn/scripts/ontology-merge-preview.py`.
 
 use std::{
@@ -100,12 +100,10 @@ fn git_cmd(
         Duration::from_secs(30),
     )?;
     if out.timed_out || !allowed.contains(&out.status) {
-        return Err(OntologyOpsError::new(
+        return Err(OntologyOpsError::with_details(
             "rework_required",
-            format!(
-                "git_operation_failed: {}",
-                args.first().copied().unwrap_or("")
-            ),
+            "git_operation_failed",
+            json!({ "operation": args.first().copied().unwrap_or("") }),
         ));
     }
     Ok((out.stdout, out.status))
@@ -139,7 +137,11 @@ fn read_graph_triples(repo: &Path, rev: &str, path: &str) -> OntologyResult<BTre
         let mut imports: BTreeSet<String> = BTreeSet::new();
         for res in TurtleParser::new().for_slice(&raw) {
             let t = res.map_err(|_| {
-                OntologyOpsError::new("rework_required", format!("invalid_turtle: {mod_path}"))
+                OntologyOpsError::with_details(
+                    "rework_required",
+                    "invalid_turtle",
+                    json!({ "path": mod_path }),
+                )
             })?;
             if matches!(t.subject.as_ref(), NamedOrBlankNodeRef::BlankNode(_))
                 || matches!(t.object.as_ref(), TermRef::BlankNode(_))
@@ -155,7 +157,10 @@ fn read_graph_triples(repo: &Path, rev: &str, path: &str) -> OntologyResult<BTre
                     return Err(OntologyOpsError::with_details(
                         "rework_required",
                         "invalid_ontology_import",
-                        json!({ "path": mod_path }),
+                        json!({
+                            "path": mod_path,
+                            "target": display_rdf_term(&t.object.to_string()),
+                        }),
                     ));
                 };
                 let target_str = target.as_str();
@@ -186,6 +191,21 @@ fn read_graph_triples(repo: &Path, rev: &str, path: &str) -> OntologyResult<BTre
         }
     }
     Ok(triples)
+}
+
+fn display_rdf_term(nt: &str) -> String {
+    if let Some(iri) = nt.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
+        return iri.to_owned();
+    }
+    let synthetic = format!("<urn:s> <urn:p> {nt} .");
+    if let Some(Ok(t)) = TurtleParser::new().for_slice(synthetic.as_bytes()).next() {
+        return match t.object.as_ref() {
+            TermRef::NamedNode(n) => n.as_str().to_owned(),
+            TermRef::Literal(l) => l.value().to_owned(),
+            TermRef::BlankNode(b) => b.as_str().to_owned(),
+        };
+    }
+    nt.to_owned()
 }
 
 fn group_by_sp(triples: &BTreeSet<TripleKey>) -> BTreeMap<(String, String), BTreeSet<String>> {
@@ -239,7 +259,11 @@ pub fn expected_graph(
             return Err(OntologyOpsError::with_details(
                 "rework_required",
                 "divergent_values",
-                json!({ "path": path, "subject": s, "predicate": p }),
+                json!({
+                    "path": path,
+                    "subject": display_rdf_term(&s),
+                    "predicate": display_rdf_term(&p),
+                }),
             ));
         };
         if p == number && path == HISTORY_PATH {
@@ -247,7 +271,7 @@ pub fn expected_graph(
                 return Err(OntologyOpsError::with_details(
                     "rework_required",
                     "multiple_pull_request_numbers",
-                    json!({ "path": path, "subject": s }),
+                    json!({ "path": path, "subject": display_rdf_term(&s) }),
                 ));
             }
             for num in &selected {
@@ -257,7 +281,7 @@ pub fn expected_graph(
                     return Err(OntologyOpsError::with_details(
                         "rework_required",
                         "duplicate_pull_request_number",
-                        json!({ "path": path, "number": num }),
+                        json!({ "path": path, "number": display_rdf_term(num) }),
                     ));
                 }
             }

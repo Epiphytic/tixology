@@ -1,4 +1,4 @@
-"""Test the integration preview against real Git trees."""
+"""Test the ontology merge preview (`tix ontology merge-preview`) against real Git trees."""
 
 import json
 import os
@@ -10,12 +10,46 @@ import unittest
 
 from rdflib import Graph
 
-SCRIPT = Path(__file__).resolve().parents[1] / "integrations/agent-turn/scripts/ontology-merge-preview.py"
+ROOT = Path(__file__).resolve().parents[1]
 HISTORY = "docs/ontology/history.ttl"
 SPECIFICATION = "docs/ontology/specification.ttl"
 PREFIX = "@prefix : <urn:tixology:repo:> .\n"
 ENV = dict(os.environ, GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
            GIT_AUTHOR_EMAIL="fixture@example.invalid", GIT_COMMITTER_EMAIL="fixture@example.invalid")
+_REPORTED_TIX_BIN = None
+
+
+def resolve_tix_bin():
+    global _REPORTED_TIX_BIN
+    explicit = os.getenv("TIXOLOGY_TEST_TIX_BIN")
+    if explicit:
+        resolved = str(Path(explicit).resolve())
+    else:
+        candidates = []
+        target_dir = os.getenv("CARGO_TARGET_DIR")
+        if target_dir:
+            candidates.extend([
+                Path(target_dir) / "release/tix",
+                Path(target_dir) / "debug/tix",
+            ])
+        candidates.extend([
+            ROOT / "crates/cli/target/release/tix",
+            ROOT / "crates/cli/target/debug/tix",
+        ])
+        resolved = None
+        for candidate in candidates:
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                resolved = str(candidate.resolve())
+                break
+        if resolved is None:
+            raise RuntimeError(
+                "could not locate built tix binary under CARGO_TARGET_DIR or crates/cli/target; "
+                "build crates/cli or set TIXOLOGY_TEST_TIX_BIN (PATH fallback disabled to avoid stale binaries)"
+            )
+    if _REPORTED_TIX_BIN != resolved:
+        print(f"[test_ontology_merge_preview] using tix: {resolved}", file=sys.stderr)
+        _REPORTED_TIX_BIN = resolved
+    return resolved
 
 
 class IntegrationPreview(unittest.TestCase):
@@ -43,10 +77,10 @@ class IntegrationPreview(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def preview(self, left, right, cwd=None):
-        installed = os.getenv("TIXOLOGY_TEST_INSTALLED_ONTOLOGY_PREVIEW")
-        command = ["uv", "run", installed] if installed else [sys.executable, str(SCRIPT)]
+        tix_bin = resolve_tix_bin()
         result = subprocess.run(
-            [*command, left, right], cwd=cwd or self.repo,
+            [tix_bin, "ontology", "merge-preview", left, right],
+            cwd=cwd or self.repo,
             capture_output=True, text=True,
         )
         self.assertTrue(result.stdout, result.stderr)
