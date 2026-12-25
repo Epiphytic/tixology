@@ -1746,3 +1746,561 @@ sys.exit(rc)
     assert!(env_text.contains(&format!("PROD_ZONE_ID={zone}")));
     assert!(env_text.contains("R2_STATE_BUCKET=tixology-terraform-state"));
 }
+
+// ---------------------------------------------------------------------------
+// pcr-04 v3 regression tests (F2, F3, F4, F5, F6)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn f2_cf_grandchild_holding_stdout_preserves_output_and_interrupt_during_create_revokes() {
+    use std::os::unix::process::CommandExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_git_repo_ignoring_env(root);
+    let account = "a".repeat(32);
+    let zone = "b".repeat(32);
+    let tok_id = "c".repeat(32);
+    let perm_id = "d".repeat(32);
+    fs::write(
+        root.join(".env"),
+        format!("CLOUDFLARE_ACCOUNT_ID={account}\nDEV_ZONE_ID={zone}\n"),
+    )
+    .unwrap();
+    let log = root.join("cf.log");
+    let bin = root.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+
+    // Case A: cf tokens create prints JSON, spawns background grandchild holding stdout, and exits 0.
+    install_script(
+        &bin,
+        "cf",
+        &format!(
+            r#"
+echo "$*" >> '{log}'
+case "$*" in
+  *"permission-groups list"*)
+    echo '[{{"id":"{perm_id}","name":"Workers Scripts Write","is_selectable":true}},{{"id":"{perm_id}","name":"Workers Routes Write","is_selectable":true}}]' ;;
+  *"tokens create"*)
+    printf '{{"id":"{tok_id}","value":"gc-hold-tok-123456"}}\n'
+    (sleep 4) &
+    exit 0 ;;
+  *"tokens verify"*)
+    echo '{{"id":"{tok_id}","status":"active"}}' ;;
+  *"tokens delete {tok_id} --force"*)
+    echo '{{"id":"{tok_id}"}}' ;;
+  *) exit 1 ;;
+esac
+"#,
+            log = log.display()
+        ),
+    );
+    let p = path_with_prefix(&bin);
+    let out = tix(
+        &[
+            "cloudflare",
+            "credentials",
+            "terraform",
+            "--root",
+            root.to_str().unwrap(),
+        ],
+        &[("PATH", &p)],
+        &["CLOUDFLARE_API_TOKEN"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "grandchild holding stdout must not discard token JSON; stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        fs::read_to_string(root.join(".env"))
+            .unwrap()
+            .contains("gc-hold-tok-123456")
+    );
+
+    // Case B: SIGINT arrives during tokens create -> create completes so ID is captured, then revoked!
+    fs::write(
+        root.join(".env"),
+        format!("CLOUDFLARE_ACCOUNT_ID={account}\nDEV_ZONE_ID={zone}\n"),
+    )
+    .unwrap();
+    fs::write(&log, "").unwrap();
+    let create_marker = root.join("creating");
+    install_script(
+        &bin,
+        "cf",
+        &format!(
+            r#"
+echo "$*" >> '{log}'
+case "$*" in
+  *"permission-groups list"*)
+    echo '[{{"id":"{perm_id}","name":"Workers Scripts Write","is_selectable":true}},{{"id":"{perm_id}","name":"Workers Routes Write","is_selectable":true}}]' ;;
+  *"tokens create"*)
+    touch '{marker}'
+    sleep 0.4
+    echo '{{"id":"{tok_id}","value":"mid-create-tok-99999"}}' ;;
+  *"tokens verify"*)
+    echo '{{"id":"{tok_id}","status":"active"}}' ;;
+  *"tokens delete {tok_id} --force"*)
+    echo '{{"id":"{tok_id}"}}' ;;
+  *) exit 1 ;;
+esac
+"#,
+            log = log.display(),
+            marker = create_marker.display()
+        ),
+    );
+    let child = Command::new(env!("CARGO_BIN_EXE_tix"))
+        .args([
+            "cloudflare",
+            "credentials",
+            "terraform",
+            "--root",
+            root.to_str().unwrap(),
+        ])
+        .env_remove("CLOUDFLARE_API_TOKEN")
+        .env("PATH", &p)
+        .process_group(0)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    for _ in 0..100 {
+        if create_marker.exists() {
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(create_marker.exists(), "cf tokens create never started");
+    unsafe {
+        libc::kill(-(child.id() as libc::pid_t), libc::SIGINT);
+    }
+    let out_b = child.wait_with_output().unwrap();
+    assert_ne!(out_b.status.code(), Some(0));
+    let calls_b = fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        calls_b.contains(&format!("tokens delete {tok_id} --force")),
+        "expected interrupt during create to still revoke token; calls:\n{calls_b}"
+    );
+    assert!(
+        !fs::read_to_string(root.join(".env"))
+            .unwrap()
+            .contains("mid-create-tok-99999")
+    );
+}
+
+#[test]
+fn f3_discover_prompt_exits_promptly_on_sigint_and_sigterm_without_writing_env() {
+    let other = "1".repeat(32);
+    let account = "a".repeat(32);
+    let zone = "c".repeat(32);
+    let py = r#"
+import os, pty, select, signal, subprocess, sys, time
+bin_path, root, sig = sys.argv[1], sys.argv[2], int(sys.argv[3])
+master, slave = pty.openpty()
+proc = subprocess.Popen(
+    [bin_path, "cloudflare", "credentials", "discover", "--root", root],
+    stdin=slave, stdout=slave, stderr=slave, close_fds=True, start_new_session=True,
+    env={k: v for k, v in os.environ.items() if k != "CLOUDFLARE_API_TOKEN"},
+)
+os.close(slave)
+out = bytearray()
+deadline = time.monotonic() + 5
+signalled = False
+t_sig = None
+while time.monotonic() < deadline:
+    r, _, _ = select.select([master], [], [], 0.05)
+    if r:
+        try:
+            chunk = os.read(master, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        out.extend(chunk)
+        if not signalled and b"number:" in bytes(out).lower():
+            os.killpg(proc.pid, sig)
+            signalled = True
+            t_sig = time.monotonic()
+    elif signalled and proc.poll() is not None:
+        break
+assert signalled, f"prompt never appeared: {out!r}"
+rc = proc.wait(timeout=3)
+elapsed = time.monotonic() - t_sig
+os.close(master)
+print(f"rc={rc} elapsed={elapsed:.3f}")
+sys.exit(0 if elapsed < 2.0 and rc != 0 else 1)
+"#;
+    for sig in [libc::SIGINT, libc::SIGTERM] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        init_git_repo_ignoring_env(root);
+        fs::write(root.join(".env.example"), b"").unwrap();
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        install_script(
+            &bin,
+            "cf",
+            &format!(
+                r#"
+case "$*" in
+  accounts*"--page 1"*) echo '[{{"id":"{other}","name":"Other"}},{{"id":"{account}","name":"Team"}}]' ;;
+  zones*"--page 1"*) echo '[{{"id":"{zone}","name":"example.org","status":"active","account":{{"id":"{account}"}}}}]' ;;
+  *) echo '[]' ;;
+esac
+"#
+            ),
+        );
+        let p = path_with_prefix(&bin);
+        let out = Command::new("python3")
+            .args([
+                "-B",
+                "-c",
+                py,
+                env!("CARGO_BIN_EXE_tix"),
+                root.to_str().unwrap(),
+                &sig.to_string(),
+            ])
+            .env("PATH", &p)
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "sig={sig} stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            !root.join(".env").exists(),
+            "sig={sig} must not write .env after prompt interrupt"
+        );
+    }
+}
+
+#[test]
+fn f4_write_budget_creates_relative_state_dirs_0700() {
+    let tmp = tempfile::tempdir().unwrap();
+    let now = 1_767_312_300i64;
+    let ns = "a".repeat(32);
+    let payload = json!({
+        "data": {
+            "viewer": {
+                "accounts": [{
+                    "allDays": [{ "dimensions": { "date": "2026-01-01" }, "sum": { "rowsWritten": 10 } }],
+                    "projectDays": [{ "dimensions": { "date": "2026-01-01" }, "sum": { "rowsWritten": 10 } }],
+                    "recent": [{ "dimensions": { "datetimeFiveMinutes": "2026-01-01T23:55:00Z" }, "sum": { "rowsWritten": 10 } }]
+                }]
+            }
+        }
+    })
+    .to_string();
+    let (url, handle) = spawn_mock_graphql(vec![payload.clone(), payload]);
+    for rel in ["budget-state", "a/b"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_tix"))
+            .current_dir(tmp.path())
+            .args([
+                "cloudflare",
+                "write-budget",
+                "--environment",
+                "dev",
+                "--namespace",
+                &ns,
+                "--project",
+                "demo",
+                "--start",
+                "2026-01-01",
+                "--end",
+                "2026-01-03",
+                "--state",
+                rel,
+                "--graphql-url",
+                &url,
+                "--now",
+                &now.to_string(),
+            ])
+            .env("CLOUDFLARE_ACCOUNT_ID", "acct-demo")
+            .env("CLOUDFLARE_API_TOKEN", "secret-analytics-tok")
+            .output()
+            .unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "rel={rel} stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let full = tmp.path().join(rel);
+        assert_eq!(
+            fs::metadata(&full).unwrap().permissions().mode() & 0o777,
+            0o700,
+            "rel={rel}"
+        );
+    }
+    assert_eq!(
+        fs::metadata(tmp.path().join("a"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
+    handle.join().unwrap();
+}
+
+#[test]
+fn f5_hung_token_delete_times_out_and_prints_unconfirmed_token_id() {
+    use std::os::unix::process::CommandExt;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_git_repo_ignoring_env(root);
+    let account = "a".repeat(32);
+    let zone = "b".repeat(32);
+    let tok_id = "c".repeat(32);
+    let perm_id = "d".repeat(32);
+    fs::write(
+        root.join(".env"),
+        format!("CLOUDFLARE_ACCOUNT_ID={account}\nDEV_ZONE_ID={zone}\n"),
+    )
+    .unwrap();
+    let del_marker = root.join("deleting");
+    let bin = root.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    install_script(
+        &bin,
+        "cf",
+        &format!(
+            r#"
+case "$*" in
+  *"permission-groups list"*)
+    echo '[{{"id":"{perm_id}","name":"Workers Scripts Write","is_selectable":true}},{{"id":"{perm_id}","name":"Workers Routes Write","is_selectable":true}}]' ;;
+  *"tokens create"*)
+    echo '{{"id":"{tok_id}","value":"hang-del-tok-123456"}}' ;;
+  *"tokens verify"*)
+    echo '{{"id":"{tok_id}","status":"inactive"}}' ;;
+  *"tokens delete {tok_id} --force"*)
+    touch '{marker}'
+    sleep 30 ;;
+  *) exit 1 ;;
+esac
+"#,
+            marker = del_marker.display()
+        ),
+    );
+    let p = path_with_prefix(&bin);
+    let child = Command::new(env!("CARGO_BIN_EXE_tix"))
+        .args([
+            "cloudflare",
+            "credentials",
+            "terraform",
+            "--root",
+            root.to_str().unwrap(),
+        ])
+        .env_remove("CLOUDFLARE_API_TOKEN")
+        .env("PATH", &p)
+        .process_group(0)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    for _ in 0..100 {
+        if del_marker.exists() {
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(del_marker.exists(), "cf tokens delete never started");
+    let start = std::time::Instant::now();
+    let out = child.wait_with_output().unwrap();
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(15),
+        "hung delete took {:?}",
+        start.elapsed()
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(&tok_id),
+        "expected unconfirmed token ID {tok_id} in stderr:\n{stderr}"
+    );
+    assert!(stderr.contains("Could not confirm revocation"));
+}
+
+#[test]
+fn f6_b3_sigterm_sighup_and_r2_probe_interrupt_run_cleanup_and_revoke() {
+    use std::os::unix::process::CommandExt;
+    let account = "a".repeat(32);
+    let zone = "b".repeat(32);
+    let tok_id = "c".repeat(32);
+    let perm_id = "d".repeat(32);
+
+    // SIGTERM and SIGHUP during tokens verify revoke the token.
+    for sig in [libc::SIGTERM, libc::SIGHUP] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        init_git_repo_ignoring_env(root);
+        fs::write(
+            root.join(".env"),
+            format!("CLOUDFLARE_ACCOUNT_ID={account}\nDEV_ZONE_ID={zone}\n"),
+        )
+        .unwrap();
+        let log = root.join("cf.log");
+        let marker = root.join("verifying");
+        let bin = root.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        install_script(
+            &bin,
+            "cf",
+            &format!(
+                r#"
+echo "$*" >> '{log}'
+case "$*" in
+  *"permission-groups list"*)
+    echo '[{{"id":"{perm_id}","name":"Workers Scripts Write","is_selectable":true}},{{"id":"{perm_id}","name":"Workers Routes Write","is_selectable":true}}]' ;;
+  *"tokens create"*)
+    echo '{{"id":"{tok_id}","value":"sig-tok-123456"}}' ;;
+  *"tokens verify"*)
+    touch '{marker}'
+    sleep 15 ;;
+  *"tokens delete {tok_id} --force"*)
+    echo '{{"id":"{tok_id}"}}' ;;
+  *) exit 1 ;;
+esac
+"#,
+                log = log.display(),
+                marker = marker.display()
+            ),
+        );
+        let p = path_with_prefix(&bin);
+        let child = Command::new(env!("CARGO_BIN_EXE_tix"))
+            .args([
+                "cloudflare",
+                "credentials",
+                "terraform",
+                "--root",
+                root.to_str().unwrap(),
+            ])
+            .env_remove("CLOUDFLARE_API_TOKEN")
+            .env("PATH", &p)
+            .process_group(0)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        for _ in 0..100 {
+            if marker.exists() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(marker.exists());
+        unsafe {
+            libc::kill(-(child.id() as libc::pid_t), sig);
+        }
+        let out = child.wait_with_output().unwrap();
+        assert_ne!(out.status.code(), Some(0));
+        let calls = fs::read_to_string(&log).unwrap_or_default();
+        assert!(
+            calls.contains(&format!("tokens delete {tok_id} --force")),
+            "sig={sig} did not revoke token; calls:\n{calls}"
+        );
+    }
+
+    // SIGINT during R2 probe PUT runs DELETE probe cleanup AND revokes token.
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    init_git_repo_ignoring_env(root);
+    fs::write(
+        root.join(".env"),
+        format!("CLOUDFLARE_ACCOUNT_ID={account}\nR2_STATE_BUCKET=state-bucket\n"),
+    )
+    .unwrap();
+    let cf_log = root.join("cf.log");
+    let curl_log = root.join("curl.log");
+    let put_marker = root.join("putting");
+    let bin = root.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    install_script(
+        &bin,
+        "cf",
+        &format!(
+            r#"
+echo "$*" >> '{log}'
+case "$*" in
+  *"permission-groups list"*)
+    echo '[{{"id":"{perm_id}","name":"Workers R2 Storage Bucket Item Write","is_selectable":true}}]' ;;
+  *"r2 buckets get"*)
+    echo '{{"name":"state-bucket","jurisdiction":"default"}}' ;;
+  *"domains managed get"*)
+    echo '{{"enabled":false}}' ;;
+  *"domains custom list"*)
+    echo '{{"domains":[]}}' ;;
+  *"tokens create"*)
+    echo '{{"id":"{tok_id}","value":"r2-int-tok-123456"}}' ;;
+  *"tokens delete {tok_id} --force"*)
+    echo '{{"id":"{tok_id}"}}' ;;
+  *) exit 1 ;;
+esac
+"#,
+            log = cf_log.display()
+        ),
+    );
+    install_script(
+        &bin,
+        "curl",
+        &format!(
+            r#"
+cat >/dev/null
+echo "$*" >> '{clog}'
+case "$*" in
+  *"--request PUT"*)
+    touch '{marker}'
+    sleep 15
+    printf '200' ;;
+  *"--request DELETE"*)
+    printf '204' ;;
+  *) exit 1 ;;
+esac
+"#,
+            clog = curl_log.display(),
+            marker = put_marker.display()
+        ),
+    );
+    let p = path_with_prefix(&bin);
+    let child = Command::new(env!("CARGO_BIN_EXE_tix"))
+        .args([
+            "cloudflare",
+            "credentials",
+            "r2",
+            "--root",
+            root.to_str().unwrap(),
+        ])
+        .env_remove("CLOUDFLARE_API_TOKEN")
+        .env("PATH", &p)
+        .process_group(0)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    for _ in 0..100 {
+        if put_marker.exists() {
+            break;
+        }
+        thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(put_marker.exists(), "curl PUT never started");
+    unsafe {
+        libc::kill(-(child.id() as libc::pid_t), libc::SIGINT);
+    }
+    let out = child.wait_with_output().unwrap();
+    assert_ne!(out.status.code(), Some(0));
+    let curl_calls = fs::read_to_string(&curl_log).unwrap_or_default();
+    assert!(
+        curl_calls.contains("--request DELETE"),
+        "R2 probe DELETE cleanup did not run:\n{curl_calls}"
+    );
+    let cf_calls = fs::read_to_string(&cf_log).unwrap_or_default();
+    assert!(
+        cf_calls.contains(&format!("tokens delete {tok_id} --force")),
+        "R2 token was not revoked after SIGINT:\n{cf_calls}"
+    );
+}

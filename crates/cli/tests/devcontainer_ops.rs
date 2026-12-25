@@ -1689,3 +1689,480 @@ esac
         fx.assert_denied(&out, "helper_interrupted");
     }
 }
+
+// ---------------------------------------------------------------------------
+// pcr-04 v3 regression tests (F1, F6)
+// ---------------------------------------------------------------------------
+
+fn pid_alive(pid: u32) -> bool {
+    let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
+    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+}
+
+fn wait_pid_dead(pid: u32, limit: std::time::Duration) -> bool {
+    let deadline = std::time::Instant::now() + limit;
+    while std::time::Instant::now() < deadline {
+        if !pid_alive(pid) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    !pid_alive(pid)
+}
+
+fn read_pid_file(path: &Path) -> u32 {
+    fs::read_to_string(path).unwrap().trim().parse().unwrap()
+}
+
+#[test]
+fn f1_signals_kill_leader_and_grandchild_for_receipt_harness_and_allocate() {
+    use std::os::unix::process::CommandExt;
+
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        // 1. receipt execute
+        let fx = DispatchFixture::new();
+        let p = path_with_prefix(&fx.root);
+        let lpid_f = fx.root.join("pod-leader.pid");
+        let gpid_f = fx.root.join("pod-gc.pid");
+        fx.install(
+            "podman",
+            &format!(
+                "echo $$ > '{l}'\n(sleep 30) &\necho $! > '{g}'\nwait\n",
+                l = lpid_f.display(),
+                g = gpid_f.display(),
+            ),
+        );
+        let mut child = Command::new(env!("CARGO_BIN_EXE_tix"))
+            .args([
+                "devcontainer",
+                "receipt",
+                "execute",
+                "--mode",
+                "python",
+                "--image",
+                &fx.image,
+                "--context-sha256",
+                &"b".repeat(64),
+                "--nonce",
+                &"c".repeat(64),
+                "--config-dir",
+                fx.root.to_str().unwrap(),
+            ])
+            .env("PATH", &p)
+            .process_group(0)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        {
+            use std::io::Write;
+            let mut stdin = child.stdin.take().unwrap();
+            stdin.write_all(b"archive").unwrap();
+        }
+        for _ in 0..100 {
+            if gpid_f.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(gpid_f.exists(), "receipt execute podman did not start");
+        let lpid = read_pid_file(&lpid_f);
+        let gpid = read_pid_file(&gpid_f);
+        unsafe {
+            libc::kill(-(child.id() as libc::pid_t), sig);
+        }
+        let out = child.wait_with_output().unwrap();
+        assert_ne!(out.status.code(), Some(0));
+        assert!(
+            wait_pid_dead(lpid, std::time::Duration::from_secs(2)),
+            "receipt execute sig={sig} left leader {lpid} alive"
+        );
+        assert!(
+            wait_pid_dead(gpid, std::time::Duration::from_secs(2)),
+            "receipt execute sig={sig} left grandchild {gpid} alive"
+        );
+
+        // 2. harness claude-turn
+        let cl_lpid = fx.root.join("claude-leader.pid");
+        let cl_gpid = fx.root.join("claude-gc.pid");
+        fx.install(
+            "claude",
+            &format!(
+                r#"
+case "$1" in
+  auth) echo '{{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty"}}' ;;
+  *)
+    echo $$ > '{l}'
+    (sleep 30) &
+    echo $! > '{g}'
+    wait ;;
+esac
+"#,
+                l = cl_lpid.display(),
+                g = cl_gpid.display(),
+            ),
+        );
+        let child = Command::new(env!("CARGO_BIN_EXE_tix"))
+            .args(["devcontainer", "harness", "claude-turn", "--model", "opus"])
+            .env("PATH", &p)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        for _ in 0..100 {
+            if cl_gpid.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(cl_gpid.exists(), "claude-turn did not start");
+        let lpid = read_pid_file(&cl_lpid);
+        let gpid = read_pid_file(&cl_gpid);
+        unsafe {
+            libc::kill(-(child.id() as libc::pid_t), sig);
+        }
+        let out = child.wait_with_output().unwrap();
+        assert_ne!(out.status.code(), Some(0));
+        assert!(
+            wait_pid_dead(lpid, std::time::Duration::from_secs(2)),
+            "claude-turn sig={sig} left leader {lpid} alive"
+        );
+        assert!(
+            wait_pid_dead(gpid, std::time::Duration::from_secs(2)),
+            "claude-turn sig={sig} left grandchild {gpid} alive"
+        );
+
+        // 3. harness agy-turn
+        let ag_lpid = fx.root.join("agy-leader.pid");
+        let ag_gpid = fx.root.join("agy-gc.pid");
+        fx.install(
+            "agy",
+            &format!(
+                "echo $$ > '{l}'\n(sleep 30) &\necho $! > '{g}'\nwait\n",
+                l = ag_lpid.display(),
+                g = ag_gpid.display(),
+            ),
+        );
+        let child = Command::new(env!("CARGO_BIN_EXE_tix"))
+            .args([
+                "devcontainer",
+                "harness",
+                "agy-turn",
+                "--model",
+                "gemini-pro-orchestrator-neon",
+            ])
+            .env("PATH", &p)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        for _ in 0..100 {
+            if ag_gpid.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(ag_gpid.exists(), "agy-turn did not start");
+        let lpid = read_pid_file(&ag_lpid);
+        let gpid = read_pid_file(&ag_gpid);
+        unsafe {
+            libc::kill(-(child.id() as libc::pid_t), sig);
+        }
+        let out = child.wait_with_output().unwrap();
+        assert_ne!(out.status.code(), Some(0));
+        assert!(
+            wait_pid_dead(lpid, std::time::Duration::from_secs(2)),
+            "agy-turn sig={sig} left leader {lpid} alive"
+        );
+        assert!(
+            wait_pid_dead(gpid, std::time::Duration::from_secs(2)),
+            "agy-turn sig={sig} left grandchild {gpid} alive"
+        );
+
+        // 4. subscription --allocate during Codex probe
+        let cx_lpid = fx.root.join("codex-leader.pid");
+        let cx_gpid = fx.root.join("codex-gc.pid");
+        fx.install(
+            "codex",
+            &format!(
+                r#"
+if [ "$1" = login ]; then echo 'Logged in using ChatGPT'; exit 0; fi
+echo $$ > '{l}'
+(sleep 30) &
+echo $! > '{g}'
+wait
+"#,
+                l = cx_lpid.display(),
+                g = cx_gpid.display(),
+            ),
+        );
+        fx.write_policy(&fx.policy, "codex", "chosen", json!({}));
+        let child = Command::new(env!("CARGO_BIN_EXE_tix"))
+            .args([
+                "devcontainer",
+                "subscription",
+                "--ticket",
+                &fx.task,
+                "--model",
+                "chosen",
+                "--policy",
+                fx.policy.to_str().unwrap(),
+                "--allocate",
+            ])
+            .env("PATH", &p)
+            .process_group(0)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        for _ in 0..100 {
+            if cx_gpid.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(cx_gpid.exists(), "allocate codex probe did not start");
+        let lpid = read_pid_file(&cx_lpid);
+        let gpid = read_pid_file(&cx_gpid);
+        unsafe {
+            libc::kill(-(child.id() as libc::pid_t), sig);
+        }
+        let out = child.wait_with_output().unwrap();
+        assert_ne!(out.status.code(), Some(0));
+        assert!(
+            wait_pid_dead(lpid, std::time::Duration::from_secs(2)),
+            "allocate sig={sig} left leader {lpid} alive"
+        );
+        assert!(
+            wait_pid_dead(gpid, std::time::Duration::from_secs(2)),
+            "allocate sig={sig} left grandchild {gpid} alive"
+        );
+    }
+}
+
+#[test]
+fn f6_helper_sigint_b4_grandchild_pipe_and_final_recheck_interrupt() {
+    use std::os::unix::process::CommandExt;
+    let fx = DispatchFixture::new();
+    let p = path_with_prefix(&fx.root);
+
+    // 1. Helper interrupted by SIGINT reports helper_interrupted and dies.
+    let helper_dir = fx.root.join("int-helper-dir");
+    fs::create_dir(&helper_dir).unwrap();
+    fs::set_permissions(&helper_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let hmarker = fx.root.join("int-helper.pid");
+    let hbody = format!("#!/bin/sh\necho $$ > '{}'\nsleep 30\n", hmarker.display());
+    let hpath = helper_dir.join("slow-helper-int");
+    fs::write(&hpath, &hbody).unwrap();
+    fs::set_permissions(&hpath, fs::Permissions::from_mode(0o700)).unwrap();
+    let hdig = hex::encode(Sha256::digest(hbody.as_bytes()));
+    fx.install(
+        "codex",
+        "if [ \"$1\" = login ]; then echo 'Logged in using ChatGPT'; exit; fi\nprintf 'model: chosen\\n' >&2; echo READY",
+    );
+    fx.write_policy(
+        &fx.policy,
+        "codex",
+        "chosen",
+        json!({
+            "provisioner": hpath.canonicalize().unwrap().to_str().unwrap(),
+            "sha256": hdig,
+        }),
+    );
+    let child = Command::new(env!("CARGO_BIN_EXE_tix"))
+        .args([
+            "devcontainer",
+            "subscription",
+            "--ticket",
+            &fx.task,
+            "--model",
+            "chosen",
+            "--policy",
+            fx.policy.to_str().unwrap(),
+            "--allocate",
+        ])
+        .env("PATH", &p)
+        .process_group(0)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    for _ in 0..100 {
+        if hmarker.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(hmarker.exists());
+    let hpid = read_pid_file(&hmarker);
+    unsafe {
+        libc::kill(-(child.id() as libc::pid_t), libc::SIGINT);
+    }
+    let out = child.wait_with_output().unwrap();
+    fx.assert_denied(&out, "helper_interrupted");
+    assert!(wait_pid_dead(hpid, std::time::Duration::from_secs(2)));
+
+    // 2. B4: grandchild holding stdout open after codex exits does not hang --propose.
+    fx.install(
+        "codex",
+        r#"
+if [ "$1" = login ]; then echo 'Logged in using ChatGPT'; exit 0; fi
+cat >/dev/null
+echo READY
+(sleep 15) &
+exit 0
+"#,
+    );
+    fx.write_policy(&fx.policy, "codex", "example", json!({}));
+    let start = std::time::Instant::now();
+    let prop = tix(
+        &[
+            "devcontainer",
+            "subscription",
+            "--ticket",
+            &fx.task,
+            "--model",
+            "example",
+            "--policy",
+            fx.policy.to_str().unwrap(),
+            "--propose",
+            "grandchild pipe test",
+            "--source-dir",
+            fx.source_dir.to_str().unwrap(),
+            "test_sample.py",
+        ],
+        &[("PATH", &p)],
+        None,
+    );
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(5),
+        "grandchild holding pipe hung for {:?}",
+        start.elapsed()
+    );
+    assert_eq!(prop.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&prop.stdout).trim(), "READY");
+
+    // 3. S5: interrupt during final claim recheck reports `interrupted`, not `claim_recheck_failed`.
+    let tix_script = fx.root.join("tix");
+    let orig_tix = fs::read_to_string(&tix_script).unwrap();
+    let why_cnt = fx.root.join("recheck-why-cnt");
+    let recheck_marker = fx.root.join("recheck-waiting");
+    let patched = orig_tix.replace(
+        "*' why '*) echo '{\"work_revision\":1}' ;;",
+        &format!(
+            "*' why '*) echo 1 >> '{c}'; if [ \"$(wc -l < '{c}')\" -ge 3 ]; then touch '{m}'; sleep 15; fi; echo '{{\"work_revision\":1}}' ;;",
+            c = why_cnt.display(),
+            m = recheck_marker.display(),
+        ),
+    );
+    assert_ne!(patched, orig_tix);
+    fs::write(&tix_script, patched).unwrap();
+    let remote_cmd = format!(
+        "{} devcontainer receipt execute --config-dir {}",
+        env!("CARGO_BIN_EXE_tix"),
+        fx.root.display()
+    );
+    fx.install("podman", "cat >/dev/null");
+    fx.install("ssh", "shift $(($# - 1)); exec sh -c \"$1\"");
+    fx.write_policy(&fx.policy, "claude", "opus", json!({}));
+    let child = Command::new(env!("CARGO_BIN_EXE_tix"))
+        .args([
+            "devcontainer",
+            "subscription",
+            "--ticket",
+            &fx.task,
+            "--model",
+            "opus",
+            "--require-receipt",
+            "--policy",
+            fx.policy.to_str().unwrap(),
+            "--host",
+            "worker",
+            "--image",
+            &fx.image,
+            "--ssh-config",
+            "private-config",
+            "--source-dir",
+            fx.source_dir.to_str().unwrap(),
+            "--remote-receipt-cmd",
+            &remote_cmd,
+            "test_sample.py",
+        ])
+        .env("PATH", &p)
+        .process_group(0)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    for _ in 0..150 {
+        if recheck_marker.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(recheck_marker.exists(), "final recheck never started");
+    unsafe {
+        libc::kill(-(child.id() as libc::pid_t), libc::SIGTERM);
+    }
+    let out = child.wait_with_output().unwrap();
+    fx.assert_denied(&out, "interrupted");
+    assert!(
+        !String::from_utf8_lossy(&out.stderr).contains("claim_recheck_failed"),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    fs::write(&tix_script, &orig_tix).unwrap();
+
+    // 4. Stale allocation: >15s between probe finish and claim recheck returns `stale`.
+    let stale_marker = fx.root.join("ran-stale");
+    let stale_body = format!("#!/bin/sh\ntouch '{}'\n", stale_marker.display());
+    let stale_path = helper_dir.join("stale-helper");
+    fs::write(&stale_path, &stale_body).unwrap();
+    fs::set_permissions(&stale_path, fs::Permissions::from_mode(0o700)).unwrap();
+    let stale_dig = hex::encode(Sha256::digest(stale_body.as_bytes()));
+    fx.install(
+        "codex",
+        "if [ \"$1\" = login ]; then echo 'Logged in using ChatGPT'; exit; fi\nprintf 'model: chosen\\n' >&2; echo READY",
+    );
+    fx.write_policy(
+        &fx.policy,
+        "codex",
+        "chosen",
+        json!({
+            "provisioner": stale_path.canonicalize().unwrap().to_str().unwrap(),
+            "sha256": stale_dig,
+        }),
+    );
+    let why_cnt2 = fx.root.join("stale-why-cnt");
+    let patched2 = orig_tix.replace(
+        "*' why '*) echo '{\"work_revision\":1}' ;;",
+        &format!(
+            "*' why '*) echo 1 >> '{c}'; if [ \"$(wc -l < '{c}')\" -ge 2 ]; then sleep 16; fi; echo '{{\"work_revision\":1}}' ;;",
+            c = why_cnt2.display(),
+        ),
+    );
+    assert_ne!(patched2, orig_tix);
+    fs::write(&tix_script, patched2).unwrap();
+    let stale_out = tix(
+        &[
+            "devcontainer",
+            "subscription",
+            "--ticket",
+            &fx.task,
+            "--model",
+            "chosen",
+            "--policy",
+            fx.policy.to_str().unwrap(),
+            "--allocate",
+        ],
+        &[("PATH", &p)],
+        None,
+    );
+    fx.assert_denied(&stale_out, "stale");
+    assert!(!fx.root.join("ran-stale").exists());
+}

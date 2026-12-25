@@ -53,6 +53,44 @@ extern "C" fn handle_interrupt(_sig: libc::c_int) {
     INTERRUPTED.store(true, Ordering::SeqCst);
 }
 
+struct InterruptGuard {
+    old_int: libc::sigaction,
+    old_term: libc::sigaction,
+    old_hup: libc::sigaction,
+}
+
+impl InterruptGuard {
+    fn install() -> Self {
+        INTERRUPTED.store(false, Ordering::SeqCst);
+        let mut old_int: libc::sigaction = unsafe { std::mem::zeroed() };
+        let mut old_term: libc::sigaction = unsafe { std::mem::zeroed() };
+        let mut old_hup: libc::sigaction = unsafe { std::mem::zeroed() };
+        let mut sa: libc::sigaction = unsafe { std::mem::zeroed() };
+        sa.sa_sigaction = handle_interrupt as *const () as libc::sighandler_t;
+        unsafe {
+            libc::sigemptyset(&mut sa.sa_mask);
+            libc::sigaction(libc::SIGINT, &sa, &mut old_int);
+            libc::sigaction(libc::SIGTERM, &sa, &mut old_term);
+            libc::sigaction(libc::SIGHUP, &sa, &mut old_hup);
+        }
+        Self {
+            old_int,
+            old_term,
+            old_hup,
+        }
+    }
+}
+
+impl Drop for InterruptGuard {
+    fn drop(&mut self) {
+        unsafe {
+            libc::sigaction(libc::SIGINT, &self.old_int, std::ptr::null_mut());
+            libc::sigaction(libc::SIGTERM, &self.old_term, std::ptr::null_mut());
+            libc::sigaction(libc::SIGHUP, &self.old_hup, std::ptr::null_mut());
+        }
+    }
+}
+
 #[derive(clap::Subcommand)]
 pub enum DevcontainerCommand {
     /// Run a local subscription preflight, proposal, allocation, or remote test pilot
@@ -395,10 +433,10 @@ fn kill_pg(pgid: libc::pid_t) {
 fn create_private_dir_all(path: &Path) -> io::Result<()> {
     let mut missing = Vec::new();
     let mut cur = path;
-    while !cur.exists() {
+    while !cur.as_os_str().is_empty() && !cur.exists() {
         missing.push(cur);
         match cur.parent() {
-            Some(p) if p != cur => cur = p,
+            Some(p) if p != cur && !p.as_os_str().is_empty() => cur = p,
             _ => break,
         }
     }
@@ -937,18 +975,6 @@ fn run_allocate(ticket: &str, model: &str, policy: &Map<String, Value>) -> Resul
         .map_err(|_| "helper_failed".to_owned())?;
     let fd = script.as_raw_fd();
     let env_map = model_env()?;
-    INTERRUPTED.store(false, Ordering::SeqCst);
-    let mut old_term: libc::sigaction = unsafe { std::mem::zeroed() };
-    let mut old_hup: libc::sigaction = unsafe { std::mem::zeroed() };
-    let mut old_int: libc::sigaction = unsafe { std::mem::zeroed() };
-    let mut new_sa: libc::sigaction = unsafe { std::mem::zeroed() };
-    new_sa.sa_sigaction = handle_interrupt as *const () as libc::sighandler_t;
-    unsafe {
-        libc::sigemptyset(&mut new_sa.sa_mask);
-        libc::sigaction(libc::SIGTERM, &new_sa, &mut old_term);
-        libc::sigaction(libc::SIGHUP, &new_sa, &mut old_hup);
-        libc::sigaction(libc::SIGINT, &new_sa, &mut old_int);
-    }
     let outcome = (|| -> Result<i32, String> {
         if INTERRUPTED.load(Ordering::SeqCst) {
             return Err("helper_interrupted".to_owned());
@@ -972,37 +998,36 @@ fn run_allocate(ticket: &str, model: &str, policy: &Map<String, Value>) -> Resul
                 Ok(())
             });
         }
-        let mut child = cmd.spawn().map_err(|_| "helper_failed".to_owned())?;
-        let pid = child.id() as libc::pid_t;
-        let deadline = Instant::now() + Duration::from_secs(180);
-        let status_res = loop {
-            if INTERRUPTED.load(Ordering::SeqCst) {
-                break Err("helper_interrupted".to_owned());
-            }
-            match child.try_wait() {
-                Ok(Some(st)) => break Ok(st.code().unwrap_or(1)),
-                Ok(None) if Instant::now() >= deadline => break Err("helper_timeout".to_owned()),
-                Ok(None) => thread::sleep(Duration::from_millis(50)),
-                Err(_) => break Err("helper_failed".to_owned()),
-            }
-        };
-        let kill_rc = unsafe { libc::kill(-pid, libc::SIGKILL) };
-        if kill_rc != 0 && child.try_wait().ok().flatten().is_none() {
-            let _ = child.kill();
-        }
-        let _ = child.wait();
-        status_res
+        wait_helper_with_timeout(cmd, Duration::from_secs(180))
     })();
-    unsafe {
-        libc::sigaction(libc::SIGTERM, &old_term, std::ptr::null_mut());
-        libc::sigaction(libc::SIGHUP, &old_hup, std::ptr::null_mut());
-        libc::sigaction(libc::SIGINT, &old_int, std::ptr::null_mut());
-    }
     let code = outcome?;
     if code != 0 {
         return Err("helper_failed".to_owned());
     }
     Ok(())
+}
+
+fn wait_helper_with_timeout(mut cmd: Command, timeout: Duration) -> Result<i32, String> {
+    let mut child = cmd.spawn().map_err(|_| "helper_failed".to_owned())?;
+    let pid = child.id() as libc::pid_t;
+    let deadline = Instant::now() + timeout;
+    let status_res = loop {
+        if INTERRUPTED.load(Ordering::SeqCst) {
+            break Err("helper_interrupted".to_owned());
+        }
+        match child.try_wait() {
+            Ok(Some(st)) => break Ok(st.code().unwrap_or(1)),
+            Ok(None) if Instant::now() >= deadline => break Err("helper_timeout".to_owned()),
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(_) => break Err("helper_failed".to_owned()),
+        }
+    };
+    let kill_rc = unsafe { libc::kill(-pid, libc::SIGKILL) };
+    if kill_rc != 0 && child.try_wait().ok().flatten().is_none() {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    status_res
 }
 
 fn bounded_exchange(
@@ -1380,17 +1405,7 @@ fn run_subscription(args: &SubscriptionArgs) -> Result<(), (u8, String)> {
     let slot_path = PathBuf::from(pw.dir).join(".local/state/tixology/subscription.slots");
     let _slot = lock_task_slot(&slot_path, policy).map_err(|r| subscription_fail(&r))?;
 
-    if !args.allocate {
-        INTERRUPTED.store(false, Ordering::SeqCst);
-        let mut sa: libc::sigaction = unsafe { std::mem::zeroed() };
-        sa.sa_sigaction = handle_interrupt as *const () as libc::sighandler_t;
-        unsafe {
-            libc::sigemptyset(&mut sa.sa_mask);
-            libc::sigaction(libc::SIGHUP, &sa, std::ptr::null_mut());
-            libc::sigaction(libc::SIGTERM, &sa, std::ptr::null_mut());
-            libc::sigaction(libc::SIGINT, &sa, std::ptr::null_mut());
-        }
-    }
+    let _sig = InterruptGuard::install();
 
     if args.allocate {
         run_allocate(&args.ticket, &args.model, policy).map_err(|r| subscription_fail(&r))?;
@@ -1461,6 +1476,7 @@ fn run_subscription(args: &SubscriptionArgs) -> Result<(), (u8, String)> {
 }
 
 fn run_prepare_policy(args: &PreparePolicyArgs) -> Result<(), (u8, String)> {
+    let _sig = InterruptGuard::install();
     let mut rec = fetch_claim_record(&args.ticket).map_err(|r| (2, r))?;
     rec.insert("provider".to_owned(), json!(args.provider));
     rec.insert("model".to_owned(), json!(args.model));
@@ -1493,6 +1509,7 @@ fn run_prepare_policy(args: &PreparePolicyArgs) -> Result<(), (u8, String)> {
 }
 
 fn run_receipt(cmd: &ReceiptCommand) -> Result<(), (u8, String)> {
+    let _sig = InterruptGuard::install();
     match cmd {
         ReceiptCommand::Execute {
             mode,
@@ -1626,6 +1643,12 @@ fn run_receipt(cmd: &ReceiptCommand) -> Result<(), (u8, String)> {
             }
             let sign_deadline = Instant::now() + Duration::from_secs(5);
             let sign_status = loop {
+                if INTERRUPTED.load(Ordering::SeqCst) {
+                    kill_pg(sc_pgid);
+                    let _ = sc.kill();
+                    let _ = sc.wait();
+                    return Err((1, "interrupted".to_owned()));
+                }
                 match sc
                     .try_wait()
                     .map_err(|_| (1, "receipt_sign_failed".to_owned()))?
@@ -1702,6 +1725,15 @@ fn run_receipt(cmd: &ReceiptCommand) -> Result<(), (u8, String)> {
 }
 
 fn run_harness(cmd: &HarnessCommand) -> Result<(), (u8, String)> {
+    let _sig = InterruptGuard::install();
+    let runner = SystemProcessRunner::with_interrupt(&INTERRUPTED);
+    let map_err = |e: tixology_plugin_sdk::PluginError| {
+        if e.code == "process_interrupted" {
+            (2, "interrupted".to_owned())
+        } else {
+            (2, e.code)
+        }
+    };
     match cmd {
         HarnessCommand::ClaudeTurn { model } => {
             let mut prompt = Vec::new();
@@ -1709,14 +1741,8 @@ fn run_harness(cmd: &HarnessCommand) -> Result<(), (u8, String)> {
                 .read_to_end(&mut prompt)
                 .map_err(|_| (2, "turn_failed".to_owned()))?;
             let env_map = model_env().map_err(|r| (2, r))?;
-            let out = run_claude_native_turn(
-                &SystemProcessRunner::default(),
-                "claude",
-                model,
-                &prompt,
-                &env_map,
-            )
-            .map_err(|e| (2, e.code))?;
+            let out = run_claude_native_turn(&runner, "claude", model, &prompt, &env_map)
+                .map_err(map_err)?;
             io::stdout()
                 .write_all(&out)
                 .map_err(|_| (1, "turn_failed".to_owned()))?;
@@ -1728,8 +1754,7 @@ fn run_harness(cmd: &HarnessCommand) -> Result<(), (u8, String)> {
             if env_map.get("HOME").map(String::as_str) != Some(pw.dir.as_str()) {
                 return Err((2, "native_probe_failed".to_owned()));
             }
-            run_agy_readiness_probe(&SystemProcessRunner::default(), "agy", model, &env_map)
-                .map_err(|e| (2, e.code))?;
+            run_agy_readiness_probe(&runner, "agy", model, &env_map).map_err(map_err)?;
             Ok(())
         }
         HarnessCommand::AgyTurn { model } => {
@@ -1742,14 +1767,8 @@ fn run_harness(cmd: &HarnessCommand) -> Result<(), (u8, String)> {
             if env_map.get("HOME").map(String::as_str) != Some(pw.dir.as_str()) {
                 return Err((2, "turn_failed".to_owned()));
             }
-            let out = run_agy_orchestrator_turn(
-                &SystemProcessRunner::default(),
-                "agy",
-                model,
-                &prompt,
-                &env_map,
-            )
-            .map_err(|e| (2, e.code))?;
+            let out = run_agy_orchestrator_turn(&runner, "agy", model, &prompt, &env_map)
+                .map_err(map_err)?;
             io::stdout()
                 .write_all(&out)
                 .map_err(|_| (1, "turn_failed".to_owned()))?;
@@ -1799,9 +1818,12 @@ fn run_placement(cmd: &PlacementCommand) -> Result<(), (u8, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::create_private_dir_all;
+    use super::{create_private_dir_all, wait_helper_with_timeout};
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::process::CommandExt;
+    use std::process::Command;
+    use std::time::Duration;
 
     #[test]
     fn create_private_dir_all_does_not_chmod_existing_parents() {
@@ -1827,5 +1849,13 @@ mod tests {
             fs::metadata(&nested).unwrap().permissions().mode() & 0o777,
             0o700
         );
+    }
+
+    #[test]
+    fn wait_helper_with_timeout_returns_helper_timeout_and_kills_group() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args(["-c", "sleep 10"]).process_group(0);
+        let err = wait_helper_with_timeout(cmd, Duration::from_millis(150)).unwrap_err();
+        assert_eq!(err, "helper_timeout");
     }
 }

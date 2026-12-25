@@ -13,7 +13,10 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -39,9 +42,12 @@ use tixology_plugin_cloud_cloudflare::{
 use tixology_plugin_sdk::{PluginError, PluginErrorKind};
 
 const OFFICIAL_GRAPHQL_URL: &str = "https://api.cloudflare.com/client/v4/graphql";
+const CLEANUP_TIMEOUT: Duration = Duration::from_secs(10);
 static CF_INTERRUPTED: AtomicBool = AtomicBool::new(false);
+static CF_INTERRUPT_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 extern "C" fn handle_cf_interrupt(_sig: libc::c_int) {
+    CF_INTERRUPT_COUNT.fetch_add(1, Ordering::SeqCst);
     CF_INTERRUPTED.store(true, Ordering::SeqCst);
 }
 
@@ -56,10 +62,10 @@ fn cf_interrupted_err() -> PluginError {
 fn create_private_dir_all(path: &Path) -> io::Result<()> {
     let mut missing = Vec::new();
     let mut cur = path;
-    while !cur.exists() {
+    while !cur.as_os_str().is_empty() && !cur.exists() {
         missing.push(cur);
         match cur.parent() {
-            Some(p) if p != cur => cur = p,
+            Some(p) if p != cur && !p.as_os_str().is_empty() => cur = p,
             _ => break,
         }
     }
@@ -268,7 +274,42 @@ fn run_cf(
     token: Option<&str>,
     missing_bucket: bool,
 ) -> Result<Option<Value>, PluginError> {
-    run_cf_inner(args, account, token, missing_bucket, true)
+    run_cf_inner(args, account, token, missing_bucket, true, None)
+}
+
+fn spawn_accumulating_reader<R: Read + Send + 'static>(
+    mut reader: Option<R>,
+) -> (Arc<Mutex<Vec<u8>>>, std::sync::mpsc::Receiver<()>) {
+    let buf = Arc::new(Mutex::new(Vec::new()));
+    let writer = buf.clone();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        if let Some(r) = &mut reader {
+            let mut chunk = [0u8; 8192];
+            loop {
+                match r.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        let mut guard = writer.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.extend_from_slice(&chunk[..n]);
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                }
+            }
+        }
+        let _ = done_tx.send(());
+    });
+    (buf, done_rx)
+}
+
+fn drain_accumulated(
+    buf: &Arc<Mutex<Vec<u8>>>,
+    done_rx: &std::sync::mpsc::Receiver<()>,
+    grace: Duration,
+) -> Vec<u8> {
+    let _ = done_rx.recv_timeout(grace);
+    buf.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 fn run_cf_inner(
@@ -277,6 +318,7 @@ fn run_cf_inner(
     token: Option<&str>,
     missing_bucket: bool,
     honor_interrupt: bool,
+    timeout: Option<Duration>,
 ) -> Result<Option<Value>, PluginError> {
     if honor_interrupt && CF_INTERRUPTED.load(Ordering::SeqCst) {
         return Err(cf_interrupted_err());
@@ -327,24 +369,9 @@ fn run_cf_inner(
             }
         })?;
     let pgid = child.id() as libc::pid_t;
-    let mut out_pipe = child.stdout.take();
-    let mut err_pipe = child.stderr.take();
-    let (out_tx, out_rx) = std::sync::mpsc::channel();
-    let (err_tx, err_rx) = std::sync::mpsc::channel();
-    thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(r) = &mut out_pipe {
-            let _ = r.read_to_end(&mut buf);
-        }
-        let _ = out_tx.send(buf);
-    });
-    thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(r) = &mut err_pipe {
-            let _ = r.read_to_end(&mut buf);
-        }
-        let _ = err_tx.send(buf);
-    });
+    let (out_buf, out_rx) = spawn_accumulating_reader(child.stdout.take());
+    let (err_buf, err_rx) = spawn_accumulating_reader(child.stderr.take());
+    let deadline = timeout.map(|d| Instant::now() + d);
     let status = loop {
         if honor_interrupt && CF_INTERRUPTED.load(Ordering::SeqCst) {
             unsafe {
@@ -353,6 +380,29 @@ fn run_cf_inner(
             let _ = child.kill();
             let _ = child.wait();
             return Err(cf_interrupted_err());
+        }
+        if !honor_interrupt && timeout.is_some() && CF_INTERRUPT_COUNT.load(Ordering::SeqCst) >= 2 {
+            // A second interrupt while cleanup is running lets the operator escape.
+            unsafe {
+                libc::kill(-pgid, libc::SIGKILL);
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(cf_interrupted_err());
+        }
+        if let Some(dl) = deadline
+            && Instant::now() >= dl
+        {
+            unsafe {
+                libc::kill(-pgid, libc::SIGKILL);
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(PluginError::new(
+                PluginErrorKind::Timeout,
+                "cf_timeout",
+                "Cloudflare CLI request timed out",
+            ));
         }
         match child.try_wait() {
             Ok(Some(st)) => break st,
@@ -371,12 +421,8 @@ fn run_cf_inner(
             }
         }
     };
-    let stdout_bytes = out_rx
-        .recv_timeout(Duration::from_secs(2))
-        .unwrap_or_default();
-    let stderr_bytes = err_rx
-        .recv_timeout(Duration::from_secs(2))
-        .unwrap_or_default();
+    let stdout_bytes = drain_accumulated(&out_buf, &out_rx, Duration::from_secs(1));
+    let stderr_bytes = drain_accumulated(&err_buf, &err_rx, Duration::from_secs(1));
     if !status.success() {
         let detail = String::from_utf8_lossy(&stderr_bytes);
         if missing_bucket && detail.contains("[10006]") && detail.contains("404 Not Found") {
@@ -588,7 +634,8 @@ impl CloudflareTokenApi for CfTokenApi {
                 "failed to encode token policies",
             )
         })?;
-        let val = run_cf(
+        // Run create without aborting mid-flight so a created token's ID is never dropped.
+        let val = run_cf_inner(
             &[
                 "accounts",
                 "tokens",
@@ -601,6 +648,8 @@ impl CloudflareTokenApi for CfTokenApi {
             Some(account),
             None,
             false,
+            false,
+            None,
         )?
         .ok_or_else(|| {
             PluginError::new(
@@ -629,13 +678,14 @@ impl CloudflareTokenApi for CfTokenApi {
         account: &str,
         token_id: &str,
     ) -> Result<Option<String>, PluginError> {
-        // Cleanup runs even after an operator interrupt so newly created tokens are revoked.
+        // Cleanup runs even after the first operator interrupt, bounded by CLEANUP_TIMEOUT.
         let res = run_cf_inner(
             &["accounts", "tokens", "delete", token_id, "--force"],
             Some(account),
             None,
             false,
             false,
+            Some(CLEANUP_TIMEOUT),
         )?;
         Ok(res.and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_owned)))
     }
@@ -647,6 +697,7 @@ impl CloudflareTokenApi for CfTokenApi {
             None,
             false,
             false,
+            Some(CLEANUP_TIMEOUT),
         )?
         .is_some())
     }
@@ -928,11 +979,45 @@ fn verify_r2(account: &str, bucket: &str, keys: &R2Credentials) -> Result<(), Pl
 fn prompt_line(prompt: &str) -> Result<String, String> {
     print!("{prompt}");
     io::stdout().flush().map_err(|e| e.to_string())?;
-    let mut line = String::new();
-    io::stdin()
-        .read_line(&mut line)
-        .map_err(|e| e.to_string())?;
-    Ok(line.trim().to_owned())
+    let mut bytes = Vec::new();
+    let fd = io::stdin().as_raw_fd();
+    loop {
+        if CF_INTERRUPTED.load(Ordering::SeqCst) {
+            return Err(cf_interrupted_err().message);
+        }
+        let mut pfd = libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let prc = unsafe { libc::poll(&mut pfd, 1, 100) };
+        if prc < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(err.to_string());
+        }
+        if prc == 0 {
+            continue;
+        }
+        let mut ch = 0u8;
+        let n = unsafe { libc::read(fd, (&mut ch as *mut u8).cast(), 1) };
+        if n < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(err.to_string());
+        }
+        if n == 0 || ch == b'\n' {
+            break;
+        }
+        bytes.push(ch);
+    }
+    String::from_utf8(bytes)
+        .map(|s| s.trim().to_owned())
+        .map_err(|e| e.to_string())
 }
 
 fn run_discover(
@@ -1106,6 +1191,9 @@ fn run_discover(
         validate_bucket_name(bucket.as_deref().unwrap()).map_err(|e| e.message)?;
     }
 
+    if CF_INTERRUPTED.load(Ordering::SeqCst) {
+        return Err(cf_interrupted_err().message);
+    }
     if !changes.is_empty() || !env_path.exists() {
         save_env_atomic(env_path, raw, &changes)?;
     }
@@ -1160,6 +1248,7 @@ fn fetch_permission_groups(
 
 fn run_credentials(cmd: &CredentialsCommand) -> Result<(), String> {
     CF_INTERRUPTED.store(false, Ordering::SeqCst);
+    CF_INTERRUPT_COUNT.store(0, Ordering::SeqCst);
     let mut old_int: libc::sigaction = unsafe { std::mem::zeroed() };
     let mut old_term: libc::sigaction = unsafe { std::mem::zeroed() };
     let mut old_hup: libc::sigaction = unsafe { std::mem::zeroed() };
@@ -1272,6 +1361,9 @@ fn run_credentials_inner(cmd: &CredentialsCommand) -> Result<(), String> {
                 "Tixology local Terraform",
                 &grants,
                 |token| {
+                    if CF_INTERRUPTED.load(Ordering::SeqCst) {
+                        return Err(cf_interrupted_err());
+                    }
                     verify_identity(&account, token)?;
                     if CF_INTERRUPTED.load(Ordering::SeqCst) {
                         return Err(cf_interrupted_err());
@@ -1336,6 +1428,9 @@ fn run_credentials_inner(cmd: &CredentialsCommand) -> Result<(), String> {
                 &format!("Tixology state {bucket}"),
                 &grants,
                 |token| {
+                    if CF_INTERRUPTED.load(Ordering::SeqCst) {
+                        return Err(cf_interrupted_err());
+                    }
                     let keys = derive_r2_credentials(token)?;
                     verify_r2(&account, &bucket, &keys)?;
                     if CF_INTERRUPTED.load(Ordering::SeqCst) {

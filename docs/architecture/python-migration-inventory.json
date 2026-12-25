@@ -422,9 +422,9 @@
       "directory_group": ".devcontainer/tix-worker",
       "lines": 62,
       "classification": "test-only-harness",
-      "target": "crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity)",
+      "target": "crates/plugin-sandbox-devcontainer tests (retained alongside surviving scripts)",
       "owner_task": "RCP-11",
-      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
+      "rationale": "Test-only unit/dispatch harness for surviving tix-worker scripts; never invoked in production runtime. pcr-04-cloud-sandbox-cli-wrappers retired placement/receipt/subscription and kept this suite for surviving files.",
       "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
       "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
     },
@@ -433,9 +433,9 @@
       "directory_group": ".devcontainer/tix-worker",
       "lines": 36,
       "classification": "test-only-harness",
-      "target": "crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity)",
+      "target": "crates/plugin-sandbox-devcontainer tests (retained alongside surviving scripts)",
       "owner_task": "RCP-11",
-      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
+      "rationale": "Test-only unit/dispatch harness for surviving tix-worker scripts; never invoked in production runtime. pcr-04-cloud-sandbox-cli-wrappers retired placement/receipt/subscription and kept this suite for surviving files.",
       "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
       "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
     },
@@ -444,7 +444,7 @@
       "directory_group": ".devcontainer/tix-worker",
       "lines": 166,
       "classification": "test-only-harness",
-      "target": "crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity)",
+      "target": "crates/plugin-sandbox-devcontainer tests (retained alongside surviving scripts)",
       "owner_task": "RCP-11",
       "rationale": "Test-only unit suite covering retained .devcontainer/tix-worker/harness.py; never invoked in production runtime (tests importing retired placement.py and subscription.py were removed and ported to crates/cli/tests/devcontainer_ops.rs).",
       "follow_up_task": "pcr-03-native-pool-hourly-cli",
@@ -455,7 +455,7 @@
       "directory_group": ".devcontainer/tix-worker",
       "lines": 61,
       "classification": "test-only-harness",
-      "target": "crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity)",
+      "target": "crates/plugin-sandbox-devcontainer tests (retained alongside surviving scripts)",
       "owner_task": "RCP-11",
       "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime."
     },
@@ -867,7 +867,7 @@
       "directory_group": "deploy/cloudflare",
       "lines": 373,
       "classification": "test-only-harness",
-      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity)",
+      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending full Rust parity)",
       "owner_task": "RCP-11",
       "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
     },
@@ -876,7 +876,7 @@
       "directory_group": "deploy/cloudflare",
       "lines": 101,
       "classification": "test-only-harness",
-      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity)",
+      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending full Rust parity)",
       "owner_task": "RCP-11",
       "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
     },
@@ -885,7 +885,7 @@
       "directory_group": "deploy/cloudflare",
       "lines": 768,
       "classification": "test-only-harness",
-      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity)",
+      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending full Rust parity)",
       "owner_task": "RCP-11",
       "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
     },
@@ -894,7 +894,7 @@
       "directory_group": "deploy/cloudflare",
       "lines": 375,
       "classification": "test-only-harness",
-      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity)",
+      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending full Rust parity)",
       "owner_task": "RCP-11",
       "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
     },
@@ -903,7 +903,7 @@
       "directory_group": "deploy/cloudflare",
       "lines": 137,
       "classification": "test-only-harness",
-      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity)",
+      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending full Rust parity)",
       "owner_task": "RCP-11",
       "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
     },
@@ -912,7 +912,7 @@
       "directory_group": "deploy/cloudflare",
       "lines": 169,
       "classification": "test-only-harness",
-      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity)",
+      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending full Rust parity)",
       "owner_task": "RCP-11",
       "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
     },
