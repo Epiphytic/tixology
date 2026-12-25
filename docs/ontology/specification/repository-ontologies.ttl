@@ -339,7 +339,7 @@ tx:repositoryDevPublicationBatch a tx:Capability ;
 
 tx:rustCliPlatformArchitecture a tx:Capability ;
     rdfs:label "Ratified Python-to-Rust migration inventory and modular Rust/WASM/plugin architecture" ;
-    rdfs:comment "RCP-01 inventories all 210 tracked non-QA Python files (63,463 lines) at baseline 0890262254ee75326bd3cd847255fb1b216b4a2e into four classes: modular-rust-crate (139), wasm-shared-crate (7), external-schema-config (0), and test-only-harness (64). The ratified architecture defines four strict crate layers plus portable server core crates/domain and crates/ticket-archive (native + WASM): Layer 1 WASM-shared pure crates (root tixology, crates/config-core, crates/plugin-sdk, crates/turn-policy alongside existing crates/identity, crates/ontology, crates/code-search, crates/workflow) shared with crates/dashboard-web via wasm32-unknown-unknown; Layer 2 native runtime/ops crates (crates/turn-runtime, crates/ci-ops, crates/ontology-ops, crates/pool-ops, crates/agent-*); Layer 3 uniform plugin adapters across harnesses (agy, claude, codex, opencode), clouds (gcp, cloudflare), sandboxes (devcontainer, localvm, kubernetes), and bridges (github-events, beads-sync, queue-watcher); and Layer 4 thin entrypoints/servers (crates/cli, crates/dashboard-web, crates/worker, crates/native, crates/workflow-lean). Central configuration uses .tixology/config.toml plus external versioned schemas. Ticket review converges onto the unified configurable listener engine (RCP-13, plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33) with deterministic signed verdicts and invocation metadata. Lean 4 ontology-to-code drift proofs extend crates/workflow-lean (RCP-04, RCP-12). RCP-01 through RCP-04 are implemented; RCP-05 through RCP-13 remain planned." ;
+    rdfs:comment "RCP-01 inventories all 210 tracked non-QA Python files (63,463 lines) at baseline 0890262254ee75326bd3cd847255fb1b216b4a2e into four classes: modular-rust-crate (139), wasm-shared-crate (7), external-schema-config (0), and test-only-harness (64). The ratified architecture defines four strict crate layers plus portable server core crates/domain and crates/ticket-archive (native + WASM): Layer 1 WASM-shared pure crates (root tixology, crates/config-core, crates/plugin-sdk, crates/turn-policy alongside existing crates/identity, crates/ontology, crates/code-search, crates/workflow) shared with crates/dashboard-web via wasm32-unknown-unknown; Layer 2 native runtime/ops crates (crates/turn-runtime, crates/ci-ops, crates/ontology-ops, crates/pool-ops, crates/agent-*); Layer 3 uniform plugin adapters across harnesses (agy, claude, codex, opencode), clouds (gcp, cloudflare), sandboxes (devcontainer, localvm, kubernetes), and bridges (github-events, beads-sync, queue-watcher); and Layer 4 thin entrypoints/servers (crates/cli, crates/dashboard-web, crates/worker, crates/native, crates/workflow-lean). Central configuration uses .tixology/config.toml plus external versioned schemas. Ticket review converges onto the unified configurable listener engine (RCP-13, plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33) with deterministic signed verdicts and invocation metadata. Lean 4 ontology-to-code drift proofs extend crates/workflow-lean (RCP-04, RCP-12). RCP-01 through RCP-04 and RCP-07 are implemented; RCP-05, RCP-06, and RCP-08 through RCP-13 remain planned." ;
     tx:partOf tx:repositoryOntologies ;
     rdfs:seeAlso tx:cli,
         tx:portableDashboardBrowserClient,
@@ -445,3 +445,56 @@ tx:leanOntologyDriftGate a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/ontology_drift.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:cloudAndSandboxPlugins a tx:Capability ;
+    rdfs:label "Unified cloud and sandbox plugin adapters behind plugin-sdk and central configuration" ;
+    rdfs:comment "Layer 3 crates crates/plugin-cloud-gcp, crates/plugin-cloud-cloudflare, crates/plugin-sandbox-devcontainer, crates/plugin-sandbox-localvm, and crates/plugin-sandbox-kubernetes implement TixPlugin, CloudPlugin or SandboxPlugin, and ConformanceHooks behind crates/plugin-sdk. Manifests, Draft 2020-12 subset schemas, and 8-scenario conformance descriptors reside under plugins/cloud/{gcp,cloudflare}/ and plugins/sandbox/{devcontainer,localvm,kubernetes}/. Skill files are omitted until RCP-10. Central configuration (schemas/central-config/v1/schema.json) pins provider identity, GCP project/region/zone/connection, Cloudflare account_ref/worker_name, sandbox image_digest, devcontainer resource limits and network allowlist, LocalVM profile, and Kubernetes namespace/context; per-workload ephemeral runtime parameters (machine tables, cost bounds, concurrency, image paths, service accounts, expiry windows) are caller-supplied and validated via agent-cloud, agent-localvm, and agent-kubernetes Definition::digest(). GcpPlugin::with_session delegates to GcpComputeSession (tixology-agent-cloud::Cloud<Compute<T>>) with shared readiness/stopped/config-match guards across resolve_placement and apply_effect. crates/agent-localvm/src/adapter.rs applies MAX_CREATE_TIMEOUT = 120s strictly for Effect::Create while preserving MAX_TIMEOUT = 5s for non-create effects. LocalVmSessionBackend calls LocalVm::prepare(), uses an injectable clock and configurable boot timeout, enforces image/profile matching, records inconclusive timed-out creates as UncertainCreateReason::TimeoutAdoptable { revision, image_digest, profile } so retries adopt a ready guest discovered via reconcile_create only on exact revision, image_digest, and profile match (disposing mismatched or MustDispose guests instead), retains tracked op-to-guest mappings across failed disposals, and still invokes Destroy after a failed drain so lost delete replies and drained orphans reconcile cleanly. KubernetesSessionBackend uses an injectable clock, enforces namespace/image matching, attempts stop and scope revocation before Delete (still invoking Destroy on failure so lost delete replies reconcile cleanly), and reconciles uncertain creates via observe. DevcontainerPlugin provides SystemPodmanBackend invoking podman without a spurious '--' exec arg, with deterministic container naming/labels, incremental Arc<Mutex<Vec<u8>>> pipe draining preserving partial output past post-exit grace windows, empty-ID uncertain-create tracking, inspect-based reconciliation after any failed start_container, and persistent uncertain_creates rechecked on retry and shutdown after timeouts. All three sandbox adapters enforce preflight-approved revisions (including required resource limits and permission-aligned network modes in preflight), reject replay across mismatched revisions/specs, allow teardown at the handle's recorded revision, track uncertain creates and malformed-ID cleanup failures in leaked_resources(), and treat every exec Timeout (retryable or not) as unknown outcome refusing blind retry. Runtime helpers ported from deploy/cloudflare/ and .devcontainer/ keep Python parity (including ASCII-escaped task lock offset encoding, --timeout=120 receipts, prebuild receipt image_id/hash checks, blank .env handling, redacting credential Debug impls, non-string policy mode rejection, and GraphQL timestamp validation) while keeping Python scripts compatible until RCP-11. crates/cli wires register_builtin_cloud_and_sandbox_plugins as fallback when plugins/ is absent and rejects unusable placeholder values in tix plugin resolve. Wired into qa/ci_qualification.py, .github/scripts/release.py, .github/scripts/test_release_inputs.py, and Makefile." ;
+    tx:partOf tx:rustCliPlatformArchitecture ;
+    rdfs:seeAlso tx:centralConfigurationSchema,
+        tx:unifiedPluginArchitectureSdk,
+        tx:leanOntologyDriftGate,
+        tx:cli ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/plugins/cloud/gcp/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/cloud/gcp/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/cloud/cloudflare/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/cloud/cloudflare/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/sandbox/devcontainer/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/sandbox/devcontainer/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/sandbox/localvm/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/sandbox/localvm/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/sandbox/kubernetes/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/sandbox/kubernetes/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-localvm/src/adapter.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-gcp/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-gcp/src/config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-gcp/src/adapter.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/src/config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/src/adapter.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/src/credentials.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/src/discovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/src/write_budget.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/src/bundle_dashboard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-devcontainer/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-devcontainer/src/config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-devcontainer/src/adapter.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-devcontainer/src/launch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-devcontainer/src/receipt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-devcontainer/src/subscription.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-devcontainer/src/prebuild.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-localvm/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-localvm/src/config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-localvm/src/adapter.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-kubernetes/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-kubernetes/src/config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-kubernetes/src/adapter.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/plugin_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-gcp/tests/conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/tests/conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-devcontainer/tests/conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-localvm/tests/conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-kubernetes/tests/conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/ontology_drift.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py> .

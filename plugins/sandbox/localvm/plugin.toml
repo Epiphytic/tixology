@@ -1,0 +1,35 @@
+schema_version = 1
+id = "localvm"
+kind = "sandbox"
+version = "0.1.0"
+display_name = "LocalVM Sandbox Plugin"
+description = "Unified sandbox adapter for ephemeral local virtual machines composing tixology-agent-localvm."
+platforms = ["macos", "linux"]
+capabilities = ["sandbox.prepare", "sandbox.exec", "sandbox.teardown", "preflight.check", "lifecycle.health"]
+conformance_dir = "conformance"
+ontology_capabilities = ["tx:cloudAndSandboxPlugins"]
+
+[entrypoint]
+crate = "tixology-plugin-sandbox-localvm"
+symbol = "register_plugin"
+execution_mode = "in_process"
+
+[permissions]
+filesystem = "workspace_write"
+network = "none"
+process_exec = true
+env_read = ["HOME", "PATH", "TMPDIR"]
+secret_scopes = ["secret://sandboxes/localvm"]
+
+[config]
+section = "sandboxes.localvm"
+required_keys = ["profile"]
+optional_keys = ["profiles"]
+secret_refs = []
+schema_path = "schema.json"
+
+[lifecycle]
+preflight_timeout_seconds = 30
+shutdown_timeout_seconds = 30
+supports_replay_idempotency = true
+supports_health_check = true

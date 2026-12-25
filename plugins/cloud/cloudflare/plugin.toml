@@ -1,0 +1,39 @@
+schema_version = 1
+id = "cloudflare"
+kind = "cloud"
+version = "0.1.0"
+display_name = "Cloudflare Provider Plugin"
+description = "Unified cloud adapter for Cloudflare account placement, credentials, discovery, write-budget analytics, and dashboard bundling."
+platforms = ["macos", "linux"]
+capabilities = ["cloud.provision", "cloud.credentials", "cloud.analytics", "placement.resolve", "preflight.check", "lifecycle.health"]
+conformance_dir = "conformance"
+ontology_capabilities = ["tx:cloudAndSandboxPlugins"]
+
+[entrypoint]
+crate = "tixology-plugin-cloud-cloudflare"
+symbol = "register_plugin"
+execution_mode = "in_process"
+
+[permissions]
+filesystem = "workspace_read"
+network = "outbound"
+process_exec = false
+env_read = []
+secret_scopes = ["secret://clouds/cloudflare"]
+
+[config]
+section = "clouds.cloudflare"
+required_keys = ["enabled", "account_ref"]
+optional_keys = ["worker_name", "profiles"]
+schema_path = "schema.json"
+
+[[config.secret_refs]]
+config_key = "account_ref"
+required = true
+default_ref = "secret://clouds/cloudflare/account"
+
+[lifecycle]
+preflight_timeout_seconds = 15
+shutdown_timeout_seconds = 15
+supports_replay_idempotency = true
+supports_health_check = true

@@ -19,7 +19,7 @@ BREAKING_FOOTER = re.compile(r"(?m)^BREAKING[ -]CHANGE: \S")
 # The crates have independent locks; only the CLI lock resolves this build.
 RELEASE_INPUTS = (
     "src", "crates/cli/src", "crates/identity/src", "crates/workflow/src",
-    "crates/code-search/Cargo.toml", "crates/code-search/src", "crates/config-core/Cargo.toml", "crates/config-core/src", "crates/plugin-sdk/Cargo.toml", "crates/plugin-sdk/src", "schemas",
+    "crates/code-search/Cargo.toml", "crates/code-search/src", "crates/config-core/Cargo.toml", "crates/config-core/src", "crates/plugin-sdk/Cargo.toml", "crates/plugin-sdk/src", "crates/plugin-cloud-gcp/Cargo.toml", "crates/plugin-cloud-gcp/src", "crates/plugin-cloud-cloudflare/Cargo.toml", "crates/plugin-cloud-cloudflare/src", "crates/plugin-sandbox-devcontainer/Cargo.toml", "crates/plugin-sandbox-devcontainer/src", "crates/plugin-sandbox-localvm/Cargo.toml", "crates/plugin-sandbox-localvm/src", "crates/plugin-sandbox-kubernetes/Cargo.toml", "crates/plugin-sandbox-kubernetes/src", "schemas", "plugins/cloud/gcp/plugin.toml", "plugins/cloud/gcp/schema.json", "plugins/cloud/cloudflare/plugin.toml", "plugins/cloud/cloudflare/schema.json", "plugins/sandbox/devcontainer/plugin.toml", "plugins/sandbox/devcontainer/schema.json", "plugins/sandbox/localvm/plugin.toml", "plugins/sandbox/localvm/schema.json", "plugins/sandbox/kubernetes/plugin.toml", "plugins/sandbox/kubernetes/schema.json",
     "crates/ontology/Cargo.toml", "crates/ontology/src",
     "crates/agent-transport/Cargo.toml", "crates/agent-transport/src",
     "integrations/agent-turn/plugin.json", "integrations/agent-turn/hooks/hooks.json",
@@ -28,7 +28,7 @@ RELEASE_INPUTS = (
     "crates/agentd/Cargo.toml", "crates/agentd/src",
     "crates/agent-host/Cargo.toml", "crates/agent-host/src",
     "crates/agent-journal/Cargo.toml", "crates/agent-journal/src",
-    "crates/agent-cloud/Cargo.toml", "crates/agent-cloud/src",
+    "crates/agent-cloud/Cargo.toml", "crates/agent-cloud/src", "crates/agent-localvm/Cargo.toml", "crates/agent-localvm/src", "crates/agent-kubernetes/Cargo.toml", "crates/agent-kubernetes/src",
     "crates/agent-provider/Cargo.toml", "crates/agent-provider/src",
     "crates/agent-upgrade/Cargo.toml", "crates/agent-upgrade/src",
     "crates/workflow/packages",  # included by crates/workflow/src/lib.rs

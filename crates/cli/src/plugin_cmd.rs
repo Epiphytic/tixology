@@ -4,10 +4,23 @@ use std::path::{Path, PathBuf};
 
 use tixology_config_core::{CliOverrides, native::load_workspace_config};
 use tixology_plugin_sdk::{
-    PLUGIN_MANIFEST_SCHEMA_JSON, PluginError, PluginErrorKind, PluginPlatform, StartupPolicy,
+    PLUGIN_MANIFEST_SCHEMA_JSON, PluginError, PluginErrorKind, PluginPlatform, PluginRegistry,
+    StartupPolicy,
     manifest::manifest_digest_sha256,
     native::{load_registry_from_dir, load_template_manifest},
 };
+
+/// Register the five built-in Layer 3 cloud and sandbox plugins.
+pub fn register_builtin_cloud_and_sandbox_plugins(
+    registry: &mut PluginRegistry,
+) -> Result<(), PluginError> {
+    tixology_plugin_cloud_gcp::register_plugin(registry)?;
+    tixology_plugin_cloud_cloudflare::register_plugin(registry)?;
+    tixology_plugin_sandbox_devcontainer::register_plugin(registry)?;
+    tixology_plugin_sandbox_localvm::register_plugin(registry)?;
+    tixology_plugin_sandbox_kubernetes::register_plugin(registry)?;
+    Ok(())
+}
 
 #[derive(clap::Subcommand)]
 pub enum PluginCommand {
@@ -51,6 +64,27 @@ pub enum PluginCommand {
         /// Path to plugins directory (defaults to plugins/)
         #[arg(long)]
         plugins_dir: Option<PathBuf>,
+        /// Emit canonical JSON output
+        #[arg(long)]
+        json: bool,
+    },
+    /// Resolve central configuration for a cloud or sandbox plugin target
+    Resolve {
+        /// Target plugin ID (gcp, cloudflare, devcontainer, localvm, kubernetes)
+        #[arg(long)]
+        target: String,
+        /// Optional named profile override from central configuration
+        #[arg(long)]
+        profile: Option<String>,
+        /// Path to repository config TOML (defaults to .tixology/config.toml)
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Path to private host overlay TOML (requires 0600 permissions)
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        /// Ignore the default host overlay (~/.config/tixology/config.toml)
+        #[arg(long)]
+        no_overlay: bool,
         /// Emit canonical JSON output
         #[arg(long)]
         json: bool,
@@ -105,6 +139,20 @@ fn resolve_plugins_dir(explicit: Option<&Path>) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("plugins"))
 }
 
+fn load_or_builtin_registry(explicit: Option<&Path>) -> Result<PluginRegistry, PluginError> {
+    if let Some(dir) = explicit {
+        return load_registry_from_dir(dir);
+    }
+    let default_dir = Path::new("plugins");
+    if default_dir.is_dir() {
+        load_registry_from_dir(default_dir)
+    } else {
+        let mut registry = PluginRegistry::new();
+        register_builtin_cloud_and_sandbox_plugins(&mut registry)?;
+        Ok(registry)
+    }
+}
+
 fn exit_code_for_error(error: &PluginError) -> u8 {
     if error.is_validation_or_input() { 2 } else { 1 }
 }
@@ -129,8 +177,7 @@ impl PluginCommand {
                         (exit_code_for_error(&err), err.to_string())
                     }
                 })?;
-                let dir = resolve_plugins_dir(plugins_dir.as_deref());
-                let registry = load_registry_from_dir(&dir).map_err(|err| {
+                let registry = load_or_builtin_registry(plugins_dir.as_deref()).map_err(|err| {
                     if *json {
                         println!("{}", err_envelope(&err));
                         (exit_code_for_error(&err), String::new())
@@ -185,8 +232,7 @@ impl PluginCommand {
                 }
             }
             Self::List { plugins_dir, json } => {
-                let dir = resolve_plugins_dir(plugins_dir.as_deref());
-                let registry = load_registry_from_dir(&dir).map_err(|err| {
+                let registry = load_or_builtin_registry(plugins_dir.as_deref()).map_err(|err| {
                     if *json {
                         println!("{}", err_envelope(&err));
                         (exit_code_for_error(&err), String::new())
@@ -198,6 +244,7 @@ impl PluginCommand {
                 if *json {
                     println!("{}", ok_envelope(&projection));
                 } else if projection.plugins.is_empty() {
+                    let dir = resolve_plugins_dir(plugins_dir.as_deref());
                     println!("no plugins registered under '{}'", dir.display());
                 } else {
                     for plugin in &projection.plugins {
@@ -228,6 +275,138 @@ impl PluginCommand {
                             );
                         } else {
                             println!("ok: template '{}' ({digest})", manifest.id);
+                        }
+                        Ok(())
+                    }
+                    Err(err) => {
+                        if *json {
+                            println!("{}", err_envelope(&err));
+                            Err((exit_code_for_error(&err), String::new()))
+                        } else {
+                            Err((exit_code_for_error(&err), err.to_string()))
+                        }
+                    }
+                }
+            }
+            Self::Resolve {
+                target,
+                profile,
+                config,
+                overlay,
+                no_overlay,
+                json,
+            } => {
+                let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+                let resolved = load_workspace_config(
+                    &cwd,
+                    config.as_deref(),
+                    overlay.as_deref(),
+                    !*no_overlay,
+                    &CliOverrides::default(),
+                )
+                .map_err(|err| {
+                    let perr = PluginError::from(err);
+                    if *json {
+                        println!("{}", err_envelope(&perr));
+                        (exit_code_for_error(&perr), String::new())
+                    } else {
+                        (exit_code_for_error(&perr), perr.to_string())
+                    }
+                })?;
+                let value_res: Result<serde_json::Value, PluginError> = match target.as_str() {
+                    "gcp" => tixology_plugin_cloud_gcp::resolve_gcp_config(
+                        &resolved.config,
+                        profile.as_deref(),
+                    )
+                    .and_then(|c| {
+                        if c.project_id == "placeholder-project" {
+                            return Err(PluginError::new(
+                                PluginErrorKind::InvalidConfig,
+                                "placeholder_config_value",
+                                "clouds.gcp.project_id is still set to unusable placeholder 'placeholder-project'",
+                            ));
+                        }
+                        serde_json::to_value(c).map_err(|_| {
+                            PluginError::new(
+                                PluginErrorKind::InvalidConfig,
+                                "serialize_error",
+                                "failed to serialize resolved GCP config",
+                            )
+                        })
+                    }),
+                    "cloudflare" => tixology_plugin_cloud_cloudflare::resolve_cloudflare_config(
+                        &resolved.config,
+                        profile.as_deref(),
+                    )
+                    .and_then(|c| {
+                        serde_json::to_value(c).map_err(|_| {
+                            PluginError::new(
+                                PluginErrorKind::InvalidConfig,
+                                "serialize_error",
+                                "failed to serialize resolved Cloudflare config",
+                            )
+                        })
+                    }),
+                    "devcontainer" => {
+                        tixology_plugin_sandbox_devcontainer::resolve_devcontainer_config(
+                            &resolved.config,
+                            profile.as_deref(),
+                        )
+                        .and_then(|c| {
+                            if c.image_digest == "sha256:placeholder" {
+                                return Err(PluginError::new(
+                                    PluginErrorKind::InvalidConfig,
+                                    "placeholder_config_value",
+                                    "sandboxes.devcontainer.image_digest is still set to unusable placeholder 'sha256:placeholder'",
+                                ));
+                            }
+                            serde_json::to_value(c).map_err(|_| {
+                                PluginError::new(
+                                    PluginErrorKind::InvalidConfig,
+                                    "serialize_error",
+                                    "failed to serialize resolved devcontainer config",
+                                )
+                            })
+                        })
+                    }
+                    "localvm" => tixology_plugin_sandbox_localvm::resolve_localvm_config(
+                        &resolved.config,
+                        profile.as_deref(),
+                    )
+                    .and_then(|c| {
+                        serde_json::to_value(c).map_err(|_| {
+                            PluginError::new(
+                                PluginErrorKind::InvalidConfig,
+                                "serialize_error",
+                                "failed to serialize resolved localvm config",
+                            )
+                        })
+                    }),
+                    "kubernetes" => tixology_plugin_sandbox_kubernetes::resolve_kubernetes_config(
+                        &resolved.config,
+                        profile.as_deref(),
+                    )
+                    .and_then(|c| {
+                        serde_json::to_value(c).map_err(|_| {
+                            PluginError::new(
+                                PluginErrorKind::InvalidConfig,
+                                "serialize_error",
+                                "failed to serialize resolved kubernetes config",
+                            )
+                        })
+                    }),
+                    _ => Err(PluginError::new(
+                        PluginErrorKind::InvalidConfig,
+                        "unknown_plugin_target",
+                        "expected target gcp, cloudflare, devcontainer, localvm, or kubernetes",
+                    )),
+                };
+                match value_res {
+                    Ok(value) => {
+                        if *json {
+                            println!("{}", ok_envelope(&value));
+                        } else {
+                            println!("{value}");
                         }
                         Ok(())
                     }
@@ -278,5 +457,120 @@ mod tests {
         let err = parse_platform(Some("solaris")).unwrap_err();
         assert_eq!(exit_code_for_error(&err), 2);
         assert_eq!(err.code, "invalid_platform");
+    }
+
+    #[test]
+    fn builtin_cloud_and_sandbox_plugins_validate_and_resolve() {
+        let mut registry = PluginRegistry::new();
+        register_builtin_cloud_and_sandbox_plugins(&mut registry)
+            .expect("all five built-in cloud and sandbox plugins must register");
+        assert_eq!(registry.len(), 5);
+
+        let config_path = repo_root().join(".tixology/config.toml");
+        let resolved = load_workspace_config(
+            repo_root(),
+            Some(&config_path),
+            None,
+            false,
+            &CliOverrides::default(),
+        )
+        .expect("repo central config must load");
+        let policy = StartupPolicy {
+            platform: PluginPlatform::Macos,
+            permission_ceiling: Default::default(),
+            require_enabled_registered: false,
+            available_secrets: Some(
+                [
+                    "secret://clouds/gcp/default".to_owned(),
+                    "secret://clouds/cloudflare/account".to_owned(),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        };
+        let report = registry
+            .validate_startup(&resolved.config, &policy)
+            .expect("all five built-in plugins must pass startup validation");
+        assert!(report.valid);
+        assert_eq!(report.validated_plugins.len(), 5);
+
+        let validate_cmd = PluginCommand::Validate {
+            plugins_dir: Some(repo_root().join("plugins")),
+            config: Some(config_path.clone()),
+            overlay: None,
+            no_overlay: true,
+            platform: Some("macos".to_owned()),
+            require_enabled: false,
+            json: true,
+        };
+        validate_cmd
+            .execute()
+            .expect("CLI validate must succeed on repository plugins/");
+
+        for target in ["cloudflare", "localvm", "kubernetes"] {
+            let cmd = PluginCommand::Resolve {
+                target: target.to_owned(),
+                profile: None,
+                config: Some(config_path.clone()),
+                overlay: None,
+                no_overlay: true,
+                json: true,
+            };
+            cmd.execute()
+                .unwrap_or_else(|(_, msg)| panic!("resolve {target} failed: {msg}"));
+        }
+
+        // Unusable placeholder defaults in repo config must fail closed with exit code 2.
+        for placeholder_target in ["gcp", "devcontainer"] {
+            let cmd = PluginCommand::Resolve {
+                target: placeholder_target.to_owned(),
+                profile: None,
+                config: Some(config_path.clone()),
+                overlay: None,
+                no_overlay: true,
+                json: true,
+            };
+            let (code, _) = cmd
+                .execute()
+                .expect_err("placeholder config must fail closed in resolve");
+            assert_eq!(code, 2);
+        }
+
+        // Real non-placeholder values must resolve cleanly.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let real_cfg = tmp.path().join("config.toml");
+        std::fs::write(
+            &real_cfg,
+            r#"
+schema_version = 1
+
+[clouds.gcp]
+enabled = true
+project_id = "tix-real-project"
+region = "us-central1"
+zone = "us-central1-a"
+secret_ref = "secret://clouds/gcp/default"
+
+[sandboxes.devcontainer]
+image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+memory = "4g"
+cpus = 3
+pids_limit = 512
+network = "none"
+"#,
+        )
+        .expect("write real config");
+        for target in ["gcp", "devcontainer"] {
+            let cmd = PluginCommand::Resolve {
+                target: target.to_owned(),
+                profile: None,
+                config: Some(real_cfg.clone()),
+                overlay: None,
+                no_overlay: true,
+                json: true,
+            };
+            cmd.execute()
+                .unwrap_or_else(|(_, msg)| panic!("resolve real {target} failed: {msg}"));
+        }
     }
 }

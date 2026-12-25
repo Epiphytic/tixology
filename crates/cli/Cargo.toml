@@ -45,7 +45,14 @@ tixology = { path = "../..", features = ["rdf"] }
 tixology-code-search = { path = "../code-search", features = ["native", "rdf"] }
 tixology-config-core = { path = "../config-core", features = ["native"] }
 tixology-plugin-sdk = { path = "../plugin-sdk", features = ["native"] }
+tixology-plugin-cloud-gcp = { path = "../plugin-cloud-gcp" }
+tixology-plugin-cloud-cloudflare = { path = "../plugin-cloud-cloudflare" }
+tixology-plugin-sandbox-devcontainer = { path = "../plugin-sandbox-devcontainer" }
+tixology-plugin-sandbox-localvm = { path = "../plugin-sandbox-localvm" }
+tixology-plugin-sandbox-kubernetes = { path = "../plugin-sandbox-kubernetes" }
 tixology-agent-cloud = { path = "../agent-cloud" }
+tixology-agent-localvm = { path = "../agent-localvm" }
+tixology-agent-kubernetes = { path = "../agent-kubernetes" }
 tixology-agent-provider = { path = "../agent-provider" }
 tixology-agent-transport = { path = "../agent-transport" }
 tixology-agentd = { path = "../agentd" }
