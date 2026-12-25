@@ -7,7 +7,7 @@
 use std::{
     fs,
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::Duration,
 };
 
@@ -274,41 +274,13 @@ fn print_json(value: &Value) -> Result<(), (u8, String)> {
     Ok(())
 }
 
+const REVIEWER_INTAKE_PATCH: &str =
+    include_str!("../../../deploy/native-pool/reviewer-intake.patch");
+const SCHEDULER_GUARD_PY: &str =
+    include_str!("../../../integrations/native-pool/scheduler_guard.py");
+
 fn map_err(err: tixology_pool_ops::PoolOpsError) -> (u8, String) {
     (err.exit_code(), err.to_string())
-}
-
-fn find_repo_file(rel: &str) -> Option<PathBuf> {
-    if let Ok(root) = std::env::var("TIXOLOGY_REPO_ROOT") {
-        let p = PathBuf::from(root).join(rel);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        for ancestor in cwd.ancestors() {
-            let p = ancestor.join(rel);
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        for ancestor in exe.ancestors() {
-            let p = ancestor.join(rel);
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    None
-}
-
-fn resolve_repo_file(explicit: Option<&Path>, rel: &str) -> Result<PathBuf, (u8, String)> {
-    if let Some(p) = explicit {
-        return Ok(p.to_path_buf());
-    }
-    find_repo_file(rel).ok_or_else(|| (2, format!("cannot locate {rel}; pass explicit path flag")))
 }
 
 impl PoolCommand {
@@ -510,19 +482,22 @@ impl PoolCommand {
                     listener_source,
                     monitor_principal,
                     patch,
-                } => {
-                    let patch_path = resolve_repo_file(
-                        patch.as_deref(),
-                        "deploy/native-pool/reviewer-intake.patch",
-                    )?;
-                    custody_setup::setup_phase(
+                } => match patch.as_deref() {
+                    Some(patch_path) => custody_setup::setup_phase(
                         review_root,
                         listener_source,
                         monitor_principal,
-                        &patch_path,
+                        patch_path,
                     )
-                    .map_err(map_err)
-                }
+                    .map_err(map_err),
+                    None => custody_setup::setup_phase_with_patch_bytes(
+                        review_root,
+                        listener_source,
+                        monitor_principal,
+                        REVIEWER_INTAKE_PATCH.as_bytes(),
+                    )
+                    .map_err(map_err),
+                },
             },
             Self::HistoricalReview {
                 pool,
@@ -549,11 +524,18 @@ impl PoolCommand {
             },
             Self::Migration(cmd) => match cmd {
                 MigrationCmd::Inventory { pool, shadow } => {
-                    let (report, shadow_res) =
-                        migration::inventory_pool(pool, *shadow).map_err(|e| (1, e.message))?;
+                    let (report, classified) =
+                        migration::inventory_report(pool).map_err(|e| (1, e.message))?;
                     println!("{}", encode_py_canonical_json(&report));
-                    if let Some(s) = shadow_res {
-                        println!("{}", encode_py_canonical_json(&s));
+                    if let Some(canary) = shadow {
+                        let selected = scheduler_guard::shadow(&classified, *canary)
+                            .map_err(|e| (1, e.message))?;
+                        println!(
+                            "{}",
+                            encode_py_canonical_json(
+                                &json!({ "shadow": selected, "dispatch": false })
+                            )
+                        );
                     }
                     Ok(())
                 }
@@ -562,11 +544,15 @@ impl PoolCommand {
                     target,
                     scheduler_guard,
                 } => {
-                    let guard_path = resolve_repo_file(
-                        scheduler_guard.as_deref(),
-                        "integrations/native-pool/scheduler_guard.py",
-                    )?;
-                    let staged = migration::stage(pool, target, &guard_path).map_err(map_err)?;
+                    let staged = match scheduler_guard.as_deref() {
+                        Some(guard_path) => migration::stage(pool, target, guard_path),
+                        None => migration::stage_with_guard_bytes(
+                            pool,
+                            target,
+                            SCHEDULER_GUARD_PY.as_bytes(),
+                        ),
+                    }
+                    .map_err(map_err)?;
                     for (digest, name) in staged {
                         println!("{digest} {name}");
                     }

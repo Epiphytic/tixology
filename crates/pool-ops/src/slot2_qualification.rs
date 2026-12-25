@@ -19,7 +19,7 @@ use crate::{
     error::{PoolOpsError, PoolResult},
     fs_and_proc::{
         current_uid, ensure_private_dir, is_sha256_hex, lexists, now_unix_secs, open_private_read,
-        run_with_deadline_env, sha256_hex, sha256_py_json,
+        run_with_deadline_env, sha256_hex, sha256_py_json, sqlite_ro_immutable_uri,
     },
 };
 
@@ -39,7 +39,7 @@ pub trait Slot2Guardian {
     fn runtime(&self, identity: &Value) -> PoolResult<(PathBuf, BTreeMap<String, String>)>;
     fn signed_command(&self, identity: &Value, args: &[&str]) -> PoolResult<Value>;
     fn signed_status(&self, identity: &Value, ticket: &str) -> PoolResult<Value>;
-    fn process_birth(&self, pid: i64) -> Option<String>;
+    fn process_birth(&self, pid: i64) -> PoolResult<Option<String>>;
     fn process_group_clear(&self, pid: i64) -> bool;
     fn destination_broker_pid(&self) -> Option<i64> {
         None
@@ -120,10 +120,19 @@ impl Slot2Guardian for LiveNativePoolGuardian {
 
     fn selected(&self, slot: &Path, number: u32) -> PoolResult<Value> {
         let sel_path = slot.join("guardian-identity-selection.json");
-        let id_path = if sel_path.is_file() {
+        let id_path = if lexists(&sel_path) {
             let sel = private_json(&sel_path)?;
             let name = sel["identity"]
                 .as_str()
+                .filter(|s| {
+                    !s.is_empty()
+                        && !s.contains('/')
+                        && !s.contains('\\')
+                        && *s != "."
+                        && *s != ".."
+                        && s.starts_with("identity")
+                        && s.ends_with(".json")
+                })
                 .ok_or_else(|| PoolOpsError::new("invalid_input", "missing identity name"))?;
             slot.join(name)
         } else {
@@ -133,6 +142,7 @@ impl Slot2Guardian for LiveNativePoolGuardian {
         if let Some(obj) = doc.as_object_mut() {
             obj.insert("slot".into(), json!(number));
             obj.insert("_slot_dir".into(), json!(slot.to_string_lossy()));
+            obj.insert("_identity_path".into(), json!(id_path.to_string_lossy()));
         }
         Ok(doc)
     }
@@ -152,16 +162,15 @@ impl Slot2Guardian for LiveNativePoolGuardian {
         env.insert("TIXOLOGY_ORIGIN".into(), ORIGIN.to_owned());
         env.insert("TIXOLOGY_PROJECT".into(), PROJECT.to_owned());
         let rt_path = slot_dir.join("guardian-runtime.json");
-        let binary = if rt_path.is_file() {
+        let binary = if lexists(&rt_path) {
             let rt = private_json(&rt_path)?;
-            if let Some(st) = rt.get("xdg_state_home").and_then(Value::as_str) {
+            if let Some(st) = rt.get("XDG_STATE_HOME").and_then(Value::as_str) {
                 env.insert("XDG_STATE_HOME".into(), st.to_owned());
             }
-            PathBuf::from(
-                rt.get("binary")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| PoolOpsError::new("invalid_input", "missing runtime binary"))?,
-            )
+            match rt.get("binary").and_then(Value::as_str) {
+                Some(bin) => PathBuf::from(bin),
+                None => std::env::current_exe()?,
+            }
         } else {
             std::env::current_exe()?
         };
@@ -181,19 +190,20 @@ impl Slot2Guardian for LiveNativePoolGuardian {
             .and_then(Value::as_str)
             .map(PathBuf::from)
             .ok_or_else(|| PoolOpsError::new("invalid_input", "missing slot directory"))?;
-        let id_file = identity
-            .get("profile")
-            .and_then(Value::as_str)
-            .map(|p| vec!["--profile".to_owned(), p.to_owned()])
-            .unwrap_or_else(|| {
-                vec![
-                    "--identity-file".to_owned(),
-                    slot_dir
-                        .join("identity.json")
-                        .to_string_lossy()
-                        .into_owned(),
-                ]
-            });
+        let id_file = if let Some(id_path) = identity.get("_identity_path").and_then(Value::as_str)
+        {
+            vec!["--identity-file".to_owned(), id_path.to_owned()]
+        } else if let Some(p) = identity.get("profile").and_then(Value::as_str) {
+            vec!["--profile".to_owned(), p.to_owned()]
+        } else {
+            vec![
+                "--identity-file".to_owned(),
+                slot_dir
+                    .join("identity.json")
+                    .to_string_lossy()
+                    .into_owned(),
+            ]
+        };
         let mut cmd_args = vec![
             "--origin".to_owned(),
             ORIGIN.to_owned(),
@@ -229,9 +239,12 @@ impl Slot2Guardian for LiveNativePoolGuardian {
         self.signed_command(identity, &["status", ticket])
     }
 
-    fn process_birth(&self, pid: i64) -> Option<String> {
+    fn process_birth(&self, pid: i64) -> PoolResult<Option<String>> {
         if pid <= 1 {
-            return None;
+            return Err(PoolOpsError::new(
+                "invalid_input",
+                "invalid pid for process_birth",
+            ));
         }
         let ps = if Path::new("/bin/ps").exists() {
             "/bin/ps"
@@ -254,19 +267,43 @@ impl Slot2Guardian for LiveNativePoolGuardian {
             true,
             None,
             Duration::from_secs(5),
-        )
-        .ok()?;
-        if out.timed_out || out.status != 0 {
-            return None;
+        )?;
+        if out.timed_out {
+            return Err(PoolOpsError::new(
+                "subprocess_failed",
+                "cannot verify process birth: ps timed out",
+            ));
         }
-        let text = std::str::from_utf8(&out.stdout).ok()?.trim();
-        let mut parts = text.splitn(2, char::is_whitespace);
-        let stat = parts.next()?;
-        let lstart = parts.next()?.trim();
-        if stat.starts_with('Z') || lstart.is_empty() {
-            return None;
+        let raw_stdout = std::str::from_utf8(&out.stdout)
+            .map_err(|_| PoolOpsError::new("subprocess_failed", "cannot verify process birth"))?;
+        let trimmed = raw_stdout.trim();
+        if out.status == 1 && trimmed.is_empty() && out.stderr.is_empty() {
+            return Ok(None);
         }
-        Some(lstart.to_owned())
+        if out.status != 0 || trimmed.is_empty() || trimmed.contains('\n') {
+            return Err(PoolOpsError::new(
+                "subprocess_failed",
+                "cannot verify process birth",
+            ));
+        }
+        let mut parts = trimmed.splitn(2, char::is_whitespace);
+        let stat = parts
+            .next()
+            .ok_or_else(|| PoolOpsError::new("subprocess_failed", "cannot verify process birth"))?;
+        let lstart = parts
+            .next()
+            .map(str::trim)
+            .ok_or_else(|| PoolOpsError::new("subprocess_failed", "cannot verify process birth"))?;
+        if stat.starts_with('Z') {
+            return Ok(None);
+        }
+        if lstart.is_empty() {
+            return Err(PoolOpsError::new(
+                "subprocess_failed",
+                "cannot verify process birth",
+            ));
+        }
+        Ok(Some(lstart.to_owned()))
     }
 
     fn process_group_clear(&self, pid: i64) -> bool {
@@ -507,25 +544,37 @@ fn clean_enrollment(guardian: &dyn Slot2Guardian, state: &Path, owner: &str) -> 
         return Ok(false);
     }
     let allowed = guardian.destination_broker_pid();
-    if let Some(procs) = worker.get("processes").and_then(Value::as_object) {
-        for raw_pid in procs.keys() {
-            if raw_pid.is_empty()
-                || raw_pid.starts_with('0')
-                || !raw_pid.bytes().all(|b| b.is_ascii_digit())
-            {
-                return Ok(false);
+    let raw_pids: Vec<&str> = match worker.get("processes") {
+        Some(Value::Object(map)) => map.keys().map(String::as_str).collect(),
+        Some(Value::Array(arr)) => {
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let Some(s) = item.as_str() else {
+                    return Ok(false);
+                };
+                out.push(s);
             }
-            let Ok(pid) = raw_pid.parse::<i64>() else {
-                return Ok(false);
-            };
-            if pid <= 1 {
-                return Ok(false);
-            }
-            if allowed != Some(pid)
-                && (guardian.process_birth(pid).is_some() || !guardian.process_group_clear(pid))
-            {
-                return Ok(false);
-            }
+            out
+        }
+        _ => return Ok(false),
+    };
+    for raw_pid in raw_pids {
+        if raw_pid.is_empty()
+            || raw_pid.starts_with('0')
+            || !raw_pid.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Ok(false);
+        }
+        let Ok(pid) = raw_pid.parse::<i64>() else {
+            return Ok(false);
+        };
+        if pid <= 1 {
+            return Ok(false);
+        }
+        if allowed != Some(pid)
+            && (guardian.process_birth(pid)?.is_some() || !guardian.process_group_clear(pid))
+        {
+            return Ok(false);
         }
     }
     Ok(true)
@@ -724,6 +773,7 @@ fn coordinator_turn(
 ) -> PoolResult<Value> {
     let mut after = sequence - 1;
     let mut matched = Vec::new();
+    let mut completed = false;
     for _ in 0..64 {
         let after_s = after.to_string();
         let page = guardian.signed_command(isolated, &["comments", ticket, "--after", &after_s])?;
@@ -738,7 +788,10 @@ fn coordinator_turn(
         }
         let next = page.get("next_cursor");
         match next {
-            None | Some(Value::Null) => break,
+            None | Some(Value::Null) => {
+                completed = true;
+                break;
+            }
             Some(v) => {
                 let n = as_strict_i64(v).ok_or_else(|| {
                     PoolOpsError::new("coordinator_turn_unverified", "invalid cursor")
@@ -752,6 +805,12 @@ fn coordinator_turn(
                 after = n;
             }
         }
+    }
+    if !completed {
+        return Err(PoolOpsError::new(
+            "coordinator_turn_unverified",
+            "comment scan exceeded page limit",
+        ));
     }
     if matched.len() != 1 {
         return Err(PoolOpsError::new(
@@ -876,10 +935,17 @@ fn quiescent(
         .as_object()
         .is_some_and(|b| b.iter().all(|(k, v)| r_binding.get(k) == Some(v)));
     let pids: BTreeSet<i64> = [slot_pid, hist_pid, r_pid, r_sup].into_iter().collect();
+    let mut live_pid = false;
+    for &p in &pids {
+        if guardian.process_birth(p)?.is_some() {
+            live_pid = true;
+            break;
+        }
+    }
     if !matches!(state, "running" | "review_required")
         || !binding_matches
         || pids.iter().any(|&p| p < 2)
-        || pids.iter().any(|&p| guardian.process_birth(p).is_some())
+        || live_pid
         || pids.iter().any(|&p| !guardian.process_group_clear(p))
     {
         return Err(PoolOpsError::new(
@@ -916,7 +982,7 @@ fn outbox_snapshot(path: &Path, binding: &Value, require_pending: bool) -> PoolR
         "ticket": binding["ticket"],
         "claim": binding["claim"],
     });
-    let uri = format!("file:{}?mode=ro&immutable=1", journal.display());
+    let uri = sqlite_ro_immutable_uri(&journal)?;
     let conn = Connection::open_with_flags(
         &uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
@@ -1481,7 +1547,12 @@ pub fn fingerprint_sqlite_outbox(path: &Path) -> PoolResult<Value> {
             ));
         }
     }
-    let uri = format!("file:{}?mode=ro&immutable=1", path.display());
+    let abs_path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        path.canonicalize()?
+    };
+    let uri = sqlite_ro_immutable_uri(&abs_path)?;
     let conn = Connection::open_with_flags(
         &uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,

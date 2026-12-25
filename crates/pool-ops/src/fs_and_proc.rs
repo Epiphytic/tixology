@@ -138,7 +138,31 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 pub fn lexists(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok()
+    !matches!(fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Percent-encode an absolute filesystem path for a read-only immutable SQLite
+/// `file:` URI, matching Python's `pathlib.Path.as_uri() + "?mode=ro&immutable=1"`.
+pub fn sqlite_ro_immutable_uri(path: &Path) -> PoolResult<String> {
+    if !path.is_absolute() {
+        return Err(PoolOpsError::new(
+            "insecure_path",
+            "SQLite URI path must be absolute",
+        ));
+    }
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut uri = String::from("file://");
+    for &b in path.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/') {
+            uri.push(b as char);
+        } else {
+            uri.push('%');
+            uri.push(HEX[(b >> 4) as usize] as char);
+            uri.push(HEX[(b & 0x0f) as usize] as char);
+        }
+    }
+    uri.push_str("?mode=ro&immutable=1");
+    Ok(uri)
 }
 
 pub fn open_private_read(
@@ -151,6 +175,22 @@ pub fn open_private_read(
         return Err(PoolOpsError::new(
             "insecure_path",
             "private file path must be absolute",
+        ));
+    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| PoolOpsError::new("insecure_path", "private file path has no parent"))?;
+    let canon_parent = parent.canonicalize().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            PoolOpsError::new("not_found", "private file not found")
+        } else {
+            PoolOpsError::new("insecure_path", "private file parent is not canonical")
+        }
+    })?;
+    if canon_parent != parent {
+        return Err(PoolOpsError::new(
+            "insecure_path",
+            "private file parent directory must be canonical",
         ));
     }
     let mut opts = OpenOptions::new();
@@ -336,6 +376,41 @@ pub fn flock_blocking(path: &Path) -> PoolResult<FileLock> {
     let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
     if rc != 0 {
         return Err(PoolOpsError::new("io_error", "failed to acquire lock"));
+    }
+    Ok(FileLock { _file: file })
+}
+
+/// Open an existing private directory with `O_DIRECTORY | O_NOFOLLOW` and take
+/// a non-blocking exclusive `flock` on the directory descriptor itself
+/// (matching Python's `held_alias_policy.operation_lock(slot)`).
+pub fn flock_directory_nonblocking(dir: &Path) -> PoolResult<FileLock> {
+    if !dir.is_absolute() {
+        return Err(PoolOpsError::new(
+            "insecure_path",
+            "lock directory path must be absolute",
+        ));
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true)
+        .custom_flags(libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    let file = opts.open(dir).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            PoolOpsError::new("not_found", "lock directory missing")
+        } else {
+            PoolOpsError::new("insecure_path", "cannot safely open lock directory")
+        }
+    })?;
+    let meta = file.metadata()?;
+    if !meta.file_type().is_dir() || meta.uid() != current_uid() || meta.mode() & 0o077 != 0 {
+        return Err(PoolOpsError::new("insecure_path", "invalid lock directory"));
+    }
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc != 0 {
+        let err = std::io::Error::last_os_error();
+        if err.kind() == std::io::ErrorKind::WouldBlock {
+            return Err(PoolOpsError::new("busy", "lock held by another process"));
+        }
+        return Err(err.into());
     }
     Ok(FileLock { _file: file })
 }

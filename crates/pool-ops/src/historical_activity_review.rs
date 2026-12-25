@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeSet, fs, os::unix::fs::MetadataExt, path::Path};
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::{Map, Value, json};
 use tixology_turn_policy::parse_unique_json;
 use url::Url;
@@ -12,8 +12,9 @@ use crate::{
     error::{PoolOpsError, PoolResult},
     fs_and_proc::{
         current_uid, encode_py_canonical_json, encode_py_default_json_line,
-        flock_exclusive_nonblocking, is_hex_lower, is_sha256_hex, lexists, now_unix_secs,
+        flock_directory_nonblocking, is_hex_lower, is_sha256_hex, lexists, now_unix_secs,
         open_existing_flock_nonblocking, open_private_read, publish_exclusive, sha256_hex,
+        sqlite_ro_immutable_uri,
     },
     held_alias_policy,
 };
@@ -358,7 +359,7 @@ fn review_rows(db: &Connection, evidence: &Value, scope: &Value) -> PoolResult<V
     }
     let has_overflow: Option<i64> = db
         .query_row("SELECT 1 FROM overflow LIMIT 1", [], |r| r.get(0))
-        .ok();
+        .optional()?;
     if has_overflow.is_some() {
         return Err(refuse("outbox has an overflow record"));
     }
@@ -369,7 +370,7 @@ fn review_rows(db: &Connection, evidence: &Value, scope: &Value) -> PoolResult<V
             [as_of],
             |r| r.get(0),
         )
-        .ok();
+        .optional()?;
     if has_newer.is_some() {
         return Err(refuse(
             "outbox contains activity newer than the approved cutoff",
@@ -634,7 +635,7 @@ pub fn review(
         ));
     }
 
-    let _op_lock = flock_exclusive_nonblocking(&slot.join(".held-alias-operation.lock"))?;
+    let _op_lock = flock_directory_nonblocking(&slot)?;
     let _guardian_lock = open_existing_flock_nonblocking(&pool.join("guardian.lock"))?;
     let _launch_lock = open_existing_flock_nonblocking(&slot.join("launch.lock"))?;
     let _outbox_lock = open_existing_flock_nonblocking(&outbox.with_extension("lock"))?;
@@ -650,7 +651,7 @@ pub fn review(
         return Err(refuse("outbox differs from approved snapshot"));
     }
 
-    let uri = format!("file:{}?mode=ro&immutable=1", outbox.display());
+    let uri = sqlite_ro_immutable_uri(outbox)?;
     let conn = Connection::open_with_flags(
         &uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,

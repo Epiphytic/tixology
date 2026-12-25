@@ -62,13 +62,13 @@ pub fn enroll_monitor(role_directory: &Path, principal: &str) -> PoolResult<()> 
     Ok(())
 }
 
-/// Apply the reviewer intake patch on a staged copy of `listener_source`,
+/// Apply the reviewer intake patch bytes on a staged copy of `listener_source`,
 /// enroll `monitor_principal`, and atomically install `review_root/listener.py`.
-pub fn setup_phase(
+pub fn setup_phase_with_patch_bytes(
     review_root: &Path,
     listener_source: &Path,
     monitor_principal: &str,
-    patch_path: &Path,
+    patch_bytes: &[u8],
 ) -> PoolResult<()> {
     let proposer = review_root.join("repository-proposer");
     let raw_proposer = fs::read_to_string(&proposer).map_err(|_| {
@@ -95,8 +95,11 @@ pub fn setup_phase(
     let staged_listener = tmp_dir.path().join("listener.py");
     fs::copy(listener_source, &staged_listener)?;
     fs::set_permissions(&staged_listener, fs::Permissions::from_mode(0o600))?;
+    let staged_patch = tmp_dir.path().join("reviewer-intake.patch");
+    fs::write(&staged_patch, patch_bytes)?;
+    fs::set_permissions(&staged_patch, fs::Permissions::from_mode(0o600))?;
 
-    let patch_str = patch_path.to_string_lossy().into_owned();
+    let patch_str = staged_patch.to_string_lossy().into_owned();
     let base_args = vec![
         "-f".to_owned(),
         "-F".to_owned(),
@@ -122,10 +125,18 @@ pub fn setup_phase(
             Duration::from_secs(30),
         )?;
         if applied.timed_out || applied.status != 0 {
-            return Err(PoolOpsError::new(
-                "subprocess_failed",
-                "failed to apply reviewer intake patch",
-            ));
+            let stderr = String::from_utf8_lossy(&applied.stderr).trim().to_owned();
+            let detail = if !stderr.is_empty() {
+                stderr
+            } else {
+                String::from_utf8_lossy(&applied.stdout).trim().to_owned()
+            };
+            let msg = if detail.is_empty() {
+                "failed to apply reviewer intake patch".to_owned()
+            } else {
+                format!("failed to apply reviewer intake patch: {detail}")
+            };
+            return Err(PoolOpsError::new("subprocess_failed", msg));
         }
     }
 
@@ -137,4 +148,31 @@ pub fn setup_phase(
     enroll_monitor(&role, monitor_principal)?;
     fs::rename(&staged_listener, review_root.join("listener.py"))?;
     Ok(())
+}
+
+/// Apply the reviewer intake patch on a staged copy of `listener_source`,
+/// enroll `monitor_principal`, and atomically install `review_root/listener.py`.
+pub fn setup_phase(
+    review_root: &Path,
+    listener_source: &Path,
+    monitor_principal: &str,
+    patch_path: &Path,
+) -> PoolResult<()> {
+    let abs_patch = if patch_path.is_absolute() {
+        patch_path.to_path_buf()
+    } else {
+        std::env::current_dir()?.join(patch_path)
+    };
+    let patch_bytes = fs::read(&abs_patch).map_err(|e| {
+        PoolOpsError::new(
+            "invalid_input",
+            format!("cannot read patch {}: {e}", abs_patch.display()),
+        )
+    })?;
+    setup_phase_with_patch_bytes(
+        review_root,
+        listener_source,
+        monitor_principal,
+        &patch_bytes,
+    )
 }

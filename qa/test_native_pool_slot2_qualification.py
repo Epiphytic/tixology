@@ -301,7 +301,7 @@ class Slot2Qualification(unittest.TestCase):
                     tix = str(candidate.resolve())
                     break
         if tix is None:
-            self.skipTest("tix binary not built; set TIX_BIN")
+            raise FileNotFoundError("tix binary not found; set TIX_BIN or build crates/cli --bin tix")
         fake = self.root / ".local/state/tixology/native-pool/guardian.py"
         fake.parent.mkdir(parents=True)
         fake.write_text("from pathlib import Path\nroot = Path(__file__).parent\n")

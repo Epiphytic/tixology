@@ -6,7 +6,7 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -18,7 +18,7 @@ use crate::{
     error::{PoolOpsError, PoolResult},
     fs_and_proc::{
         current_uid, is_hex_lower, is_sha256_hex, lexists, run_with_deadline_env, sha256_hex,
-        sha256_py_json,
+        sha256_py_json, sqlite_ro_immutable_uri,
     },
     scheduler_guard,
 };
@@ -158,7 +158,7 @@ fn read_activity_counts(work: &Path) -> PoolResult<(i64, i64)> {
             "unsettled or unsafe outbox",
         ));
     }
-    let uri = format!("file:{}?mode=ro&immutable=1", db_path.display());
+    let uri = sqlite_ro_immutable_uri(&db_path)?;
     let conn = Connection::open_with_flags(
         &uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
@@ -204,7 +204,7 @@ pub fn collect(slot: &Path, roster: &[u32]) -> Value {
         "archives": null,
         "signer": null,
     });
-    let grant_res: PoolResult<(String, i64)> = (|| {
+    let grant_res: PoolResult<i64> = (|| {
         let sel = read_inventory_json(&slot.join("guardian-identity-selection.json"))?;
         let name = sel["identity"]
             .as_str()
@@ -216,6 +216,9 @@ pub fn collect(slot: &Path, roster: &[u32]) -> Value {
             .filter(|s| is_sha256_hex(s))
             .ok_or_else(|| PoolOpsError::new("invalid_input", "invalid identity"))?
             .to_owned();
+        // Retain the validated signer even if a subsequent provisioning receipt check fails,
+        // matching Python's migration_inventory.py so duplicate signers are always counted.
+        row["signer"] = json!(signer);
         let mut found = false;
         let mut count = 0i64;
         for entry in fs::read_dir(slot)? {
@@ -223,12 +226,20 @@ pub fn collect(slot: &Path, roster: &[u32]) -> Value {
             let fname = entry.file_name().to_string_lossy().into_owned();
             if fname.starts_with("provision") && fname.ends_with(".json") {
                 let proof = read_inventory_json(&entry.path())?;
-                if proof
-                    .get("identity")
-                    .and_then(|v| v.get("public_key"))
-                    .and_then(Value::as_str)
-                    == Some(signer.as_str())
-                {
+                let proof_obj = proof.as_object().ok_or_else(|| {
+                    PoolOpsError::new("invalid_input", "malformed provisioning receipt")
+                })?;
+                let proof_pk = match proof_obj.get("identity") {
+                    None => None,
+                    Some(id_val) => id_val
+                        .as_object()
+                        .ok_or_else(|| {
+                            PoolOpsError::new("invalid_input", "malformed provisioning receipt")
+                        })?
+                        .get("public_key")
+                        .and_then(Value::as_str),
+                };
+                if proof_pk == Some(signer.as_str()) {
                     if found {
                         return Err(PoolOpsError::new(
                             "invalid_input",
@@ -236,25 +247,41 @@ pub fn collect(slot: &Path, roster: &[u32]) -> Value {
                         ));
                     }
                     found = true;
-                    let grants = proof["result"]["grants"]
-                        .as_array()
+                    let grants = proof_obj
+                        .get("result")
+                        .and_then(Value::as_object)
+                        .and_then(|r| r.get("grants"))
+                        .and_then(Value::as_array)
                         .ok_or_else(|| PoolOpsError::new("invalid_input", "missing grants"))?;
-                    count = grants
-                        .iter()
-                        .filter(|g| {
-                            g.get("recipient").and_then(Value::as_str) == Some(signer.as_str())
-                                && g.get("delegable").and_then(Value::as_bool) == Some(false)
-                                && g.get("revoked_at").is_some_and(Value::is_null)
-                        })
-                        .count() as i64;
+                    let mut total = 0i64;
+                    for g in grants {
+                        let gobj = g.as_object().ok_or_else(|| {
+                            PoolOpsError::new("invalid_input", "malformed grant entry")
+                        })?;
+                        let recipient = gobj.get("recipient").ok_or_else(|| {
+                            PoolOpsError::new("invalid_input", "missing grant recipient")
+                        })?;
+                        let delegable = gobj.get("delegable").ok_or_else(|| {
+                            PoolOpsError::new("invalid_input", "missing grant delegable")
+                        })?;
+                        let revoked_at = gobj.get("revoked_at").ok_or_else(|| {
+                            PoolOpsError::new("invalid_input", "missing grant revoked_at")
+                        })?;
+                        if recipient.as_str() == Some(signer.as_str())
+                            && delegable.as_bool() == Some(false)
+                            && revoked_at.is_null()
+                        {
+                            total += 1;
+                        }
+                    }
+                    count = total;
                 }
             }
         }
-        Ok((signer, count))
+        Ok(count)
     })();
     match grant_res {
-        Ok((signer, count)) => {
-            row["signer"] = json!(signer);
+        Ok(count) => {
             row["grants"] = json!(count);
         }
         Err(_) => {
@@ -266,14 +293,22 @@ pub fn collect(slot: &Path, roster: &[u32]) -> Value {
     if loop_dir.canonicalize().ok().as_deref() == Some(loop_dir.as_path())
         && let Ok(entries) = fs::read_dir(&loop_dir)
     {
-        let bindings = entries
-            .flatten()
-            .filter(|e| {
-                e.file_name().to_string_lossy().starts_with("claim-")
-                    && lexists(&e.path().join("binding.json"))
-            })
-            .count();
-        row["bindings"] = json!(bindings);
+        let mut bindings = 0usize;
+        let mut ok = true;
+        for entry in entries {
+            let Ok(e) = entry else {
+                ok = false;
+                break;
+            };
+            if e.file_name().to_string_lossy().starts_with("claim-")
+                && lexists(&e.path().join("binding.json"))
+            {
+                bindings += 1;
+            }
+        }
+        if ok {
+            row["bindings"] = json!(bindings);
+        }
     }
     if let Ok(rt) = read_inventory_json(&slot.join("detached-review-runtime.json"))
         && let Some(arch_str) = rt.get("checkpoint_archive").and_then(Value::as_str)
@@ -283,7 +318,18 @@ pub fn collect(slot: &Path, roster: &[u32]) -> Value {
             && arch.is_dir()
             && let Ok(entries) = fs::read_dir(arch)
         {
-            row["archives"] = json!(entries.count());
+            let mut count = 0usize;
+            let mut ok = true;
+            for entry in entries {
+                if entry.is_err() {
+                    ok = false;
+                    break;
+                }
+                count += 1;
+            }
+            if ok {
+                row["archives"] = json!(count);
+            }
         }
     }
     if let Ok((pending, overflow)) = read_activity_counts(&slot.join("work")) {
@@ -347,8 +393,8 @@ pub fn classify(rows: &[Value]) -> Vec<Value> {
     out
 }
 
-/// Produce the advisory pool inventory JSON and optional shadow canary verdict.
-pub fn inventory_pool(pool: &Path, shadow_slot: Option<u32>) -> PoolResult<(Value, Option<Value>)> {
+/// Produce the advisory pool inventory JSON report and its classified rows.
+pub fn inventory_report(pool: &Path) -> PoolResult<(Value, Vec<Value>)> {
     let root = pool.canonicalize()?;
     let roster = builder_roster::builder_numbers(&root)?;
     let mut slot_nums: BTreeSet<u32> = roster.iter().copied().collect();
@@ -364,6 +410,12 @@ pub fn inventory_pool(pool: &Path, shadow_slot: Option<u32>) -> PoolResult<(Valu
         .collect();
     let classified = classify(&raw_rows);
     let report = json!({ "advisory": true, "slots": classified });
+    Ok((report, classified))
+}
+
+/// Produce the advisory pool inventory JSON and optional shadow canary verdict.
+pub fn inventory_pool(pool: &Path, shadow_slot: Option<u32>) -> PoolResult<(Value, Option<Value>)> {
+    let (report, classified) = inventory_report(pool)?;
     let shadow_res = if let Some(canary) = shadow_slot {
         let selected = scheduler_guard::shadow(&classified, canary)?;
         Some(json!({ "shadow": selected, "dispatch": false }))
@@ -424,23 +476,46 @@ pub fn transform(name: &str, source: &str) -> PoolResult<String> {
     Ok(output)
 }
 
+fn resolve_stage_target(target: &Path) -> PoolResult<PathBuf> {
+    let abs = if target.is_absolute() {
+        target.to_path_buf()
+    } else {
+        std::env::current_dir()?.canonicalize()?.join(target)
+    };
+    let mut existing = abs;
+    let mut suffix = Vec::new();
+    while fs::symlink_metadata(&existing).is_err() {
+        let Some(name) = existing.file_name() else {
+            break;
+        };
+        suffix.push(name.to_owned());
+        let Some(parent) = existing.parent() else {
+            break;
+        };
+        existing = parent.to_path_buf();
+    }
+    let mut resolved = existing.canonicalize().unwrap_or(existing);
+    for part in suffix.into_iter().rev() {
+        if part == "." {
+            continue;
+        } else if part == ".." {
+            resolved.pop();
+        } else {
+            resolved.push(part);
+        }
+    }
+    Ok(resolved)
+}
+
 /// Stage the reviewed guardian and launcher changes plus `scheduler_guard.py`
-/// into a new private `0700` directory outside `pool`.
-pub fn stage(
+/// bytes into a new private `0700` directory outside `pool`.
+pub fn stage_with_guard_bytes(
     pool: &Path,
     target: &Path,
-    scheduler_guard_path: &Path,
+    guard_bytes: &[u8],
 ) -> PoolResult<Vec<(String, String)>> {
     let canon_pool = pool.canonicalize()?;
-    let target_parent_canon = target
-        .parent()
-        .and_then(|p| p.canonicalize().ok())
-        .map(|p| p.join(target.file_name().unwrap_or_default()));
-    let target_resolved = target
-        .canonicalize()
-        .ok()
-        .or(target_parent_canon)
-        .unwrap_or_else(|| target.to_path_buf());
+    let target_resolved = resolve_stage_target(target)?;
     if target_resolved.starts_with(&canon_pool) {
         return Err(PoolOpsError::new("invalid_input", "stage outside the pool"));
     }
@@ -466,14 +541,13 @@ pub fn stage(
             .map_err(|_| PoolOpsError::new("invalid_input", "non-UTF8 scheduler source"))?;
         prepared.push(((*name).to_owned(), transform(name, text)?.into_bytes()));
     }
-    let guard_bytes = fs::read(scheduler_guard_path)?;
-    prepared.push(("scheduler_guard.py".to_owned(), guard_bytes));
+    prepared.push(("scheduler_guard.py".to_owned(), guard_bytes.to_vec()));
 
-    fs::create_dir(target)?;
-    fs::set_permissions(target, fs::Permissions::from_mode(0o700))?;
+    fs::create_dir(&target_resolved)?;
+    fs::set_permissions(&target_resolved, fs::Permissions::from_mode(0o700))?;
     let mut results = Vec::with_capacity(prepared.len());
     for (name, data) in prepared {
-        let dst = target.join(&name);
+        let dst = target_resolved.join(&name);
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -485,4 +559,15 @@ pub fn stage(
         results.push((sha256_hex(&data), name));
     }
     Ok(results)
+}
+
+/// Stage the reviewed guardian and launcher changes plus `scheduler_guard.py`
+/// into a new private `0700` directory outside `pool`.
+pub fn stage(
+    pool: &Path,
+    target: &Path,
+    scheduler_guard_path: &Path,
+) -> PoolResult<Vec<(String, String)>> {
+    let guard_bytes = fs::read(scheduler_guard_path)?;
+    stage_with_guard_bytes(pool, target, &guard_bytes)
 }

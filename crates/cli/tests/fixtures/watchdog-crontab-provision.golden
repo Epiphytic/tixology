@@ -1,0 +1,6 @@
+# cron-check.py remains a comment
+PATH=/usr/bin
+
+* * * * * /bin/echo cron-check.py
+@daily /bin/echo other
+2-59/5 * * * * /usr/bin/python3 -B "/fixture path/cron-check.py" >>"/fixture path/cron.log" 2>&1

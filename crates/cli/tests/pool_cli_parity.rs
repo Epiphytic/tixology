@@ -18,15 +18,6 @@ fn tix_bin() -> PathBuf {
     PathBuf::from(env!("CARGO_BIN_EXE_tix"))
 }
 
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
-
 fn write_mode(path: &Path, bytes: &[u8], mode: u32) {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).unwrap();
@@ -44,13 +35,7 @@ fn watchdog_crontab_cli_matches_python_bytes() {
     let cmd =
         r#"/usr/bin/python3 -B "/fixture path/cron-check.py" >>"/fixture path/cron.log" 2>&1"#;
     let other = b"# cron-check.py remains a comment\nPATH=/usr/bin\n\n* * * * * /bin/echo cron-check.py\n@daily /bin/echo other\n";
-    let expected = [
-        other.as_slice(),
-        b"2-59/5 * * * * ".as_slice(),
-        cmd.as_bytes(),
-        b"\n".as_slice(),
-    ]
-    .concat();
+    let expected = include_bytes!("fixtures/watchdog-crontab-provision.golden");
 
     let mut child = Command::new(tix_bin())
         .args(["pool", "hourly", "watchdog-crontab", "provision", cmd])
@@ -66,23 +51,7 @@ fn watchdog_crontab_cli_matches_python_bytes() {
         "stderr={}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(out.stdout, expected);
-
-    // If legacy Python script is still present (before retirement), verify byte-for-byte parity.
-    let py_script = repo_root().join("deploy/hourly-build-check/watchdog-crontab.py");
-    if py_script.is_file() {
-        let mut py = Command::new("python3")
-            .args(["-B", py_script.to_str().unwrap(), "provision", cmd])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        py.stdin.take().unwrap().write_all(other).unwrap();
-        let py_out = py.wait_with_output().unwrap();
-        assert!(py_out.status.success());
-        assert_eq!(out.stdout, py_out.stdout);
-    }
+    assert_eq!(out.stdout.as_slice(), expected.as_slice());
 
     // Reject duplicate watchdog entries with exit code 2 and empty stdout.
     let dup = [
@@ -127,6 +96,7 @@ fn enroll_monitor_and_setup_phase_cli_work_end_to_end() {
     );
     let monitor = "a".repeat(64);
     let st = Command::new(tix_bin())
+        .current_dir(&root)
         .args([
             "pool",
             "custody",
@@ -135,7 +105,7 @@ fn enroll_monitor_and_setup_phase_cli_work_end_to_end() {
             src.to_str().unwrap(),
             &monitor,
             "--patch",
-            patch.to_str().unwrap(),
+            "p.patch",
         ])
         .output()
         .unwrap();
@@ -160,6 +130,7 @@ fn enroll_monitor_and_setup_phase_cli_work_end_to_end() {
 fn historical_review_cli_matches_python_proof_bytes_when_present() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
     let pool = root.join("pool");
     let slot = pool.join("slot-1");
     let box_dir = root.join("outbox");
@@ -284,37 +255,15 @@ conn.close()
         sha256_hex(&rs_bytes)
     );
 
-    let py_script = repo_root().join("integrations/native-pool/historical_activity_review.py");
-    if py_script.is_file() {
-        let py_proof = root.join("py-proof.json");
-        let py_out = Command::new("python3")
-            .args([
-                "-B",
-                py_script.to_str().unwrap(),
-                "--pool",
-                pool.to_str().unwrap(),
-                "--outbox",
-                db.to_str().unwrap(),
-                "--evidence",
-                evidence.to_str().unwrap(),
-                "--evidence-sha256",
-                &ev_sha,
-                "--output",
-                py_proof.to_str().unwrap(),
-            ])
-            .output()
-            .unwrap();
-        assert!(
-            py_out.status.success(),
-            "stderr={}",
-            String::from_utf8_lossy(&py_out.stderr)
-        );
-        assert_eq!(fs::read(&py_proof).unwrap(), rs_bytes);
-        assert_eq!(
-            String::from_utf8_lossy(&py_out.stdout).trim(),
-            String::from_utf8_lossy(&rs_out.stdout).trim()
-        );
-    }
+    let db_sha = sha256_hex(&fs::read(&db).unwrap());
+    let expected_proof = include_str!("fixtures/historical-review-proof.golden.json")
+        .replace("__DATABASE_SHA256__", &db_sha)
+        .replace("__EVIDENCE_SHA256__", &ev_sha);
+    assert_eq!(
+        String::from_utf8(rs_bytes).unwrap(),
+        expected_proof,
+        "historical-review proof bytes must match fa707e7a Python golden output"
+    );
 }
 
 #[test]
@@ -363,20 +312,30 @@ fn slot2_qualify_and_migration_inventory_cli_behave_cleanly() {
     assert_eq!(rs_json["advisory"], true);
     assert_eq!(rs_json["slots"].as_array().unwrap().len(), 3);
 
-    let py_inv_script = repo_root().join("integrations/native-pool/migration_inventory.py");
-    if py_inv_script.is_file() {
-        let py_inv = Command::new("python3")
-            .args([
-                "-B",
-                py_inv_script.to_str().unwrap(),
-                pool.to_str().unwrap(),
-            ])
-            .output()
-            .unwrap();
-        assert!(py_inv.status.success());
-        let py_json: Value = serde_json::from_slice(&py_inv.stdout).unwrap();
-        assert_eq!(rs_json, py_json);
-    }
+    let golden_inv: Value = serde_json::from_str(include_str!(
+        "fixtures/migration-inventory-empty.golden.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        rs_json, golden_inv,
+        "migration inventory parsed JSON must match fa707e7a Python golden output"
+    );
+
+    // #10: held --shadow prints inventory JSON report to stdout BEFORE exiting 1.
+    let rs_held = Command::new(tix_bin())
+        .args([
+            "pool",
+            "migration",
+            "inventory",
+            pool.to_str().unwrap(),
+            "--shadow",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(rs_held.status.code(), Some(1));
+    let held_json: Value = serde_json::from_slice(&rs_held.stdout).unwrap();
+    assert_eq!(held_json, golden_inv);
 
     // Migration transform parity on guardian.py.
     let g_src = "def tick(n,now):\n    slot=root/f'slot-{n}'\n    dispatch()\n";
@@ -400,6 +359,20 @@ fn slot2_qualify_and_migration_inventory_cli_behave_cleanly() {
     );
     let rs_tr = String::from_utf8(tr_out.stdout).unwrap();
     assert!(rs_tr.contains("guardian_owns(slot)"));
+
+    // #12: migration stage with embedded scheduler_guard.py runs from an unrelated cwd
+    // and rejects a relative target inside the pool (#4).
+    let stage_err = Command::new(tix_bin())
+        .current_dir(&pool)
+        .args(["pool", "migration", "stage", ".", "staged"])
+        .output()
+        .unwrap();
+    assert!(!stage_err.status.success());
+    assert!(
+        String::from_utf8_lossy(&stage_err.stderr).contains("stage outside the pool"),
+        "expected 'stage outside the pool', got stderr={}",
+        String::from_utf8_lossy(&stage_err.stderr)
+    );
 }
 
 #[test]

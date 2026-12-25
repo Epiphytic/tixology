@@ -146,6 +146,32 @@ class Guard(unittest.TestCase):
         self.assertEqual(rc, 0)
         by_slot = {row["slot"]: row for row in lines[0]["slots"]}
         self.assertIn("claims", by_slot[4]["blockers"])
+        # Restore grants=0, configured=False, and archives=None blocker assertions (#13).
+        s_grants = pool / "slot-6"
+        s_grants.mkdir(mode=0o700)
+        self.record(anchors / "slot-6.json", guard.GENESIS)
+        id6 = {"public_key": "6" * 64}
+        self.record(s_grants / "guardian-identity-selection.json", {"identity": "identity-test.json"})
+        self.record(s_grants / "identity-test.json", id6)
+        self.record(s_grants / "provision.json", {"identity": id6, "result": {"grants": []}})
+        s_unconf = pool / "slot-7"
+        s_unconf.mkdir(mode=0o700)
+        id7 = {"public_key": "7" * 64}
+        self.record(s_unconf / "guardian-identity-selection.json", {"identity": "identity-test.json"})
+        self.record(s_unconf / "identity-test.json", id7)
+        self.record(
+            s_unconf / "provision.json",
+            {"identity": id7, "result": {"grants": [{"recipient": id7["public_key"], "delegable": False, "revoked_at": None}]}},
+        )
+        rc, lines, stderr = rust_inventory(pool)
+        self.assertEqual(rc, 0, stderr)
+        by_slot = {row["slot"]: row for row in lines[0]["slots"]}
+        self.assertEqual(by_slot[6]["grants"], 0)
+        self.assertIn("grants", by_slot[6]["blockers"])
+        self.assertIs(by_slot[7]["configured"], False)
+        self.assertIn("configured", by_slot[7]["blockers"])
+        self.assertIsNone(by_slot[7]["archives"])
+        self.assertIn("archives", by_slot[7]["blockers"])
 
     def test_stage_legacy_sources_and_reject_drift(self):
         guardian = "def tick(n,now):\n    slot=root/f'slot-{n}'\n    dispatch()\n"
