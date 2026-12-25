@@ -387,7 +387,7 @@ pub fn validate_config_with_externals(
         if let Some(ref preset_name) = profile.preset {
             let in_inline = config.agents.presets.contains_key(preset_name);
             let in_ext = profiles.is_some_and(|ext| ext.model_presets.contains_key(preset_name));
-            if let Some(_ext) = profiles {
+            if profiles.is_some() {
                 if !in_inline && !in_ext {
                     diags.push(ConfigDiagnostic::error(
                         "unknown_preset",
@@ -395,37 +395,57 @@ pub fn validate_config_with_externals(
                         format!("preset '{preset_name}' not found in config or runtime profiles"),
                     ));
                 }
-            } else if !config.agents.presets.is_empty() && !in_inline {
-                diags.push(ConfigDiagnostic::error(
-                    "unknown_preset",
-                    format!("{base}.preset"),
-                    format!("preset '{preset_name}' not found in config"),
-                ));
+            } else if !in_inline {
+                let path = format!("{base}.preset");
+                let message = format!("preset '{preset_name}' not found in config");
+                diags.push(if config.agents.presets.is_empty() {
+                    ConfigDiagnostic::warning("unknown_preset", path, message)
+                } else {
+                    ConfigDiagnostic::error("unknown_preset", path, message)
+                });
             }
         }
-        if let Some(ext) = profiles {
-            if let Some(ref cp) = profile.cloud_profile {
-                let in_inline = config.clouds.gcp.profiles.contains_key(cp)
-                    || config.clouds.cloudflare.profiles.contains_key(cp);
-                if !in_inline && !ext.cloud_profiles.contains_key(cp) {
-                    diags.push(ConfigDiagnostic::error(
+        if let Some(ref cp) = profile.cloud_profile {
+            let in_inline = config.clouds.gcp.profiles.contains_key(cp)
+                || config.clouds.cloudflare.profiles.contains_key(cp);
+            let in_ext = profiles.is_some_and(|ext| ext.cloud_profiles.contains_key(cp));
+            if !in_inline && !in_ext {
+                let path = format!("{base}.cloud_profile");
+                diags.push(if profiles.is_some() {
+                    ConfigDiagnostic::error(
                         "unknown_cloud_profile",
-                        format!("{base}.cloud_profile"),
+                        path,
                         format!("cloud_profile '{cp}' not found in config or runtime profiles"),
-                    ));
-                }
+                    )
+                } else {
+                    ConfigDiagnostic::warning(
+                        "unknown_cloud_profile",
+                        path,
+                        format!("cloud_profile '{cp}' not found in config"),
+                    )
+                });
             }
-            if let Some(ref sp) = profile.sandbox_profile {
-                let in_inline = config.sandboxes.devcontainer.profiles.contains_key(sp)
-                    || config.sandboxes.localvm.profiles.contains_key(sp)
-                    || config.sandboxes.kubernetes.profiles.contains_key(sp);
-                if !in_inline && !ext.sandbox_profiles.contains_key(sp) {
-                    diags.push(ConfigDiagnostic::error(
+        }
+        if let Some(ref sp) = profile.sandbox_profile {
+            let in_inline = config.sandboxes.devcontainer.profiles.contains_key(sp)
+                || config.sandboxes.localvm.profiles.contains_key(sp)
+                || config.sandboxes.kubernetes.profiles.contains_key(sp);
+            let in_ext = profiles.is_some_and(|ext| ext.sandbox_profiles.contains_key(sp));
+            if !in_inline && !in_ext {
+                let path = format!("{base}.sandbox_profile");
+                diags.push(if profiles.is_some() {
+                    ConfigDiagnostic::error(
                         "unknown_sandbox_profile",
-                        format!("{base}.sandbox_profile"),
+                        path,
                         format!("sandbox_profile '{sp}' not found in config or runtime profiles"),
-                    ));
-                }
+                    )
+                } else {
+                    ConfigDiagnostic::warning(
+                        "unknown_sandbox_profile",
+                        path,
+                        format!("sandbox_profile '{sp}' not found in config"),
+                    )
+                });
             }
         }
     }

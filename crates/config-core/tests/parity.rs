@@ -168,16 +168,46 @@ fn wasm_error_output_capped_at_64_kib() {
 fn wasm_validate_emits_warning_for_unresolved_preset_without_externals() {
     let base = include_str!("../../../.tixology/config.toml");
     let toml = format!(
-        "{base}\n[agents.profiles.worker]\nharness = \"codex\"\nmodel = \"gpt-5\"\norchestrator = \"local\"\nplacement = \"local\"\npreset = \"typo\"\n"
+        "{base}\n[agents.profiles.worker]\nharness = \"codex\"\nmodel = \"gpt-5\"\norchestrator = \"local\"\nplacement = \"local\"\npreset = \"typo\"\ncloud_profile = \"typo\"\nsandbox_profile = \"typo\"\n"
     );
     let out = validate_central_config_json(&toml);
     let parsed: Value = serde_json::from_str(&out).expect("output must be valid JSON");
     assert_eq!(parsed["ok"], true, "{out}");
     let diags = parsed["diagnostics"].as_array().expect("diagnostics array");
+    for code in [
+        "unknown_preset",
+        "unknown_cloud_profile",
+        "unknown_sandbox_profile",
+    ] {
+        assert!(
+            diags
+                .iter()
+                .any(|d| d["code"] == code && d["severity"] == "warning"),
+            "expected warning-level {code} diagnostic, got: {diags:?}"
+        );
+    }
+
+    // Preset typo with NO inline presets at all must also emit a warning.
+    let no_inline_presets = r#"schema_version = 1
+[agents]
+default_harness = "codex"
+default_count = 1
+max_count = 4
+[agents.profiles.worker]
+harness = "codex"
+model = "gpt-5"
+orchestrator = "local"
+placement = "local"
+preset = "typo"
+"#;
+    let out2 = validate_central_config_json(no_inline_presets);
+    let parsed2: Value = serde_json::from_str(&out2).expect("valid json");
+    assert_eq!(parsed2["ok"], true, "{out2}");
+    let diags2 = parsed2["diagnostics"].as_array().expect("diagnostics");
     assert!(
-        diags
+        diags2
             .iter()
             .any(|d| d["code"] == "unknown_preset" && d["severity"] == "warning"),
-        "expected warning-level unknown_preset diagnostic, got: {diags:?}"
+        "expected warning-level unknown_preset with no inline presets, got: {diags2:?}"
     );
 }
