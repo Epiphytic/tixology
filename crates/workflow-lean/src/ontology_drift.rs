@@ -4043,12 +4043,21 @@ supports_health_check = true
     #[test]
     fn live_repository_ontology_drift_ir_is_clean_and_deterministic() {
         let root = repo_root();
-        let first = render_bundle(&root, DriftPolicy::default()).unwrap();
-        let second = render_bundle(&root, DriftPolicy::default()).unwrap();
+        let strict_policy = DriftPolicy {
+            require_plugin_skills: true,
+            require_enabled_plugins_registered: true,
+        };
+        let first = render_bundle(&root, strict_policy).unwrap();
+        let second = render_bundle(&root, strict_policy).unwrap();
         assert!(
             first.diagnostics.is_empty(),
             "unexpected drift diagnostics: {:?}",
             first.diagnostics
+        );
+        assert!(
+            first.warnings.is_empty(),
+            "unexpected drift warnings: {:?}",
+            first.warnings
         );
         assert_eq!(first.lean, second.lean);
         assert_eq!(first.manifest, second.manifest);
@@ -4057,7 +4066,11 @@ supports_health_check = true
         assert!(!first.snapshot.hooks.is_empty());
         assert_eq!(first.snapshot.harness_mappings.len(), 4);
         assert!(!first.snapshot.agent_turn_skills.is_empty());
-        assert!(!first.snapshot.plugins.is_empty());
+        assert!(
+            first.snapshot.plugins.len() >= 13,
+            "expected at least 12 built-in plugins plus _template, got {}",
+            first.snapshot.plugins.len()
+        );
     }
 
     #[test]

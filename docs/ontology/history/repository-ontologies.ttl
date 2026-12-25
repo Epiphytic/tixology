@@ -1533,3 +1533,65 @@ tx:reuseCiDriverForReviewListener a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/checks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_ops_cmd.rs> .
+
+tx:history tx:includes tx:rcp10PluginDocsAndSkillsChange .
+
+tx:rcp10PluginDocsAndSkillsChange a tx:Change ;
+    rdfs:label "docs(plugins): add ASD-STE100 authoring guide, standardized skills for all 12 plugins, and scaffold tests (RCP-10)" ;
+    tx:workItem "plan-177790a7b49594bb8fedaa1066b500243774a1e75746bd2f3b6f69d13576fc6a" ;
+    tx:phase "rust-cli-platform-v2" ;
+    tx:follows tx:rcp08CiOntologyPoolOpsRustChange ;
+    tx:affects tx:unifiedPluginArchitectureSdk,
+        tx:unifiedHarnessPlugins,
+        tx:cloudAndSandboxPlugins,
+        tx:ciOpsAndEventBridges,
+        tx:leanOntologyDriftGate,
+        tx:cli,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #797 (RCP-08) to merged at commit 4bede762affd3d661055d0e3434248524245b654 (2026-12-25T07:38:04Z). Add the ASD-STE100 step-by-step plugin authoring guide and 12-plugin catalog to docs/plugins.md. Align plugins/_template/SKILL.md and author standardized 5-section ASD-STE100 SKILL.md files (Purpose, Common usage, Configuration keys, Preflight checks, Troubleshooting) for all 12 built-in plugins: 4 harness (agy, claude, codex, opencode), 2 cloud (gcp, cloudflare), 3 sandbox (devcontainer, localvm, kubernetes), and 3 bridge (github-events, beads-sync, queue-watcher). Declare skill_path = \"SKILL.md\" in all 12 plugins/*/*/plugin.toml manifests. Add crates/plugin-sdk/tests/scaffold_and_skills.rs covering end-to-end dummy plugin scaffolding from plugins/_template/ (native copy, registry load, central config startup validation with inline-secret refusal, 8-scenario conformance harness) plus 12-plugin skill inventory, config-key coverage, docs links, and ASD-STE100 prose checks. Add dummy_plugin_copied_from_template_validates_through_cli_commands in crates/cli/src/plugin_cmd.rs. Update crates/plugin-harness/tests/conformance.rs to assert skill_path = Some(\"SKILL.md\"). Enable --require-plugin-skills and --require-enabled-registered verification in crates/workflow-lean/src/ontology_drift.rs and crates/workflow-lean/tests/ontology_drift.rs and update crates/workflow-lean/README.md. Leave crates/dashboard-web/, crates/ci-ops/, Cargo.lock, and non-QA Python files untouched (no SKILL.md is embedded via include_str!). This entry also covers the ontology maintenance edits reconciling specification/repository-ontologies.ttl and history/repository-ontologies.ttl for RCP-10." ;
+    tx:verification "Verified on branch build/shared-pool-1510-agy-slot-2 (based on origin/main 4bede762affd3d661055d0e3434248524245b654): cargo fmt --check clean (plugin-sdk, plugin-harness, cli, workflow-lean); cargo clippy -D warnings clean (plugin-sdk default+native, plugin-harness, cli, workflow-lean); plugin-sdk wasm32-unknown-unknown check clean; plugin-sdk default 23/23 (lib 2/2, conformance_suite 4/4, manifest_and_registry 9/9, scaffold_and_skills 1/1, schema_parity 3/3, wasm_parity 4/4); plugin-sdk --features native 28/28 (scaffold_and_skills 2/2 incl. end-to-end dummy plugin scaffold from plugins/_template/ and 12-plugin + template + docs/plugins.md ASD-STE100 and config-key checks); plugin-harness lib 1/1, conformance 6/6, codex_release_lifecycle 5/5 (4/4 sandboxed + interop 1/1 unsandboxed), e2e_fake_cli 4/4 (2/2 sandboxed + 2/2 loopback unsandboxed); plugin-cloud-gcp 5/5; plugin-cloud-cloudflare 7/7; plugin-sandbox-devcontainer 7/7; plugin-sandbox-localvm 6/6; plugin-sandbox-kubernetes 5/5; ci-ops 7/7 (bridge_conformance 5/5, driver_and_ops 2/2); cli plugin_cmd 4/4; workflow-lean 12/12 unit + agent_knowledge 1/1 + budget 1/1 + graph_safety 2/2 + model 7/7 + ontology_drift 4/4 + qualification 6/6 + ratchet 1/1; Lean 4.36.0 verify-ontology-drift --require-plugin-skills --require-enabled-registered verified (10 theorems, 608 capabilities, 42 tracked, 13 plugins, 10 hook events, 4 harness mappings, 10 agent-turn skills, 8 code links, zero warnings); repository_ontology 8/8 (1 ignored); python_migration_inventory 3/3; .github/scripts unittest 93/93; qa/test_ci_qualification.py 1/1; .github/scripts/release.py --verify-dep-info crates/cli/target/debug/tix.d passed." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/plugins.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/_template/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/agy/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/agy/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/claude/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/claude/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/codex/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/codex/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/opencode/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/opencode/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/cloud/gcp/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/cloud/gcp/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/cloud/cloudflare/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/cloud/cloudflare/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/sandbox/devcontainer/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/sandbox/devcontainer/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/sandbox/localvm/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/sandbox/localvm/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/sandbox/kubernetes/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/sandbox/kubernetes/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/bridge/github-events/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/bridge/github-events/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/bridge/beads-sync/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/bridge/beads-sync/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/bridge/queue-watcher/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/bridge/queue-watcher/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/tests/scaffold_and_skills.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/plugin_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/tests/conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/ontology_drift.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/ontology_drift.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/README.md> .
+
+tx:standardizePluginAuthoringGuideAndTwelveSkills a tx:Decision ;
+    rdfs:label "Ship standardized 5-section ASD-STE100 SKILL.md files on disk for all 12 built-in plugins and enforce --require-plugin-skills" ;
+    tx:recordedIn tx:rcp10PluginDocsAndSkillsChange ;
+    tx:affects tx:unifiedPluginArchitectureSdk,
+        tx:unifiedHarnessPlugins,
+        tx:cloudAndSandboxPlugins,
+        tx:ciOpsAndEventBridges,
+        tx:leanOntologyDriftGate ;
+    rdfs:comment "Standardize SKILL.md across all 12 built-in plugins (harness, cloud, sandbox, bridge) and plugins/_template/ with five ordered ASD-STE100 headings (Purpose, Common usage, Configuration keys, Preflight checks, Troubleshooting), exact config.section and key coverage, secret:// hygiene, and tix plugin verification commands. Keep SKILL.md files on disk rather than embedding them with include_str! in Rust binaries so CLI release inputs, binary sizes, and python-migration-inventory remain minimal. Promote live workflow-lean verification to --require-plugin-skills and --require-enabled-registered while keeping phased-mode fixture support for unauthored draft plugins." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/plugins.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/tests/scaffold_and_skills.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/ontology_drift.rs> .

@@ -126,9 +126,10 @@ fn registry_validates_all_four_harness_plugins_against_repo_config() {
         .unwrap();
         let parsed = parse_manifest_toml(&on_disk_toml).unwrap();
         assert_eq!(parsed, manifest(kind));
-        assert!(
-            parsed.skill_path.is_none(),
-            "skill_path must stay omitted until RCP-10"
+        assert_eq!(
+            parsed.skill_path.as_deref(),
+            Some("SKILL.md"),
+            "harness plugin manifest must declare skill_path = \"SKILL.md\""
         );
     }
 

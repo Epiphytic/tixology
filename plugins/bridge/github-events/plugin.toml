@@ -6,6 +6,7 @@ display_name = "GitHub Events Bridge Plugin"
 description = "Admits authenticated GitHub PR webhook deliveries, supersedes stale CI requests, and cancels stale attempts."
 platforms = ["macos", "linux"]
 capabilities = ["bridge.ingest", "bridge.webhook", "bridge.supersede", "preflight.check", "lifecycle.health"]
+skill_path = "SKILL.md"
 conformance_dir = "conformance"
 ontology_capabilities = ["tx:ciOpsAndEventBridges"]
 

@@ -6,6 +6,7 @@ display_name = "Google Cloud Provider Plugin"
 description = "Unified cloud adapter for Google Compute Engine placement, secret-reference readiness, and managed VM provisioning."
 platforms = ["macos", "linux"]
 capabilities = ["cloud.provision", "cloud.teardown", "placement.resolve", "preflight.check", "lifecycle.health"]
+skill_path = "SKILL.md"
 conformance_dir = "conformance"
 ontology_capabilities = ["tx:cloudAndSandboxPlugins"]
 

@@ -6,6 +6,7 @@ display_name = "Queue Watcher Bridge Plugin"
 description = "Observes ready queue stalls with private state persistence and bounded local model advisory explanations."
 platforms = ["macos", "linux"]
 capabilities = ["bridge.ingest", "bridge.watch", "preflight.check", "lifecycle.health"]
+skill_path = "SKILL.md"
 conformance_dir = "conformance"
 ontology_capabilities = ["tx:ciOpsAndEventBridges"]
 

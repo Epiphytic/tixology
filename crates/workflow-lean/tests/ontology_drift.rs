@@ -282,13 +282,21 @@ fn live_repository_ontology_drift_proofs_and_snapshot_replay_in_lean_kernel() {
     let out1 = scratch.0.join("first");
     let out2 = scratch.0.join("second");
 
-    let stdout = assert_success(run_bin(&[
+    let verify_output = run_bin(&[
         "verify-ontology-drift",
         "--repo",
         root.to_str().unwrap(),
+        "--require-plugin-skills",
+        "--require-enabled-registered",
         "--lean",
         lean.to_str().unwrap(),
-    ]));
+    ]);
+    let verify_stderr = String::from_utf8_lossy(&verify_output.stderr).into_owned();
+    let stdout = assert_success(verify_output);
+    assert!(
+        !verify_stderr.contains("phased SKILL.md check"),
+        "unexpected phased SKILL.md warning in stderr:\n{verify_stderr}"
+    );
     assert!(
         stdout.starts_with("Ontology drift proofs (10 theorems) and repository snapshot verified"),
         "{stdout}"
@@ -298,6 +306,8 @@ fn live_repository_ontology_drift_proofs_and_snapshot_replay_in_lean_kernel() {
         "export-ontology-drift",
         "--repo",
         root.to_str().unwrap(),
+        "--require-plugin-skills",
+        "--require-enabled-registered",
         "--out",
         out1.to_str().unwrap(),
     ]));
@@ -305,6 +315,8 @@ fn live_repository_ontology_drift_proofs_and_snapshot_replay_in_lean_kernel() {
         "export-ontology-drift",
         "--repo",
         root.to_str().unwrap(),
+        "--require-plugin-skills",
+        "--require-enabled-registered",
         "--out",
         out2.to_str().unwrap(),
     ]));
@@ -335,6 +347,8 @@ fn live_repository_ontology_drift_proofs_and_snapshot_replay_in_lean_kernel() {
         "verify-ontology-drift",
         "--repo",
         root.to_str().unwrap(),
+        "--require-plugin-skills",
+        "--require-enabled-registered",
         "--bundle",
         out1.to_str().unwrap(),
         "--lean",
@@ -354,6 +368,8 @@ fn live_repository_ontology_drift_proofs_and_snapshot_replay_in_lean_kernel() {
         "verify-ontology-drift",
         "--repo",
         root.to_str().unwrap(),
+        "--require-plugin-skills",
+        "--require-enabled-registered",
         "--bundle",
         out2.to_str().unwrap(),
         "--lean",

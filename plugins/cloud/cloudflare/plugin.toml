@@ -6,6 +6,7 @@ display_name = "Cloudflare Provider Plugin"
 description = "Unified cloud adapter for Cloudflare account placement, credentials, discovery, write-budget analytics, and dashboard bundling."
 platforms = ["macos", "linux"]
 capabilities = ["cloud.provision", "cloud.credentials", "cloud.analytics", "placement.resolve", "preflight.check", "lifecycle.health"]
+skill_path = "SKILL.md"
 conformance_dir = "conformance"
 ontology_capabilities = ["tx:cloudAndSandboxPlugins"]
 

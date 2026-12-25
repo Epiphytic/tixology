@@ -6,6 +6,7 @@ display_name = "Antigravity CLI Harness Plugin"
 description = "Unified harness plugin for Antigravity CLI hook enforcement, config resolution, readiness probes, and launch planning."
 platforms = ["macos", "linux"]
 capabilities = ["harness.execute", "harness.hooks", "harness.config", "preflight.check", "lifecycle.health"]
+skill_path = "SKILL.md"
 conformance_dir = "conformance"
 ontology_capabilities = ["tx:unifiedHarnessPlugins"]
 
