@@ -97,6 +97,74 @@ try {
             check(!root.childElementCount && !visible(),"revoked page retained");
             break;
         }
+        case "platform": {
+            await pair();
+            const panel = find("platform-panel");
+            check(panel && !panel.open, "platform panel should start collapsed");
+            const loadedBefore = performance.getEntriesByType("resource")
+                .some(entry => entry.name.endsWith("/platform_bg.wasm"));
+            check(!loadedBefore, "platform_bg.wasm loaded before interaction");
+            panel.open = true;
+            const runOp = async (op, payload) => {
+                find("platform-op").value = op;
+                find("platform-op").dispatchEvent(new Event("change"));
+                find("platform-input").value = payload;
+                find("platform-form").requestSubmit();
+                await until(() => find("platform-status").textContent !== "Running check…"
+                    && !find("platform-status").textContent.startsWith("Loads platform_bg.wasm"));
+            };
+            await runOp("validate_central_config", "schema_version = 1\n[agents]\ndefault_harness = \"codex\"\ndefault_count = 1\nmax_count = 4\n");
+            check(find("platform-status").textContent.startsWith("OK: validate_central_config · digest "), find("platform-status").textContent);
+
+            await runOp("validate_central_config", "schema_version = 1\nunknown_field = true\n");
+            check(find("platform-status").textContent.includes("schema_error"), find("platform-status").textContent);
+
+            await runOp("validate_central_config", "schema_version = 1\n[agents]\ndefault_count = 9\nmax_count = 2\n");
+            check(find("platform-status").textContent.startsWith("Error: "), find("platform-status").textContent);
+            const diagText = find("platform-diagnostics").textContent;
+            check(diagText.includes("invalid_count"), diagText || find("platform-status").textContent);
+
+            await runOp("validate_plugin_manifest_toml", [
+                "schema_version = 1",
+                'id = "demo-plugin"',
+                'kind = "harness"',
+                'version = "1.0.0"',
+                'display_name = "Demo"',
+                'description = "Browser WASM test"',
+                'platforms = ["macos"]',
+                'capabilities = ["harness.execute", "preflight.check", "lifecycle.health"]',
+                "[entrypoint]",
+                'crate = "tixology-plugin-demo"',
+                'symbol = "register_plugin"',
+                'execution_mode = "in_process"',
+                "[permissions]",
+                'filesystem = "none"',
+                'network = "none"',
+                "process_exec = false",
+                "env_read = []",
+                "secret_scopes = []",
+                "[config]",
+                'section = "plugins.settings.demo-plugin"',
+                'schema_path = "schema.json"',
+                "required_keys = []",
+                "optional_keys = []",
+                "secret_refs = []",
+                "[lifecycle]",
+                "preflight_timeout_seconds = 10",
+                "shutdown_timeout_seconds = 10",
+                "supports_replay_idempotency = true",
+                "supports_health_check = true",
+            ].join("\n"));
+            check(find("platform-status").textContent.startsWith("OK: validate_plugin_manifest_toml · digest "), find("platform-status").textContent);
+
+            await runOp("project_role_guidance", JSON.stringify({ role: "integrator", task: "task-9" }));
+            check(find("platform-status").textContent.startsWith("OK: project_role_guidance"), find("platform-status").textContent);
+            check(find("platform-output").textContent.includes("tix request GET /tasks/task-9/detached-review"), find("platform-output").textContent);
+
+            find("logout").click();
+            check(find("platform").childElementCount === 0, "platform panel retained after logout");
+            break;
+        }
         case "guest":
         case "wrong-origin":
             await new Promise(resolve => setTimeout(resolve,100));

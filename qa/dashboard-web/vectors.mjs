@@ -27,4 +27,25 @@ assert.deepEqual(JSON.parse(graph.phase_graph(page, "phase", "/task/phase/")), {
     edges: [{ task: "phase", prerequisite: "task" }],
 });
 assert.throws(() => graph.phase_graph(" ".repeat(65537), "phase", "/task/phase/"));
-console.log("Native and Wasm request, signature and graph vectors match");
+
+const platform = await load("platform");
+await platform.default({ module_or_path: await wasm("platform") });
+const configToml = await readFile(new URL("../../.tixology/config.toml", import.meta.url), "utf8");
+const validConfig = JSON.parse(platform.validate_central_config(configToml));
+assert.equal(validConfig.ok, true);
+assert.equal(validConfig.data.schema_version, 1);
+const invalidConfig = JSON.parse(platform.validate_central_config("schema_version = 1\nunknown_field = true\n"));
+assert.equal(invalidConfig.ok, false);
+assert.equal(invalidConfig.error.code, "schema_error");
+const templateToml = await readFile(new URL("../../plugins/_template/plugin.toml", import.meta.url), "utf8");
+const validTemplate = JSON.parse(platform.validate_plugin_manifest_toml(templateToml));
+assert.equal(validTemplate.ok, true);
+assert.match(validTemplate.data.digest_sha256, /^[0-9a-f]{64}$/);
+const guidance = JSON.parse(platform.project_role_guidance(JSON.stringify({ role: "integrator", task: "task-9" })));
+assert.equal(guidance.ok, true);
+assert.ok(guidance.data.guidance.includes("tix request GET /tasks/task-9/detached-review"));
+const tooLarge = JSON.parse(platform.validate_central_config(" ".repeat(65537)));
+assert.equal(tooLarge.ok, false);
+assert.equal(tooLarge.error.code, "payload_too_large");
+
+console.log("Native and Wasm request, signature, graph, and platform vectors match");

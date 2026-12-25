@@ -1348,7 +1348,9 @@ tx:history tx:includes tx:rcp08CiOntologyPoolOpsRustChange .
 
 tx:rcp08CiOntologyPoolOpsRustChange a tx:PullRequest ;
     tx:number 797 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:4bede762affd3d661055d0e3434248524245b654 ;
+    tx:mergedAt "2026-12-25T07:38:04Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/797> ;
     rdfs:label "feat(ops): migrate CI driver, event bridges, ontology sync, and pool supervision to Rust (RCP-08)" ;
     tx:workItem "plan-c633504d3d44e4d7273e958474df648244b1acf55e57772e7e4704e7d83bfed8" ;
@@ -1410,3 +1412,57 @@ tx:migrateCiOntologyPoolOpsToRust a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/src/batch.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/workflow_reconcile.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/scheduler_guard.rs> .
+
+tx:history tx:includes tx:rcp09DashboardWebWasmIntegrationChange .
+
+tx:rcp09DashboardWebWasmIntegrationChange a tx:Change ;
+    rdfs:label "feat(dashboard-web): integrate shared platform WASM config, plugin, and policy modules (RCP-09)" ;
+    tx:workItem "plan-ba4773068169e31d937fc7657e8d62ddf8d53c4943d9df7921cc810237cc73b7" ;
+    tx:phase "rust-cli-platform-v2" ;
+    tx:follows tx:rcp08CiOntologyPoolOpsRustChange ;
+    tx:affects tx:dashboardPlatformWasmIntegration,
+        tx:portableDashboardBrowserClient,
+        tx:authenticatedBrowserDashboard,
+        tx:rustCliPlatformArchitecture,
+        tx:centralConfigurationSchema,
+        tx:unifiedPluginArchitectureSdk,
+        tx:agentTurnRustRuntime,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #797 (RCP-08) to merged at commit 4bede762affd3d661055d0e3434248524245b654 (2026-12-25T07:38:04Z). Add project_plugin_registry_json to crates/plugin-sdk/src/wasm_api.rs and export project_plugin_registry in crates/dashboard-web/src/lib.rs for 17 total platform_bg.wasm exports covering config-core, plugin-sdk, and turn-policy. Wire lazy on-demand loading into crates/dashboard-web/browser/client-worker.mjs with a collapsed Platform tools inspector in crates/dashboard-web/browser/platform.mjs (zero JS validation, textContent-only rendering, teardown on logout). Update qa/dashboard-web/build.sh (isolated --no-default-features builds, Brotli budgets), deploy/cloudflare/bundle_dashboard.py, qa/dashboard-web/onboarding.py, and Makefile lint gates. Add Node unit tests (platform.test.mjs), extended WASM smoke vectors (vectors.mjs), 13-area end-to-end CLI-vs-WASM parity suite (platform_cli_parity.mjs), Chrome lazy-load/inspector qualification scenario in access_hosts.py and access-browser.mjs, and reproducible benchmark qa/dashboard-web/benchmark_platform_wasm.py publishing docs/benchmarks/dashboard-web-wasm.{json,md}. Document budgets and reproduction in docs/workflow/browser-dashboard-client.md in ASD-STE100. Fix the global --project flag guard in crates/cli/src/main.rs so tix turn verify-brief --project works while keeping all other global override refusals intact. No changes to Cargo.lock files, plugins/*/*/SKILL.md, plugin.toml, or crates/ci-ops/. This entry also covers the ontology maintenance edits reconciling specification/dashboard-observability.ttl and history/repository-ontologies.ttl for RCP-09." ;
+    tx:verification "Measured on base 4bede762affd3d661055d0e3434248524245b654 with wasm-bindgen 0.2.130, wasm-opt 130, Brotli q11, and Google Chrome 159 (20 cold profiles, docs/benchmarks/dashboard-web-wasm.md): public shell 9,573 B (<= 25,600 B), startup JS 16,787 B (<= 76,800 B), auth_bg.wasm 46,385 B (<= 51,200 B), platform.js 2,277 B (<= 10,240 B), platform_bg.wasm 230,055 B (<= 266,240 B); zero pre-demand platform_bg.wasm fetches; cold deferred load 9.90 ms p50 / 12.00 ms p95 / 15.40 ms max (<= 250 ms); warm operations <= 1.00 ms p95 (<= 25 ms)." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/wasm_api.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/tests/wasm_parity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/client-worker.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/platform.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/dashboard.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/index.html>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/dashboard.css>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/build.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/bundle_dashboard.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/platform.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/platform_cli_parity.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/vectors.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access-browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/benchmark_platform_wasm.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/dashboard-web-wasm.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/dashboard-web-wasm.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-client.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:integrateSharedPlatformWasmInDashboardWeb a tx:Decision ;
+    rdfs:label "Load platform_bg.wasm lazily in client-worker with zero duplicated JS validation" ;
+    tx:recordedIn tx:rcp09DashboardWebWasmIntegrationChange ;
+    tx:affects tx:dashboardPlatformWasmIntegration,
+        tx:portableDashboardBrowserClient,
+        tx:authenticatedBrowserDashboard,
+        tx:centralConfigurationSchema,
+        tx:unifiedPluginArchitectureSdk,
+        tx:agentTurnRustRuntime ;
+    rdfs:comment "Keep the 230 KiB Brotli platform_bg.wasm binary out of initial public shell and authorized startup fetches by loading it lazily in client-worker.mjs on the first explicit Platform tools check. Route all 17 config, plugin, and policy operations through a static allowlist to the shared Layer 1 WASM exports so CLI and browser outputs match byte-for-byte with zero validation duplicated in JavaScript. Keep the public shell compact (9,573 B Brotli) and render all envelopes through textContent only." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/client-worker.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/platform.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/platform_cli_parity.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/dashboard-web-wasm.md> .

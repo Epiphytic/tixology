@@ -39,6 +39,7 @@ def gateway(assets, signer):
         "dashboard.css": "text/css",
         "dashboard.mjs": "text/javascript",
         "explorer.mjs": "text/javascript",
+        "platform.mjs": "text/javascript",
         "session.mjs": "text/javascript",
         "selection.mjs": "text/javascript",
         "client-worker.mjs": "text/javascript",
@@ -46,6 +47,8 @@ def gateway(assets, signer):
         "auth_bg.wasm": "application/wasm",
         "graph.js": "text/javascript",
         "graph_bg.wasm": "application/wasm",
+        "platform.js": "text/javascript",
+        "platform_bg.wasm": "application/wasm",
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -249,6 +252,10 @@ def visit(fixture, profile, scenario, invitation=None, *, origin_override=None, 
     elif scenario in ("return","logout","inflight"):
         assert server.calls[:3] == ["access","read","access"], server.calls
     assert "graph_bg.wasm" not in server.loaded
+    if scenario == "platform":
+        assert "platform_bg.wasm" in server.loaded, server.loaded
+    else:
+        assert "platform_bg.wasm" not in server.loaded, server.loaded
     return round((perf_counter()-start)*1000)
 
 
@@ -317,7 +324,9 @@ def exercise(host, state, assets, signer):
             for action in ["rdf-retrieval/find","rdf-retrieval/follow","rdf-retrieval/explain","rdf-neighborhood"]:
                 assert action in server.calls, (action,server.calls)
             print(f"explorer_ms={elapsed} response_bytes={server.rdf_bytes}",flush=True)
-    print(f"browser scenarios=16 pair_ms={pair_ms} return_ms={return_ms}",flush=True)
+            platform_elapsed = visit(fixture, state/"platform", "platform", issue())
+            print(f"platform_ms={platform_elapsed}", flush=True)
+    print(f"browser scenarios=17 pair_ms={pair_ms} return_ms={return_ms}",flush=True)
 
 
 def main():

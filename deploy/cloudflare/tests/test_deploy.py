@@ -27,7 +27,7 @@ class DeployTests(unittest.TestCase):
 set -eu
 test "$TIX_DASHBOARD_SYNTHETIC_VECTOR" = 0
 test -z "${AWS_SECRET_ACCESS_KEY:-}${CLOUDFLARE_API_TOKEN:-}"
-touch "$1"/{index.html,dashboard.css,dashboard.mjs,client-worker.mjs,explorer.mjs,session.mjs,selection.mjs,auth.js,graph.js,auth_bg.wasm,graph_bg.wasm}
+touch "$1"/{index.html,dashboard.css,dashboard.mjs,client-worker.mjs,explorer.mjs,platform.mjs,session.mjs,selection.mjs,auth.js,graph.js,platform.js,auth_bg.wasm,graph_bg.wasm,platform_bg.wasm}
 """)
         self.bin = self.root / "bin"
         self.bin.mkdir()

@@ -3,11 +3,12 @@ use std::path::Path;
 use serde_json::{Value, json};
 use tixology_config_core::{CliOverrides, merge::resolve_central_config};
 use tixology_plugin_sdk::{
-    MAX_WASM_PAYLOAD_BYTES, PLUGIN_MANIFEST_SCHEMA_JSON, PluginPlatform, StartupPolicy,
-    manifest_digest_sha256, parse_manifest_json, parse_manifest_toml,
+    MAX_WASM_PAYLOAD_BYTES, PLUGIN_MANIFEST_SCHEMA_JSON, PluginPlatform, PluginRegistry,
+    StartupPolicy, manifest_digest_sha256, parse_manifest_json, parse_manifest_toml,
     wasm_api::{
-        plugin_manifest_schema_json, validate_plugin_manifest_json_envelope,
-        validate_plugin_manifest_toml_json, validate_plugin_registry_startup_json,
+        plugin_manifest_schema_json, project_plugin_registry_json,
+        validate_plugin_manifest_json_envelope, validate_plugin_manifest_toml_json,
+        validate_plugin_registry_startup_json,
     },
 };
 
@@ -243,4 +244,65 @@ fn b4_wasm_startup_validates_central_config_and_never_echoes_canaries() {
             .any(|d| d["code"] == "invalid_harness"),
         "expected central config validation error invalid_harness, got {out}"
     );
+}
+
+#[test]
+fn wasm_registry_projection_parity_and_limits() {
+    let raw_toml =
+        std::fs::read_to_string(repo_root().join("plugins/_template/plugin.toml")).unwrap();
+    let manifest = parse_manifest_toml(&raw_toml).unwrap();
+    let raw_schema =
+        std::fs::read_to_string(repo_root().join("plugins/_template/schema.json")).unwrap();
+    let plugin_schema: Value = serde_json::from_str(&raw_schema).unwrap();
+
+    let mut registry = PluginRegistry::new();
+    registry
+        .register(manifest.clone(), Some(plugin_schema.clone()))
+        .unwrap();
+    let expected = serde_json::to_value(registry.projection()).unwrap();
+
+    let req = json!({
+        "registrations": [{ "manifest": manifest, "plugin_schema": plugin_schema }],
+    });
+    let out: Value = serde_json::from_str(&project_plugin_registry_json(&req.to_string())).unwrap();
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["data"], expected);
+
+    let oversized = "x".repeat(MAX_WASM_PAYLOAD_BYTES + 1);
+    let too_big: Value = serde_json::from_str(&project_plugin_registry_json(&oversized)).unwrap();
+    assert_eq!(too_big["ok"], false);
+    assert_eq!(too_big["error"]["code"], "payload_too_large");
+
+    let missing_schema = json!({
+        "registrations": [{ "manifest": manifest, "plugin_schema": null }],
+    });
+    let missing_out: Value =
+        serde_json::from_str(&project_plugin_registry_json(&missing_schema.to_string())).unwrap();
+    assert_eq!(missing_out["ok"], false, "{missing_out}");
+    assert_eq!(missing_out["error"]["code"], "missing_plugin_schema");
+
+    let duplicate = json!({
+        "registrations": [
+            { "manifest": manifest, "plugin_schema": plugin_schema },
+            { "manifest": manifest, "plugin_schema": plugin_schema }
+        ],
+    });
+    let dup_out: Value =
+        serde_json::from_str(&project_plugin_registry_json(&duplicate.to_string())).unwrap();
+    assert_eq!(dup_out["ok"], false, "{dup_out}");
+    assert_eq!(dup_out["error"]["code"], "duplicate_plugin_id");
+
+    let canary = "sk-CANARY_PROJECT_UNKNOWN_FIELD_99999";
+    let unknown_field = json!({
+        "registrations": [],
+        canary: true,
+    });
+    let unknown_raw = project_plugin_registry_json(&unknown_field.to_string());
+    assert!(
+        !unknown_raw.contains(canary),
+        "secret canary leaked: {unknown_raw}"
+    );
+    let unknown_out: Value = serde_json::from_str(&unknown_raw).unwrap();
+    assert_eq!(unknown_out["ok"], false, "{unknown_out}");
+    assert_eq!(unknown_out["error"]["code"], "schema_error");
 }

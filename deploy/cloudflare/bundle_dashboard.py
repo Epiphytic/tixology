@@ -7,9 +7,9 @@ import sys
 FILES = {
     "text/html; charset=utf-8": ["index.html"],
     "text/css": ["dashboard.css"],
-    "text/javascript": ["dashboard.mjs", "client-worker.mjs", "explorer.mjs",
-                        "session.mjs", "selection.mjs", "auth.js", "graph.js"],
-    "application/wasm": ["auth_bg.wasm", "graph_bg.wasm"],
+    "text/javascript": ["dashboard.mjs", "client-worker.mjs", "explorer.mjs", "platform.mjs",
+                        "session.mjs", "selection.mjs", "auth.js", "graph.js", "platform.js"],
+    "application/wasm": ["auth_bg.wasm", "graph_bg.wasm", "platform_bg.wasm"],
 }
 
 ENTRY = """

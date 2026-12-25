@@ -48,6 +48,12 @@ struct StartupRequest {
     policy: StartupPolicy,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectRegistryRequest {
+    registrations: Vec<PluginRegistration>,
+}
+
 fn check_input_size(input: &str) -> Result<(), PluginError> {
     if input.len() > MAX_WASM_PAYLOAD_BYTES {
         return Err(PluginError::new(
@@ -234,6 +240,34 @@ pub fn validate_plugin_registry_startup_json(request_json: &str) -> String {
         Ok(report) => ok_json(&report, &report.diagnostics),
         Err(err) => err_json(&err),
     }
+}
+
+pub fn project_plugin_registry_json(request_json: &str) -> String {
+    if let Err(err) = check_input_size(request_json) {
+        return err_json(&err);
+    }
+    let value = match parse_json_unique(request_json) {
+        Ok(v) => v,
+        Err(err) => return err_json(&PluginError::from(err)),
+    };
+    let req: ProjectRegistryRequest = match serde_json::from_value(value) {
+        Ok(r) => r,
+        Err(err) => {
+            return err_json(&PluginError::new(
+                PluginErrorKind::InvalidManifest,
+                "schema_error",
+                sanitize_serde_error(&err),
+            ));
+        }
+    };
+    let mut registry = PluginRegistry::new();
+    for reg in req.registrations {
+        if let Err(err) = registry.register(reg.manifest, reg.plugin_schema) {
+            return err_json(&err);
+        }
+    }
+    let projection = registry.projection();
+    ok_json(&projection, &[])
 }
 
 pub fn plugin_manifest_schema_json() -> String {
