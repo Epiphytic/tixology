@@ -431,12 +431,15 @@ pub struct TagCommitment {
 }
 
 impl TagCommitment {
-    fn has_immutable_fields(&self) -> bool {
-        self.work_kind.is_some()
-            || self.tag_sha.is_some()
+    fn has_commit_lock(&self) -> bool {
+        self.tag_sha.is_some()
             || self.release_id.is_some()
             || self.statement_sha256.is_some()
             || !self.asset_digests.is_empty()
+    }
+
+    fn has_immutable_fields(&self) -> bool {
+        self.work_kind.is_some() || self.has_commit_lock()
     }
 
     fn seed_checkpoints(&self, cp: &mut ReleaseStepCheckpoints) {
@@ -460,7 +463,8 @@ impl TagCommitment {
     }
 
     fn verify_matches(&self, commit: &str, next: &ReleaseStepCheckpoints) -> Result<()> {
-        if !self.commit.is_empty() && self.commit != commit {
+        // V4-1: Only lock `commit` once an actual release artifact/tag/statement commitment exists.
+        if self.has_commit_lock() && !self.commit.is_empty() && self.commit != commit {
             return Err(format!(
                 "immutable release violation: tag already committed to commit {}, got {commit}",
                 self.commit
@@ -479,12 +483,20 @@ impl TagCommitment {
     }
 
     fn merge_from(&mut self, commit: &str, cp: &ReleaseStepCheckpoints) -> Result<()> {
-        if self.commit.is_empty() {
-            self.commit = commit.to_owned();
-        }
         self.verify_matches(commit, cp)?;
-        if self.work_kind.is_none() {
-            self.work_kind = cp.work_kind.clone();
+        // V4-1: Never bind PrepareReleaseNotesPr as a permanent TagCommitment work_kind or commit.
+        if let Some(kind) = &cp.work_kind
+            && kind != "prepare_release_notes_pr"
+            && self.work_kind.is_none()
+        {
+            self.work_kind = Some(kind.clone());
+        }
+        let cp_has_artifact = cp.tag_sha.is_some()
+            || cp.release_id.is_some()
+            || cp.statement_sha256.is_some()
+            || !cp.asset_digests.is_empty();
+        if cp_has_artifact && !self.has_commit_lock() {
+            self.commit = commit.to_owned();
         }
         if self.tag_sha.is_none() {
             self.tag_sha = cp.tag_sha.clone();
@@ -791,6 +803,7 @@ impl ReleaseLedger {
         self.with_lock(|state| {
             let tag_commitment = effective_tag_commitment(state, &key.tag);
             if let Some(commitment) = &tag_commitment
+                && commitment.has_commit_lock()
                 && !commitment.commit.is_empty()
                 && commitment.commit != key.commit
             {

@@ -292,4 +292,65 @@ fn ledger_checkpoints_enforce_immutable_tag_and_asset_bytes() {
     fs::set_permissions(&ledger_path, fs::Permissions::from_mode(0o600)).unwrap();
     let reopened = ReleaseLedger::open(tmp.path(), 4).unwrap();
     assert_eq!(reopened.summary().unwrap().total_records, 2);
+
+    // V4-1: A TagCommitment holding only work_kind (no artifact/tag/statement) enforces
+    // work_kind_mismatch without locking the commit; PrepareReleaseNotesPr never locks either.
+    let v4_tag = "v1.53.0";
+    let k_prep = ReleaseAttemptKey {
+        tag: v4_tag.into(),
+        commit: "1".repeat(40),
+        release_ticket_id: "REL-V4".into(),
+        revision: 1,
+    };
+    ledger.reserve(&k_prep, 200).unwrap();
+    ledger
+        .update_checkpoints(
+            &k_prep,
+            ReleaseStepCheckpoints {
+                work_kind: Some("prepare_release_notes_pr".into()),
+                ..Default::default()
+            },
+            201,
+        )
+        .unwrap();
+    let k_pub = ReleaseAttemptKey {
+        tag: v4_tag.into(),
+        commit: "2".repeat(40),
+        release_ticket_id: "REL-V4".into(),
+        revision: 2,
+    };
+    assert!(ledger.reserve(&k_pub, 202).is_ok());
+    ledger
+        .update_checkpoints(
+            &k_pub,
+            ReleaseStepCheckpoints {
+                work_kind: Some("publish_and_verify".into()),
+                ..Default::default()
+            },
+            203,
+        )
+        .unwrap();
+    // Different commit with same publish_and_verify mode is still allowed before artifact commit.
+    let k_pub_new_commit = ReleaseAttemptKey {
+        tag: v4_tag.into(),
+        commit: "3".repeat(40),
+        release_ticket_id: "REL-V4".into(),
+        revision: 3,
+    };
+    assert!(ledger.reserve(&k_pub_new_commit, 204).is_ok());
+    // Switching to verify_workflow_release is refused via work_kind_mismatch.
+    assert!(
+        ledger
+            .update_checkpoints(
+                &k_pub_new_commit,
+                ReleaseStepCheckpoints {
+                    work_kind: Some("verify_workflow_release".into()),
+                    ..Default::default()
+                },
+                205,
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("work_kind_mismatch")
+    );
 }

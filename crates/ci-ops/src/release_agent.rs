@@ -1073,25 +1073,9 @@ pub fn run_release_agent_tick(
         }
     };
 
-    // V3-1: Bind and enforce immutable work_kind before skipping any step or reusing checkpoints.
-    if let Some(prev_kind) = &state.work_kind
-        && prev_kind != item.kind.as_str()
-    {
-        let _ = store.record_failure(&key, "work_kind_mismatch", now_secs);
-        return Err(CiOpsError::new(
-            "work_kind_mismatch",
-            format!(
-                "cannot switch work_kind from '{prev_kind}' to '{}' for {}",
-                item.kind.as_str(),
-                item.tag
-            ),
-        ));
-    }
-    if state.work_kind.is_none() {
-        state.work_kind = Some(item.kind.as_str().to_owned());
-        store.update_checkpoints(&key, &state, now_secs)?;
-    }
-
+    // V4-1: PrepareReleaseNotesPr must NOT lock TagCommitment.work_kind or commit,
+    // so the subsequent VerifyWorkflowRelease or PublishAndVerify tick on the merged
+    // commit proceeds cleanly.
     if item.kind == ReleaseWorkKind::PrepareReleaseNotesPr {
         match pr_handoff.prepare_and_request_pr_review(item) {
             Ok(handoff) => {
@@ -1131,6 +1115,26 @@ pub fn run_release_agent_tick(
                 return Err(err);
             }
         }
+    }
+
+    // V3-1: Bind and enforce immutable release work_kind (VerifyWorkflowRelease vs PublishAndVerify)
+    // before skipping any step or reusing checkpoints.
+    if let Some(prev_kind) = &state.work_kind
+        && prev_kind != item.kind.as_str()
+    {
+        let _ = store.record_failure(&key, "work_kind_mismatch", now_secs);
+        return Err(CiOpsError::new(
+            "work_kind_mismatch",
+            format!(
+                "cannot switch work_kind from '{prev_kind}' to '{}' for {}",
+                item.kind.as_str(),
+                item.tag
+            ),
+        ));
+    }
+    if state.work_kind.is_none() {
+        state.work_kind = Some(item.kind.as_str().to_owned());
+        store.update_checkpoints(&key, &state, now_secs)?;
     }
 
     let is_workflow_verify = item.kind == ReleaseWorkKind::VerifyWorkflowRelease;

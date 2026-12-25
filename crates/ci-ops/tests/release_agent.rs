@@ -833,3 +833,208 @@ fn switching_work_kind_is_rejected_in_both_directions() {
     .unwrap_err();
     assert_eq!(err_switch_2.code, "work_kind_mismatch");
 }
+
+#[test]
+fn prepare_release_notes_pr_does_not_lock_tag_kind_or_commit() {
+    let cfg = resolved_config();
+    let owned_peers = peer_keys();
+    let peers: Vec<(&str, &str)> = owned_peers.iter().map(|(r, k)| (*r, k.as_str())).collect();
+
+    struct MockWfBackend {
+        ev: PublishedReleaseEvidence,
+    }
+    impl ReleaseExecutionBackend for MockWfBackend {
+        fn publish_and_verify(
+            &mut self,
+            _item: &ReleaseWorkItem,
+            _prior: &ReleaseStepState,
+        ) -> CiResult<PublishedReleaseEvidence> {
+            Ok(self.ev.clone())
+        }
+        fn verify_workflow_release(
+            &mut self,
+            _item: &ReleaseWorkItem,
+            _prior: &ReleaseStepState,
+        ) -> CiResult<PublishedReleaseEvidence> {
+            let mut wf = self.ev.clone();
+            wf.statement_sha256 = None;
+            wf.asset_digests.remove("statement.json");
+            Ok(wf)
+        }
+    }
+
+    // 1. PrepareReleaseNotesPr (base commit) -> VerifyWorkflowRelease (later merge commit) succeeds.
+    let mut store1 = MockStore::default();
+    let mut prep_item = sample_item(ReleaseWorkKind::PrepareReleaseNotesPr);
+    prep_item.commit = "1".repeat(40);
+    let out_prep = run_release_agent_tick(
+        &cfg,
+        &prep_item,
+        &pk(1),
+        &peers,
+        &valid_grants(),
+        &mut MockWatch { passed: true },
+        &mut MockPrHandoff,
+        &mut MockWfBackend {
+            ev: full_published_evidence(&prep_item.tag, &"2".repeat(40), &"b".repeat(40)),
+        },
+        &mut MockInstaller {
+            version: "1.52.0".into(),
+            fail: false,
+            calls: 0,
+        },
+        &mut MockTracker::default(),
+        &mut store1,
+        600,
+    )
+    .unwrap();
+    assert_eq!(out_prep.status, "awaiting_pr_review");
+    assert_eq!(store1.state.work_kind, None);
+
+    let mut wf_item = sample_item(ReleaseWorkKind::VerifyWorkflowRelease);
+    wf_item.commit = "2".repeat(40);
+    let out_wf = run_release_agent_tick(
+        &cfg,
+        &wf_item,
+        &pk(1),
+        &peers,
+        &valid_grants(),
+        &mut MockWatch { passed: true },
+        &mut MockPrHandoff,
+        &mut MockWfBackend {
+            ev: full_published_evidence(&wf_item.tag, &wf_item.commit, &"b".repeat(40)),
+        },
+        &mut MockInstaller {
+            version: "1.52.0".into(),
+            fail: false,
+            calls: 0,
+        },
+        &mut MockTracker::default(),
+        &mut store1,
+        601,
+    )
+    .unwrap();
+    assert_eq!(out_wf.status, "published_and_verified");
+    assert_eq!(
+        store1.state.work_kind.as_deref(),
+        Some("verify_workflow_release")
+    );
+
+    // 2. PrepareReleaseNotesPr (base commit) -> PublishAndVerify (later merge commit) succeeds.
+    let mut store2 = MockStore::default();
+    let _ = run_release_agent_tick(
+        &cfg,
+        &prep_item,
+        &pk(1),
+        &peers,
+        &valid_grants(),
+        &mut MockWatch { passed: true },
+        &mut MockPrHandoff,
+        &mut MockWfBackend {
+            ev: full_published_evidence(&prep_item.tag, &"3".repeat(40), &"c".repeat(40)),
+        },
+        &mut MockInstaller {
+            version: "1.52.0".into(),
+            fail: false,
+            calls: 0,
+        },
+        &mut MockTracker::default(),
+        &mut store2,
+        610,
+    )
+    .unwrap();
+    assert_eq!(store2.state.work_kind, None);
+
+    let mut pub_item = sample_item(ReleaseWorkKind::PublishAndVerify);
+    pub_item.commit = "3".repeat(40);
+    let out_pub = run_release_agent_tick(
+        &cfg,
+        &pub_item,
+        &pk(1),
+        &peers,
+        &valid_grants(),
+        &mut MockWatch { passed: true },
+        &mut MockPrHandoff,
+        &mut MockWfBackend {
+            ev: full_published_evidence(&pub_item.tag, &pub_item.commit, &"c".repeat(40)),
+        },
+        &mut MockInstaller {
+            version: "1.52.0".into(),
+            fail: false,
+            calls: 0,
+        },
+        &mut MockTracker::default(),
+        &mut store2,
+        611,
+    )
+    .unwrap();
+    assert_eq!(out_pub.status, "published_and_verified");
+    assert_eq!(
+        store2.state.work_kind.as_deref(),
+        Some("publish_and_verify")
+    );
+
+    // 3. Failed PrepareReleaseNotesPr (e.g. prepare_tag_mismatch on v9.9.9) does NOT lock v9.9.9.
+    struct FailingPrep;
+    impl ReleasePrHandoffClient for FailingPrep {
+        fn prepare_and_request_pr_review(
+            &mut self,
+            _item: &ReleaseWorkItem,
+        ) -> CiResult<PreparedPrHandoff> {
+            Err(CiOpsError::new("prepare_tag_mismatch", "mismatch"))
+        }
+    }
+    let mut store3 = MockStore::default();
+    let mut bad_tag_prep = sample_item(ReleaseWorkKind::PrepareReleaseNotesPr);
+    bad_tag_prep.tag = "v9.9.9".into();
+    bad_tag_prep.commit = "4".repeat(40);
+    let err = run_release_agent_tick(
+        &cfg,
+        &bad_tag_prep,
+        &pk(1),
+        &peers,
+        &valid_grants(),
+        &mut MockWatch { passed: true },
+        &mut FailingPrep,
+        &mut MockWfBackend {
+            ev: full_published_evidence("v9.9.9", &"5".repeat(40), &"d".repeat(40)),
+        },
+        &mut MockInstaller {
+            version: "9.9.9".into(),
+            fail: false,
+            calls: 0,
+        },
+        &mut MockTracker::default(),
+        &mut store3,
+        620,
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "prepare_tag_mismatch");
+    assert_eq!(store3.state.work_kind, None);
+
+    let mut later_pub = sample_item(ReleaseWorkKind::PublishAndVerify);
+    later_pub.tag = "v9.9.9".into();
+    later_pub.commit = "5".repeat(40);
+    let out_later = run_release_agent_tick(
+        &cfg,
+        &later_pub,
+        &pk(1),
+        &peers,
+        &valid_grants(),
+        &mut MockWatch { passed: true },
+        &mut MockPrHandoff,
+        &mut MockWfBackend {
+            ev: full_published_evidence("v9.9.9", &"5".repeat(40), &"d".repeat(40)),
+        },
+        &mut MockInstaller {
+            version: "9.9.9".into(),
+            fail: false,
+            calls: 0,
+        },
+        &mut MockTracker::default(),
+        &mut store3,
+        621,
+    )
+    .unwrap();
+    assert_eq!(out_later.status, "published_and_verified");
+}
