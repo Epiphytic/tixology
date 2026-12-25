@@ -1,0 +1,39 @@
+schema_version = 1
+id = "queue-watcher"
+kind = "bridge"
+version = "0.1.0"
+display_name = "Queue Watcher Bridge Plugin"
+description = "Observes ready queue stalls with private state persistence and bounded local model advisory explanations."
+platforms = ["macos", "linux"]
+capabilities = ["bridge.ingest", "bridge.watch", "preflight.check", "lifecycle.health"]
+conformance_dir = "conformance"
+ontology_capabilities = ["tx:ciOpsAndEventBridges"]
+
+[entrypoint]
+crate = "tixology-ci-ops"
+symbol = "register_queue_watcher_plugin"
+execution_mode = "in_process"
+
+[permissions]
+filesystem = "workspace_write"
+network = "loopback"
+process_exec = true
+env_read = []
+secret_scopes = ["secret://bridges/queue-watcher"]
+
+[config]
+section = "plugins.settings.queue-watcher"
+required_keys = []
+optional_keys = ["state_path", "model", "port", "seconds", "observations", "max_gap", "signer_ref"]
+schema_path = "schema.json"
+
+[[config.secret_refs]]
+config_key = "signer_ref"
+required = true
+default_ref = "secret://bridges/queue-watcher/signer"
+
+[lifecycle]
+preflight_timeout_seconds = 15
+shutdown_timeout_seconds = 15
+supports_replay_idempotency = true
+supports_health_check = true

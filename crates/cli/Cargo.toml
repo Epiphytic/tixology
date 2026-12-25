@@ -53,6 +53,9 @@ tixology-plugin-sandbox-localvm = { path = "../plugin-sandbox-localvm" }
 tixology-plugin-sandbox-kubernetes = { path = "../plugin-sandbox-kubernetes" }
 tixology-turn-policy = { path = "../turn-policy" }
 tixology-turn-runtime = { path = "../turn-runtime" }
+tixology-ci-ops = { path = "../ci-ops" }
+tixology-ontology-ops = { path = "../ontology-ops" }
+tixology-pool-ops = { path = "../pool-ops" }
 tixology-agent-cloud = { path = "../agent-cloud" }
 tixology-agent-localvm = { path = "../agent-localvm" }
 tixology-agent-kubernetes = { path = "../agent-kubernetes" }

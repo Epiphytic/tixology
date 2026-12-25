@@ -1,0 +1,26 @@
+[package]
+name = "tixology-ci-ops"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+base64 = "0.22"
+hex = "0.4"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+tempfile = "3"
+unsafe-libyaml = "0.2.11"
+url = "2.5"
+uuid = { version = "1", features = ["v4"] }
+tixology-config-core = { path = "../config-core", default-features = false }
+tixology-plugin-sdk = { path = "../plugin-sdk", default-features = false }
+tixology-turn-policy = { path = "../turn-policy" }
+
+[dev-dependencies]
+tempfile = "3"

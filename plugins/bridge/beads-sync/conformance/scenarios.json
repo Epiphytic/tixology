@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "plugin_id": "beads-sync",
+  "kind": "bridge",
+  "scenarios": [
+    "manifest_validation",
+    "config_validation",
+    "happy_path_lifecycle",
+    "refusal_invalid_permissions",
+    "refusal_missing_secret_ref",
+    "refusal_stale_revision",
+    "disconnect_timeout_and_replay",
+    "deterministic_cleanup"
+  ]
+}

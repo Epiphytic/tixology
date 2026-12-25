@@ -29,7 +29,7 @@ def build_profile(root,info):
 def extract_inputs(root,commit):
     def git(*args):
         return subprocess.check_output(["git",*args],cwd=Path(__file__).resolve().parents[1])
-    raw = git("archive",commit,"Cargo.toml","src","crates/cli","crates/code-search","crates/config-core","crates/plugin-sdk","crates/plugin-harness","crates/plugin-cloud-gcp","crates/plugin-cloud-cloudflare","crates/plugin-sandbox-devcontainer","crates/plugin-sandbox-localvm","crates/plugin-sandbox-kubernetes","crates/turn-policy","crates/turn-runtime","crates/identity","crates/workflow",
+    raw = git("archive",commit,"Cargo.toml","src","crates/cli","crates/code-search","crates/config-core","crates/plugin-sdk","crates/plugin-harness","crates/plugin-cloud-gcp","crates/plugin-cloud-cloudflare","crates/plugin-sandbox-devcontainer","crates/plugin-sandbox-localvm","crates/plugin-sandbox-kubernetes","crates/turn-policy","crates/turn-runtime","crates/ci-ops","crates/ontology-ops","crates/pool-ops","crates/identity","crates/workflow",
               "crates/agent-transport","crates/agentd","crates/agent-host","crates/agent-journal","crates/agent-upgrade",
               "crates/agent-cloud","crates/agent-localvm","crates/agent-kubernetes","crates/agent-provider",
               "crates/ontology","crates/domain/src","migrations","integrations/agent-turn","schemas","plugins")

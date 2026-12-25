@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tixology.dev/plugins/bridge/queue-watcher/schema.json",
+  "title": "Queue Watcher Bridge Plugin Configuration v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "state_path": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 604800
+    },
+    "observations": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 1000
+    },
+    "max_gap": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 86400
+    },
+    "signer_ref": {
+      "type": "string",
+      "pattern": "^secret://[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
+    }
+  }
+}

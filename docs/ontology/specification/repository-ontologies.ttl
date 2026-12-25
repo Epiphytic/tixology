@@ -596,3 +596,92 @@ tx:unifiedHarnessPlugins a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/ontology_drift.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_ci_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py> .
+tx:ciOpsAndEventBridges a tx:Capability ;
+    rdfs:label "Rust CI operations, externalized CI migration schemas, and event bridge plugins" ;
+    rdfs:comment "Move CI driver orchestration (fail-closed SubprocessDriverHost until live container/review runner.py execution and recovery are wired; transient current() errors abort without signing cancelled receipts), cross-chunk secret-redacting streaming log archiving, in-toto statement generation, GitHub PR event admission/supersession/cancellation (supersede_stale returns only newly cancelled run IDs), shadow gate evaluation, release semver/prepare/publish helpers, actions-to-tix workflow conversion preview backed by a strict unsafe-libyaml 0.2.11 event parser with RAII raw-pointer ParserGuard (single-document stream bounded to 2 MiB input, 20,000 nodes, and depth 40; rejects aliases, anchors, explicit tags, quoted or plain merge keys '<<', non-scalar keys, duplicate keys at every nesting level, multi-document streams, and empty or unknown jobs.<id>.needs targets), image digest pin validation, concurrency control, and Linux-compatible waitid(WNOWAIT) + kill(-pgid, SIGKILL) + child.wait() process-group cleanup into Layer 2 crate crates/ci-ops backed by schemas/ci-migration/v1/*.json. Provide unified BridgePlugin adapters for github-events, beads-sync, and queue-watcher requiring HMAC-authenticated raw_body with local bridge clock, injected real backends for mutating operations, truthful preflight readiness, newly-cancelled-only effects_applied accounting, payload-digest conflict rejection, bounded FIFO dedup tables, active-handle tracking, and 8-scenario SDK conformance suites under plugins/bridge/. Expose thin CLI subcommands under tix ci and retain existing Python scripts until RCP-11 deprecation." ;
+    tx:partOf tx:rustCliPlatformArchitecture ;
+    rdfs:seeAlso tx:unifiedPluginArchitectureSdk,
+        tx:centralConfigurationSchema,
+        tx:cli ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/driver.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/process.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/statement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/event.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/convert.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/images.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/bridges/mod.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/bridges/github_events.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/bridges/beads_sync.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/bridges/queue_watcher.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/bridge/github-events/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/bridge/github-events/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/bridge/beads-sync/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/bridge/beads-sync/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/bridge/queue-watcher/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/bridge/queue-watcher/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/ci-migration/v1/source-contract.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/ci-migration/v1/image-policy.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/ci-migration/v1/prepare-profile.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/ci-migration/v1/publish-profile.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/ci-migration/v1/checks-catalog.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_ops_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/plugin_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/bridge_conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/driver_and_ops.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_rcp08_parity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_rcp08_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/benchmark_rcp08_ops.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/ontology_drift.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py> .
+
+tx:ontologyOpsRuntime a tx:Capability ;
+    rdfs:label "Rust ontology batch coordinator, signed RDF transport, sync client, and merge preview" ;
+    rdfs:comment "Move Dev ontology batch publication coordination (private 0700 dir, writer.lock, atomic receipt.json, interrupted attempt retry, main-movement guard; CLI batch tick/flush fails closed before mutating receipt.json until a live signed publisher is wired), committed RDF part transport and preflight wire validation, Python-compatible history-v1-* sharded history reconstruction (full 64-hex shard names, overlap/count/graph-digest checks), RDFLib-exact canonical blank-node/list/tab/newline/control-char RDF graphing using Literal.n3() color hashing and binary manifests matching Python profiles (tixology-canonical-graph-v1, tixology-repository-manifest-v1), reachable owl:imports closure enforcement on sync digests (excluding unimported orphan modules), safe allowlisted worktree sync reads, 3-way RDF merge preview following transitive owl:imports, and private 0600 staged ontology reads into Layer 2 crate crates/ontology-ops exposed via tix ontology." ;
+    tx:partOf tx:rustCliPlatformArchitecture ;
+    rdfs:seeAlso tx:repositoryOntologies,
+        tx:cli ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/src/batch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/src/transport.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/src/publish.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/src/sync.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/src/merge_preview.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/src/read_staged.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ontology_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/tests/ontology_ops.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_rcp08_parity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_rcp08_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/benchmark_rcp08_ops.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py> .
+
+tx:poolOpsSupervision a tx:Capability ;
+    rdfs:label "Rust native pool supervision, roster admission, custody guards, and workflow reconciliation" ;
+    rdfs:comment "Move native builder roster admission, isolated held-provider alias policy and custody verification (verify_route with ensure_ascii=True plugin digest and full approval checks), legacy CAS scheduler guard checks (duplicate JSON key rejection via parse_unique_json with order-preserving compact digest matching Python and agent-pool), fail-closed Slot 2 custody fence checks (directory privacy, disjointness, reservation marker, and SQLite outbox binding; remains status=blocked until full guardian observe() is wired), strict Python-format hourly pool supervision (classify/assess/reconcile/backoff validating every field type including non-null array outstanding_roles and string-only ready elements, clearing attempt/retry_after on queue_complete, falling through healthy productive/queue_complete states to the hour-boundary kick_due check, and kicking immediately on healthy-to-unresolved transitions), frozen recovery-inventory workflow reconciliation over a Python-compatible private 0600 SQLite ledger, route-verified custody preflight checks, and Linux-compatible waitid(WNOWAIT) + kill(-pgid, SIGKILL) + child.wait() process-group cleanup into Layer 2 crate crates/pool-ops exposed via tix pool." ;
+    tx:partOf tx:rustCliPlatformArchitecture ;
+    rdfs:seeAlso tx:agentTurnRustRuntime,
+        tx:cli ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/builder_roster.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/held_alias_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/scheduler_guard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/slot2_qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/workflow_reconcile.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/pool_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/tests/pool_ops.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_rcp08_parity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_rcp08_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/benchmark_rcp08_ops.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py> .

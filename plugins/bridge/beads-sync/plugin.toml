@@ -1,0 +1,39 @@
+schema_version = 1
+id = "beads-sync"
+kind = "bridge"
+version = "0.1.0"
+display_name = "Beads Sync Bridge Plugin"
+description = "Reconciles an explicitly configured Tix project with a local Beads tracker using deterministic digest identities."
+platforms = ["macos", "linux"]
+capabilities = ["bridge.ingest", "bridge.sync", "preflight.check", "lifecycle.health"]
+conformance_dir = "conformance"
+ontology_capabilities = ["tx:ciOpsAndEventBridges"]
+
+[entrypoint]
+crate = "tixology-ci-ops"
+symbol = "register_beads_sync_plugin"
+execution_mode = "in_process"
+
+[permissions]
+filesystem = "workspace_write"
+network = "outbound"
+process_exec = true
+env_read = []
+secret_scopes = ["secret://bridges/beads-sync"]
+
+[config]
+section = "plugins.settings.beads-sync"
+required_keys = []
+optional_keys = ["origin", "project", "scope", "tracker", "prefix", "interval_seconds", "import_sources", "signer_ref"]
+schema_path = "schema.json"
+
+[[config.secret_refs]]
+config_key = "signer_ref"
+required = true
+default_ref = "secret://bridges/beads-sync/signer"
+
+[lifecycle]
+preflight_timeout_seconds = 15
+shutdown_timeout_seconds = 15
+supports_replay_idempotency = true
+supports_health_check = true

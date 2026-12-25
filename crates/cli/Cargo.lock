@@ -2915,6 +2915,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "tixology-ci-ops"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "tempfile",
+ "tixology-config-core",
+ "tixology-plugin-sdk",
+ "tixology-turn-policy",
+ "unsafe-libyaml",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "tixology-cli"
 version = "0.1.0"
 dependencies = [
@@ -2956,10 +2976,12 @@ dependencies = [
  "tixology-agent-provider",
  "tixology-agent-transport",
  "tixology-agentd",
+ "tixology-ci-ops",
  "tixology-code-search",
  "tixology-config-core",
  "tixology-identity",
  "tixology-ontology",
+ "tixology-ontology-ops",
  "tixology-plugin-cloud-cloudflare",
  "tixology-plugin-cloud-gcp",
  "tixology-plugin-harness",
@@ -2967,6 +2989,7 @@ dependencies = [
  "tixology-plugin-sandbox-kubernetes",
  "tixology-plugin-sandbox-localvm",
  "tixology-plugin-sdk",
+ "tixology-pool-ops",
  "tixology-turn-policy",
  "tixology-turn-runtime",
  "tixology-workflow",
@@ -3035,6 +3058,21 @@ dependencies = [
  "serde",
  "serde_json",
  "tixology",
+]
+
+[[package]]
+name = "tixology-ontology-ops"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "libc",
+ "oxrdf",
+ "oxttl",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tixology-turn-policy",
 ]
 
 [[package]]
@@ -3134,6 +3172,23 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tixology-config-core",
+]
+
+[[package]]
+name = "tixology-pool-ops"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tixology-config-core",
+ "tixology-turn-policy",
+ "tixology-turn-runtime",
+ "url",
 ]
 
 [[package]]
@@ -3461,6 +3516,12 @@ dependencies = [
  "crypto-common 0.1.6",
  "subtle",
 ]
+
+[[package]]
+name = "unsafe-libyaml"
+version = "0.2.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "673aac59facbab8a9007c7f6108d11f63b603f7cabff99fabf650fea5c32b861"
 
 [[package]]
 name = "untrusted"

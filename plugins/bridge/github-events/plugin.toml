@@ -1,0 +1,44 @@
+schema_version = 1
+id = "github-events"
+kind = "bridge"
+version = "0.1.0"
+display_name = "GitHub Events Bridge Plugin"
+description = "Admits authenticated GitHub PR webhook deliveries, supersedes stale CI requests, and cancels stale attempts."
+platforms = ["macos", "linux"]
+capabilities = ["bridge.ingest", "bridge.webhook", "bridge.supersede", "preflight.check", "lifecycle.health"]
+conformance_dir = "conformance"
+ontology_capabilities = ["tx:ciOpsAndEventBridges"]
+
+[entrypoint]
+crate = "tixology-ci-ops"
+symbol = "register_github_events_plugin"
+execution_mode = "in_process"
+
+[permissions]
+filesystem = "workspace_write"
+network = "outbound"
+process_exec = true
+env_read = []
+secret_scopes = ["secret://bridges/github-events"]
+
+[config]
+section = "plugins.settings.github-events"
+required_keys = []
+optional_keys = ["repository", "origin", "project", "profile", "state_dir", "webhook_secret_ref", "github_token_ref"]
+schema_path = "schema.json"
+
+[[config.secret_refs]]
+config_key = "webhook_secret_ref"
+required = true
+default_ref = "secret://bridges/github-events/webhook"
+
+[[config.secret_refs]]
+config_key = "github_token_ref"
+required = false
+default_ref = "secret://bridges/github-events/token"
+
+[lifecycle]
+preflight_timeout_seconds = 15
+shutdown_timeout_seconds = 15
+supports_replay_idempotency = true
+supports_health_check = true

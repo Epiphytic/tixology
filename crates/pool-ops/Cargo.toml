@@ -1,0 +1,23 @@
+[package]
+name = "tixology-pool-ops"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+hex = "0.4"
+libc = "0.2"
+rusqlite = { version = "0.40", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+url = "2.5"
+tixology-config-core = { path = "../config-core", default-features = false }
+tixology-turn-policy = { path = "../turn-policy" }
+tixology-turn-runtime = { path = "../turn-runtime" }
+
+[dev-dependencies]
+tempfile = "3"

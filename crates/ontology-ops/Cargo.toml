@@ -1,0 +1,21 @@
+[package]
+name = "tixology-ontology-ops"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+hex = "0.4"
+libc = "0.2"
+oxrdf = "=0.3.5"
+oxttl = "=0.2.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+tixology-turn-policy = { path = "../turn-policy" }
+
+[dev-dependencies]
+tempfile = "3"

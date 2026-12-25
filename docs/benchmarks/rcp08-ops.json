@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "commit": "b35284feddc98f72d3cf1679b5ed89f2626d0b11",
+  "build_mode": "release",
+  "generated_at": "2026-12-25T07:16:16Z",
+  "warm_rounds": 30,
+  "results": [
+    {
+      "scenario": "ci release bump",
+      "parity": "ok",
+      "python": {
+        "cold_ms": 16.8,
+        "p50_ms": 17.07,
+        "p95_ms": 18.09
+      },
+      "rust": {
+        "cold_ms": 4.41,
+        "p50_ms": 3.89,
+        "p95_ms": 4.36
+      },
+      "speedup_p50": 4.39,
+      "speedup_p95": 4.15
+    },
+    {
+      "scenario": "ci bridge beads-digest",
+      "parity": "ok",
+      "python": {
+        "cold_ms": 19.33,
+        "p50_ms": 18.98,
+        "p95_ms": 19.95
+      },
+      "rust": {
+        "cold_ms": 4.19,
+        "p50_ms": 4.06,
+        "p95_ms": 4.56
+      },
+      "speedup_p50": 4.67,
+      "speedup_p95": 4.37
+    },
+    {
+      "scenario": "ci bridge queue-watcher-poll",
+      "parity": "ok",
+      "python": {
+        "cold_ms": 31.19,
+        "p50_ms": 30.8,
+        "p95_ms": 33.96
+      },
+      "rust": {
+        "cold_ms": 18.66,
+        "p50_ms": 13.0,
+        "p95_ms": 15.08
+      },
+      "speedup_p50": 2.37,
+      "speedup_p95": 2.25
+    },
+    {
+      "scenario": "pool roster slots",
+      "parity": "ok",
+      "python": {
+        "cold_ms": 18.47,
+        "p50_ms": 14.55,
+        "p95_ms": 15.78
+      },
+      "rust": {
+        "cold_ms": 5.68,
+        "p50_ms": 3.93,
+        "p95_ms": 4.63
+      },
+      "speedup_p50": 3.7,
+      "speedup_p95": 3.4
+    },
+    {
+      "scenario": "pool scheduler-guard owns",
+      "parity": "ok",
+      "python": {
+        "cold_ms": 16.02,
+        "p50_ms": 15.79,
+        "p95_ms": 16.76
+      },
+      "rust": {
+        "cold_ms": 4.24,
+        "p50_ms": 4.03,
+        "p95_ms": 4.5
+      },
+      "speedup_p50": 3.91,
+      "speedup_p95": 3.73
+    },
+    {
+      "scenario": "ontology batch status",
+      "parity": "ok",
+      "python": {
+        "cold_ms": 20.28,
+        "p50_ms": 19.92,
+        "p95_ms": 21.02
+      },
+      "rust": {
+        "cold_ms": 4.28,
+        "p50_ms": 3.94,
+        "p95_ms": 4.82
+      },
+      "speedup_p50": 5.05,
+      "speedup_p95": 4.36
+    }
+  ]
+}

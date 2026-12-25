@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "workflow_path": ".github/workflows/release.yml",
+  "expected_release_digest": "6a24865647b339b84d6bce8cfecdcffdb1472dfbdd9a42e260c786a62462409d",
+  "image_amd64": "ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8",
+  "image_ubuntu_2204": "ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb",
+  "platform_amd64": "linux/amd64",
+  "tools": {
+    "python3": "3.12.3",
+    "git": "2.43.0"
+  },
+  "select_inputs": [
+    ".github/scripts/tix_release_publish.py",
+    ".github/scripts/release.py",
+    ".github/scripts/phase.py",
+    ".github/scripts/tix_event.py",
+    ".github/scripts/tix_shadow.py",
+    ".github/scripts/fixtures/phase-v1.36.0.json",
+    ".github/scripts/fixtures/phase-v1.36.0-head.txt"
+  ],
+  "publish_inputs": [
+    ".github/scripts/tix_release_publish.py",
+    ".github/scripts/release.py",
+    ".github/scripts/tix_event.py",
+    ".github/scripts/tix_shadow.py",
+    ".github/scripts/bundle_codex_release.py",
+    ".github/scripts/stage_codex_release.py",
+    ".devcontainer/tix-ci/release/statement.py"
+  ],
+  "fixtures": [
+    ".github/scripts/fixtures/phase-v1.36.0.bundle"
+  ],
+  "build_targets": [
+    {
+      "target": "x86_64-unknown-linux-gnu",
+      "labels": ["self-hosted", "Linux", "X64", "bel-ci"],
+      "image": "ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb",
+      "glibc_baseline": "2.35",
+      "max_checkpoint_seconds": 900,
+      "blocking_reasons": ["missing_prebuilt_image_and_workspace"]
+    },
+    {
+      "target": "aarch64-unknown-linux-gnu",
+      "labels": ["self-hosted", "Linux", "ARM64", "laptop-ci"],
+      "image": "ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb",
+      "glibc_baseline": "2.35",
+      "max_checkpoint_seconds": 900,
+      "blocking_reasons": ["missing_prebuilt_image_and_workspace"]
+    },
+    {
+      "target": "x86_64-apple-darwin",
+      "labels": ["self-hosted", "macOS", "ARM64", "laptop-ci"],
+      "image": null,
+      "mach_o_check": "lipo -verify_arch x86_64",
+      "rosetta_optional": true,
+      "max_checkpoint_seconds": 900,
+      "blocking_reasons": ["missing_macos_native_and_workspace"]
+    },
+    {
+      "target": "aarch64-apple-darwin",
+      "labels": ["self-hosted", "macOS", "ARM64", "laptop-ci"],
+      "image": null,
+      "mach_o_check": "lipo -verify_arch arm64",
+      "rosetta_optional": false,
+      "max_checkpoint_seconds": 900,
+      "blocking_reasons": ["missing_macos_native_and_workspace"]
+    }
+  ],
+  "release_admission": {
+    "events": ["push"],
+    "push": {
+      "branches": ["main"],
+      "paths": ["releases/v*.md"]
+    },
+    "workflow_dispatch": false,
+    "ref_guard": "refs/heads/main",
+    "concurrency": {
+      "group": "release-${{ github.sha }}",
+      "cancel_in_progress": false
+    },
+    "fail_fast": false,
+    "permissions": {
+      "contents": "write",
+      "pull-requests": "read",
+      "packages": "read",
+      "id-token": "write",
+      "attestations": "write"
+    },
+    "shadow_isolation": true
+  }
+}

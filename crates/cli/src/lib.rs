@@ -1,3 +1,4 @@
+pub mod ci_ops_cmd;
 pub mod code_graph;
 pub mod config_cmd;
 pub mod human_capture;
@@ -6,7 +7,9 @@ pub mod human_protocol;
 pub mod human_sync;
 pub mod human_workspace;
 pub mod markdown;
+pub mod ontology_cmd;
 pub mod plugin_cmd;
+pub mod pool_cmd;
 pub mod python;
 pub mod rust_source;
 pub mod source_range;

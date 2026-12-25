@@ -469,6 +469,12 @@ enum Command {
     /// Run agent-turn hooks, update outbox, brief verification, and pool controls
     #[command(subcommand)]
     Turn(tixology_cli::turn_cmd::TurnCommand),
+    /// Dev ontology batch coordination, merge preview, digests, preflight, and staged reads
+    #[command(subcommand)]
+    Ontology(tixology_cli::ontology_cmd::OntologyCommand),
+    /// Native pool roster, held-alias, scheduler-guard, Slot 2, supervision, reconciliation, and custody controls
+    #[command(subcommand)]
+    Pool(tixology_cli::pool_cmd::PoolCommand),
     /// Show effective signing scope and a verified assignment when available
     Context(agent::AssignmentArgs),
     /// Read the bound assignment or a tix selected by explicit ID
@@ -1450,6 +1456,8 @@ impl Command {
             | Self::Config(_)
             | Self::Plugin(_)
             | Self::Turn(_)
+            | Self::Ontology(_)
+            | Self::Pool(_)
             | Self::Workflow(
                 WorkflowCommand::Catalog(_)
                 | WorkflowCommand::Validate { .. }
@@ -2484,7 +2492,10 @@ fn main() -> ExitCode {
         };
     }
     if let Command::Ci(action) = &options.command
-        && !matches!(action, ci_sign::Action::Project(_))
+        && !matches!(
+            action,
+            ci_sign::Action::Project(_) | ci_sign::Action::Ops(_)
+        )
     {
         #[cfg(target_os = "macos")]
         keystore::configure_interaction(io::stdin().is_terminal() && io::stderr().is_terminal());
@@ -2539,6 +2550,39 @@ fn main() -> ExitCode {
         };
     }
     if let Command::Config(command) = &options.command {
+        return match command.execute() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                if !error.is_empty() {
+                    eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                }
+                ExitCode::from(code)
+            }
+        };
+    }
+    if let Command::Ci(ci_sign::Action::Ops(command)) = &options.command {
+        return match command.execute() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                if !error.is_empty() {
+                    eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                }
+                ExitCode::from(code)
+            }
+        };
+    }
+    if let Command::Ontology(command) = &options.command {
+        return match command.execute() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                if !error.is_empty() {
+                    eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                }
+                ExitCode::from(code)
+            }
+        };
+    }
+    if let Command::Pool(command) = &options.command {
         return match command.execute() {
             Ok(()) => ExitCode::SUCCESS,
             Err((code, error)) => {
