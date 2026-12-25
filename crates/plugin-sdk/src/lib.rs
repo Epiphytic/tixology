@@ -10,6 +10,7 @@ pub mod conformance;
 pub mod error;
 pub mod manifest;
 pub mod registry;
+pub mod schema_subset;
 pub mod traits;
 pub mod validate;
 pub mod wasm_api;
@@ -49,6 +50,6 @@ pub use traits::{
     TixPlugin, TurnLaunchSpec,
 };
 pub use validate::{
-    is_safe_relative_path, is_valid_capability_id, is_valid_semver, validate_manifest,
-    validate_plugin_config,
+    is_safe_relative_path, is_valid_capability_id, is_valid_semver, secret_ref_within_scope,
+    validate_manifest, validate_plugin_config,
 };

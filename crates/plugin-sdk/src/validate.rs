@@ -7,8 +7,8 @@ use serde_json::Value;
 use tixology_config_core::{
     ConfigDiagnostic,
     validate::{
-        check_secret_hygiene_string, check_secret_hygiene_value, is_valid_plugin_id,
-        validate_secret_ref,
+        check_secret_hygiene_entry, check_secret_hygiene_string, contains_inline_secret,
+        is_valid_plugin_id, validate_secret_ref,
     },
 };
 
@@ -208,6 +208,18 @@ fn check_optional_safe_path(path: &str, value: &Option<String>, out: &mut Vec<Co
     }
 }
 
+/// Returns `true` iff `secret_ref` is a valid `secret://` reference equal to
+/// `scope` or nested strictly beneath `scope` on a `/` segment boundary.
+pub fn secret_ref_within_scope(secret_ref: &str, scope: &str) -> bool {
+    if !validate_secret_ref(secret_ref) || !validate_secret_ref(scope) {
+        return false;
+    }
+    secret_ref == scope
+        || secret_ref
+            .strip_prefix(scope)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
 pub fn permissions_within(requested: &PluginPermissions, ceiling: &PluginPermissions) -> bool {
     if requested.filesystem > ceiling.filesystem {
         return false;
@@ -227,12 +239,10 @@ pub fn permissions_within(requested: &PluginPermissions, ceiling: &PluginPermiss
         return false;
     }
     requested.secret_scopes.iter().all(|scope| {
-        ceiling.secret_scopes.iter().any(|allowed| {
-            scope == allowed
-                || scope
-                    .strip_prefix(allowed.as_str())
-                    .is_some_and(|rest| rest.starts_with('/'))
-        })
+        ceiling
+            .secret_scopes
+            .iter()
+            .any(|allowed| secret_ref_within_scope(scope, allowed))
     })
 }
 
@@ -530,14 +540,25 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Vec<ConfigDiagnostic> {
                 "duplicate secret_refs binding for config_key",
             ));
         }
-        if let Some(default_ref) = &binding.default_ref
-            && !validate_secret_ref(default_ref)
-        {
-            out.push(ConfigDiagnostic::error(
-                "invalid_secret_ref",
-                format!("{base}.default_ref"),
-                SECRET_REF_ERR_MSG,
-            ));
+        if let Some(default_ref) = &binding.default_ref {
+            if !validate_secret_ref(default_ref) {
+                out.push(ConfigDiagnostic::error(
+                    "invalid_secret_ref",
+                    format!("{base}.default_ref"),
+                    SECRET_REF_ERR_MSG,
+                ));
+            } else if !manifest
+                .permissions
+                .secret_scopes
+                .iter()
+                .any(|scope| secret_ref_within_scope(default_ref, scope))
+            {
+                out.push(ConfigDiagnostic::error(
+                    "permission_denied",
+                    format!("{base}.default_ref"),
+                    "default secret reference is outside declared permissions.secret_scopes",
+                ));
+            }
         }
         check_secret_hygiene_string(&format!("{base}.config_key"), &binding.config_key, &mut out);
     }
@@ -639,21 +660,50 @@ pub fn validate_plugin_config(
         }
     }
 
-    for (key, value) in &config.values {
-        check_secret_hygiene_value(&format!("values.{key}"), value, &mut out);
+    for (idx, (key, value)) in config.values.iter().enumerate() {
+        check_secret_hygiene_entry("values", key, idx, value, &mut out);
     }
 
-    for (key, secret_ref) in &config.secret_refs {
+    for (idx, (key, secret_ref)) in config.secret_refs.iter().enumerate() {
+        let safe_key = if contains_inline_secret(key) || !is_valid_config_path(key) {
+            format!("<redacted[{idx}]>")
+        } else {
+            key.clone()
+        };
+        let path = format!("secret_refs.{safe_key}");
         if !validate_secret_ref(secret_ref) {
             out.push(ConfigDiagnostic::error(
                 "invalid_secret_ref",
-                format!("secret_refs.{key}"),
+                path,
                 SECRET_REF_ERR_MSG,
+            ));
+        } else if !manifest
+            .permissions
+            .secret_scopes
+            .iter()
+            .any(|scope| secret_ref_within_scope(secret_ref, scope))
+            || !config
+                .granted_permissions
+                .secret_scopes
+                .iter()
+                .any(|scope| secret_ref_within_scope(secret_ref, scope))
+        {
+            out.push(ConfigDiagnostic::error(
+                "permission_denied",
+                path,
+                "secret reference is outside permitted secret scopes",
             ));
         }
     }
 
-    for binding in &manifest.config.secret_refs {
+    for (idx, binding) in manifest.config.secret_refs.iter().enumerate() {
+        let safe_key = if contains_inline_secret(&binding.config_key)
+            || !is_valid_config_path(&binding.config_key)
+        {
+            format!("<redacted[{idx}]>")
+        } else {
+            binding.config_key.clone()
+        };
         let bound = config
             .secret_refs
             .get(&binding.config_key)
@@ -664,15 +714,31 @@ pub fn validate_plugin_config(
                 if !validate_secret_ref(ref_str) {
                     out.push(ConfigDiagnostic::error(
                         "invalid_secret_ref",
-                        format!("secret_refs.{}", binding.config_key),
+                        format!("secret_refs.{safe_key}"),
                         SECRET_REF_ERR_MSG,
+                    ));
+                } else if !manifest
+                    .permissions
+                    .secret_scopes
+                    .iter()
+                    .any(|scope| secret_ref_within_scope(ref_str, scope))
+                    || !config
+                        .granted_permissions
+                        .secret_scopes
+                        .iter()
+                        .any(|scope| secret_ref_within_scope(ref_str, scope))
+                {
+                    out.push(ConfigDiagnostic::error(
+                        "permission_denied",
+                        format!("secret_refs.{safe_key}"),
+                        "secret reference is outside permitted secret scopes",
                     ));
                 }
             }
             None if binding.required => {
                 out.push(ConfigDiagnostic::error(
                     "missing_secret_ref",
-                    format!("secret_refs.{}", binding.config_key),
+                    format!("secret_refs.{safe_key}"),
                     "required secret reference is missing",
                 ));
             }

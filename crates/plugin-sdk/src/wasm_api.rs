@@ -5,7 +5,11 @@
 
 use serde::{Deserialize, Serialize};
 use tixology_config_core::{
-    ConfigDiagnostic, error::sanitize_serde_error, model::CentralConfig, parse::parse_json_unique,
+    ConfigDiagnostic,
+    error::sanitize_serde_error,
+    model::CentralConfig,
+    parse::parse_json_unique,
+    validate::{has_errors, validate_central_config},
 };
 
 use crate::{
@@ -211,6 +215,15 @@ pub fn validate_plugin_registry_startup_json(request_json: &str) -> String {
             ));
         }
     };
+    let central_diags = validate_central_config(&req.central_config);
+    if has_errors(&central_diags) {
+        return err_json(&PluginError::with_diagnostics(
+            PluginErrorKind::InvalidConfig,
+            "invalid_central_config",
+            "central configuration failed validation",
+            central_diags,
+        ));
+    }
     let mut registry = PluginRegistry::new();
     for reg in req.registrations {
         if let Err(err) = registry.register(reg.manifest, reg.plugin_schema) {

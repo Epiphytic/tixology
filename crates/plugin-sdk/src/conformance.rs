@@ -169,14 +169,28 @@ fn error_leaks_canary(err: &PluginError, canary: &str) -> bool {
     if canary.is_empty() {
         return false;
     }
-    err.message.contains(canary)
-        || err
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains(canary) || d.path.contains(canary))
+    err.code.contains(canary)
+        || err.message.contains(canary)
+        || err.diagnostics.iter().any(|d| {
+            d.code.contains(canary) || d.message.contains(canary) || d.path.contains(canary)
+        })
 }
 
-fn check_manifest_scenario<P: crate::traits::TixPlugin>(plugin: &P) -> ConformanceCaseResult {
+fn check_manifest_scenario<P: crate::traits::TixPlugin>(
+    plugin: &P,
+    expected_kind: PluginKind,
+) -> ConformanceCaseResult {
+    if plugin.manifest().kind != expected_kind {
+        return ConformanceCaseResult {
+            scenario: ConformanceScenario::ManifestValidation,
+            passed: false,
+            message: format!(
+                "expected plugin kind '{}', got '{}'",
+                expected_kind,
+                plugin.manifest().kind
+            ),
+        };
+    }
     let diags = validate_manifest(plugin.manifest());
     if has_errors(&diags) {
         ConformanceCaseResult {
@@ -241,6 +255,7 @@ fn check_config_scenario<P: crate::traits::TixPlugin>(
 fn check_refusal_invalid_permissions<P: crate::traits::TixPlugin>(
     plugin: &P,
     base_ctx: &PreflightContext,
+    secret_canary: &str,
 ) -> ConformanceCaseResult {
     let mut ctx = base_ctx.clone();
     ctx.granted_permissions = empty_permissions();
@@ -261,6 +276,11 @@ fn check_refusal_invalid_permissions<P: crate::traits::TixPlugin>(
         };
     }
     match plugin.preflight(&ctx) {
+        Err(err) if error_leaks_canary(&err, secret_canary) => ConformanceCaseResult {
+            scenario: ConformanceScenario::RefusalInvalidPermissions,
+            passed: false,
+            message: "plugin echoed secret canary in permission refusal".to_owned(),
+        },
         Err(err) if err.kind == PluginErrorKind::PermissionDenied => ConformanceCaseResult {
             scenario: ConformanceScenario::RefusalInvalidPermissions,
             passed: true,
@@ -282,10 +302,52 @@ fn check_refusal_invalid_permissions<P: crate::traits::TixPlugin>(
 fn check_refusal_missing_secret<P: crate::traits::TixPlugin>(
     plugin: &P,
     base_ctx: &PreflightContext,
+    secret_canary: &str,
 ) -> ConformanceCaseResult {
     let mut ctx = base_ctx.clone();
     ctx.available_secrets = BTreeSet::new();
+    let has_required_secret = plugin
+        .manifest()
+        .config
+        .secret_refs
+        .iter()
+        .any(|binding| binding.required);
+    if !has_required_secret {
+        return match plugin.preflight(&ctx) {
+            Ok(report) if report.ready => ConformanceCaseResult {
+                scenario: ConformanceScenario::RefusalMissingSecretRef,
+                passed: true,
+                message:
+                    "preflight succeeded with empty secret store (no required secret bindings)"
+                        .to_owned(),
+            },
+            Ok(_) => ConformanceCaseResult {
+                scenario: ConformanceScenario::RefusalMissingSecretRef,
+                passed: false,
+                message: "preflight returned ready=false despite no required secret bindings"
+                    .to_owned(),
+            },
+            Err(err) if error_leaks_canary(&err, secret_canary) => ConformanceCaseResult {
+                scenario: ConformanceScenario::RefusalMissingSecretRef,
+                passed: false,
+                message: "plugin echoed secret canary in refusal error".to_owned(),
+            },
+            Err(err) => ConformanceCaseResult {
+                scenario: ConformanceScenario::RefusalMissingSecretRef,
+                passed: false,
+                message: format!(
+                    "plugin without required secret bindings refused empty secret store: {:?}",
+                    err.kind
+                ),
+            },
+        };
+    }
     match plugin.preflight(&ctx) {
+        Err(err) if error_leaks_canary(&err, secret_canary) => ConformanceCaseResult {
+            scenario: ConformanceScenario::RefusalMissingSecretRef,
+            passed: false,
+            message: "plugin echoed secret canary in missing_secret_ref refusal".to_owned(),
+        },
         Err(err) if err.kind == PluginErrorKind::MissingSecretRef => ConformanceCaseResult {
             scenario: ConformanceScenario::RefusalMissingSecretRef,
             passed: true,
@@ -307,6 +369,7 @@ fn check_refusal_missing_secret<P: crate::traits::TixPlugin>(
 fn check_refusal_stale_revision<P: crate::traits::TixPlugin>(
     plugin: &P,
     base_ctx: &PreflightContext,
+    secret_canary: &str,
 ) -> ConformanceCaseResult {
     let mut ctx = base_ctx.clone();
     ctx.config.revision = ctx.expected_revision.saturating_sub(1);
@@ -314,6 +377,11 @@ fn check_refusal_stale_revision<P: crate::traits::TixPlugin>(
         ctx.expected_revision = ctx.expected_revision.saturating_add(1);
     }
     match plugin.preflight(&ctx) {
+        Err(err) if error_leaks_canary(&err, secret_canary) => ConformanceCaseResult {
+            scenario: ConformanceScenario::RefusalStaleRevision,
+            passed: false,
+            message: "plugin echoed secret canary in stale_revision refusal".to_owned(),
+        },
         Err(err) if err.kind == PluginErrorKind::StaleRevision => ConformanceCaseResult {
             scenario: ConformanceScenario::RefusalStaleRevision,
             passed: true,
@@ -355,6 +423,16 @@ fn check_cleanup<P: crate::traits::TixPlugin + ConformanceHooks>(
             ),
         };
     }
+    if health.active_handles != 0 {
+        return ConformanceCaseResult {
+            scenario: ConformanceScenario::DeterministicCleanup,
+            passed: false,
+            message: format!(
+                "expected active_handles == 0 after shutdown, got {}",
+                health.active_handles
+            ),
+        };
+    }
     if leaked != 0 {
         return ConformanceCaseResult {
             scenario: ConformanceScenario::DeterministicCleanup,
@@ -365,22 +443,23 @@ fn check_cleanup<P: crate::traits::TixPlugin + ConformanceHooks>(
     ConformanceCaseResult {
         scenario: ConformanceScenario::DeterministicCleanup,
         passed: true,
-        message: "shutdown reached stopped state with zero leaked resources".to_owned(),
+        message: "shutdown reached stopped state with zero active or leaked resources".to_owned(),
     }
 }
 
 fn run_common_prefix<P: crate::traits::TixPlugin>(
     plugin: &P,
+    expected_kind: PluginKind,
     valid_config: &PluginConfig,
     preflight_context: &PreflightContext,
     secret_canary: &str,
 ) -> Vec<ConformanceCaseResult> {
     vec![
-        check_manifest_scenario(plugin),
+        check_manifest_scenario(plugin, expected_kind),
         check_config_scenario(plugin, valid_config, secret_canary),
-        check_refusal_invalid_permissions(plugin, preflight_context),
-        check_refusal_missing_secret(plugin, preflight_context),
-        check_refusal_stale_revision(plugin, preflight_context),
+        check_refusal_invalid_permissions(plugin, preflight_context, secret_canary),
+        check_refusal_missing_secret(plugin, preflight_context, secret_canary),
+        check_refusal_stale_revision(plugin, preflight_context, secret_canary),
     ]
 }
 
@@ -388,6 +467,7 @@ fn run_fault_and_replay_cycle<P, T>(
     plugin: &mut P,
     mut invoke: impl FnMut(&mut P) -> Result<T, PluginError>,
     replayed_flag: impl Fn(&T) -> bool,
+    verify_result: impl Fn(&T) -> Result<(), String>,
     label: &str,
 ) -> ConformanceCaseResult
 where
@@ -443,6 +523,13 @@ where
             };
         }
     };
+    if let Err(msg) = verify_result(&first) {
+        return ConformanceCaseResult {
+            scenario: ConformanceScenario::DisconnectTimeoutAndReplay,
+            passed: false,
+            message: format!("{label} first result failed round-trip check: {msg}"),
+        };
+    }
     let after_first = plugin.effect_count();
     if after_first != before + 1 {
         return ConformanceCaseResult {
@@ -465,6 +552,13 @@ where
             };
         }
     };
+    if let Err(msg) = verify_result(&second) {
+        return ConformanceCaseResult {
+            scenario: ConformanceScenario::DisconnectTimeoutAndReplay,
+            passed: false,
+            message: format!("{label} replay result failed round-trip check: {msg}"),
+        };
+    }
     let after_second = plugin.effect_count();
     if after_second != after_first || !replayed_flag(&second) || replayed_flag(&first) {
         return ConformanceCaseResult {
@@ -486,6 +580,29 @@ where
     }
 }
 
+fn verify_preflight_round_trip(
+    report: &crate::traits::PreflightReport,
+    expected_plugin_id: &str,
+    expected_revision: u64,
+) -> Result<(), String> {
+    if !report.ready {
+        return Err("preflight returned ready=false".to_owned());
+    }
+    if report.plugin_id != expected_plugin_id {
+        return Err(format!(
+            "preflight plugin_id mismatch: expected '{expected_plugin_id}', got '{}'",
+            report.plugin_id
+        ));
+    }
+    if report.revision != expected_revision {
+        return Err(format!(
+            "preflight revision mismatch: expected {expected_revision}, got {}",
+            report.revision
+        ));
+    }
+    Ok(())
+}
+
 pub fn run_harness_conformance<P: HarnessPlugin + ConformanceHooks>(
     plugin: &mut P,
     fixture: &HarnessConformanceFixture,
@@ -494,6 +611,7 @@ pub fn run_harness_conformance<P: HarnessPlugin + ConformanceHooks>(
     let plugin_kind = plugin.manifest().kind;
     let mut results = run_common_prefix(
         plugin,
+        PluginKind::Harness,
         &fixture.valid_config,
         &fixture.preflight_context,
         &fixture.secret_canary,
@@ -503,9 +621,11 @@ pub fn run_harness_conformance<P: HarnessPlugin + ConformanceHooks>(
         let report = plugin
             .preflight(&fixture.preflight_context)
             .map_err(|e| format!("preflight failed: {}", e.code))?;
-        if !report.ready {
-            return Err("preflight returned ready=false".to_owned());
-        }
+        verify_preflight_round_trip(
+            &report,
+            &plugin_id,
+            fixture.preflight_context.expected_revision,
+        )?;
         let bundle = plugin
             .render_hook_config(&fixture.valid_config)
             .map_err(|e| format!("render_hook_config failed: {}", e.code))?;
@@ -517,6 +637,12 @@ pub fn run_harness_conformance<P: HarnessPlugin + ConformanceHooks>(
         if !matches!(health.state, HealthState::Healthy | HealthState::Degraded) {
             return Err(format!("unexpected health state: {:?}", health.state));
         }
+        if health.revision != fixture.preflight_context.expected_revision {
+            return Err(format!(
+                "health revision mismatch: expected {}, got {}",
+                fixture.preflight_context.expected_revision, health.revision
+            ));
+        }
         Ok(())
     })();
     results.push(ConformanceCaseResult {
@@ -527,10 +653,21 @@ pub fn run_harness_conformance<P: HarnessPlugin + ConformanceHooks>(
             .unwrap_or_else(|| "happy-path lifecycle passed".to_owned()),
     });
 
+    let expected_delivery_id = fixture.launch_spec.delivery_id.clone();
     results.push(run_fault_and_replay_cycle(
         plugin,
         |p| p.launch_command(&fixture.launch_spec),
         |plan| plan.replayed,
+        |plan| {
+            if plan.delivery_id != expected_delivery_id {
+                Err(format!(
+                    "delivery_id mismatch: expected '{expected_delivery_id}', got '{}'",
+                    plan.delivery_id
+                ))
+            } else {
+                Ok(())
+            }
+        },
         "harness launch_command",
     ));
     results.push(check_cleanup(plugin));
@@ -546,6 +683,7 @@ pub fn run_cloud_conformance<P: CloudPlugin + ConformanceHooks>(
     let plugin_kind = plugin.manifest().kind;
     let mut results = run_common_prefix(
         plugin,
+        PluginKind::Cloud,
         &fixture.valid_config,
         &fixture.preflight_context,
         &fixture.secret_canary,
@@ -555,9 +693,11 @@ pub fn run_cloud_conformance<P: CloudPlugin + ConformanceHooks>(
         let report = plugin
             .preflight(&fixture.preflight_context)
             .map_err(|e| format!("preflight failed: {}", e.code))?;
-        if !report.ready {
-            return Err("preflight returned ready=false".to_owned());
-        }
+        verify_preflight_round_trip(
+            &report,
+            &plugin_id,
+            fixture.preflight_context.expected_revision,
+        )?;
         let readiness = plugin
             .check_secret_refs(&fixture.required_secret_refs)
             .map_err(|e| format!("check_secret_refs failed: {}", e.code))?;
@@ -567,6 +707,12 @@ pub fn run_cloud_conformance<P: CloudPlugin + ConformanceHooks>(
         let health = plugin.health();
         if !matches!(health.state, HealthState::Healthy | HealthState::Degraded) {
             return Err(format!("unexpected health state: {:?}", health.state));
+        }
+        if health.revision != fixture.preflight_context.expected_revision {
+            return Err(format!(
+                "health revision mismatch: expected {}, got {}",
+                fixture.preflight_context.expected_revision, health.revision
+            ));
         }
         Ok(())
     })();
@@ -578,10 +724,21 @@ pub fn run_cloud_conformance<P: CloudPlugin + ConformanceHooks>(
             .unwrap_or_else(|| "happy-path lifecycle passed".to_owned()),
     });
 
+    let expected_request_id = fixture.placement_request.request_id.clone();
     results.push(run_fault_and_replay_cycle(
         plugin,
         |p| p.resolve_placement(&fixture.placement_request),
         |spec| spec.replayed,
+        |spec| {
+            if spec.request_id != expected_request_id {
+                Err(format!(
+                    "request_id mismatch: expected '{expected_request_id}', got '{}'",
+                    spec.request_id
+                ))
+            } else {
+                Ok(())
+            }
+        },
         "cloud resolve_placement",
     ));
     results.push(check_cleanup(plugin));
@@ -597,6 +754,7 @@ pub fn run_sandbox_conformance<P: SandboxPlugin + ConformanceHooks>(
     let plugin_kind = plugin.manifest().kind;
     let mut results = run_common_prefix(
         plugin,
+        PluginKind::Sandbox,
         &fixture.valid_config,
         &fixture.preflight_context,
         &fixture.secret_canary,
@@ -606,15 +764,41 @@ pub fn run_sandbox_conformance<P: SandboxPlugin + ConformanceHooks>(
         let report = plugin
             .preflight(&fixture.preflight_context)
             .map_err(|e| format!("preflight failed: {}", e.code))?;
-        if !report.ready {
-            return Err("preflight returned ready=false".to_owned());
-        }
+        verify_preflight_round_trip(
+            &report,
+            &plugin_id,
+            fixture.preflight_context.expected_revision,
+        )?;
         let handle = plugin
             .prepare(&fixture.sandbox_spec)
             .map_err(|e| format!("prepare failed: {}", e.code))?;
+        if handle.operation_id != fixture.sandbox_spec.operation_id {
+            return Err(format!(
+                "handle operation_id mismatch: expected '{}', got '{}'",
+                fixture.sandbox_spec.operation_id, handle.operation_id
+            ));
+        }
+        if handle.plugin_id != plugin_id {
+            return Err(format!(
+                "handle plugin_id mismatch: expected '{plugin_id}', got '{}'",
+                handle.plugin_id
+            ));
+        }
+        if handle.revision != fixture.sandbox_spec.revision {
+            return Err(format!(
+                "handle revision mismatch: expected {}, got {}",
+                fixture.sandbox_spec.revision, handle.revision
+            ));
+        }
         let receipt = plugin
             .exec(&handle, &fixture.command_spec)
             .map_err(|e| format!("exec failed: {}", e.code))?;
+        if receipt.command_id != fixture.command_spec.command_id {
+            return Err(format!(
+                "receipt command_id mismatch: expected '{}', got '{}'",
+                fixture.command_spec.command_id, receipt.command_id
+            ));
+        }
         if receipt.exit_code != 0 {
             return Err(format!("unexpected exit code {}", receipt.exit_code));
         }
@@ -622,9 +806,18 @@ pub fn run_sandbox_conformance<P: SandboxPlugin + ConformanceHooks>(
         if !matches!(health.state, HealthState::Healthy | HealthState::Degraded) {
             return Err(format!("unexpected health state: {:?}", health.state));
         }
+        if health.revision != fixture.preflight_context.expected_revision {
+            return Err(format!(
+                "health revision mismatch: expected {}, got {}",
+                fixture.preflight_context.expected_revision, health.revision
+            ));
+        }
         plugin
             .teardown(&handle)
             .map_err(|e| format!("teardown failed: {}", e.code))?;
+        if plugin.exec(&handle, &fixture.command_spec).is_ok() {
+            return Err("exec succeeded after teardown; handle was not released".to_owned());
+        }
         Ok(())
     })();
     results.push(ConformanceCaseResult {
@@ -637,10 +830,34 @@ pub fn run_sandbox_conformance<P: SandboxPlugin + ConformanceHooks>(
 
     let mut replay_spec = fixture.sandbox_spec.clone();
     replay_spec.operation_id = format!("{}-replay", fixture.sandbox_spec.operation_id);
+    let expected_op_id = replay_spec.operation_id.clone();
+    let expected_plugin_id = plugin_id.clone();
+    let expected_rev = replay_spec.revision;
     results.push(run_fault_and_replay_cycle(
         plugin,
         |p| p.prepare(&replay_spec),
         |handle| handle.replayed,
+        |handle| {
+            if handle.operation_id != expected_op_id {
+                return Err(format!(
+                    "operation_id mismatch: expected '{expected_op_id}', got '{}'",
+                    handle.operation_id
+                ));
+            }
+            if handle.plugin_id != expected_plugin_id {
+                return Err(format!(
+                    "plugin_id mismatch: expected '{expected_plugin_id}', got '{}'",
+                    handle.plugin_id
+                ));
+            }
+            if handle.revision != expected_rev {
+                return Err(format!(
+                    "revision mismatch: expected {expected_rev}, got {}",
+                    handle.revision
+                ));
+            }
+            Ok(())
+        },
         "sandbox prepare",
     ));
     results.push(check_cleanup(plugin));
@@ -656,6 +873,7 @@ pub fn run_bridge_conformance<P: BridgePlugin + ConformanceHooks>(
     let plugin_kind = plugin.manifest().kind;
     let mut results = run_common_prefix(
         plugin,
+        PluginKind::Bridge,
         &fixture.valid_config,
         &fixture.preflight_context,
         &fixture.secret_canary,
@@ -665,12 +883,20 @@ pub fn run_bridge_conformance<P: BridgePlugin + ConformanceHooks>(
         let report = plugin
             .preflight(&fixture.preflight_context)
             .map_err(|e| format!("preflight failed: {}", e.code))?;
-        if !report.ready {
-            return Err("preflight returned ready=false".to_owned());
-        }
+        verify_preflight_round_trip(
+            &report,
+            &plugin_id,
+            fixture.preflight_context.expected_revision,
+        )?;
         let health = plugin.health();
         if !matches!(health.state, HealthState::Healthy | HealthState::Degraded) {
             return Err(format!("unexpected health state: {:?}", health.state));
+        }
+        if health.revision != fixture.preflight_context.expected_revision {
+            return Err(format!(
+                "health revision mismatch: expected {}, got {}",
+                fixture.preflight_context.expected_revision, health.revision
+            ));
         }
         let _ = plugin
             .checkpoint()
@@ -685,10 +911,21 @@ pub fn run_bridge_conformance<P: BridgePlugin + ConformanceHooks>(
             .unwrap_or_else(|| "happy-path lifecycle passed".to_owned()),
     });
 
+    let expected_delivery_id = fixture.envelope.delivery_id.clone();
     results.push(run_fault_and_replay_cycle(
         plugin,
         |p| p.ingest(&fixture.envelope),
         |disp| disp.status == BridgeStatus::DuplicateIgnored,
+        |disp| {
+            if disp.delivery_id != expected_delivery_id {
+                Err(format!(
+                    "delivery_id mismatch: expected '{expected_delivery_id}', got '{}'",
+                    disp.delivery_id
+                ))
+            } else {
+                Ok(())
+            }
+        },
         "bridge ingest",
     ));
     results.push(check_cleanup(plugin));

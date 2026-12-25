@@ -110,6 +110,16 @@ struct FaultBugFlags {
     duplicate_replay_effect: bool,
     leak_resource_on_shutdown: bool,
     echo_secret_in_error: bool,
+    echo_secret_in_error_code: bool,
+    wrong_active_handles_after_shutdown: Option<usize>,
+    noop_teardown: bool,
+    corrupt_operation_id: bool,
+    corrupt_command_id: bool,
+    corrupt_delivery_id: bool,
+    corrupt_request_id: bool,
+    corrupt_plugin_id: bool,
+    corrupt_revision: bool,
+    refuse_empty_secret_store_when_optional: bool,
 }
 
 struct MockState {
@@ -157,6 +167,15 @@ impl MockState {
     }
 
     fn validate_cfg(&self, config: &PluginConfig) -> Result<(), PluginError> {
+        if self.bugs.echo_secret_in_error_code
+            && let Some(val) = config.values.get("inline_token").and_then(|v| v.as_str())
+        {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                format!("bad_{val}"),
+                "rejected value",
+            ));
+        }
         if self.bugs.echo_secret_in_error
             && let Some(val) = config.values.get("inline_token").and_then(|v| v.as_str())
         {
@@ -199,6 +218,13 @@ impl MockState {
                 ));
             }
         }
+        if self.bugs.refuse_empty_secret_store_when_optional && ctx.available_secrets.is_empty() {
+            return Err(PluginError::new(
+                PluginErrorKind::MissingSecretRef,
+                "missing_secret_ref",
+                "wrongly refused optional secret plugin with empty store",
+            ));
+        }
         if !self.bugs.allow_missing_secret {
             for binding in &self.manifest.config.secret_refs {
                 if binding.required {
@@ -220,9 +246,17 @@ impl MockState {
             }
         }
         Ok(PreflightReport {
-            plugin_id: self.manifest.id.clone(),
+            plugin_id: if self.bugs.corrupt_plugin_id {
+                "wrong-plugin".to_owned()
+            } else {
+                self.manifest.id.clone()
+            },
             ready: true,
-            revision: ctx.expected_revision,
+            revision: if self.bugs.corrupt_revision {
+                ctx.expected_revision + 99
+            } else {
+                ctx.expected_revision
+            },
             checks: vec![PreflightCheck {
                 name: "ready".to_owned(),
                 passed: true,
@@ -232,10 +266,17 @@ impl MockState {
     }
 
     fn health(&self) -> HealthStatus {
+        let active_handles = if self.health == HealthState::Stopped {
+            self.bugs
+                .wrong_active_handles_after_shutdown
+                .unwrap_or(self.handles.len())
+        } else {
+            self.handles.len()
+        };
         HealthStatus {
             state: self.health,
             message: "ok".to_owned(),
-            active_handles: self.handles.len(),
+            active_handles,
             revision: 3,
         }
     }
@@ -310,7 +351,11 @@ impl HarnessPlugin for CellHarnessPlugin {
             st.effects += 1;
         }
         Ok(LaunchPlan {
-            delivery_id: spec.delivery_id.clone(),
+            delivery_id: if st.bugs.corrupt_delivery_id {
+                "wrong-delivery".to_owned()
+            } else {
+                spec.delivery_id.clone()
+            },
             executable: self.mapping.executable.clone(),
             args: spec.args.clone(),
             env_refs: BTreeMap::new(),
@@ -366,7 +411,11 @@ impl CloudPlugin for CellCloudPlugin {
             st.effects += 1;
         }
         Ok(PlacementSpec {
-            request_id: req.request_id.clone(),
+            request_id: if st.bugs.corrupt_request_id {
+                "wrong-request".to_owned()
+            } else {
+                req.request_id.clone()
+            },
             provider_id: self.manifest.id.clone(),
             placement: req.target_placement.clone(),
             region: "us-central1".to_owned(),
@@ -439,9 +488,21 @@ impl SandboxPlugin for ReferenceSandboxPlugin {
         self.state.handles.insert(handle_id.clone());
         Ok(SandboxHandle {
             handle_id,
-            operation_id: spec.operation_id.clone(),
-            plugin_id: self.state.manifest.id.clone(),
-            revision: spec.revision,
+            operation_id: if self.state.bugs.corrupt_operation_id {
+                "wrong-op".to_owned()
+            } else {
+                spec.operation_id.clone()
+            },
+            plugin_id: if self.state.bugs.corrupt_plugin_id {
+                "wrong-plugin".to_owned()
+            } else {
+                self.state.manifest.id.clone()
+            },
+            revision: if self.state.bugs.corrupt_revision {
+                spec.revision + 42
+            } else {
+                spec.revision
+            },
             replayed,
         })
     }
@@ -458,7 +519,11 @@ impl SandboxPlugin for ReferenceSandboxPlugin {
             ));
         }
         Ok(ExecReceipt {
-            command_id: cmd.command_id.clone(),
+            command_id: if self.state.bugs.corrupt_command_id {
+                "wrong-cmd".to_owned()
+            } else {
+                cmd.command_id.clone()
+            },
             exit_code: 0,
             stdout_digest: "out".to_owned(),
             stderr_digest: "err".to_owned(),
@@ -466,7 +531,7 @@ impl SandboxPlugin for ReferenceSandboxPlugin {
         })
     }
     fn teardown(&mut self, handle: &SandboxHandle) -> Result<(), PluginError> {
-        if !self.state.bugs.leak_resource_on_shutdown {
+        if !self.state.bugs.leak_resource_on_shutdown && !self.state.bugs.noop_teardown {
             self.state.handles.remove(&handle.handle_id);
         }
         Ok(())
@@ -522,7 +587,11 @@ impl BridgePlugin for ReferenceBridgePlugin {
             BridgeStatus::DuplicateIgnored
         };
         Ok(BridgeDisposition {
-            delivery_id: event.delivery_id.clone(),
+            delivery_id: if self.state.bugs.corrupt_delivery_id {
+                "wrong-delivery".to_owned()
+            } else {
+                event.delivery_id.clone()
+            },
             status,
             checkpoint: self.state.checkpoint.clone(),
             effects_applied: usize::from(is_new),
@@ -742,6 +811,27 @@ fn broken_plugins_fail_exact_conformance_scenarios() {
             },
             ConformanceScenario::ConfigValidation,
         ),
+        (
+            FaultBugFlags {
+                echo_secret_in_error_code: true,
+                ..Default::default()
+            },
+            ConformanceScenario::ConfigValidation,
+        ),
+        (
+            FaultBugFlags {
+                wrong_active_handles_after_shutdown: Some(2),
+                ..Default::default()
+            },
+            ConformanceScenario::DeterministicCleanup,
+        ),
+        (
+            FaultBugFlags {
+                corrupt_delivery_id: true,
+                ..Default::default()
+            },
+            ConformanceScenario::DisconnectTimeoutAndReplay,
+        ),
     ];
 
     for (bugs, expected_failed) in cases {
@@ -756,4 +846,380 @@ fn broken_plugins_fail_exact_conformance_scenarios() {
             report.results
         );
     }
+}
+
+#[test]
+fn b5_optional_and_no_secret_plugins_pass_with_empty_secret_store() {
+    // Template plugin has only an optional secret binding (required = false).
+    let raw = std::fs::read_to_string(repo_root().join("plugins/_template/plugin.toml")).unwrap();
+    let template_manifest = tixology_plugin_sdk::parse_manifest_toml(&raw).unwrap();
+    let mut cfg = PluginConfig {
+        plugin_id: template_manifest.id.clone(),
+        revision: 3,
+        values: serde_json::Map::from_iter([("mode".to_owned(), json!("demo"))]),
+        secret_refs: BTreeMap::new(),
+        granted_permissions: template_manifest.permissions.clone(),
+    };
+    let mut ctx = PreflightContext {
+        plugin_id: template_manifest.id.clone(),
+        platform: PluginPlatform::Macos,
+        expected_revision: 3,
+        available_secrets: BTreeSet::new(),
+        granted_permissions: template_manifest.permissions.clone(),
+        config: cfg.clone(),
+    };
+
+    let mut plugin = CellHarnessPlugin {
+        state: std::cell::RefCell::new(MockState::new(
+            template_manifest.clone(),
+            Default::default(),
+        )),
+        mapping: load_claude_mapping(),
+        manifest: template_manifest.clone(),
+    };
+    let report = run_harness_conformance(
+        &mut plugin,
+        &HarnessConformanceFixture {
+            valid_config: cfg.clone(),
+            preflight_context: ctx.clone(),
+            launch_spec: TurnLaunchSpec {
+                delivery_id: "del-opt".to_owned(),
+                revision: 3,
+                role: "builder".to_owned(),
+                model: "opus".to_owned(),
+                args: vec![],
+                workspace_path: "/workspace".to_owned(),
+                env_refs: BTreeMap::new(),
+            },
+            secret_canary: CANARY.to_owned(),
+        },
+    );
+    assert_conformance_passed(&report).unwrap();
+
+    // Optional-secret plugin that wrongly refuses empty store must fail RefusalMissingSecretRef.
+    let mut bad_plugin = CellHarnessPlugin {
+        state: std::cell::RefCell::new(MockState::new(
+            template_manifest.clone(),
+            FaultBugFlags {
+                refuse_empty_secret_store_when_optional: true,
+                ..Default::default()
+            },
+        )),
+        mapping: load_claude_mapping(),
+        manifest: template_manifest,
+    };
+    let bad_report = run_harness_conformance(
+        &mut bad_plugin,
+        &HarnessConformanceFixture {
+            valid_config: cfg.clone(),
+            preflight_context: ctx.clone(),
+            launch_spec: TurnLaunchSpec {
+                delivery_id: "del-opt-bad".to_owned(),
+                revision: 3,
+                role: "builder".to_owned(),
+                model: "opus".to_owned(),
+                args: vec![],
+                workspace_path: "/workspace".to_owned(),
+                env_refs: BTreeMap::new(),
+            },
+            secret_canary: CANARY.to_owned(),
+        },
+    );
+    assert!(!bad_report.passed);
+    assert!(
+        bad_report
+            .results
+            .iter()
+            .any(|r| r.scenario == ConformanceScenario::RefusalMissingSecretRef && !r.passed)
+    );
+
+    // No-secret plugin (secret_refs = []) also passes all 8 scenarios.
+    let mut no_secret_manifest = base_manifest("no-secret", PluginKind::Bridge, "bridge.ingest");
+    no_secret_manifest.permissions.secret_scopes.clear();
+    no_secret_manifest.config.secret_refs.clear();
+    cfg.plugin_id = no_secret_manifest.id.clone();
+    cfg.granted_permissions = no_secret_manifest.permissions.clone();
+    ctx.plugin_id = no_secret_manifest.id.clone();
+    ctx.granted_permissions = no_secret_manifest.permissions.clone();
+    ctx.config = cfg.clone();
+    let mut bridge = ReferenceBridgePlugin {
+        state: MockState::new(no_secret_manifest, Default::default()),
+    };
+    let bridge_report = run_bridge_conformance(
+        &mut bridge,
+        &BridgeConformanceFixture {
+            valid_config: cfg,
+            preflight_context: ctx,
+            envelope: BridgeEnvelope {
+                delivery_id: "evt-nosecret".to_owned(),
+                revision: 3,
+                source: "local".to_owned(),
+                event_type: "tick".to_owned(),
+                sequence: 1,
+                payload_digest: "d".to_owned(),
+                payload: json!({}),
+            },
+            secret_canary: CANARY.to_owned(),
+        },
+    );
+    assert_conformance_passed(&bridge_report).unwrap();
+}
+
+#[test]
+fn b6_negative_mutants_fail_across_all_four_plugin_kinds() {
+    // Harness mutants: wrong kind, wrong delivery_id, active_handles = 2
+    let run_harness = |m: PluginManifest, bugs: FaultBugFlags| {
+        let (cfg, ctx) = base_config_and_ctx(&m);
+        let mut p = CellHarnessPlugin {
+            state: std::cell::RefCell::new(MockState::new(m, bugs)),
+            mapping: load_claude_mapping(),
+            manifest: base_manifest("h-mut", PluginKind::Harness, "harness.execute"),
+        };
+        p.manifest = p.state.borrow().manifest.clone();
+        run_harness_conformance(
+            &mut p,
+            &HarnessConformanceFixture {
+                valid_config: cfg,
+                preflight_context: ctx,
+                launch_spec: TurnLaunchSpec {
+                    delivery_id: "del-h".to_owned(),
+                    revision: 3,
+                    role: "b".to_owned(),
+                    model: "m".to_owned(),
+                    args: vec![],
+                    workspace_path: "/w".to_owned(),
+                    env_refs: BTreeMap::new(),
+                },
+                secret_canary: CANARY.to_owned(),
+            },
+        )
+    };
+    let h_wrong_kind = run_harness(
+        base_manifest("h-wrong", PluginKind::Cloud, "cloud.provision"),
+        Default::default(),
+    );
+    assert!(
+        h_wrong_kind
+            .results
+            .iter()
+            .any(|r| r.scenario == ConformanceScenario::ManifestValidation && !r.passed)
+    );
+    let h_bad_del = run_harness(
+        base_manifest("h-del", PluginKind::Harness, "harness.execute"),
+        FaultBugFlags {
+            corrupt_delivery_id: true,
+            ..Default::default()
+        },
+    );
+    assert!(
+        h_bad_del
+            .results
+            .iter()
+            .any(|r| r.scenario == ConformanceScenario::DisconnectTimeoutAndReplay && !r.passed)
+    );
+    let h_active = run_harness(
+        base_manifest("h-act", PluginKind::Harness, "harness.execute"),
+        FaultBugFlags {
+            wrong_active_handles_after_shutdown: Some(2),
+            ..Default::default()
+        },
+    );
+    assert!(
+        h_active
+            .results
+            .iter()
+            .any(|r| r.scenario == ConformanceScenario::DeterministicCleanup && !r.passed)
+    );
+
+    // Cloud mutants: wrong kind, wrong request_id, active_handles = 2
+    let run_cloud = |m: PluginManifest, bugs: FaultBugFlags| {
+        let (cfg, ctx) = base_config_and_ctx(&m);
+        let perms = m.permissions.clone();
+        let avail = ctx.available_secrets.clone();
+        let tok = format!("secret://plugins/{}/token", m.id);
+        let mut p = CellCloudPlugin {
+            state: std::cell::RefCell::new(MockState::new(m.clone(), bugs)),
+            manifest: m,
+            available: avail,
+        };
+        run_cloud_conformance(
+            &mut p,
+            &CloudConformanceFixture {
+                valid_config: cfg,
+                preflight_context: ctx,
+                placement_request: PlacementRequest {
+                    request_id: "req-c".to_owned(),
+                    revision: 3,
+                    target_placement: "gcp".to_owned(),
+                    required_capabilities: BTreeSet::new(),
+                    secret_refs: vec![SecretRef::parse(&tok).unwrap()],
+                    requested_permissions: perms,
+                },
+                required_secret_refs: vec![SecretRef::parse(&tok).unwrap()],
+                secret_canary: CANARY.to_owned(),
+            },
+        )
+    };
+    assert!(
+        run_cloud(
+            base_manifest("c-wrong", PluginKind::Bridge, "bridge.ingest"),
+            Default::default()
+        )
+        .results
+        .iter()
+        .any(|r| r.scenario == ConformanceScenario::ManifestValidation && !r.passed)
+    );
+    assert!(
+        run_cloud(
+            base_manifest("c-req", PluginKind::Cloud, "cloud.provision"),
+            FaultBugFlags {
+                corrupt_request_id: true,
+                ..Default::default()
+            }
+        )
+        .results
+        .iter()
+        .any(|r| r.scenario == ConformanceScenario::DisconnectTimeoutAndReplay && !r.passed)
+    );
+    assert!(
+        run_cloud(
+            base_manifest("c-act", PluginKind::Cloud, "cloud.provision"),
+            FaultBugFlags {
+                wrong_active_handles_after_shutdown: Some(2),
+                ..Default::default()
+            }
+        )
+        .results
+        .iter()
+        .any(|r| r.scenario == ConformanceScenario::DeterministicCleanup && !r.passed)
+    );
+
+    // Sandbox mutants: wrong kind, no-op teardown, wrong operation_id/command_id/plugin_id/revision, active_handles = 2
+    let run_sandbox = |m: PluginManifest, bugs: FaultBugFlags| {
+        let (cfg, ctx) = base_config_and_ctx(&m);
+        let perms = m.permissions.clone();
+        let mut p = ReferenceSandboxPlugin {
+            state: MockState::new(m, bugs),
+        };
+        run_sandbox_conformance(
+            &mut p,
+            &SandboxConformanceFixture {
+                valid_config: cfg,
+                preflight_context: ctx,
+                sandbox_spec: SandboxSpec {
+                    operation_id: "op-s".to_owned(),
+                    revision: 3,
+                    profile: "default".to_owned(),
+                    image_digest: "sha256:placeholder".to_owned(),
+                    workspace_path: "/w".to_owned(),
+                    requested_permissions: perms,
+                    secret_refs: vec![],
+                },
+                command_spec: CommandSpec {
+                    command_id: "cmd-s".to_owned(),
+                    revision: 3,
+                    argv: vec!["true".to_owned()],
+                    timeout_seconds: 10,
+                },
+                secret_canary: CANARY.to_owned(),
+            },
+        )
+    };
+    let sandbox_mutants = [
+        (
+            base_manifest("s-wrong", PluginKind::Harness, "harness.execute"),
+            FaultBugFlags::default(),
+            ConformanceScenario::ManifestValidation,
+        ),
+        (
+            base_manifest("s-noop", PluginKind::Sandbox, "sandbox.exec"),
+            FaultBugFlags {
+                noop_teardown: true,
+                ..Default::default()
+            },
+            ConformanceScenario::HappyPathLifecycle,
+        ),
+        (
+            base_manifest("s-op", PluginKind::Sandbox, "sandbox.exec"),
+            FaultBugFlags {
+                corrupt_operation_id: true,
+                ..Default::default()
+            },
+            ConformanceScenario::HappyPathLifecycle,
+        ),
+        (
+            base_manifest("s-cmd", PluginKind::Sandbox, "sandbox.exec"),
+            FaultBugFlags {
+                corrupt_command_id: true,
+                ..Default::default()
+            },
+            ConformanceScenario::HappyPathLifecycle,
+        ),
+        (
+            base_manifest("s-pid", PluginKind::Sandbox, "sandbox.exec"),
+            FaultBugFlags {
+                corrupt_plugin_id: true,
+                ..Default::default()
+            },
+            ConformanceScenario::HappyPathLifecycle,
+        ),
+        (
+            base_manifest("s-rev", PluginKind::Sandbox, "sandbox.exec"),
+            FaultBugFlags {
+                corrupt_revision: true,
+                ..Default::default()
+            },
+            ConformanceScenario::HappyPathLifecycle,
+        ),
+        (
+            base_manifest("s-act", PluginKind::Sandbox, "sandbox.exec"),
+            FaultBugFlags {
+                wrong_active_handles_after_shutdown: Some(2),
+                ..Default::default()
+            },
+            ConformanceScenario::DeterministicCleanup,
+        ),
+    ];
+    for (m, bugs, expected) in sandbox_mutants {
+        let rep = run_sandbox(m, bugs);
+        assert!(
+            rep.results
+                .iter()
+                .any(|r| r.scenario == expected && !r.passed),
+            "sandbox mutant expected {expected:?} to fail, got {:?}",
+            rep.results
+        );
+    }
+
+    // Bridge wrong kind mutant
+    let b_wrong = {
+        let m = base_manifest("b-wrong", PluginKind::Sandbox, "sandbox.exec");
+        let (cfg, ctx) = base_config_and_ctx(&m);
+        let mut p = ReferenceBridgePlugin {
+            state: MockState::new(m, Default::default()),
+        };
+        run_bridge_conformance(
+            &mut p,
+            &BridgeConformanceFixture {
+                valid_config: cfg,
+                preflight_context: ctx,
+                envelope: BridgeEnvelope {
+                    delivery_id: "evt-w".to_owned(),
+                    revision: 3,
+                    source: "gh".to_owned(),
+                    event_type: "push".to_owned(),
+                    sequence: 1,
+                    payload_digest: "d".to_owned(),
+                    payload: json!({}),
+                },
+                secret_canary: CANARY.to_owned(),
+            },
+        )
+    };
+    assert!(
+        b_wrong
+            .results
+            .iter()
+            .any(|r| r.scenario == ConformanceScenario::ManifestValidation && !r.passed)
+    );
 }

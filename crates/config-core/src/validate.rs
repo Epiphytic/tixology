@@ -70,6 +70,9 @@ pub fn has_errors(diagnostics: &[ConfigDiagnostic]) -> bool {
 }
 
 pub fn validate_secret_ref(value: &str) -> bool {
+    if value.len() > 256 {
+        return false;
+    }
     let Some(rest) = value.strip_prefix("secret://") else {
         return false;
     };
@@ -314,6 +317,30 @@ pub fn check_secret_hygiene_value(path: &str, value: &Value, out: &mut Vec<Confi
     check_secret_hygiene_value_inner(path, value, in_ref, in_sensitive, out);
 }
 
+/// Checks secret hygiene for a single map entry while redacting secret-shaped
+/// key names from emitted diagnostic paths without losing sensitivity semantics.
+pub fn check_secret_hygiene_entry(
+    base_path: &str,
+    key: &str,
+    key_idx: usize,
+    value: &Value,
+    out: &mut Vec<ConfigDiagnostic>,
+) {
+    let safe_key = if contains_inline_secret(key) {
+        format!("<redacted[{key_idx}]>")
+    } else {
+        key.to_owned()
+    };
+    let path = if base_path.is_empty() {
+        safe_key
+    } else {
+        format!("{base_path}.{safe_key}")
+    };
+    let in_ref = key.ends_with("_ref");
+    let in_sensitive = !in_ref && is_sensitive_key_name(key);
+    check_secret_hygiene_value_inner(&path, value, in_ref, in_sensitive, out);
+}
+
 fn check_secret_hygiene_value_inner(
     path: &str,
     value: &Value,
@@ -406,11 +433,16 @@ fn check_secret_hygiene_value_inner(
             }
         }
         Value::Object(map) => {
-            for (k, v) in map {
-                let child = if path.is_empty() {
-                    k.clone()
+            for (k_idx, (k, v)) in map.iter().enumerate() {
+                let safe_k = if contains_inline_secret(k) {
+                    format!("<redacted[{k_idx}]>")
                 } else {
-                    format!("{path}.{k}")
+                    k.clone()
+                };
+                let child = if path.is_empty() {
+                    safe_k
+                } else {
+                    format!("{path}.{safe_k}")
                 };
                 let child_ref = k.ends_with("_ref");
                 let child_sensitive = !child_ref && (in_sensitive || is_sensitive_key_name(k));
@@ -1041,17 +1073,22 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
             ));
         }
     }
-    for (plugin_id, settings_map) in &config.plugins.settings {
-        let base = format!("plugins.settings.{plugin_id}");
-        if !is_valid_plugin_id(plugin_id) {
+    for (idx, (plugin_id, settings_map)) in config.plugins.settings.iter().enumerate() {
+        let valid_id = is_valid_plugin_id(plugin_id);
+        let base = if valid_id && !contains_inline_secret(plugin_id) {
+            format!("plugins.settings.{plugin_id}")
+        } else {
+            format!("plugins.settings[{idx}]")
+        };
+        if !valid_id {
             diags.push(ConfigDiagnostic::error(
                 "invalid_plugin_id",
                 &base,
                 "invalid plugin id",
             ));
         }
-        for (k, v) in settings_map {
-            check_secret_hygiene_value(&format!("{base}.{k}"), v, &mut diags);
+        for (k_idx, (k, v)) in settings_map.iter().enumerate() {
+            check_secret_hygiene_entry(&base, k, k_idx, v, &mut diags);
         }
     }
 

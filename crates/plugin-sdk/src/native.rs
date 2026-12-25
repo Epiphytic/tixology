@@ -1,15 +1,20 @@
 //! Native filesystem plugin loader reusing `tixology_config_core::native`
-//! bounded reads and rejecting symlinks or mismatched directory layouts.
+//! bounded `openat(O_NOFOLLOW)` reads and rejecting symlinks or mismatched
+//! directory layouts.
 
 use std::{fs, path::Path};
 
 use serde_json::Value;
-use tixology_config_core::{native::read_bounded_file, parse::parse_json_unique};
+use tixology_config_core::{
+    native::{check_optional_relative_member, read_bounded_file, read_bounded_relative_file},
+    parse::parse_json_unique,
+};
 
 use crate::{
     error::{PluginError, PluginErrorKind},
     manifest::{PluginKind, PluginManifest, parse_manifest_toml},
     registry::PluginRegistry,
+    schema_subset::validate_plugin_schema,
     validate::is_safe_relative_path,
 };
 
@@ -46,21 +51,7 @@ fn ensure_optional_safe_dir_member(plugin_dir: &Path, rel: &str) -> Result<(), P
             "declared plugin path is not a safe relative path",
         ));
     }
-    let joined = plugin_dir.join(rel);
-    match fs::symlink_metadata(&joined) {
-        Ok(meta) if meta.file_type().is_symlink() => Err(PluginError::new(
-            PluginErrorKind::Io,
-            "unsafe_symlink",
-            format!("refusing to follow symlink '{}'", joined.display()),
-        )),
-        Ok(_) => Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(PluginError::new(
-            PluginErrorKind::Io,
-            "io_error",
-            format!("failed to stat '{}': {err}", joined.display()),
-        )),
-    }
+    check_optional_relative_member(plugin_dir, rel).map_err(PluginError::from)
 }
 
 pub fn load_manifest_file(path: &Path) -> Result<PluginManifest, PluginError> {
@@ -69,10 +60,13 @@ pub fn load_manifest_file(path: &Path) -> Result<PluginManifest, PluginError> {
     parse_manifest_toml(&raw)
 }
 
-fn load_optional_plugin_schema(
-    plugin_dir: &Path,
-    schema_rel: &str,
-) -> Result<Option<Value>, PluginError> {
+fn load_manifest_in_dir(plugin_dir: &Path) -> Result<PluginManifest, PluginError> {
+    let raw =
+        read_bounded_relative_file(plugin_dir, "plugin.toml", false).map_err(PluginError::from)?;
+    parse_manifest_toml(&raw)
+}
+
+fn load_plugin_schema(plugin_dir: &Path, schema_rel: &str) -> Result<Value, PluginError> {
     if !is_safe_relative_path(schema_rel) {
         return Err(PluginError::new(
             PluginErrorKind::InvalidManifest,
@@ -80,34 +74,20 @@ fn load_optional_plugin_schema(
             "config.schema_path is not a safe relative path",
         ));
     }
-    let path = plugin_dir.join(schema_rel);
-    match fs::symlink_metadata(&path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(PluginError::new(
-                    PluginErrorKind::Io,
-                    "unsafe_symlink",
-                    format!("refusing to follow symlink '{}'", path.display()),
-                ));
-            }
-            let raw = read_bounded_file(&path, false).map_err(PluginError::from)?;
-            let value = parse_json_unique(&raw).map_err(PluginError::from)?;
-            if !value.is_object() {
-                return Err(PluginError::new(
-                    PluginErrorKind::InvalidManifest,
-                    "invalid_plugin_schema",
-                    "plugin schema.json must be a JSON object",
-                ));
-            }
-            Ok(Some(value))
+    let raw = match read_bounded_relative_file(plugin_dir, schema_rel, false) {
+        Ok(content) => content,
+        Err(err) if err.code == "not_found" => {
+            return Err(PluginError::new(
+                PluginErrorKind::NotFound,
+                "missing_plugin_schema",
+                "declared plugin config.schema_path does not exist",
+            ));
         }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(PluginError::new(
-            PluginErrorKind::Io,
-            "io_error",
-            format!("failed to stat '{}': {err}", path.display()),
-        )),
-    }
+        Err(err) => return Err(PluginError::from(err)),
+    };
+    let value = parse_json_unique(&raw).map_err(PluginError::from)?;
+    validate_plugin_schema(&value)?;
+    Ok(value)
 }
 
 pub fn load_template_manifest(plugins_dir: &Path) -> Result<PluginManifest, PluginError> {
@@ -121,9 +101,9 @@ pub fn load_template_manifest(plugins_dir: &Path) -> Result<PluginManifest, Plug
             format!("'{}' must be a directory", template_dir.display()),
         ));
     }
-    let manifest = load_manifest_file(&template_dir.join("plugin.toml"))?;
+    let manifest = load_manifest_in_dir(&template_dir)?;
     if let Some(rel) = &manifest.config.schema_path {
-        let _ = load_optional_plugin_schema(&template_dir, rel)?;
+        let _ = load_plugin_schema(&template_dir, rel)?;
     }
     if let Some(rel) = &manifest.skill_path {
         ensure_optional_safe_dir_member(&template_dir, rel)?;
@@ -208,15 +188,14 @@ pub fn load_registry_from_dir(plugins_dir: &Path) -> Result<PluginRegistry, Plug
             if !meta.file_type().is_dir() {
                 continue;
             }
-            let manifest_path = plugin_dir.join("plugin.toml");
-            let manifest = load_manifest_file(&manifest_path)?;
+            let manifest = load_manifest_in_dir(&plugin_dir)?;
             if manifest.kind != expected_kind {
                 return Err(PluginError::new(
                     PluginErrorKind::InvalidManifest,
                     "plugin_kind_directory_mismatch",
                     format!(
-                        "plugin '{}' declares kind '{}' under directory '{dir_name}'",
-                        manifest.id, manifest.kind
+                        "plugin manifest kind '{}' does not match directory '{dir_name}'",
+                        manifest.kind
                     ),
                 ));
             }
@@ -224,10 +203,7 @@ pub fn load_registry_from_dir(plugins_dir: &Path) -> Result<PluginRegistry, Plug
                 return Err(PluginError::new(
                     PluginErrorKind::InvalidManifest,
                     "plugin_id_directory_mismatch",
-                    format!(
-                        "plugin manifest id '{}' does not match directory '{folder_name}'",
-                        manifest.id
-                    ),
+                    "plugin manifest id does not match plugin directory name",
                 ));
             }
             if let Some(rel) = &manifest.skill_path {
@@ -240,7 +216,7 @@ pub fn load_registry_from_dir(plugins_dir: &Path) -> Result<PluginRegistry, Plug
                 ensure_optional_safe_dir_member(&plugin_dir, rel)?;
             }
             let schema = match &manifest.config.schema_path {
-                Some(rel) => load_optional_plugin_schema(&plugin_dir, rel)?,
+                Some(rel) => Some(load_plugin_schema(&plugin_dir, rel)?),
                 None => None,
             };
             registry.register(manifest, schema)?;

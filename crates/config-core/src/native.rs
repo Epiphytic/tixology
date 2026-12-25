@@ -145,32 +145,356 @@ pub fn read_bounded_file(path: &Path, require_private_mode: bool) -> Result<Stri
                 format!("failed to open '{}': {err}", path.display()),
             )
         })?;
-        let mut buf = Vec::new();
-        let read_limit = (MAX_CONFIG_FILE_BYTES as u64) + 1;
-        file.by_ref()
-            .take(read_limit)
-            .read_to_end(&mut buf)
-            .map_err(|err| {
-                ConfigError::new(
-                    "io_error",
-                    format!("failed to read '{}': {err}", path.display()),
-                )
-            })?;
-        if buf.len() > MAX_CONFIG_FILE_BYTES {
+        read_bounded_handle(&mut file, path)
+    }
+}
+
+fn read_bounded_handle(file: &mut fs::File, display_path: &Path) -> Result<String, ConfigError> {
+    let mut buf = Vec::new();
+    let read_limit = (MAX_CONFIG_FILE_BYTES as u64) + 1;
+    file.by_ref()
+        .take(read_limit)
+        .read_to_end(&mut buf)
+        .map_err(|err| {
+            ConfigError::new(
+                "io_error",
+                format!("failed to read '{}': {err}", display_path.display()),
+            )
+        })?;
+    if buf.len() > MAX_CONFIG_FILE_BYTES {
+        return Err(ConfigError::new(
+            "file_too_large",
+            format!(
+                "'{}' exceeds {MAX_CONFIG_FILE_BYTES} byte limit",
+                display_path.display()
+            ),
+        ));
+    }
+    String::from_utf8(buf).map_err(|err| {
+        ConfigError::new(
+            "invalid_utf8",
+            format!("'{}' is not valid UTF-8: {err}", display_path.display()),
+        )
+    })
+}
+
+fn validate_relative_segments(rel_path: &str) -> Result<Vec<&str>, ConfigError> {
+    if rel_path.is_empty()
+        || rel_path.starts_with('/')
+        || rel_path.contains('\\')
+        || rel_path.contains(':')
+        || rel_path.contains('\0')
+    {
+        return Err(ConfigError::new(
+            "invalid_path",
+            "relative path must not be empty, absolute, or contain backslashes, colons, or NUL",
+        ));
+    }
+    let mut segments = Vec::new();
+    for seg in rel_path.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
             return Err(ConfigError::new(
-                "file_too_large",
-                format!(
-                    "'{}' exceeds {MAX_CONFIG_FILE_BYTES} byte limit",
-                    path.display()
-                ),
+                "invalid_path",
+                "relative path must not contain empty, '.', or '..' segments",
             ));
         }
-        String::from_utf8(buf).map_err(|err| {
-            ConfigError::new(
-                "invalid_utf8",
-                format!("'{}' is not valid UTF-8: {err}", path.display()),
+        segments.push(seg);
+    }
+    Ok(segments)
+}
+
+#[cfg(unix)]
+fn open_dir_nofollow(path: &Path) -> Result<fs::File, ConfigError> {
+    use std::{ffi::CString, os::fd::FromRawFd, os::unix::ffi::OsStrExt};
+
+    let c_path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| ConfigError::new("invalid_path", "directory path contains NUL"))?;
+    // Safety: c_path is valid NUL-terminated memory; flags forbid following a symlinked directory.
+    let fd = unsafe {
+        libc::open(
+            c_path.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        let err = std::io::Error::last_os_error();
+        return Err(classify_openat_dir_error(
+            libc::AT_FDCWD,
+            &c_path,
+            err,
+            path,
+        ));
+    }
+    // Safety: fd is uniquely owned and valid.
+    Ok(unsafe { fs::File::from_raw_fd(fd) })
+}
+
+#[cfg(unix)]
+fn classify_openat_dir_error(
+    dir_fd: libc::c_int,
+    c_name: &std::ffi::CStr,
+    err: std::io::Error,
+    path: &Path,
+) -> ConfigError {
+    // macOS returns ENOTDIR (instead of ELOOP) when openat(O_NOFOLLOW | O_DIRECTORY)
+    // hits a symlink; inspect the entry via fstatat(AT_SYMLINK_NOFOLLOW) to report
+    // unsafe_symlink accurately without ever following the link.
+    if err.raw_os_error() == Some(libc::ENOTDIR) {
+        let mut stat_buf = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // Safety: dir_fd is open (or AT_FDCWD), c_name is NUL-terminated, stat_buf is writable.
+        if unsafe {
+            libc::fstatat(
+                dir_fd,
+                c_name.as_ptr(),
+                stat_buf.as_mut_ptr(),
+                libc::AT_SYMLINK_NOFOLLOW,
             )
-        })
+        } == 0
+        {
+            // Safety: fstatat succeeded above.
+            let info = unsafe { stat_buf.assume_init() };
+            if (info.st_mode & libc::S_IFMT) == libc::S_IFLNK {
+                return ConfigError::new(
+                    "unsafe_symlink",
+                    format!("refusing to follow symlink '{}'", path.display()),
+                );
+            }
+        }
+    }
+    map_openat_error(err, path)
+}
+
+#[cfg(unix)]
+fn map_openat_error(err: std::io::Error, path: &Path) -> ConfigError {
+    match err.raw_os_error() {
+        Some(libc::ELOOP) => ConfigError::new(
+            "unsafe_symlink",
+            format!("refusing to follow symlink '{}'", path.display()),
+        ),
+        Some(libc::ENOTDIR) => ConfigError::new(
+            "invalid_file_type",
+            format!("'{}' is not a directory", path.display()),
+        ),
+        Some(libc::ENOENT) => {
+            ConfigError::new("not_found", format!("'{}' does not exist", path.display()))
+        }
+        _ => ConfigError::new(
+            "io_error",
+            format!("failed to open '{}': {err}", path.display()),
+        ),
+    }
+}
+
+#[cfg(unix)]
+fn open_relative_nofollow(
+    base_dir: &Path,
+    segments: &[&str],
+) -> Result<(fs::File, PathBuf), ConfigError> {
+    use std::{
+        ffi::CString,
+        os::fd::{AsRawFd, FromRawFd},
+    };
+
+    let (leaf, parents) = segments
+        .split_last()
+        .ok_or_else(|| ConfigError::new("invalid_path", "relative path must not be empty"))?;
+    let mut dir = open_dir_nofollow(base_dir)?;
+    let mut display_path = base_dir.to_path_buf();
+
+    for seg in parents {
+        display_path.push(seg);
+        let c_seg = CString::new(*seg)
+            .map_err(|_| ConfigError::new("invalid_path", "path segment contains NUL"))?;
+        // Safety: dir.as_raw_fd() is valid; c_seg is NUL-terminated; O_NOFOLLOW | O_DIRECTORY rejects symlinks at every parent step.
+        let next_fd = unsafe {
+            libc::openat(
+                dir.as_raw_fd(),
+                c_seg.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_DIRECTORY | libc::O_CLOEXEC,
+            )
+        };
+        if next_fd < 0 {
+            let err = std::io::Error::last_os_error();
+            return Err(classify_openat_dir_error(
+                dir.as_raw_fd(),
+                &c_seg,
+                err,
+                &display_path,
+            ));
+        }
+        // Safety: next_fd is uniquely owned and valid.
+        dir = unsafe { fs::File::from_raw_fd(next_fd) };
+    }
+
+    display_path.push(leaf);
+    let c_leaf = CString::new(*leaf)
+        .map_err(|_| ConfigError::new("invalid_path", "path segment contains NUL"))?;
+    // Safety: dir.as_raw_fd() is valid; c_leaf is NUL-terminated; flags prevent symlink traversal and blocking.
+    let fd = unsafe {
+        libc::openat(
+            dir.as_raw_fd(),
+            c_leaf.as_ptr(),
+            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+        )
+    };
+    if fd < 0 {
+        let err = std::io::Error::last_os_error();
+        return Err(map_openat_error(err, &display_path));
+    }
+    // Safety: fd is uniquely owned and valid.
+    Ok((unsafe { fs::File::from_raw_fd(fd) }, display_path))
+}
+
+/// Reads a bounded regular file strictly inside `base_dir` by traversing every
+/// parent component with `openat(..., O_NOFOLLOW | O_DIRECTORY)` and opening the
+/// leaf with `O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC`.
+pub fn read_bounded_relative_file(
+    base_dir: &Path,
+    rel_path: &str,
+    require_private_mode: bool,
+) -> Result<String, ConfigError> {
+    let segments = validate_relative_segments(rel_path)?;
+
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+
+        let (mut file, display_path) = open_relative_nofollow(base_dir, &segments)?;
+        let fd = file.as_raw_fd();
+        let mut stat_buf = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // Safety: fd is open and stat_buf is valid writable memory.
+        if unsafe { libc::fstat(fd, stat_buf.as_mut_ptr()) } != 0 {
+            let err = std::io::Error::last_os_error();
+            return Err(ConfigError::new(
+                "io_error",
+                format!("failed to stat '{}': {err}", display_path.display()),
+            ));
+        }
+        // Safety: fstat succeeded above.
+        let info = unsafe { stat_buf.assume_init() };
+        if (info.st_mode & libc::S_IFMT) != libc::S_IFREG {
+            return Err(ConfigError::new(
+                "invalid_file_type",
+                format!("'{}' must be a regular file", display_path.display()),
+            ));
+        }
+        if require_private_mode {
+            // Safety: geteuid has no preconditions.
+            let euid = unsafe { libc::geteuid() };
+            if info.st_uid != euid {
+                return Err(ConfigError::new(
+                    "unsafe_owner",
+                    format!(
+                        "'{}' must be owned by the current user",
+                        display_path.display()
+                    ),
+                ));
+            }
+            if (info.st_mode & 0o077) != 0 {
+                return Err(ConfigError::new(
+                    "unsafe_permissions",
+                    format!(
+                        "'{}' must have private permissions (0600 or stricter)",
+                        display_path.display()
+                    ),
+                ));
+            }
+        }
+        read_bounded_handle(&mut file, &display_path)
+    }
+
+    #[cfg(not(unix))]
+    {
+        let mut cur = base_dir.to_path_buf();
+        let base_meta = fs::symlink_metadata(&cur).map_err(|err| {
+            ConfigError::new(
+                "io_error",
+                format!("failed to stat '{}': {err}", cur.display()),
+            )
+        })?;
+        if base_meta.file_type().is_symlink() {
+            return Err(ConfigError::new(
+                "unsafe_symlink",
+                format!("refusing to follow symlink '{}'", cur.display()),
+            ));
+        }
+        for seg in &segments {
+            cur.push(seg);
+            match fs::symlink_metadata(&cur) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(ConfigError::new(
+                        "unsafe_symlink",
+                        format!("refusing to follow symlink '{}'", cur.display()),
+                    ));
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    return Err(ConfigError::new(
+                        "not_found",
+                        format!("'{}' does not exist", cur.display()),
+                    ));
+                }
+                Err(err) => {
+                    return Err(ConfigError::new(
+                        "io_error",
+                        format!("failed to stat '{}': {err}", cur.display()),
+                    ));
+                }
+            }
+        }
+        read_bounded_file(&cur, require_private_mode)
+    }
+}
+
+/// Checks every path component below `base_dir` for symlinks without failing
+/// when the optional member (or one of its parent directories) does not exist.
+pub fn check_optional_relative_member(base_dir: &Path, rel_path: &str) -> Result<(), ConfigError> {
+    let segments = validate_relative_segments(rel_path)?;
+
+    #[cfg(unix)]
+    {
+        match open_relative_nofollow(base_dir, &segments) {
+            Ok((_file, _path)) => Ok(()),
+            Err(err) if err.code == "not_found" => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+
+    #[cfg(not(unix))]
+    {
+        let mut cur = base_dir.to_path_buf();
+        let base_meta = fs::symlink_metadata(&cur).map_err(|err| {
+            ConfigError::new(
+                "io_error",
+                format!("failed to stat '{}': {err}", cur.display()),
+            )
+        })?;
+        if base_meta.file_type().is_symlink() {
+            return Err(ConfigError::new(
+                "unsafe_symlink",
+                format!("refusing to follow symlink '{}'", cur.display()),
+            ));
+        }
+        for seg in &segments {
+            cur.push(seg);
+            match fs::symlink_metadata(&cur) {
+                Ok(meta) if meta.file_type().is_symlink() => {
+                    return Err(ConfigError::new(
+                        "unsafe_symlink",
+                        format!("refusing to follow symlink '{}'", cur.display()),
+                    ));
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(err) => {
+                    return Err(ConfigError::new(
+                        "io_error",
+                        format!("failed to stat '{}': {err}", cur.display()),
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 }
 

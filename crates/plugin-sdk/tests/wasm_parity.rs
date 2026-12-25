@@ -149,3 +149,95 @@ fn wasm_enforces_64_kib_cap_truncates_diagnostics_and_redacts_secrets() {
         "expected diagnostics_truncated warning, got {diags:?}"
     );
 }
+
+#[test]
+fn b4_wasm_startup_validates_central_config_and_never_echoes_canaries() {
+    let ghp_canary = "ghp_CANARY_WASM_STARTUP_11111";
+    let sk_canary = "sk-CANARYWASMSTARTUP22222";
+    let raw_toml =
+        std::fs::read_to_string(repo_root().join("plugins/_template/plugin.toml")).unwrap();
+    let manifest = parse_manifest_toml(&raw_toml).unwrap();
+    let policy = StartupPolicy {
+        platform: PluginPlatform::Macos,
+        permission_ceiling: Default::default(),
+        require_enabled_registered: true,
+        available_secrets: None,
+    };
+
+    // Invalid central config (invalid harness + secret-shaped plugin id & setting key) must fail closed without echoing.
+    let req = json!({
+        "registrations": [{ "manifest": manifest, "plugin_schema": null }],
+        "central_config": {
+            "schema_version": 1,
+            "agents": {
+                "default_harness": "bogus-harness",
+                "default_orchestrator": "local",
+                "default_count": 1,
+                "max_count": 4
+            },
+            "placement": {
+                "default": "local",
+                "allowed": ["local"],
+                "local_allowed_providers": ["codex"]
+            },
+            "clouds": {
+                "gcp": {
+                    "enabled": false,
+                    "project_id": "placeholder-project",
+                    "region": "us-central1",
+                    "secret_ref": "secret://clouds/gcp/token"
+                },
+                "cloudflare": {
+                    "enabled": false,
+                    "account_ref": "secret://clouds/cf/account"
+                }
+            },
+            "sandboxes": {
+                "devcontainer": { "image_digest": "sha256:placeholder" },
+                "localvm": { "profile": "default" },
+                "kubernetes": { "namespace": "default" }
+            },
+            "listeners": {
+                "ci": {
+                    "enabled": false,
+                    "max_slots": 1,
+                    "placement": "local"
+                },
+                "review": {
+                    "enabled": false,
+                    "harness": "claude",
+                    "mode": "auto",
+                    "placement": "local",
+                    "signer_ref": "secret://listeners/review/signer"
+                }
+            },
+            "plugins": {
+                "enabled": [ghp_canary, sk_canary],
+                "settings": {
+                    "example-plugin": {
+                        "mode": "demo",
+                        ghp_canary: "val",
+                        sk_canary: "val"
+                    }
+                }
+            }
+        },
+        "policy": policy,
+    });
+    let out_raw = validate_plugin_registry_startup_json(&req.to_string());
+    assert!(
+        !out_raw.contains(ghp_canary),
+        "ghp canary leaked: {out_raw}"
+    );
+    assert!(!out_raw.contains(sk_canary), "sk canary leaked: {out_raw}");
+    let out: Value = serde_json::from_str(&out_raw).unwrap();
+    assert_eq!(out["ok"], false, "{out}");
+    assert!(
+        out["error"]["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["code"] == "invalid_harness"),
+        "expected central config validation error invalid_harness, got {out}"
+    );
+}

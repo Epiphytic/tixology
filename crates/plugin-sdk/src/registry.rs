@@ -9,7 +9,9 @@ use sha2::{Digest, Sha256};
 use tixology_config_core::{
     ConfigDiagnostic,
     model::CentralConfig,
-    validate::{check_secret_hygiene_value, has_errors, validate_secret_ref},
+    validate::{
+        check_secret_hygiene_entry, check_secret_hygiene_value, has_errors, validate_secret_ref,
+    },
 };
 
 use crate::{
@@ -18,7 +20,8 @@ use crate::{
         FilesystemPermission, NetworkPermission, PluginKind, PluginManifest, PluginPlatform,
         manifest_digest_sha256,
     },
-    validate::validate_manifest,
+    schema_subset::{validate_object_against_schema, validate_plugin_schema},
+    validate::{secret_ref_within_scope, validate_manifest},
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -148,17 +151,11 @@ impl PluginRegistry {
             return Err(PluginError::new(
                 PluginErrorKind::InvalidManifest,
                 "duplicate_plugin_id",
-                format!("plugin '{}' is already registered", manifest.id),
+                "a plugin with this id is already registered",
             ));
         }
-        if let Some(schema) = &plugin_schema
-            && !schema.is_object()
-        {
-            return Err(PluginError::new(
-                PluginErrorKind::InvalidManifest,
-                "invalid_plugin_schema",
-                "plugin schema must be a JSON object",
-            ));
+        if let Some(schema) = &plugin_schema {
+            validate_plugin_schema(schema)?;
         }
         let id = manifest.id.clone();
         self.registrations.insert(
@@ -211,21 +208,22 @@ impl PluginRegistry {
         let enabled: BTreeSet<String> = central_config.plugins.enabled.iter().cloned().collect();
 
         if policy.require_enabled_registered {
-            for id in &enabled {
-                if !self.registrations.contains_key(id) {
+            let mut seen_unregistered = BTreeSet::new();
+            for (idx, id) in central_config.plugins.enabled.iter().enumerate() {
+                if !self.registrations.contains_key(id) && seen_unregistered.insert(id.as_str()) {
                     diagnostics.push(ConfigDiagnostic::error(
                         "plugin_not_registered",
-                        format!("plugins.enabled.{id}"),
-                        format!("enabled plugin '{id}' is not registered"),
+                        format!("plugins.enabled[{idx}]"),
+                        "enabled plugin is not registered",
                     ));
                 }
             }
         }
 
         let mut validated_plugins = Vec::new();
-        for (id, reg) in &self.registrations {
+        for (reg_idx, (id, reg)) in self.registrations.iter().enumerate() {
             let manifest = &reg.manifest;
-            let base = format!("plugins.{id}");
+            let base = format!("plugins[{reg_idx}]");
 
             let manifest_diags = validate_manifest(manifest);
             for mut d in manifest_diags {
@@ -242,7 +240,7 @@ impl PluginRegistry {
                     "unsupported_platform",
                     format!("{base}.platforms"),
                     format!(
-                        "plugin '{id}' does not support platform '{}'",
+                        "plugin does not support platform '{}'",
                         policy.platform.as_str()
                     ),
                 ));
@@ -265,7 +263,7 @@ impl PluginRegistry {
                             diagnostics.push(ConfigDiagnostic::error(
                                 "missing_required_config_key",
                                 format!("{}.{req_key}", manifest.config.section),
-                                format!("plugin '{id}' requires config key '{req_key}'"),
+                                "required plugin config key is missing",
                             ));
                         }
                     }
@@ -276,10 +274,11 @@ impl PluginRegistry {
                             .or(binding.default_ref.as_deref());
                         check_secret_binding(
                             &manifest.config.section,
-                            id,
                             binding.config_key.as_str(),
                             binding.required,
                             resolved,
+                            &manifest.permissions.secret_scopes,
+                            &policy.permission_ceiling.secret_scopes,
                             policy.available_secrets.as_ref(),
                             &mut diagnostics,
                         );
@@ -298,7 +297,7 @@ impl PluginRegistry {
                     diagnostics.push(ConfigDiagnostic::error(
                         "invalid_config_section_type",
                         manifest.config.section.clone(),
-                        format!("plugin '{id}' config section must be a table/object"),
+                        "plugin config section must be a table/object",
                     ));
                     check_secret_hygiene_value(&manifest.config.section, other, &mut diagnostics);
                 }
@@ -307,19 +306,26 @@ impl PluginRegistry {
                         diagnostics.push(ConfigDiagnostic::error(
                             "missing_config_section",
                             manifest.config.section.clone(),
-                            format!(
-                                "enabled plugin '{id}' is missing required config section '{}'",
-                                manifest.config.section
-                            ),
+                            "enabled plugin is missing its required config section",
                         ));
+                    }
+                    if is_enabled && let Some(schema) = &reg.plugin_schema {
+                        let empty = serde_json::Map::new();
+                        validate_object_against_schema(
+                            &manifest.config.section,
+                            &empty,
+                            schema,
+                            &mut diagnostics,
+                        );
                     }
                     for binding in &manifest.config.secret_refs {
                         check_secret_binding(
                             &manifest.config.section,
-                            id,
                             binding.config_key.as_str(),
                             binding.required && is_enabled,
                             binding.default_ref.as_deref(),
+                            &manifest.permissions.secret_scopes,
+                            &policy.permission_ceiling.secret_scopes,
                             policy.available_secrets.as_ref(),
                             &mut diagnostics,
                         );
@@ -328,9 +334,11 @@ impl PluginRegistry {
             }
 
             if let Some(settings) = central_config.plugins.settings.get(id) {
-                for (k, v) in settings {
-                    check_secret_hygiene_value(
-                        &format!("plugins.settings.{id}.{k}"),
+                for (k_idx, (k, v)) in settings.iter().enumerate() {
+                    check_secret_hygiene_entry(
+                        &format!("plugins.settings[{reg_idx}]"),
+                        k,
+                        k_idx,
                         v,
                         &mut diagnostics,
                     );
@@ -422,12 +430,9 @@ fn check_permission_ceiling(
     }
     if let SecretScopeAllowlist::Prefixes(allowed_prefixes) = &ceiling.secret_scopes {
         for (idx, scope) in manifest.permissions.secret_scopes.iter().enumerate() {
-            let permitted = allowed_prefixes.iter().any(|prefix| {
-                scope == prefix
-                    || scope
-                        .strip_prefix(prefix.as_str())
-                        .is_some_and(|rest| rest.starts_with('/'))
-            });
+            let permitted = allowed_prefixes
+                .iter()
+                .any(|prefix| secret_ref_within_scope(scope, prefix));
             if !permitted {
                 out.push(ConfigDiagnostic::error(
                     "permission_denied",
@@ -439,12 +444,14 @@ fn check_permission_ceiling(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_secret_binding(
     section: &str,
-    plugin_id: &str,
     config_key: &str,
     required: bool,
     resolved: Option<&str>,
+    declared_scopes: &[String],
+    ceiling_scopes: &SecretScopeAllowlist,
     available_secrets: Option<&BTreeSet<String>>,
     out: &mut Vec<ConfigDiagnostic>,
 ) {
@@ -455,7 +462,30 @@ fn check_secret_binding(
                 out.push(ConfigDiagnostic::error(
                     "invalid_secret_ref",
                     path,
-                    format!("plugin '{plugin_id}' secret reference must match secret://<segment>(/<segment>)*"),
+                    "secret reference must match secret://<segment>(/<segment>)*",
+                ));
+                return;
+            }
+            let within_declared = declared_scopes
+                .iter()
+                .any(|scope| secret_ref_within_scope(secret_ref, scope));
+            let within_ceiling = match ceiling_scopes {
+                SecretScopeAllowlist::All => true,
+                SecretScopeAllowlist::Prefixes(allowed) => allowed
+                    .iter()
+                    .any(|prefix| secret_ref_within_scope(secret_ref, prefix)),
+            };
+            if !within_declared {
+                out.push(ConfigDiagnostic::error(
+                    "permission_denied",
+                    path,
+                    "secret reference is outside declared permissions.secret_scopes",
+                ));
+            } else if !within_ceiling {
+                out.push(ConfigDiagnostic::error(
+                    "permission_denied",
+                    path,
+                    "secret reference exceeds host policy secret_scopes ceiling",
                 ));
             } else if let Some(available) = available_secrets
                 && required
@@ -464,7 +494,7 @@ fn check_secret_binding(
                 out.push(ConfigDiagnostic::error(
                     "missing_secret_ref",
                     path,
-                    format!("plugin '{plugin_id}' required secret reference is unavailable"),
+                    "required secret reference is unavailable",
                 ));
             }
         }
@@ -472,7 +502,7 @@ fn check_secret_binding(
             out.push(ConfigDiagnostic::error(
                 "missing_secret_ref",
                 path,
-                format!("plugin '{plugin_id}' required secret reference is missing"),
+                "required secret reference is missing",
             ));
         }
         None => {}
@@ -495,70 +525,4 @@ fn lookup_map_path<'a>(root: &'a serde_json::Map<String, Value>, path: &str) -> 
         current = current.as_object()?.get(segment)?;
     }
     Some(current)
-}
-
-fn validate_object_against_schema(
-    base_path: &str,
-    obj: &serde_json::Map<String, Value>,
-    schema: &Value,
-    out: &mut Vec<ConfigDiagnostic>,
-) {
-    let Some(schema_obj) = schema.as_object() else {
-        return;
-    };
-    if let Some(required) = schema_obj.get("required").and_then(Value::as_array) {
-        for req in required.iter().filter_map(Value::as_str) {
-            if !obj.contains_key(req) {
-                out.push(ConfigDiagnostic::error(
-                    "missing_required_config_key",
-                    format!("{base_path}.{req}"),
-                    "config key is required by plugin schema.json",
-                ));
-            }
-        }
-    }
-    let properties = schema_obj.get("properties").and_then(Value::as_object);
-    let forbid_additional = schema_obj
-        .get("additionalProperties")
-        .and_then(Value::as_bool)
-        == Some(false);
-    if forbid_additional {
-        for key in obj.keys() {
-            let allowed = properties.is_some_and(|props| props.contains_key(key));
-            if !allowed {
-                out.push(ConfigDiagnostic::error(
-                    "unknown_plugin_config_key",
-                    format!("{base_path}.{key}"),
-                    "unexpected config key rejected by plugin schema.json",
-                ));
-            }
-        }
-    }
-    if let Some(props) = properties {
-        for (key, value) in obj {
-            if let Some(prop_schema) = props.get(key).and_then(Value::as_object)
-                && let Some(expected_type) = prop_schema.get("type").and_then(Value::as_str)
-                && !json_matches_type(value, expected_type)
-            {
-                out.push(ConfigDiagnostic::error(
-                    "invalid_plugin_config_type",
-                    format!("{base_path}.{key}"),
-                    format!("config value must have JSON type '{expected_type}'"),
-                ));
-            }
-        }
-    }
-}
-
-fn json_matches_type(value: &Value, expected: &str) -> bool {
-    match expected {
-        "string" => value.is_string(),
-        "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
-        "number" => value.is_number(),
-        "boolean" => value.is_boolean(),
-        "array" => value.is_array(),
-        "object" => value.is_object(),
-        "null" => value.is_null(),
-        _ => true,
-    }
 }

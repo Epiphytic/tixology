@@ -103,6 +103,7 @@ impl From<ConfigError> for PluginError {
             | "unsafe_permissions" | "file_too_large" | "invalid_utf8" | "invalid_path" => {
                 PluginErrorKind::Io
             }
+            "not_found" => PluginErrorKind::NotFound,
             "payload_too_large" => PluginErrorKind::PayloadTooLarge,
             _ => PluginErrorKind::InvalidConfig,
         };

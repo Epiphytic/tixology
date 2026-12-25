@@ -169,12 +169,23 @@ pub struct PluginPermissions {
     pub secret_scopes: Vec<String>,
 }
 
+fn deserialize_present_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    String::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SecretRefBinding {
     pub config_key: String,
     pub required: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub default_ref: Option<String>,
 }
 
@@ -185,7 +196,11 @@ pub struct PluginConfigBinding {
     pub required_keys: Vec<String>,
     pub optional_keys: Vec<String>,
     pub secret_refs: Vec<SecretRefBinding>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub schema_path: Option<String>,
 }
 
@@ -213,11 +228,23 @@ pub struct PluginManifest {
     pub permissions: PluginPermissions,
     pub config: PluginConfigBinding,
     pub lifecycle: PluginLifecycle,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub skill_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub mappings_dir: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub conformance_dir: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ontology_capabilities: Vec<String>,

@@ -3,6 +3,7 @@
   "$id": "https://tixology.dev/schemas/plugin-manifest/v1/schema.json",
   "title": "Tixology Plugin Manifest v1",
   "description": "Validates uniform plugin manifests for harness, cloud, sandbox, and bridge plugins.",
+  "$comment": "Rust-only invariants additionally enforced by tixology-plugin-sdk::validate_manifest: (1) config.required_keys and config.optional_keys must be disjoint; (2) config.secret_refs[].config_key values must be unique; (3) every config.secret_refs[].default_ref must fall within a declared permissions.secret_scopes prefix on a segment boundary; (4) text fields are scanned for inline secret markers; (5) strict Rust/TOML integer decoding rejects floating-point tokens such as 10.0 for schema_version and timeout fields even though Draft 2020-12 type 'integer' accepts mathematically integral floats.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -24,7 +25,7 @@
       "type": "string",
       "minLength": 10,
       "maxLength": 256,
-      "pattern": "^secret://[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
+      "pattern": "^secret://(?!(?:\\.|\\.\\.)(?:/|$))[A-Za-z0-9._-]+(?:/(?!(?:\\.|\\.\\.)(?:/|$))[A-Za-z0-9._-]+)*$"
     },
     "safeRelativePath": {
       "type": "string",
@@ -32,17 +33,18 @@
       "maxLength": 128,
       "pattern": "^(?!/)(?!.*\\\\)(?!.*:)(?!\\.(?:/|$))(?!\\.\\.(?:/|$))(?!.*/\\.(?:/|$))(?!.*/\\.\\.(?:/|$))[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
     },
+    "configPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_-]*(?:\\.[a-z0-9_-]+)*$"
+    },
     "secretRefBinding": {
       "type": "object",
       "additionalProperties": false,
       "required": ["config_key", "required"],
       "properties": {
-        "config_key": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 128,
-          "pattern": "^[a-z][a-z0-9_.-]{0,127}$"
-        },
+        "config_key": { "$ref": "#/$defs/configPath" },
         "required": { "type": "boolean" },
         "default_ref": { "$ref": "#/$defs/secretRef" }
       }
@@ -64,17 +66,19 @@
       "type": "string",
       "minLength": 5,
       "maxLength": 64,
-      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\\+[0-9A-Za-z.-]+)?$"
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
     },
     "display_name": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 128
+      "maxLength": 128,
+      "pattern": "\\S"
     },
     "description": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 512
+      "maxLength": 512,
+      "pattern": "\\S"
     },
     "entrypoint": {
       "type": "object",
@@ -90,7 +94,8 @@
         "symbol": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 128
+          "maxLength": 128,
+          "pattern": "\\S"
         },
         "execution_mode": {
           "type": "string",
@@ -162,29 +167,19 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-z][a-z0-9_.-]{0,127}$"
+          "pattern": "^(?:agents|placement|clouds|sandboxes|listeners|plugins|pool|search)(?:\\.[a-z0-9_-]+)*$"
         },
         "required_keys": {
           "type": "array",
           "maxItems": 64,
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "pattern": "^[a-z][a-z0-9_.-]{0,127}$"
-          }
+          "items": { "$ref": "#/$defs/configPath" }
         },
         "optional_keys": {
           "type": "array",
           "maxItems": 64,
           "uniqueItems": true,
-          "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 128,
-            "pattern": "^[a-z][a-z0-9_.-]{0,127}$"
-          }
+          "items": { "$ref": "#/$defs/configPath" }
         },
         "secret_refs": {
           "type": "array",
@@ -232,5 +227,51 @@
         "pattern": "^tx:[A-Za-z][A-Za-z0-9_-]{0,127}$"
       }
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "harness" } } },
+      "then": {
+        "properties": {
+          "capabilities": {
+            "contains": { "type": "string", "pattern": "^harness\\." },
+            "items": { "pattern": "^(?:harness|lifecycle|preflight|telemetry)\\." }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "cloud" } } },
+      "then": {
+        "properties": {
+          "capabilities": {
+            "contains": { "type": "string", "pattern": "^cloud\\." },
+            "items": { "pattern": "^(?:cloud|placement|lifecycle|preflight|telemetry)\\." }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "sandbox" } } },
+      "then": {
+        "properties": {
+          "capabilities": {
+            "contains": { "type": "string", "pattern": "^sandbox\\." },
+            "items": { "pattern": "^(?:sandbox|lifecycle|preflight|telemetry)\\." }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "bridge" } } },
+      "then": {
+        "properties": {
+          "capabilities": {
+            "contains": { "type": "string", "pattern": "^bridge\\." },
+            "items": { "pattern": "^(?:bridge|lifecycle|preflight|telemetry)\\." }
+          }
+        }
+      }
+    }
+  ]
 }

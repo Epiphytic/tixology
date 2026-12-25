@@ -266,7 +266,7 @@ mode = "fast"
     let err = reg.validate_startup(&cfg, &strict_policy).unwrap_err();
     assert_eq!(err.kind, PluginErrorKind::PermissionDenied);
 
-    // Unknown field rejected by plugin schema.json.
+    // Unknown field rejected by plugin schema.json without echoing key name.
     let bad_schema_cfg = sample_central_config(
         r#"
 schema_version = 1
@@ -274,14 +274,290 @@ schema_version = 1
 enabled = ["alpha"]
 [plugins.settings.alpha]
 mode = "fast"
-extra_field = "nope"
+ghp_CANARY_UNKNOWN_KEY = "nope"
 "#,
     );
     let err = reg.validate_startup(&bad_schema_cfg, &policy).unwrap_err();
+    let rendered = serde_json::to_string(&err).unwrap();
+    assert!(
+        !rendered.contains("ghp_CANARY_UNKNOWN_KEY"),
+        "secret key leaked: {rendered}"
+    );
     assert!(
         err.diagnostics
             .iter()
             .any(|d| d.code == "unknown_plugin_config_key")
+    );
+}
+
+#[test]
+fn b1_secret_scope_ceiling_cannot_be_bypassed_by_default_ref_or_config() {
+    // Reproduce: secret_scopes = [], default_ref = "secret://prod/root-admin", ceiling = secret://plugins
+    let mut m = sample_manifest("bypass", PluginKind::Cloud, "cloud.provision");
+    m.permissions.secret_scopes = vec![];
+    m.config.secret_refs = vec![SecretRefBinding {
+        config_key: "admin_ref".to_owned(),
+        required: false,
+        default_ref: Some("secret://prod/root-admin".to_owned()),
+    }];
+    let diags = validate_manifest(&m);
+    assert!(
+        diags.iter().any(|d| d.code == "permission_denied"),
+        "expected permission_denied for default_ref outside secret_scopes, got {diags:?}"
+    );
+
+    let mut reg = PluginRegistry::new();
+    let reg_err = reg.register(m.clone(), None).unwrap_err();
+    assert_eq!(reg_err.kind, PluginErrorKind::InvalidManifest);
+    assert!(
+        reg_err
+            .diagnostics
+            .iter()
+            .any(|d| d.code == "permission_denied")
+    );
+
+    // Config secret_ref outside declared scopes must be refused by validate_plugin_config.
+    let mut scoped = sample_manifest("scoped", PluginKind::Cloud, "cloud.provision");
+    scoped.permissions.secret_scopes = vec!["secret://plugins/scoped".to_owned()];
+    scoped.config.secret_refs = vec![SecretRefBinding {
+        config_key: "token_ref".to_owned(),
+        required: true,
+        default_ref: Some("secret://plugins/scoped/token".to_owned()),
+    }];
+    let mut cfg = PluginConfig {
+        plugin_id: "scoped".to_owned(),
+        revision: 1,
+        values: serde_json::Map::from_iter([("mode".to_owned(), json!("ok"))]),
+        secret_refs: [(
+            "token_ref".to_owned(),
+            "secret://prod/root-admin".to_owned(),
+        )]
+        .into_iter()
+        .collect(),
+        granted_permissions: scoped.permissions.clone(),
+    };
+    let diags = validate_plugin_config(&scoped, &cfg);
+    assert!(
+        diags.iter().any(|d| d.code == "permission_denied"),
+        "expected permission_denied for config secret_ref outside declared scope, got {diags:?}"
+    );
+
+    // Undeclared extra secret_ref in config outside scope must also be refused.
+    cfg.secret_refs.clear();
+    cfg.secret_refs
+        .insert("extra_ref".to_owned(), "secret://prod/other".to_owned());
+    let diags = validate_plugin_config(&scoped, &cfg);
+    assert!(
+        diags.iter().any(|d| d.code == "permission_denied"),
+        "expected permission_denied for extra config secret_ref outside scope, got {diags:?}"
+    );
+
+    // Registry startup must reject config secret_ref outside ceiling even if manifest is valid.
+    let mut reg2 = PluginRegistry::new();
+    reg2.register(scoped, None).unwrap();
+    let central_cfg = sample_central_config(
+        r#"
+schema_version = 1
+[plugins]
+enabled = ["scoped"]
+[plugins.settings.scoped]
+mode = "ok"
+token_ref = "secret://plugins/scoped-evil/token"
+"#,
+    );
+    let mut policy = StartupPolicy {
+        platform: PluginPlatform::Macos,
+        permission_ceiling: Default::default(),
+        require_enabled_registered: true,
+        available_secrets: None,
+    };
+    policy.permission_ceiling.secret_scopes =
+        tixology_plugin_sdk::SecretScopeAllowlist::Prefixes(BTreeSet::from([
+            "secret://plugins".to_owned()
+        ]));
+    let err = reg2.validate_startup(&central_cfg, &policy).unwrap_err();
+    assert_eq!(err.kind, PluginErrorKind::PermissionDenied, "{err:?}");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "permission_denied")
+    );
+
+    // Segment boundary check: secret://plugins-other must NOT match secret://plugins.
+    let mut prefix_attack = sample_manifest("prefix", PluginKind::Cloud, "cloud.provision");
+    prefix_attack.permissions.secret_scopes = vec!["secret://plugins/prefix".to_owned()];
+    prefix_attack.config.secret_refs = vec![SecretRefBinding {
+        config_key: "token_ref".to_owned(),
+        required: false,
+        default_ref: Some("secret://plugins/prefix-other/token".to_owned()),
+    }];
+    assert!(
+        validate_manifest(&prefix_attack)
+            .iter()
+            .any(|d| d.code == "permission_denied")
+    );
+}
+
+#[test]
+fn b2_plugin_schema_validates_absent_section_constraints_and_unsupported_keywords() {
+    let mut reg = PluginRegistry::new();
+    let manifest = sample_manifest("strict", PluginKind::Harness, "harness.execute");
+    let template_schema: Value = serde_json::from_str(
+        &std::fs::read_to_string(repo_root().join("plugins/_template/schema.json")).unwrap(),
+    )
+    .unwrap();
+    reg.register(manifest.clone(), Some(template_schema))
+        .unwrap();
+
+    let policy = StartupPolicy {
+        platform: PluginPlatform::Macos,
+        permission_ceiling: Default::default(),
+        require_enabled_registered: true,
+        available_secrets: None,
+    };
+
+    // Absent config section for enabled plugin must be validated as {} against schema.json.
+    let absent_cfg = sample_central_config(
+        r#"
+schema_version = 1
+[plugins]
+enabled = ["strict"]
+"#,
+    );
+    let err = reg.validate_startup(&absent_cfg, &policy).unwrap_err();
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "missing_required_config_key" && d.path.ends_with(".mode")),
+        "expected missing_required_config_key for mode on absent section, got {:?}",
+        err.diagnostics
+    );
+
+    // minLength: 1 rejects mode = ""
+    let empty_mode_cfg = sample_central_config(
+        r#"
+schema_version = 1
+[plugins]
+enabled = ["strict"]
+[plugins.settings.strict]
+mode = ""
+"#,
+    );
+    let err = reg.validate_startup(&empty_mode_cfg, &policy).unwrap_err();
+    assert!(
+        !err.diagnostics.is_empty(),
+        "expected schema error for empty mode (minLength: 1)"
+    );
+
+    // maxLength: 64 rejects overly long mode
+    let long_mode = "a".repeat(65);
+    let long_mode_cfg = sample_central_config(&format!(
+        "schema_version = 1\n[plugins]\nenabled = [\"strict\"]\n[plugins.settings.strict]\nmode = \"{long_mode}\"\n"
+    ));
+    assert!(reg.validate_startup(&long_mode_cfg, &policy).is_err());
+
+    // maximum: 300 rejects timeout_seconds = 999999
+    let bad_max_cfg = sample_central_config(
+        r#"
+schema_version = 1
+[plugins]
+enabled = ["strict"]
+[plugins.settings.strict]
+mode = "ok"
+timeout_seconds = 999999
+"#,
+    );
+    assert!(reg.validate_startup(&bad_max_cfg, &policy).is_err());
+
+    // minimum: 1 rejects timeout_seconds = 0
+    let bad_min_cfg = sample_central_config(
+        r#"
+schema_version = 1
+[plugins]
+enabled = ["strict"]
+[plugins.settings.strict]
+mode = "ok"
+timeout_seconds = 0
+"#,
+    );
+    assert!(reg.validate_startup(&bad_min_cfg, &policy).is_err());
+
+    // pattern rejects invalid api_key_ref (mutate CentralConfig directly so the
+    // plugin schema pattern validator is exercised independently of config-core).
+    let mut bad_pat_cfg = sample_central_config(
+        r#"
+schema_version = 1
+[plugins]
+enabled = ["strict"]
+[plugins.settings.strict]
+mode = "ok"
+"#,
+    );
+    bad_pat_cfg
+        .plugins
+        .settings
+        .get_mut("strict")
+        .unwrap()
+        .insert("api_key_ref".to_owned(), json!("not-a-secret-ref"));
+    let err = reg.validate_startup(&bad_pat_cfg, &policy).unwrap_err();
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "invalid_plugin_config_value" && d.path.ends_with(".api_key_ref")),
+        "expected pattern failure for api_key_ref, got {:?}",
+        err.diagnostics
+    );
+
+    // Unsupported schema keyword must be rejected at registration time.
+    let mut reg_bad = PluginRegistry::new();
+    let bad_schema = json!({
+        "type": "object",
+        "properties": {
+            "mode": { "type": "string", "exclusiveMinimum": 0 }
+        },
+        "oneOf": [{ "required": ["mode"] }]
+    });
+    let err = reg_bad.register(manifest, Some(bad_schema)).unwrap_err();
+    assert_eq!(err.kind, PluginErrorKind::InvalidManifest);
+    assert_eq!(err.code, "unsupported_plugin_schema_keyword");
+}
+
+#[test]
+fn b4_registry_never_echoes_secret_canaries_or_raw_plugin_ids() {
+    let ghp_canary = "ghp_CANARY_REGISTRY_SECRET_99999";
+    let sk_canary = "sk-CANARYREGISTRYSECRET99999";
+    let reg = PluginRegistry::new();
+    let policy = StartupPolicy {
+        platform: PluginPlatform::Macos,
+        permission_ceiling: Default::default(),
+        require_enabled_registered: true,
+        available_secrets: None,
+    };
+    let mut cfg = sample_central_config("schema_version = 1\n");
+    cfg.plugins.enabled = vec![ghp_canary.to_owned(), sk_canary.to_owned()];
+    let err = reg.validate_startup(&cfg, &policy).unwrap_err();
+    let rendered = serde_json::to_string(&err).unwrap();
+    assert!(
+        !rendered.contains(ghp_canary),
+        "ghp canary leaked: {rendered}"
+    );
+    assert!(
+        !rendered.contains(sk_canary),
+        "sk canary leaked: {rendered}"
+    );
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "plugin_not_registered" && d.path == "plugins.enabled[0]"),
+        "expected indexed path plugins.enabled[0], got {:?}",
+        err.diagnostics
+    );
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "plugin_not_registered" && d.path == "plugins.enabled[1]"),
+        "expected indexed path plugins.enabled[1], got {:?}",
+        err.diagnostics
     );
 }
 
@@ -359,5 +635,95 @@ mod native_tests {
 
         let err = load_registry_from_dir(tmp.path()).unwrap_err();
         assert_eq!(err.code, "unsafe_symlink");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn b3_native_refuses_nested_symlinked_parent_dir_for_members() {
+        let root = repo_root();
+        let template_toml =
+            std::fs::read_to_string(root.join("plugins/_template/plugin.toml")).unwrap();
+        let template_schema =
+            std::fs::read_to_string(root.join("plugins/_template/schema.json")).unwrap();
+
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("s.json"), &template_schema).unwrap();
+
+        let plugins_dir = tmp.path().join("plugins");
+        let plugin_dir = plugins_dir.join("harness/nested-sym");
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        let toml = template_toml
+            .replace("id = \"example-plugin\"", "id = \"nested-sym\"")
+            .replace(
+                "plugins.settings.example-plugin",
+                "plugins.settings.nested-sym",
+            )
+            .replace(
+                "secret://plugins/example-plugin",
+                "secret://plugins/nested-sym",
+            )
+            .replace(
+                "schema_path = \"schema.json\"",
+                "schema_path = \"sub/s.json\"",
+            );
+        std::fs::write(plugin_dir.join("plugin.toml"), toml).unwrap();
+        std::os::unix::fs::symlink(&outside, plugin_dir.join("sub")).unwrap();
+
+        let err = load_registry_from_dir(&plugins_dir).unwrap_err();
+        assert_eq!(err.code, "unsafe_symlink", "{err:?}");
+
+        // Also test nested symlink for skill_path.
+        let tmp2 = tempfile::tempdir().unwrap();
+        let outside2 = tmp2.path().join("outside");
+        std::fs::create_dir_all(&outside2).unwrap();
+        std::fs::write(outside2.join("SKILL.md"), "secret").unwrap();
+        let plugins_dir2 = tmp2.path().join("plugins");
+        let plugin_dir2 = plugins_dir2.join("harness/nested-skill");
+        std::fs::create_dir_all(&plugin_dir2).unwrap();
+        let toml2 = template_toml
+            .replace("id = \"example-plugin\"", "id = \"nested-skill\"")
+            .replace(
+                "plugins.settings.example-plugin",
+                "plugins.settings.nested-skill",
+            )
+            .replace(
+                "secret://plugins/example-plugin",
+                "secret://plugins/nested-skill",
+            )
+            .replace(
+                "skill_path = \"SKILL.md\"",
+                "skill_path = \"docs/SKILL.md\"",
+            );
+        std::fs::write(plugin_dir2.join("plugin.toml"), toml2).unwrap();
+        std::fs::write(plugin_dir2.join("schema.json"), &template_schema).unwrap();
+        std::os::unix::fs::symlink(&outside2, plugin_dir2.join("docs")).unwrap();
+        let err2 = load_registry_from_dir(&plugins_dir2).unwrap_err();
+        assert_eq!(err2.code, "unsafe_symlink", "{err2:?}");
+    }
+
+    #[test]
+    fn b2_native_errors_when_declared_schema_path_is_missing() {
+        let root = repo_root();
+        let template_toml =
+            std::fs::read_to_string(root.join("plugins/_template/plugin.toml")).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let plugin_dir = tmp.path().join("harness/no-schema");
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        let toml = template_toml
+            .replace("id = \"example-plugin\"", "id = \"no-schema\"")
+            .replace(
+                "plugins.settings.example-plugin",
+                "plugins.settings.no-schema",
+            )
+            .replace(
+                "secret://plugins/example-plugin",
+                "secret://plugins/no-schema",
+            );
+        std::fs::write(plugin_dir.join("plugin.toml"), toml).unwrap();
+
+        let err = load_registry_from_dir(tmp.path()).unwrap_err();
+        assert_eq!(err.code, "missing_plugin_schema", "{err:?}");
     }
 }

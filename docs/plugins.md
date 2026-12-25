@@ -45,7 +45,15 @@ Required top-level fields are:
 
 Do not place inline secrets in any manifest field or configuration value.
 Use `secret://...` references validated by `crates/config-core`.
-Error envelopes never echo rejected secret strings or raw deserialization inputs.
+Error envelopes never echo rejected secret strings, secret-shaped keys, or raw deserialization inputs.
+
+Rust-only invariants enforced beyond JSON Schema Draft 2020-12:
+
+- `config.required_keys` and `config.optional_keys` must be disjoint.
+- `config.secret_refs[].config_key` entries must be unique.
+- Every `config.secret_refs[].default_ref` must fall within a declared `permissions.secret_scopes` prefix on a `/` segment boundary.
+- All text fields are scanned for inline secret markers.
+- Strict Rust/TOML integer decoding rejects floating-point tokens such as `10.0` for `schema_version` and lifecycle timeout fields.
 
 ## Rust trait contracts
 
@@ -61,16 +69,16 @@ Error envelopes never echo rejected secret strings or raw deserialization inputs
 
 ## Registry startup validation
 
-`PluginRegistry` rejects invalid manifests and duplicate plugin identifiers during registration.
+`PluginRegistry` rejects invalid manifests, unsupported plugin `schema.json` keywords, and duplicate plugin identifiers during registration.
 `PluginRegistry::validate_startup` validates:
 
-- Registered coverage for `plugins.enabled` when `require_enabled_registered` is `true`.
+- Registered coverage for `plugins.enabled` when `require_enabled_registered` is `true`, using indexed paths (`plugins.enabled[0]`) without echoing raw plugin IDs.
 - Platform compatibility with the host `StartupPolicy`.
-- Permission ceiling compliance (`manifest.permissions` must not exceed policy limits).
-- Presence of required configuration sections, required keys, and `secret_refs`.
-- Optional plugin `schema.json` required keys, JSON types, and `additionalProperties: false`.
+- Permission ceiling compliance (`manifest.permissions` and every resolved `secret_ref` must fall within both declared `permissions.secret_scopes` and host policy limits).
+- Presence of required configuration sections, required keys, and `secret_refs`. When an enabled plugin's config section is absent, it is validated as `{}` against its `schema.json`.
+- Plugin `schema.json` supported validation subset: `type`, `properties`, `required`, `additionalProperties` (boolean), `minLength`, `maxLength`, `minimum`, `maximum`, `pattern` (bounded pure-Rust subset), and `enum`. Any unsupported keyword or pattern extension is rejected at registration time.
 
-Native loading (`--features native`) reuses bounded reads from `crates/config-core`, refuses symlinks, skips `_template`, and requires directory `<kind>/<id>` to match `manifest.kind` and `manifest.id`.
+Native loading (`--features native`) reuses bounded `openat(O_NOFOLLOW | O_DIRECTORY)` step-by-step traversal from `crates/config-core`, refuses symlinks in parent directories as well as leaf files for `plugin.toml`, `schema_path`, `skill_path`, `mappings_dir`, and `conformance_dir`, fails when a declared `schema_path` is missing, skips `_template`, and requires directory `<kind>/<id>` to match `manifest.kind` and `manifest.id`.
 
 ## Reusable conformance harness
 
