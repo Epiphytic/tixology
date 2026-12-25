@@ -3,17 +3,17 @@
   "baseline_commit": "0890262254ee75326bd3cd847255fb1b216b4a2e",
   "task_id": "plan-4cd6aca7e14b79220e0e013de0cb09503f1815f5dc6a832155ba3784e9c6d626",
   "summary": {
-    "total_files": 203,
-    "total_lines": 62800,
+    "total_files": 189,
+    "total_lines": 60449,
     "by_classification": {
-      "modular-rust-crate": 132,
-      "test-only-harness": 64,
-      "wasm-shared-crate": 7
+      "modular-rust-crate": 127,
+      "test-only-harness": 56,
+      "wasm-shared-crate": 6
     },
     "by_directory": {
       ".agents/skills": 2,
       ".devcontainer/tix-ci": 10,
-      ".devcontainer/tix-worker": 14,
+      ".devcontainer/tix-worker": 6,
       ".github/scripts": 21,
       "crates/agent-session": 1,
       "crates/agent-transport": 2,
@@ -21,7 +21,7 @@
       "crates/native": 2,
       "crates/worker": 3,
       "deploy": 1,
-      "deploy/cloudflare": 18,
+      "deploy/cloudflare": 12,
       "deploy/hourly-build-check": 8,
       "deploy/native-pool": 13,
       "docs/checks": 2,
@@ -36,8 +36,8 @@
     "original_baseline_commit": "0890262254ee75326bd3cd847255fb1b216b4a2e",
     "original_total_files": 210,
     "original_total_lines": 63463,
-    "retired_files": 7,
-    "retired_lines": 804,
+    "retired_files": 21,
+    "retired_lines": 3044,
     "entries": [
       {
         "path": "integrations/agent-turn/scripts/ontology-merge-preview.py",
@@ -108,11 +108,148 @@
         "verification": "qa/test_scheduler_guard.py (7/7 passing against tix pool migration transform); crates/pool-ops/tests/pool_ops_pcr03.rs; crates/cli/tests/pool_cli_parity.rs",
         "owner_task": "pcr-03-native-pool-hourly-cli",
         "rationale": "Fully replaced by `tix pool migration stage` and `tix pool migration transform` with pinned base SHA-256 verification, anchor transforms, Python syntax check, and 0700/0600 staging outside pool."
+      },
+      {
+        "path": ".devcontainer/tix-worker/placement.py",
+        "directory_group": ".devcontainer/tix-worker",
+        "lines": 26,
+        "classification": "wasm-shared-crate",
+        "replacement": "tix devcontainer placement admit (crates/cli/src/devcontainer_cmd.rs, crates/config-core/src/placement.rs)",
+        "verification": "crates/cli/tests/devcontainer_ops.rs (17/17 default and preserve_order, incl. B4/S3/S4/S5/S6/S8); crates/plugin-sandbox-devcontainer & plugin-harness & config-core",
+        "owner_task": "pcr-04",
+        "rationale": "Fully replaced by tix devcontainer placement admit backed by WASM-shared crates/config-core/src/placement.rs."
+      },
+      {
+        "path": ".devcontainer/tix-worker/receipt.py",
+        "directory_group": ".devcontainer/tix-worker",
+        "lines": 123,
+        "classification": "modular-rust-crate",
+        "replacement": "tix devcontainer receipt execute|verify (crates/cli/src/devcontainer_cmd.rs, crates/plugin-sandbox-devcontainer/src/receipt.rs)",
+        "verification": "crates/cli/tests/devcontainer_ops.rs (17/17 default and preserve_order, incl. B4/S3/S4/S5/S6/S8); crates/plugin-sandbox-devcontainer & plugin-harness & config-core",
+        "owner_task": "pcr-04",
+        "rationale": "Fully replaced by tix devcontainer receipt execute|verify with preserve_order-safe canonical JSON and real ssh-keygen Ed25519 SSHSIG verification."
+      },
+      {
+        "path": ".devcontainer/tix-worker/subscription.py",
+        "directory_group": ".devcontainer/tix-worker",
+        "lines": 436,
+        "classification": "modular-rust-crate",
+        "replacement": "tix devcontainer subscription|prepare-policy (crates/cli/src/devcontainer_cmd.rs, crates/plugin-sandbox-devcontainer/src/subscription.rs)",
+        "verification": "crates/cli/tests/devcontainer_ops.rs (17/17 default and preserve_order, incl. B4/S3/S4/S5/S6/S8); crates/plugin-sandbox-devcontainer & plugin-harness & config-core",
+        "owner_task": "pcr-04",
+        "rationale": "Fully replaced by tix devcontainer subscription and prepare-policy with byte-identical ustar archives, byte-range slot locks, policy flock, TOCTOU-safe openat, and /dev/fd allocation gate."
+      },
+      {
+        "path": ".devcontainer/tix-worker/test_dispatch.py",
+        "directory_group": ".devcontainer/tix-worker",
+        "lines": 188,
+        "classification": "test-only-harness",
+        "replacement": "crates/cli/tests/devcontainer_ops.rs",
+        "verification": "crates/cli/tests/devcontainer_ops.rs (17/17 default and preserve_order, incl. B4/S3/S4/S5/S6/S8); crates/plugin-sandbox-devcontainer & plugin-harness & config-core",
+        "owner_task": "pcr-04",
+        "rationale": "Test-only unit suite ported to Rust integration tests in crates/cli/tests/devcontainer_ops.rs and retired alongside subscription.py."
+      },
+      {
+        "path": ".devcontainer/tix-worker/test_placement.py",
+        "directory_group": ".devcontainer/tix-worker",
+        "lines": 44,
+        "classification": "test-only-harness",
+        "replacement": "crates/cli/tests/devcontainer_ops.rs",
+        "verification": "crates/cli/tests/devcontainer_ops.rs (17/17 default and preserve_order, incl. B4/S3/S4/S5/S6/S8); crates/plugin-sandbox-devcontainer & plugin-harness & config-core",
+        "owner_task": "pcr-04",
+        "rationale": "Test-only unit suite ported to Rust integration tests in crates/cli/tests/devcontainer_ops.rs and retired alongside placement.py."
+      },
+      {
+        "path": ".devcontainer/tix-worker/test_preflight.py",
+        "directory_group": ".devcontainer/tix-worker",
+        "lines": 146,
+        "classification": "test-only-harness",
+        "replacement": "crates/cli/tests/devcontainer_ops.rs",
+        "verification": "crates/cli/tests/devcontainer_ops.rs (17/17 default and preserve_order, incl. B4/S3/S4/S5/S6/S8); crates/plugin-sandbox-devcontainer & plugin-harness & config-core",
+        "owner_task": "pcr-04",
+        "rationale": "Test-only unit suite ported to Rust integration tests in crates/cli/tests/devcontainer_ops.rs and retired alongside subscription.py."
+      },
+      {
+        "path": ".devcontainer/tix-worker/test_receipt.py",
+        "directory_group": ".devcontainer/tix-worker",
+        "lines": 102,
+        "classification": "test-only-harness",
+        "replacement": "crates/cli/tests/devcontainer_ops.rs",
+        "verification": "crates/cli/tests/devcontainer_ops.rs (17/17 default and preserve_order, incl. B4/S3/S4/S5/S6/S8); crates/plugin-sandbox-devcontainer & plugin-harness & config-core",
+        "owner_task": "pcr-04",
+        "rationale": "Test-only unit suite ported to Rust integration tests in crates/cli/tests/devcontainer_ops.rs and retired alongside receipt.py."
+      },
+      {
+        "path": ".devcontainer/tix-worker/test_subscription.py",
+        "directory_group": ".devcontainer/tix-worker",
+        "lines": 140,
+        "classification": "test-only-harness",
+        "replacement": "crates/cli/tests/devcontainer_ops.rs",
+        "verification": "crates/cli/tests/devcontainer_ops.rs (17/17 default and preserve_order, incl. B4/S3/S4/S5/S6/S8); crates/plugin-sandbox-devcontainer & plugin-harness & config-core",
+        "owner_task": "pcr-04",
+        "rationale": "Test-only unit suite ported to Rust integration tests in crates/cli/tests/devcontainer_ops.rs and retired alongside subscription.py."
+      },
+      {
+        "path": "deploy/cloudflare/credentials.py",
+        "directory_group": "deploy/cloudflare",
+        "lines": 296,
+        "classification": "modular-rust-crate",
+        "replacement": "tix cloudflare credentials (crates/cli/src/cloudflare_cmd.rs, crates/plugin-cloud-cloudflare/src/credentials.rs)",
+        "verification": "crates/cli/tests/cloudflare_ops.rs (26/26, incl. B1/B2/B3/S1/S2/S8/N2/N4/N5); crates/plugin-cloud-cloudflare conformance",
+        "owner_task": "pcr-04",
+        "rationale": "Fully replaced by tix cloudflare credentials with atomic 0600 .env writes, scrubbed cf invocation, token rollback, and R2 SigV4 probe parity."
+      },
+      {
+        "path": "deploy/cloudflare/discovery.py",
+        "directory_group": "deploy/cloudflare",
+        "lines": 88,
+        "classification": "modular-rust-crate",
+        "replacement": "tix cloudflare credentials discover (crates/cli/src/cloudflare_cmd.rs, crates/plugin-cloud-cloudflare/src/discovery.rs)",
+        "verification": "crates/cli/tests/cloudflare_ops.rs (26/26, incl. B1/B2/B3/S1/S2/S8/N2/N4/N5); crates/plugin-cloud-cloudflare conformance",
+        "owner_task": "pcr-04",
+        "rationale": "Fully replaced by tix cloudflare credentials discover with multi-page account/zone discovery and byte-identical .env rerun parity."
+      },
+      {
+        "path": "deploy/cloudflare/tests/test_credentials.py",
+        "directory_group": "deploy/cloudflare",
+        "lines": 141,
+        "classification": "test-only-harness",
+        "replacement": "crates/cli/tests/cloudflare_ops.rs",
+        "verification": "crates/cli/tests/cloudflare_ops.rs (26/26, incl. B1/B2/B3/S1/S2/S8/N2/N4/N5); crates/plugin-cloud-cloudflare conformance",
+        "owner_task": "pcr-04",
+        "rationale": "Test-only unit suite ported to Rust integration tests in crates/cli/tests/cloudflare_ops.rs and retired alongside credentials.py."
+      },
+      {
+        "path": "deploy/cloudflare/tests/test_discover.py",
+        "directory_group": "deploy/cloudflare",
+        "lines": 130,
+        "classification": "test-only-harness",
+        "replacement": "crates/cli/tests/cloudflare_ops.rs",
+        "verification": "crates/cli/tests/cloudflare_ops.rs (26/26, incl. B1/B2/B3/S1/S2/S8/N2/N4/N5); crates/plugin-cloud-cloudflare conformance",
+        "owner_task": "pcr-04",
+        "rationale": "Test-only unit suite ported to Rust integration tests in crates/cli/tests/cloudflare_ops.rs and retired alongside discovery.py."
+      },
+      {
+        "path": "deploy/cloudflare/tests/test_write_budget.py",
+        "directory_group": "deploy/cloudflare",
+        "lines": 123,
+        "classification": "test-only-harness",
+        "replacement": "crates/cli/tests/cloudflare_ops.rs",
+        "verification": "crates/cli/tests/cloudflare_ops.rs (26/26, incl. B1/B2/B3/S1/S2/S8/N2/N4/N5); crates/plugin-cloud-cloudflare conformance",
+        "owner_task": "pcr-04",
+        "rationale": "Test-only unit suite ported to Rust integration tests in crates/cli/tests/cloudflare_ops.rs and retired alongside write_budget.py."
+      },
+      {
+        "path": "deploy/cloudflare/write_budget.py",
+        "directory_group": "deploy/cloudflare",
+        "lines": 257,
+        "classification": "modular-rust-crate",
+        "replacement": "tix cloudflare write-budget (crates/cli/src/cloudflare_cmd.rs, crates/plugin-cloud-cloudflare/src/write_budget.rs)",
+        "verification": "crates/cli/tests/cloudflare_ops.rs (26/26, incl. B1/B2/B3/S1/S2/S8/N2/N4/N5); crates/plugin-cloud-cloudflare conformance",
+        "owner_task": "pcr-04",
+        "rationale": "Fully replaced by tix cloudflare write-budget with Python-compatible state key hashing, JSON output parity, sticky threshold suppression, and corrupt-state rearm."
       }
-    ],
-    "pr_base_commit": "641a2bb01249ed08c7d2b79ce225f72f00a9109d",
-    "pr_base_total_files": 210,
-    "pr_base_total_lines": 63604
+    ]
   },
   "follow_up_phase": {
     "phase": "python-cli-parity-retirement",
@@ -121,24 +258,29 @@
     "tickets": [
       {
         "slug": "pcr-01-release-shadow-ci-cli",
-        "ticket_id": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df"
+        "ticket_id": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df",
+        "file_count": 16
       },
       {
         "slug": "pcr-02-actions-converter-cli",
-        "ticket_id": "plan-7272ef804636db74bcbcca9bebbb5c7e6335e427b713213eaa11c7f5308f3e50"
+        "ticket_id": "plan-7272ef804636db74bcbcca9bebbb5c7e6335e427b713213eaa11c7f5308f3e50",
+        "file_count": 2
       },
       {
         "slug": "pcr-03-native-pool-hourly-cli",
-        "ticket_id": "plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742"
+        "ticket_id": "plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742",
+        "file_count": 46
       },
       {
         "slug": "pcr-04-cloud-sandbox-cli-wrappers",
-        "ticket_id": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
+        "ticket_id": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852",
+        "file_count": 2
       },
       {
         "slug": "pcr-05-ci-migration-drivers",
         "ticket_id": "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/",
-        "depends_on": "pcr-01-release-shadow-ci-cli"
+        "depends_on": "pcr-01-release-shadow-ci-cli",
+        "file_count": 14
       }
     ]
   },
@@ -262,8 +404,8 @@
       "classification": "modular-rust-crate",
       "target": "crates/plugin-harness",
       "owner_task": "RCP-06, RCP-07",
-      "rationale": "Native model session wrapper; migrate behind unified HarnessPlugin trait. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
-      "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
+      "rationale": "Native model session wrapper; tix devcontainer harness (crates/plugin-harness/src/preflight.rs) provides the CLI surface. Retained on disk because pcr-03 (PR #806) kept integrations/native-pool/retrospective_review.py and qa/test_retrospective_review.py on disk.",
+      "follow_up_task": "pcr-03-native-pool-hourly-cli",
       "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
     },
     {
@@ -274,42 +416,6 @@
       "target": "crates/plugin-sandbox-devcontainer",
       "owner_task": "RCP-07",
       "rationale": "Podman claim launcher outside source checkout; migrate to devcontainer sandbox plugin crate."
-    },
-    {
-      "path": ".devcontainer/tix-worker/placement.py",
-      "directory_group": ".devcontainer/tix-worker",
-      "lines": 26,
-      "classification": "wasm-shared-crate",
-      "target": "crates/config-core",
-      "owner_task": "RCP-02, RCP-07, RCP-09",
-      "rationale": "Local subscription placement check imported by .devcontainer/tix-worker/subscription.py and test_harness.py. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
-      "wasm_consumers": [
-        "crates/dashboard-web"
-      ],
-      "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
-      "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
-    },
-    {
-      "path": ".devcontainer/tix-worker/receipt.py",
-      "directory_group": ".devcontainer/tix-worker",
-      "lines": 123,
-      "classification": "modular-rust-crate",
-      "target": "crates/plugin-sandbox-devcontainer",
-      "owner_task": "RCP-07",
-      "rationale": "SSH worker receipt verifier for pinned pilot; migrate to devcontainer sandbox plugin crate. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
-      "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
-      "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
-    },
-    {
-      "path": ".devcontainer/tix-worker/subscription.py",
-      "directory_group": ".devcontainer/tix-worker",
-      "lines": 436,
-      "classification": "modular-rust-crate",
-      "target": "crates/plugin-sandbox-devcontainer",
-      "owner_task": "RCP-07",
-      "rationale": "Local subscription turn and SSH test runner; migrate to devcontainer sandbox plugin crate. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
-      "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
-      "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
     },
     {
       "path": ".devcontainer/tix-worker/test_canary.py",
@@ -334,25 +440,14 @@
       "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
     },
     {
-      "path": ".devcontainer/tix-worker/test_dispatch.py",
-      "directory_group": ".devcontainer/tix-worker",
-      "lines": 188,
-      "classification": "test-only-harness",
-      "target": "crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity)",
-      "owner_task": "RCP-11",
-      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
-      "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
-      "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
-    },
-    {
       "path": ".devcontainer/tix-worker/test_harness.py",
       "directory_group": ".devcontainer/tix-worker",
-      "lines": 277,
+      "lines": 166,
       "classification": "test-only-harness",
       "target": "crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity)",
       "owner_task": "RCP-11",
-      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
-      "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
+      "rationale": "Test-only unit suite covering retained .devcontainer/tix-worker/harness.py; never invoked in production runtime (tests importing retired placement.py and subscription.py were removed and ported to crates/cli/tests/devcontainer_ops.rs).",
+      "follow_up_task": "pcr-03-native-pool-hourly-cli",
       "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
     },
     {
@@ -363,50 +458,6 @@
       "target": "crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity)",
       "owner_task": "RCP-11",
       "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime."
-    },
-    {
-      "path": ".devcontainer/tix-worker/test_placement.py",
-      "directory_group": ".devcontainer/tix-worker",
-      "lines": 44,
-      "classification": "test-only-harness",
-      "target": "crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity)",
-      "owner_task": "RCP-11",
-      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
-      "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
-      "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
-    },
-    {
-      "path": ".devcontainer/tix-worker/test_preflight.py",
-      "directory_group": ".devcontainer/tix-worker",
-      "lines": 146,
-      "classification": "test-only-harness",
-      "target": "crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity)",
-      "owner_task": "RCP-11",
-      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
-      "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
-      "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
-    },
-    {
-      "path": ".devcontainer/tix-worker/test_receipt.py",
-      "directory_group": ".devcontainer/tix-worker",
-      "lines": 102,
-      "classification": "test-only-harness",
-      "target": "crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity)",
-      "owner_task": "RCP-11",
-      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
-      "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
-      "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
-    },
-    {
-      "path": ".devcontainer/tix-worker/test_subscription.py",
-      "directory_group": ".devcontainer/tix-worker",
-      "lines": 140,
-      "classification": "test-only-harness",
-      "target": "crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity)",
-      "owner_task": "RCP-11",
-      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
-      "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
-      "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
     },
     {
       "path": ".github/scripts/apple_release.py",
@@ -764,28 +815,6 @@
       "rationale": "Packages reviewed browser files and WASM modules into Worker bundle; migrate to crates/plugin-cloud-cloudflare."
     },
     {
-      "path": "deploy/cloudflare/credentials.py",
-      "directory_group": "deploy/cloudflare",
-      "lines": 296,
-      "classification": "modular-rust-crate",
-      "target": "crates/plugin-cloud-cloudflare",
-      "owner_task": "RCP-07",
-      "rationale": "Issues account-owned Cloudflare deployment credentials; migrate to crates/plugin-cloud-cloudflare. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
-      "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
-      "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
-    },
-    {
-      "path": "deploy/cloudflare/discovery.py",
-      "directory_group": "deploy/cloudflare",
-      "lines": 88,
-      "classification": "modular-rust-crate",
-      "target": "crates/plugin-cloud-cloudflare",
-      "owner_task": "RCP-07",
-      "rationale": "Discovers nonsecret Cloudflare CLI deployment settings; migrate to crates/plugin-cloud-cloudflare. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
-      "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
-      "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
-    },
-    {
       "path": "deploy/cloudflare/ontology_batch.py",
       "directory_group": "deploy/cloudflare",
       "lines": 159,
@@ -834,17 +863,6 @@
       "rationale": "Synchronizes committed repository ontology sources; migrate to crates/ontology-ops."
     },
     {
-      "path": "deploy/cloudflare/tests/test_credentials.py",
-      "directory_group": "deploy/cloudflare",
-      "lines": 141,
-      "classification": "test-only-harness",
-      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity)",
-      "owner_task": "RCP-11",
-      "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
-      "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
-      "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
-    },
-    {
       "path": "deploy/cloudflare/tests/test_deploy.py",
       "directory_group": "deploy/cloudflare",
       "lines": 373,
@@ -852,17 +870,6 @@
       "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity)",
       "owner_task": "RCP-11",
       "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
-    },
-    {
-      "path": "deploy/cloudflare/tests/test_discover.py",
-      "directory_group": "deploy/cloudflare",
-      "lines": 130,
-      "classification": "test-only-harness",
-      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity)",
-      "owner_task": "RCP-11",
-      "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
-      "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
-      "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
     },
     {
       "path": "deploy/cloudflare/tests/test_ontology_batch.py",
@@ -908,28 +915,6 @@
       "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity)",
       "owner_task": "RCP-11",
       "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
-    },
-    {
-      "path": "deploy/cloudflare/tests/test_write_budget.py",
-      "directory_group": "deploy/cloudflare",
-      "lines": 123,
-      "classification": "test-only-harness",
-      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity)",
-      "owner_task": "RCP-11",
-      "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
-      "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
-      "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
-    },
-    {
-      "path": "deploy/cloudflare/write_budget.py",
-      "directory_group": "deploy/cloudflare",
-      "lines": 257,
-      "classification": "modular-rust-crate",
-      "target": "crates/plugin-cloud-cloudflare",
-      "owner_task": "RCP-07",
-      "rationale": "Estimates Durable Object SQL write costs from analytics; migrate to crates/plugin-cloud-cloudflare. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852).",
-      "follow_up_task": "pcr-04-cloud-sandbox-cli-wrappers",
-      "follow_up_ticket": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
     },
     {
       "path": "deploy/hourly-build-check/blocker_review.py",

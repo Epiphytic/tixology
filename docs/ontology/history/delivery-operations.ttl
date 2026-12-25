@@ -929,10 +929,10 @@ tx:useCfForOnboarding a tx:Decision ;
         tx:siteSetup ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/credentials.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/credentials.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/discovery.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_credentials.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_discover.py> ;
+        <https://github.com/Epiphytic/tixology/blob/2384cfb04e7b5501945a5d6fdb7ac486f28d74db/deploy/cloudflare/credentials.py>,
+        <https://github.com/Epiphytic/tixology/blob/2384cfb04e7b5501945a5d6fdb7ac486f28d74db/deploy/cloudflare/discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/2384cfb04e7b5501945a5d6fdb7ac486f28d74db/deploy/cloudflare/tests/test_credentials.py>,
+        <https://github.com/Epiphytic/tixology/blob/2384cfb04e7b5501945a5d6fdb7ac486f28d74db/deploy/cloudflare/tests/test_discover.py> ;
     tx:recordedIn tx:devWorkerRelease ;
     tx:supersedes tx:onboardDeploymentCredentials .
 

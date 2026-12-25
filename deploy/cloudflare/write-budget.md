@@ -8,7 +8,7 @@ Look up the Project namespace ID under the correct Worker. The
 `--environment` label does not select a namespace. Check both values.
 
 ```sh
-python3 -B deploy/cloudflare/write_budget.py --environment dev \
+tix cloudflare write-budget --environment dev \
   --namespace "$DEV_NAMESPACE" --project tixology \
   --start "$CYCLE_START" --end "$CYCLE_END" --state "$HOME/.tix-cost" \
   --threshold 70 --threshold 90 --threshold 100 --hourly 500000 \
@@ -49,5 +49,5 @@ cycle end. This excludes storage, requests, compute, discounts and taxes.
 The monitor does not read invoices and assumes no billing access. Confirm
 the cycle, plan and actual charge with the billing owner. See [analytics](https://developers.cloudflare.com/durable-objects/observability/metrics-and-analytics/).
 
-Run `python3 -B -m unittest deploy.cloudflare.tests.test_write_budget`
+Run `cargo test --locked --manifest-path crates/cli/Cargo.toml --test cloudflare_ops`
 with synthetic responses before changing the monitor.

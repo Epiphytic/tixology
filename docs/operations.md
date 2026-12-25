@@ -47,9 +47,9 @@ cargo install --path crates/cli --locked
 Sign in with the Cloudflare CLI using `cf auth login`, then run discovery from the checkout. It fills the private `.env` with the selected account and site zone IDs. The next two commands provision the credentials for Terraform and its private R2 state bucket. [Install the Cloudflare CLI and issue deployment credentials](../deploy/cloudflare/credentials.md)
 
 ```sh
-python3 deploy/cloudflare/credentials.py discover
-python3 deploy/cloudflare/credentials.py terraform
-python3 deploy/cloudflare/credentials.py r2
+tix cloudflare credentials discover
+tix cloudflare credentials terraform
+tix cloudflare credentials r2
 env -u CLOUDFLARE_API_TOKEN tix init deploy dev
 env -u CLOUDFLARE_API_TOKEN tix init deploy prod
 ```

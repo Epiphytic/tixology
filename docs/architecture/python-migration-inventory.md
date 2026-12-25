@@ -1,35 +1,41 @@
-# Python-to-Rust migration inventory
+# Python migration inventory
 
-This document maps every remaining tracked non-QA Python file in this repository at base `641a2bb01249ed08c7d2b79ce225f72f00a9109d` after the honest verified RCP-11 retirement pass.
+Audit of all **189** remaining tracked non-QA Python files (**60,449** lines; **21** retired / **3,044** lines vs. baseline `0890262254ee75326bd3cd847255fb1b216b4a2e`, originally **210** files / **63,463** lines).
 The machine-readable source of truth is [python-migration-inventory.json](python-migration-inventory.json).
-The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.md).
 
-## Summary
+## Summary by classification
 
-- Original RCP-01 baseline (`0890262254ee75326bd3cd847255fb1b216b4a2e`): **210** files (63,463 lines).
-- RCP-11 PR base (`641a2bb01249ed08c7d2b79ce225f72f00a9109d`): **210** files (63,604 lines).
-- Retired in RCP-11 (verified full Rust CLI parity): **1** file (153 lines, 0.5% of files / 0.2% of lines vs. `641a2bb0`).
-- Retired in `pcr-03-native-pool-hourly-cli` (verified full Rust CLI parity): **6** files (651 lines).
-- Total retired (verified full Rust CLI parity): **7** files (804 lines).
-- Remaining tracked non-QA Python files: **203** (62,800 lines).
-- **94** of the **203** remaining entries are tracked for genuine Rust CLI parity and future retirement in phase `python-cli-parity-retirement` (`p=90`, gated on `RCP-12`); the other **109** remain for active CI, hooks, deploy, and differential parity harnesses:
-  - `pcr-01-release-shadow-ci-cli` (16 direct files + 14 retained scripts deferred to `pcr-05-ci-migration-drivers` = 30 total): `plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df`
-  - `pcr-05-ci-migration-drivers` (14 retained scripts from `pcr-01`, depends on `pcr-01`): `/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/` (0 newly retired scripts in `pcr-01` Option A; full driver parity, container `tix` pinning, and retirement of these 14 scripts + `convert.py` deferred to `pcr-05`)
-  - `pcr-02-actions-converter-cli` (2 files): `plan-7272ef804636db74bcbcca9bebbb5c7e6335e427b713213eaa11c7f5308f3e50`
-  - `pcr-03-native-pool-hourly-cli` (44 remaining files; 6 retired): `plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742`
-  - `pcr-04-cloud-sandbox-cli-wrappers` (18 files): `plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852`
-- Test files under `qa/` stay outside this inventory.
+| Classification | Files | Lines |
+| --- | ---: | ---: |
+| `modular-rust-crate` | 127 | 42,138 |
+| `test-only-harness` | 56 | 16,395 |
+| `wasm-shared-crate` | 6 | 1,916 |
 
-### Counts by classification (remaining)
+## Summary by directory
 
-| Classification | Files | Meaning |
-| --- | ---: | --- |
-| `modular-rust-crate` | 132 | Runtime scripts backing active CI, hooks, deploy, runbooks, QA suites, or awaiting full Rust CLI parity (`pcr-01`..`pcr-05`). |
-| `wasm-shared-crate` | 7 | Pure validation, policy, model, or ontology logic compiled for native CLI and `crates/dashboard-web` (`wasm32-unknown-unknown`); Python copies remain for active CI/parity tests. |
-| `external-schema-config` | 0 | Pure high-touch mapping, policy catalog, roster, or registry data moved into a versioned JSON or TOML schema file. |
-| `test-only-harness` | 64 | Test suite, fixture, vector generator, or offline qualification script. Do not invoke it in production runtime. |
+| Directory | Files | Lines |
+| --- | ---: | ---: |
+| `.agents/skills` | 2 | 1,090 |
+| `.devcontainer/tix-ci` | 10 | 2,366 |
+| `.devcontainer/tix-worker` | 6 | 708 |
+| `.github/scripts` | 21 | 7,065 |
+| `crates/agent-session` | 1 | 109 |
+| `crates/agent-transport` | 2 | 231 |
+| `crates/identity` | 8 | 1,368 |
+| `crates/native` | 2 | 142 |
+| `crates/worker` | 3 | 1,413 |
+| `deploy` | 1 | 252 |
+| `deploy/cloudflare` | 12 | 4,109 |
+| `deploy/hourly-build-check` | 8 | 3,772 |
+| `deploy/native-pool` | 13 | 2,538 |
+| `docs/checks` | 2 | 285 |
+| `docs/ci-migration` | 25 | 13,005 |
+| `integrations/agent-turn` | 47 | 14,784 |
+| `integrations/beads-sync` | 1 | 224 |
+| `integrations/native-pool` | 23 | 6,662 |
+| `integrations/queue-watcher` | 2 | 326 |
 
-### Retired (verified)
+## Retired files
 
 | Path | Lines | Replacement | Verification |
 | --- | ---: | --- | --- |
@@ -40,44 +46,27 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `integrations/native-pool/historical_activity_review.py` | 257 | tix pool historical-review (crates/pool-ops/src/historical_activity_review.rs) | qa/test_historical_activity_review.py (10/10 passing against tix pool historical-review); crates/pool-ops/tests/pool_ops_pcr03.rs; crates/cli/tests/pool_cli_parity.rs |
 | `integrations/native-pool/migration_inventory.py` | 139 | tix pool migration inventory (crates/pool-ops/src/migration.rs) | qa/test_scheduler_guard.py (7/7 passing against tix pool migration); crates/pool-ops/tests/pool_ops_pcr03.rs; crates/cli/tests/pool_cli_parity.rs |
 | `integrations/native-pool/migration_stage.py` | 62 | tix pool migration stage / transform (crates/pool-ops/src/migration.rs) | qa/test_scheduler_guard.py (7/7 passing against tix pool migration transform); crates/pool-ops/tests/pool_ops_pcr03.rs; crates/cli/tests/pool_cli_parity.rs |
+| `.devcontainer/tix-worker/placement.py` | 26 | tix devcontainer placement admit (crates/cli/src/devcontainer_cmd.rs, crates/config-core/src/placement.rs) | crates/cli/tests/devcontainer_ops.rs (17/17 default and preserve_order, incl. B4/S3/S4/S5/S6/S8); crates/plugin-sandbox-devcontainer & plugin-harness & config-core |
+| `.devcontainer/tix-worker/receipt.py` | 123 | tix devcontainer receipt execute\|verify (crates/cli/src/devcontainer_cmd.rs, crates/plugin-sandbox-devcontainer/src/receipt.rs) | crates/cli/tests/devcontainer_ops.rs (17/17 default and preserve_order, incl. B4/S3/S4/S5/S6/S8); crates/plugin-sandbox-devcontainer & plugin-harness & config-core |
+| `.devcontainer/tix-worker/subscription.py` | 436 | tix devcontainer subscription\|prepare-policy (crates/cli/src/devcontainer_cmd.rs, crates/plugin-sandbox-devcontainer/src/subscription.rs) | crates/cli/tests/devcontainer_ops.rs (17/17 default and preserve_order, incl. B4/S3/S4/S5/S6/S8); crates/plugin-sandbox-devcontainer & plugin-harness & config-core |
+| `.devcontainer/tix-worker/test_dispatch.py` | 188 | crates/cli/tests/devcontainer_ops.rs | crates/cli/tests/devcontainer_ops.rs (17/17 default and preserve_order, incl. B4/S3/S4/S5/S6/S8); crates/plugin-sandbox-devcontainer & plugin-harness & config-core |
+| `.devcontainer/tix-worker/test_placement.py` | 44 | crates/cli/tests/devcontainer_ops.rs | crates/cli/tests/devcontainer_ops.rs (17/17 default and preserve_order, incl. B4/S3/S4/S5/S6/S8); crates/plugin-sandbox-devcontainer & plugin-harness & config-core |
+| `.devcontainer/tix-worker/test_preflight.py` | 146 | crates/cli/tests/devcontainer_ops.rs | crates/cli/tests/devcontainer_ops.rs (17/17 default and preserve_order, incl. B4/S3/S4/S5/S6/S8); crates/plugin-sandbox-devcontainer & plugin-harness & config-core |
+| `.devcontainer/tix-worker/test_receipt.py` | 102 | crates/cli/tests/devcontainer_ops.rs | crates/cli/tests/devcontainer_ops.rs (17/17 default and preserve_order, incl. B4/S3/S4/S5/S6/S8); crates/plugin-sandbox-devcontainer & plugin-harness & config-core |
+| `.devcontainer/tix-worker/test_subscription.py` | 140 | crates/cli/tests/devcontainer_ops.rs | crates/cli/tests/devcontainer_ops.rs (17/17 default and preserve_order, incl. B4/S3/S4/S5/S6/S8); crates/plugin-sandbox-devcontainer & plugin-harness & config-core |
+| `deploy/cloudflare/credentials.py` | 296 | tix cloudflare credentials (crates/cli/src/cloudflare_cmd.rs, crates/plugin-cloud-cloudflare/src/credentials.rs) | crates/cli/tests/cloudflare_ops.rs (26/26, incl. B1/B2/B3/S1/S2/S8/N2/N4/N5); crates/plugin-cloud-cloudflare conformance |
+| `deploy/cloudflare/discovery.py` | 88 | tix cloudflare credentials discover (crates/cli/src/cloudflare_cmd.rs, crates/plugin-cloud-cloudflare/src/discovery.rs) | crates/cli/tests/cloudflare_ops.rs (26/26, incl. B1/B2/B3/S1/S2/S8/N2/N4/N5); crates/plugin-cloud-cloudflare conformance |
+| `deploy/cloudflare/tests/test_credentials.py` | 141 | crates/cli/tests/cloudflare_ops.rs | crates/cli/tests/cloudflare_ops.rs (26/26, incl. B1/B2/B3/S1/S2/S8/N2/N4/N5); crates/plugin-cloud-cloudflare conformance |
+| `deploy/cloudflare/tests/test_discover.py` | 130 | crates/cli/tests/cloudflare_ops.rs | crates/cli/tests/cloudflare_ops.rs (26/26, incl. B1/B2/B3/S1/S2/S8/N2/N4/N5); crates/plugin-cloud-cloudflare conformance |
+| `deploy/cloudflare/tests/test_write_budget.py` | 123 | crates/cli/tests/cloudflare_ops.rs | crates/cli/tests/cloudflare_ops.rs (26/26, incl. B1/B2/B3/S1/S2/S8/N2/N4/N5); crates/plugin-cloud-cloudflare conformance |
+| `deploy/cloudflare/write_budget.py` | 257 | tix cloudflare write-budget (crates/cli/src/cloudflare_cmd.rs, crates/plugin-cloud-cloudflare/src/write_budget.rs) | crates/cli/tests/cloudflare_ops.rs (26/26, incl. B1/B2/B3/S1/S2/S8/N2/N4/N5); crates/plugin-cloud-cloudflare conformance |
 
-### Counts by directory group (remaining)
-
-| Directory group | Files | Lines |
-| --- | ---: | ---: |
-| `.agents/skills` | 2 | 1,090 |
-| `.devcontainer/tix-ci` | 10 | 2,366 |
-| `.devcontainer/tix-worker` | 14 | 2,024 |
-| `.github/scripts` | 21 | 7,065 |
-| `crates/agent-session` | 1 | 109 |
-| `crates/agent-transport` | 2 | 231 |
-| `crates/identity` | 8 | 1,368 |
-| `crates/native` | 2 | 142 |
-| `crates/worker` | 3 | 1,413 |
-| `deploy` | 1 | 252 |
-| `deploy/cloudflare` | 18 | 5,144 |
-| `deploy/hourly-build-check` | 8 | 3,772 |
-| `deploy/native-pool` | 13 | 2,538 |
-| `docs/checks` | 2 | 285 |
-| `docs/ci-migration` | 25 | 13,005 |
-| `integrations/agent-turn` | 47 | 14,784 |
-| `integrations/beads-sync` | 1 | 224 |
-| `integrations/native-pool` | 23 | 6,662 |
-| `integrations/queue-watcher` | 2 | 326 |
-
-## Remaining tracked files
-
-### `.agents/skills` (2 files)
+## Remaining files
 
 | Path | Lines | Classification | Target | Owner | Rationale |
 | --- | ---: | --- | --- | --- | --- |
 | `.agents/skills/actions-to-tix/scripts/convert.py` | 604 | `modular-rust-crate` | crates/ci-ops (tix ci convert) | RCP-08 | Converts frozen GitHub Actions workflows into review-only Tix CI profiles. Verified differential parity (semantic plan, profile/admission bytes, and safety refusals; approval digests bind converter/renderer/parser identity and unsafe-libyaml may differ from PyYAML on rare low-level YAML edge cases) achieved by native tix ci convert in pcr-02-actions-converter-cli (plan-7272ef804636db74bcbcca9bebbb5c7e6335e427b713213eaa11c7f5308f3e50); retained solely until pcr-01-release-shadow-ci-cli ports or retires the 7 docs/ci-migration/ callers (checks.py, images.py, parity.py, prepare_profile.py, publish_profile.py, test_checks.py, test_prepare_preview.py). |
 | `.agents/skills/actions-to-tix/scripts/test_convert.py` | 486 | `test-only-harness` | crates/ci-ops tests (retained pending pcr-01/pcr-02 parity) | RCP-11 | Test-only unit suite for actions-to-tix conversion; never invoked in production runtime. Native differential parity is verified by crates/ci-ops/tests/convert_parity.rs and crates/cli/tests/ci_convert_parity.rs in pcr-02-actions-converter-cli (plan-7272ef804636db74bcbcca9bebbb5c7e6335e427b713213eaa11c7f5308f3e50); retained alongside convert.py solely until pcr-01-release-shadow-ci-cli ports or retires the 7 docs/ci-migration/ callers. |
-
-### `.devcontainer/tix-ci` (10 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
 | `.devcontainer/tix-ci/driver.py` | 491 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Serial CI listener slot orchestrator; migrate to crates/ci-ops listener engine. |
 | `.devcontainer/tix-ci/prebuild.py` | 138 | `modular-rust-crate` | crates/plugin-sandbox-devcontainer | RCP-07 | Local Podman qualification for immutable Tix CLI build images; migrate to devcontainer sandbox plugin crate. |
 | `.devcontainer/tix-ci/release/statement.py` | 198 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Offline release approval envelope reconstructor; migrate to crates/ci-ops release checks. |
@@ -88,30 +77,12 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `.devcontainer/tix-ci/test_driver.py` | 481 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only unit harness for tix-ci scripts; never invoked in production runtime. |
 | `.devcontainer/tix-ci/test_prebuild.py` | 62 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only unit harness for tix-ci scripts; never invoked in production runtime. |
 | `.devcontainer/tix-ci/test_runner.py` | 223 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only unit harness for tix-ci scripts; never invoked in production runtime. |
-
-### `.devcontainer/tix-worker` (14 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
-| `.devcontainer/tix-worker/harness.py` | 125 | `modular-rust-crate` | crates/plugin-harness | RCP-06, RCP-07 | Native model session wrapper; migrate behind unified HarnessPlugin trait. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
+| `.devcontainer/tix-worker/harness.py` | 125 | `modular-rust-crate` | crates/plugin-harness | RCP-06, RCP-07 | Native model session wrapper; tix devcontainer harness (crates/plugin-harness/src/preflight.rs) provides the CLI surface. Retained on disk because pcr-03 (PR #806) kept integrations/native-pool/retrospective_review.py and qa/test_retrospective_review.py on disk. |
 | `.devcontainer/tix-worker/launch.py` | 258 | `modular-rust-crate` | crates/plugin-sandbox-devcontainer | RCP-07 | Podman claim launcher outside source checkout; migrate to devcontainer sandbox plugin crate. |
-| `.devcontainer/tix-worker/placement.py` | 26 | `wasm-shared-crate` | crates/config-core | RCP-02, RCP-07, RCP-09 | Local subscription placement check imported by .devcontainer/tix-worker/subscription.py and test_harness.py. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
-| `.devcontainer/tix-worker/receipt.py` | 123 | `modular-rust-crate` | crates/plugin-sandbox-devcontainer | RCP-07 | SSH worker receipt verifier for pinned pilot; migrate to devcontainer sandbox plugin crate. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
-| `.devcontainer/tix-worker/subscription.py` | 436 | `modular-rust-crate` | crates/plugin-sandbox-devcontainer | RCP-07 | Local subscription turn and SSH test runner; migrate to devcontainer sandbox plugin crate. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
 | `.devcontainer/tix-worker/test_canary.py` | 62 | `test-only-harness` | crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity) | RCP-11 | Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
 | `.devcontainer/tix-worker/test_config.py` | 36 | `test-only-harness` | crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity) | RCP-11 | Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
-| `.devcontainer/tix-worker/test_dispatch.py` | 188 | `test-only-harness` | crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity) | RCP-11 | Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
-| `.devcontainer/tix-worker/test_harness.py` | 277 | `test-only-harness` | crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity) | RCP-11 | Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
+| `.devcontainer/tix-worker/test_harness.py` | 166 | `test-only-harness` | crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity) | RCP-11 | Test-only unit suite covering retained .devcontainer/tix-worker/harness.py; never invoked in production runtime (tests importing retired placement.py and subscription.py were removed and ported to crates/cli/tests/devcontainer_ops.rs). |
 | `.devcontainer/tix-worker/test_launch.py` | 61 | `test-only-harness` | crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity) | RCP-11 | Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. |
-| `.devcontainer/tix-worker/test_placement.py` | 44 | `test-only-harness` | crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity) | RCP-11 | Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
-| `.devcontainer/tix-worker/test_preflight.py` | 146 | `test-only-harness` | crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity) | RCP-11 | Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
-| `.devcontainer/tix-worker/test_receipt.py` | 102 | `test-only-harness` | crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity) | RCP-11 | Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
-| `.devcontainer/tix-worker/test_subscription.py` | 140 | `test-only-harness` | crates/plugin-sandbox-devcontainer tests (retained pending pcr-04 parity) | RCP-11 | Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
-
-### `.github/scripts` (21 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
 | `.github/scripts/apple_release.py` | 197 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Official Tix release puller for Apple Silicon signing gate; migrate to crates/ci-ops. |
 | `.github/scripts/bundle_codex_release.py` | 61 | `modular-rust-crate` | crates/plugin-harness + crates/ci-ops | RCP-06, RCP-08 | Deterministic agent-turn release asset bundler; migrate to crates/plugin-harness and crates/ci-ops. |
 | `.github/scripts/check-apt-mirror.py` | 219 | `test-only-harness` | qa/ installer qualification harness (test-only) | RCP-11 | Test-only offline qualification script exercising signed local APT metadata and HTTP proxy; never invoked in production runtime. |
@@ -133,24 +104,9 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `.github/scripts/tix_release_publish.py` | 1420 | `modular-rust-crate` | crates/ci-ops | RCP-08 | CI release build, native provenance, and publication orchestrator; migrate to crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers. |
 | `.github/scripts/tix_shadow.py` | 202 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Authenticated command attempt shadow reporter imported by tix_event.py, tix_shadow_gate.py, tix_release_prepare.py, tix_release_publish.py, and docs/ci-migration tests/QA fixtures (no direct .github/workflows caller). Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). |
 | `.github/scripts/tix_shadow_gate.py` | 404 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Fail-closed neutral shadow gate aggregator; migrate to crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers. |
-
-### `crates/agent-session` (1 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
 | `crates/agent-session/tests/fixtures/native.py` | 109 | `test-only-harness` | crates/agent-session/tests/fixtures/ (retain test-only fixture) | RCP-11 | Test-only synthetic stdio CLI fixture for agent-session integration tests; never invoked in production runtime. |
-
-### `crates/agent-transport` (2 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
 | `crates/agent-transport/tests/fixtures/chatgpt.py` | 69 | `test-only-harness` | crates/agent-transport/tests/fixtures/ (retain test-only fixture) | RCP-11 | Test-only synthetic ChatGPT CLI fixture for agent-transport tests; never invoked in production runtime. |
 | `crates/agent-transport/tests/fixtures/native.py` | 162 | `test-only-harness` | crates/agent-transport/tests/fixtures/ (retain test-only fixture) | RCP-11 | Test-only synthetic stdio CLI fixture with no network or model access; never invoked in production runtime. |
-
-### `crates/identity` (8 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
 | `crates/identity/tools/consume_providers.py` | 301 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Consumes pinned provider evidence and reports gate eligibility; migrate to crates/ci-ops. |
 | `crates/identity/tools/decision_vectors.py` | 87 | `test-only-harness` | crates/identity/tools/ or crates/ci-ops tests (test-only) | RCP-11 | Test-only generator for disposable DSSE decision vectors; never invoked in production runtime. |
 | `crates/identity/tools/provider_model.py` | 75 | `wasm-shared-crate` | crates/plugin-sdk | RCP-03, RCP-08, RCP-09 | Pure bounded JSON and outcome model for provider evidence shared across CLI, CI ops, and dashboard-web via WASM. |
@@ -159,55 +115,23 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `crates/identity/tools/test_consume_providers.py` | 414 | `test-only-harness` | crates/identity/tools/ or crates/ci-ops tests (test-only) | RCP-11 | Test-only offline unit suite for provider scope, provenance, and cache; never invoked in production runtime. |
 | `crates/identity/tools/test_verify_upstream.py` | 88 | `test-only-harness` | crates/identity/tools/ or crates/ci-ops tests (test-only) | RCP-11 | Test-only offline unit suite for GitHub CLI attestation adapter; never invoked in production runtime. |
 | `crates/identity/tools/verify_upstream.py` | 165 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Verifies local GitHub attestations and evidence bindings; migrate to crates/ci-ops. |
-
-### `crates/native` (2 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
 | `crates/native/scripts/baseline.py` | 115 | `test-only-harness` | crates/native/scripts/ (benchmark harness, test-only) | RCP-11 | Test-only local release binary benchmark harness with isolated SQLite DB; never invoked in production runtime. |
 | `crates/native/scripts/signing.py` | 27 | `test-only-harness` | crates/native/scripts/ (fixture signing helper, test-only) | RCP-11 | Test-only disposable fixture key signing helper for local requests; never invoked in production runtime. |
-
-### `crates/worker` (3 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
 | `crates/worker/tests/fixture_overlap.py` | 100 | `test-only-harness` | crates/worker/tests/ (retain test-only workerd harness) | RCP-11 | Test-only Wrangler fixture overlap and crash restart checker; never invoked in production runtime. |
 | `crates/worker/tests/local.py` | 1247 | `test-only-harness` | crates/worker/tests/ (retain test-only workerd harness) | RCP-11 | Test-only local workerd HTTP conformance runner; never invoked in production runtime. |
 | `crates/worker/tests/test_fixture_overlap.py` | 66 | `test-only-harness` | crates/worker/tests/ (retain test-only workerd harness) | RCP-11 | Test-only offline unit check for shared Wrangler cache; never invoked in production runtime. |
-
-### `deploy` (1 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
-| `deploy/workflow-reconcile.py` | 252 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Compares frozen recovery inventory with signed workflow readback; migrate to crates/pool-ops. |
-
-### `deploy/cloudflare` (18 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
 | `deploy/cloudflare/bundle_dashboard.py` | 37 | `modular-rust-crate` | crates/plugin-cloud-cloudflare | RCP-07 | Packages reviewed browser files and WASM modules into Worker bundle; migrate to crates/plugin-cloud-cloudflare. |
-| `deploy/cloudflare/credentials.py` | 296 | `modular-rust-crate` | crates/plugin-cloud-cloudflare | RCP-07 | Issues account-owned Cloudflare deployment credentials; migrate to crates/plugin-cloud-cloudflare. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
-| `deploy/cloudflare/discovery.py` | 88 | `modular-rust-crate` | crates/plugin-cloud-cloudflare | RCP-07 | Discovers nonsecret Cloudflare CLI deployment settings; migrate to crates/plugin-cloud-cloudflare. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
 | `deploy/cloudflare/ontology_batch.py` | 159 | `modular-rust-crate` | crates/ontology-ops | RCP-08 | Coalesces Dev graph publication on coordinator; migrate to crates/ontology-ops. |
 | `deploy/cloudflare/publish_ontology.py` | 583 | `modular-rust-crate` | crates/ontology-ops | RCP-08 | Publishes reviewed repository graphs and verifies SHA-256 commitments; migrate to crates/ontology-ops. |
 | `deploy/cloudflare/repository_ontology_sync.py` | 877 | `wasm-shared-crate` | crates/ontology + crates/ontology-ops | RCP-08, RCP-09 | Split pure Turtle module hashing and deterministic patch planning into WASM-shared crates/ontology; move descriptor-based worktree reads and Git subprocess.Popen execution into Layer 2 crates/ontology-ops. |
 | `deploy/cloudflare/repository_ontology_transport.py` | 252 | `modular-rust-crate` | crates/ontology-ops | RCP-08 | Reads and verifies revision-bound RDF parts via signed client; migrate to crates/ontology-ops. |
 | `deploy/cloudflare/sync_repository_ontology.py` | 278 | `modular-rust-crate` | crates/ontology-ops | RCP-08 | Synchronizes committed repository ontology sources; migrate to crates/ontology-ops. |
-| `deploy/cloudflare/tests/test_credentials.py` | 141 | `test-only-harness` | crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity) | RCP-11 | Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
 | `deploy/cloudflare/tests/test_deploy.py` | 373 | `test-only-harness` | crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity) | RCP-11 | Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime. |
-| `deploy/cloudflare/tests/test_discover.py` | 130 | `test-only-harness` | crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity) | RCP-11 | Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
 | `deploy/cloudflare/tests/test_ontology_batch.py` | 101 | `test-only-harness` | crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity) | RCP-11 | Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime. |
 | `deploy/cloudflare/tests/test_publish_ontology.py` | 768 | `test-only-harness` | crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity) | RCP-11 | Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime. |
 | `deploy/cloudflare/tests/test_repository_ontology_sync.py` | 375 | `test-only-harness` | crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity) | RCP-11 | Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime. |
 | `deploy/cloudflare/tests/test_repository_ontology_transport.py` | 137 | `test-only-harness` | crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity) | RCP-11 | Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime. |
 | `deploy/cloudflare/tests/test_sync_repository_ontology.py` | 169 | `test-only-harness` | crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity) | RCP-11 | Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime. |
-| `deploy/cloudflare/tests/test_write_budget.py` | 123 | `test-only-harness` | crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity) | RCP-11 | Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
-| `deploy/cloudflare/write_budget.py` | 257 | `modular-rust-crate` | crates/plugin-cloud-cloudflare | RCP-07 | Estimates Durable Object SQL write costs from analytics; migrate to crates/plugin-cloud-cloudflare. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
-
-### `deploy/hourly-build-check` (8 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
 | `deploy/hourly-build-check/blocker_review.py` | 450 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/hourly-build-check/cron-check.py` | 21 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). Verified Rust CLI parity achieved by `tix pool hourly cron-check` in pcr-03-native-pool-hourly-cli; retained solely because deploy/hourly-build-check/install.py copies it in FILES. |
 | `deploy/hourly-build-check/install.py` | 187 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
@@ -216,11 +140,6 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `deploy/hourly-build-check/retrospective_report.py` | 465 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/hourly-build-check/retrospective_wake.py` | 377 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/hourly-build-check/supervision.py` | 359 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
-
-### `deploy/native-pool` (13 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
 | `deploy/native-pool/install-builder-roster.py` | 236 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/native-pool/install-detached-reassignment.py` | 227 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/native-pool/install-detached-reviewer.py` | 149 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
@@ -234,18 +153,9 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `deploy/native-pool/install-reviewer-registration.py` | 250 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/native-pool/preflight-review-artifact.py` | 54 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/native-pool/preflight-reviewer-registration.py` | 71 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
-
-### `docs/checks` (2 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
+| `deploy/workflow-reconcile.py` | 252 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Compares frozen recovery inventory with signed workflow readback; migrate to crates/pool-ops. |
 | `docs/checks/test_contract.py` | 134 | `test-only-harness` | docs/checks/ (retain test-only vector suite) | RCP-11 | Test-only offline interoperability vector checker; never invoked in production runtime. |
 | `docs/checks/vectors.py` | 151 | `test-only-harness` | docs/checks/ (retain test-only vector generator) | RCP-11 | Test-only offline vector generator using public fixture keys; never invoked in production runtime. |
-
-### `docs/ci-migration` (25 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
 | `docs/ci-migration/baseline.py` | 142 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Imported by docs/ci-migration/evidence.py (assigned to crates/ci-ops); migrate baseline timing collection logic into crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers. |
 | `docs/ci-migration/checks.py` | 1872 | `modular-rust-crate` | crates/ci-ops + schemas/ci-migration/v1/checks-catalog.json | RCP-08 | Runs converter verification, digest-tampering tests, and GitHub/Tix admission comparisons; migrate executable checks into crates/ci-ops and externalize catalog data to schemas/ci-migration/v1/checks-catalog.json. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers. |
 | `docs/ci-migration/claims.py` | 117 | `test-only-harness` | docs/ci-migration/ (retained pending pcr-01 parity) | RCP-11 | Test-only shadow-trial claim snapshot helper; not production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers. |
@@ -271,11 +181,6 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `docs/ci-migration/test_report.py` | 208 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only offline CI migration verification suite; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). |
 | `docs/ci-migration/test_shadow.py` | 46 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only offline CI migration verification suite; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). |
 | `docs/ci-migration/test_shadow_gate.py` | 571 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only offline CI migration verification suite; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). |
-
-### `integrations/agent-turn` (47 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
 | `integrations/agent-turn/scripts/activity.py` | 703 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
 | `integrations/agent-turn/scripts/agent-launch.py` | 538 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
 | `integrations/agent-turn/scripts/assignment.py` | 335 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
@@ -323,17 +228,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `integrations/agent-turn/scripts/worker_loop.py` | 538 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
 | `integrations/agent-turn/skills/ci-setup/ci_lock.py` | 149 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Offline CI profile lock preparer and verifier; migrate to crates/ci-ops. |
 | `integrations/agent-turn/skills/ci-setup/test_lock.py` | 81 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only unit suite for ci_lock profile verification; never invoked in production runtime. |
-
-### `integrations/beads-sync` (1 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
 | `integrations/beads-sync/sync.py` | 224 | `modular-rust-crate` | crates/ci-ops (beads-sync bridge plugin) | RCP-08 | Beads tracker reconciliation bridge; migrate to BridgePlugin implementation in crates/ci-ops. |
-
-### `integrations/native-pool` (23 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
 | `integrations/native-pool/builder_roster.py` | 53 | `modular-rust-crate` | crates/pool-ops + .tixology/config.toml + schemas/central-config/v1/schema.json | RCP-02, RCP-08 | Implements slot admission, launch locking, and bootstrap gating; migrate executable enforcement to crates/pool-ops and move declarative roster data to .tixology/config.toml validated by schemas/central-config/v1/schema.json. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `integrations/native-pool/detached_reassignment.py` | 543 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `integrations/native-pool/detached_reviewer.py` | 349 | `modular-rust-crate` | crates/pool-ops | RCP-08, RCP-13 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Also converges into the unified configurable reviewer listener (RCP-13). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
@@ -357,10 +252,5 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `integrations/native-pool/slot2_operator.py` | 396 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `integrations/native-pool/slot2_qualification.py` | 478 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Imported at runtime by integrations/native-pool/slot2_operator.py and documented for pool host execution; migrate custody fence qualification logic to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). Verified Rust CLI parity achieved by `tix pool slot2 qualify` (replacing full_guardian_observe_not_implemented) in pcr-03-native-pool-hourly-cli; retained solely because integrations/native-pool/slot2_operator.py and qa/test_native_pool_slot2_operator.py import it directly. |
 | `integrations/native-pool/slot_capacity.py` | 426 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
-
-### `integrations/queue-watcher` (2 files)
-
-| Path | Lines | Classification | Target | Owner | Rationale |
-| --- | ---: | --- | --- | --- | --- |
 | `integrations/queue-watcher/test_watcher.py` | 165 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only unit suite covering surviving integrations/queue-watcher/watcher.py (10 tests); never invoked in production runtime. |
 | `integrations/queue-watcher/watcher.py` | 161 | `modular-rust-crate` | crates/ci-ops (queue-watcher bridge plugin) | RCP-08 | Periodic read-only Tix queue observer; migrate to BridgePlugin implementation in crates/ci-ops. |

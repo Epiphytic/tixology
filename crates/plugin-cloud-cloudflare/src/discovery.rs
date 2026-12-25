@@ -1,5 +1,5 @@
 //! Cloudflare account, zone, and state-bucket discovery helpers.
-//! Mirrors `deploy/cloudflare/discovery.py` with zero hardcoded bucket defaults.
+//! Native replacement for the retired `deploy/cloudflare/discovery.py` with zero hardcoded bucket defaults.
 
 use std::collections::{BTreeMap, BTreeSet};
 
