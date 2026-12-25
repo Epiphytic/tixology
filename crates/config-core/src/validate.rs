@@ -23,6 +23,29 @@ pub const VALID_PLACEMENTS: &[&str] = &["local", "devcontainer", "localvm", "kub
 pub const VALID_LOCAL_PROVIDERS: &[&str] = &["codex", "claude", "antigravity"];
 pub const VALID_REVIEW_MODES: &[&str] = &["auto", "manual", "dry-run"];
 
+/// Fleet role signer references that Review-Fix must never reuse (AAF-01 Section 3.3).
+pub const FORBIDDEN_REVIEW_FIX_SIGNER_REFS: &[&str] = &[
+    "secret://roles/builder",
+    "secret://roles/reviewer",
+    "secret://roles/detached-integrator",
+    "secret://roles/integrator",
+    "secret://roles/release-agent",
+    "secret://roles/release",
+    "secret://roles/fleet-orchestrator",
+    "secret://roles/orchestrator",
+    "secret://roles/agent-doctor",
+    "secret://roles/doctor",
+    "secret://roles/ci",
+    "secret://roles/ci-worker",
+];
+
+pub fn is_forbidden_review_fix_signer_ref(signer_ref: &str) -> bool {
+    let lower = signer_ref.to_ascii_lowercase();
+    FORBIDDEN_REVIEW_FIX_SIGNER_REFS
+        .iter()
+        .any(|forbidden| lower == *forbidden)
+}
+
 const INLINE_SECRET_MARKERS: &[&str] = &[
     "-----BEGIN ",
     "sk-",
@@ -249,18 +272,97 @@ pub fn is_valid_image_digest(digest: &str) -> bool {
 
 pub fn is_valid_git_ref(git_ref: &str) -> bool {
     let bytes = git_ref.as_bytes();
-    (1..=128).contains(&bytes.len())
-        && !git_ref.starts_with('-')
-        && !git_ref.starts_with('/')
-        && !git_ref.ends_with('/')
-        && !git_ref.ends_with('.')
-        && !git_ref.contains("..")
-        && !git_ref.contains("@{")
-        && !git_ref.contains('\\')
-        && !git_ref.chars().any(|c| c.is_control() || c.is_whitespace())
-        && bytes
+    if !(1..=128).contains(&bytes.len())
+        || git_ref == "HEAD"
+        || git_ref == "@"
+        || git_ref.starts_with('-')
+        || git_ref.starts_with('/')
+        || git_ref.starts_with('.')
+        || git_ref.ends_with('/')
+        || git_ref.ends_with('.')
+        || git_ref.ends_with(".lock")
+        || git_ref.contains("..")
+        || git_ref.contains("//")
+        || git_ref.contains("@{")
+        || git_ref.contains('\\')
+        || git_ref.chars().any(|c| c.is_control() || c.is_whitespace())
+        || !bytes
             .iter()
             .all(|b| !matches!(*b, b'~' | b'^' | b':' | b'?' | b'*' | b'['))
+    {
+        return false;
+    }
+    git_ref.split('/').all(|seg| {
+        !seg.is_empty()
+            && seg != "."
+            && seg != ".."
+            && !seg.starts_with('.')
+            && !seg.starts_with('-')
+            && !seg.ends_with(".lock")
+    })
+}
+
+fn is_disallowed_broker_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let o = ip.octets();
+    let is_cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
+    ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || ip.is_broadcast()
+        || ip.is_documentation()
+        || is_cgnat
+}
+
+fn is_disallowed_broker_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_disallowed_broker_ipv4(v4);
+    }
+    let first = ip.segments()[0];
+    let is_link_local = (first & 0xffc0) == 0xfe80;
+    let is_ula = (first & 0xfe00) == 0xfc00;
+    ip.is_unspecified() || is_link_local || is_ula || ip.is_multicast()
+}
+
+fn parse_broker_authority(authority: &str) -> Option<(&str, Option<u16>)> {
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let (host, port_str) = if let Some(rest) = authority.strip_prefix('[') {
+        let close = rest.find(']')?;
+        let host = &rest[..close];
+        let after = &rest[close + 1..];
+        let port = if after.is_empty() {
+            None
+        } else {
+            Some(after.strip_prefix(':')?)
+        };
+        (host, port)
+    } else if let Some((h, p)) = authority.split_once(':') {
+        if p.contains(':') {
+            return None;
+        }
+        (h, Some(p))
+    } else {
+        (authority, None)
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let port = match port_str {
+        None => None,
+        Some(p) => {
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let parsed: u16 = p.parse().ok()?;
+            if parsed == 0 {
+                return None;
+            }
+            Some(parsed)
+        }
+    };
+    Some((host, port))
 }
 
 pub fn is_valid_broker_endpoint(endpoint: &str) -> bool {
@@ -269,38 +371,54 @@ pub fn is_valid_broker_endpoint(endpoint: &str) -> bool {
         || endpoint
             .chars()
             .any(|c| c.is_control() || c.is_whitespace())
+        || endpoint.contains('?')
+        || endpoint.contains('#')
     {
         return false;
     }
     if let Some(rest) = endpoint.strip_prefix("unix://") {
-        return rest.starts_with('/') && !rest.contains('@') && rest.len() > 1;
+        return rest.starts_with('/')
+            && rest.len() > 1
+            && !rest.contains('@')
+            && !rest.contains("..")
+            && !rest.contains('\\');
     }
-    let after_scheme = if let Some(rest) = endpoint.strip_prefix("https://") {
-        rest
+    let (is_http, after_scheme) = if let Some(rest) = endpoint.strip_prefix("https://") {
+        (false, rest)
     } else if let Some(rest) = endpoint.strip_prefix("http://") {
-        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-        let authority = &rest[..authority_end];
-        if authority.contains('@') {
-            return false;
-        }
-        let is_loopback = ["127.0.0.1", "[::1]", "localhost"].iter().any(|host| {
-            authority == *host
-                || authority
-                    .strip_prefix(host)
-                    .is_some_and(|suffix| suffix.starts_with(':'))
-        });
-        if !is_loopback {
-            return false;
-        }
-        rest
+        (true, rest)
     } else {
         return false;
     };
-    let authority_end = after_scheme
-        .find(['/', '?', '#'])
-        .unwrap_or(after_scheme.len());
+    let authority_end = after_scheme.find('/').unwrap_or(after_scheme.len());
     let authority = &after_scheme[..authority_end];
-    !authority.is_empty() && !authority.contains('@')
+    let Some((host, _port)) = parse_broker_authority(authority) else {
+        return false;
+    };
+    if is_http {
+        return matches!(host, "127.0.0.1" | "::1" | "localhost");
+    }
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    if let Ok(v4) = host.parse::<std::net::Ipv4Addr>() {
+        return !is_disallowed_broker_ipv4(v4);
+    }
+    if let Ok(v6) = host.parse::<std::net::Ipv6Addr>() {
+        return !is_disallowed_broker_ipv6(v6);
+    }
+    // Require valid DNS hostname labels (no IPv6 brackets leaked, no empty/invalid labels)
+    host.len() <= 253
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && host.split('.').all(|label| {
+            let lb = label.as_bytes();
+            !lb.is_empty()
+                && lb.len() <= 63
+                && lb[0].is_ascii_alphanumeric()
+                && lb[lb.len() - 1].is_ascii_alphanumeric()
+                && lb.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        })
 }
 
 pub fn is_valid_k8s_namespace(ns: &str) -> bool {
@@ -1152,6 +1270,12 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
                 "listeners.review_fix.signer_ref",
                 "listeners.review_fix.signer_ref must be disjoint from other listener signer_refs",
             ));
+        } else if is_forbidden_review_fix_signer_ref(&rf.signer_ref) {
+            diags.push(ConfigDiagnostic::error(
+                "forbidden_listener_signer_ref",
+                "listeners.review_fix.signer_ref",
+                "listeners.review_fix.signer_ref must not reuse another autonomous fleet role signer",
+            ));
         }
         check_optional_bounded_string(
             "listeners.review_fix.model",
@@ -1195,7 +1319,7 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
                 diags.push(ConfigDiagnostic::error(
                     "invalid_broker_endpoint",
                     "listeners.review_fix.broker_endpoint",
-                    "broker_endpoint must use https://, loopback http://, or unix:// without userinfo",
+                    "broker_endpoint must use public https://, loopback http://, or unix:// without userinfo, query, or fragment",
                 ));
             }
         }

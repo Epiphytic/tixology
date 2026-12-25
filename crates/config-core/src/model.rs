@@ -412,7 +412,7 @@ fn default_review_fix_base_branch() -> String {
 impl Default for ReviewFixListenerConfig {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             harness: "codex".into(),
             placement: "local".into(),
             signer_ref: "secret://roles/review-fixer".into(),

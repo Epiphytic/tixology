@@ -242,10 +242,37 @@ fn review_fix_agent_obeys_live_sqlite_grant_feedback_proposal_and_integrator_bou
             .is_none()
     );
 
-    // 4. Spec-only proposal check:
+    // 4. S10: validate the exact Review-Fix grant set installed on the live SQLite server
+    //    using the canonical validator shared by agentd and ci-ops.
+    let installed_grants = [
+        ("task", "/task/fix-with-feedback/", &["read", "claim"][..]),
+        ("spec", "/spec/repository/", &["read", "suggest"][..]),
+        ("history", "/history/repository/", &["read"][..]),
+    ];
+    tixology_identity::validate_review_fix_grants_canonical(&installed_grants)
+        .expect("installed live SQLite Review-Fix grants must satisfy canonical ceiling");
+    assert!(
+        tixology_identity::validate_review_fix_grants_canonical(&[(
+            "task",
+            "/task/",
+            &["read", "claim"][..]
+        )])
+        .is_err(),
+        "bare /task/ must be rejected"
+    );
+    assert!(
+        tixology_identity::validate_review_fix_grants_canonical(&[
+            ("task", "/task/fix-with-feedback/", &["read", "claim"][..]),
+            ("history", "/history/repository/", &["read", "suggest"][..]),
+        ])
+        .is_err(),
+        "history suggest must be rejected by canonical validator"
+    );
+
+    // Spec-only proposal check:
     //    - /spec/repository/ mode="proposal" succeeds (200 OK)
     //    - /spec/repository/ direct publish (default mode) denied (403)
-    //    - /history/repository/ mode="proposal" rejected (400/403)
+    //    - /history/repository/ mode="proposal" rejected with exact HTTP 400 or 403
     let spec_prop = p.check(
         REVIEW_FIX,
         "POST",
@@ -301,9 +328,9 @@ fn review_fix_agent_obeys_live_sqlite_grant_feedback_proposal_and_integrator_bou
         .unwrap(),
         Some(&hist_auth),
     );
-    assert!(
-        hist_status == 400 || hist_status == 403,
-        "history proposal must be rejected, got HTTP {hist_status}"
+    assert_eq!(
+        hist_status, 400,
+        "history proposal must be rejected with exact HTTP status"
     );
 
     // 5. Review-Fix (4) is denied WRITE (comment) and APPROVE (acquire/decision).

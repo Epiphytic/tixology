@@ -219,3 +219,107 @@ fn retry_ledger_enforces_private_perms_idempotency_caps_and_crash_recovery() {
     fs::set_permissions(&state_path, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(RetryLedger::open(dir.path(), 2).is_err());
 }
+
+#[test]
+fn retry_ledger_accepts_real_69_byte_plan_ticket_ids_and_guards_completed_entries() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let ledger = RetryLedger::open(dir.path(), 2).expect("0700 dir must open");
+
+    // Real 69-byte plan-<64hex> ticket ID (B2)
+    let real_task_id = "plan-0d08885dd38264cafc15a071e1a283223302ad46ed30d5facfa852781f79a4df";
+    assert_eq!(real_task_id.len(), 69);
+    let k = AttemptKey {
+        task_id: real_task_id.into(),
+        handoff_operation_id:
+            "submit-0d08885dd38264cafc15a071e1a283223302ad46ed30d5facfa852781f79a4df".into(),
+        artifact_head: "a".repeat(40),
+        verdict_sha256: "b".repeat(64),
+    };
+    assert_eq!(
+        ledger.reserve(&k, 100).unwrap(),
+        Reservation::Reserved { attempt: 1 }
+    );
+
+    // Reject control chars, whitespace, and traversal in task_id
+    for bad in [
+        "plan-abc\n123",
+        "plan-abc 123",
+        "plan-../escape",
+        &"x".repeat(129),
+    ] {
+        let bad_key = AttemptKey {
+            task_id: bad.into(),
+            ..k.clone()
+        };
+        assert!(
+            ledger.reserve(&bad_key, 101).is_err(),
+            "bad task_id {bad:?} must be rejected"
+        );
+    }
+
+    // Complete entry, then confirm record_failure refuses to reopen it (S7)
+    let outcome = RecordedOutcome {
+        action: "resubmitted_for_review".into(),
+        resulting_head: Some("c".repeat(40)),
+        summary: "done".into(),
+    };
+    ledger.complete(&k, outcome.clone(), 102).unwrap();
+    assert!(
+        ledger.record_failure(&k, "late_error", 103).is_err(),
+        "completed attempt must be immutable"
+    );
+    assert_eq!(
+        ledger.reserve(&k, 104).unwrap(),
+        Reservation::AlreadyCompleted {
+            attempt: 1,
+            outcome
+        }
+    );
+
+    // B6: releasing an in-flight ApproveDelivery reservation does not consume retries,
+    // and Fix rounds do not eat into the ApproveDelivery retry cap.
+    let k_approve = AttemptKey {
+        task_id: real_task_id.into(),
+        handoff_operation_id: "approve-1".into(),
+        artifact_head: "c".repeat(40),
+        verdict_sha256: "d".repeat(64),
+    };
+    for poll in 0..5u64 {
+        assert_eq!(
+            ledger
+                .reserve_in_bucket(
+                    &k_approve,
+                    tixology_agentd::review_fix::AttemptBucket::ApproveDelivery,
+                    200 + poll
+                )
+                .unwrap(),
+            Reservation::Reserved { attempt: 1 }
+        );
+        ledger.release_in_flight(&k_approve, 200 + poll).unwrap();
+    }
+    assert_eq!(
+        ledger
+            .attempts_used_in_bucket(
+                real_task_id,
+                tixology_agentd::review_fix::AttemptBucket::ApproveDelivery
+            )
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
+fn grant_ceiling_rejects_bare_task_and_double_slash_and_control_chars() {
+    for bad_branch in ["/task/", "/task//", "/task/aaf\x01/", "/task/./"] {
+        let grants = vec![TreeGrant {
+            tree: TreeKind::Task,
+            branch: bad_branch.into(),
+            actions: vec![GrantAction::Read, GrantAction::Claim],
+        }];
+        assert!(
+            validate_review_fix_grants(&grants).is_err(),
+            "branch {bad_branch:?} must be rejected"
+        );
+    }
+}

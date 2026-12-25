@@ -1034,7 +1034,7 @@ signer_ref = "secret://roles/reviewer"
         err.diagnostics
     );
 
-    // Duplicate signer_ref with listeners.ci
+    // Duplicate signer_ref with ci
     let dup_ci = r#"
 schema_version = 1
 [listeners.ci]
@@ -1057,6 +1057,32 @@ signer_ref = "secret://roles/ci-worker"
         "expected duplicate_listener_signer_ref, got {:?}",
         err.diagnostics
     );
+
+    // S3: Forbidden fleet role signer_refs (including detached-integrator)
+    for forbidden_sr in [
+        "secret://roles/detached-integrator",
+        "secret://roles/Detached-Integrator",
+        "secret://roles/builder",
+        "secret://roles/reviewer",
+        "secret://roles/release-agent",
+        "secret://roles/fleet-orchestrator",
+        "secret://roles/agent-doctor",
+    ] {
+        let toml = format!(
+            "schema_version = 1\n[listeners.review_fix]\nenabled = true\nharness = \"codex\"\nplacement = \"local\"\nsigner_ref = {}\n",
+            serde_json::to_string(forbidden_sr).unwrap()
+        );
+        let err = resolve_central_config(Some(&toml), None, &CliOverrides::default())
+            .expect_err("forbidden fleet role signer_ref must fail");
+        assert!(
+            err.diagnostics.iter().any(|d| {
+                d.code == "forbidden_listener_signer_ref"
+                    || d.code == "duplicate_listener_signer_ref"
+            }),
+            "expected forbidden/duplicate signer error for {forbidden_sr}, got {:?}",
+            err.diagnostics
+        );
+    }
 
     // max_retries bounds: 0 and 17
     for bad_retries in [0, 17] {
@@ -1106,13 +1132,19 @@ max_slots = {bad_slots}
         );
     }
 
-    // Invalid base_branch values
+    // Invalid base_branch values (including N1)
     for bad_ref in [
         "origin/main branch",
         "origin..main",
         "origin/main@{1}",
         "-origin/main",
         "origin\\main",
+        "HEAD",
+        "@",
+        "refs/heads/main.lock",
+        "origin//main",
+        ".hidden",
+        "origin/.hidden",
     ] {
         let toml = format!(
             "schema_version = 1\n[listeners.review_fix]\nenabled = true\nharness = \"codex\"\nplacement = \"local\"\nsigner_ref = \"secret://roles/review-fixer\"\nbase_branch = {}\n",
@@ -1127,11 +1159,26 @@ max_slots = {bad_slots}
         );
     }
 
-    // Invalid broker_endpoint values
+    // Invalid broker_endpoint values (including S4)
     for bad_ep in [
         "http://example.com/broker",
         "https://user:pass@broker.example/rpc",
         "ftp://broker.example/rpc",
+        "https://169.254.169.254/",
+        "https://10.0.0.1/",
+        "https://172.16.0.1/rpc",
+        "https://192.168.1.1/rpc",
+        "https://0.0.0.0/",
+        "https://[::]/",
+        "https://[fe80::1]/",
+        "https://[fc00::1]/",
+        "https://[fd00::1]/",
+        "https://:443",
+        "http://localhost:bad",
+        "http://localhost:0/rpc",
+        "http://127.0.0.1:99999/rpc",
+        "https://broker.example/rpc?token=abc",
+        "https://broker.example/rpc#frag",
     ] {
         let toml = format!(
             "schema_version = 1\n[listeners.review_fix]\nenabled = true\nharness = \"codex\"\nplacement = \"local\"\nsigner_ref = \"secret://roles/review-fixer\"\nbroker_endpoint = {}\n",
@@ -1183,4 +1230,7 @@ args = ["--token", "ghp_SHOULD_FAIL_INLINE_12345"]
         "expected inline_secret_forbidden, got {:?}",
         err.diagnostics
     );
+
+    // N3: Default ReviewFixListenerConfig must be disabled (enabled = false)
+    assert!(!tixology_config_core::ReviewFixListenerConfig::default().enabled);
 }

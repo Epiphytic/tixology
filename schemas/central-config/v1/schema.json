@@ -327,8 +327,19 @@
             },
             "max_slots": { "type": "integer", "minimum": 1, "maximum": 64 },
             "max_retries": { "type": "integer", "minimum": 1, "maximum": 16, "default": 3 },
-            "base_branch": { "type": "string", "minLength": 1, "maxLength": 128, "default": "origin/main" },
-            "broker_endpoint": { "type": "string", "minLength": 1, "maxLength": 256 }
+            "base_branch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^(?!/)(?!.*//)(?!.*\\.\\.)(?!.*@\\{)(?!.*\\.lock(?:/|$))(?!HEAD$)(?!@$)(?![.-])(?!.*/[.-])[^\\s~^:?*\\\\\\[]+(?<![/.])$",
+              "default": "origin/main"
+            },
+            "broker_endpoint": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^(https://[^\\s@?#/]+(?:/[^\\s?#]*)?|http://(127\\.0\\.0\\.1|\\[::1\\]|localhost)(?::[1-9][0-9]{0,4})?(?:/[^\\s?#]*)?|unix:///[^\\s@?#]+)$"
+            }
           }
         }
       }

@@ -27,14 +27,21 @@ const LEDGER_FILE: &str = "review-fix-ledger.json";
 const LOCK_FILE: &str = "review-fix-ledger.lock";
 const PENDING_FILE: &str = ".review-fix-ledger.json.pending";
 const MAX_LEDGER_BYTES: usize = 2 * 1024 * 1024;
-const SPEC_REPO_PREFIX: &str = "/spec/repository/";
-const HISTORY_REPO_PREFIX: &str = "/history/repository/";
+const MAX_REVIEW_FIX_ID_BYTES: usize = 128;
 
 fn hex_digest(value: &str, len: usize) -> bool {
     value.len() == len
         && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn valid_review_fix_id(id: &str) -> bool {
+    (1..=MAX_REVIEW_FIX_ID_BYTES).contains(&id.len())
+        && !id.contains("..")
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
@@ -65,77 +72,37 @@ pub struct TreeGrant {
     pub actions: Vec<GrantAction>,
 }
 
-/// Verify that a set of grants strictly obeys the AAF-01 Section 3.3 ceiling:
-/// - `/task/<phase>/`: `READ` and `CLAIM` only (no `WRITE`, `APPROVE`, `SECRETS_MANAGE`, `APPEND`, `SUGGEST`)
-/// - `/spec/repository/`: `READ` and optional `SUGGEST` only (no `WRITE`, `APPROVE`, `CLAIM`, `APPEND`, `SECRETS_MANAGE`)
+/// Verify that a set of grants strictly obeys the AAF-01 Section 3.3 ceiling
+/// via the canonical validator in `tixology_identity`:
+/// - `/task/<phase>/`: `READ` and `CLAIM` only (no bare `/task/` or `/task//`)
+/// - `/spec/repository/`: `READ` and optional `SUGGEST` only
 /// - `/history/repository/`: `READ` only (never `SUGGEST` or any mutation)
 pub fn validate_review_fix_grants(grants: &[TreeGrant]) -> Result<()> {
-    if grants.is_empty() || grants.len() > 64 {
-        return Err("review-fix grants must contain 1..=64 entries".into());
-    }
-    let mut saw_task_claim = false;
-    for grant in grants {
-        if !grant.branch.starts_with('/')
-            || !grant.branch.ends_with('/')
-            || grant.branch.contains("..")
-            || grant.branch.chars().any(char::is_control)
-        {
-            return Err("invalid grant branch path".into());
-        }
-        let actions: BTreeSet<GrantAction> = grant.actions.iter().copied().collect();
-        if actions.is_empty() {
-            return Err("grant actions must not be empty".into());
-        }
-        match grant.tree {
-            TreeKind::Task => {
-                if !grant.branch.starts_with("/task/") {
-                    return Err("task grant branch must start with /task/".into());
-                }
-                for action in &actions {
-                    if !matches!(action, GrantAction::Read | GrantAction::Claim) {
-                        return Err(
-                            format!("forbidden task action for review-fix: {action:?}").into()
-                        );
-                    }
-                }
-                if !actions.contains(&GrantAction::Read) || !actions.contains(&GrantAction::Claim) {
-                    return Err("task grant for review-fix requires both read and claim".into());
-                }
-                saw_task_claim = true;
-            }
-            TreeKind::Spec => {
-                if !grant.branch.starts_with(SPEC_REPO_PREFIX) {
-                    return Err("spec grant branch must be scoped to /spec/repository/".into());
-                }
-                for action in &actions {
-                    if !matches!(action, GrantAction::Read | GrantAction::Suggest) {
-                        return Err(
-                            format!("forbidden spec action for review-fix: {action:?}").into()
-                        );
-                    }
-                }
-            }
-            TreeKind::History => {
-                if !grant.branch.starts_with(HISTORY_REPO_PREFIX) {
-                    return Err(
-                        "history grant branch must be scoped to /history/repository/".into(),
-                    );
-                }
-                for action in &actions {
-                    if *action != GrantAction::Read {
-                        return Err(format!(
-                            "forbidden history action for review-fix: {action:?} (history is read-only; never SUGGEST)"
-                        )
-                        .into());
-                    }
-                }
-            }
-        }
-    }
-    if !saw_task_claim {
-        return Err("review-fix requires at least one /task/ read+claim grant".into());
-    }
-    Ok(())
+    let action_name = |a: GrantAction| match a {
+        GrantAction::Read => "read",
+        GrantAction::Claim => "claim",
+        GrantAction::Suggest => "suggest",
+        GrantAction::Write => "write",
+        GrantAction::Approve => "approve",
+        GrantAction::SecretsManage => "secrets_manage",
+        GrantAction::Append => "append",
+    };
+    let tree_name = |t: TreeKind| match t {
+        TreeKind::Task => "task",
+        TreeKind::Spec => "spec",
+        TreeKind::History => "history",
+    };
+    let action_vecs: Vec<Vec<&'static str>> = grants
+        .iter()
+        .map(|g| g.actions.iter().copied().map(action_name).collect())
+        .collect();
+    let tuples: Vec<(&'static str, &str, &[&'static str])> = grants
+        .iter()
+        .zip(action_vecs.iter())
+        .map(|(g, actions)| (tree_name(g.tree), g.branch.as_str(), actions.as_slice()))
+        .collect();
+    tixology_identity::validate_review_fix_grants_canonical(&tuples)
+        .map_err(|(_code, msg)| msg.into())
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -190,8 +157,8 @@ pub struct AttemptKey {
 
 impl AttemptKey {
     pub fn validate(&self) -> Result<()> {
-        if !valid_id(&self.task_id)
-            || !valid_id(&self.handoff_operation_id)
+        if !valid_review_fix_id(&self.task_id)
+            || !valid_review_fix_id(&self.handoff_operation_id)
             || !hex_digest(&self.artifact_head, 40)
             || !hex_digest(&self.verdict_sha256, 64)
         {
@@ -231,11 +198,21 @@ pub enum AttemptState {
     Failed,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttemptBucket {
+    #[default]
+    Fix,
+    ApproveDelivery,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AttemptRecord {
     pub key: AttemptKey,
     pub attempt: u32,
+    #[serde(default)]
+    pub bucket: AttemptBucket,
     pub state: AttemptState,
     pub updated_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -269,6 +246,8 @@ pub enum Reservation {
 struct LedgerState {
     version: u32,
     task_attempts: BTreeMap<String, u32>,
+    #[serde(default)]
+    delivery_attempts: BTreeMap<String, u32>,
     records: BTreeMap<String, AttemptRecord>,
 }
 
@@ -346,6 +325,7 @@ impl RetryLedger {
                 return Ok(LedgerState {
                     version: 1,
                     task_attempts: BTreeMap::new(),
+                    delivery_attempts: BTreeMap::new(),
                     records: BTreeMap::new(),
                 });
             }
@@ -388,9 +368,22 @@ impl RetryLedger {
     }
 
     pub fn reserve(&self, key: &AttemptKey, now_secs: u64) -> Result<Reservation> {
+        self.reserve_in_bucket(key, AttemptBucket::Fix, now_secs)
+    }
+
+    pub fn reserve_in_bucket(
+        &self,
+        key: &AttemptKey,
+        bucket: AttemptBucket,
+        now_secs: u64,
+    ) -> Result<Reservation> {
         key.validate()?;
         let digest = key.digest();
         self.with_lock(|state| {
+            let counters = match bucket {
+                AttemptBucket::Fix => &mut state.task_attempts,
+                AttemptBucket::ApproveDelivery => &mut state.delivery_attempts,
+            };
             if let Some(existing) = state.records.get(&digest) {
                 return match existing.state {
                     AttemptState::Completed => Ok((
@@ -410,7 +403,7 @@ impl RetryLedger {
                         false,
                     )),
                     AttemptState::Failed => {
-                        let used = *state.task_attempts.get(&key.task_id).unwrap_or(&0);
+                        let used = *counters.get(&key.task_id).unwrap_or(&0);
                         if used >= self.max_retries {
                             return Ok((
                                 Reservation::RetryCapExceeded {
@@ -422,14 +415,13 @@ impl RetryLedger {
                             ));
                         }
                         let next_attempt = used + 1;
-                        state
-                            .task_attempts
-                            .insert(key.task_id.clone(), next_attempt);
+                        counters.insert(key.task_id.clone(), next_attempt);
                         state.records.insert(
                             digest,
                             AttemptRecord {
                                 key: key.clone(),
                                 attempt: next_attempt,
+                                bucket,
                                 state: AttemptState::InFlight,
                                 updated_at: now_secs,
                                 outcome: None,
@@ -445,7 +437,7 @@ impl RetryLedger {
                     }
                 };
             }
-            let used = *state.task_attempts.get(&key.task_id).unwrap_or(&0);
+            let used = *counters.get(&key.task_id).unwrap_or(&0);
             if used >= self.max_retries {
                 return Ok((
                     Reservation::RetryCapExceeded {
@@ -457,14 +449,13 @@ impl RetryLedger {
                 ));
             }
             let next_attempt = used + 1;
-            state
-                .task_attempts
-                .insert(key.task_id.clone(), next_attempt);
+            counters.insert(key.task_id.clone(), next_attempt);
             state.records.insert(
                 digest,
                 AttemptRecord {
                     key: key.clone(),
                     attempt: next_attempt,
+                    bucket,
                     state: AttemptState::InFlight,
                     updated_at: now_secs,
                     outcome: None,
@@ -477,6 +468,47 @@ impl RetryLedger {
                 },
                 true,
             ))
+        })
+    }
+
+    /// Release an `InFlight` reservation WITHOUT incrementing the retry count
+    /// (used for transient `BlockedOnCi` polls).
+    pub fn release_in_flight(&self, key: &AttemptKey, _now_secs: u64) -> Result<()> {
+        key.validate()?;
+        let digest = key.digest();
+        self.with_lock(|state| {
+            let Some(record) = state.records.get(&digest) else {
+                return Ok(((), false));
+            };
+            if record.state != AttemptState::InFlight {
+                return Err("cannot release non-in-flight review-fix attempt".into());
+            }
+            let bucket = record.bucket;
+            state.records.remove(&digest);
+            let counters = match bucket {
+                AttemptBucket::Fix => &mut state.task_attempts,
+                AttemptBucket::ApproveDelivery => &mut state.delivery_attempts,
+            };
+            if let Some(used) = counters.get_mut(&key.task_id) {
+                if *used <= 1 {
+                    counters.remove(&key.task_id);
+                } else {
+                    *used -= 1;
+                }
+            }
+            Ok(((), true))
+        })
+    }
+
+    pub fn attempts_used_in_bucket(&self, task_id: &str, bucket: AttemptBucket) -> Result<u32> {
+        self.with_lock(|state| {
+            let used = match bucket {
+                AttemptBucket::Fix => *state.task_attempts.get(task_id).unwrap_or(&0),
+                AttemptBucket::ApproveDelivery => {
+                    *state.delivery_attempts.get(task_id).unwrap_or(&0)
+                }
+            };
+            Ok((used, false))
         })
     }
 
@@ -517,6 +549,9 @@ impl RetryLedger {
                 .records
                 .get_mut(&digest)
                 .ok_or("unknown review-fix attempt")?;
+            if record.state == AttemptState::Completed {
+                return Err("cannot record failure on completed review-fix attempt".into());
+            }
             record.state = AttemptState::Failed;
             record.updated_at = now_secs;
             record.failure_code = Some(failure_code.to_owned());

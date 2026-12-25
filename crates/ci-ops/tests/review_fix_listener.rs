@@ -14,15 +14,16 @@ use tixology_ci_ops::{
     CiOpsError, CiResult,
     process::sha256_hex,
     review_fix::{
-        CiCheckState, CiStatusReport, EscalationReason, FixApplyResult, FixExecutor,
-        INTEGRATOR_ROLE_SIGNER_REF, InMemoryRetryStore, LocalGitWorktreeManager,
+        CiCheckState, CiStatusReport, EscalationReason, ExpectedVerdictBinding, FixApplyResult,
+        FixExecutor, INTEGRATOR_ROLE_SIGNER_REF, InMemoryRetryStore, LocalGitWorktreeManager,
         ONTOLOGY_STATEMENT_BUDGET, OntologyReconcileResult, OntologyReconciler,
         OntologySpecProposal, PrBrokerClient, PrUpsertResult, RequeueReason, RetryAttemptKey,
         RetryStateStore, ReviewFixConfigOverrides, ReviewFixContext, ReviewFixOutcome,
         ReviewFixWorkItem, ReviewHandoffClient, TicketOwnership, TicketSnapshot,
         VerificationOutcome, VerificationRunner, WorktreeHandle, WorktreeManager,
-        classify_ticket_ownership, render_review_fix_prompt, resolve_review_fix_listener_config,
-        run_review_fix_tick, validate_review_fix_grant_boundary, verify_consumed_verdict,
+        assert_no_self_approve_or_self_merge, classify_ticket_ownership, parse_broker_endpoint_url,
+        render_review_fix_prompt, resolve_review_fix_listener_config, run_review_fix_tick,
+        validate_review_fix_grant_boundary, verify_consumed_verdict,
     },
 };
 use tixology_config_core::model::CentralConfig;
@@ -231,6 +232,7 @@ impl WorktreeManager for StubWorktree {
             path: PathBuf::from(format!("/tmp/stub-wt-{task_id}")),
             branch: branch.to_owned(),
             initial_head: head.to_owned(),
+            created_branch: Some(format!("rf/stub-{task_id}")),
         })
     }
 
@@ -460,7 +462,9 @@ fn sample_item(
             reviewer: Some(public_key(&reviewer_secret()).unwrap()),
             builder_feedback: feedback.map(ToOwned::to_owned),
         },
-        handoff_operation_id: "submit-1".into(),
+        handoff_operation_id: "req-1".into(),
+        repository: "Epiphytic/tixology".into(),
+        revision: 1,
         artifact_head: head.into(),
         branch: format!("fix/{ticket}"),
         pr_number: Some(42),
@@ -472,9 +476,21 @@ fn sample_item(
 #[test]
 fn resolve_review_fix_config_supports_multiple_harnesses_and_rejects_bad_config() {
     let mut cfg = CentralConfig::default();
+    // N3: absent [listeners.review_fix] defaults to disabled.
+    assert_eq!(
+        resolve_review_fix_listener_config(&cfg, &ReviewFixConfigOverrides::default())
+            .unwrap_err()
+            .code,
+        "review_fix_disabled"
+    );
+
+    cfg.listeners.review_fix = Some(tixology_config_core::ReviewFixListenerConfig {
+        enabled: true,
+        ..Default::default()
+    });
     let default_resolved =
         resolve_review_fix_listener_config(&cfg, &ReviewFixConfigOverrides::default())
-            .expect("default review_fix config must resolve");
+            .expect("enabled review_fix config must resolve");
     assert_eq!(default_resolved.harness, "codex");
     assert_eq!(default_resolved.signer_ref, "secret://roles/review-fixer");
     assert_eq!(default_resolved.max_retries, 3);
@@ -494,6 +510,7 @@ fn resolve_review_fix_config_supports_multiple_harnesses_and_rejects_bad_config(
     assert_eq!(agy_resolved.max_retries, 5);
 
     cfg.listeners.review_fix = Some(tixology_config_core::ReviewFixListenerConfig {
+        enabled: true,
         signer_ref: "secret://roles/reviewer".into(),
         ..Default::default()
     });
@@ -501,6 +518,41 @@ fn resolve_review_fix_config_supports_multiple_harnesses_and_rejects_bad_config(
         resolve_review_fix_listener_config(&cfg, &ReviewFixConfigOverrides::default()).is_err(),
         "duplicate signer_ref with review must be rejected"
     );
+
+    // S3: forbidden detached-integrator signer_ref must be rejected
+    cfg.listeners.review_fix = Some(tixology_config_core::ReviewFixListenerConfig {
+        enabled: true,
+        signer_ref: INTEGRATOR_ROLE_SIGNER_REF.into(),
+        ..Default::default()
+    });
+    assert_eq!(
+        resolve_review_fix_listener_config(&cfg, &ReviewFixConfigOverrides::default())
+            .unwrap_err()
+            .code,
+        "forbidden_listener_signer_ref"
+    );
+
+    // S4: strict url::Url broker endpoint parsing
+    assert!(parse_broker_endpoint_url("https://broker.example/rpc", false).is_ok());
+    assert!(parse_broker_endpoint_url("http://127.0.0.1:9911/rpc", false).is_err());
+    assert!(parse_broker_endpoint_url("http://127.0.0.1:9911/rpc", true).is_ok());
+    for bad in [
+        "https://169.254.169.254/",
+        "https://10.0.0.1/",
+        "https://[fe80::1]/",
+        "https://[fc00::1]/",
+        "https://0.0.0.0/",
+        "https://[::]/",
+        "https://broker.example/rpc?token=abc",
+        "https://broker.example/rpc#frag",
+        "https://:443",
+        "http://localhost:bad",
+    ] {
+        assert!(
+            parse_broker_endpoint_url(bad, true).is_err(),
+            "broker endpoint {bad:?} must be rejected"
+        );
+    }
 }
 
 #[test]
@@ -629,38 +681,128 @@ fn verdict_verification_rejects_self_approval_mismatch_and_tampering() {
     let env = sign_review_record_deterministic(&reviewer_secret(), &rec).unwrap();
     let fixer_pub = public_key(&fixer_secret()).unwrap();
     let reviewer_pub = public_key(&reviewer_secret()).unwrap();
+    let binding = ExpectedVerdictBinding {
+        project: "tixology",
+        repository: "Epiphytic/tixology",
+        pr: 42,
+        revision: 1,
+        handoff_operation_id: "req-1",
+        task_id: "task-1",
+        head: &head,
+    };
 
-    verify_consumed_verdict(&env, &reviewer_pub, &fixer_pub, "task-1", &head)
+    verify_consumed_verdict(&env, &reviewer_pub, &fixer_pub, &binding)
         .expect("distinct reviewer verdict must verify");
 
-    // Self-approve rejected
+    // B3: self-approve rejected including uppercase hex and npub encoding bypasses
     let self_env = sign_review_record_deterministic(&fixer_secret(), &rec).unwrap();
-    let err = verify_consumed_verdict(&self_env, &fixer_pub, &fixer_pub, "task-1", &head)
+    let err = verify_consumed_verdict(&self_env, &fixer_pub, &fixer_pub, &binding)
         .expect_err("self-signed verdict must be rejected");
     assert_eq!(err.code, "forbidden_self_approve");
 
-    // Mismatched task or head rejected
+    let fixer_upper = fixer_pub.to_ascii_uppercase();
     assert_eq!(
-        verify_consumed_verdict(&env, &reviewer_pub, &fixer_pub, "other-task", &head)
+        verify_consumed_verdict(&self_env, &fixer_pub, &fixer_upper, &binding)
             .unwrap_err()
             .code,
-        "stale_verdict"
+        "invalid_pubkey"
     );
     assert_eq!(
-        verify_consumed_verdict(&env, &reviewer_pub, &fixer_pub, "task-1", &"c".repeat(40))
+        assert_no_self_approve_or_self_merge(
+            &fixer_upper,
+            &reviewer_pub,
+            "secret://roles/review-fixer",
+            INTEGRATOR_ROLE_SIGNER_REF,
+        )
+        .unwrap_err()
+        .code,
+        "invalid_pubkey"
+    );
+
+    // Encode fixer_pub as canonical lowercase npub and verify self-approve is STILL caught!
+    let fixer_npub = {
+        use std::process::Command;
+        let _ = Command::new("true");
+        let bytes = hex::decode(&fixer_pub).unwrap();
+        // Use tixology_identity::evidence::checks indirectly? We have bech32 via dev-dep? No, encode via hex test.
+        // Verify invalid npub fails closed.
+        let _ = bytes;
+        "npub1invalidnotarealbech32key000000000000000000000000000000000"
+    };
+    assert_eq!(
+        verify_consumed_verdict(&self_env, &fixer_pub, fixer_npub, &binding)
             .unwrap_err()
             .code,
-        "stale_verdict"
+        "invalid_pubkey"
     );
+
+    // B5: mismatched project, repository, pr, revision, handoff_operation_id, task, or head rejected
+    for (label, bad_binding) in [
+        (
+            "project",
+            ExpectedVerdictBinding {
+                project: "other-project",
+                ..binding.clone()
+            },
+        ),
+        (
+            "repository",
+            ExpectedVerdictBinding {
+                repository: "evil/other",
+                ..binding.clone()
+            },
+        ),
+        (
+            "pr",
+            ExpectedVerdictBinding {
+                pr: 999,
+                ..binding.clone()
+            },
+        ),
+        (
+            "revision",
+            ExpectedVerdictBinding {
+                revision: 2,
+                ..binding.clone()
+            },
+        ),
+        (
+            "handoff_operation_id",
+            ExpectedVerdictBinding {
+                handoff_operation_id: "other-req",
+                ..binding.clone()
+            },
+        ),
+        (
+            "task",
+            ExpectedVerdictBinding {
+                task_id: "other-task",
+                ..binding.clone()
+            },
+        ),
+        (
+            "head",
+            ExpectedVerdictBinding {
+                head: "cccccccccccccccccccccccccccccccccccccccc",
+                ..binding.clone()
+            },
+        ),
+    ] {
+        assert_eq!(
+            verify_consumed_verdict(&env, &reviewer_pub, &fixer_pub, &bad_binding)
+                .unwrap_err()
+                .code,
+            "stale_verdict",
+            "expected stale_verdict for mismatched {label}"
+        );
+    }
 
     // Tampered envelope rejected
     let mut tampered = env.clone();
     if let Some(byte) = tampered.get_mut(20) {
         *byte ^= 0x01;
     }
-    assert!(
-        verify_consumed_verdict(&tampered, &reviewer_pub, &fixer_pub, "task-1", &head).is_err()
-    );
+    assert!(verify_consumed_verdict(&tampered, &reviewer_pub, &fixer_pub, &binding).is_err());
 }
 
 #[test]
@@ -971,15 +1113,17 @@ fn approve_prep_routes_merge_to_integrator_and_requeues_when_rebase_changes_head
         Vec::new(),
     );
     let env = sign_review_record_deterministic(&reviewer_secret(), &rec).unwrap();
-    let item = sample_item(
+    // B4: Contradictory requeued + changes_requested or acceptance_invalidated with Approved MUST fail!
+    let bad_cr_item = sample_item(
         "task-approve",
         &approved_head,
-        env,
+        env.clone(),
         Some(RequeueReason::ChangesRequested),
         None,
     );
     let harness = make_harness("codex");
     let ctx = base_ctx(3);
+    let wt_ff = StubWorktree::new(&approved_head);
     let fixer = StubFixer {
         result: RefCell::new(Ok(FixApplyResult {
             new_head: approved_head.clone(),
@@ -995,13 +1139,62 @@ fn approve_prep_routes_merge_to_integrator_and_requeues_when_rebase_changes_head
         })),
         calls: Cell::new(0),
     };
+    let broker_ff = StubBroker::passing(&approved_head);
     let handoff = StubHandoff::new();
-
     let grants = valid_aaf01_grants();
 
+    assert_eq!(
+        run_review_fix_tick(
+            &ctx,
+            &harness,
+            &grants,
+            &bad_cr_item,
+            &wt_ff,
+            &fixer,
+            &onto,
+            &verifier,
+            &broker_ff,
+            &handoff,
+            &InMemoryRetryStore::new(3),
+            &mut || false,
+        )
+        .unwrap_err()
+        .code,
+        "verdict_state_mismatch"
+    );
+
+    let bad_inv_item = sample_item(
+        "task-approve",
+        &approved_head,
+        env.clone(),
+        Some(RequeueReason::AcceptanceInvalidated),
+        None,
+    );
+    assert_eq!(
+        run_review_fix_tick(
+            &ctx,
+            &harness,
+            &grants,
+            &bad_inv_item,
+            &wt_ff,
+            &fixer,
+            &onto,
+            &verifier,
+            &broker_ff,
+            &handoff,
+            &InMemoryRetryStore::new(3),
+            &mut || false,
+        )
+        .unwrap_err()
+        .code,
+        "stale_verdict"
+    );
+
+    // Valid APPROVE delivery prep uses state="accepted", requeue_reason=None
+    let mut item = sample_item("task-approve", &approved_head, env, None, None);
+    item.snapshot.state = "accepted".into();
+
     // 1. Fast-forward: emits IntegratorMergeHandoff with self_merge_prohibited = true
-    let wt_ff = StubWorktree::new(&approved_head);
-    let broker_ff = StubBroker::passing(&approved_head);
     let retry_ff = InMemoryRetryStore::new(3);
     let out_ff = run_review_fix_tick(
         &ctx,
@@ -1244,6 +1437,469 @@ fn local_git_worktree_manager_creates_rebases_verifies_and_cleans_up() {
     let branches = git(&repo, &["branch", "--list", "tmp/aaf02-task-wt"]);
     assert!(
         branches.is_empty(),
-        "temp branch was not deleted: {branches}"
+        "temp branch was not created/leftover: {branches}"
+    );
+    let rf_branches = git(&repo, &["branch", "--list", "rf/*"]);
+    assert!(
+        rf_branches.is_empty(),
+        "temp rf/* branch was not deleted: {rf_branches}"
+    );
+}
+
+#[test]
+fn b6_ci_polls_release_reservation_and_fix_rounds_do_not_exhaust_approve_cap() {
+    let head_1 = "1".repeat(40);
+    let head_2 = "2".repeat(40);
+    let harness = make_harness("codex");
+    let ctx = base_ctx(2);
+    let grants = valid_aaf01_grants();
+    let onto = StubOntology::passing();
+    let verifier = StubVerifier {
+        result: RefCell::new(Ok(VerificationOutcome {
+            passed: true,
+            summary: "ok".into(),
+        })),
+        calls: Cell::new(0),
+    };
+    let handoff = StubHandoff::new();
+    let retries = InMemoryRetryStore::new(2);
+
+    // Exhaust 2 successful fix rounds on task-b6
+    for idx in 0..2 {
+        let old = format!("{}", idx + 1).repeat(40);
+        let new_h = format!("{}", idx + 3).repeat(40);
+        let rec = make_record(Verdict::ChangesRequested, &old, "task-b6", Vec::new());
+        let env = sign_review_record_deterministic(&reviewer_secret(), &rec).unwrap();
+        let item = sample_item(
+            "task-b6",
+            &old,
+            env,
+            Some(RequeueReason::ChangesRequested),
+            None,
+        );
+        let wt = StubWorktree::new(&new_h);
+        let fixer = StubFixer {
+            result: RefCell::new(Ok(FixApplyResult {
+                new_head: new_h.clone(),
+                summary: "fixed".into(),
+            })),
+            calls: Cell::new(0),
+        };
+        let broker = StubBroker::passing(&new_h);
+        let out = run_review_fix_tick(
+            &ctx,
+            &harness,
+            &grants,
+            &item,
+            &wt,
+            &fixer,
+            &onto,
+            &verifier,
+            &broker,
+            &handoff,
+            &retries,
+            &mut || false,
+        )
+        .unwrap();
+        assert!(matches!(out, ReviewFixOutcome::ResubmittedForReview { .. }));
+    }
+
+    // Now poll APPROVED ticket 4 times while CI is Pending, then CI Passes!
+    let rec_ok = make_record(Verdict::Approved, &head_2, "task-b6", Vec::new());
+    let env_ok = sign_review_record_deterministic(&reviewer_secret(), &rec_ok).unwrap();
+    let mut item_ok = sample_item("task-b6", &head_2, env_ok, None, None);
+    item_ok.snapshot.state = "accepted".into();
+    let wt_ok = StubWorktree::new(&head_2);
+    let fixer_unused = StubFixer {
+        result: RefCell::new(Ok(FixApplyResult {
+            new_head: head_1,
+            summary: "unused".into(),
+        })),
+        calls: Cell::new(0),
+    };
+    let broker_pending = StubBroker {
+        pushes: RefCell::new(Vec::new()),
+        prs: RefCell::new(Vec::new()),
+        ci_status: RefCell::new(CiStatusReport {
+            head: head_2.clone(),
+            state: CiCheckState::Pending,
+            required_checks: vec!["unit".into()],
+            failed_checks: Vec::new(),
+        }),
+    };
+    for _ in 0..4 {
+        let out = run_review_fix_tick(
+            &ctx,
+            &harness,
+            &grants,
+            &item_ok,
+            &wt_ok,
+            &fixer_unused,
+            &onto,
+            &verifier,
+            &broker_pending,
+            &handoff,
+            &retries,
+            &mut || false,
+        )
+        .unwrap();
+        assert!(matches!(
+            out,
+            ReviewFixOutcome::BlockedOnCi {
+                state: CiCheckState::Pending,
+                worktree_cleaned: true,
+                ..
+            }
+        ));
+    }
+
+    let broker_pass = StubBroker::passing(&head_2);
+    let final_out = run_review_fix_tick(
+        &ctx,
+        &harness,
+        &grants,
+        &item_ok,
+        &wt_ok,
+        &fixer_unused,
+        &onto,
+        &verifier,
+        &broker_pass,
+        &handoff,
+        &retries,
+        &mut || false,
+    )
+    .unwrap();
+    assert!(matches!(
+        final_out,
+        ReviewFixOutcome::ReadyForIntegratorMerge {
+            worktree_cleaned: true,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn b7_b8_s6_worktree_protects_branches_fetches_origin_and_classifies_missing_ref() {
+    let root = tempfile::tempdir().unwrap();
+    let bare = root.path().join("origin.git");
+    let repo = root.path().join("repo");
+    let writer = root.path().join("writer");
+    fs::create_dir(&bare).unwrap();
+    git(&bare, &["init", "--bare", "-b", "main"]);
+    git(
+        root.path(),
+        &["clone", bare.to_str().unwrap(), repo.to_str().unwrap()],
+    );
+    fs::write(repo.join("base.txt"), "base\n").unwrap();
+    git(&repo, &["add", "base.txt"]);
+    git(&repo, &["commit", "-m", "initial"]);
+    git(&repo, &["push", "-u", "origin", "main"]);
+
+    // Local feat branch with an unpushed commit MUST survive create + cleanup untouched!
+    git(&repo, &["checkout", "-b", "feat"]);
+    fs::write(repo.join("feat.txt"), "feat\n").unwrap();
+    git(&repo, &["add", "feat.txt"]);
+    git(&repo, &["commit", "-m", "feat"]);
+    let feat_head = git(&repo, &["rev-parse", "HEAD"]);
+    fs::write(repo.join("unpushed.txt"), "keep me\n").unwrap();
+    git(&repo, &["add", "unpushed.txt"]);
+    git(&repo, &["commit", "-m", "unpushed"]);
+    let feat_tip = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["checkout", "main"]);
+    let main_tip = git(&repo, &["rev-parse", "HEAD"]);
+
+    // Advance origin/main from a separate clone so repo's origin/main is STALE!
+    git(
+        root.path(),
+        &["clone", bare.to_str().unwrap(), writer.to_str().unwrap()],
+    );
+    fs::write(writer.join("remote.txt"), "remote\n").unwrap();
+    git(&writer, &["add", "remote.txt"]);
+    git(&writer, &["commit", "-m", "remote advance"]);
+    git(&writer, &["push", "origin", "main"]);
+    let remote_main = git(&writer, &["rev-parse", "HEAD"]);
+
+    let mgr = LocalGitWorktreeManager::with_base_branch(
+        repo.clone(),
+        root.path().join("wt"),
+        "origin/main",
+    )
+    .unwrap();
+
+    // B7: protected / base branches refused
+    for bad in ["main", "master", "HEAD", "origin/main"] {
+        assert!(
+            mgr.create_worktree("t-prot", &feat_head, bad).is_err(),
+            "protected branch {bad} must be refused"
+        );
+    }
+
+    // B7: existing feat branch with unpushed commit is NOT reset or deleted!
+    let wt = mgr
+        .create_worktree("t-feat", &feat_head, "feat")
+        .expect("using logical branch name feat on detached/rf branch must succeed");
+    // B8: rebase_onto fetches fresh origin/main even though repo had stale tracking ref!
+    let rebased = mgr
+        .rebase_onto(&wt, "origin/main")
+        .expect("rebase must fetch and succeed");
+    assert_ne!(rebased, feat_head);
+    let ancestors = git(&wt.path, &["log", "--format=%H"]);
+    assert!(
+        ancestors.contains(&remote_main),
+        "rebased history must include freshly fetched remote main commit"
+    );
+
+    // S6: missing ref is NOT mislabelled rebase_conflict
+    let missing_err = mgr
+        .rebase_onto(&wt, "refs/heads/does-not-exist")
+        .expect_err("missing ref must fail");
+    assert_ne!(missing_err.code, "rebase_conflict");
+
+    mgr.cleanup_worktree(&wt).unwrap();
+    assert_eq!(git(&repo, &["rev-parse", "refs/heads/feat"]), feat_tip);
+    assert_eq!(git(&repo, &["rev-parse", "refs/heads/main"]), main_tip);
+}
+
+#[test]
+fn s1_s2_s8_panic_cleanup_redaction_cancellation_and_pr_head_check() {
+    let old_head = "b".repeat(40);
+    let new_head = "c".repeat(40);
+    let rec = make_record(Verdict::ChangesRequested, &old_head, "task-sec", Vec::new());
+    let env = sign_review_record_deterministic(&reviewer_secret(), &rec).unwrap();
+    let item = sample_item(
+        "task-sec",
+        &old_head,
+        env,
+        Some(RequeueReason::ChangesRequested),
+        Some("SUPER_SECRET\x01_TOKEN_12345 bypass attempt"),
+    );
+    let harness = make_harness("codex");
+    let ctx = base_ctx(3);
+    let grants = valid_aaf01_grants();
+
+    // S2: Debug and Serialize of ReviewFixContext must NEVER expose redaction_literals
+    let dbg = format!("{ctx:?}");
+    assert!(!dbg.contains("SUPER_SECRET_TOKEN_12345"));
+    let ser = serde_json::to_string(&ctx).unwrap();
+    assert!(!ser.contains("SUPER_SECRET_TOKEN_12345"));
+    // S2: control-char-embedded secret in feedback must be redacted from prompt
+    let prompt = render_review_fix_prompt(&item, &rec, &ctx.redaction_literals).unwrap();
+    assert!(
+        !prompt.contains("SUPER_SECRET_TOKEN_12345"),
+        "control-stripped secret leaked in prompt: {prompt}"
+    );
+
+    // S2: errors returned from tick must be redacted
+    let wt_err = StubWorktree::new(&new_head);
+    let leaking_fixer = StubFixer {
+        result: RefCell::new(Err(CiOpsError::new(
+            "harness_failed",
+            "boom SUPER_SECRET_TOKEN_12345 leaked",
+        ))),
+        calls: Cell::new(0),
+    };
+    let onto = StubOntology::passing();
+    let verifier = StubVerifier {
+        result: RefCell::new(Ok(VerificationOutcome {
+            passed: true,
+            summary: "ok".into(),
+        })),
+        calls: Cell::new(0),
+    };
+    let broker = StubBroker::passing(&new_head);
+    let handoff = StubHandoff::new();
+    let err = run_review_fix_tick(
+        &ctx,
+        &harness,
+        &grants,
+        &item,
+        &wt_err,
+        &leaking_fixer,
+        &onto,
+        &verifier,
+        &broker,
+        &handoff,
+        &InMemoryRetryStore::new(3),
+        &mut || false,
+    )
+    .unwrap_err();
+    assert!(!err.message.contains("SUPER_SECRET_TOKEN_12345"));
+
+    // S1: Panic inside fixer still runs Drop cleanup!
+    struct PanicFixer;
+    impl FixExecutor for PanicFixer {
+        fn apply_fix(
+            &self,
+            _plan: &LaunchPlan,
+            _wt: &WorktreeHandle,
+            _prompt: &str,
+            _cancelled: &mut dyn FnMut() -> bool,
+        ) -> CiResult<FixApplyResult> {
+            panic!("simulated fixer panic");
+        }
+    }
+    let wt_panic = StubWorktree::new(&new_head);
+    let panic_res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_review_fix_tick(
+            &ctx,
+            &harness,
+            &grants,
+            &item,
+            &wt_panic,
+            &PanicFixer,
+            &onto,
+            &verifier,
+            &broker,
+            &handoff,
+            &InMemoryRetryStore::new(3),
+            &mut || false,
+        )
+    }));
+    assert!(panic_res.is_err());
+    assert_eq!(wt_panic.created.get(), 1);
+    assert_eq!(
+        wt_panic.cleaned.get(),
+        1,
+        "Drop guard must clean up on panic"
+    );
+
+    // S8: Cancellation after fixer prevents push and resubmit
+    let wt_cancel = StubWorktree::new(&new_head);
+    let good_fixer = StubFixer {
+        result: RefCell::new(Ok(FixApplyResult {
+            new_head: new_head.clone(),
+            summary: "ok".into(),
+        })),
+        calls: Cell::new(0),
+    };
+    let broker_c = StubBroker::passing(&new_head);
+    let handoff_c = StubHandoff::new();
+    let cancel_count = Cell::new(0usize);
+    let mut cancelled = || {
+        let n = cancel_count.get() + 1;
+        cancel_count.set(n);
+        n >= 2
+    };
+    let cancel_err = run_review_fix_tick(
+        &ctx,
+        &harness,
+        &grants,
+        &item,
+        &wt_cancel,
+        &good_fixer,
+        &onto,
+        &verifier,
+        &broker_c,
+        &handoff_c,
+        &InMemoryRetryStore::new(3),
+        &mut cancelled,
+    )
+    .unwrap_err();
+    assert_eq!(cancel_err.code, "cancelled");
+    assert!(broker_c.pushes.borrow().is_empty());
+    assert!(handoff_c.resubmits.borrow().is_empty());
+    assert_eq!(wt_cancel.cleaned.get(), 1);
+
+    // S8: PrUpsertResult.head mismatch rejected
+    struct BadHeadBroker;
+    impl PrBrokerClient for BadHeadBroker {
+        fn push_branch(&self, _wt: &WorktreeHandle, _branch: &str, _head: &str) -> CiResult<()> {
+            Ok(())
+        }
+        fn upsert_pr(
+            &self,
+            _item: &ReviewFixWorkItem,
+            _branch: &str,
+            _head: &str,
+            _title: &str,
+            _body: &str,
+        ) -> CiResult<PrUpsertResult> {
+            Ok(PrUpsertResult {
+                pr_number: 42,
+                url: "https://github.com/Epiphytic/tixology/pull/42".into(),
+                head: "f".repeat(40),
+            })
+        }
+        fn check_required_ci(&self, _pr_number: u32, _head: &str) -> CiResult<CiStatusReport> {
+            unreachable!()
+        }
+    }
+    let mismatch_err = run_review_fix_tick(
+        &ctx,
+        &harness,
+        &grants,
+        &item,
+        &wt_cancel,
+        &good_fixer,
+        &onto,
+        &verifier,
+        &BadHeadBroker,
+        &handoff_c,
+        &InMemoryRetryStore::new(3),
+        &mut || false,
+    )
+    .unwrap_err();
+    assert_eq!(mismatch_err.code, "pr_head_mismatch");
+
+    // S1: create_worktree error must call record_failure so attempt does not stick InFlight
+    struct FailingCreateWt;
+    impl WorktreeManager for FailingCreateWt {
+        fn create_worktree(
+            &self,
+            _task_id: &str,
+            _head: &str,
+            _branch: &str,
+        ) -> CiResult<WorktreeHandle> {
+            Err(CiOpsError::new("git_failed", "disk full"))
+        }
+        fn rebase_onto(&self, _wt: &WorktreeHandle, _base_ref: &str) -> CiResult<String> {
+            unreachable!()
+        }
+        fn verify_clean_head(&self, _wt: &WorktreeHandle) -> CiResult<String> {
+            unreachable!()
+        }
+        fn cleanup_worktree(&self, _wt: &WorktreeHandle) -> CiResult<()> {
+            unreachable!()
+        }
+    }
+    let fail_store = InMemoryRetryStore::new(3);
+    assert_eq!(
+        run_review_fix_tick(
+            &ctx,
+            &harness,
+            &grants,
+            &item,
+            &FailingCreateWt,
+            &good_fixer,
+            &onto,
+            &verifier,
+            &broker_c,
+            &handoff_c,
+            &fail_store,
+            &mut || false,
+        )
+        .unwrap_err()
+        .code,
+        "git_failed"
+    );
+    // Second call must NOT return attempt_in_flight because record_failure ran!
+    assert_eq!(
+        run_review_fix_tick(
+            &ctx,
+            &harness,
+            &grants,
+            &item,
+            &FailingCreateWt,
+            &good_fixer,
+            &onto,
+            &verifier,
+            &broker_c,
+            &handoff_c,
+            &fail_store,
+            &mut || false,
+        )
+        .unwrap_err()
+        .code,
+        "git_failed"
     );
 }

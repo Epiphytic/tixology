@@ -16,7 +16,7 @@
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
-    fs,
+    fmt, fs,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -26,12 +26,17 @@ use serde_json::json;
 use tixology_config_core::{
     model::CentralConfig,
     validate::{
-        check_secret_hygiene_args, check_secret_hygiene_string, has_errors, is_valid_git_ref,
-        validate_central_config, validate_secret_ref,
+        check_secret_hygiene_args, check_secret_hygiene_string, has_errors,
+        is_forbidden_review_fix_signer_ref, is_valid_git_ref, validate_central_config,
+        validate_secret_ref,
     },
 };
-use tixology_identity::evidence::checks::{ReviewRecord, Verdict, verify_review_record};
+use tixology_identity::evidence::checks::{
+    ReviewRecord, Verdict, decode_canonical_bip340_pubkey, verify_review_record,
+};
 use tixology_plugin_sdk::HarnessPlugin;
+use url::Url;
+use uuid::Uuid;
 
 use crate::{
     error::{CiOpsError, CiResult},
@@ -86,6 +91,24 @@ pub fn resolve_review_fix_listener_config(
 ) -> CiResult<ResolvedReviewFixConfig> {
     let diags = validate_central_config(central);
     if has_errors(&diags) {
+        if diags
+            .iter()
+            .any(|d| d.code == "forbidden_listener_signer_ref")
+        {
+            return Err(CiOpsError::new(
+                "forbidden_listener_signer_ref",
+                "listeners.review_fix.signer_ref must not reuse another autonomous fleet role signer",
+            ));
+        }
+        if diags
+            .iter()
+            .any(|d| d.code == "duplicate_listener_signer_ref")
+        {
+            return Err(CiOpsError::new(
+                "duplicate_listener_signer_ref",
+                "listeners.review_fix.signer_ref must be disjoint from other listeners",
+            ));
+        }
         return Err(CiOpsError::new(
             "invalid_config",
             "central configuration failed validation",
@@ -163,6 +186,15 @@ pub fn resolve_review_fix_listener_config(
             "duplicate_listener_signer_ref",
             "listeners.review_fix.signer_ref must be disjoint from other listeners",
         ));
+    }
+    if is_forbidden_review_fix_signer_ref(&signer_ref) {
+        return Err(CiOpsError::new(
+            "forbidden_listener_signer_ref",
+            "listeners.review_fix.signer_ref must not reuse another autonomous fleet role signer",
+        ));
+    }
+    if let Some(ref ep) = rf.broker_endpoint {
+        let _ = parse_broker_endpoint_url(ep, true)?;
     }
 
     let explicit_preset = match overrides.preset.as_deref() {
@@ -326,100 +358,167 @@ pub fn classify_ticket_ownership(snapshot: &TicketSnapshot) -> TicketOwnership {
     }
 }
 
-/// Validate a list of `(tree, branch, actions)` tuples against AAF-01 Section 3.3.
+/// Parse and strictly validate a broker or handoff endpoint using `url::Url`.
+/// Enforces `https://` by default; `http://` loopback (`127.0.0.1`, `[::1]`,
+/// `localhost`) is allowed ONLY when `allow_loopback_http` is true.
+/// Rejects userinfo, query/fragment, missing host, malformed ports, link-local
+/// (`169.254.0.0/16`, `fe80::/10`), private RFC1918/ULA, CGNAT, and unspecified
+/// (`0.0.0.0`, `::`) addresses.
+pub fn parse_broker_endpoint_url(
+    endpoint: &str,
+    allow_loopback_http: bool,
+) -> CiResult<Option<Url>> {
+    if endpoint.is_empty()
+        || endpoint.len() > 256
+        || endpoint
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(CiOpsError::new(
+            "invalid_config",
+            "endpoint must be non-empty, <= 256 bytes, without control chars or whitespace",
+        ));
+    }
+    if let Some(rest) = endpoint.strip_prefix("unix://") {
+        if !rest.starts_with('/')
+            || rest.len() <= 1
+            || rest.contains('@')
+            || rest.contains('?')
+            || rest.contains('#')
+            || rest.contains("..")
+            || rest.contains('\\')
+        {
+            return Err(CiOpsError::new(
+                "invalid_config",
+                "invalid unix:// endpoint path",
+            ));
+        }
+        return Ok(None);
+    }
+    let parsed = Url::parse(endpoint)
+        .map_err(|_| CiOpsError::new("invalid_config", "endpoint is not a valid URL"))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(CiOpsError::new(
+            "invalid_config",
+            "endpoint must not contain userinfo",
+        ));
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(CiOpsError::new(
+            "invalid_config",
+            "endpoint must not contain query or fragment",
+        ));
+    }
+    let Some(host) = parsed.host() else {
+        return Err(CiOpsError::new(
+            "invalid_config",
+            "endpoint must include a non-empty host",
+        ));
+    };
+    let is_disallowed_v4 = |ip: std::net::Ipv4Addr| {
+        let o = ip.octets();
+        let is_cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
+        ip.is_private()
+            || ip.is_link_local()
+            || ip.is_unspecified()
+            || ip.is_multicast()
+            || ip.is_broadcast()
+            || ip.is_documentation()
+            || is_cgnat
+    };
+    let is_disallowed_v6 = |ip: std::net::Ipv6Addr| {
+        if let Some(v4) = ip.to_ipv4_mapped() {
+            return is_disallowed_v4(v4);
+        }
+        let first = ip.segments()[0];
+        let is_link_local = (first & 0xffc0) == 0xfe80;
+        let is_ula = (first & 0xfe00) == 0xfc00;
+        ip.is_unspecified() || is_link_local || is_ula || ip.is_multicast()
+    };
+    let is_loopback = match &host {
+        url::Host::Ipv4(v4) => v4.is_loopback(),
+        url::Host::Ipv6(v6) => v6.is_loopback(),
+        url::Host::Domain(d) => d.eq_ignore_ascii_case("localhost"),
+    };
+    match parsed.scheme() {
+        "https" => {}
+        "http" if allow_loopback_http && is_loopback => {}
+        _ => {
+            return Err(CiOpsError::new(
+                "invalid_config",
+                "endpoint must use https:// (or loopback http:// with explicit opt-in)",
+            ));
+        }
+    }
+    match host {
+        url::Host::Ipv4(v4) if is_disallowed_v4(v4) => {
+            return Err(CiOpsError::new(
+                "invalid_config",
+                "endpoint IPv4 host is private, link-local, or unspecified",
+            ));
+        }
+        url::Host::Ipv6(v6) if is_disallowed_v6(v6) => {
+            return Err(CiOpsError::new(
+                "invalid_config",
+                "endpoint IPv6 host is private, link-local, or unspecified",
+            ));
+        }
+        url::Host::Domain("") => {
+            return Err(CiOpsError::new(
+                "invalid_config",
+                "endpoint domain must not be empty",
+            ));
+        }
+        _ => {}
+    }
+    // Reject explicit port 0 (url::Url allows :0 in some contexts)
+    if parsed.port() == Some(0) {
+        return Err(CiOpsError::new(
+            "invalid_config",
+            "endpoint port must be within 1..=65535",
+        ));
+    }
+    Ok(Some(parsed))
+}
+
+/// Validate a list of `(tree, branch, actions)` tuples against AAF-01 Section 3.3
+/// using the single canonical implementation shared with `tixology-agentd`.
 pub fn validate_review_fix_grant_boundary(
     grants: &[(String, String, Vec<String>)],
 ) -> CiResult<()> {
-    if grants.is_empty() || grants.len() > 64 {
-        return Err(CiOpsError::new(
-            "invalid_grants",
-            "review-fix grants must contain 1..=64 entries",
-        ));
-    }
-    let mut saw_task = false;
-    for (tree, branch, actions) in grants {
-        if !branch.starts_with('/') || !branch.ends_with('/') || branch.contains("..") {
-            return Err(CiOpsError::new("invalid_grants", "invalid grant branch"));
-        }
-        let set: BTreeSet<&str> = actions.iter().map(String::as_str).collect();
-        if set.is_empty() {
-            return Err(CiOpsError::new("invalid_grants", "empty grant actions"));
-        }
-        match tree.as_str() {
-            "task" => {
-                if !branch.starts_with("/task/") {
-                    return Err(CiOpsError::new(
-                        "invalid_grants",
-                        "task grant must start with /task/",
-                    ));
-                }
-                if !set.iter().all(|a| matches!(*a, "read" | "claim")) {
-                    return Err(CiOpsError::new(
-                        "forbidden_grant",
-                        "task grants for review-fix allow only read and claim",
-                    ));
-                }
-                if !set.contains("read") || !set.contains("claim") {
-                    return Err(CiOpsError::new(
-                        "invalid_grants",
-                        "task grant for review-fix requires both read and claim",
-                    ));
-                }
-                saw_task = true;
-            }
-            "spec" => {
-                if !branch.starts_with(SPEC_REPO_PREFIX) {
-                    return Err(CiOpsError::new(
-                        "forbidden_grant",
-                        "spec grants for review-fix must be under /spec/repository/",
-                    ));
-                }
-                if !set.iter().all(|a| matches!(*a, "read" | "suggest")) {
-                    return Err(CiOpsError::new(
-                        "forbidden_grant",
-                        "spec grants for review-fix allow only read and suggest",
-                    ));
-                }
-            }
-            "history" => {
-                if !branch.starts_with(HISTORY_REPO_PREFIX) {
-                    return Err(CiOpsError::new(
-                        "forbidden_grant",
-                        "history grants for review-fix must be under /history/repository/",
-                    ));
-                }
-                if !set.iter().all(|a| *a == "read") {
-                    return Err(CiOpsError::new(
-                        "forbidden_history_grant",
-                        "history grants for review-fix are strictly read-only (never suggest)",
-                    ));
-                }
-            }
-            _ => {
-                return Err(CiOpsError::new(
-                    "invalid_grants",
-                    "unknown grant tree; expected task, spec, or history",
-                ));
-            }
-        }
-    }
-    if !saw_task {
-        return Err(CiOpsError::new(
-            "invalid_grants",
-            "review-fix requires at least one /task/ read+claim grant",
-        ));
-    }
-    Ok(())
+    let action_slices: Vec<Vec<&str>> = grants
+        .iter()
+        .map(|(_t, _b, actions)| actions.iter().map(String::as_str).collect())
+        .collect();
+    let tuples: Vec<(&str, &str, &[&str])> = grants
+        .iter()
+        .zip(action_slices.iter())
+        .map(|((tree, branch, _), actions)| (tree.as_str(), branch.as_str(), actions.as_slice()))
+        .collect();
+    tixology_identity::validate_review_fix_grants_canonical(&tuples)
+        .map_err(|(code, msg)| CiOpsError::new(code, msg))
+}
+
+fn decode_pubkey_checked(key: &str, label: &str) -> CiResult<[u8; 32]> {
+    decode_canonical_bip340_pubkey(key).map_err(|_| {
+        CiOpsError::new(
+            "invalid_pubkey",
+            format!("{label} must be a canonical lowercase 64-hex BIP-340 key or lowercase npub1"),
+        )
+    })
 }
 
 /// Fail-closed check ensuring Review-Fix never acts as Reviewer or Integrator.
+/// Decodes both public keys to canonical 32-byte BIP-340 keys before comparing.
 pub fn assert_no_self_approve_or_self_merge(
     fixer_pubkey: &str,
     reviewer_pubkey: &str,
     fixer_signer_ref: &str,
     integrator_signer_ref: &str,
 ) -> CiResult<()> {
-    if fixer_pubkey.is_empty() || reviewer_pubkey.is_empty() || fixer_pubkey == reviewer_pubkey {
+    let fixer_bytes = decode_pubkey_checked(fixer_pubkey, "fixer_pubkey")?;
+    let reviewer_bytes = decode_pubkey_checked(reviewer_pubkey, "reviewer_pubkey")?;
+    if fixer_bytes == reviewer_bytes {
         return Err(CiOpsError::new(
             "forbidden_self_approve",
             "review-fix signer must differ from reviewer signer",
@@ -427,7 +526,7 @@ pub fn assert_no_self_approve_or_self_merge(
     }
     if fixer_signer_ref.is_empty()
         || integrator_signer_ref.is_empty()
-        || fixer_signer_ref == integrator_signer_ref
+        || fixer_signer_ref.eq_ignore_ascii_case(integrator_signer_ref)
     {
         return Err(CiOpsError::new(
             "forbidden_self_merge",
@@ -438,40 +537,64 @@ pub fn assert_no_self_approve_or_self_merge(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpectedVerdictBinding<'a> {
+    pub project: &'a str,
+    pub repository: &'a str,
+    pub pr: u32,
+    pub revision: i32,
+    pub handoff_operation_id: &'a str,
+    pub task_id: &'a str,
+    pub head: &'a str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedVerdict {
     pub record: ReviewRecord,
     pub record_sha256: String,
     pub signer_pubkey: String,
 }
 
-/// Cryptographically verify a consumed BIP-340 DSSE `ReviewRecord`, enforcing
-/// independent signer separation and exact `(task_id, artifact_head)` binding.
+/// Cryptographically verify a consumed BIP-340 DSSE `ReviewRecord`, decoding
+/// canonical 32-byte pubkeys before comparison and binding the verdict to
+/// `(project, repository, pr, revision, handoff_operation_id, task_id, head)`.
 pub fn verify_consumed_verdict(
     envelope_bytes: &[u8],
     expected_reviewer_pubkey: &str,
     fixer_pubkey: &str,
-    expected_task_id: &str,
-    expected_head: &str,
+    binding: &ExpectedVerdictBinding<'_>,
 ) -> CiResult<VerifiedVerdict> {
-    if expected_reviewer_pubkey == fixer_pubkey {
+    let reviewer_bytes = decode_pubkey_checked(expected_reviewer_pubkey, "reviewer_pubkey")?;
+    let fixer_bytes = decode_pubkey_checked(fixer_pubkey, "fixer_pubkey")?;
+    if reviewer_bytes == fixer_bytes {
         return Err(CiOpsError::new(
             "forbidden_self_approve",
             "review-fix cannot consume a verdict signed by its own key",
         ));
     }
-    let verified = verify_review_record(envelope_bytes, expected_reviewer_pubkey)
+    let reviewer_hex = hex::encode(reviewer_bytes);
+    let verified = verify_review_record(envelope_bytes, &reviewer_hex)
         .map_err(|e| CiOpsError::new("invalid_signature", format!("verdict rejected: {e}")))?;
-    if verified.signer_key() == fixer_pubkey {
+    let verified_bytes = decode_pubkey_checked(verified.signer_key(), "verdict_signer")?;
+    if verified_bytes == fixer_bytes {
         return Err(CiOpsError::new(
             "forbidden_self_approve",
             "verdict signer matches review-fix signer",
         ));
     }
     let rec = verified.record();
-    if rec.ticket != expected_task_id || rec.head != expected_head {
+    let pr_i32 = i32::try_from(binding.pr)
+        .map_err(|_| CiOpsError::new("invalid_input", "PR number overflows i32"))?;
+    if rec.project != binding.project
+        || rec.repository != binding.repository
+        || rec.pr != pr_i32
+        || rec.revision != binding.revision
+        || rec.request_id != binding.handoff_operation_id
+        || rec.ticket != binding.task_id
+        || rec.head != binding.head
+    {
         return Err(CiOpsError::new(
             "stale_verdict",
-            "verdict ticket or head SHA does not match assigned work item",
+            "verdict project/repository/pr/revision/request_id/ticket/head does not match assigned work item",
         ));
     }
     Ok(VerifiedVerdict {
@@ -481,18 +604,43 @@ pub fn verify_consumed_verdict(
     })
 }
 
-fn redact_text(input: &str, literals: &[Vec<u8>]) -> String {
-    let mut out = input.to_owned();
-    for lit in literals {
-        if !lit.is_empty()
-            && let Ok(needle) = std::str::from_utf8(lit)
-        {
-            out = out.replace(needle, "[REDACTED]");
-        }
-    }
-    out = out
+fn strip_controls_for_matching(input: &str) -> String {
+    input
         .chars()
-        .filter(|c| !c.is_control() || *c == ' ')
+        .filter_map(|c| {
+            if c == '\r' || c == '\n' || c == '\t' {
+                Some(' ')
+            } else if c.is_control() {
+                None
+            } else {
+                Some(c)
+            }
+        })
+        .collect()
+}
+
+fn redact_text(input: &str, literals: &[Vec<u8>]) -> String {
+    let replace_all = |mut text: String| -> String {
+        for lit in literals {
+            if !lit.is_empty()
+                && let Ok(needle) = std::str::from_utf8(lit)
+            {
+                text = text.replace(needle, "[REDACTED]");
+                let stripped_needle = strip_controls_for_matching(needle);
+                if !stripped_needle.is_empty() && stripped_needle != needle {
+                    text = text.replace(&stripped_needle, "[REDACTED]");
+                }
+            }
+        }
+        text
+    };
+
+    // Match raw first, then strip control characters and match again so
+    // embedded control bytes (e.g. SUPER_SECRET\x01_TOKEN) cannot bypass redaction.
+    let raw_redacted = replace_all(input.to_owned());
+    let stripped = strip_controls_for_matching(&raw_redacted);
+    let out: String = replace_all(stripped)
+        .chars()
         .take(MAX_DETAIL_CHARS)
         .collect();
     let mut diags = Vec::new();
@@ -504,7 +652,7 @@ fn redact_text(input: &str, literals: &[Vec<u8>]) -> String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewFixContext {
     pub project: String,
     pub model: String,
@@ -516,13 +664,37 @@ pub struct ReviewFixContext {
     pub integrator_signer_ref: String,
     pub base_branch: String,
     pub max_retries: u32,
+    #[serde(default, skip_serializing)]
     pub redaction_literals: Vec<Vec<u8>>,
+}
+
+impl fmt::Debug for ReviewFixContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ReviewFixContext")
+            .field("project", &self.project)
+            .field("model", &self.model)
+            .field("args", &self.args)
+            .field("fixer_pubkey", &self.fixer_pubkey)
+            .field("reviewer_pubkey", &self.reviewer_pubkey)
+            .field("fixer_signer_ref", &self.fixer_signer_ref)
+            .field("reviewer_signer_ref", &self.reviewer_signer_ref)
+            .field("integrator_signer_ref", &self.integrator_signer_ref)
+            .field("base_branch", &self.base_branch)
+            .field("max_retries", &self.max_retries)
+            .field(
+                "redaction_literals",
+                &format_args!("[REDACTED; {} entries]", self.redaction_literals.len()),
+            )
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReviewFixWorkItem {
     pub snapshot: TicketSnapshot,
     pub handoff_operation_id: String,
+    pub repository: String,
+    pub revision: i32,
     pub artifact_head: String,
     pub branch: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -586,6 +758,7 @@ pub struct WorktreeHandle {
     pub path: PathBuf,
     pub branch: String,
     pub initial_head: String,
+    pub created_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -714,10 +887,18 @@ pub struct RetryAttemptKey {
     pub verdict_sha256: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Ord, PartialOrd)]
+pub enum RetryBucket {
+    #[default]
+    Fix,
+    ApproveDelivery,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RetryReservation {
     Reserved { attempt: u32 },
     AlreadyCompleted { attempt: u32, action: String },
+    InFlight { attempt: u32 },
     RetryCapExceeded { attempts_used: u32 },
 }
 
@@ -787,17 +968,43 @@ pub trait ReviewHandoffClient {
 
 pub trait RetryStateStore {
     fn reserve(&self, key: &RetryAttemptKey, now_secs: u64) -> CiResult<RetryReservation>;
+    fn reserve_in_bucket(
+        &self,
+        key: &RetryAttemptKey,
+        _bucket: RetryBucket,
+        now_secs: u64,
+    ) -> CiResult<RetryReservation> {
+        self.reserve(key, now_secs)
+    }
+    fn release_in_flight(&self, _key: &RetryAttemptKey, _now_secs: u64) -> CiResult<()> {
+        Ok(())
+    }
     fn complete(&self, key: &RetryAttemptKey, action: &str, now_secs: u64) -> CiResult<()>;
     fn record_failure(&self, key: &RetryAttemptKey, code: &str, now_secs: u64) -> CiResult<()>;
     fn attempts_used(&self, task_id: &str) -> u32;
 }
 
-type RetryRecordsMap = BTreeMap<RetryAttemptKey, (u32, Option<String>)>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum MemAttemptState {
+    InFlight,
+    Completed(String),
+    Failed,
+}
+
+#[derive(Clone, Debug)]
+struct MemAttemptEntry {
+    attempt: u32,
+    bucket: RetryBucket,
+    state: MemAttemptState,
+}
+
+type RetryCountersMap = BTreeMap<(String, RetryBucket), u32>;
+type RetryRecordsMap = BTreeMap<RetryAttemptKey, MemAttemptEntry>;
 
 /// In-memory `RetryStateStore` for deterministic unit and integration testing.
 pub struct InMemoryRetryStore {
     max_retries: u32,
-    state: RefCell<(BTreeMap<String, u32>, RetryRecordsMap)>,
+    state: RefCell<(RetryCountersMap, RetryRecordsMap)>,
 }
 
 impl InMemoryRetryStore {
@@ -810,40 +1017,118 @@ impl InMemoryRetryStore {
 }
 
 impl RetryStateStore for InMemoryRetryStore {
-    fn reserve(&self, key: &RetryAttemptKey, _now_secs: u64) -> CiResult<RetryReservation> {
+    fn reserve(&self, key: &RetryAttemptKey, now_secs: u64) -> CiResult<RetryReservation> {
+        self.reserve_in_bucket(key, RetryBucket::Fix, now_secs)
+    }
+
+    fn reserve_in_bucket(
+        &self,
+        key: &RetryAttemptKey,
+        bucket: RetryBucket,
+        _now_secs: u64,
+    ) -> CiResult<RetryReservation> {
         let mut st = self.state.borrow_mut();
-        if let Some((attempt, Some(action))) = st.1.get(key) {
-            return Ok(RetryReservation::AlreadyCompleted {
-                attempt: *attempt,
-                action: action.clone(),
-            });
+        if let Some(entry) = st.1.get(key) {
+            return match &entry.state {
+                MemAttemptState::Completed(action) => Ok(RetryReservation::AlreadyCompleted {
+                    attempt: entry.attempt,
+                    action: action.clone(),
+                }),
+                MemAttemptState::InFlight => Ok(RetryReservation::InFlight {
+                    attempt: entry.attempt,
+                }),
+                MemAttemptState::Failed => {
+                    let used = *st.0.get(&(key.task_id.clone(), bucket)).unwrap_or(&0);
+                    if used >= self.max_retries {
+                        return Ok(RetryReservation::RetryCapExceeded {
+                            attempts_used: used,
+                        });
+                    }
+                    let next = used + 1;
+                    st.0.insert((key.task_id.clone(), bucket), next);
+                    st.1.insert(
+                        key.clone(),
+                        MemAttemptEntry {
+                            attempt: next,
+                            bucket,
+                            state: MemAttemptState::InFlight,
+                        },
+                    );
+                    Ok(RetryReservation::Reserved { attempt: next })
+                }
+            };
         }
-        let used = *st.0.get(&key.task_id).unwrap_or(&0);
+        let used = *st.0.get(&(key.task_id.clone(), bucket)).unwrap_or(&0);
         if used >= self.max_retries {
             return Ok(RetryReservation::RetryCapExceeded {
                 attempts_used: used,
             });
         }
         let next = used + 1;
-        st.0.insert(key.task_id.clone(), next);
-        st.1.insert(key.clone(), (next, None));
+        st.0.insert((key.task_id.clone(), bucket), next);
+        st.1.insert(
+            key.clone(),
+            MemAttemptEntry {
+                attempt: next,
+                bucket,
+                state: MemAttemptState::InFlight,
+            },
+        );
         Ok(RetryReservation::Reserved { attempt: next })
+    }
+
+    fn release_in_flight(&self, key: &RetryAttemptKey, _now_secs: u64) -> CiResult<()> {
+        let mut st = self.state.borrow_mut();
+        let Some(entry) = st.1.get(key).cloned() else {
+            return Ok(());
+        };
+        if entry.state != MemAttemptState::InFlight {
+            return Err(CiOpsError::new(
+                "invalid_state",
+                "cannot release non-in-flight attempt",
+            ));
+        }
+        st.1.remove(key);
+        let counter_key = (key.task_id.clone(), entry.bucket);
+        if let Some(used) = st.0.get_mut(&counter_key) {
+            if *used <= 1 {
+                st.0.remove(&counter_key);
+            } else {
+                *used -= 1;
+            }
+        }
+        Ok(())
     }
 
     fn complete(&self, key: &RetryAttemptKey, action: &str, _now_secs: u64) -> CiResult<()> {
         let mut st = self.state.borrow_mut();
         if let Some(entry) = st.1.get_mut(key) {
-            entry.1 = Some(action.to_owned());
+            entry.state = MemAttemptState::Completed(action.to_owned());
         }
         Ok(())
     }
 
-    fn record_failure(&self, _key: &RetryAttemptKey, _code: &str, _now_secs: u64) -> CiResult<()> {
+    fn record_failure(&self, key: &RetryAttemptKey, _code: &str, _now_secs: u64) -> CiResult<()> {
+        let mut st = self.state.borrow_mut();
+        if let Some(entry) = st.1.get_mut(key) {
+            if matches!(entry.state, MemAttemptState::Completed(_)) {
+                return Err(CiOpsError::new(
+                    "invalid_state",
+                    "cannot record failure on completed attempt",
+                ));
+            }
+            entry.state = MemAttemptState::Failed;
+        }
         Ok(())
     }
 
     fn attempts_used(&self, task_id: &str) -> u32 {
-        *self.state.borrow().0.get(task_id).unwrap_or(&0)
+        *self
+            .state
+            .borrow()
+            .0
+            .get(&(task_id.to_owned(), RetryBucket::Fix))
+            .unwrap_or(&0)
     }
 }
 
@@ -882,8 +1167,51 @@ fn validate_ontology_result(res: &OntologyReconcileResult) -> CiResult<()> {
     Ok(())
 }
 
-fn cleanup_and_check(wt_mgr: &dyn WorktreeManager, wt: &WorktreeHandle) -> CiResult<()> {
-    wt_mgr.cleanup_worktree(wt)
+struct WorktreeGuard<'a> {
+    wt_mgr: &'a dyn WorktreeManager,
+    wt: WorktreeHandle,
+    cleaned: bool,
+}
+
+impl<'a> WorktreeGuard<'a> {
+    fn new(wt_mgr: &'a dyn WorktreeManager, wt: WorktreeHandle) -> Self {
+        Self {
+            wt_mgr,
+            wt,
+            cleaned: false,
+        }
+    }
+
+    fn handle(&self) -> &WorktreeHandle {
+        &self.wt
+    }
+
+    fn cleanup(&mut self) -> CiResult<()> {
+        if self.cleaned {
+            return Ok(());
+        }
+        self.cleaned = true;
+        self.wt_mgr.cleanup_worktree(&self.wt)
+    }
+}
+
+impl Drop for WorktreeGuard<'_> {
+    fn drop(&mut self) {
+        if !self.cleaned {
+            self.cleaned = true;
+            let _ = self.wt_mgr.cleanup_worktree(&self.wt);
+        }
+    }
+}
+
+fn check_cancelled(cancelled: &mut dyn FnMut() -> bool, stage: &str) -> CiResult<()> {
+    if cancelled() {
+        return Err(CiOpsError::retryable(
+            "cancelled",
+            format!("review-fix tick cancelled before {stage}"),
+        ));
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -904,9 +1232,28 @@ fn run_request_changes(
     retries: &dyn RetryStateStore,
     cancelled: &mut dyn FnMut() -> bool,
 ) -> CiResult<ReviewFixOutcome> {
-    let prompt = render_review_fix_prompt(item, record, &ctx.redaction_literals)?;
-    let wt = wt_mgr.create_worktree(&item.snapshot.task_id, &item.artifact_head, &item.branch)?;
+    if let Err(e) = check_cancelled(cancelled, "worktree creation") {
+        let _ = retries.record_failure(key, &e.code, item.now_secs);
+        return Err(e);
+    }
+    let prompt = match render_review_fix_prompt(item, record, &ctx.redaction_literals) {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = retries.record_failure(key, &e.code, item.now_secs);
+            return Err(e);
+        }
+    };
+    let wt = match wt_mgr.create_worktree(&item.snapshot.task_id, &item.artifact_head, &item.branch)
+    {
+        Ok(wt) => wt,
+        Err(e) => {
+            let _ = retries.record_failure(key, &e.code, item.now_secs);
+            return Err(e);
+        }
+    };
+    let mut guard = WorktreeGuard::new(wt_mgr, wt);
     let result = (|| -> CiResult<ReviewFixOutcome> {
+        let wt = guard.handle();
         let delivery_id = format!(
             "rf-{}-{}-{attempt}",
             item.snapshot.task_id,
@@ -923,24 +1270,27 @@ fn run_request_changes(
                 env_refs: BTreeMap::new(),
             })
             .map_err(|e| CiOpsError::new("harness_error", e.message))?;
-        let applied = fixer.apply_fix(&plan, &wt, &prompt, cancelled)?;
+        let applied = fixer.apply_fix(&plan, wt, &prompt, cancelled)?;
+        check_cancelled(cancelled, "head verification")?;
         if !is_sha1_hex(&applied.new_head) || applied.new_head == item.artifact_head {
             return Err(CiOpsError::new(
                 "invalid_fix_head",
                 "fix executor must produce a new 40-hex commit SHA",
             ));
         }
-        let verified_head = wt_mgr.verify_clean_head(&wt)?;
+        let verified_head = wt_mgr.verify_clean_head(wt)?;
         if verified_head != applied.new_head {
             return Err(CiOpsError::new(
                 "dirty_fix_head",
                 "verified worktree HEAD does not match applied fix commit",
             ));
         }
-        let onto = ontology.reconcile(&wt, item)?;
+        check_cancelled(cancelled, "ontology reconciliation")?;
+        let onto = ontology.reconcile(wt, item)?;
         validate_ontology_result(&onto)?;
 
-        let ver = verifier.verify(&wt, item)?;
+        check_cancelled(cancelled, "verification")?;
+        let ver = verifier.verify(wt, item)?;
         if !ver.passed {
             let safe = redact_text(&ver.summary, &ctx.redaction_literals);
             retries.record_failure(key, "verification_failed", item.now_secs)?;
@@ -955,7 +1305,9 @@ fn run_request_changes(
                 worktree_cleaned: false,
             });
         }
-        broker.push_branch(&wt, &item.branch, &verified_head)?;
+        check_cancelled(cancelled, "branch push")?;
+        broker.push_branch(wt, &item.branch, &verified_head)?;
+        check_cancelled(cancelled, "PR upsert")?;
         let pr = broker.upsert_pr(
             item,
             &item.branch,
@@ -963,6 +1315,13 @@ fn run_request_changes(
             &format!("fix({}): address review findings", item.snapshot.task_id),
             &redact_text(&applied.summary, &ctx.redaction_literals),
         )?;
+        if pr.head != verified_head {
+            return Err(CiOpsError::new(
+                "pr_head_mismatch",
+                "broker returned PR head different from verified fix commit",
+            ));
+        }
+        check_cancelled(cancelled, "review resubmission")?;
         let resubmit_op = handoff.resubmit_for_review(
             &item.snapshot.task_id,
             &item.handoff_operation_id,
@@ -982,7 +1341,7 @@ fn run_request_changes(
         })
     })();
 
-    let cleanup_res = cleanup_and_check(wt_mgr, &wt);
+    let cleanup_res = guard.cleanup();
     let mut outcome = match result {
         Ok(o) => o,
         Err(e) => {
@@ -1022,10 +1381,25 @@ fn run_approved_delivery_prep(
     broker: &dyn PrBrokerClient,
     handoff: &dyn ReviewHandoffClient,
     retries: &dyn RetryStateStore,
+    cancelled: &mut dyn FnMut() -> bool,
 ) -> CiResult<ReviewFixOutcome> {
-    let wt = wt_mgr.create_worktree(&item.snapshot.task_id, &item.artifact_head, &item.branch)?;
+    if let Err(e) = check_cancelled(cancelled, "worktree creation") {
+        let _ = retries.record_failure(key, &e.code, item.now_secs);
+        return Err(e);
+    }
+    let wt = match wt_mgr.create_worktree(&item.snapshot.task_id, &item.artifact_head, &item.branch)
+    {
+        Ok(wt) => wt,
+        Err(e) => {
+            let _ = retries.record_failure(key, &e.code, item.now_secs);
+            return Err(e);
+        }
+    };
+    let mut guard = WorktreeGuard::new(wt_mgr, wt);
     let result = (|| -> CiResult<ReviewFixOutcome> {
-        let rebased_head = match wt_mgr.rebase_onto(&wt, &ctx.base_branch) {
+        let wt = guard.handle();
+        check_cancelled(cancelled, "rebase")?;
+        let rebased_head = match wt_mgr.rebase_onto(wt, &ctx.base_branch) {
             Ok(h) => h,
             Err(e) if e.code == "rebase_conflict" => {
                 let safe = redact_text(&e.message, &ctx.redaction_literals);
@@ -1043,7 +1417,7 @@ fn run_approved_delivery_prep(
             }
             Err(e) => return Err(e),
         };
-        let verified_head = wt_mgr.verify_clean_head(&wt)?;
+        let verified_head = wt_mgr.verify_clean_head(wt)?;
         if verified_head != rebased_head {
             return Err(CiOpsError::new(
                 "dirty_rebase_head",
@@ -1051,10 +1425,12 @@ fn run_approved_delivery_prep(
             ));
         }
 
-        let onto = ontology.reconcile(&wt, item)?;
+        check_cancelled(cancelled, "ontology reconciliation")?;
+        let onto = ontology.reconcile(wt, item)?;
         validate_ontology_result(&onto)?;
 
-        let ver = verifier.verify(&wt, item)?;
+        check_cancelled(cancelled, "verification")?;
+        let ver = verifier.verify(wt, item)?;
         if !ver.passed {
             let safe = redact_text(&ver.summary, &ctx.redaction_literals);
             retries.record_failure(key, "verification_failed", item.now_secs)?;
@@ -1070,7 +1446,9 @@ fn run_approved_delivery_prep(
             });
         }
 
-        broker.push_branch(&wt, &item.branch, &verified_head)?;
+        check_cancelled(cancelled, "branch push")?;
+        broker.push_branch(wt, &item.branch, &verified_head)?;
+        check_cancelled(cancelled, "PR upsert")?;
         let pr = broker.upsert_pr(
             item,
             &item.branch,
@@ -1078,10 +1456,17 @@ fn run_approved_delivery_prep(
             &format!("feat({}): prepared for integrator merge", item.snapshot.task_id),
             "Prepared by Review-Fix agent; final squash-merge routed to Detached-Review Integrator.",
         )?;
+        if pr.head != verified_head {
+            return Err(CiOpsError::new(
+                "pr_head_mismatch",
+                "broker returned PR head different from verified commit",
+            ));
+        }
 
         // Per AAF-01 Section 3.3 / 3.4: if rebase altered HEAD, acceptance is
         // invalidated and a fresh independent review on the new SHA is mandatory.
         if verified_head != item.artifact_head {
+            check_cancelled(cancelled, "re-review resubmission")?;
             let resubmit_op = handoff.resubmit_for_review(
                 &item.snapshot.task_id,
                 &item.handoff_operation_id,
@@ -1100,11 +1485,14 @@ fn run_approved_delivery_prep(
             });
         }
 
+        check_cancelled(cancelled, "required CI check")?;
         let ci = broker.check_required_ci(pr.pr_number, &verified_head)?;
         if ci.required_checks.is_empty()
             || ci.state != CiCheckState::Passed
             || ci.head != verified_head
         {
+            // B6: release the InFlight reservation without consuming retry budget.
+            retries.release_in_flight(key, item.now_secs)?;
             return Ok(ReviewFixOutcome::BlockedOnCi {
                 pr_number: pr.pr_number,
                 head: verified_head,
@@ -1137,7 +1525,7 @@ fn run_approved_delivery_prep(
         })
     })();
 
-    let cleanup_res = cleanup_and_check(wt_mgr, &wt);
+    let cleanup_res = guard.cleanup();
     let mut outcome = match result {
         Ok(o) => o,
         Err(e) => {
@@ -1170,9 +1558,39 @@ fn run_approved_delivery_prep(
     Ok(outcome)
 }
 
+fn redact_error(err: CiOpsError, literals: &[Vec<u8>]) -> CiOpsError {
+    CiOpsError {
+        code: err.code,
+        message: redact_text(&err.message, literals),
+        retryable: err.retryable,
+    }
+}
+
 /// Execute one deterministic Review-Fix listener tick for an assigned work item.
 #[allow(clippy::too_many_arguments)]
 pub fn run_review_fix_tick(
+    ctx: &ReviewFixContext,
+    harness: &dyn HarnessPlugin,
+    grants: &[(String, String, Vec<String>)],
+    item: &ReviewFixWorkItem,
+    wt_mgr: &dyn WorktreeManager,
+    fixer: &dyn FixExecutor,
+    ontology: &dyn OntologyReconciler,
+    verifier: &dyn VerificationRunner,
+    broker: &dyn PrBrokerClient,
+    handoff: &dyn ReviewHandoffClient,
+    retries: &dyn RetryStateStore,
+    cancelled: &mut dyn FnMut() -> bool,
+) -> CiResult<ReviewFixOutcome> {
+    run_review_fix_tick_inner(
+        ctx, harness, grants, item, wt_mgr, fixer, ontology, verifier, broker, handoff, retries,
+        cancelled,
+    )
+    .map_err(|e| redact_error(e, &ctx.redaction_literals))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_review_fix_tick_inner(
     ctx: &ReviewFixContext,
     harness: &dyn HarnessPlugin,
     grants: &[(String, String, Vec<String>)],
@@ -1193,31 +1611,96 @@ pub fn run_review_fix_tick(
         &ctx.integrator_signer_ref,
     )?;
     validate_review_fix_grant_boundary(grants)?;
-    match classify_ticket_ownership(&item.snapshot) {
-        TicketOwnership::OwnedByReviewFix { .. } => {}
-        TicketOwnership::NotOwned { owner_role } => {
-            return Err(CiOpsError::new(
-                "not_owned_by_review_fix",
-                format!("ticket belongs to role '{owner_role}', not review-fix"),
-            ));
-        }
-    }
+
     if !is_sha1_hex(&item.artifact_head) {
         return Err(CiOpsError::new(
             "invalid_input",
             "artifact_head must be 40-hex SHA",
         ));
     }
+    let pr_number = item.pr_number.ok_or_else(|| {
+        CiOpsError::new(
+            "invalid_input",
+            "work item must include pr_number for verdict binding",
+        )
+    })?;
+    if pr_number == 0 || item.revision <= 0 || item.repository.trim().is_empty() {
+        return Err(CiOpsError::new(
+            "invalid_input",
+            "work item must include valid repository, positive revision, and positive pr_number",
+        ));
+    }
+
+    let binding = ExpectedVerdictBinding {
+        project: &ctx.project,
+        repository: &item.repository,
+        pr: pr_number,
+        revision: item.revision,
+        handoff_operation_id: &item.handoff_operation_id,
+        task_id: &item.snapshot.task_id,
+        head: &item.artifact_head,
+    };
     let verified = verify_consumed_verdict(
         &item.signed_verdict_envelope,
         &ctx.reviewer_pubkey,
         &ctx.fixer_pubkey,
-        &item.snapshot.task_id,
-        &item.artifact_head,
+        &binding,
     )?;
     if !is_sha256_hex(&verified.record_sha256) {
         return Err(CiOpsError::new("invalid_digest", "invalid verdict digest"));
     }
+
+    // B4: Enforce strict (state, requeue_reason, verdict) matching.
+    let bucket = match (
+        item.snapshot.state.as_str(),
+        item.snapshot.requeue_reason,
+        verified.record.verdict,
+    ) {
+        ("accepted", None, Verdict::Approved) => RetryBucket::ApproveDelivery,
+        ("accepted", _, _) => {
+            return Err(CiOpsError::new(
+                "verdict_state_mismatch",
+                "accepted delivery prep requires an APPROVED verdict with no requeue_reason",
+            ));
+        }
+        ("requeued", Some(RequeueReason::ChangesRequested), Verdict::Approved) => {
+            return Err(CiOpsError::new(
+                "verdict_state_mismatch",
+                "changes_requested requeue cannot consume an APPROVED verdict",
+            ));
+        }
+        ("requeued", Some(RequeueReason::AcceptanceInvalidated), Verdict::Approved) => {
+            return Err(CiOpsError::new(
+                "stale_verdict",
+                "acceptance_invalidated requires fresh fix and re-review; stale APPROVED verdict cannot be promoted",
+            ));
+        }
+        ("requeued", None, Verdict::Approved) => {
+            return Err(CiOpsError::new(
+                "verdict_state_mismatch",
+                "requeued ticket cannot promote an APPROVED verdict",
+            ));
+        }
+        ("requeued", _, _) => match classify_ticket_ownership(&item.snapshot) {
+            TicketOwnership::OwnedByReviewFix { .. } => RetryBucket::Fix,
+            TicketOwnership::NotOwned { owner_role } => {
+                return Err(CiOpsError::new(
+                    "not_owned_by_review_fix",
+                    format!("ticket belongs to role '{owner_role}', not review-fix"),
+                ));
+            }
+        },
+        _ => {
+            let owner_role = match classify_ticket_ownership(&item.snapshot) {
+                TicketOwnership::NotOwned { owner_role } => owner_role,
+                TicketOwnership::OwnedByReviewFix { .. } => "review-fix",
+            };
+            return Err(CiOpsError::new(
+                "not_owned_by_review_fix",
+                format!("ticket belongs to role '{owner_role}', not review-fix"),
+            ));
+        }
+    };
 
     let key = RetryAttemptKey {
         task_id: item.snapshot.task_id.clone(),
@@ -1225,12 +1708,21 @@ pub fn run_review_fix_tick(
         artifact_head: item.artifact_head.clone(),
         verdict_sha256: verified.record_sha256.clone(),
     };
-    let attempt = match retries.reserve(&key, item.now_secs)? {
+    let attempt = match retries.reserve_in_bucket(&key, bucket, item.now_secs)? {
         RetryReservation::AlreadyCompleted { attempt, action } => {
             return Ok(ReviewFixOutcome::Replayed {
                 attempt,
                 previous_action: action,
             });
+        }
+        RetryReservation::InFlight { attempt } => {
+            return Err(CiOpsError::retryable(
+                "attempt_in_flight",
+                format!(
+                    "review-fix attempt {attempt} is already in flight for task {}",
+                    item.snapshot.task_id
+                ),
+            ));
         }
         RetryReservation::RetryCapExceeded { attempts_used } => {
             let detail = format!(
@@ -1281,6 +1773,7 @@ pub fn run_review_fix_tick(
             broker,
             handoff,
             retries,
+            cancelled,
         ),
         Verdict::Inconclusive | Verdict::ExecutionFailure => {
             let detail = redact_text(
@@ -1306,19 +1799,50 @@ pub fn run_review_fix_tick(
 pub struct LocalGitWorktreeManager {
     repo_root: PathBuf,
     worktree_root: PathBuf,
+    protected_branches: BTreeSet<String>,
 }
 
 impl LocalGitWorktreeManager {
     pub fn new(repo_root: PathBuf, worktree_root: PathBuf) -> CiResult<Self> {
+        Self::with_base_branch(repo_root, worktree_root, "origin/main")
+    }
+
+    pub fn with_base_branch(
+        repo_root: PathBuf,
+        worktree_root: PathBuf,
+        base_branch: &str,
+    ) -> CiResult<Self> {
         let canonical = repo_root
             .canonicalize()
             .map_err(|_| CiOpsError::new("invalid_input", "repo_root does not exist"))?;
         fs::create_dir_all(&worktree_root)?;
         let wt_root = worktree_root.canonicalize()?;
+        let mut protected_branches = BTreeSet::new();
+        for name in [
+            "main",
+            "master",
+            "HEAD",
+            "refs/heads/main",
+            "refs/heads/master",
+        ] {
+            protected_branches.insert(name.to_owned());
+        }
+        protected_branches.insert(base_branch.to_owned());
+        if let Some((_, short)) = base_branch.split_once('/') {
+            protected_branches.insert(short.to_owned());
+            protected_branches.insert(format!("refs/heads/{short}"));
+        }
         Ok(Self {
             repo_root: canonical,
             worktree_root: wt_root,
+            protected_branches,
         })
+    }
+
+    fn is_protected_branch(&self, branch: &str) -> bool {
+        self.protected_branches.contains(branch)
+            || branch.starts_with("origin/")
+            || branch.starts_with("refs/remotes/")
     }
 
     fn git_env() -> BTreeMap<String, String> {
@@ -1343,7 +1867,7 @@ impl LocalGitWorktreeManager {
         env
     }
 
-    fn run_git(&self, cwd: &Path, args: &[&str]) -> CiResult<String> {
+    fn run_git_raw(&self, cwd: &Path, args: &[&str]) -> CiResult<(i32, String, String)> {
         let env = Self::git_env();
         let arg_vec: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
         let opts = ProcessOptions {
@@ -1352,16 +1876,32 @@ impl LocalGitWorktreeManager {
             clear_env: true,
             stdin: None,
             timeout: Duration::from_secs(60),
+            cancel_grace: Duration::from_secs(5),
             max_output_bytes: 256 * 1024,
         };
         let out = run_with_deadline("git", &arg_vec, &opts, None)?;
-        if out.timed_out || out.cancelled || out.truncated || out.status != 0 {
+        if out.timed_out || out.cancelled || out.truncated {
             return Err(CiOpsError::new(
                 "git_failed",
-                format!("git {} failed (status {})", args.join(" "), out.status),
+                format!("git {} did not complete cleanly", args.join(" ")),
             ));
         }
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        Ok((
+            out.status,
+            String::from_utf8_lossy(&out.stdout).trim().to_owned(),
+            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
+        ))
+    }
+
+    fn run_git(&self, cwd: &Path, args: &[&str]) -> CiResult<String> {
+        let (status, stdout, _stderr) = self.run_git_raw(cwd, args)?;
+        if status != 0 {
+            return Err(CiOpsError::new(
+                "git_failed",
+                format!("git {} failed (status {status})", args.join(" ")),
+            ));
+        }
+        Ok(stdout)
     }
 }
 
@@ -1373,19 +1913,40 @@ impl WorktreeManager for LocalGitWorktreeManager {
                 "invalid head or branch ref",
             ));
         }
+        if self.is_protected_branch(branch) {
+            return Err(CiOpsError::new(
+                "invalid_input",
+                format!("refusing to use protected or base branch '{branch}'"),
+            ));
+        }
         let slug = sha256_hex(format!("{task_id}:{branch}:{head}").as_bytes());
         let wt_path = self.worktree_root.join(format!("rf-{}", &slug[..16]));
         let wt_str = wt_path
             .to_str()
             .ok_or_else(|| CiOpsError::new("invalid_input", "worktree path is not valid UTF-8"))?;
+
+        // S1: reclaim stale leftover directory from a previous crashed run.
+        if wt_path.exists() {
+            let _ = self.run_git(&self.repo_root, &["worktree", "remove", "--force", wt_str]);
+            if wt_path.exists() {
+                fs::remove_dir_all(&wt_path)?;
+            }
+            let _ = self.run_git(&self.repo_root, &["worktree", "prune"]);
+        }
+
+        // B7: create a unique rf/* branch with lowercase -b (never -B),
+        // so pre-existing local branches with unpushed commits can never be reset or deleted.
+        let nonce = &Uuid::new_v4().simple().to_string()[..10];
+        let created_branch = format!("rf/{}-{nonce}", &slug[..12]);
         self.run_git(
             &self.repo_root,
-            &["worktree", "add", "-B", branch, wt_str, head],
+            &["worktree", "add", "-b", &created_branch, wt_str, head],
         )?;
         Ok(WorktreeHandle {
             path: wt_path,
             branch: branch.to_owned(),
             initial_head: head.to_owned(),
+            created_branch: Some(created_branch),
         })
     }
 
@@ -1393,11 +1954,68 @@ impl WorktreeManager for LocalGitWorktreeManager {
         if !is_valid_git_ref(base_ref) {
             return Err(CiOpsError::new("invalid_input", "invalid base_ref"));
         }
-        if let Err(_e) = self.run_git(&wt.path, &["rebase", base_ref]) {
-            let _ = self.run_git(&wt.path, &["rebase", "--abort"]);
+        // B8: refresh remote-tracking base_ref before rebasing (works even on single-branch clones).
+        if let Some((remote, remote_branch)) = base_ref.split_once('/')
+            && !remote.is_empty()
+            && !remote_branch.is_empty()
+            && remote != "refs"
+        {
+            let refspec =
+                format!("+refs/heads/{remote_branch}:refs/remotes/{remote}/{remote_branch}");
+            let (status, _out, stderr) =
+                self.run_git_raw(&wt.path, &["fetch", "--no-tags", remote, &refspec])?;
+            if status != 0 {
+                return Err(CiOpsError::retryable(
+                    "git_fetch_failed",
+                    format!(
+                        "git fetch {remote} {remote_branch} failed (status {status}): {}",
+                        stderr.chars().take(240).collect::<String>()
+                    ),
+                ));
+            }
+        }
+        // S6: verify base_ref exists before attempting rebase so missing refs are not mislabelled.
+        let (verify_status, _out, _err) =
+            self.run_git_raw(&wt.path, &["rev-parse", "--verify", base_ref])?;
+        if verify_status != 0 {
             return Err(CiOpsError::new(
-                "rebase_conflict",
-                format!("rebase onto {base_ref} conflicted and was aborted"),
+                "invalid_base_ref",
+                format!("base ref '{base_ref}' does not exist"),
+            ));
+        }
+
+        let (status, stdout, stderr) = self.run_git_raw(&wt.path, &["rebase", base_ref])?;
+        if status != 0 {
+            let unmerged = self
+                .run_git_raw(&wt.path, &["diff", "--name-only", "--diff-filter=U"])
+                .ok()
+                .is_some_and(|(s, o, _)| s == 0 && !o.is_empty());
+            let rebase_dir_exists = self
+                .run_git_raw(&wt.path, &["rev-parse", "--git-path", "rebase-merge"])
+                .ok()
+                .is_some_and(|(s, p, _)| s == 0 && Path::new(&p).exists())
+                || self
+                    .run_git_raw(&wt.path, &["rev-parse", "--git-path", "rebase-apply"])
+                    .ok()
+                    .is_some_and(|(s, p, _)| s == 0 && Path::new(&p).exists());
+            let looks_like_conflict = unmerged
+                || rebase_dir_exists
+                || stdout.contains("CONFLICT")
+                || stderr.contains("CONFLICT")
+                || stderr.contains("could not apply");
+            let _ = self.run_git(&wt.path, &["rebase", "--abort"]);
+            if looks_like_conflict {
+                return Err(CiOpsError::new(
+                    "rebase_conflict",
+                    format!("rebase onto {base_ref} conflicted and was aborted"),
+                ));
+            }
+            return Err(CiOpsError::new(
+                "git_rebase_failed",
+                format!(
+                    "rebase onto {base_ref} failed (status {status}): {}",
+                    stderr.chars().take(240).collect::<String>()
+                ),
             ));
         }
         self.run_git(&wt.path, &["rev-parse", "--verify", "HEAD"])
@@ -1419,7 +2037,266 @@ impl WorktreeManager for LocalGitWorktreeManager {
             fs::remove_dir_all(&wt.path)?;
         }
         let _ = self.run_git(&self.repo_root, &["worktree", "prune"]);
-        let _ = self.run_git(&self.repo_root, &["branch", "-D", &wt.branch]);
+        // B7: delete ONLY the unique branch actually created by create_worktree.
+        if let Some(ref created) = wt.created_branch
+            && !self.is_protected_branch(created)
+        {
+            let _ = self.run_git(&self.repo_root, &["branch", "-D", created]);
+        }
         Ok(())
+    }
+}
+
+fn safe_subprocess_env(extra: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    let mut env = BTreeMap::new();
+    for key in ["PATH", "HOME", "USER", "LANG", "TMPDIR", "CARGO_TARGET_DIR"] {
+        if let Ok(v) = std::env::var(key) {
+            env.insert(key.to_owned(), v);
+        }
+    }
+    env.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
+    env.insert("GIT_CONFIG_GLOBAL".into(), "/dev/null".into());
+    for (k, v) in extra {
+        env.insert(k.clone(), v.clone());
+    }
+    env
+}
+
+/// Real subprocess-backed `FixExecutor` invoking the resolved harness plan
+/// (or explicit override executable) inside the isolated worktree with
+/// allowlisted env vars, timeout, cancellation polling, and redacted output.
+pub struct ProcessFixExecutor {
+    pub executable_override: Option<String>,
+    pub timeout: Duration,
+    pub redaction_literals: Vec<Vec<u8>>,
+    pub extra_env: BTreeMap<String, String>,
+}
+
+impl FixExecutor for ProcessFixExecutor {
+    fn apply_fix(
+        &self,
+        plan: &tixology_plugin_sdk::LaunchPlan,
+        wt: &WorktreeHandle,
+        prompt: &str,
+        cancelled: &mut dyn FnMut() -> bool,
+    ) -> CiResult<FixApplyResult> {
+        let exe = self
+            .executable_override
+            .as_deref()
+            .unwrap_or(&plan.executable);
+        if exe.trim().is_empty() {
+            return Err(CiOpsError::new(
+                "harness_unavailable",
+                "no fixer executable configured",
+            ));
+        }
+        let env = safe_subprocess_env(&self.extra_env);
+        let opts = ProcessOptions {
+            cwd: Some(&wt.path),
+            env: Some(&env),
+            clear_env: true,
+            stdin: Some(prompt.as_bytes()),
+            timeout: self.timeout,
+            cancel_grace: Duration::from_secs(5),
+            max_output_bytes: 512 * 1024,
+        };
+        let out = run_with_deadline(exe, &plan.args, &opts, Some(cancelled))?;
+        if out.cancelled {
+            return Err(CiOpsError::retryable("cancelled", "fix executor cancelled"));
+        }
+        if out.timed_out {
+            return Err(CiOpsError::retryable("timeout", "fix executor timed out"));
+        }
+        if out.status != 0 {
+            let err_text = redact_text(
+                &String::from_utf8_lossy(&out.stderr),
+                &self.redaction_literals,
+            );
+            return Err(CiOpsError::new(
+                "harness_failed",
+                format!("fix executor failed (status {}): {err_text}", out.status),
+            ));
+        }
+        let rev_args = vec!["rev-parse".into(), "--verify".into(), "HEAD".into()];
+        let rev_opts = ProcessOptions {
+            cwd: Some(&wt.path),
+            env: Some(&env),
+            clear_env: true,
+            stdin: None,
+            timeout: Duration::from_secs(15),
+            cancel_grace: Duration::from_secs(5),
+            max_output_bytes: 4096,
+        };
+        let rev_out = run_with_deadline("git", &rev_args, &rev_opts, None)?;
+        if rev_out.status != 0 {
+            return Err(CiOpsError::new(
+                "git_failed",
+                "failed to read worktree HEAD after fix execution",
+            ));
+        }
+        let new_head = String::from_utf8_lossy(&rev_out.stdout).trim().to_owned();
+        let summary = redact_text(
+            &String::from_utf8_lossy(&out.stdout),
+            &self.redaction_literals,
+        );
+        Ok(FixApplyResult {
+            new_head,
+            summary: if summary.is_empty() {
+                "Fix applied".into()
+            } else {
+                summary
+            },
+        })
+    }
+}
+
+/// Real argv-based `VerificationRunner` executing the configured check command
+/// inside the isolated worktree without shell interpolation.
+pub struct CommandVerificationRunner {
+    pub command: Option<Vec<String>>,
+    pub timeout: Duration,
+    pub redaction_literals: Vec<Vec<u8>>,
+}
+
+impl VerificationRunner for CommandVerificationRunner {
+    fn verify(
+        &self,
+        wt: &WorktreeHandle,
+        _item: &ReviewFixWorkItem,
+    ) -> CiResult<VerificationOutcome> {
+        let Some(ref argv) = self.command else {
+            return Err(CiOpsError::new(
+                "verification_unconfigured",
+                "no verification command configured for review-fix tick",
+            ));
+        };
+        let Some((prog, args)) = argv.split_first() else {
+            return Err(CiOpsError::new(
+                "verification_unconfigured",
+                "verification command must not be empty",
+            ));
+        };
+        let env = safe_subprocess_env(&BTreeMap::new());
+        let opts = ProcessOptions {
+            cwd: Some(&wt.path),
+            env: Some(&env),
+            clear_env: true,
+            stdin: None,
+            timeout: self.timeout,
+            cancel_grace: Duration::from_secs(5),
+            max_output_bytes: 512 * 1024,
+        };
+        let out = run_with_deadline(prog, args, &opts, None)?;
+        let passed = out.status == 0 && !out.timed_out && !out.cancelled && !out.truncated;
+        let detail = if passed {
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        } else {
+            format!(
+                "exit {}: {}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            )
+        };
+        Ok(VerificationOutcome {
+            passed,
+            summary: redact_text(&detail, &self.redaction_literals),
+        })
+    }
+}
+
+/// Count non-comment, non-blank Turtle lines across `docs/ontology/{specification,history}/*.ttl`
+/// as a fast conservative statement-budget upper bound (overridable by the check command).
+pub fn count_ontology_statements(repo_root: &Path) -> usize {
+    let mut total = 0usize;
+    for sub in ["specification", "history"] {
+        let dir = repo_root.join("docs/ontology").join(sub);
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("ttl") {
+                continue;
+            }
+            if let Ok(text) = fs::read_to_string(path) {
+                total += text
+                    .lines()
+                    .filter(|l| {
+                        let t = l.trim();
+                        !t.is_empty() && !t.starts_with('#') && !t.starts_with("@prefix")
+                    })
+                    .count();
+            }
+        }
+    }
+    total
+}
+
+/// Real argv-based `OntologyReconciler` running `repository_ontology` and
+/// optional Lean drift verification inside the isolated worktree.
+pub struct CommandOntologyReconciler {
+    pub ontology_command: Option<Vec<String>>,
+    pub lean_drift_command: Option<Vec<String>>,
+    pub timeout: Duration,
+    pub redaction_literals: Vec<Vec<u8>>,
+}
+
+impl OntologyReconciler for CommandOntologyReconciler {
+    fn reconcile(
+        &self,
+        wt: &WorktreeHandle,
+        _item: &ReviewFixWorkItem,
+    ) -> CiResult<OntologyReconcileResult> {
+        let Some(ref onto_argv) = self.ontology_command else {
+            return Err(CiOpsError::new(
+                "ontology_unconfigured",
+                "no ontology check command configured for review-fix tick",
+            ));
+        };
+        let Some((prog, args)) = onto_argv.split_first() else {
+            return Err(CiOpsError::new(
+                "ontology_unconfigured",
+                "ontology check command must not be empty",
+            ));
+        };
+        let env = safe_subprocess_env(&BTreeMap::new());
+        let opts = ProcessOptions {
+            cwd: Some(&wt.path),
+            env: Some(&env),
+            clear_env: true,
+            stdin: None,
+            timeout: self.timeout,
+            cancel_grace: Duration::from_secs(5),
+            max_output_bytes: 512 * 1024,
+        };
+        let onto_out = run_with_deadline(prog, args, &opts, None)?;
+        let repository_ontology_passed = onto_out.status == 0
+            && !onto_out.timed_out
+            && !onto_out.cancelled
+            && !onto_out.truncated;
+
+        let lean_drift_passed = if let Some(ref lean_argv) = self.lean_drift_command {
+            let Some((lprog, largs)) = lean_argv.split_first() else {
+                return Err(CiOpsError::new(
+                    "ontology_unconfigured",
+                    "lean drift command must not be empty",
+                ));
+            };
+            let lean_out = run_with_deadline(lprog, largs, &opts, None)?;
+            lean_out.status == 0
+                && !lean_out.timed_out
+                && !lean_out.cancelled
+                && !lean_out.truncated
+        } else {
+            true
+        };
+
+        let statement_count = count_ontology_statements(&wt.path);
+        Ok(OntologyReconcileResult {
+            statement_count,
+            repository_ontology_passed,
+            lean_drift_passed,
+            spec_proposals: Vec::new(),
+        })
     }
 }
