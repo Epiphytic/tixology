@@ -202,7 +202,7 @@ conformance-native:
 	python3 -B qa/test_turn_parity.py --tix-bin "$$out/tix"; \
 	python3 -B qa/test_rcp08_parity.py --tix-bin "$$out/tix"; \
 	PYTHONPATH=crates/native/scripts python3 -B qa/test_turn_runtime_hosts.py --host native --tix-bin "$$out/tix" --native "$$out/tixology-native"; \
-	PYTHONPATH=crates/native/scripts python3 -B qa/test_rcp08_hosts.py --host native --tix-bin "$$out/tix" --native "$$out/tixology-native"
+	PYTHONPATH=crates/native/scripts python3 -B qa/test_rcp08_hosts.py --host native --tix-bin "$$out/tix" --native "$$out/tixology-native"; \
 	PYTHONPATH=crates/native/scripts python3 -B qa/test_rcp13_review_listener_hosts.py --host native --tix-bin "$$out/tix" --native "$$out/tixology-native"
 	python3 qa/deployment.py native
 	PYTHONPATH=crates/native/scripts python3 -B qa/iam_requests.py --host sqlite
@@ -262,7 +262,7 @@ conformance-worker:
 	cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix --target-dir "$$out"; \
 	out=$$(cd "$$out/debug" && pwd); \
 	PYTHONPATH=crates/native/scripts python3 -B qa/test_turn_runtime_hosts.py --host workerd --tix-bin "$$out/tix"; \
-	PYTHONPATH=crates/native/scripts python3 -B qa/test_rcp08_hosts.py --host workerd --tix-bin "$$out/tix"
+	PYTHONPATH=crates/native/scripts python3 -B qa/test_rcp08_hosts.py --host workerd --tix-bin "$$out/tix"; \
 	PYTHONPATH=crates/native/scripts python3 -B qa/test_rcp13_review_listener_hosts.py --host workerd --tix-bin "$$out/tix"
 
 preview-native:

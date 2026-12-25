@@ -14,6 +14,11 @@ use super::{Error, MAX_ENVELOPE_BYTES, MAX_PAYLOAD_BYTES, PAYLOAD_TYPE, STATEMEN
 
 pub const PREDICATE_TYPE: &str = "https://tixology.org/check/v1";
 pub const REVIEW_RECORD_PREDICATE_TYPE: &str = "https://tixology.org/review-record/v1";
+pub const MAX_REVIEW_SUMMARY_BYTES: usize = 1024;
+pub const MAX_REVIEW_FINDINGS: usize = 64;
+pub const MAX_REVIEW_RECORD_FINDINGS_BYTES: usize = 32 * 1024;
+pub const MAX_REVIEW_RECORD_PAYLOAD_BYTES: usize = 64 * 1024;
+pub const MAX_REVIEW_RECORD_ENVELOPE_BYTES: usize = 96 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -223,6 +228,10 @@ fn bounded_text(value: &str, max: usize) -> bool {
     (1..=max).contains(&value.chars().count())
 }
 
+fn bounded_utf8_bytes(value: &str, max: usize) -> bool {
+    (1..=max).contains(&value.len())
+}
+
 fn npub(value: &str) -> Result<VerifyingKey, Error> {
     if value.len() != 63
         || !value.starts_with("npub1")
@@ -388,7 +397,7 @@ impl Statement {
             || !super::sha256_hex(&run.archive.sha256)
             || run.error_tail.len() > 20
             || !run.error_tail.iter().all(|line| bounded_text(line, 256))
-            || !bounded_text(&run.summary, 1024)
+            || !bounded_utf8_bytes(&run.summary, MAX_REVIEW_SUMMARY_BYTES)
             || run
                 .signal
                 .as_deref()
@@ -754,9 +763,13 @@ impl ReviewRecord {
             || ![&self.base, &self.head]
                 .into_iter()
                 .all(|v| super::event_hex::<20>(v).is_ok())
-            || !bounded_text(&self.summary, 1024)
+            || !bounded_utf8_bytes(&self.summary, MAX_REVIEW_SUMMARY_BYTES)
             || self.summary.chars().any(char::is_control)
+            || self.findings.len() > MAX_REVIEW_FINDINGS
         {
+            return Err(Error::Statement);
+        }
+        if canonical(&self.findings)?.len() > MAX_REVIEW_RECORD_FINDINGS_BYTES {
             return Err(Error::Statement);
         }
 
@@ -876,7 +889,14 @@ pub fn sign_review_record_deterministic(
     let aux: [u8; 32] = hash.finalize().into();
     let key = crate::signing_key(secret_hex).map_err(|_| Error::SecretKey)?;
     let keyid = hex::encode(key.verifying_key().to_bytes());
-    super::seal_payload(&payload, &key, Some(keyid), &aux)
+    super::seal_payload_with_limit(
+        &payload,
+        &key,
+        Some(keyid),
+        &aux,
+        MAX_REVIEW_RECORD_PAYLOAD_BYTES,
+        MAX_REVIEW_RECORD_ENVELOPE_BYTES,
+    )
 }
 
 /// Verify a signed DSSE `ReviewRecordStatement` against an expected signer
@@ -885,7 +905,7 @@ pub fn verify_review_record<'a>(
     bytes: &'a [u8],
     expected_signer_key: &str,
 ) -> Result<VerifiedReviewRecord<'a>, Error> {
-    if bytes.len() > MAX_ENVELOPE_BYTES {
+    if bytes.len() > MAX_REVIEW_RECORD_ENVELOPE_BYTES {
         return Err(Error::Envelope);
     }
     let envelope: super::Envelope = serde_json::from_slice(bytes).map_err(|_| Error::Envelope)?;
@@ -903,7 +923,7 @@ pub fn verify_review_record<'a>(
     let payload = STANDARD
         .decode(&envelope.payload)
         .map_err(|_| Error::Envelope)?;
-    if payload.len() > MAX_PAYLOAD_BYTES {
+    if payload.len() > MAX_REVIEW_RECORD_PAYLOAD_BYTES {
         return Err(Error::Envelope);
     }
     let key = VerifyingKey::from_bytes(&trusted).map_err(|_| Error::Scope)?;

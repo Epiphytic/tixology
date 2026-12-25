@@ -267,6 +267,16 @@ pub trait SandboxPlugin: TixPlugin {
         cmd: &CommandSpec,
     ) -> Result<ExecReceipt, PluginError>;
     fn teardown(&mut self, handle: &SandboxHandle) -> Result<(), PluginError>;
+    /// Remove a previously persisted sandbox guest by handle or container ID
+    /// after restart, without requiring in-memory `prepare` handle state.
+    fn teardown_by_id(&mut self, handle_id: &str) -> Result<(), PluginError> {
+        let _ = handle_id;
+        Err(PluginError::new(
+            PluginErrorKind::Lifecycle,
+            "teardown_by_id_unsupported",
+            "sandbox plugin does not support restart-safe teardown by handle id",
+        ))
+    }
 }
 
 pub trait BridgePlugin: TixPlugin {

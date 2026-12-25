@@ -316,3 +316,99 @@ fn deterministic_signing_for_runs_and_review_records_is_repeatable_and_tamper_ev
         super::super::seal_payload(&padded, &key, Some(signer_key.clone()), &[0; 32]).unwrap();
     assert!(verify_review_record(&bad_env, &signer_key).is_err());
 }
+
+#[test]
+fn review_record_size_and_summary_byte_limits_are_enforced() {
+    let secret = format!("{:064x}", 1);
+    let signer_key = crate::public_key(&secret).unwrap();
+
+    // 20 blocking findings x 300 chars exceeds generic 8 KiB MAX_PAYLOAD_BYTES,
+    // but signs and verifies cleanly under ReviewRecord's dedicated limits.
+    let mut many = sample_review_record();
+    many.findings = (0..20)
+        .map(|i| ReviewFinding {
+            severity: ReviewFindingSeverity::Blocking,
+            file: format!("crates/ci-ops/src/file_{i}.rs"),
+            line: i + 1,
+            end_line: Some(i + 2),
+            code: Some(format!("issue_{i}")),
+            message: "x".repeat(300),
+        })
+        .collect();
+    many.canonicalize();
+    many.blocking = 20;
+    many.advisory = 0;
+    let signed_many = sign_review_record_deterministic(&secret, &many).unwrap();
+    let verified_many = verify_review_record(&signed_many, &signer_key).unwrap();
+    assert!(verified_many.payload_bytes().len() > MAX_PAYLOAD_BYTES);
+    assert_eq!(verified_many.record().blocking, 20);
+    assert_eq!(verified_many.record().findings.len(), 20);
+
+    // 40 blocking findings x 300 chars exceeds both MAX_PAYLOAD_BYTES and MAX_ENVELOPE_BYTES.
+    let mut forty = sample_review_record();
+    forty.findings = (0..40)
+        .map(|i| ReviewFinding {
+            severity: ReviewFindingSeverity::Blocking,
+            file: format!("crates/ci-ops/src/file_{i}.rs"),
+            line: i + 1,
+            end_line: Some(i + 2),
+            code: Some(format!("issue_{i}")),
+            message: "x".repeat(300),
+        })
+        .collect();
+    forty.canonicalize();
+    forty.blocking = 40;
+    forty.advisory = 0;
+    let signed_forty = sign_review_record_deterministic(&secret, &forty).unwrap();
+    assert!(signed_forty.len() > MAX_ENVELOPE_BYTES);
+    let verified_forty = verify_review_record(&signed_forty, &signer_key).unwrap();
+    assert_eq!(verified_forty.record().blocking, 40);
+
+    // Non-review check payloads remain strictly limited to MAX_PAYLOAD_BYTES (8 KiB).
+    let oversized_generic = vec![b'a'; MAX_PAYLOAD_BYTES + 1];
+    let key = crate::signing_key(&secret).unwrap();
+    assert!(super::super::seal_payload(&oversized_generic, &key, None, &[0; 32]).is_err());
+
+    // Exceeding MAX_REVIEW_FINDINGS or MAX_REVIEW_RECORD_FINDINGS_BYTES is rejected.
+    let mut too_many = sample_review_record();
+    too_many.findings = (0..=MAX_REVIEW_FINDINGS)
+        .map(|i| ReviewFinding {
+            severity: ReviewFindingSeverity::Advisory,
+            file: format!("f{i}.rs"),
+            line: 1,
+            end_line: None,
+            code: None,
+            message: "note".into(),
+        })
+        .collect();
+    too_many.canonicalize();
+    too_many.blocking = 0;
+    too_many.advisory = too_many.findings.len() as u64;
+    assert!(sign_review_record_deterministic(&secret, &too_many).is_err());
+
+    let mut too_large_findings = sample_review_record();
+    too_large_findings.findings = (0..64)
+        .map(|i| ReviewFinding {
+            severity: ReviewFindingSeverity::Blocking,
+            file: format!("crates/ci-ops/src/very_long_filename_{i}.rs"),
+            line: 1,
+            end_line: None,
+            code: Some("overflow_code".into()),
+            message: "m".repeat(512),
+        })
+        .collect();
+    too_large_findings.canonicalize();
+    too_large_findings.blocking = 64;
+    too_large_findings.advisory = 0;
+    assert!(
+        canonical(&too_large_findings.findings).unwrap().len() > MAX_REVIEW_RECORD_FINDINGS_BYTES
+    );
+    assert!(sign_review_record_deterministic(&secret, &too_large_findings).is_err());
+
+    // Summary limit is enforced in UTF-8 bytes (600 CJK chars = 1800 bytes > 1024 bytes).
+    let mut cjk = sample_review_record();
+    cjk.summary = "審".repeat(600);
+    assert!(cjk.summary.chars().count() == 600);
+    assert!(cjk.summary.len() == 1800);
+    assert!(sign_review_record_deterministic(&secret, &cjk).is_err());
+}

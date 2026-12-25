@@ -763,6 +763,42 @@ impl<B: PodmanBackend> SandboxPlugin for DevcontainerPlugin<B> {
             .retain(|(hid, _)| hid != &handle.handle_id);
         Ok(())
     }
+
+    fn teardown_by_id(&mut self, handle_id: &str) -> Result<(), PluginError> {
+        let cid = handle_id.strip_prefix("dc-").unwrap_or(handle_id);
+        if cid.is_empty()
+            || cid.starts_with('-')
+            || cid
+                .bytes()
+                .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+        {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_container_id",
+                "container handle ID is unsafe to remove",
+            ));
+        }
+        match self.backend.remove_container(cid) {
+            Ok(()) => {}
+            Err(err) => {
+                let msg = err.message.to_ascii_lowercase();
+                if err.kind == PluginErrorKind::NotFound
+                    || msg.contains("no such container")
+                    || msg.contains("no such object")
+                    || msg.contains("not found")
+                {
+                    // Container is already gone; treat recovery teardown as idempotent.
+                } else {
+                    return Err(err);
+                }
+            }
+        }
+        self.handles
+            .retain(|_, active| active.handle.handle_id != handle_id && active.container_id != cid);
+        self.exec_cache.retain(|(hid, _), _| hid != handle_id);
+        self.unknown_execs.retain(|(hid, _)| hid != handle_id);
+        Ok(())
+    }
 }
 
 impl<B: PodmanBackend> ConformanceHooks for DevcontainerPlugin<B> {

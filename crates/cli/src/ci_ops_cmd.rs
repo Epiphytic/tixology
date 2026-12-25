@@ -4,7 +4,8 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    fs::{self, File},
+    io::Read,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -21,8 +22,9 @@ use tixology_ci_ops::{
     process::{now_unix_secs, open_private_read, sha256_hex},
     release::{self, SemVer},
     review::{
-        CiServerClient, LocalProcessReviewRunner, PluginReviewDriverHost, PluginReviewDriverParams,
-        ReviewConfigOverrides, resolve_review_listener_config,
+        CiServerClient, LocalProcessReviewRunner, MAX_REVIEW_DIFF_BYTES,
+        MAX_REVIEW_INSTRUCTIONS_BYTES, MAX_REVIEW_METADATA_BYTES, PluginReviewDriverHost,
+        PluginReviewDriverParams, ReviewConfigOverrides, resolve_review_listener_config,
     },
     schemas,
 };
@@ -790,7 +792,51 @@ fn validate_review_origin(raw: &str) -> Result<String, (u8, String)> {
                 .to_owned(),
         ));
     }
-    Ok(raw.trim_end_matches('/').to_owned())
+    Ok(parsed.origin().ascii_serialization())
+}
+
+fn read_bounded_file(path: &Path, limit: usize, label: &str) -> Result<Vec<u8>, (u8, String)> {
+    let mut file = File::open(path).map_err(|_| (2, format!("cannot open {label} file")))?;
+    let meta = file
+        .metadata()
+        .map_err(|_| (2, format!("cannot inspect {label} file")))?;
+    if !meta.file_type().is_file() {
+        return Err((2, format!("{label} path must be a regular file")));
+    }
+    if meta.len() > limit as u64 {
+        return Err((2, format!("{label} file exceeds {limit} byte limit")));
+    }
+    let mut buf = Vec::new();
+    let mut limited = (&mut file).take((limit + 1) as u64);
+    limited
+        .read_to_end(&mut buf)
+        .map_err(|_| (2, format!("cannot read {label} file")))?;
+    if buf.len() > limit {
+        return Err((2, format!("{label} file exceeds {limit} byte limit")));
+    }
+    Ok(buf)
+}
+
+fn resolve_redaction_env_literals(names: &[String]) -> Result<Vec<Vec<u8>>, (u8, String)> {
+    let mut literals = Vec::with_capacity(names.len());
+    for env_name in names {
+        match std::env::var(env_name) {
+            Ok(val) if !val.is_empty() => literals.push(val.into_bytes()),
+            Ok(_) => {
+                return Err((2, format!("redaction env var '{env_name}' is empty")));
+            }
+            Err(std::env::VarError::NotPresent) => {
+                return Err((2, format!("redaction env var '{env_name}' is not set")));
+            }
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err((
+                    2,
+                    format!("redaction env var '{env_name}' is not valid UTF-8"),
+                ));
+            }
+        }
+    }
+    Ok(literals)
 }
 
 fn read_private_key_hex(path: &Path) -> Result<Zeroizing<String>, (u8, String)> {
@@ -1138,22 +1184,24 @@ fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
                 issuer_key,
                 listener_key,
             } = load_review_runtime_config(listener_config)?;
-            let diff_bytes =
-                fs::read(diff).map_err(|_| (2, "cannot read review diff file".to_owned()))?;
-            let instr_text = fs::read_to_string(instructions)
-                .map_err(|_| (2, "cannot read review instructions file".to_owned()))?;
+            let diff_bytes = read_bounded_file(diff, MAX_REVIEW_DIFF_BYTES, "review diff")?;
+            let instr_bytes = read_bounded_file(
+                instructions,
+                MAX_REVIEW_INSTRUCTIONS_BYTES,
+                "review instructions",
+            )?;
+            let instr_text = String::from_utf8(instr_bytes)
+                .map_err(|_| (2, "review instructions file must be valid UTF-8".to_owned()))?;
             let metadata = match prompt_metadata {
-                Some(p) => read_json(p)?,
+                Some(p) => {
+                    let meta_bytes =
+                        read_bounded_file(p, MAX_REVIEW_METADATA_BYTES, "review metadata")?;
+                    serde_json::from_slice(&meta_bytes)
+                        .map_err(|_| (2, "invalid review metadata JSON".to_owned()))?
+                }
                 None => json!({}),
             };
-            let mut redaction_literals = Vec::new();
-            for env_name in redact_envs {
-                if let Ok(val) = std::env::var(env_name)
-                    && !val.is_empty()
-                {
-                    redaction_literals.push(val.into_bytes());
-                }
-            }
+            let redaction_literals = resolve_redaction_env_literals(redact_envs)?;
 
             let timeout = Duration::from_secs((*timeout_seconds).max(1));
             let (adapter, harness_pctx) = build_harness_for_review(
@@ -1455,9 +1503,113 @@ mod tests {
 
     #[test]
     fn review_runtime_config_rejects_non_loopback_http() {
-        assert!(validate_review_origin("https://tix.example").is_ok());
-        assert!(validate_review_origin("http://127.0.0.1:8787").is_ok());
+        assert_eq!(
+            validate_review_origin("https://TIX.EXAMPLE/").unwrap(),
+            "https://tix.example"
+        );
+        assert_eq!(
+            validate_review_origin("http://127.0.0.1:8787/").unwrap(),
+            "http://127.0.0.1:8787"
+        );
         assert!(validate_review_origin("http://example.com").is_err());
         assert!(validate_review_origin("https://tix.example/subpath").is_err());
+    }
+
+    #[test]
+    fn review_redaction_env_and_bounded_reads_fail_closed() {
+        // Missing env var must be a hard error (never silently ignored).
+        let missing =
+            resolve_redaction_env_literals(&["RCP13_DEFINITELY_UNSET_VAR_999".into()]).unwrap_err();
+        assert_eq!(missing.0, 2);
+
+        // Oversized diff file rejected without unbounded read.
+        let tmp = tempfile::tempdir().unwrap();
+        let big = tmp.path().join("big.diff");
+        fs::write(&big, vec![b'a'; MAX_REVIEW_DIFF_BYTES + 1]).unwrap();
+        let err = read_bounded_file(&big, MAX_REVIEW_DIFF_BYTES, "review diff").unwrap_err();
+        assert_eq!(err.0, 2);
+    }
+
+    #[test]
+    fn devcontainer_teardown_by_id_recovers_on_fresh_unpreflighted_instance() {
+        use std::sync::{Arc, Mutex};
+        use tixology_plugin_sandbox_devcontainer::{
+            DevcontainerPlugin, DevcontainerResolvedConfig, launch::PodmanBackend,
+        };
+        use tixology_plugin_sdk::{PluginError, SandboxSpec};
+
+        #[derive(Clone, Default)]
+        struct SharedBackend(Arc<Mutex<(BTreeSet<String>, Vec<String>)>>);
+
+        impl PodmanBackend for SharedBackend {
+            fn start_container(
+                &mut self,
+                op: &str,
+                _img: &str,
+                _argv: &[String],
+            ) -> Result<String, PluginError> {
+                let cid = format!("{:064x}", op.len());
+                self.0.lock().unwrap().0.insert(cid.clone());
+                Ok(cid)
+            }
+            fn exec_in_container(
+                &mut self,
+                _cid: &str,
+                _cmd: &str,
+                _argv: &[String],
+                _timeout: u32,
+            ) -> Result<tixology_plugin_sandbox_devcontainer::launch::BackendExecOutput, PluginError>
+            {
+                unreachable!()
+            }
+            fn remove_container(&mut self, cid: &str) -> Result<(), PluginError> {
+                let mut g = self.0.lock().unwrap();
+                g.0.remove(cid);
+                g.1.push(cid.to_owned());
+                Ok(())
+            }
+        }
+
+        let image = format!("sha256:{}", "a".repeat(64));
+        let cfg = DevcontainerResolvedConfig {
+            image_digest: image.clone(),
+            network: Some("none".into()),
+            memory: Some("1g".into()),
+            cpus: Some(1.0),
+            pids_limit: Some(128),
+            profile: None,
+        };
+        let shared = SharedBackend::default();
+        let manifest = tixology_plugin_sandbox_devcontainer::manifest();
+        let pcfg = cfg.to_plugin_config(1, manifest.permissions.clone());
+        let pctx = PreflightContext {
+            plugin_id: manifest.id.clone(),
+            platform: current_platform(),
+            expected_revision: 1,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: manifest.permissions.clone(),
+            config: pcfg,
+        };
+        let mut p1 = DevcontainerPlugin::new(cfg.clone(), shared.clone()).unwrap();
+        p1.preflight(&pctx).unwrap();
+        let handle = p1
+            .prepare(&SandboxSpec {
+                operation_id: "op-restart-1".into(),
+                revision: 1,
+                profile: "default".into(),
+                image_digest: image,
+                workspace_path: "/tmp".into(),
+                requested_permissions: manifest.permissions,
+                secret_refs: Vec::new(),
+            })
+            .unwrap();
+        assert_eq!(shared.0.lock().unwrap().0.len(), 1);
+        drop(p1);
+
+        // Fresh un-preflighted instance simulates process restart after crash.
+        let mut p2 = DevcontainerPlugin::new(cfg, shared.clone()).unwrap();
+        p2.teardown_by_id(&handle.handle_id).unwrap();
+        assert_eq!(shared.0.lock().unwrap().0.len(), 0);
+        assert_eq!(shared.0.lock().unwrap().1.len(), 1);
     }
 }
