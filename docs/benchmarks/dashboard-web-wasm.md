@@ -1,7 +1,7 @@
 # Dashboard Web WASM Bundle Size and Load-Time Budgets
 
-Commit: `36d29877075906e616e75941d19229b525f08cb4`  
-Generated: `2026-12-25T08:20:12Z`  
+Commit: `04dbcd50559e68dd86984b4ca1cb142aa00676d8`  
+Generated: `2026-12-25T08:27:50Z`  
 Host: `macOS-26.6-arm64-arm-64bit-Mach-O` (`arm64`)  
 Chrome: `Google Chrome 159.0.8154.113`  
 wasm-bindgen: `wasm-bindgen 0.2.130`  
@@ -25,7 +25,7 @@ Cold deferred runs: `20`
 | `graph.js` | 8617 | 2343 | 2087 | Deferred graph |
 | `graph_bg.wasm` | 76985 | 36474 | 31831 | Deferred graph |
 | `platform.js` | 17014 | 2569 | 2277 | Deferred platform |
-| `platform_bg.wasm` | 740322 | 285552 | 230219 | Deferred platform |
+| `platform_bg.wasm` | 740603 | 285630 | 230401 | Deferred platform |
 
 ## Brotli Bundle Budgets
 
@@ -35,7 +35,7 @@ Cold deferred runs: `20`
 | Authorized startup JS (`shell + worker + auth.js`) | 16805 | 76800 | `pass` |
 | Authorized startup WASM (`auth_bg.wasm`) | 46350 | 51200 | `pass` |
 | Deferred platform JS (`platform.js`) | 2277 | 10240 | `pass` |
-| Deferred platform WASM (`platform_bg.wasm`) | 230219 | 266240 | `pass` |
+| Deferred platform WASM (`platform_bg.wasm`) | 230401 | 266240 | `pass` |
 
 ## Headless Chrome Load-Time and Call Latency
 
@@ -43,12 +43,12 @@ Lazy-load (0 pre-demand `platform_bg.wasm` fetches across all non-platform dashb
 
 | Measurement | p50 (ms) | p95 (ms) | max (ms) | Budget p95 (ms) | Result |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Cold deferred `platform_bg.wasm` load + first check | 9.00 | 9.80 | 11.20 | 250.00 | `pass` |
-| Warm `validate_central_config` (30 calls) | 0.30 | 0.60 | 0.60 | 25.00 | `pass` |
+| Cold deferred `platform_bg.wasm` load + first check | 8.00 | 8.60 | 8.70 | 250.00 | `pass` |
+| Warm `validate_central_config` (30 calls) | 0.30 | 0.50 | 0.50 | 25.00 | `pass` |
 | Warm `project_central_config` (30 calls) | 0.20 | 0.30 | 0.30 | 25.00 | `pass` |
-| Warm `validate_plugin_manifest_toml` (30 calls) | 0.10 | 0.20 | 0.70 | 25.00 | `pass` |
-| Warm `project_plugin_registry` (30 calls) | 0.50 | 0.70 | 0.80 | 25.00 | `pass` |
-| Warm `validate_plugin_registry_startup` (30 calls) | 0.80 | 0.90 | 0.90 | 25.00 | `pass` |
+| Warm `validate_plugin_manifest_toml` (30 calls) | 0.10 | 0.20 | 0.20 | 25.00 | `pass` |
+| Warm `project_plugin_registry` (30 calls) | 0.50 | 0.60 | 0.60 | 25.00 | `pass` |
+| Warm `validate_plugin_registry_startup` (30 calls) | 0.70 | 0.90 | 0.90 | 25.00 | `pass` |
 | Warm `evaluate_path_policy` (30 calls) | 0.00 | 0.10 | 0.10 | 25.00 | `pass` |
 | Warm `verify_execution_brief` (30 calls) | 0.00 | 0.10 | 0.10 | 25.00 | `pass` |
 

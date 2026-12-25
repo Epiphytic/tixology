@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "commit": "36d29877075906e616e75941d19229b525f08cb4",
+  "commit": "04dbcd50559e68dd86984b4ca1cb142aa00676d8",
   "dirty": false,
-  "generated_at": "2026-12-25T08:20:12Z",
+  "generated_at": "2026-12-25T08:27:50Z",
   "environment": {
     "os": "macOS-26.6-arm64-arm-64bit-Mach-O",
     "arch": "arm64",
@@ -77,9 +77,9 @@
       "brotli": 2277
     },
     "platform_bg.wasm": {
-      "raw": 740322,
-      "gzip": 285552,
-      "brotli": 230219
+      "raw": 740603,
+      "gzip": 285630,
+      "brotli": 230401
     }
   },
   "size_gates": {
@@ -104,7 +104,7 @@
       "ok": true
     },
     "deferred_platform_wasm": {
-      "bytes": 230219,
+      "bytes": 230401,
       "budget_bytes": 266240,
       "ok": true
     }
@@ -118,38 +118,38 @@
     "harness": "standalone_module_benchmark",
     "lazy_load_verified_by": "qa/dashboard-web/access_hosts.py",
     "cold_platform_load": {
-      "p50_ms": 9.0,
-      "p95_ms": 9.8,
-      "max_ms": 11.2,
+      "p50_ms": 8.0,
+      "p95_ms": 8.6,
+      "max_ms": 8.7,
       "samples_ms": [
-        9.5,
-        9.7,
-        11.2,
-        9.1,
-        9.0,
+        7.6,
+        7.8,
         8.3,
-        9.8,
-        8.8,
-        9.2,
-        8.9,
-        8.9,
+        7.9,
+        8.0,
+        7.8,
+        8.3,
+        8.2,
+        7.9,
+        7.6,
+        8.7,
+        7.8,
         8.5,
-        8.6,
-        8.6,
-        9.7,
-        9.5,
         8.5,
-        9.2,
-        9.5,
-        8.2
+        8.3,
+        7.9,
+        7.9,
+        8.6,
+        8.1,
+        8.1
       ]
     },
     "warm_operations": {
       "validate_central_config": {
         "samples": 30,
         "p50_ms": 0.3,
-        "p95_ms": 0.6,
-        "max_ms": 0.6
+        "p95_ms": 0.5,
+        "max_ms": 0.5
       },
       "project_central_config": {
         "samples": 30,
@@ -161,17 +161,17 @@
         "samples": 30,
         "p50_ms": 0.1,
         "p95_ms": 0.2,
-        "max_ms": 0.7
+        "max_ms": 0.2
       },
       "project_plugin_registry": {
         "samples": 30,
         "p50_ms": 0.5,
-        "p95_ms": 0.7,
-        "max_ms": 0.8
+        "p95_ms": 0.6,
+        "max_ms": 0.6
       },
       "validate_plugin_registry_startup": {
         "samples": 30,
-        "p50_ms": 0.8,
+        "p50_ms": 0.7,
         "p95_ms": 0.9,
         "max_ms": 0.9
       },
