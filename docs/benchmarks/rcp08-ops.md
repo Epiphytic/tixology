@@ -1,18 +1,18 @@
 # RCP-08 operations latency benchmark (Python vs. Rust `tix`)
 
-Commit: `bb3396ebb853cede2069e1e70d4458f4b4309662`  
+Commit: `9c7a307cb3302a2b792ee4b4ed793223191c8048`  
 Build mode: `release`  
-Generated: `2026-12-25T06:00:04Z`  
+Generated: `2026-12-25T06:17:23Z`  
 Warm rounds per scenario: `30`
 
 | Scenario | Parity | Python p50 (ms) | Python p95 (ms) | Rust p50 (ms) | Rust p95 (ms) | Speedup (p50) | Speedup (p95) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| ci release bump | `ok` | 23.88 | 25.58 | 4.75 | 5.29 | 5.03x | 4.84x |
-| ci bridge beads-digest | `ok` | 28.34 | 29.51 | 5.24 | 5.70 | 5.41x | 5.18x |
-| ci bridge queue-watcher-poll | `ok` | 43.76 | 46.73 | 13.65 | 15.02 | 3.21x | 3.11x |
-| pool roster slots | `ok` | 20.61 | 21.89 | 5.04 | 5.60 | 4.09x | 3.91x |
-| pool scheduler-guard owns | `ok` | 21.91 | 24.24 | 5.10 | 5.59 | 4.30x | 4.33x |
-| ontology batch status | `ok` | 33.18 | 35.05 | 5.05 | 5.77 | 6.57x | 6.08x |
+| ci release bump | `ok` | 20.92 | 23.25 | 4.06 | 4.61 | 5.15x | 5.05x |
+| ci bridge beads-digest | `ok` | 24.29 | 25.13 | 4.01 | 4.60 | 6.06x | 5.47x |
+| ci bridge queue-watcher-poll | `ok` | 36.74 | 38.98 | 13.02 | 14.06 | 2.82x | 2.77x |
+| pool roster slots | `ok` | 16.72 | 19.25 | 4.02 | 4.34 | 4.16x | 4.43x |
+| pool scheduler-guard owns | `ok` | 18.93 | 21.90 | 4.05 | 4.49 | 4.68x | 4.88x |
+| ontology batch status | `ok` | 28.05 | 29.26 | 4.26 | 4.75 | 6.58x | 6.16x |
 
 Reproduce with:
 
