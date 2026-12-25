@@ -1283,7 +1283,10 @@ tx:migrateAgentTurnHooksAndPolicyToRust a tx:Decision ;
 
 tx:history tx:includes tx:rcp06UnifiedHarnessPluginsChange .
 
-tx:rcp06UnifiedHarnessPluginsChange a tx:Change ;
+tx:rcp06UnifiedHarnessPluginsChange a tx:PullRequest ;
+    tx:number 796 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/796> ;
     rdfs:label "feat(plugins): unify coding harness plugins behind plugin-sdk and config-core (RCP-06)" ;
     tx:workItem "plan-20ee8cbbe84eb5fde6021bd3debf18cabc6f430aef0db4bf630e6a20278ce6cf" ;
     tx:phase "rust-cli-platform-v2" ;
@@ -1295,8 +1298,14 @@ tx:rcp06UnifiedHarnessPluginsChange a tx:Change ;
         tx:agentTurnRustRuntime,
         tx:cli,
         tx:repositoryOntologies ;
-    rdfs:comment "Reconcile PR #795 (RCP-05) to merged at commit 61338a088de8e7f9752a525d26d15e2908607b8b (2026-12-25T05:10:22Z). Add Layer 3 crate crates/plugin-harness, immutable Codex release policy schemas/plugins/codex-releases.v1.json, and uniform harness plugin manifests, Draft 2020-12 subset schemas, and 8-scenario conformance descriptors under plugins/harness/{agy,claude,codex,opencode}/ (skill_path omitted until RCP-10). Implement central config resolution with zero hardcoded model/arg/count/orchestrator defaults, externalized hook bundle rendering, delegation to tixology_turn_runtime::dispatch::dispatch_hook, process-group deadlines with concurrent pipe draining, HarnessAdapter with stored preflight revision/digest enforcement and non-short-circuiting shutdown, the mutable flock-locked Codex release registry lifecycle, preflight probes for agy/claude/codex/opencode, and the loopback-only OpenCode V2 HTTP session controller. Wire crates/plugin-harness into crates/cli/src/plugin_cmd.rs (register_builtin_harness_plugins, register_builtin_plugins, harness resolve targets and --preset), Makefile UNIT_CRATES, qa/ci_qualification.py, .github/scripts/release.py RELEASE_INPUTS, and .github/scripts/test_release_inputs.py with a minimal crates/cli/Cargo.lock diff adding only tixology-plugin-harness. Keep strictly disjoint from RCP-08 and leave existing Python scripts unchanged until RCP-11. This entry also covers the ontology maintenance edits reconciling specification/repository-ontologies.ttl and history/repository-ontologies.ttl for RCP-06." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/schemas/plugins/codex-releases.v1.json>,
+    rdfs:comment "Reconcile PR #795 (RCP-05) to merged at commit 61338a088de8e7f9752a525d26d15e2908607b8b (2026-12-25T05:10:22Z). Associate this change with open PR #796 on branch rcp-06-harness-plugins (no merge metadata recorded). Add Layer 3 crate crates/plugin-harness, immutable Codex release policy schemas/plugins/codex-releases.v1.json, and uniform harness plugin manifests, Draft 2020-12 subset schemas, and 8-scenario conformance descriptors under plugins/harness/{agy,claude,codex,opencode}/ (skill_path omitted until RCP-10). Hardening across commits 7b23ffac, 4663449b, 22eb124b, and 4274ce04 implemented central config resolution with zero hardcoded defaults (omitting configured-default from argv, extract_model_flag honoring caller flags, OpenCode default_ref password fallback), byte-identical Python JSON interoperability in codex_release.rs (python_json_compact_ascii and python_json_dumps), marketplace_guard scoped to plugin_enabled == Some(true) with cancel on post-review guard error or change, exact Python launch selection order in select_codex_launch, .cache-* debris cleanup, waitid(WNOWAIT) + kill(-pgid, SIGKILL) + child.wait() process-group cleanup, Stop 45s hooks with commit-notify/memory handlers and separated SessionStart matchers, last_approved replay-invalidation baseline in HarnessAdapter, env::vars_os() UTF-8 collection without panicking, >= 60s agy readiness probe floor, 64 KiB chunked OpenCode write deadline enforcement, and Codex hook probing passing exact_plugin = false when repo_plugin_dir is set and requiring a non-empty set of all agent-turn@tixology hooks to be trusted and enabled when repo_plugin_dir is unset. Wire crates/plugin-harness into crates/cli/src/plugin_cmd.rs (register_builtin_harness_plugins, register_builtin_plugins, harness resolve targets and --preset), Makefile UNIT_CRATES, qa/ci_qualification.py, .github/scripts/release.py RELEASE_INPUTS, and .github/scripts/test_release_inputs.py with a minimal crates/cli/Cargo.lock diff adding only tixology-plugin-harness. Keep strictly disjoint from RCP-08 and leave existing Python scripts unchanged until RCP-11. This entry also covers the ontology maintenance edits reconciling specification/repository-ontologies.ttl and history/repository-ontologies.ttl for PR #796." ;
+    tx:verification "Claude Opus 5.6 auto-mode review progression across PR #796: v1 (7b23ffac) -> v2 (4663449b) -> v3 (22eb124b) -> v4 VERDICT: APPROVE on 4274ce04184803f329ab7319edb4b6410dd854e6. Verified at 4274ce04: plugin-harness 16/16 (lib 1/1, codex_release_lifecycle 5/5, conformance 6/6, e2e_fake_cli 4/4); cli plugin_cmd 3/3." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/796>,
+        commit:7b23ffac2b41b473fb861e27603377b8c6eca760,
+        commit:4663449bc3453a012b7fa0ae579ff6245ecf137b,
+        commit:22eb124b97737d56c2c6ff9c6b12d1a715be9820,
+        commit:4274ce04184803f329ab7319edb4b6410dd854e6,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/plugins/codex-releases.v1.json>,
         <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/agy/plugin.toml>,
         <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/claude/plugin.toml>,
         <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/codex/plugin.toml>,
@@ -1305,6 +1314,7 @@ tx:rcp06UnifiedHarnessPluginsChange a tx:Change ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/adapter.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/codex_release.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/hooks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/opencode.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/preflight.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/process.rs>,
