@@ -14,7 +14,6 @@ mod claim_commands;
 mod codex_release;
 mod dashboard;
 mod dashboard_invite;
-mod project_status;
 mod detached_review_cli;
 mod doctor;
 mod execution_trace;
@@ -34,6 +33,7 @@ mod lifecycle;
 mod oidc;
 mod passkey;
 mod phase_register;
+mod project_status;
 mod rdf_import;
 mod rdf_preflight;
 mod recovery_budget;
@@ -2901,11 +2901,9 @@ fn run(
     }
     if let Command::ProjectStatus(args) = &options.command
         && args.is_url_only()
+        && options.site.is_none()
+        && let Some(origin) = options.origin.as_deref()
     {
-        let origin = options
-            .origin
-            .as_deref()
-            .ok_or_else(|| input_error("--url requires --origin"))?;
         return args.print_url(origin);
     }
     if let Command::Workflow(WorkflowCommand::Validate { file }) = &options.command {
@@ -3150,6 +3148,7 @@ fn run(
     }
     if !starting_session
         && !matches!(options.command, Command::Whoami)
+        && !matches!(&options.command, Command::ProjectStatus(args) if args.is_url_only())
         && !session::active()
         // A provisioning retry must reserve its existing worker before a
         // sweep can decide that the previous launch has expired.
@@ -3231,6 +3230,14 @@ fn run(
         (None, origin) => origin,
     };
     execution_trace::bind_recovery(origin.as_deref(), options.project.as_deref());
+    if let Command::ProjectStatus(args) = &options.command
+        && args.is_url_only()
+    {
+        let origin = origin.as_deref().ok_or_else(|| {
+            input_error("--url requires --origin, a configured checkout, or a --profile")
+        })?;
+        return args.print_url(origin);
+    }
     if let Command::Authority(command) = options.command {
         let origin = origin
             .ok_or_else(|| input_error("set TIXOLOGY_ORIGIN, use --origin or select --site"))?;

@@ -153,10 +153,6 @@ pub fn is_read_only(method: &str, route: &str) -> bool {
                     "/memory-eligibility" | "/eligibility-policy/validate"
                 )
                 || matches!(route, "/tasks/list" | "/tasks/duplicates")
-                || matches!(
-                    route,
-                    "/dashboard/status" | "/dashboard/task" | "/dashboard/phase"
-                )
                 || route == "/workflow/stale"
                 || route == "/schemas/read"
                 || route == "/schemas/effective"
@@ -222,16 +218,20 @@ fn memory_eligibility_is_an_exact_read_route() {
 }
 
 #[test]
-fn dashboard_status_routes_are_exact_read_only_routes() {
-    for route in ["/dashboard/status", "/dashboard/task", "/dashboard/phase"] {
-        assert!(is_read_only("POST", route), "{route}");
+fn dashboard_status_routes_use_write_transactions_for_replay_recording() {
+    for route in [
+        "/dashboard/status",
+        "/dashboard/task",
+        "/dashboard/phase",
+        "/dashboard/access",
+        "/dashboard/read",
+        "/dashboard/invitations/issue",
+    ] {
         assert!(
-            !is_read_only("POST", &format!("{route}?extra=1")),
-            "{route}"
+            !is_read_only("POST", route),
+            "{route} writes replay state and must not use Deferred transactions"
         );
-        assert!(!is_read_only("POST", &format!("{route}/extra")), "{route}");
     }
-    assert!(!is_read_only("POST", "/dashboard/invitations/issue"));
 }
 
 /// Public diagnostics for scoped secret delivery.

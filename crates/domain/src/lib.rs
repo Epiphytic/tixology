@@ -377,6 +377,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0162_ticket_ci_supersession.sql"),
     include_str!("../../../migrations/0163_ticket_ci_request_recorded_at.sql"),
     include_str!("../../../migrations/0164_rdf_ontology_search.sql"),
+    include_str!("../../../migrations/0165_detached_review_state_since.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON

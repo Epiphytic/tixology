@@ -315,8 +315,8 @@ impl Operation<'_> {
             ],
         )?;
         self.query(
-            "UPDATE task_detached_review SET state='requeued' WHERE task_id=?1",
-            &[json!(id)],
+            "UPDATE task_detached_review SET state='requeued', state_since=?2 WHERE task_id=?1",
+            &[json!(id), json!(self.req.now)],
         )?;
         self.query(
             "INSERT OR IGNORE INTO task_queue_dirty(task_id)

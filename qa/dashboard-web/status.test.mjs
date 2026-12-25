@@ -273,3 +273,93 @@ test("parseFragmentIntent distinguishes invitation vs deep-link vs invalid fragm
     assert.deepEqual(parseFragmentIntent("#view=task&id=../bad"), { kind: "invalid" });
     assert.deepEqual(parseFragmentIntent(""), { kind: "none" });
 });
+
+test("unknown dwell/age labels are always rendered and phase truncation is surfaced", async () => {
+    installDom();
+    let focusedNode = null;
+    const origCreate = globalThis.document.createElement;
+    globalThis.document.createElement = tag => {
+        const node = origCreate(tag);
+        node.focus = () => { focusedNode = node; };
+        return node;
+    };
+    const root = new FakeElement("section");
+    const board = statusBoard(root, {
+        loadOverview: async () => ({
+            ...sampleBoard,
+            has_more: true,
+            total: 52,
+            counts: { in_process: 1, queued: 51, total: 52 },
+            in_process: [{
+                ...sampleBoard.in_process[0],
+                dwell_label: null,
+                age_label: null,
+                state_since_iso: null,
+                created_at_iso: null,
+            }],
+            in_process_groups: [{
+                priority: 200,
+                phase_id: "phase-a",
+                phase_label: "phase-a",
+                items: [{
+                    ...sampleBoard.in_process[0],
+                    dwell_label: null,
+                    age_label: null,
+                    state_since_iso: null,
+                    created_at_iso: null,
+                }],
+            }],
+            queued: [],
+            queued_groups: [],
+        }),
+        loadTask: async id => ({
+            observed_at_iso: "2026-12-25T11:23:16Z",
+            task: { ...sampleBoard.in_process[0], id, dwell_label: null, age_label: null },
+            dependencies: { blockers: [], dependents: [] },
+            activity: [],
+        }),
+        loadPhase: async id => ({
+            observed_at_iso: "2026-12-25T11:23:16Z",
+            phase: { id, path: "/task/demo/phase-a/", stage: "building", progress_percent: 0 },
+            counts: { total: 52, in_process: 1, queued: 51, completed: 0, by_status: {} },
+            waves: [],
+            has_more: true,
+            in_process: sampleBoard.in_process,
+            queued: [],
+        }),
+        onNavigate: () => {},
+        onError: err => { throw err; },
+    });
+
+    await board.open();
+    const overviewText = root.allText();
+    assert.ok(overviewText.includes("Dwell unknown"), `expected Dwell unknown in: ${overviewText}`);
+    assert.ok(overviewText.includes("Age unknown"), `expected Age unknown in: ${overviewText}`);
+    assert.ok(overviewText.includes("1 in process"), `expected server count 1 in process: ${overviewText}`);
+    assert.ok(overviewText.includes("51 queued"), `expected server count 51 queued: ${overviewText}`);
+
+    // Popover accessibility: aria-describedby and mouseleave does not hide while focused.
+    const row = root.findAll(n => n.className.includes("status-row"))[0];
+    const pop = row.findAll(n => n.className.includes("status-popover"))[0];
+    const linkBtn = row.findAll(n => n.tagName === "BUTTON" && n.className.includes("status-task-link"))[0];
+    assert.ok(pop.id, "popover must have an id");
+    assert.equal(linkBtn.getAttribute("aria-describedby"), pop.id, "trigger must link aria-describedby to popover");
+    row.dispatch("focusin");
+    assert.equal(pop.hidden, false);
+    row.dispatch("mouseleave");
+    assert.equal(pop.hidden, false, "mouseleave must not hide popover while focus is inside");
+    row.dispatch("focusout", { relatedTarget: null });
+    assert.equal(pop.hidden, true, "focusout outside row must hide popover");
+
+    // Navigation focuses destination heading.
+    linkBtn.dispatch("click");
+    await new Promise(r => setTimeout(r, 0));
+    assert.equal(focusedNode?.tagName, "H2", "task navigation must focus destination heading");
+    assert.ok(root.allText().includes("unknown"), "task detail must render unknown dwell/age");
+
+    // Phase truncation indicator.
+    await board.navigate({ view: "phase", id: "phase-a" });
+    assert.ok(root.allText().includes("subset"), `phase view must surface truncation: ${root.allText()}`);
+    assert.equal(focusedNode?.tagName, "H2", "phase navigation must focus destination heading");
+    board.close();
+});

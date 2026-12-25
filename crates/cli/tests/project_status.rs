@@ -157,3 +157,83 @@ fn project_status_url_only_prints_deep_link_without_network() {
         "https://tix.example/dashboard/#view=task&id=task-9"
     );
 }
+
+#[test]
+fn project_status_url_only_uses_env_origin_default() {
+    let output = Command::new(bin())
+        .current_dir(std::env::temp_dir())
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", std::env::temp_dir())
+        .env("TIXOLOGY_ORIGIN", "https://env.tix.example")
+        .args(["project-status", "--phase", "phase-a", "--url"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).trim(),
+        "https://env.tix.example/dashboard/#view=phase&id=phase-a"
+    );
+}
+
+#[test]
+fn project_status_renders_unknown_timestamps_and_phase_truncation() {
+    let now = 1_798_197_796_i64;
+    let payload = json!({
+        "version": 1,
+        "project": "demo",
+        "scope": "/task/",
+        "observed_at": now,
+        "phase": {"id": "phase-a", "path": "/task/phase-a/", "stage": "building"},
+        "counts": {"total": 52, "completed": 0, "in_process": 1, "queued": 51},
+        "has_more": true,
+        "items": [
+            {
+                "id": "t-1", "path": "/task/phase-a/t-1/", "title": "Unknown timestamps",
+                "priority": 100, "status": "unaccepted", "phase_id": "phase-a",
+                "created_at": null, "state_since": null,
+                "owner": null, "blockers": []
+            }
+        ]
+    });
+    let (origin, _seen, handle) = mock_server("/projects/demo/dashboard/phase", payload);
+    let output = Command::new(bin())
+        .current_dir(std::env::temp_dir())
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", std::env::temp_dir())
+        .args([
+            "--origin",
+            &origin,
+            "--project",
+            "demo",
+            "project-status",
+            "--phase",
+            "phase-a",
+        ])
+        .env("TIXOLOGY_SECRET_KEY", format!("{:064x}", 1))
+        .output()
+        .unwrap();
+    let _ = handle.join();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("dwell unknown"), "stdout: {stdout}");
+    assert!(stdout.contains("age unknown"), "stdout: {stdout}");
+    assert!(stdout.contains("since unknown"), "stdout: {stdout}");
+    assert!(
+        !stdout.contains("n/a"),
+        "stdout must not print n/a: {stdout}"
+    );
+    assert!(
+        stdout.contains("subset"),
+        "phase output must indicate truncation: {stdout}"
+    );
+}

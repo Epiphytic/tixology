@@ -19,11 +19,11 @@ async function control(action, result = undefined) {
     if (!response.ok) throw new Error("fixture control failed");
 }
 
-async function until(condition) {
+async function until(condition, label = "") {
     const deadline = performance.now() + 14000;
     while (!condition()) {
         if (performance.now() >= deadline) {
-            throw new Error("state timeout: "+find("status").textContent);
+            throw new Error(`state timeout${label ? ` (${label})` : ""}: ${find("status").textContent} [hash=${location.hash}]`);
         }
         await new Promise(resolve => setTimeout(resolve,25));
     }
@@ -53,7 +53,9 @@ async function pair() {
 }
 
 try {
-    check(location.hash === "", "invitation fragment remains in the URL");
+    if (scenario !== "status-deep-link" && scenario !== "status-deep-link-denied") {
+        check(location.hash === "", "invitation fragment remains in the URL");
+    }
     switch (scenario) {
         case "explore": {
             await pair();
@@ -193,6 +195,8 @@ try {
             const claimedRow = rows.find(r => r.textContent.includes("Claimed work"));
             check(claimedRow, "missing Claimed work row");
             const pop = claimedRow.querySelector(".status-popover");
+            const taskBtnCheck = claimedRow.querySelector(".status-task-link");
+            check(pop.id && taskBtnCheck.getAttribute("aria-describedby") === pop.id, "popover missing aria-describedby link");
             check(getComputedStyle(pop).display === "none", "popover must be hidden initially via [hidden] CSS");
             claimedRow.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
             check(getComputedStyle(pop).display !== "none", "hover must reveal popover");
@@ -202,40 +206,56 @@ try {
             check(getComputedStyle(pop).display === "none", "mouseleave must hide popover");
             claimedRow.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
             check(getComputedStyle(pop).display !== "none", "focusin must reveal popover");
+            claimedRow.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
+            check(getComputedStyle(pop).display !== "none", "mouseleave must not hide popover while focus is inside");
             claimedRow.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
             check(getComputedStyle(pop).display === "none", "Escape must hide popover");
+            claimedRow.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: null }));
 
             const blockedRow = rows.find(r => r.textContent.includes("Blocked work"));
             blockedRow.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
             check(blockedRow.querySelector(".status-popover").textContent.includes("External prerequisite"), "blocked popover missing redacted prerequisite");
             blockedRow.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
 
-            // Task click-through + deep link + return navigation.
+            // Task click-through + deep link + focus + Back navigation + tab switch.
             const taskBtn = claimedRow.querySelector(".status-task-link");
             check(taskBtn, "missing task click-through button");
             taskBtn.click();
             await until(() => location.hash === "#view=task&id=st-claimed" && board.querySelector(".status-back") && board.textContent.includes("In active build"));
             check(board.textContent.includes("Implementing feature"), "task detail missing activity");
-            const taskBack = board.querySelector(".status-back");
-            check(taskBack, "missing task back button");
-            taskBack.click();
-            await until(() => location.hash === "#view=overview" && board.querySelector(".status-phase-cards"));
+            check(document.activeElement?.tagName === "H2", "task navigation must focus destination heading");
+
+            // Tab switch preserves current route instead of resetting to overview.
+            const hiddenDesc = Object.getOwnPropertyDescriptor(Document.prototype, "hidden");
+            Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+            document.dispatchEvent(new Event("visibilitychange"));
+            check(find("view").hidden, "tab hide must clear protected view");
+            Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+            document.dispatchEvent(new Event("visibilitychange"));
+            if (hiddenDesc) delete document.hidden;
+            await until(() => !find("view").hidden && location.hash === "#view=task&id=st-claimed" && board.textContent.includes("In active build"), "tab-switch restore");
+
+            // Browser Back from task returns to overview even with empty hash.
+            history.back();
+            await until(() => location.hash === "" && board.querySelector(".status-phase-cards") && !board.querySelector(".status-back"), "back to overview");
 
             // Phase click-through + deep link + return navigation.
             const phaseBtn = board.querySelector(".status-phase-link");
             check(phaseBtn, "missing phase click-through button");
             phaseBtn.click();
-            await until(() => location.hash === "#view=phase&id=phase-a" && board.querySelector(".status-back") && board.textContent.includes("Waves"));
+            await until(() => location.hash === "#view=phase&id=phase-a" && board.querySelector(".status-back") && board.textContent.includes("Waves"), "phase view");
+            check(document.activeElement?.tagName === "H2", "phase navigation must focus destination heading");
             const phaseBack = board.querySelector(".status-back");
             check(phaseBack, "missing phase back button");
             phaseBack.click();
-            await until(() => location.hash === "#view=overview" && board.querySelector(".status-phase-cards"));
+            await until(() => location.hash === "#view=overview" && board.querySelector(".status-phase-cards"), "phase back");
             break;
         }
         case "status-deep-link": {
             await until(visible);
             const board = find("status-board");
             await until(() => board.textContent.includes("In active build") && board.textContent.includes("Implementing feature"));
+            check(location.hash === "#view=task&id=st-claimed", `deep link hash must remain shareable, got: ${location.hash}`);
             break;
         }
         case "status-deep-link-denied": {

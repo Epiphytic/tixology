@@ -79,12 +79,12 @@ fn opt_iso(value: &Value) -> Value {
     }
 }
 
-fn elapsed_pair(observed_at: i64, start: &Value) -> (Option<u64>, Option<String>) {
+fn elapsed_pair(observed_at: i64, start: &Value) -> (Option<u64>, String) {
     let Some(ts) = start.as_i64() else {
-        return (None, None);
+        return (None, "unknown".to_owned());
     };
     let delta = observed_at.saturating_sub(ts).max(0) as u64;
-    (Some(delta), Some(format_duration(delta)))
+    (Some(delta), format_duration(delta))
 }
 
 fn enrich_item(item: &Value, observed_at: i64) -> Value {
@@ -233,18 +233,29 @@ pub fn project_status_board(raw_json: &str) -> Result<String, &'static str> {
         })
         .unwrap_or_default();
 
+    let server_in_process = raw["counts"]["in_process"]
+        .as_u64()
+        .unwrap_or(in_process.len() as u64);
+    let server_queued = raw["counts"]["queued"]
+        .as_u64()
+        .unwrap_or(queued.len() as u64);
+    let server_total = raw["counts"]["total"]
+        .as_u64()
+        .or_else(|| raw["total"].as_u64())
+        .unwrap_or(server_in_process + server_queued);
+
     Ok(json!({
         "version": raw["version"].as_u64().unwrap_or(1),
         "project": raw["project"],
         "scope": raw["scope"],
         "observed_at": observed_at,
         "observed_at_iso": format_iso_utc(observed_at),
-        "total": raw["total"].as_u64().unwrap_or((in_process.len() + queued.len()) as u64),
+        "total": server_total,
         "has_more": raw["has_more"].as_bool().unwrap_or(false),
         "counts": {
-            "in_process": in_process.len(),
-            "queued": queued.len(),
-            "total": in_process.len() + queued.len(),
+            "in_process": server_in_process,
+            "queued": server_queued,
+            "total": server_total,
         },
         "in_process": in_process,
         "queued": queued,
@@ -620,5 +631,36 @@ mod tests {
         assert_eq!(phase_proj["phase"]["back_deep_link"], "#view=overview");
         assert_eq!(phase_proj["waves"][0]["progress_percent"], 50);
         assert_eq!(phase_proj["in_process"][0]["dwell_label"], "30s");
+    }
+
+    #[test]
+    fn preserves_server_counts_and_renders_unknown_when_timestamps_missing() {
+        let now = 1_798_197_796_i64;
+        let raw = json!({
+            "version": 1,
+            "project": "demo",
+            "scope": "/task/demo/",
+            "observed_at": now,
+            "total": 52,
+            "has_more": true,
+            "counts": {
+                "in_process": 1,
+                "queued": 51,
+                "total": 52
+            },
+            "phases": [],
+            "items": [{
+                "id": "t-1", "path": "/task/demo/t-1/", "title": "Claimed",
+                "priority": 50, "status": "claimed", "phase_id": null,
+                "created_at": null, "state_since": null
+            }]
+        });
+        let proj: Value =
+            serde_json::from_str(&project_status_board(&raw.to_string()).unwrap()).unwrap();
+        assert_eq!(proj["counts"]["in_process"], 1);
+        assert_eq!(proj["counts"]["queued"], 51);
+        assert_eq!(proj["counts"]["total"], 52);
+        assert_eq!(proj["in_process"][0]["dwell_label"], "unknown");
+        assert_eq!(proj["in_process"][0]["age_label"], "unknown");
     }
 }

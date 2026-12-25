@@ -79,15 +79,29 @@ async function remember(target) {
     await saveSelection({target, auto: true});
 }
 
-function clear(message, {dropTarget = false} = {}) {
+function routeHash(route) {
+    if (route?.view === "task" && typeof route.id === "string") return `#view=task&id=${route.id}`;
+    if (route?.view === "phase" && typeof route.id === "string") return `#view=phase&id=${route.id}`;
+    return "";
+}
+
+function clear(message, {dropTarget = false, preserveRoute = false} = {}) {
     revision += 1;
+    if (preserveRoute) {
+        const current = activeStatus?.route();
+        if (current && (current.view === "task" || current.view === "phase")) {
+            pendingRoute = current;
+        }
+    } else {
+        pendingRoute = null;
+    }
     closeExplorer?.();
     closeExplorer = undefined;
     closePlatform?.();
     closePlatform = undefined;
     activeStatus?.close();
     activeStatus = undefined;
-    if (location.hash) history.replaceState(null, "", location.pathname);
+    if (!preserveRoute && location.hash) history.replaceState(null, "", location.pathname);
     session.clear();
     worker?.terminate();
     worker = undefined;
@@ -196,6 +210,10 @@ function openDashboard(target) {
         pendingRoute = null;
         await board.open(initialRoute);
         if (!current()) return;
+        const initialHash = routeHash(initialRoute);
+        if (initialHash && location.hash !== initialHash) {
+            history.replaceState(null, "", location.pathname + initialHash);
+        }
         closeExplorer = explorer(byId("ontology"), (action,body) => session.rdf(action,body),
             target.project, tickets, () => clear(denied));
         closePlatform = platformInspector(byId("platform"), request => send(request));
@@ -275,14 +293,15 @@ addEventListener("hashchange", () => {
     if (!activeStatus || view.hidden) return;
     const intent = parseFragmentIntent(location.hash);
     if (intent.kind === "deep-link") activeStatus.navigate(intent.route);
+    else if (intent.kind === "none") activeStatus.navigate({ view: "overview" });
 });
 
-addEventListener("pagehide", () => clear("Dashboard view cleared."));
+addEventListener("pagehide", () => clear("Dashboard view cleared.", {preserveRoute: true}));
 addEventListener("pageshow", event => {
     if (event.persisted) resumeDashboard();
 });
 document.addEventListener("visibilitychange", () => {
-    if (document.hidden) clear("Dashboard view cleared.");
+    if (document.hidden) clear("Dashboard view cleared.", {preserveRoute: true});
     else resumeDashboard();
 });
 document.addEventListener("prerenderingchange", resumeDashboard);

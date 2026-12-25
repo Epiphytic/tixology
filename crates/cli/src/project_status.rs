@@ -197,7 +197,7 @@ fn sanitize(raw: &str) -> String {
 fn elapsed_label(observed_at: i64, start: Option<i64>) -> String {
     match start {
         Some(ts) => format_duration(observed_at.saturating_sub(ts).max(0) as u64),
-        None => "n/a".to_owned(),
+        None => "unknown".to_owned(),
     }
 }
 
@@ -212,7 +212,7 @@ fn render_item_line(out: &mut impl Write, observed_at: i64, item: &Value) -> Res
     let since_iso = item["state_since"]
         .as_i64()
         .map(format_iso_utc)
-        .unwrap_or_else(|| "n/a".to_owned());
+        .unwrap_or_else(|| "unknown".to_owned());
     writeln!(
         out,
         "  [P{priority}] [{status}] {id} ({phase}) — {title} | dwell {dwell} | age {age} | since {since_iso}"
@@ -242,7 +242,13 @@ fn render_overview(out: &mut impl Write, value: &Value, dash_url: &str) -> Resul
     )
     .map_err(failure)?;
     writeln!(out, "Dashboard: {dash_url}").map_err(failure)?;
-    writeln!(out, "In Process ({}):", in_process.len()).map_err(failure)?;
+    let in_process_total = value["counts"]["in_process"]
+        .as_u64()
+        .unwrap_or(in_process.len() as u64);
+    let queued_total = value["counts"]["queued"]
+        .as_u64()
+        .unwrap_or(queued.len() as u64);
+    writeln!(out, "In Process ({in_process_total}):").map_err(failure)?;
     if in_process.is_empty() {
         writeln!(out, "  (none)").map_err(failure)?;
     } else {
@@ -250,7 +256,7 @@ fn render_overview(out: &mut impl Write, value: &Value, dash_url: &str) -> Resul
             render_item_line(out, observed_at, item)?;
         }
     }
-    writeln!(out, "Queued ({}):", queued.len()).map_err(failure)?;
+    writeln!(out, "Queued ({queued_total}):").map_err(failure)?;
     if queued.is_empty() {
         writeln!(out, "  (none)").map_err(failure)?;
     } else {
@@ -301,6 +307,14 @@ fn render_phase(out: &mut impl Write, value: &Value, dash_url: &str) -> Result<(
     writeln!(out, "Dashboard: {dash_url}").map_err(failure)?;
     for item in value["items"].as_array().into_iter().flatten() {
         render_item_line(out, observed_at, item)?;
+    }
+    if value["has_more"] == true {
+        writeln!(
+            out,
+            "(showing subset of {} open tasks in phase {phase_id})",
+            in_process + queued
+        )
+        .map_err(failure)?;
     }
     Ok(())
 }

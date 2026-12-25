@@ -4,6 +4,13 @@
 // and deep-linkable task/phase drill-down views with clean return navigation.
 
 const ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+let popoverSeq = 0;
+
+function routeHash(route) {
+    if (route?.view === "task" && ID_RE.test(route.id)) return `#view=task&id=${route.id}`;
+    if (route?.view === "phase" && ID_RE.test(route.id)) return `#view=phase&id=${route.id}`;
+    return "#view=overview";
+}
 
 function el(tag, text, className) {
     const node = document.createElement(tag);
@@ -48,12 +55,15 @@ export function parseFragmentIntent(fragment) {
 
 function buildPopover(item) {
     const pop = el("div", null, "status-popover");
+    pop.id = `status-pop-${++popoverSeq}`;
     pop.setAttribute("role", "tooltip");
     pop.hidden = true;
     const dl = el("dl", null, "status-facts");
     fact(dl, "Status", item.status);
-    fact(dl, "State since", item.state_since_iso);
-    fact(dl, "Created", item.created_at_iso);
+    fact(dl, "Dwell", item.dwell_label ?? "unknown");
+    fact(dl, "Total age", item.age_label ?? "unknown");
+    fact(dl, "State since", item.state_since_iso ?? "unknown");
+    fact(dl, "Created", item.created_at_iso ?? "unknown");
     fact(dl, "Owner", item.owner);
     fact(dl, "Lease expires", item.lease_expires_iso);
     fact(dl, "Deferred until", item.deferred_until_iso);
@@ -87,23 +97,30 @@ function renderTaskRow(item, { openTask, openPhase }) {
     badge.setAttribute("data-status", item.status ?? "");
     const titleBtn = btn(item.title ?? item.id, () => openTask(item.id), "status-task-link");
     const meta = el("span", null, "status-meta");
-    if (item.dwell_label) meta.append(el("span", `Dwell ${item.dwell_label}`, "status-dwell"));
-    if (item.age_label) meta.append(el("span", `Age ${item.age_label}`, "status-age"));
+    meta.append(
+        el("span", `Dwell ${item.dwell_label ?? "unknown"}`, "status-dwell"),
+        el("span", `Age ${item.age_label ?? "unknown"}`, "status-age"),
+    );
     main.append(badge, titleBtn, meta);
     if (item.phase_id) {
         main.append(btn(item.phase_id, () => openPhase(item.phase_id), "status-phase-link"));
     }
 
     const pop = buildPopover(item);
+    titleBtn.setAttribute("aria-describedby", pop.id);
     row.append(main, pop);
 
+    let focused = false;
     const show = () => { pop.hidden = false; };
     const hide = () => { pop.hidden = true; };
     row.addEventListener("mouseenter", show);
-    row.addEventListener("mouseleave", hide);
-    row.addEventListener("focusin", show);
+    row.addEventListener("mouseleave", () => { if (!focused) hide(); });
+    row.addEventListener("focusin", () => { focused = true; show(); });
     row.addEventListener("focusout", event => {
-        if (!event.relatedTarget || !row.contains(event.relatedTarget)) hide();
+        if (!event.relatedTarget || !row.contains(event.relatedTarget)) {
+            focused = false;
+            hide();
+        }
     });
     row.addEventListener("keydown", event => {
         if (event.key === "Escape") hide();
@@ -156,6 +173,7 @@ function renderFlatSection(headingText, items, callbacks) {
 export function statusBoard(root, handlers) {
     let generation = 0;
     let active = true;
+    let currentRoute = { view: "overview" };
 
     const callbacks = {
         openTask: id => navigate({ view: "task", id }),
@@ -169,7 +187,12 @@ export function statusBoard(root, handlers) {
         root.replaceChildren(notice);
     }
 
-    async function renderOverview(token) {
+    function finishRender(children, heading, focusHeading) {
+        root.replaceChildren(...children);
+        if (focusHeading && heading?.focus) heading.focus();
+    }
+
+    async function renderOverview(token, focusHeading) {
         const board = await handlers.loadOverview();
         if (!active || token !== generation) return;
         if (!board) {
@@ -209,10 +232,10 @@ export function statusBoard(root, handlers) {
         if (board.has_more) {
             children.push(el("p", `Showing a subset of ${board.total ?? ""} open tasks.`, "status-empty"));
         }
-        root.replaceChildren(...children);
+        finishRender(children, title, focusHeading);
     }
 
-    async function renderTask(id, token) {
+    async function renderTask(id, token, focusHeading) {
         const detail = await handlers.loadTask(id);
         if (!active || token !== generation) return;
         if (!detail || !detail.task) {
@@ -234,10 +257,10 @@ export function statusBoard(root, handlers) {
         fact(dl, "Path", task.path);
         fact(dl, "Status", task.status);
         fact(dl, "Priority", `P${task.priority ?? 100}`);
-        fact(dl, "Dwell", task.dwell_label);
-        fact(dl, "Total age", task.age_label);
-        fact(dl, "State since", task.state_since_iso);
-        fact(dl, "Created", task.created_at_iso);
+        fact(dl, "Dwell", task.dwell_label ?? "unknown");
+        fact(dl, "Total age", task.age_label ?? "unknown");
+        fact(dl, "State since", task.state_since_iso ?? "unknown");
+        fact(dl, "Created", task.created_at_iso ?? "unknown");
         fact(dl, "Owner", task.owner);
         fact(dl, "Lease expires", task.lease_expires_iso);
         fact(dl, "Deferred until", task.deferred_until_iso);
@@ -305,10 +328,10 @@ export function statusBoard(root, handlers) {
             actSec.append(el("p", "No activity recorded yet.", "status-empty"));
         }
         sections.push(actSec);
-        root.replaceChildren(...sections);
+        finishRender(sections, heading, focusHeading);
     }
 
-    async function renderPhase(id, token) {
+    async function renderPhase(id, token, focusHeading) {
         const detail = await handlers.loadPhase(id);
         if (!active || token !== generation) return;
         if (!detail || !detail.phase) {
@@ -336,28 +359,28 @@ export function statusBoard(root, handlers) {
             renderFlatSection("In Process", detail.in_process ?? [], callbacks),
             renderFlatSection("Queued", detail.queued ?? [], callbacks),
         );
-        root.replaceChildren(...sections);
+        if (detail.has_more) {
+            const openCount = (detail.counts?.in_process ?? 0) + (detail.counts?.queued ?? 0);
+            sections.push(el("p", `Showing a subset of ${openCount} open tasks in this phase.`, "status-empty"));
+        }
+        finishRender(sections, heading, focusHeading);
     }
 
-    async function show(route, updateHash = true) {
+    async function show(route, updateHash = true, focusHeading = false) {
         if (!active) return;
         const token = ++generation;
         const target = route ?? { view: "overview" };
+        currentRoute = target;
         if (updateHash && handlers.onNavigate) {
-            const hash = target.view === "task" && ID_RE.test(target.id)
-                ? `#view=task&id=${target.id}`
-                : target.view === "phase" && ID_RE.test(target.id)
-                    ? `#view=phase&id=${target.id}`
-                    : "#view=overview";
-            handlers.onNavigate(hash);
+            handlers.onNavigate(routeHash(target));
         }
         try {
             if (target.view === "task" && ID_RE.test(target.id)) {
-                await renderTask(target.id, token);
+                await renderTask(target.id, token, focusHeading);
             } else if (target.view === "phase" && ID_RE.test(target.id)) {
-                await renderPhase(target.id, token);
+                await renderPhase(target.id, token, focusHeading);
             } else {
-                await renderOverview(token);
+                await renderOverview(token, focusHeading);
             }
         } catch (error) {
             if (active && token === generation) {
@@ -368,12 +391,13 @@ export function statusBoard(root, handlers) {
     }
 
     function navigate(route) {
-        return show(route, true);
+        return show(route, true, true);
     }
 
     return {
-        open: route => show(route ?? { view: "overview" }, false),
-        navigate: route => show(route ?? { view: "overview" }, false),
+        open: route => show(route ?? { view: "overview" }, false, false),
+        navigate: route => show(route ?? { view: "overview" }, false, true),
+        route: () => currentRoute,
         close() {
             active = false;
             generation += 1;
