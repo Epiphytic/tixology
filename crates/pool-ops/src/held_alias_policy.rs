@@ -44,6 +44,32 @@ pub const SHARED_FILES: &[&str] = &[
     "provider_capacity.py",
 ];
 
+/// Encode a JSON string with Python's default `ensure_ascii=True` escaping.
+fn write_ensure_ascii_string(s: &str, out: &mut String) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c if (c as u32) <= 0x7f => out.push(c),
+            c if (c as u32) <= 0xffff => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => {
+                let mut buf = [0u16; 2];
+                for unit in c.encode_utf16(&mut buf) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+        }
+    }
+    out.push('"');
+}
+
 /// Compute deterministic SHA-256 tree digest of a plugin directory, refusing
 /// `__pycache__`, `.pyc`, symlinks, or unsafe modes.
 pub fn plugin_digest(plugin: &Path) -> PoolResult<String> {
@@ -59,12 +85,24 @@ pub fn plugin_digest(plugin: &Path) -> PoolResult<String> {
     let mut entries: Vec<(String, u32, Option<String>)> = Vec::new();
     walk_plugin(&canon, &canon, &mut entries)?;
     entries.sort_by(|a, b| a.0.cmp(&b.0));
-    let json_entries: Vec<Value> = entries
-        .into_iter()
-        .map(|(rel, mode, digest)| json!([rel, mode, digest]))
-        .collect();
-    let encoded = serde_json::to_vec(&json_entries)?;
-    Ok(sha256_hex(&encoded))
+    let mut encoded = String::from("[");
+    for (idx, (rel, mode, digest)) in entries.into_iter().enumerate() {
+        if idx > 0 {
+            encoded.push(',');
+        }
+        encoded.push('[');
+        write_ensure_ascii_string(&rel, &mut encoded);
+        encoded.push(',');
+        encoded.push_str(&mode.to_string());
+        encoded.push(',');
+        match digest {
+            Some(d) => write_ensure_ascii_string(&d, &mut encoded),
+            None => encoded.push_str("null"),
+        }
+        encoded.push(']');
+    }
+    encoded.push(']');
+    Ok(sha256_hex(encoded.as_bytes()))
 }
 
 fn walk_plugin(
@@ -166,7 +204,15 @@ pub fn validate_approval(pool: &Path, approval: &Value) -> PoolResult<PathBuf> {
     }
     let dest = obj["destination"].as_str().unwrap_or("");
     let slot = slot_for(pool, dest)?;
+    let ticket_ok = obj["ticket"].as_str().is_some_and(|t| {
+        (1..=128).contains(&t.len())
+            && t.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    });
+    let plugin_source_ok = obj["plugin_source"].as_str().is_some_and(|s| !s.is_empty());
     if obj["original_slot"].as_i64().is_none_or(|v| v < 1)
+        || !ticket_ok
+        || !plugin_source_ok
         || !["signer", "generation", "operation", "plugin"]
             .iter()
             .all(|k| obj[*k].as_str().is_some_and(is_sha256_hex))
@@ -181,26 +227,30 @@ pub fn validate_approval(pool: &Path, approval: &Value) -> PoolResult<PathBuf> {
         ));
     }
     let shared_keys: BTreeSet<&str> = SHARED_FILES.iter().copied().collect();
-    let actual_shared: BTreeSet<&str> = obj["shared"]
+    let shared_obj = obj["shared"]
         .as_object()
-        .ok_or_else(|| PoolOpsError::new("invalid_input", "missing shared digests"))?
-        .keys()
-        .map(String::as_str)
-        .collect();
-    if actual_shared != shared_keys {
+        .ok_or_else(|| PoolOpsError::new("invalid_input", "missing shared digests"))?;
+    let actual_shared: BTreeSet<&str> = shared_obj.keys().map(String::as_str).collect();
+    if actual_shared != shared_keys
+        || !shared_obj
+            .values()
+            .all(|v| v.as_str().is_some_and(is_sha256_hex))
+    {
         return Err(PoolOpsError::new(
             "invalid_input",
             "incomplete held alias shared digests",
         ));
     }
     let alias_keys: BTreeSet<&str> = ALIAS_MODES.iter().map(|(k, _)| *k).collect();
-    let actual_aliases: BTreeSet<&str> = obj["aliases"]
+    let aliases_obj = obj["aliases"]
         .as_object()
-        .ok_or_else(|| PoolOpsError::new("invalid_input", "missing alias digests"))?
-        .keys()
-        .map(String::as_str)
-        .collect();
-    if actual_aliases != alias_keys {
+        .ok_or_else(|| PoolOpsError::new("invalid_input", "missing alias digests"))?;
+    let actual_aliases: BTreeSet<&str> = aliases_obj.keys().map(String::as_str).collect();
+    if actual_aliases != alias_keys
+        || !aliases_obj
+            .values()
+            .all(|v| v.as_str().is_some_and(is_sha256_hex))
+    {
         return Err(PoolOpsError::new(
             "invalid_input",
             "incomplete held alias digests",

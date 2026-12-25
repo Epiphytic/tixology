@@ -40,19 +40,25 @@ pub(crate) fn load_embedded_plugin(
     Ok((manifest, schema))
 }
 
-/// Shared interior lifecycle state enforcing stored preflight revision/config,
-/// permission ceilings, required secret references, clean shutdown, fault
-/// injection, and delivery deduplication without echoing secret values.
+use crate::process::canonical_json_sha256;
+
+pub const MAX_SEEN_DELIVERIES: usize = 10_000;
+
+/// Shared interior lifecycle state enforcing stored preflight revision/config
+/// digest, permission ceilings, required secret references, clean shutdown,
+/// fault injection, bounded delivery deduplication with payload-digest conflict
+/// rejection, and active-handle accounting without echoing secret values.
 pub(crate) struct BridgeLifecycleState {
     health: HealthState,
     preflight_done: bool,
     shutdown_done: bool,
     revision: u64,
     stored_config: Option<BTreeMap<String, Value>>,
+    config_digest: Option<String>,
     available_secrets: BTreeSet<String>,
     pending_fault: ConformanceFault,
     effects: usize,
-    seen_deliveries: BTreeMap<String, BridgeDisposition>,
+    seen_deliveries: BTreeMap<String, (String, BridgeDisposition)>,
     last_checkpoint: Option<String>,
     active_handles: usize,
 }
@@ -65,6 +71,7 @@ impl Default for BridgeLifecycleState {
             shutdown_done: false,
             revision: 0,
             stored_config: None,
+            config_digest: None,
             available_secrets: BTreeSet::new(),
             pending_fault: ConformanceFault::None,
             effects: 0,
@@ -82,6 +89,7 @@ impl std::fmt::Debug for BridgeLifecycleState {
             .field("preflight_done", &self.preflight_done)
             .field("shutdown_done", &self.shutdown_done)
             .field("revision", &self.revision)
+            .field("config_digest", &self.config_digest)
             .field("effects", &self.effects)
             .field("seen_deliveries", &self.seen_deliveries.len())
             .field("active_handles", &self.active_handles)
@@ -186,11 +194,26 @@ impl BridgeLifecycleState {
             message: "required secret references available".into(),
         });
 
+        let mut digest_input = serde_json::Map::new();
+        digest_input.insert("values".into(), Value::Object(ctx.config.values.clone()));
+        digest_input.insert(
+            "secret_refs".into(),
+            serde_json::to_value(&ctx.config.secret_refs).unwrap_or(Value::Null),
+        );
+        let config_digest = canonical_json_sha256(&Value::Object(digest_input)).map_err(|_| {
+            PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "config_digest_failed",
+                "failed to compute bridge config digest",
+            )
+        })?;
+
         self.preflight_done = true;
         self.shutdown_done = false;
         self.health = HealthState::Healthy;
         self.revision = ctx.expected_revision;
         self.stored_config = Some(ctx.config.values.clone().into_iter().collect());
+        self.config_digest = Some(config_digest);
         self.available_secrets = ctx.available_secrets.clone();
         Ok(PreflightReport {
             plugin_id: manifest.id.clone(),
@@ -221,8 +244,24 @@ impl BridgeLifecycleState {
         self.active_handles = 0;
         self.pending_fault = ConformanceFault::None;
         self.stored_config = None;
+        self.config_digest = None;
         self.available_secrets.clear();
         Ok(())
+    }
+
+    pub fn config_digest(&self) -> Option<&str> {
+        self.config_digest.as_deref()
+    }
+
+    pub fn verify_config_digest(&self, expected: &str) -> Result<(), PluginError> {
+        match self.config_digest.as_deref() {
+            Some(actual) if actual == expected => Ok(()),
+            _ => Err(PluginError::new(
+                PluginErrorKind::StaleRevision,
+                "config_digest_mismatch",
+                "bridge resolved config digest does not match preflighted digest",
+            )),
+        }
     }
 
     pub fn inject_fault(&mut self, fault: ConformanceFault) {
@@ -268,7 +307,7 @@ impl BridgeLifecycleState {
                 "bridge plugin has been shut down",
             ));
         }
-        if !self.preflight_done {
+        if !self.preflight_done || self.config_digest.is_none() || self.stored_config.is_none() {
             return Err(PluginError::new(
                 PluginErrorKind::Lifecycle,
                 "preflight_required",
@@ -282,31 +321,69 @@ impl BridgeLifecycleState {
                 "bridge envelope revision does not match preflighted revision",
             ));
         }
+        let encoded_payload = serde_json::to_vec(&event.payload).map_err(|_| {
+            PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_payload",
+                "bridge envelope payload cannot be serialized",
+            )
+        })?;
+        let actual_digest = crate::process::sha256_hex(&encoded_payload);
+        if event.payload_digest != actual_digest {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "payload_digest_mismatch",
+                "bridge envelope payload_digest does not match serialized payload",
+            ));
+        }
         self.take_fault()?;
-        if let Some(prev) = self.seen_deliveries.get(&event.delivery_id) {
+        if let Some((seen_digest, prev)) = self.seen_deliveries.get(&event.delivery_id) {
+            if seen_digest != &event.payload_digest {
+                return Err(PluginError::new(
+                    PluginErrorKind::InvalidConfig,
+                    "delivery_payload_conflict",
+                    "delivery_id reused with a different payload_digest",
+                ));
+            }
             let mut dup = prev.clone();
             dup.status = BridgeStatus::DuplicateIgnored;
             dup.effects_applied = 0;
             return Ok(Some(dup));
         }
+        if self.seen_deliveries.len() >= MAX_SEEN_DELIVERIES {
+            return Err(PluginError::retryable(
+                PluginErrorKind::Lifecycle,
+                "dedup_capacity_exceeded",
+                "bridge delivery deduplication table is full",
+            ));
+        }
+        self.active_handles += 1;
         Ok(None)
+    }
+
+    pub fn abort_ingest(&mut self) {
+        self.active_handles = self.active_handles.saturating_sub(1);
     }
 
     pub fn record_accepted(
         &mut self,
         event: &BridgeEnvelope,
         checkpoint: String,
+        effects_applied: usize,
     ) -> BridgeDisposition {
-        self.effects += 1;
+        self.active_handles = self.active_handles.saturating_sub(1);
+        self.effects += effects_applied;
         self.last_checkpoint = Some(checkpoint.clone());
         let disp = BridgeDisposition {
             delivery_id: event.delivery_id.clone(),
             status: BridgeStatus::Accepted,
             checkpoint: Some(checkpoint),
-            effects_applied: 1,
+            effects_applied,
         };
-        self.seen_deliveries
-            .insert(event.delivery_id.clone(), disp.clone());
+        self.seen_deliveries.insert(
+            event.delivery_id.clone(),
+            (event.payload_digest.clone(), disp.clone()),
+        );
         disp
     }
 }

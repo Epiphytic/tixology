@@ -42,6 +42,163 @@ fn is_valid_slot_name(name: &str) -> bool {
     !rest.is_empty() && !rest.starts_with('0') && rest.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Minimal order-preserving JSON value serializer matching Python's
+/// `json.dumps(val, ensure_ascii=False, separators=(",", ":"))` so digests
+/// match `crates/agent-pool/src/migration.rs:166` regardless of key order.
+fn extract_ordered_compact_object_field(raw: &str, target_key: &str) -> Option<Vec<u8>> {
+    fn skip_ws(b: &[u8], i: &mut usize) {
+        while *i < b.len() && matches!(b[*i], b' ' | b'\t' | b'\r' | b'\n') {
+            *i += 1;
+        }
+    }
+    fn read_json_string(b: &[u8], i: &mut usize) -> Option<(String, String)> {
+        skip_ws(b, i);
+        if *i >= b.len() || b[*i] != b'"' {
+            return None;
+        }
+        let start = *i;
+        *i += 1;
+        let mut escaped = false;
+        while *i < b.len() {
+            let ch = b[*i];
+            *i += 1;
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == b'\\' {
+                escaped = true;
+            } else if ch == b'"' {
+                let raw_tok = std::str::from_utf8(&b[start..*i]).ok()?;
+                let decoded: String = serde_json::from_str(raw_tok).ok()?;
+                return Some((raw_tok.to_owned(), decoded));
+            }
+        }
+        None
+    }
+    fn compact_value(b: &[u8], i: &mut usize, out: &mut String) -> Option<()> {
+        skip_ws(b, i);
+        if *i >= b.len() {
+            return None;
+        }
+        match b[*i] {
+            b'"' => {
+                let (_, decoded) = read_json_string(b, i)?;
+                out.push_str(&serde_json::to_string(&decoded).ok()?);
+                Some(())
+            }
+            b'{' => {
+                *i += 1;
+                out.push('{');
+                let mut first = true;
+                loop {
+                    skip_ws(b, i);
+                    if *i >= b.len() {
+                        return None;
+                    }
+                    if b[*i] == b'}' {
+                        *i += 1;
+                        out.push('}');
+                        return Some(());
+                    }
+                    if !first {
+                        if b[*i] != b',' {
+                            return None;
+                        }
+                        *i += 1;
+                        out.push(',');
+                    }
+                    first = false;
+                    let (_, key) = read_json_string(b, i)?;
+                    out.push_str(&serde_json::to_string(&key).ok()?);
+                    skip_ws(b, i);
+                    if *i >= b.len() || b[*i] != b':' {
+                        return None;
+                    }
+                    *i += 1;
+                    out.push(':');
+                    compact_value(b, i, out)?;
+                }
+            }
+            b'[' => {
+                *i += 1;
+                out.push('[');
+                let mut first = true;
+                loop {
+                    skip_ws(b, i);
+                    if *i >= b.len() {
+                        return None;
+                    }
+                    if b[*i] == b']' {
+                        *i += 1;
+                        out.push(']');
+                        return Some(());
+                    }
+                    if !first {
+                        if b[*i] != b',' {
+                            return None;
+                        }
+                        *i += 1;
+                        out.push(',');
+                    }
+                    first = false;
+                    compact_value(b, i, out)?;
+                }
+            }
+            _ => {
+                let start = *i;
+                while *i < b.len()
+                    && !matches!(b[*i], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n')
+                {
+                    *i += 1;
+                }
+                let tok = std::str::from_utf8(&b[start..*i]).ok()?;
+                if tok.is_empty() {
+                    return None;
+                }
+                out.push_str(tok);
+                Some(())
+            }
+        }
+    }
+
+    let b = raw.as_bytes();
+    let mut i = 0;
+    skip_ws(b, &mut i);
+    if i >= b.len() || b[i] != b'{' {
+        return None;
+    }
+    i += 1;
+    let mut first = true;
+    loop {
+        skip_ws(b, &mut i);
+        if i >= b.len() {
+            return None;
+        }
+        if b[i] == b'}' {
+            return None;
+        }
+        if !first {
+            if b[i] != b',' {
+                return None;
+            }
+            i += 1;
+        }
+        first = false;
+        let (_, key) = read_json_string(b, &mut i)?;
+        skip_ws(b, &mut i);
+        if i >= b.len() || b[i] != b':' {
+            return None;
+        }
+        i += 1;
+        let mut val_out = String::new();
+        compact_value(b, &mut i, &mut val_out)?;
+        if key == target_key {
+            return Some(val_out.into_bytes());
+        }
+    }
+}
+
 /// Check the trusted external CAS projection for a legacy guardian-owned slot.
 pub fn guardian_owns(slot: &Path) -> bool {
     let Some(parent) = slot.parent() else {
@@ -89,7 +246,15 @@ pub fn guardian_owns(slot: &Path) -> bool {
     let Ok(receipt) = read_private_json(&rollback, Some(0o600), true, 1024) else {
         return false;
     };
-    let Ok(record) = read_private_json(&state, Some(0o600), true, 32 * 1024) else {
+    let Ok(raw_state) =
+        crate::fs_and_proc::open_private_read(&state, Some(0o600), true, Some(32 * 1024))
+    else {
+        return false;
+    };
+    let Ok(raw_state_str) = std::str::from_utf8(&raw_state) else {
+        return false;
+    };
+    let Ok(record) = serde_json::from_str::<Value>(raw_state_str) else {
         return false;
     };
     let Some(rec_obj) = record.as_object() else {
@@ -103,8 +268,9 @@ pub fn guardian_owns(slot: &Path) -> bool {
     {
         return false;
     }
-    // Match Python: json.dumps(record["current"], ensure_ascii=False, separators=(",", ":"))
-    let Ok(encoded) = tixology_turn_policy::canonical_json_bytes(&rec_obj["current"]) else {
+    // Preserve exact field order matching Python json.dumps(record["current"], ensure_ascii=False, separators=(",", ":"))
+    // and crates/agent-pool/src/migration.rs:166.
+    let Some(encoded) = extract_ordered_compact_object_field(raw_state_str, "current") else {
         return false;
     };
     let mut hasher = Sha256::new();

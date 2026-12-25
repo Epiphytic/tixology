@@ -377,3 +377,167 @@ fn sync_session_merge_preview_and_staged_read_work_on_real_git_repo() {
     let data = read_staged::read_staged_source(&sel, &mut tr).expect("read staged");
     assert_eq!(data, spec_ttl.as_bytes());
 }
+
+#[test]
+fn ontology_ops_regression_tests_for_imports_blanks_shards_safety_and_deadlines() {
+    use std::time::{Duration, Instant};
+    use tixology_ontology_ops::{fs_and_proc::run_with_deadline, publish, sync};
+
+    // 1. Blank-node canonicalization stability & exact profile names.
+    let bn_ttl = b"<urn:s> <urn:p> [ <urn:a> \"1\" ] , [ <urn:b> \"2\" ] .\n";
+    let mut files = BTreeMap::new();
+    files.insert(
+        "docs/ontology/specification.ttl".to_owned(),
+        bn_ttl.to_vec(),
+    );
+    let m1 = sync::compute_source_manifest(&files).unwrap();
+    let m2 = sync::compute_source_manifest(&files).unwrap();
+    assert_eq!(m1.graph_sha256, m2.graph_sha256);
+    assert_eq!(m1.manifest_sha256, m2.manifest_sha256);
+    assert_eq!(m1.graph_profile, "tixology-canonical-graph-v1");
+    assert_eq!(m1.manifest_profile, "tixology-repository-manifest-v1");
+
+    // 2. Sharded history-v1-* reconstruction, full 64-hex shard name, and overlap rejection.
+    let shard_a = b"<urn:s1> <urn:p> \"1\" .\n";
+    let shard_b = b"<urn:s2> <urn:p> \"2\" .\n";
+    let sha_a = sha256_hex(&publish::canonical_graph_bytes(shard_a).unwrap());
+    let sha_b = sha256_hex(&publish::canonical_graph_bytes(shard_b).unwrap());
+    assert_eq!(
+        publish::shard_source(&sha_a),
+        format!("history-v1-shard-{sha_a}")
+    );
+    assert_eq!(
+        publish::manifest_source("history-0123456789ab"),
+        "history-v1-manifest-0123456789ab"
+    );
+    let combined = [shard_a.as_slice(), shard_b.as_slice()].concat();
+    let total_sha = sha256_hex(&publish::canonical_graph_bytes(&combined).unwrap());
+    let desc = serde_json::to_string(&json!([
+        "history-0123456789ab",
+        2,
+        total_sha,
+        [[sha_a, 1], [sha_b, 1]]
+    ]))
+    .unwrap();
+    let manifest_ttl = format!(
+        "<urn:tixology:repository-history:v1:manifest> <urn:tixology:repository-history:v1:descriptor> {} .\n",
+        serde_json::to_string(&desc).unwrap()
+    );
+    let reconstructed =
+        publish::reconstruct("history-0123456789ab", manifest_ttl.as_bytes(), |name| {
+            if name == publish::shard_source(&sha_a) {
+                Ok(shard_a.to_vec())
+            } else if name == publish::shard_source(&sha_b) {
+                Ok(shard_b.to_vec())
+            } else {
+                Err(OntologyOpsError::new("not_found", "missing shard"))
+            }
+        })
+        .unwrap();
+    assert_eq!(sha256_hex(&reconstructed), total_sha);
+
+    // Reject overlapping shards.
+    let overlap_desc = serde_json::to_string(&json!([
+        "history-0123456789ab",
+        2,
+        total_sha,
+        [[sha_a, 1], [sha_a, 1]]
+    ]))
+    .unwrap();
+    let overlap_ttl = format!(
+        "<urn:tixology:repository-history:v1:manifest> <urn:tixology:repository-history:v1:descriptor> {} .\n",
+        serde_json::to_string(&overlap_desc).unwrap()
+    );
+    assert!(
+        publish::reconstruct("history-0123456789ab", overlap_ttl.as_bytes(), |_| Ok(
+            shard_a.to_vec()
+        ))
+        .is_err()
+    );
+
+    // 3. Family allowlist & symlink refusal in read_worktree_snapshot.
+    let tmp = tempfile::tempdir().unwrap();
+    assert!(sync::read_worktree_snapshot(tmp.path(), "../../out").is_err());
+    let ont_dir = tmp.path().join("docs/ontology");
+    fs::create_dir_all(&ont_dir).unwrap();
+    let target = tmp.path().join("outside.ttl");
+    fs::write(&target, "<urn:a> <urn:b> \"c\" .\n").unwrap();
+    std::os::unix::fs::symlink(&target, ont_dir.join("specification.ttl")).unwrap();
+    assert!(sync::read_worktree_snapshot(tmp.path(), "specification").is_err());
+
+    // 4. Transitive owl:imports duplicate PR number detection in merge_preview.
+    let repo = tmp.path().join("repo");
+    fs::create_dir_all(repo.join("docs/ontology/history")).unwrap();
+    git_run(&repo, &["init", "-q"]);
+    let spec_ttl = "<urn:s> <http://www.w3.org/2000/01/rdf-schema#label> \"S\" .\n";
+    let import_base = "https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/";
+    let root0 =
+        format!("<urn:h> <http://www.w3.org/2002/07/owl#imports> <{import_base}m0.ttl> .\n");
+    fs::write(repo.join("docs/ontology/specification.ttl"), spec_ttl).unwrap();
+    fs::write(repo.join("docs/ontology/history.ttl"), &root0).unwrap();
+    fs::write(
+        repo.join("docs/ontology/history/m0.ttl"),
+        "<urn:pr0> <urn:tixology:repo:number> \"1\" .\n",
+    )
+    .unwrap();
+    git_run(&repo, &["add", "."]);
+    git_run(
+        &repo,
+        &["-c", "commit.gpgsign=false", "commit", "-qm", "base"],
+    );
+    let base_sha = git_run(&repo, &["rev-parse", "HEAD"]);
+
+    git_run(&repo, &["checkout", "-qb", "left"]);
+    fs::write(
+        repo.join("docs/ontology/history.ttl"),
+        format!("{root0}<urn:h> <http://www.w3.org/2002/07/owl#imports> <{import_base}m1.ttl> .\n"),
+    )
+    .unwrap();
+    fs::write(
+        repo.join("docs/ontology/history/m1.ttl"),
+        "<urn:pr1> <urn:tixology:repo:number> \"99\" .\n",
+    )
+    .unwrap();
+    git_run(&repo, &["add", "."]);
+    git_run(
+        &repo,
+        &["-c", "commit.gpgsign=false", "commit", "-qm", "left"],
+    );
+    let left_sha = git_run(&repo, &["rev-parse", "HEAD"]);
+
+    git_run(&repo, &["checkout", "-qb", "right", &base_sha]);
+    fs::write(
+        repo.join("docs/ontology/history.ttl"),
+        format!("{root0}<urn:h> <http://www.w3.org/2002/07/owl#imports> <{import_base}m2.ttl> .\n"),
+    )
+    .unwrap();
+    fs::write(
+        repo.join("docs/ontology/history/m2.ttl"),
+        "<urn:pr2> <urn:tixology:repo:number> \"99\" .\n",
+    )
+    .unwrap();
+    git_run(&repo, &["add", "."]);
+    git_run(
+        &repo,
+        &["-c", "commit.gpgsign=false", "commit", "-qm", "right"],
+    );
+    let right_sha = git_run(&repo, &["rev-parse", "HEAD"]);
+
+    let err = merge_preview::preview(&repo, &left_sha, &right_sha)
+        .expect_err("duplicate PR number across imported modules must fail");
+    assert_eq!(err.message, "duplicate_pull_request_number");
+
+    // 5. Process-group deadline returns promptly when grandchild holds stdout.
+    let t0 = Instant::now();
+    let out = run_with_deadline(
+        "sh",
+        &["-c".into(), "sleep 40 & echo ok".into()],
+        None,
+        None,
+        None,
+        Duration::from_secs(1),
+    )
+    .unwrap();
+    assert!(t0.elapsed() < Duration::from_secs(3));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("ok"));
+}

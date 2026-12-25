@@ -12,6 +12,7 @@ use std::{
     },
     path::Path,
     process::{Command, Stdio},
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -200,25 +201,36 @@ pub struct ProcessOutput {
 fn read_bounded<R: Read + Send + 'static>(
     mut reader: R,
     limit: usize,
-) -> thread::JoinHandle<Vec<u8>> {
+    acc: Arc<Mutex<Vec<u8>>>,
+    done_tx: mpsc::Sender<()>,
+) {
     thread::spawn(move || {
-        let mut out = Vec::new();
         let mut buf = [0u8; 8192];
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    if out.len() < limit {
-                        let take = (limit - out.len()).min(n);
-                        out.extend_from_slice(&buf[..take]);
+                    if let Ok(mut guard) = acc.lock()
+                        && guard.len() < limit
+                    {
+                        let take = (limit - guard.len()).min(n);
+                        guard.extend_from_slice(&buf[..take]);
                     }
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
         }
-        out
-    })
+        let _ = done_tx.send(());
+    });
+}
+
+fn kill_process_group(pgid: i32) {
+    if pgid > 0 {
+        unsafe {
+            libc::kill(-pgid, libc::SIGKILL);
+        }
+    }
 }
 
 pub fn run_with_deadline(
@@ -240,19 +252,26 @@ pub fn run_with_deadline(
         .spawn()
         .map_err(|_| PoolOpsError::new("subprocess_failed", "failed to spawn subprocess"))?;
     let pgid = child.id() as i32;
-    let out_h = read_bounded(
+    let out_acc = Arc::new(Mutex::new(Vec::new()));
+    let err_acc = Arc::new(Mutex::new(Vec::new()));
+    let (done_tx, done_rx) = mpsc::channel();
+    read_bounded(
         child
             .stdout
             .take()
             .ok_or_else(|| PoolOpsError::new("io_error", "missing stdout"))?,
         8 * 1024 * 1024,
+        Arc::clone(&out_acc),
+        done_tx.clone(),
     );
-    let err_h = read_bounded(
+    read_bounded(
         child
             .stderr
             .take()
             .ok_or_else(|| PoolOpsError::new("io_error", "missing stderr"))?,
         8 * 1024 * 1024,
+        Arc::clone(&err_acc),
+        done_tx,
     );
     let deadline = Instant::now() + timeout;
     let mut timed_out = false;
@@ -262,19 +281,39 @@ pub fn run_with_deadline(
             None => {
                 if Instant::now() >= deadline {
                     timed_out = true;
-                    unsafe {
-                        libc::kill(-pgid, libc::SIGKILL);
-                    }
+                    kill_process_group(pgid);
                     break child.wait()?;
                 }
                 thread::sleep(Duration::from_millis(5));
             }
         }
     };
+    kill_process_group(pgid);
+    let drain_deadline = if timed_out {
+        Instant::now() + Duration::from_millis(250)
+    } else {
+        deadline.min(Instant::now() + Duration::from_secs(1))
+    };
+    let mut finished = 0usize;
+    while finished < 2 {
+        let remain = drain_deadline.saturating_duration_since(Instant::now());
+        if remain.is_zero() {
+            timed_out = true;
+            break;
+        }
+        match done_rx.recv_timeout(remain) {
+            Ok(()) => finished += 1,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                timed_out = true;
+                break;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
     Ok(ProcessOutput {
         status: status.code().unwrap_or(-1),
-        stdout: out_h.join().unwrap_or_default(),
-        stderr: err_h.join().unwrap_or_default(),
+        stdout: out_acc.lock().map(|g| g.clone()).unwrap_or_default(),
+        stderr: err_acc.lock().map(|g| g.clone()).unwrap_or_default(),
         timed_out,
     })
 }

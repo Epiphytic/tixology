@@ -192,6 +192,7 @@ fn make_conformance_fixture(
     plugin: &impl TixPlugin,
     secret_key: &str,
     secret_ref: &str,
+    payload: Value,
 ) -> BridgeConformanceFixture {
     let manifest = plugin.manifest();
     let mut secret_refs = BTreeMap::new();
@@ -205,6 +206,7 @@ fn make_conformance_fixture(
     };
     let mut available_secrets = BTreeSet::new();
     available_secrets.insert(secret_ref.to_owned());
+    let payload_bytes = serde_json::to_vec(&payload).unwrap_or_default();
     BridgeConformanceFixture {
         valid_config: valid_config.clone(),
         preflight_context: PreflightContext {
@@ -225,8 +227,8 @@ fn make_conformance_fixture(
             source: manifest.id.clone(),
             event_type: "delivery".to_owned(),
             sequence: 1,
-            payload_digest: sha256_hex(b"{}"),
-            payload: json!({}),
+            payload_digest: sha256_hex(&payload_bytes),
+            payload,
         },
         secret_canary: "CLI_CONFORMANCE_CANARY_0001".to_owned(),
     }
@@ -323,30 +325,97 @@ impl CiOpsCommand {
                     let mut reports = Vec::new();
 
                     let mut gh = GithubEventsBridge::new().map_err(|e| (1, e.to_string()))?;
+                    let gh_payload = json!({
+                        "target": {
+                            "pr": 1,
+                            "repository_id": 42,
+                            "repository": "Epiphytic/tixology",
+                            "head": "b".repeat(40),
+                            "base": "a".repeat(40),
+                        },
+                        "pr": {
+                            "number": 1,
+                            "state": "open",
+                            "head": { "sha": "b".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
+                            "base": { "sha": "a".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
+                        }
+                    });
                     let gh_fix = make_conformance_fixture(
                         &gh,
                         "webhook_secret_ref",
                         "secret://bridges/github-events/webhook",
+                        gh_payload,
                     );
                     let gh_rep = run_bridge_conformance(&mut gh, &gh_fix);
                     assert_conformance_passed(&gh_rep).map_err(|e| (1, e.to_string()))?;
                     reports.push(gh_rep);
 
                     let mut bd = BeadsSyncBridge::new().map_err(|e| (1, e.to_string()))?;
+                    let bd_origin = "https://tix.dev.epiphytic.org";
+                    let bd_project = "tixology";
+                    let bd_task = "conf-t1";
+                    let bd_identity = beads_sync::beads_digest(
+                        b"tixology:mirror:beads:v1\0",
+                        &[bd_origin, bd_project, bd_task],
+                    );
+                    let bd_issue_id = format!("tix-{}", &bd_identity[..32]);
+                    let bd_payload = json!({
+                        "config": {
+                            "origin": bd_origin,
+                            "project": bd_project,
+                            "scope": "/task/conf/",
+                            "tracker": "/tmp/tracker",
+                            "prefix": "tix",
+                        },
+                        "check_only": true,
+                        "export": {
+                            "@graph": [{
+                                "urn:tixology:vocab:id": [bd_task],
+                                "urn:tixology:vocab:path": ["/task/conf/conf-t1/"],
+                                "urn:tixology:vocab:title": ["Conf task"],
+                            }]
+                        },
+                        "statuses": {
+                            "conf-t1": { "id": bd_task, "path": "/task/conf/conf-t1/", "status": "open" }
+                        },
+                        "issues": [{
+                            "id": bd_issue_id,
+                            "title": "Conf task",
+                            "status": "open",
+                            "external_ref": format!("tixology:{bd_identity}"),
+                        }]
+                    });
                     let bd_fix = make_conformance_fixture(
                         &bd,
                         "signer_ref",
                         "secret://bridges/beads-sync/signer",
+                        bd_payload,
                     );
                     let bd_rep = run_bridge_conformance(&mut bd, &bd_fix);
                     assert_conformance_passed(&bd_rep).map_err(|e| (1, e.to_string()))?;
                     reports.push(bd_rep);
 
                     let mut qw = QueueWatcherBridge::new().map_err(|e| (1, e.to_string()))?;
+                    let qw_payload = json!({
+                        "rows": [{
+                            "id": "conf-q1",
+                            "eligible": true,
+                            "next_action": "claim",
+                            "blockers": [],
+                            "lease": null,
+                            "resumable": false,
+                            "observed_at": 1000,
+                            "work_revision": 1,
+                            "node_version": 1,
+                            "downstream_count": 1,
+                            "role": "builder",
+                        }]
+                    });
                     let qw_fix = make_conformance_fixture(
                         &qw,
                         "signer_ref",
                         "secret://bridges/queue-watcher/signer",
+                        qw_payload,
                     );
                     let qw_rep = run_bridge_conformance(&mut qw, &qw_fix);
                     assert_conformance_passed(&qw_rep).map_err(|e| (1, e.to_string()))?;

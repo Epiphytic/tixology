@@ -396,6 +396,86 @@ impl BridgePlugin for QueueWatcherBridge {
         if let Some(dup) = st.guard_ingest(event)? {
             return Ok(dup);
         }
+        let res = (|| -> Result<usize, PluginError> {
+            let obj = event.payload.as_object().ok_or_else(|| {
+                PluginError::new(
+                    PluginErrorKind::InvalidConfig,
+                    "invalid_queue_watcher_payload",
+                    "queue-watcher payload must be a JSON object",
+                )
+            })?;
+            let rows = obj.get("rows").and_then(Value::as_array).ok_or_else(|| {
+                PluginError::new(
+                    PluginErrorKind::InvalidConfig,
+                    "missing_rows",
+                    "queue-watcher payload requires rows array",
+                )
+            })?;
+            let mut accepted: BTreeMap<String, Option<i64>> = BTreeMap::new();
+            if let Some(acc_obj) = obj.get("accepted").and_then(Value::as_object) {
+                for (k, v) in acc_obj {
+                    accepted.insert(k.clone(), v.as_i64());
+                }
+            }
+            let rules = if let Some(rv) = obj.get("rules") {
+                serde_json::from_value::<Rules>(rv.clone())
+                    .map_err(|_| {
+                        PluginError::new(
+                            PluginErrorKind::InvalidConfig,
+                            "invalid_rules",
+                            "invalid queue-watcher rules",
+                        )
+                    })?
+                    .validate()
+                    .map_err(|e| {
+                        PluginError::new(PluginErrorKind::InvalidConfig, e.code, e.message)
+                    })?
+            } else {
+                Rules::default()
+            };
+            let advice = |_: &Value| {
+                Ok(
+                    "Model unavailable. Ask the operator to check eligibility and capacity."
+                        .to_owned(),
+                )
+            };
+            if let Some(state_path) = obj.get("state_path").and_then(Value::as_str) {
+                let scope: Vec<String> = obj
+                    .get("scope")
+                    .and_then(Value::as_array)
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let out = run_locked_poll(
+                    Path::new(state_path),
+                    &scope,
+                    rows,
+                    &accepted,
+                    rules,
+                    advice,
+                )
+                .map_err(|e| PluginError::new(PluginErrorKind::InvalidConfig, e.code, e.message))?;
+                Ok(out["observations"].as_u64().unwrap_or(0) as usize)
+            } else {
+                let mut local_state = BTreeMap::new();
+                let _alerts =
+                    poll_rows(&mut local_state, rows, &accepted, rules, advice).map_err(|e| {
+                        PluginError::new(PluginErrorKind::InvalidConfig, e.code, e.message)
+                    })?;
+                Ok(local_state.len())
+            }
+        })();
+        let effects = match res {
+            Ok(n) => n,
+            Err(err) => {
+                st.abort_ingest();
+                return Err(err);
+            }
+        };
         let cp = sha256_hex(
             format!(
                 "queue-watcher:{}:{}:{}",
@@ -403,7 +483,7 @@ impl BridgePlugin for QueueWatcherBridge {
             )
             .as_bytes(),
         );
-        Ok(st.record_accepted(event, cp))
+        Ok(st.record_accepted(event, cp, effects))
     }
 
     fn checkpoint(&self) -> Result<Option<String>, PluginError> {

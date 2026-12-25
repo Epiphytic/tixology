@@ -23,8 +23,61 @@ pub const SPECIFICATION_PATH: &str = "docs/ontology/specification.ttl";
 const INCLUDES_IRI: &str = "urn:tixology:repo:includes";
 const NUMBER_IRI: &str = "urn:tixology:repo:number";
 const OWL_IMPORTS_IRI: &str = "http://www.w3.org/2002/07/owl#imports";
+const REPOSITORY_PREFIX: &str = "https://github.com/Epiphytic/tixology/blob/main/";
+const ONTOLOGY_DIR: &str = "docs/ontology/";
 
 type TripleKey = (String, String, String);
+
+fn is_valid_module_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    name.ends_with(".ttl")
+        && bytes.len() >= 5
+        && (bytes[0].is_ascii_alphanumeric() || bytes[0] == b'_' || bytes[0] == b'-')
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'.' | b'-'))
+}
+
+fn read_tree_blob(repo: &Path, rev: &str, path: &str) -> OntologyResult<Vec<u8>> {
+    let (entry, _) = git_cmd(
+        repo,
+        &["ls-tree", "--full-tree", "-z", rev, "--", path],
+        None,
+        &[0],
+    )?;
+    if entry.is_empty() {
+        return Err(OntologyOpsError::with_details(
+            "rework_required",
+            "missing_ontology_module",
+            json!({ "path": path }),
+        ));
+    }
+    let Some(tab) = entry.iter().position(|&b| b == b'\t') else {
+        return Err(OntologyOpsError::with_details(
+            "rework_required",
+            "non_regular_ontology_module",
+            json!({ "path": path }),
+        ));
+    };
+    let meta = std::str::from_utf8(&entry[..tab]).unwrap_or("");
+    let mut parts = meta.split_whitespace();
+    let (Some(mode), Some(kind), Some(oid)) = (parts.next(), parts.next(), parts.next()) else {
+        return Err(OntologyOpsError::with_details(
+            "rework_required",
+            "non_regular_ontology_module",
+            json!({ "path": path }),
+        ));
+    };
+    if kind != "blob" || !matches!(mode, "100644" | "100755") {
+        return Err(OntologyOpsError::with_details(
+            "rework_required",
+            "non_regular_ontology_module",
+            json!({ "path": path }),
+        ));
+    }
+    let (blob, _) = git_cmd(repo, &["cat-file", "blob", oid], None, &[0])?;
+    Ok(blob)
+}
 
 fn git_cmd(
     repo: &Path,
@@ -59,31 +112,78 @@ fn git_cmd(
 }
 
 fn read_graph_triples(repo: &Path, rev: &str, path: &str) -> OntologyResult<BTreeSet<TripleKey>> {
-    let (raw, _) = git_cmd(
-        repo,
-        &["cat-file", "blob", &format!("{rev}:{path}")],
-        None,
-        &[0],
-    )?;
+    let family = Path::new(path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| OntologyOpsError::new("rework_required", "invalid_ontology_family"))?;
+    if !matches!(family, "history" | "specification" | "vocabulary") {
+        return Err(OntologyOpsError::with_details(
+            "rework_required",
+            "unknown_ontology_family",
+            json!({ "path": path }),
+        ));
+    }
+    let prefix = format!("{ONTOLOGY_DIR}{family}/");
+    let root = format!("{ONTOLOGY_DIR}{family}.ttl");
+    let import_prefix = format!("{REPOSITORY_PREFIX}{prefix}");
+
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut pending: Vec<String> = vec![root];
     let mut triples = BTreeSet::new();
-    for res in TurtleParser::new().for_slice(&raw) {
-        let t = res.map_err(|_| {
-            OntologyOpsError::new("rework_required", format!("invalid_turtle: {path}"))
-        })?;
-        if matches!(t.subject.as_ref(), NamedOrBlankNodeRef::BlankNode(_))
-            || matches!(t.object.as_ref(), TermRef::BlankNode(_))
-        {
-            return Err(OntologyOpsError::with_details(
-                "rework_required",
-                "blank_nodes_need_review",
-                json!({ "path": path }),
+
+    while let Some(mod_path) = pending.pop() {
+        if !seen.insert(mod_path.clone()) {
+            continue;
+        }
+        let raw = read_tree_blob(repo, rev, &mod_path)?;
+        let mut imports: BTreeSet<String> = BTreeSet::new();
+        for res in TurtleParser::new().for_slice(&raw) {
+            let t = res.map_err(|_| {
+                OntologyOpsError::new("rework_required", format!("invalid_turtle: {mod_path}"))
+            })?;
+            if matches!(t.subject.as_ref(), NamedOrBlankNodeRef::BlankNode(_))
+                || matches!(t.object.as_ref(), TermRef::BlankNode(_))
+            {
+                return Err(OntologyOpsError::with_details(
+                    "rework_required",
+                    "blank_nodes_need_review",
+                    json!({ "path": mod_path }),
+                ));
+            }
+            if t.predicate.as_str() == OWL_IMPORTS_IRI {
+                let TermRef::NamedNode(target) = t.object.as_ref() else {
+                    return Err(OntologyOpsError::with_details(
+                        "rework_required",
+                        "invalid_ontology_import",
+                        json!({ "path": mod_path }),
+                    ));
+                };
+                let target_str = target.as_str();
+                let Some(name) = target_str.strip_prefix(&import_prefix) else {
+                    return Err(OntologyOpsError::with_details(
+                        "rework_required",
+                        "invalid_ontology_import",
+                        json!({ "path": mod_path, "target": target_str }),
+                    ));
+                };
+                if family == "vocabulary" || !is_valid_module_name(name) {
+                    return Err(OntologyOpsError::with_details(
+                        "rework_required",
+                        "invalid_ontology_import",
+                        json!({ "path": mod_path, "target": target_str }),
+                    ));
+                }
+                imports.insert(format!("{prefix}{name}"));
+            }
+            triples.insert((
+                t.subject.to_string(),
+                t.predicate.to_string(),
+                t.object.to_string(),
             ));
         }
-        triples.insert((
-            t.subject.to_string(),
-            t.predicate.to_string(),
-            t.object.to_string(),
-        ));
+        for imp in imports.into_iter().rev() {
+            pending.push(imp);
+        }
     }
     Ok(triples)
 }

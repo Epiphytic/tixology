@@ -105,8 +105,12 @@ impl OntologyCommand {
             } => {
                 let batch_mode = match mode {
                     BatchModeArg::Status => BatchMode::Status,
-                    BatchModeArg::Tick => BatchMode::Tick,
-                    BatchModeArg::Flush => BatchMode::Flush,
+                    BatchModeArg::Tick | BatchModeArg::Flush => {
+                        return Err((
+                            2,
+                            "ontology batch tick/flush requires a live signed coordinator publisher (not wired into CLI); refusing to mutate receipt.json".to_owned(),
+                        ));
+                    }
                 };
                 let pending: Vec<(String, i64)> = if let Some(path) = pending_file {
                     let raw = fs::read_to_string(path)

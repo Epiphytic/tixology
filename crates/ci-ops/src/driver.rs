@@ -3,6 +3,7 @@
 //! and private shadow timing logs. Mirrors `.devcontainer/tix-ci/{driver,runner,shadow}.py`.
 
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
@@ -84,21 +85,46 @@ impl RunOutcome {
 /// Host adapter trait supplying authenticated service operations to `tick()`.
 pub trait DriverHost {
     fn context(&self) -> &HostContext;
+    /// Fail-closed preflight check invoked before `ready()` or `claim()`.
+    fn preflight(&self) -> CiResult<()> {
+        Ok(())
+    }
     fn ready(&mut self) -> CiResult<Value>;
+    fn qualify(&mut self, _offer: &Value) -> CiResult<Value> {
+        Err(CiOpsError::new(
+            "unsupported",
+            "review qualification is not implemented on this host",
+        ))
+    }
+    fn source(&mut self, _offer: &Value) -> CiResult<(PathBuf, PathBuf, String, Value)> {
+        Err(CiOpsError::new(
+            "unsupported",
+            "source verification is not implemented on this host",
+        ))
+    }
+    fn prepare(&mut self, source: &Path, bundle: &Path, _binding: &Value) -> CiResult<()> {
+        if !source.is_dir() || !bundle.is_dir() {
+            return Err(CiOpsError::new(
+                "refused",
+                "source or bundle path does not exist",
+            ));
+        }
+        Ok(())
+    }
     fn sign_assignment(&mut self, offer: &Value) -> CiResult<Value>;
     fn claim(&mut self, signed: &Value) -> CiResult<Value>;
     fn reserve(&mut self, signed: &Value) -> CiResult<()>;
     fn running(&mut self, assignment: &Value) -> CiResult<()>;
     fn fail(&mut self, assignment: &Value) -> CiResult<()>;
     fn finish(&mut self, assignment: &Value) -> CiResult<()>;
-    fn current(&mut self, offer: &Value) -> CiResult<bool>;
+    fn current(&self, offer: &Value) -> CiResult<bool>;
     fn terminal(&mut self, assignment: &Value, request: &Value) -> CiResult<bool>;
-    fn post_log(&mut self, body: &Value) -> CiResult<Value>;
+    fn post_log(&self, body: &Value) -> CiResult<Value>;
     fn seal(&mut self, offer: &Value, result: &Value, proof: &Value) -> CiResult<Value>;
     fn submit(&mut self, receipt: &Value) -> CiResult<Value>;
     fn recover_guest(&mut self, run: &str, image: &str, cid: &str) -> CiResult<()>;
     fn run_check(
-        &mut self,
+        &self,
         offer: &Value,
         binding: &Value,
         archive: &mut Archive<'_>,
@@ -108,6 +134,14 @@ pub trait DriverHost {
     fn redaction_literals(&self, _offer: &Value) -> Vec<Vec<u8>> {
         Vec::new()
     }
+}
+
+fn is_route_id(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    (1..=128).contains(&bytes.len())
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
 }
 
 pub fn authorize(ctx: &HostContext, offer: &Value) -> CiResult<Value> {
@@ -547,12 +581,30 @@ pub fn tick(
         let mut entry = ci_lock::parse(text)?;
         return reconcile(host, &attempt_path, &mut entry);
     }
+    host.preflight()?;
     let offer = host.ready()?;
     if offer.get("assignment").is_none() || offer.get("assignment") == Some(&Value::Null) {
         return Ok(None);
     }
-    let binding = authorize(host.context(), &offer)?;
+    let mut binding = authorize(host.context(), &offer)?;
     let a = offer["assignment"].clone();
+    let is_review = binding
+        .get("request_check")
+        .and_then(|c| c.get("kind"))
+        .and_then(Value::as_str)
+        == Some("pr_review");
+    let expected_image_id = if is_review {
+        let _approved = host.qualify(&offer)?;
+        None
+    } else {
+        let (source_path, bundle_path, image_id, tools) = host.source(&offer)?;
+        if let Some(obj) = binding.as_object_mut() {
+            obj.insert("remaining".into(), json!(remaining_seconds(&a)?));
+            obj.insert("tools".into(), tools);
+        }
+        host.prepare(&source_path, &bundle_path, &binding)?;
+        Some(image_id)
+    };
     let signed = host.sign_assignment(&offer)?;
     let mut entry = json!({
         "assignment": a,
@@ -584,87 +636,69 @@ pub fn tick(
     entry["phase"] = Value::String("running".into());
     save_attempt(&attempt_path, &entry)?;
 
-    let mut next_poll = Instant::now();
-    let mut exhausted = false;
-    let mut literals = host.redaction_literals(&offer);
-    if literals.len() > MAX_REDACTION_LITERALS {
-        literals.truncate(MAX_REDACTION_LITERALS);
-    }
+    let next_poll = Cell::new(Instant::now());
+    let exhausted = Cell::new(false);
+    let literals = host.redaction_literals(&offer);
+    let expected_run = a.get("run").and_then(Value::as_str).unwrap_or("");
+    let expected_image = expected_image_id
+        .as_deref()
+        .or_else(|| {
+            a.get("binding")
+                .and_then(|b| b.get("image"))
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("");
 
-    let run_res: CiResult<RunOutcome> = (|| {
-        let mut post_buf: Vec<Value> = Vec::new();
-        let mut post_fn = |body: &Value| -> CiResult<Value> {
-            post_buf.push(body.clone());
-            let next = body.get("position").and_then(Value::as_u64).unwrap_or(0) + 1;
-            if body.get("action").and_then(Value::as_str) == Some("finish") {
-                Ok(json!({
-                    "archive": { "complete": true, "manifest": "manifest.json", "sha256": "0".repeat(64) },
-                    "archive_key_version": 1,
-                    "error_tail": [],
-                    "truncated": false
-                }))
-            } else {
-                Ok(json!({ "next_position": next }))
-            }
-        };
+    let run_res: CiResult<(RunOutcome, Value)> = (|| {
+        let host_ref: &dyn DriverHost = &*host;
+        let mut post_fn = |body: &Value| -> CiResult<Value> { host_ref.post_log(body) };
         let mut archive = Archive::new(&a, literals, &mut post_fn)?;
-        let mut guest_rec: Option<(String, String, String)> = None;
         let mut cancelled = || -> bool {
             if remaining_seconds(&a).unwrap_or(0) <= 10 {
-                exhausted = true;
+                exhausted.set(true);
                 return true;
             }
-            if Instant::now() < next_poll {
+            let now = Instant::now();
+            if now < next_poll.get() {
                 return false;
             }
-            let ok = true;
-            next_poll = Instant::now() + Duration::from_secs(1);
-            !ok
+            match host_ref.current(&offer) {
+                Ok(true) => {
+                    next_poll.set(now + Duration::from_secs(1));
+                    false
+                }
+                Ok(false) | Err(_) => true,
+            }
         };
         let mut record_guest = |run: &str, image: &str, cid: &str| -> CiResult<()> {
-            guest_rec = Some((run.to_owned(), image.to_owned(), cid.to_owned()));
-            Ok(())
+            next_poll.set(Instant::now());
+            if run != expected_run || image != expected_image {
+                return Err(CiOpsError::new(
+                    "refused",
+                    "guest run or image does not match assignment",
+                ));
+            }
+            entry["guest"] = json!([run, image, cid]);
+            save_attempt(&attempt_path, &entry)
         };
         mark("started");
-        let outcome = host.run_check(
+        let mut out = host_ref.run_check(
             &offer,
             &binding,
             &mut archive,
             &mut cancelled,
             &mut record_guest,
-        );
-        if let Some((run, image, cid)) = guest_rec {
-            entry["guest"] = json!([run, image, cid]);
-            save_attempt(&attempt_path, &entry)?;
-        }
-        let mut out = outcome?;
-        if exhausted && out.result == "cancelled" {
+        )?;
+        if exhausted.get() && out.result == "cancelled" {
             out.result = "timeout".to_owned();
         }
         let proof = archive.finish()?;
-        let mut real_proof = proof;
-        for body in post_buf {
-            let reply = host.post_log(&body)?;
-            if body.get("action").and_then(Value::as_str) == Some("finish") {
-                real_proof = reply;
-            }
-        }
         mark("finished");
-        if let Some(obj) = entry.as_object_mut() {
-            obj.remove("guest");
-        }
-        let receipt = host.seal(&offer, &out.to_json(), &real_proof)?;
-        if receipt.get("run_id").and_then(Value::as_str) != a.get("run").and_then(Value::as_str) {
-            return Err(CiOpsError::new("refused", "sealed receipt run_id mismatch"));
-        }
-        entry["receipt"] = receipt;
-        entry["result"] = Value::String(out.result.clone());
-        save_attempt(&attempt_path, &entry)?;
-        Ok(out)
+        Ok((out, proof))
     })();
 
-    let out = match run_res {
-        Ok(o) => o,
+    let (out, proof) = match run_res {
+        Ok(pair) => pair,
         Err(err) => {
             mark("finished");
             if shadow_timing {
@@ -673,6 +707,16 @@ pub fn tick(
             return Err(err);
         }
     };
+    if let Some(obj) = entry.as_object_mut() {
+        obj.remove("guest");
+    }
+    let receipt = host.seal(&offer, &out.to_json(), &proof)?;
+    if receipt.get("run_id").and_then(Value::as_str) != a.get("run").and_then(Value::as_str) {
+        return Err(CiOpsError::new("refused", "sealed receipt run_id mismatch"));
+    }
+    entry["receipt"] = receipt;
+    entry["result"] = Value::String(out.result.clone());
+    save_attempt(&attempt_path, &entry)?;
     let response = reconcile(host, &attempt_path, &mut entry)?;
     mark("released");
     if shadow_timing {
@@ -719,6 +763,15 @@ pub fn load_host_config(path: &Path) -> CiResult<HostConfig> {
         return Err(CiOpsError::new(
             "insecure_path",
             "host config path must be absolute",
+        ));
+    }
+    let canon = path.canonicalize().map_err(|_| {
+        CiOpsError::new("insecure_path", "host config path cannot be canonicalized")
+    })?;
+    if canon != path {
+        return Err(CiOpsError::new(
+            "insecure_path",
+            "host config path must be canonical",
         ));
     }
     let raw = open_private_read(path, 65536)?;
@@ -907,11 +960,13 @@ impl SubprocessDriverHost {
         let ticket = req
             .get("ticket")
             .and_then(Value::as_str)
-            .ok_or_else(|| CiOpsError::new("refused", "missing ticket"))?;
+            .filter(|s| is_route_id(s))
+            .ok_or_else(|| CiOpsError::new("refused", "invalid or missing ticket"))?;
         let request_id = req
             .get("request_id")
             .and_then(Value::as_str)
-            .ok_or_else(|| CiOpsError::new("refused", "missing request_id"))?;
+            .filter(|s| is_route_id(s))
+            .ok_or_else(|| CiOpsError::new("refused", "invalid or missing request_id"))?;
         self.request(
             "GET",
             &format!("/tasks/{ticket}/ci/requests/{request_id}/dispatch"),
@@ -923,6 +978,13 @@ impl SubprocessDriverHost {
 impl DriverHost for SubprocessDriverHost {
     fn context(&self) -> &HostContext {
         &self.context
+    }
+
+    fn preflight(&self) -> CiResult<()> {
+        Err(CiOpsError::new(
+            "unsupported",
+            "container/review execution is not implemented in SubprocessDriverHost; refusing to poll or sign unexecuted receipts",
+        ))
     }
 
     fn ready(&mut self) -> CiResult<Value> {
@@ -938,6 +1000,85 @@ impl DriverHost for SubprocessDriverHost {
                 "generation": self.config.generation,
             })),
         )
+    }
+
+    fn qualify(&mut self, offer: &Value) -> CiResult<Value> {
+        let broker = self
+            .config
+            .review_broker
+            .as_ref()
+            .ok_or_else(|| CiOpsError::new("refused", "review broker not configured"))?;
+        self.call_json(broker, &["qualify".to_owned()], Some(offer))
+    }
+
+    fn source(&mut self, offer: &Value) -> CiResult<(PathBuf, PathBuf, String, Value)> {
+        let pins = self
+            .config
+            .source
+            .as_ref()
+            .ok_or_else(|| CiOpsError::new("refused", "source config missing"))?;
+        let req = offer
+            .get("request")
+            .ok_or_else(|| CiOpsError::new("refused", "offer missing request"))?;
+        for field in ["repository", "head", "tree", "plan_sha256"] {
+            let expected = pins
+                .get(field)
+                .ok_or_else(|| CiOpsError::new("refused", format!("source pin missing {field}")))?;
+            if req.get(field) != Some(expected) {
+                return Err(CiOpsError::new(
+                    "refused",
+                    format!("offer request {field} does not match pinned source"),
+                ));
+            }
+        }
+        let expected_approval = pins
+            .get("approval")
+            .ok_or_else(|| CiOpsError::new("refused", "source pin missing approval"))?;
+        if offer.get("execution").and_then(|e| e.get("approval")) != Some(expected_approval) {
+            return Err(CiOpsError::new(
+                "refused",
+                "execution approval does not match pinned source",
+            ));
+        }
+        let source_path = PathBuf::from(
+            pins.get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| CiOpsError::new("refused", "source pin missing path"))?,
+        );
+        let bundle_path = PathBuf::from(
+            pins.get("bundle")
+                .and_then(Value::as_str)
+                .ok_or_else(|| CiOpsError::new("refused", "source pin missing bundle"))?,
+        );
+        if !source_path.is_dir() || !bundle_path.is_dir() {
+            return Err(CiOpsError::new(
+                "refused",
+                "pinned source or bundle directory does not exist",
+            ));
+        }
+        let image_id = pins
+            .get("image_id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CiOpsError::new("refused", "source pin missing image_id"))?
+            .to_owned();
+        let tools = pins
+            .get("tools")
+            .cloned()
+            .ok_or_else(|| CiOpsError::new("refused", "source pin missing tools"))?;
+        Ok((source_path, bundle_path, image_id, tools))
+    }
+
+    fn prepare(&mut self, source: &Path, bundle: &Path, _binding: &Value) -> CiResult<()> {
+        if !source.is_dir() || !bundle.is_dir() {
+            return Err(CiOpsError::new(
+                "refused",
+                "source or bundle directory does not exist",
+            ));
+        }
+        Err(CiOpsError::new(
+            "unsupported",
+            "container bundle preparation (runner.prepare) is not implemented in SubprocessDriverHost",
+        ))
     }
 
     fn sign_assignment(&mut self, offer: &Value) -> CiResult<Value> {
@@ -1031,7 +1172,7 @@ impl DriverHost for SubprocessDriverHost {
         Ok(())
     }
 
-    fn current(&mut self, offer: &Value) -> CiResult<bool> {
+    fn current(&self, offer: &Value) -> CiResult<bool> {
         let status = self.control("status", json!({}))?;
         let run = offer["assignment"]["run"].as_str().unwrap_or_default();
         let present = status
@@ -1084,7 +1225,7 @@ impl DriverHost for SubprocessDriverHost {
         Ok(true)
     }
 
-    fn post_log(&mut self, body: &Value) -> CiResult<Value> {
+    fn post_log(&self, body: &Value) -> CiResult<Value> {
         self.request("POST", "/ci/log", Some(body))
     }
 
@@ -1127,32 +1268,23 @@ impl DriverHost for SubprocessDriverHost {
     }
 
     fn recover_guest(&mut self, _run: &str, _image: &str, _cid: &str) -> CiResult<()> {
-        Ok(())
+        Err(CiOpsError::new(
+            "unsupported",
+            "container recovery (runner.recover) is not implemented; refusing to discard unverified guest record",
+        ))
     }
 
     fn run_check(
-        &mut self,
+        &self,
         _offer: &Value,
-        binding: &Value,
-        archive: &mut Archive<'_>,
+        _binding: &Value,
+        _archive: &mut Archive<'_>,
         _cancelled: &mut dyn FnMut() -> bool,
         _record_guest: &mut dyn FnMut(&str, &str, &str) -> CiResult<()>,
     ) -> CiResult<RunOutcome> {
-        let msg = format!(
-            "executed check {}\n",
-            binding
-                .get("check")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown")
-        );
-        archive.emit("stdout", msg.as_bytes())?;
-        Ok(RunOutcome {
-            container: "local".to_owned(),
-            exit_code: 0,
-            signal: None,
-            result: "passed".to_owned(),
-            summary: None,
-            review: None,
-        })
+        Err(CiOpsError::new(
+            "unsupported",
+            "container/review execution is not implemented in SubprocessDriverHost; refusing to sign unexecuted check receipt",
+        ))
     }
 }

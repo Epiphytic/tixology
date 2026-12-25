@@ -28,6 +28,7 @@ fn make_fixture(
     plugin: &impl TixPlugin,
     secret_key: &str,
     secret_ref: &str,
+    payload: Value,
 ) -> BridgeConformanceFixture {
     let manifest = plugin.manifest();
     let mut secret_refs = BTreeMap::new();
@@ -49,14 +50,15 @@ fn make_fixture(
         granted_permissions: manifest.permissions.clone(),
         config: valid_config.clone(),
     };
+    let payload_bytes = serde_json::to_vec(&payload).unwrap();
     let envelope = BridgeEnvelope {
         delivery_id: format!("deliv-{}-001", manifest.id),
         revision: 7,
         source: manifest.id.clone(),
         event_type: "delivery".to_owned(),
         sequence: 1,
-        payload_digest: sha256_hex(b"{}"),
-        payload: json!({}),
+        payload_digest: sha256_hex(&payload_bytes),
+        payload,
     };
     BridgeConformanceFixture {
         valid_config,
@@ -64,6 +66,77 @@ fn make_fixture(
         envelope,
         secret_canary: "SUPER_SECRET_CANARY_TOKEN_98765".to_owned(),
     }
+}
+
+fn gh_payload() -> Value {
+    json!({
+        "target": {
+            "pr": 1,
+            "repository_id": 42,
+            "repository": "Epiphytic/tixology",
+            "head": "b".repeat(40),
+            "base": "a".repeat(40),
+        },
+        "pr": {
+            "number": 1,
+            "state": "open",
+            "head": { "sha": "b".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
+            "base": { "sha": "a".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
+        }
+    })
+}
+
+fn beads_payload() -> Value {
+    let origin = "https://tix.dev.epiphytic.org";
+    let project = "tixology";
+    let task = "conf-t1";
+    let identity =
+        beads_sync::beads_digest(b"tixology:mirror:beads:v1\0", &[origin, project, task]);
+    let issue_id = format!("tix-{}", &identity[..32]);
+    json!({
+        "config": {
+            "origin": origin,
+            "project": project,
+            "scope": "/task/conf/",
+            "tracker": "/tmp/tracker",
+            "prefix": "tix",
+        },
+        "check_only": true,
+        "export": {
+            "@graph": [{
+                "urn:tixology:vocab:id": [task],
+                "urn:tixology:vocab:path": ["/task/conf/conf-t1/"],
+                "urn:tixology:vocab:title": ["Conf task"],
+            }]
+        },
+        "statuses": {
+            "conf-t1": { "id": task, "path": "/task/conf/conf-t1/", "status": "open" }
+        },
+        "issues": [{
+            "id": issue_id,
+            "title": "Conf task",
+            "status": "open",
+            "external_ref": format!("tixology:{identity}"),
+        }]
+    })
+}
+
+fn qw_payload() -> Value {
+    json!({
+        "rows": [{
+            "id": "conf-q1",
+            "eligible": true,
+            "next_action": "claim",
+            "blockers": [],
+            "lease": null,
+            "resumable": false,
+            "observed_at": 1000,
+            "work_revision": 1,
+            "node_version": 1,
+            "downstream_count": 1,
+            "role": "builder",
+        }]
+    })
 }
 
 #[test]
@@ -77,19 +150,30 @@ fn all_three_bridge_plugins_pass_8_scenario_sdk_conformance() {
         &gh,
         "webhook_secret_ref",
         "secret://bridges/github-events/webhook",
+        gh_payload(),
     );
     let gh_rep = run_bridge_conformance(&mut gh, &gh_fix);
     assert_eq!(gh_rep.results.len(), 8);
     assert_conformance_passed(&gh_rep).expect("github-events conformance");
 
     let mut beads = BeadsSyncBridge::new().expect("beads-sync");
-    let beads_fix = make_fixture(&beads, "signer_ref", "secret://bridges/beads-sync/signer");
+    let beads_fix = make_fixture(
+        &beads,
+        "signer_ref",
+        "secret://bridges/beads-sync/signer",
+        beads_payload(),
+    );
     let beads_rep = run_bridge_conformance(&mut beads, &beads_fix);
     assert_eq!(beads_rep.results.len(), 8);
     assert_conformance_passed(&beads_rep).expect("beads-sync conformance");
 
     let mut qw = QueueWatcherBridge::new().expect("queue-watcher");
-    let qw_fix = make_fixture(&qw, "signer_ref", "secret://bridges/queue-watcher/signer");
+    let qw_fix = make_fixture(
+        &qw,
+        "signer_ref",
+        "secret://bridges/queue-watcher/signer",
+        qw_payload(),
+    );
     let qw_rep = run_bridge_conformance(&mut qw, &qw_fix);
     assert_eq!(qw_rep.results.len(), 8);
     assert_conformance_passed(&qw_rep).expect("queue-watcher conformance");
@@ -102,6 +186,7 @@ fn bridges_refuse_before_preflight_on_stale_revision_and_after_shutdown() {
         &gh,
         "webhook_secret_ref",
         "secret://bridges/github-events/webhook",
+        gh_payload(),
     );
     let err = gh
         .ingest(&fix.envelope)
@@ -114,6 +199,23 @@ fn bridges_refuse_before_preflight_on_stale_revision_and_after_shutdown() {
     let err = gh.ingest(&stale).expect_err("must refuse stale revision");
     assert_eq!(err.kind, PluginErrorKind::StaleRevision);
 
+    // Reject mismatched payload_digest.
+    let mut bad_digest = fix.envelope.clone();
+    bad_digest.payload_digest = "0".repeat(64);
+    assert!(gh.ingest(&bad_digest).is_err());
+
+    // Reject empty payload instead of faking effects_applied: 1.
+    let empty_env = BridgeEnvelope {
+        delivery_id: "empty-deliv".into(),
+        revision: 7,
+        source: "github-events".into(),
+        event_type: "delivery".into(),
+        sequence: 2,
+        payload_digest: sha256_hex(b"{}"),
+        payload: json!({}),
+    };
+    assert!(gh.ingest(&empty_env).is_err());
+
     let first = gh.ingest(&fix.envelope).expect("first ingest");
     assert_eq!(first.status, BridgeStatus::Accepted);
     assert_eq!(first.effects_applied, 1);
@@ -121,6 +223,36 @@ fn bridges_refuse_before_preflight_on_stale_revision_and_after_shutdown() {
     let dup = gh.ingest(&fix.envelope).expect("dup ingest");
     assert_eq!(dup.status, BridgeStatus::DuplicateIgnored);
     assert_eq!(dup.effects_applied, 0);
+
+    // Reused delivery_id with different payload_digest MUST fail closed as conflict.
+    let alt_payload = json!({
+        "target": {
+            "pr": 2,
+            "repository_id": 42,
+            "repository": "Epiphytic/tixology",
+            "head": "b".repeat(40),
+            "base": "a".repeat(40),
+        },
+        "pr": {
+            "number": 2,
+            "state": "open",
+            "head": { "sha": "b".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
+            "base": { "sha": "a".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
+        }
+    });
+    let conflict = BridgeEnvelope {
+        delivery_id: fix.envelope.delivery_id.clone(),
+        revision: 7,
+        source: "github-events".into(),
+        event_type: "delivery".into(),
+        sequence: 3,
+        payload_digest: sha256_hex(&serde_json::to_vec(&alt_payload).unwrap()),
+        payload: alt_payload,
+    };
+    let err = gh
+        .ingest(&conflict)
+        .expect_err("reused delivery_id with different digest must conflict");
+    assert_eq!(err.code, "delivery_payload_conflict");
 
     gh.shutdown().expect("shutdown");
     let err = gh
@@ -130,6 +262,92 @@ fn bridges_refuse_before_preflight_on_stale_revision_and_after_shutdown() {
 
     let dbg = format!("{gh:?}");
     assert!(!dbg.contains(&fix.secret_canary));
+}
+
+#[test]
+fn github_bridge_enforces_webhook_hmac_and_beads_uses_show_for_comma_ids() {
+    let secret = b"0123456789abcdef0123456789abcdef".to_vec();
+    let mut gh = GithubEventsBridge::new()
+        .expect("github-events")
+        .with_webhook_secret(secret.clone());
+    let mut base_payload = gh_payload();
+    let raw_body = r#"{"action":"synchronize"}"#;
+    let sig = format!("sha256={}", hmac_sha256_hex(&secret, raw_body.as_bytes()));
+    base_payload["raw_body"] = Value::String(raw_body.into());
+    base_payload["signature"] = Value::String("sha256=deadbeef".into());
+    let fix = make_fixture(
+        &gh,
+        "webhook_secret_ref",
+        "secret://bridges/github-events/webhook",
+        base_payload.clone(),
+    );
+    gh.preflight(&fix.preflight_context).unwrap();
+    let err = gh
+        .ingest(&fix.envelope)
+        .expect_err("invalid signature must fail");
+    assert_eq!(err.code, "invalid_signature");
+
+    base_payload["signature"] = Value::String(sig);
+    let good_env = BridgeEnvelope {
+        delivery_id: "signed-1".into(),
+        revision: 7,
+        source: "github-events".into(),
+        event_type: "delivery".into(),
+        sequence: 2,
+        payload_digest: sha256_hex(&serde_json::to_vec(&base_payload).unwrap()),
+        payload: base_payload,
+    };
+    let ok = gh.ingest(&good_env).expect("valid signature must pass");
+    assert_eq!(ok.status, BridgeStatus::Accepted);
+
+    // Beads sync per-ID `bd show` fallback when imported issue ID contains a comma.
+    let cfg = BeadsSyncConfig {
+        origin: "https://tix.dev.epiphytic.org".into(),
+        project: "tixology".into(),
+        scope: "/task/imp/".into(),
+        tracker: "/tmp/tracker".into(),
+        prefix: "tix".into(),
+        import_sources: vec!["tracker".into()],
+        interval_seconds: 60,
+    };
+    let ext_id = "ext,with,comma";
+    let imp_sha = beads_sync::beads_digest(
+        b"tixology:import:beads:v1\0",
+        &["tixology", "/task/imp/", "tracker", ext_id],
+    );
+    let task_id = format!("import-{imp_sha}");
+    let export = json!({
+        "@graph": [{
+            "urn:tixology:vocab:id": [task_id],
+            "urn:tixology:vocab:path": [format!("/task/imp/{task_id}/")],
+            "urn:tixology:vocab:title": ["Comma ID"],
+            "urn:tixology:vocab:document": [{ "@value": json!({ "id": ext_id }).to_string() }],
+        }]
+    });
+    let mut saw_show = false;
+    let rep = beads_sync::poll_with_backends(
+        &cfg,
+        true,
+        |args, _| {
+            if args[0] == "export" {
+                Ok(export.clone())
+            } else {
+                Ok(json!({ "id": task_id, "path": format!("/task/imp/{task_id}/"), "status": "open" }))
+            }
+        },
+        |args| {
+            if args[0] == "show" && args[1] == format!("--id={ext_id}") {
+                saw_show = true;
+                Ok(json!([{ "id": ext_id, "title": "Comma ID", "status": "open" }]))
+            } else {
+                panic!("unexpected bd args: {args:?}");
+            }
+        },
+    )
+    .unwrap();
+    assert!(saw_show);
+    assert_eq!(rep["current"], 1);
+    assert_eq!(rep["failed"], 0);
 }
 
 struct StubGithub {

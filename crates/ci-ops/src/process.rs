@@ -13,6 +13,7 @@ use std::{
     },
     path::Path,
     process::{Command, Stdio},
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -64,34 +65,36 @@ impl Default for ProcessOptions<'_> {
 fn read_bounded_stream<R: Read + Send + 'static>(
     mut reader: R,
     limit: usize,
-) -> thread::JoinHandle<(Vec<u8>, bool)> {
+    acc: Arc<Mutex<(Vec<u8>, bool)>>,
+    done_tx: mpsc::Sender<()>,
+) {
     thread::spawn(move || {
-        let mut out = Vec::new();
         let mut buf = [0u8; 8192];
-        let mut truncated = false;
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    if out.len() < limit {
-                        let take = (limit - out.len()).min(n);
-                        out.extend_from_slice(&buf[..take]);
-                        if take < n {
-                            truncated = true;
+                    if let Ok(mut guard) = acc.lock() {
+                        if guard.0.len() < limit {
+                            let take = (limit - guard.0.len()).min(n);
+                            guard.0.extend_from_slice(&buf[..take]);
+                            if take < n {
+                                guard.1 = true;
+                            }
+                        } else {
+                            guard.1 = true;
                         }
-                    } else {
-                        truncated = true;
                     }
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             }
         }
-        (out, truncated)
-    })
+        let _ = done_tx.send(());
+    });
 }
 
-/// Kill the entire process group with `SIGKILL` (best-effort) and reap child.
+/// Kill the entire process group with `SIGKILL` (best-effort).
 fn kill_process_group(pgid: i32) {
     if pgid > 0 {
         unsafe {
@@ -102,7 +105,8 @@ fn kill_process_group(pgid: i32) {
 
 /// Execute `program` with `args` inside a fresh process group, draining
 /// `stdout` and `stderr` concurrently on bounded threads while polling against
-/// `opts.timeout` and an optional `cancelled` callback.
+/// `opts.timeout` and an optional `cancelled` callback. Kills the process group
+/// after leader exit as well as on timeout/cancel, and never blocks on `.join()`.
 pub fn run_with_deadline(
     program: &str,
     args: &[String],
@@ -143,22 +147,28 @@ pub fn run_with_deadline(
         .stderr
         .take()
         .ok_or_else(|| CiOpsError::new("pipe_error", "missing child stderr"))?;
-    let out_handle = read_bounded_stream(stdout, opts.max_output_bytes);
-    let err_handle = read_bounded_stream(stderr, opts.max_output_bytes);
+    let out_acc = Arc::new(Mutex::new((Vec::new(), false)));
+    let err_acc = Arc::new(Mutex::new((Vec::new(), false)));
+    let (done_tx, done_rx) = mpsc::channel();
+    read_bounded_stream(
+        stdout,
+        opts.max_output_bytes,
+        Arc::clone(&out_acc),
+        done_tx.clone(),
+    );
+    read_bounded_stream(stderr, opts.max_output_bytes, Arc::clone(&err_acc), done_tx);
 
-    let stdin_handle = if let Some(input_bytes) = opts.stdin {
+    if let Some(input_bytes) = opts.stdin {
         let mut stdin = child
             .stdin
             .take()
             .ok_or_else(|| CiOpsError::new("pipe_error", "missing child stdin"))?;
         let owned = input_bytes.to_vec();
-        Some(thread::spawn(move || {
+        thread::spawn(move || {
             let _ = stdin.write_all(&owned);
             let _ = stdin.flush();
-        }))
-    } else {
-        None
-    };
+        });
+    }
 
     let deadline = Instant::now() + opts.timeout;
     let mut timed_out = false;
@@ -189,11 +199,38 @@ pub fn run_with_deadline(
         }
     };
 
-    if let Some(h) = stdin_handle {
-        let _ = h.join();
+    // Always kill lingering grandchildren in the process group after leader exit
+    // so pipe-holding descendants cannot hang draining past the deadline.
+    kill_process_group(pgid);
+
+    let drain_deadline = if timed_out || was_cancelled {
+        Instant::now() + Duration::from_millis(250)
+    } else {
+        deadline.min(Instant::now() + Duration::from_secs(1))
+    };
+    let mut finished_readers = 0usize;
+    while finished_readers < 2 {
+        let remain = drain_deadline.saturating_duration_since(Instant::now());
+        if remain.is_zero() {
+            if !was_cancelled {
+                timed_out = true;
+            }
+            break;
+        }
+        match done_rx.recv_timeout(remain) {
+            Ok(()) => finished_readers += 1,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if !was_cancelled {
+                    timed_out = true;
+                }
+                break;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
     }
-    let (out_bytes, out_trunc) = out_handle.join().unwrap_or_default();
-    let (err_bytes, err_trunc) = err_handle.join().unwrap_or_default();
+
+    let (out_bytes, out_trunc) = out_acc.lock().map(|g| g.clone()).unwrap_or_default();
+    let (err_bytes, err_trunc) = err_acc.lock().map(|g| g.clone()).unwrap_or_default();
 
     Ok(ProcessOutput {
         status: exit_status.code().unwrap_or(-1),

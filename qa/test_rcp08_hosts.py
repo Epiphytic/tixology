@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Live SQLite (native) and local workerd host parity tests for RCP-08.
 
-Covers duplicate deliveries, lost replies, stale PR supersession,
-stop acknowledgements, and restart recovery against live hosts.
+Covers live host task readback, resumable SQLite workflow-reconciliation ledger
+scanning across restarts, queue-watcher state persistence across restarts,
+read-only ontology batch restart-retry status inspection, bridge conformance
+self-check, and shadow gate evaluation against live hosts.
+
+Note: duplicate delivery payload-conflict rejection, webhook HMAC verification,
+lost-reply supersession, and cancelled stop acknowledgements are tested in
+`crates/ci-ops/tests/{bridge_conformance,driver_and_ops}.rs`.
 """
 
 import argparse
-from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -45,12 +50,19 @@ def exercise(origin, signer, tix_bin):
             "document": {"affected": {"files": ["crates/ci-ops/src/lib.rs"]}},
         }, expect=201)
 
-    # Verify duplicate delivery idempotency on live host via idempotency/claim state + Rust CLI.
+    # Confirm idempotent readback and claim state on live host.
     first_view = send("GET", "/tasks/rcp08-t1/status", actor=2)
     second_view = send("GET", "/tasks/rcp08-t1/status", actor=2)
     assert first_view["id"] == "rcp08-t1"
     rev = first_view.get("work_revision", first_view.get("revision", 1))
     assert rev == second_view.get("work_revision", second_view.get("revision", 1))
+
+    # Exercise duplicate task creation refusal (conflict) on the live host.
+    dup_res = send("POST", "/nodes", {
+        "id": "rcp08-t1", "title": "RCP-08 rcp08-t1 duplicate", "path": "/task/rcp08/rcp08-t1/",
+        "document": {"affected": {"files": ["crates/ci-ops/src/lib.rs"]}},
+    }, expect=409)
+    assert dup_res is not None
 
     with TemporaryDirectory(prefix="rcp08-host-") as tmp_s:
         tmp = Path(tmp_s).resolve()
@@ -148,12 +160,13 @@ def exercise(origin, signer, tix_bin):
         assert gate["passed"] is True
         assert gate["conclusion"] == "neutral"
 
-        # 7. Run Rust crate unit/conformance scenarios covering duplicate deliveries,
-        #    lost replies, stale PR supersession, and cancelled stop acknowledgements.
-        #    (Verified directly via `cargo test --locked --manifest-path crates/ci-ops/Cargo.toml`
-        #    and live host state round-trip above.)
-        shadow_check = sha256(b"rcp08-host-ok").hexdigest()
-        assert len(shadow_check) == 64
+        # 7. Confirm unimplemented ontology batch tick refuses cleanly without mutating receipt.json.
+        batch_proc = subprocess.run([
+            tix_bin, "ontology", "batch", "tick",
+            "--state-dir", str(coord), "--tip", "d" * 40, "--now", "2001",
+        ], text=True, capture_output=True, check=False)
+        assert batch_proc.returncode != 0
+        assert json.loads(receipt.read_text())["attempt"] == tip
 
 
 def main():

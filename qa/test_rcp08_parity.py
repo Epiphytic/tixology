@@ -244,6 +244,168 @@ class Rcp08ParityTests(unittest.TestCase):
             self.assertEqual(p2["cursor"], 0)
             self.assertEqual(p2["observations"][0]["status"], "skipped_unavailable")
 
+    def test_ontology_digest_blank_node_and_profile_parity(self):
+        import struct
+        with tempfile.TemporaryDirectory(prefix="rcp08-ont-dig-") as tmp_s:
+            tmp = Path(tmp_s).resolve()
+            (tmp / "docs/ontology").mkdir(parents=True)
+            spec_bytes = b'<urn:s> <urn:p> [ <urn:a> "1" ] , [ <urn:b> "2" ] .\n'
+            rel = "docs/ontology/specification.ttl"
+            (tmp / rel).write_bytes(spec_bytes)
+
+            # Exact Python binary manifest wire format from repository_ontology_sync.py:240-243.
+            encoded_path = rel.encode("utf-8")
+            wire = (
+                b"tixology-repository-manifest-v1\n"
+                + struct.pack(">I", 1)
+                + struct.pack(">I", len(encoded_path))
+                + encoded_path
+                + sha256(spec_bytes).digest()
+            )
+            expected_manifest_sha = sha256(wire).hexdigest()
+            # Canonical N-Triples with two distinct blank-node components sorted lexicographically.
+            expected_canon = (
+                b'<urn:s> <urn:p> _:c0b0 .\n'
+                b'<urn:s> <urn:p> _:c1b0 .\n'
+                b'_:c0b0 <urn:a> "1" .\n'
+                b'_:c1b0 <urn:b> "2" .\n'
+            )
+            expected_graph_sha = sha256(expected_canon).hexdigest()
+
+            r1 = run_json([self.tix, "ontology", "digest", "--repo", str(tmp), "--family", "specification"])
+            r2 = run_json([self.tix, "ontology", "digest", "--repo", str(tmp), "--family", "specification"])
+            self.assertEqual(r1["graph_sha256"], r2["graph_sha256"])
+            self.assertEqual(r1["manifest_profile"], "tixology-repository-manifest-v1")
+            self.assertEqual(r1["graph_profile"], "tixology-canonical-graph-v1")
+            self.assertEqual(r1["manifest_sha256"], expected_manifest_sha)
+            self.assertEqual(r1["graph_sha256"], expected_graph_sha)
+
+            # Also compare directly against rdflib/repository_ontology_sync.py if installed.
+            try:
+                sys.path.insert(0, str(ROOT / "deploy/cloudflare"))
+                sys.path.insert(0, str(ROOT / "integrations/agent-turn/scripts"))
+                import repository_ontology_sync as ros
+            except ImportError:
+                ros = None
+            if ros is not None:
+                py_m = ros.source_manifest("specification", {rel: spec_bytes})
+                self.assertEqual(r1["manifest_sha256"], py_m.manifest_sha256)
+                self.assertEqual(r1["graph_sha256"], py_m.graph_sha256)
+
+    def test_pool_supervision_scheduler_guard_unsorted_and_unicode_plugin_parity(self):
+        sys.path.insert(0, str(ROOT / "deploy/hourly-build-check"))
+        sys.path.insert(0, str(ROOT / "integrations/native-pool"))
+        import held_alias_policy
+        import scheduler_guard
+        import supervision
+
+        with tempfile.TemporaryDirectory(prefix="rcp08-p2-") as tmp_s:
+            tmp = Path(tmp_s).resolve()
+            os.chmod(tmp, 0o700)
+
+            # 1. Python-format supervision snapshot with unverified claim and missing slot.
+            snap = {
+                "configured_slots": ["slot-1", "slot-2"],
+                "sampled_at": 1000.0,
+                "slots": [{
+                    "slot": "slot-1",
+                    "host_state": "live",
+                    "scope_verified": True,
+                    "active_claim": True,
+                    "binding": {
+                        "origin": "https://tix.dev.epiphytic.org",
+                        "project": "tixology",
+                        "ticket": "t-1",
+                        "signer": "a" * 64,
+                        "generation": "b" * 64,
+                        "claim": "c" * 64,
+                    },
+                    "signed": None,
+                    "ready": [],
+                }],
+                "queue": {"state": "unknown"},
+            }
+            snap_file = tmp / "snap.json"
+            snap_file.write_text(json.dumps(snap))
+            py_sup = supervision.assess(snap, 1000.0)
+            rs_sup = run_json([self.tix, "pool", "supervise", "assess", "--snapshot", str(snap_file), "--now", "1000"])
+            self.assertEqual(rs_sup["state"], py_sup["state"])
+            self.assertFalse(rs_sup["healthy"])
+            self.assertEqual(len(rs_sup["issues"]), len(py_sup["issues"]))
+
+            # 2. Unsorted keys in scheduler_guard (value before authorization).
+            slot = tmp / "slot-2"
+            anchors = tmp / "scheduler-anchors"
+            slot.mkdir(mode=0o700)
+            anchors.mkdir(mode=0o700)
+            raw_cur = '{"value":{"epoch":1},"authorization":{"sig":"ab"}}'
+            cur_digest = sha256(b"tixology/agent-pool/scheduler-anchor/v1\0" + raw_cur.encode()).hexdigest()
+            anchor = {"epoch": 1, "owner": "guardian", "digest": cur_digest}
+            for p, content in [
+                (anchors / "slot-2.json", json.dumps(anchor)),
+                (slot / "guardian-owner.json", json.dumps(anchor)),
+                (slot / "scheduler-owner.json", f'{{"current":{raw_cur},"staged":null}}'),
+            ]:
+                p.write_text(content)
+                os.chmod(p, 0o600)
+            self.assertTrue(scheduler_guard.guardian_owns(slot))
+            rs_own = run_json([self.tix, "pool", "scheduler-guard", "owns", str(slot)])
+            self.assertTrue(rs_own["guardian_owns"])
+
+            # 3. Non-ASCII filename plugin digest parity (é.txt -> ensure_ascii=True).
+            plugin = tmp / "uni-plugin"
+            plugin.mkdir(mode=0o700)
+            f = plugin / "é.txt"
+            f.write_bytes(b"x")
+            os.chmod(f, 0o600)
+            py_pd = held_alias_policy.plugin_digest(plugin)
+            rs_pd = run_json([self.tix, "pool", "held-alias", "plugin-digest", str(plugin)])["digest"]
+            self.assertEqual(rs_pd, py_pd)
+
+    def test_merge_preview_catches_duplicate_pr_across_imported_modules(self):
+        with tempfile.TemporaryDirectory(prefix="rcp08-mp-") as tmp_s:
+            repo = Path(tmp_s).resolve() / "repo"
+            (repo / "docs/ontology/history").mkdir(parents=True)
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-C", str(repo), *args],
+                    text=True,
+                    env={**os.environ, "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@e.org",
+                         "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@e.org"},
+                ).strip()
+            git("init", "-q")
+            imp = "https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/"
+            root0 = f"<urn:h> <http://www.w3.org/2002/07/owl#imports> <{imp}m0.ttl> .\n"
+            (repo / "docs/ontology/specification.ttl").write_text('<urn:s> <http://www.w3.org/2000/01/rdf-schema#label> "S" .\n')
+            (repo / "docs/ontology/history.ttl").write_text(root0)
+            (repo / "docs/ontology/history/m0.ttl").write_text('<urn:pr0> <urn:tixology:repo:number> "1" .\n')
+            git("add", ".")
+            git("-c", "commit.gpgsign=false", "commit", "-qm", "base")
+            base = git("rev-parse", "HEAD")
+
+            git("checkout", "-qb", "left")
+            (repo / "docs/ontology/history.ttl").write_text(root0 + f"<urn:h> <http://www.w3.org/2002/07/owl#imports> <{imp}m1.ttl> .\n")
+            (repo / "docs/ontology/history/m1.ttl").write_text('<urn:pr1> <urn:tixology:repo:number> "77" .\n')
+            git("add", ".")
+            git("-c", "commit.gpgsign=false", "commit", "-qm", "left")
+            left = git("rev-parse", "HEAD")
+
+            git("checkout", "-qb", "right", base)
+            (repo / "docs/ontology/history.ttl").write_text(root0 + f"<urn:h> <http://www.w3.org/2002/07/owl#imports> <{imp}m2.ttl> .\n")
+            (repo / "docs/ontology/history/m2.ttl").write_text('<urn:pr2> <urn:tixology:repo:number> "77" .\n')
+            git("add", ".")
+            git("-c", "commit.gpgsign=false", "commit", "-qm", "right")
+            right = git("rev-parse", "HEAD")
+
+            proc = subprocess.run(
+                [self.tix, "ontology", "merge-preview", "--repo", str(repo), left, right],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertNotEqual(proc.returncode, 0)
+            out = json.loads(proc.stdout)
+            self.assertEqual(out["status"], "rework_required")
+            self.assertEqual(out["reason"], "duplicate_pull_request_number")
+
 
 def main():
     global TIX_BIN

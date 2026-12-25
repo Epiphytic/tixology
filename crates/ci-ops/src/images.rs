@@ -108,11 +108,13 @@ pub fn validate_dockerfile_pins(path: &Path) -> CiResult<Vec<String>> {
     let mut stages = BTreeSet::new();
     for (idx, line) in text.lines().enumerate() {
         let trimmed = line.trim();
-        let upper = trimmed.to_ascii_uppercase();
-        if !upper.starts_with("FROM ") {
+        let mut parts = trimmed.split_whitespace();
+        let Some(keyword) = parts.next() else {
+            continue;
+        };
+        if !keyword.eq_ignore_ascii_case("FROM") {
             continue;
         }
-        let mut parts = trimmed.split_whitespace().skip(1);
         let mut image = parts.next().ok_or_else(|| {
             CiOpsError::new("invalid_config", format!("empty FROM at line {}", idx + 1))
         })?;
@@ -124,7 +126,17 @@ pub fn validate_dockerfile_pins(path: &Path) -> CiResult<Vec<String>> {
                 )
             })?;
         }
+        let stage_alias = if let Some(as_kw) = parts.next()
+            && as_kw.eq_ignore_ascii_case("AS")
+        {
+            parts.next().map(str::to_owned)
+        } else {
+            None
+        };
         if stages.contains(image) {
+            if let Some(alias) = stage_alias {
+                stages.insert(alias);
+            }
             continue;
         }
         let Some((_, digest)) = image.split_once("@sha256:") else {
@@ -140,11 +152,8 @@ pub fn validate_dockerfile_pins(path: &Path) -> CiResult<Vec<String>> {
             ));
         }
         pins.push(image.to_owned());
-        if let Some(as_kw) = parts.next()
-            && as_kw.eq_ignore_ascii_case("AS")
-            && let Some(stage_name) = parts.next()
-        {
-            stages.insert(stage_name.to_owned());
+        if let Some(alias) = stage_alias {
+            stages.insert(alias);
         }
     }
     if pins.is_empty() {

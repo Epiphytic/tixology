@@ -56,20 +56,48 @@ pub fn preflight_pool(pool: &Path) -> PoolResult<CustodyPreflightReport> {
             guardian_count += 1;
         }
     }
+    let anchors_ok = !slots.is_empty() && guardian_count == slots.len();
     checks.push(CustodyInstallCheck {
         name: "scheduler_anchors".into(),
-        passed: true,
+        passed: anchors_ok,
         detail: format!("{guardian_count}/{} slots guardian-owned", slots.len()),
     });
-    let alias_present = pool.join(held_alias_policy::LEDGER_FILE).exists();
+    let ledger_path = pool.join(held_alias_policy::LEDGER_FILE);
+    let alias_present = ledger_path.exists();
+    let any_alias_auth = slots
+        .iter()
+        .any(|s| s.join(held_alias_policy::AUTHORIZATION_FILE).exists());
+    let (ledger_ok, ledger_detail) = if alias_present {
+        match crate::fs_and_proc::read_private_json(&ledger_path, Some(0o600), false, 65_536) {
+            Ok(doc) => {
+                let phase_ok = doc.get("phase").and_then(Value::as_str) == Some("installed");
+                let digest_ok = doc
+                    .get("approval")
+                    .and_then(Value::as_str)
+                    .is_some_and(crate::fs_and_proc::is_sha256_hex);
+                if phase_ok && digest_ok {
+                    (true, "present and valid".into())
+                } else {
+                    (false, "present but invalid or incomplete phase".into())
+                }
+            }
+            Err(_) => (
+                false,
+                "present but unreadable or insecure permissions".into(),
+            ),
+        }
+    } else if any_alias_auth {
+        (
+            false,
+            "held-alias authorization present without rollback ledger".into(),
+        )
+    } else {
+        (true, "absent (no held-alias authorizations)".into())
+    };
     checks.push(CustodyInstallCheck {
         name: "held_alias_ledger".into(),
-        passed: true,
-        detail: if alias_present {
-            "present".into()
-        } else {
-            "absent".into()
-        },
+        passed: ledger_ok,
+        detail: ledger_detail,
     });
     let ready = checks.iter().all(|c| c.passed);
     Ok(CustodyPreflightReport {

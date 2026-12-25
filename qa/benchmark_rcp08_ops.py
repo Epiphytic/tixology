@@ -59,7 +59,14 @@ def main():
     parser.add_argument("--tix-bin", default=str(ROOT / "crates/cli/target/release/tix"))
     parser.add_argument("--rounds", type=int, default=30)
     parser.add_argument("--update-published", action="store_true")
+    parser.add_argument("--allow-dirty", action="store_true")
     args = parser.parse_args()
+
+    dirty = subprocess.check_output(
+        ["git", "-C", str(ROOT), "status", "--porcelain"], text=True
+    ).strip()
+    if dirty and not args.allow_dirty:
+        raise SystemExit("refusing to benchmark a dirty worktree (commit changes or pass --allow-dirty)")
 
     tix = str(Path(args.tix_bin).resolve())
     py = sys.executable

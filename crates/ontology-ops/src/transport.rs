@@ -444,7 +444,7 @@ impl<'a> SignedHistory<'a> {
                 let mut src = SignedSource::new(self.transport, HISTORY_DEST, &m_name);
                 src.download(&m, &cache, MAX_HISTORY_MANIFEST_BYTES)?
             };
-            let shards = decode_history_manifest(&self.source, &raw)?;
+            let (_total, _graph_sha, shards) = decode_history_manifest(&self.source, &raw)?;
             let mut list = vec![m];
             for (digest, _) in shards {
                 let s_name = shard_source(&digest);

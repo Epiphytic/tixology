@@ -335,19 +335,46 @@ pub fn poll_with_backends(
         failed_count += counts[*id];
     }
 
-    let unique_items: Vec<_> = candidates
+    let mut lists = Vec::new();
+    let mut exact = Vec::new();
+    for item in candidates
         .into_iter()
         .filter(|(id, _, _)| !dup_ids.contains(id.as_str()))
+    {
+        let is_list_id = !item.0.is_empty()
+            && item
+                .0
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
+        if is_list_id {
+            lists.push(item);
+        } else {
+            exact.push(item);
+        }
+    }
+    type LookupItem<'a> = (String, Option<String>, &'a Value);
+    let mut lookups: Vec<(Vec<LookupItem<'_>>, Vec<String>)> = exact
+        .into_iter()
+        .map(|item| {
+            let show_arg = format!("--id={}", item.0);
+            (vec![item], vec!["show".into(), show_arg])
+        })
         .collect();
-    for batch in unique_items.chunks(50) {
-        let ids: Vec<&str> = batch.iter().map(|(id, _, _)| id.as_str()).collect();
-        let lookup = bd_fn(&[
-            "list".into(),
-            "--all".into(),
-            "--include-gates".into(),
-            "--limit=0".into(),
-            format!("--id={}", ids.join(",")),
-        ]);
+    for chunk in lists.chunks(50) {
+        let ids: Vec<&str> = chunk.iter().map(|(id, _, _)| id.as_str()).collect();
+        lookups.push((
+            chunk.to_vec(),
+            vec![
+                "list".into(),
+                "--all".into(),
+                "--include-gates".into(),
+                "--limit=0".into(),
+                format!("--id={}", ids.join(",")),
+            ],
+        ));
+    }
+    for (batch, args) in lookups {
+        let lookup = bd_fn(&args);
         let found: BTreeMap<String, Value> = match lookup {
             Ok(Value::Array(arr)) => arr
                 .into_iter()
@@ -361,7 +388,7 @@ pub fn poll_with_backends(
                 continue;
             }
         };
-        for (issue_id, identity, node) in batch {
+        for (issue_id, identity, node) in &batch {
             let task = node_field(node, "id")?.as_str().unwrap_or("");
             let status_res = tix_fn(&["status".into(), "--".into(), task.into()], None);
             let Ok(status) = status_res else {
@@ -375,7 +402,7 @@ pub fn poll_with_backends(
                 identity.as_deref(),
                 found.get(issue_id),
                 check_only,
-                |args| bd_fn(args).map(|_| ()),
+                |uargs| bd_fn(uargs).map(|_| ()),
             );
             match res {
                 Ok("current") => current_count += 1,
@@ -466,6 +493,91 @@ impl BridgePlugin for BeadsSyncBridge {
         if let Some(dup) = st.guard_ingest(event)? {
             return Ok(dup);
         }
+        let res = (|| -> Result<usize, PluginError> {
+            let obj = event.payload.as_object().ok_or_else(|| {
+                PluginError::new(
+                    PluginErrorKind::InvalidConfig,
+                    "invalid_beads_payload",
+                    "beads-sync payload must be a JSON object",
+                )
+            })?;
+            let cfg_val = obj.get("config").ok_or_else(|| {
+                PluginError::new(
+                    PluginErrorKind::InvalidConfig,
+                    "missing_beads_config",
+                    "beads-sync payload requires config",
+                )
+            })?;
+            let cfg: BeadsSyncConfig = serde_json::from_value(cfg_val.clone()).map_err(|_| {
+                PluginError::new(
+                    PluginErrorKind::InvalidConfig,
+                    "invalid_beads_config",
+                    "invalid beads-sync config",
+                )
+            })?;
+            let export = obj.get("export").cloned().ok_or_else(|| {
+                PluginError::new(
+                    PluginErrorKind::InvalidConfig,
+                    "missing_beads_export",
+                    "beads-sync payload requires export snapshot",
+                )
+            })?;
+            let statuses = obj
+                .get("statuses")
+                .and_then(Value::as_object)
+                .cloned()
+                .unwrap_or_default();
+            let issues = obj
+                .get("issues")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let check_only = obj
+                .get("check_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(true);
+            let report = poll_with_backends(
+                &cfg,
+                check_only,
+                |args, _| {
+                    if args.first().map(String::as_str) == Some("export") {
+                        Ok(export.clone())
+                    } else if args.first().map(String::as_str) == Some("status") {
+                        let task = args.get(2).map(String::as_str).unwrap_or("");
+                        statuses
+                            .get(task)
+                            .cloned()
+                            .ok_or_else(|| CiOpsError::new("not_found", "task status missing"))
+                    } else {
+                        Err(CiOpsError::new("invalid_input", "unsupported tix call"))
+                    }
+                },
+                |args| match args.first().map(String::as_str) {
+                    Some("list") | Some("show") => Ok(Value::Array(issues.clone())),
+                    Some("create") | Some("update") => Ok(json!({ "ok": true })),
+                    _ => Err(CiOpsError::new("invalid_input", "unsupported bd call")),
+                },
+            )
+            .map_err(|e| PluginError::new(PluginErrorKind::InvalidConfig, e.code, e.message))?;
+            if report.get("failed").and_then(Value::as_u64).unwrap_or(0) > 0 {
+                return Err(PluginError::new(
+                    PluginErrorKind::InvalidConfig,
+                    "beads_sync_failed",
+                    "one or more beads-sync items failed reconciliation",
+                ));
+            }
+            let applied = (report["updated"].as_u64().unwrap_or(0)
+                + report["pending"].as_u64().unwrap_or(0)
+                + report["current"].as_u64().unwrap_or(0)) as usize;
+            Ok(applied)
+        })();
+        let effects = match res {
+            Ok(n) => n,
+            Err(err) => {
+                st.abort_ingest();
+                return Err(err);
+            }
+        };
         let cp = sha256_hex(
             format!(
                 "beads-sync:{}:{}:{}",
@@ -473,7 +585,7 @@ impl BridgePlugin for BeadsSyncBridge {
             )
             .as_bytes(),
         );
-        Ok(st.record_accepted(event, cp))
+        Ok(st.record_accepted(event, cp, effects))
     }
 
     fn checkpoint(&self) -> Result<Option<String>, PluginError> {

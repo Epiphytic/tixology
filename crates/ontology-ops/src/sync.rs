@@ -2,14 +2,18 @@
 //! `deploy/cloudflare/{sync_repository_ontology,repository_ontology_sync}.py`.
 
 use std::{
-    collections::BTreeMap,
-    fs,
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, OpenOptions},
+    io::Read,
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     time::Duration,
 };
 
+use oxrdf::{BlankNode, NamedOrBlankNode, Term, Triple};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::{
     error::{OntologyOpsError, OntologyResult},
@@ -17,13 +21,73 @@ use crate::{
         atomic_write_private, is_valid_git_sha, is_valid_sha256, local_git_env, open_private_read,
         run_with_deadline, sha256_hex, try_flock,
     },
-    publish::canonical_graph_bytes,
+    publish::{
+        MAX_RAW_BYTES, canonical_graph_bytes, canonical_triples_bytes, parse_turtle_triples,
+    },
     transport::{CommittedSource, MAX_VERSION, PROFILE, SignedSource, SignedTransport},
 };
 
 pub const AGREEMENT_PROFILE: &str = "tixology-repository-sync-v1";
-pub const GRAPH_PROFILE: &str = "tixology-canonical-rdf-v1";
-pub const MANIFEST_PROFILE: &str = "tixology-ontology-manifest-v1";
+pub const GRAPH_PROFILE: &str = "tixology-canonical-graph-v1";
+pub const MANIFEST_PROFILE: &str = "tixology-repository-manifest-v1";
+pub const ALLOWED_FAMILIES: &[&str] = &["history", "specification", "vocabulary"];
+
+fn validate_family(family: &str) -> OntologyResult<()> {
+    if !ALLOWED_FAMILIES.contains(&family) {
+        return Err(OntologyOpsError::new(
+            "invalid_input",
+            format!("unknown repository ontology family: {family}"),
+        ));
+    }
+    Ok(())
+}
+
+fn read_regular_bounded(repo: &Path, rel: &str, limit: usize) -> OntologyResult<Vec<u8>> {
+    let mut cur = repo.to_path_buf();
+    for part in rel.split('/') {
+        cur.push(part);
+        let meta = fs::symlink_metadata(&cur).map_err(|_| {
+            OntologyOpsError::source_not_found(format!("missing ontology module: {rel}"))
+        })?;
+        if meta.file_type().is_symlink() {
+            return Err(OntologyOpsError::new(
+                "insecure_path",
+                format!("non_regular_ontology_module: {rel}"),
+            ));
+        }
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    let mut file = opts.open(&cur).map_err(|_| {
+        OntologyOpsError::new(
+            "insecure_path",
+            format!("cannot safely open ontology module: {rel}"),
+        )
+    })?;
+    let meta = file.metadata()?;
+    if !meta.file_type().is_file() {
+        return Err(OntologyOpsError::new(
+            "insecure_path",
+            format!("non_regular_ontology_module: {rel}"),
+        ));
+    }
+    if meta.len() > limit as u64 {
+        return Err(OntologyOpsError::new(
+            "invalid_input",
+            "ontology module exceeds the raw input limit",
+        ));
+    }
+    let mut buf = Vec::new();
+    (&mut file).take((limit + 1) as u64).read_to_end(&mut buf)?;
+    if buf.len() > limit {
+        return Err(OntologyOpsError::new(
+            "invalid_input",
+            "ontology module exceeds the raw input limit",
+        ));
+    }
+    Ok(buf)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Binding {
@@ -43,24 +107,72 @@ pub struct SourceManifest {
     pub graph_sha256: String,
 }
 
-/// Compute manifest and canonical graph digests for a map of `rel_path -> raw_bytes`.
+/// Compute manifest and canonical graph digests for a map of `rel_path -> raw_bytes`,
+/// matching Python `repository_ontology_sync.py:source_manifest` wire encoding and
+/// per-module blank-node scoping.
 pub fn compute_source_manifest(
     files: &BTreeMap<String, Vec<u8>>,
 ) -> OntologyResult<SourceManifest> {
-    let mut entries = BTreeMap::new();
-    let mut combined_ttl = Vec::new();
-    for (path, bytes) in files {
-        entries.insert(path.clone(), sha256_hex(bytes));
-        combined_ttl.extend_from_slice(bytes);
-        if !bytes.ends_with(b"\n") {
-            combined_ttl.push(b'\n');
+    let mut sorted_paths: Vec<&String> = files.keys().collect();
+    sorted_paths.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+
+    let mut wire = Vec::new();
+    wire.extend_from_slice(MANIFEST_PROFILE.as_bytes());
+    wire.push(b'\n');
+    wire.extend_from_slice(&(sorted_paths.len() as u32).to_be_bytes());
+
+    let mut all_triples: Vec<Triple> = Vec::new();
+    let mut seen_triples: BTreeSet<(String, String, String)> = BTreeSet::new();
+    let mut total_bytes = 0usize;
+
+    for (idx, path) in sorted_paths.into_iter().enumerate() {
+        let bytes = &files[path];
+        total_bytes = total_bytes
+            .checked_add(bytes.len())
+            .ok_or_else(|| OntologyOpsError::new("invalid_input", "ontology size overflow"))?;
+        if total_bytes > MAX_RAW_BYTES {
+            return Err(OntologyOpsError::new(
+                "invalid_input",
+                "ontology exceeds the raw input limit",
+            ));
+        }
+        let path_bytes = path.as_bytes();
+        wire.extend_from_slice(&(path_bytes.len() as u32).to_be_bytes());
+        wire.extend_from_slice(path_bytes);
+        let file_digest = Sha256::digest(bytes);
+        wire.extend_from_slice(&file_digest);
+
+        let scope_idx = idx + 1;
+        for triple in parse_turtle_triples(bytes)? {
+            let s = match triple.subject {
+                NamedOrBlankNode::BlankNode(b) => NamedOrBlankNode::BlankNode(
+                    BlankNode::new_unchecked(format!("m{scope_idx}_{}", b.as_str())),
+                ),
+                other => other,
+            };
+            let o = match triple.object {
+                Term::BlankNode(b) => Term::BlankNode(BlankNode::new_unchecked(format!(
+                    "m{scope_idx}_{}",
+                    b.as_str()
+                ))),
+                other => other,
+            };
+            let scoped = Triple::new(s, triple.predicate, o);
+            let key = (
+                scoped.subject.to_string(),
+                scoped.predicate.to_string(),
+                scoped.object.to_string(),
+            );
+            if seen_triples.insert(key) {
+                all_triples.push(scoped);
+            }
         }
     }
-    let manifest_bytes = serde_json::to_vec(&entries)?;
-    let graph_bytes = canonical_graph_bytes(&combined_ttl)?;
+
+    let graph_bytes = canonical_triples_bytes(&all_triples)?;
     Ok(SourceManifest {
         manifest_profile: MANIFEST_PROFILE.into(),
-        manifest_sha256: sha256_hex(&manifest_bytes),
+        manifest_sha256: sha256_hex(&wire),
         graph_profile: GRAPH_PROFILE.into(),
         graph_sha256: sha256_hex(&graph_bytes),
     })
@@ -70,30 +182,61 @@ pub fn read_worktree_snapshot(
     repo: &Path,
     family: &str,
 ) -> OntologyResult<BTreeMap<String, Vec<u8>>> {
+    validate_family(family)?;
     let mut out = BTreeMap::new();
+    let mut total_bytes = 0usize;
     let root_file = format!("docs/ontology/{family}.ttl");
     let full = repo.join(&root_file);
-    if full.is_file() {
-        out.insert(root_file, fs::read(full)?);
+    if fs::symlink_metadata(&full).is_ok() {
+        let bytes = read_regular_bounded(repo, &root_file, MAX_RAW_BYTES - total_bytes)?;
+        total_bytes += bytes.len();
+        out.insert(root_file, bytes);
     }
-    let sub_dir = repo.join("docs/ontology").join(family);
-    if sub_dir.is_dir() {
-        let mut entries = Vec::new();
-        for ent in fs::read_dir(&sub_dir)? {
-            let ent = ent?;
-            let p = ent.path();
-            if p.extension().and_then(|e| e.to_str()) == Some("ttl") && p.is_file() {
-                entries.push(p);
+    if family != "vocabulary" {
+        let sub_dir = repo.join("docs/ontology").join(family);
+        if let Ok(sub_meta) = fs::symlink_metadata(&sub_dir) {
+            if sub_meta.file_type().is_symlink() {
+                return Err(OntologyOpsError::new(
+                    "insecure_path",
+                    "ontology module directory cannot be a symlink",
+                ));
             }
-        }
-        entries.sort();
-        for p in entries {
-            let rel = p
-                .strip_prefix(repo)
-                .map_err(|_| OntologyOpsError::new("insecure_path", "ontology outside repo"))?
-                .to_string_lossy()
-                .replace('\\', "/");
-            out.insert(rel, fs::read(p)?);
+            if sub_meta.file_type().is_dir() {
+                let mut entries = Vec::new();
+                for ent in fs::read_dir(&sub_dir)? {
+                    let ent = ent?;
+                    let p = ent.path();
+                    if p.extension().and_then(|e| e.to_str()) == Some("ttl") {
+                        let meta = fs::symlink_metadata(&p)?;
+                        if meta.file_type().is_symlink() {
+                            return Err(OntologyOpsError::new(
+                                "insecure_path",
+                                "ontology module file cannot be a symlink",
+                            ));
+                        }
+                        if meta.file_type().is_file() {
+                            entries.push(p);
+                        }
+                    }
+                }
+                entries.sort();
+                for p in entries {
+                    let rel = p
+                        .strip_prefix(repo)
+                        .map_err(|_| {
+                            OntologyOpsError::new("insecure_path", "ontology outside repo")
+                        })?
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    let bytes = read_regular_bounded(
+                        repo,
+                        &rel,
+                        MAX_RAW_BYTES.saturating_sub(total_bytes),
+                    )?;
+                    total_bytes += bytes.len();
+                    out.insert(rel, bytes);
+                }
+            }
         }
     }
     if out.is_empty() {
@@ -109,6 +252,7 @@ pub fn read_git_snapshot(
     revision: &str,
     family: &str,
 ) -> OntologyResult<BTreeMap<String, Vec<u8>>> {
+    validate_family(family)?;
     let env = local_git_env();
     let ls = run_with_deadline(
         "git",

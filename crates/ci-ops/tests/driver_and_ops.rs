@@ -1,12 +1,14 @@
 //! Unit and integration tests for `ci-ops` driver, redaction, schemas,
 //! release bump, workflow conversion, and image policy controls.
 
-use std::{collections::BTreeMap, fs, time::Duration};
+use std::{cell::RefCell, collections::BTreeMap, fs, path::PathBuf, time::Duration, time::Instant};
 
 use serde_json::{Value, json};
 use tixology_ci_ops::{
     CiResult, ci_lock, convert,
-    driver::{self, Archive, DriverHost, HostContext, RunOutcome},
+    driver::{
+        self, Archive, DriverHost, HostConfig, HostContext, RunOutcome, SubprocessDriverHost,
+    },
     images::{self, ConcurrencyController},
     process::{ProcessOptions, now_unix_ms, run_with_deadline, sha256_hex},
     release::{self, SemVer},
@@ -16,13 +18,17 @@ use tixology_ci_ops::{
 struct MockHost {
     ctx: HostContext,
     offer: Value,
-    logs: Vec<Value>,
+    source_dir: PathBuf,
+    bundle_dir: PathBuf,
+    attempt_path: PathBuf,
+    logs: RefCell<Vec<Value>>,
     finished: bool,
     submitted: Vec<Value>,
     recovered: Vec<String>,
     fail_submit_once: bool,
     is_cancelled: bool,
     updated_cancelled: bool,
+    saw_guest_persisted_during_run: RefCell<bool>,
 }
 
 impl DriverHost for MockHost {
@@ -31,6 +37,18 @@ impl DriverHost for MockHost {
     }
     fn ready(&mut self) -> CiResult<Value> {
         Ok(self.offer.clone())
+    }
+    fn source(&mut self, _offer: &Value) -> CiResult<(PathBuf, PathBuf, String, Value)> {
+        let img = self.offer["assignment"]["binding"]["image"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        Ok((
+            self.source_dir.clone(),
+            self.bundle_dir.clone(),
+            img,
+            json!({ "cargo": "1.88.0" }),
+        ))
     }
     fn sign_assignment(&mut self, offer: &Value) -> CiResult<Value> {
         Ok(json!({ "assignment": offer["assignment"], "issuer": "i", "listener": "l" }))
@@ -51,7 +69,7 @@ impl DriverHost for MockHost {
         self.finished = true;
         Ok(())
     }
-    fn current(&mut self, _offer: &Value) -> CiResult<bool> {
+    fn current(&self, _offer: &Value) -> CiResult<bool> {
         Ok(!self.is_cancelled)
     }
     fn terminal(&mut self, _assignment: &Value, _request: &Value) -> CiResult<bool> {
@@ -61,8 +79,8 @@ impl DriverHost for MockHost {
         }
         Ok(false)
     }
-    fn post_log(&mut self, body: &Value) -> CiResult<Value> {
-        self.logs.push(body.clone());
+    fn post_log(&self, body: &Value) -> CiResult<Value> {
+        self.logs.borrow_mut().push(body.clone());
         if body["action"] == "finish" {
             Ok(json!({
                 "archive": { "complete": true, "manifest": "m.json", "sha256": "a".repeat(64) },
@@ -99,11 +117,11 @@ impl DriverHost for MockHost {
         Ok(())
     }
     fn run_check(
-        &mut self,
+        &self,
         _offer: &Value,
         _binding: &Value,
         archive: &mut Archive<'_>,
-        _cancelled: &mut dyn FnMut() -> bool,
+        cancelled: &mut dyn FnMut() -> bool,
         record_guest: &mut dyn FnMut(&str, &str, &str) -> CiResult<()>,
     ) -> CiResult<RunOutcome> {
         let run = self.offer["assignment"]["run"].as_str().unwrap();
@@ -111,6 +129,21 @@ impl DriverHost for MockHost {
             .as_str()
             .unwrap();
         record_guest(run, img, "cid-123")?;
+        // Verify attempt.json already persisted guest record mid-run.
+        let persisted = fs::read_to_string(&self.attempt_path).unwrap();
+        if persisted.contains("cid-123") {
+            *self.saw_guest_persisted_during_run.borrow_mut() = true;
+        }
+        if cancelled() {
+            return Ok(RunOutcome {
+                container: "cid-123".into(),
+                exit_code: -1,
+                signal: Some("SIGTERM".into()),
+                result: "cancelled".into(),
+                summary: None,
+                review: None,
+            });
+        }
         archive.emit("stdout", b"hello ")?;
         archive.emit("stdout", b"SECRET_12345")?;
         archive.emit("stdout", b" world\n")?;
@@ -181,28 +214,37 @@ fn driver_tick_redacts_secrets_and_recovers_after_cancelled_restart() {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
     }
+    let source_dir = tmp.path().join("src");
+    let bundle_dir = tmp.path().join("bundle");
+    fs::create_dir(&source_dir).unwrap();
+    fs::create_dir(&bundle_dir).unwrap();
     let (ctx, offer) = sample_offer();
     let mut host = MockHost {
         ctx,
         offer: offer.clone(),
-        logs: Vec::new(),
+        source_dir,
+        bundle_dir,
+        attempt_path: tmp.path().join("attempt.json"),
+        logs: RefCell::new(Vec::new()),
         finished: false,
         submitted: Vec::new(),
         recovered: Vec::new(),
         fail_submit_once: false,
         is_cancelled: false,
         updated_cancelled: false,
+        saw_guest_persisted_during_run: RefCell::new(false),
     };
     let res = driver::tick(tmp.path(), &mut host, true)
         .expect("tick")
         .expect("result");
     assert_eq!(res["outcome"], "passed");
+    assert!(*host.saw_guest_persisted_during_run.borrow());
     assert!(host.finished);
     assert!(!tmp.path().join("attempt.json").exists());
     assert!(tmp.path().join("shadow-events.jsonl").exists());
 
     // Confirm secret was redacted across chunk emissions.
-    let first_b64 = host.logs[0]["data"].as_str().unwrap();
+    let first_b64 = host.logs.borrow()[0]["data"].as_str().unwrap().to_owned();
     let decoded =
         base64::Engine::decode(&base64::engine::general_purpose::STANDARD, first_b64).unwrap();
     let text = String::from_utf8(decoded).unwrap();
@@ -328,18 +370,104 @@ fn schemas_release_bump_convert_and_image_policy_work() {
     assert_eq!(preview["active"], false);
     assert_eq!(preview["jobs"].as_array().unwrap().len(), 1);
 
-    // Process-group deadline terminates runaway child cleanly.
+    // Process-group deadline terminates runaway child AND pipe-holding grandchild cleanly.
+    let t0 = Instant::now();
     let out = run_with_deadline(
         "sh",
-        &["-c".into(), "sleep 5".into()],
+        &["-c".into(), "sleep 40 & echo partial".into()],
         &ProcessOptions {
-            timeout: Duration::from_millis(80),
+            timeout: Duration::from_secs(1),
             env: Some(&BTreeMap::new()),
             ..Default::default()
         },
         None,
     )
     .unwrap();
-    assert!(out.timed_out);
+    assert!(
+        t0.elapsed() < Duration::from_secs(3),
+        "grandchild holding stdout must not block past deadline: {:?}",
+        t0.elapsed()
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("partial"));
     assert_eq!(sha256_hex(b"").len(), 64);
+
+    // SubprocessDriverHost fails closed BEFORE calling ready() or claim().
+    let cfg = HostConfig {
+        origin: "https://tix.example".into(),
+        project: "p".into(),
+        profile: "listener".into(),
+        issuer_profile: "issuer".into(),
+        listener: "slot-1".into(),
+        generation: 1,
+        actor: "npub1".into(),
+        audience: "aud".into(),
+        state: tmp.path().to_path_buf(),
+        root: tmp.path().to_path_buf(),
+        enrollment: tmp.path().join("enroll.json"),
+        agentd: PathBuf::from("/nonexistent/agentd"),
+        tix: PathBuf::from("/nonexistent/tix"),
+        review_broker: None,
+        source: Some(json!({
+            "path": tmp.path().to_string_lossy(),
+            "bundle": tmp.path().to_string_lossy(),
+        })),
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let mut real_host = SubprocessDriverHost::new(cfg);
+    let err = driver::tick(tmp.path(), &mut real_host, false)
+        .expect_err("SubprocessDriverHost must fail closed");
+    assert_eq!(err.code, "unsupported");
+    assert!(!tmp.path().join("attempt.json").exists());
+
+    // Tab-separated unpinned FROM must fail; chained stage alias must pass.
+    let df_tab = tmp.path().join("Containerfile.tab");
+    fs::write(&df_tab, "FROM\tubuntu:latest\n").unwrap();
+    assert!(images::validate_dockerfile_pins(&df_tab).is_err());
+    let df_chain = tmp.path().join("Containerfile.chain");
+    fs::write(
+        &df_chain,
+        format!(
+            "FROM ubuntu:22.04@sha256:{} AS base\nFROM base AS build\nFROM build\n",
+            "a".repeat(64)
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        images::validate_dockerfile_pins(&df_chain).unwrap().len(),
+        1
+    );
+
+    // Path escape and invalid YAML constructs rejected in convert::preview_workflows.
+    assert!(convert::preview_workflows(tmp.path(), Some("../outside.yml")).is_err());
+    assert!(
+        convert::parse_workflow_yaml_summary(
+            "ci.yml",
+            "name: x\njobs:\n  a: &anc\n    runs-on: ubuntu-latest\n  b:\n    needs: missing\n"
+        )
+        .is_err()
+    );
+    assert!(
+        convert::parse_workflow_yaml_summary(
+            "ci.yml",
+            "name: x\njobs:\n  a:\n    runs-on: ubuntu-latest\n  a:\n    runs-on: ubuntu-latest\n"
+        )
+        .is_err()
+    );
+    assert!(
+        convert::parse_workflow_yaml_summary(
+            "ci.yml",
+            "name: x\njobs:\n  a:\n    needs: nonexistent\n"
+        )
+        .is_err()
+    );
+
+    // Archive refuses > 64 redaction literals instead of silently truncating.
+    let (_, offer) = sample_offer();
+    let too_many: Vec<Vec<u8>> = (0..65).map(|i| format!("sec-{i}").into_bytes()).collect();
+    let mut noop = |_: &Value| Ok(json!({}));
+    assert!(Archive::new(&offer["assignment"], too_many, &mut noop).is_err());
 }

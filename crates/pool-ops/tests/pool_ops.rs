@@ -73,12 +73,12 @@ fn scheduler_guard_validates_genesis_and_cas_epoch_anchors() {
     );
     assert!(scheduler_guard::guardian_owns(&slot));
 
-    // Epoch 1 matching digest.
-    let current = json!({ "owner": "guardian", "rev": 1 });
-    let encoded = serde_json::to_vec(&current).unwrap();
+    // Epoch 1 matching digest with UNSORTED keys (value before authorization,
+    // matching crates/agent-pool/src/migration.rs:166 and Python json.dumps).
+    let raw_current = r#"{"value":{"epoch":1},"authorization":{"sig":"ab"}}"#;
     let mut h = Sha256::new();
     h.update(b"tixology/agent-pool/scheduler-anchor/v1\0");
-    h.update(&encoded);
+    h.update(raw_current.as_bytes());
     let digest = hex::encode(h.finalize());
     let anchor = json!({ "epoch": 1, "owner": "guardian", "digest": digest });
     write_0600(
@@ -91,7 +91,7 @@ fn scheduler_guard_validates_genesis_and_cas_epoch_anchors() {
     );
     write_0600(
         &slot.join("scheduler-owner.json"),
-        &serde_json::to_vec(&json!({ "current": current, "staged": null })).unwrap(),
+        format!(r#"{{"current":{raw_current},"staged":null}}"#).as_bytes(),
     );
     assert!(scheduler_guard::guardian_owns(&slot));
 
@@ -123,10 +123,91 @@ fn held_alias_plugin_digest_rejects_pycache_and_slot2_fence_checks_disjointness(
     fs::create_dir_all(&w1).unwrap();
     fs::create_dir_all(&w2).unwrap();
     fs::create_dir_all(&s2).unwrap();
-    let ok = slot2_qualification::qualify_fence(&w1, &w2, &s2, &"a".repeat(64), None);
-    assert_eq!(ok["qualified"], true);
+    fs::set_permissions(&s2, fs::Permissions::from_mode(0o700)).unwrap();
+    // Fail closed on nonexistent slot dir / missing outbox / full observe not implemented.
+    let missing = slot2_qualification::qualify_fence(
+        &tmp.path().join("nope1"),
+        &tmp.path().join("nope2"),
+        &tmp.path().join("nope-slot"),
+        &"a".repeat(64),
+        Some(&tmp.path().join("nope.sqlite3")),
+    );
+    assert_eq!(missing["qualified"], false);
+    assert_eq!(missing["status"], "blocked");
     let bad = slot2_qualification::qualify_fence(&w1, &w1, &s2, &"a".repeat(64), None);
     assert_eq!(bad["qualified"], false);
+    assert!(
+        bad["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b == "worktrees_overlap")
+    );
+    // Unrelated SQLite DB without binding table must be rejected!
+    let fake_db = tmp.path().join("unrelated.sqlite3");
+    {
+        let conn = rusqlite::Connection::open(&fake_db).unwrap();
+        conn.execute("CREATE TABLE other (x TEXT)", []).unwrap();
+    }
+    let bad_db = slot2_qualification::qualify_fence(&w1, &w2, &s2, &"a".repeat(64), Some(&fake_db));
+    assert_eq!(bad_db["qualified"], false);
+    assert!(
+        bad_db["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b.as_str().unwrap().starts_with("outbox_invalid:"))
+    );
+
+    // Non-ASCII plugin filename matches Python ensure_ascii=True digest.
+    let uni_plugin = tmp.path().canonicalize().unwrap().join("uni-plugin");
+    fs::create_dir(&uni_plugin).unwrap();
+    fs::set_permissions(&uni_plugin, fs::Permissions::from_mode(0o700)).unwrap();
+    write_0600(&uni_plugin.join("é.txt"), b"x");
+    let expected_json = format!(
+        r#"[["\u00e9.txt",384,"{}"]]"#,
+        hex::encode(Sha256::digest(b"x"))
+    );
+    let expected_digest = hex::encode(Sha256::digest(expected_json.as_bytes()));
+    assert_eq!(
+        held_alias_policy::plugin_digest(&uni_plugin).unwrap(),
+        expected_digest
+    );
+
+    // held_alias_policy::validate_approval enforces ticket, plugin_source, and hex digests.
+    let pool_dir = tmp.path().canonicalize().unwrap().join("apool");
+    fs::create_dir_all(pool_dir.join("slot-2")).unwrap();
+    fs::set_permissions(pool_dir.join("slot-2"), fs::Permissions::from_mode(0o700)).unwrap();
+    let shared_map: serde_json::Map<String, serde_json::Value> = held_alias_policy::SHARED_FILES
+        .iter()
+        .map(|k| ((*k).to_owned(), json!("a".repeat(64))))
+        .collect();
+    let aliases_map: serde_json::Map<String, serde_json::Value> = held_alias_policy::ALIAS_MODES
+        .iter()
+        .map(|(k, _)| ((*k).to_owned(), json!("b".repeat(64))))
+        .collect();
+    let bad_approval = json!({
+        "original_slot": 1,
+        "destination": "slot-2",
+        "ticket": "bad/ticket",
+        "generation": "a".repeat(64),
+        "signer": "a".repeat(64),
+        "operation": "a".repeat(64),
+        "binary": "/usr/bin/codex",
+        "plugin": "a".repeat(64),
+        "plugin_path": "/tmp/plugin",
+        "plugin_source": "",
+        "shared": shared_map,
+        "aliases": aliases_map,
+        "worktree": "/tmp/wt",
+        "checkpoint": "c".repeat(40),
+    });
+    assert!(held_alias_policy::validate_approval(&pool_dir, &bad_approval).is_err());
+    let mut bad_hex = bad_approval.clone();
+    bad_hex["ticket"] = json!("task-1");
+    bad_hex["plugin_source"] = json!("repo");
+    bad_hex["shared"]["launch.py"] = json!("not-hex");
+    assert!(held_alias_policy::validate_approval(&pool_dir, &bad_hex).is_err());
 }
 
 #[test]
@@ -136,15 +217,35 @@ fn supervision_and_workflow_reconcile_sqlite_ledger_resume_cleanly() {
     fs::create_dir(&state_dir).unwrap();
     fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o700)).unwrap();
 
+    // Reject snapshots without a valid configured_slots roster.
+    assert!(supervision::assess(&json!({ "slots": [] }), Some(1000.0)).is_err());
+
+    // Python-format snapshot with an unverified claim and a missing slot reports unresolved with 2 issues.
     let snap = json!({
-        "slots": [
-            { "slot": "slot-1", "pid": 100, "alive": true, "claim_id": "c1", "lease_expires_at": 1010.0 },
-            { "slot": "slot-2", "pid": 100, "alive": false, "claim_id": "c1", "lease_expires_at": 2000.0 },
-        ],
-        "queue": { "ready": 1, "active": 0 },
+        "configured_slots": ["slot-1", "slot-2"],
+        "sampled_at": 1000.0,
+        "slots": [{
+            "slot": "slot-1",
+            "host_state": "live",
+            "scope_verified": true,
+            "active_claim": true,
+            "binding": {
+                "origin": "https://tix.dev.epiphytic.org",
+                "project": "tixology",
+                "ticket": "t-1",
+                "signer": "a".repeat(64),
+                "generation": "b".repeat(64),
+                "claim": "c".repeat(64),
+            },
+            "signed": null,
+            "ready": [],
+        }],
+        "queue": { "state": "unknown" },
     });
     let r1 = supervision::run_cycle(&state_dir, &snap, 1000.0).unwrap();
+    assert_eq!(r1["state"], "unresolved");
     assert_eq!(r1["healthy"], false);
+    assert_eq!(r1["issues"].as_array().unwrap().len(), 2);
     assert!(!r1["due_kicks"].as_array().unwrap().is_empty());
 
     // Immediately re-running within backoff suppresses duplicate kicks.
@@ -219,10 +320,22 @@ fn supervision_and_workflow_reconcile_sqlite_ledger_resume_cleanly() {
         .is_err()
     );
 
-    // Preflight pool summary.
+    // Preflight pool summary fails closed when 0 slots are guardian-owned!
     let pool = tmp.path().join("pool");
     fs::create_dir(&pool).unwrap();
     fs::set_permissions(&pool, fs::Permissions::from_mode(0o700)).unwrap();
     let status = rollout_and_custody::summarize_pool_status(&pool).unwrap();
-    assert_eq!(status["ready"], true);
+    assert_eq!(status["ready"], false);
+
+    // Process-group deadline returns promptly when grandchild holds stdout.
+    let t0 = std::time::Instant::now();
+    let out = tixology_pool_ops::fs_and_proc::run_with_deadline(
+        "sh",
+        &["-c".into(), "sleep 40 & echo ok".into()],
+        None,
+        std::time::Duration::from_secs(1),
+    )
+    .unwrap();
+    assert!(t0.elapsed() < std::time::Duration::from_secs(3));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("ok"));
 }
