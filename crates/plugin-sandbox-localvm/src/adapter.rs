@@ -1346,3 +1346,137 @@ impl<B: LocalVmExecBackend> ConformanceHooks for LocalVmPlugin<B> {
         self.handles.len() + self.uncertain_creates.len()
     }
 }
+
+/// Validate a LocalVM workload definition for Isolated Release Agent execution (AAF-04).
+///
+/// Requires a non-empty validated origin-only egress allowlist, an isolated or
+/// disconnected guest network segment, and rejects mounts exposing sensitive
+/// host state (`.git`, `.ssh`, `.gnupg`, `.codex`, keychains, or shared worktrees).
+pub fn validate_release_agent_localvm_isolation(
+    params: &LocalVmWorkloadParams,
+    egress_allowlist: &[String],
+) -> Result<(), PluginError> {
+    if egress_allowlist.is_empty()
+        || !egress_allowlist
+            .iter()
+            .all(|o| tixology_config_core::validate::is_valid_release_egress_origin(o))
+    {
+        return Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_release_egress_allowlist",
+            "release-agent localvm requires valid origin-only egress_allowlist entries",
+        ));
+    }
+    match &params.network {
+        Network::Disconnected => {}
+        Network::Isolated { segment } => {
+            if segment.trim().is_empty() {
+                return Err(PluginError::new(
+                    PluginErrorKind::InvalidConfig,
+                    "invalid_release_network",
+                    "release-agent localvm isolated segment name must not be empty",
+                ));
+            }
+        }
+        Network::TrustedNat => {
+            return Err(PluginError::new(
+                PluginErrorKind::PermissionDenied,
+                "unisolated_release_network",
+                "release-agent localvm must use Disconnected or Isolated network, not TrustedNat",
+            ));
+        }
+    }
+    const FORBIDDEN_MOUNT_TOKENS: &[&str] = &[
+        ".git",
+        ".ssh",
+        ".gnupg",
+        ".codex",
+        "keychain",
+        "worktree",
+        "build-pool",
+    ];
+    for mount in &params.mounts {
+        let src = mount.source.to_ascii_lowercase();
+        let tgt = mount.target.to_ascii_lowercase();
+        if FORBIDDEN_MOUNT_TOKENS
+            .iter()
+            .any(|tok| src.contains(tok) || tgt.contains(tok))
+        {
+            return Err(PluginError::new(
+                PluginErrorKind::PermissionDenied,
+                "forbidden_release_mount",
+                "release-agent localvm mount must not expose host VCS, credential, or builder directories",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod release_agent_tests {
+    use super::*;
+
+    fn sample_params(network: Network, mounts: Vec<Mount>) -> LocalVmWorkloadParams {
+        LocalVmWorkloadParams {
+            host: "release-host-1".into(),
+            image: PathBuf::from("/var/lib/tix/release.img"),
+            image_sha256: [0x11; 32],
+            export_root: None,
+            mounts,
+            network,
+            disk_mib: 4096,
+            memory_mib: 2048,
+            vcpus: 2,
+            capabilities: BTreeSet::new(),
+            cost: 1,
+            max_cost: 10,
+            max_concurrency: 1,
+            provision_until_ms: 10_000,
+            guest_expiry_ms: 20_000,
+        }
+    }
+
+    #[test]
+    fn release_agent_localvm_isolation_enforces_network_and_mount_hygiene() {
+        let allow = vec!["https://api.github.com".to_owned()];
+        let isolated = sample_params(
+            Network::Isolated {
+                segment: "tix-release-egress".into(),
+            },
+            vec![Mount {
+                source: "release-manifest.json".into(),
+                target: "/mnt/tix/release-manifest.json".into(),
+                sha256: [0x22; 32],
+            }],
+        );
+        assert!(validate_release_agent_localvm_isolation(&isolated, &allow).is_ok());
+
+        let disc = sample_params(Network::Disconnected, vec![]);
+        assert!(validate_release_agent_localvm_isolation(&disc, &allow).is_ok());
+
+        let nat = sample_params(Network::TrustedNat, vec![]);
+        assert!(validate_release_agent_localvm_isolation(&nat, &allow).is_err());
+
+        for bad_src in [
+            ".ssh-config",
+            "builder-worktree.tar",
+            "id.keychain",
+            "repo.git",
+        ] {
+            let bad = sample_params(
+                Network::Disconnected,
+                vec![Mount {
+                    source: bad_src.into(),
+                    target: "/mnt/tix/in".into(),
+                    sha256: [0x33; 32],
+                }],
+            );
+            assert!(
+                validate_release_agent_localvm_isolation(&bad, &allow).is_err(),
+                "expected rejection for mount source {bad_src}"
+            );
+        }
+
+        assert!(validate_release_agent_localvm_isolation(&disc, &[]).is_err());
+    }
+}

@@ -10,7 +10,8 @@ use crate::{
     SUPPORTED_SCHEMA_VERSION,
     validate::{
         VALID_HARNESSES, VALID_LOCAL_PROVIDERS, VALID_MERGE_STRATEGIES, VALID_ORCHESTRATORS,
-        VALID_PLACEMENTS, VALID_REVIEW_MODES,
+        VALID_PLACEMENTS, VALID_RELEASE_MODES, VALID_RELEASE_NETWORK_ISOLATION_MODES,
+        VALID_REVIEW_MODES,
     },
 };
 
@@ -221,7 +222,13 @@ pub const CENTRAL_CONFIG_OBJECTS: &[SchemaObjectContract] = &[
     },
     SchemaObjectContract {
         path: "listeners",
-        properties: &["ci", "review", "review_fix", "detached_integrator"],
+        properties: &[
+            "ci",
+            "review",
+            "review_fix",
+            "detached_integrator",
+            "release_agent",
+        ],
         required: &["ci", "review"],
     },
     SchemaObjectContract {
@@ -281,6 +288,32 @@ pub const CENTRAL_CONFIG_OBJECTS: &[SchemaObjectContract] = &[
             "merge_endpoint",
         ],
         required: &["enabled", "placement", "signer_ref"],
+    },
+    SchemaObjectContract {
+        path: "listeners.release_agent",
+        properties: &[
+            "enabled",
+            "placement",
+            "network_isolation_mode",
+            "signer_ref",
+            "tag_key_ref",
+            "release_mode",
+            "repository",
+            "repository_id",
+            "max_slots",
+            "max_retries",
+            "base_branch",
+            "egress_allowlist",
+            "verify_local_cli_install",
+            "allow_production_deploy",
+        ],
+        required: &[
+            "enabled",
+            "placement",
+            "network_isolation_mode",
+            "signer_ref",
+            "tag_key_ref",
+        ],
     },
     SchemaObjectContract {
         path: "plugins",
@@ -361,6 +394,14 @@ pub const CENTRAL_CONFIG_ENUMS: &[SchemaEnumContract] = &[
     SchemaEnumContract {
         name: "listeners.detached_integrator.merge_strategy",
         values: VALID_MERGE_STRATEGIES,
+    },
+    SchemaEnumContract {
+        name: "listeners.release_agent.network_isolation_mode",
+        values: VALID_RELEASE_NETWORK_ISOLATION_MODES,
+    },
+    SchemaEnumContract {
+        name: "listeners.release_agent.release_mode",
+        values: VALID_RELEASE_MODES,
     },
 ];
 
@@ -489,6 +530,24 @@ pub const CENTRAL_CONFIG_TYPES: &[SchemaTypeContract] = &[
         "boolean",
     ),
     SchemaTypeContract::typed("listeners.detached_integrator.merge_endpoint", "string"),
+    SchemaTypeContract::typed("listeners.release_agent", "object"),
+    SchemaTypeContract::typed("listeners.release_agent.enabled", "boolean"),
+    SchemaTypeContract::typed("listeners.release_agent.placement", "string"),
+    SchemaTypeContract::typed("listeners.release_agent.network_isolation_mode", "string"),
+    SchemaTypeContract::typed("listeners.release_agent.signer_ref", "string"),
+    SchemaTypeContract::typed("listeners.release_agent.tag_key_ref", "string"),
+    SchemaTypeContract::typed("listeners.release_agent.release_mode", "string"),
+    SchemaTypeContract::typed("listeners.release_agent.repository", "string"),
+    SchemaTypeContract::int_range("listeners.release_agent.repository_id", 1, i64::MAX),
+    SchemaTypeContract::int_range("listeners.release_agent.max_slots", 1, 64),
+    SchemaTypeContract::int_range("listeners.release_agent.max_retries", 1, 16),
+    SchemaTypeContract::typed("listeners.release_agent.base_branch", "string"),
+    SchemaTypeContract::typed("listeners.release_agent.egress_allowlist", "array"),
+    SchemaTypeContract::typed(
+        "listeners.release_agent.verify_local_cli_install",
+        "boolean",
+    ),
+    SchemaTypeContract::typed("listeners.release_agent.allow_production_deploy", "boolean"),
     SchemaTypeContract::typed("plugins", "object"),
     SchemaTypeContract::typed("plugins.enabled", "array"),
     SchemaTypeContract::typed("plugins.settings", "object"),
@@ -525,8 +584,9 @@ mod tests {
         DevcontainerProfileOverride, DevcontainerSandboxConfig, GcpCloudConfig, GcpProfileOverride,
         KubernetesProfileOverride, KubernetesSandboxConfig, ListenersConfig,
         LocalVmProfileOverride, LocalVmSandboxConfig, ModelArgPreset, PlacementConfig,
-        PluginsConfig, PoolConfig, ReviewFixListenerConfig, ReviewListenerConfig, SandboxesConfig,
-        SearchConfig, SearchImproverConfig, SearchTelemetryConfig,
+        PluginsConfig, PoolConfig, ReleaseAgentListenerConfig, ReviewFixListenerConfig,
+        ReviewListenerConfig, SandboxesConfig, SearchConfig, SearchImproverConfig,
+        SearchTelemetryConfig,
     };
 
     fn populated_central_config() -> CentralConfig {
@@ -691,6 +751,7 @@ mod tests {
                     revoke_builder_on_closeout: true,
                     merge_endpoint: Some("https://merge.example/rpc".into()),
                 }),
+                release_agent: Some(ReleaseAgentListenerConfig::default()),
             },
             plugins: PluginsConfig::default(),
             pool: Some(PoolConfig::default()),

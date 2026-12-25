@@ -8,7 +8,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-    path::{Path, PathBuf},
+    path::Path,
     time::Duration,
 };
 
@@ -24,7 +24,6 @@ use crate::{
         now_unix_secs, parse_unique_json, python_compact_ascii_json, run_with_deadline, sha256_hex,
     },
     release::parse_release_tag,
-    release_prepare::default_repo_root,
 };
 
 pub const PRODUCTION_REPOSITORY: &str = "epiphytic/tixology";
@@ -57,9 +56,6 @@ pub const APPLE_MARKER: &str = "<!-- tixology-apple-attachment-v1 -->";
 pub const INTENT_MARKER: &str = "tixology-release-intent-v1";
 pub const MAX_ASSET_BYTES: u64 = 256 * 1024 * 1024;
 pub const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
-
-const STATEMENT_REL: &str = ".devcontainer/tix-ci/release/statement.py";
-const BUNDLE_SCRIPT_REL: &str = ".github/scripts/bundle_codex_release.py";
 
 /// Trait abstracting GitHub Releases REST API calls (implemented via `ureq` in CLI).
 pub trait ReleaseGithubClient {
@@ -110,13 +106,6 @@ pub struct VerifyReleaseParams<'a> {
     pub expected_publisher_login: &'a str,
     pub tix_archive_dir: Option<&'a Path>,
     pub repo_dir: Option<&'a Path>,
-}
-
-fn python_bin() -> String {
-    std::env::var("TIX_PYTHON")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "python3".to_owned())
 }
 
 fn encode_ascii(value: &Value) -> CiResult<Vec<u8>> {
@@ -290,15 +279,23 @@ fn validate_repo(repository: &str, repository_id: i64) -> CiResult<()> {
     Ok(())
 }
 
-/// Block production targets whenever `mode` is not explicitly `"production"`.
+/// Enforce shadow isolation AND positive official-repository allowlist in production mode (AAF-04).
 pub fn assert_publication_target(repository: &str, repository_id: i64, mode: &str) -> CiResult<()> {
     validate_repo(repository, repository_id)?;
     if !matches!(mode, "shadow" | "production") {
         return Err(CiOpsError::new("refused", "invalid publication mode"));
     }
-    if mode != "production"
-        && (repository.eq_ignore_ascii_case(PRODUCTION_REPOSITORY)
-            || repository_id == PRODUCTION_REPOSITORY_ID)
+    if mode == "production" {
+        if !repository.eq_ignore_ascii_case(PRODUCTION_REPOSITORY)
+            || repository_id != PRODUCTION_REPOSITORY_ID
+        {
+            return Err(CiOpsError::new(
+                "refused",
+                "production publication is restricted to epiphytic/tixology (id 1481722192)",
+            ));
+        }
+    } else if repository.eq_ignore_ascii_case(PRODUCTION_REPOSITORY)
+        || repository_id == PRODUCTION_REPOSITORY_ID
     {
         return Err(CiOpsError::new(
             "refused",
@@ -306,37 +303,6 @@ pub fn assert_publication_target(repository: &str, repository_id: i64, mode: &st
         ));
     }
     Ok(())
-}
-
-fn statement_tool(repo_dir: Option<&Path>) -> CiResult<PathBuf> {
-    if let Some(dir) = repo_dir {
-        let p = dir.join(STATEMENT_REL);
-        if p.is_file() {
-            return Ok(p);
-        }
-    }
-    let p = default_repo_root().join(STATEMENT_REL);
-    if p.is_file() {
-        return Ok(p);
-    }
-    Err(CiOpsError::new("refused", "statement.py helper not found"))
-}
-
-fn bundle_script(repo_dir: Option<&Path>) -> CiResult<PathBuf> {
-    if let Some(dir) = repo_dir {
-        let p = dir.join(BUNDLE_SCRIPT_REL);
-        if p.is_file() {
-            return Ok(p);
-        }
-    }
-    let p = default_repo_root().join(BUNDLE_SCRIPT_REL);
-    if p.is_file() {
-        return Ok(p);
-    }
-    Err(CiOpsError::new(
-        "refused",
-        "bundle_codex_release.py helper not found",
-    ))
 }
 
 /// Build one locked CLI release binary and verify architecture and version.
@@ -459,7 +425,7 @@ pub fn build_target(
     }))
 }
 
-/// Build deterministic `tix-agent-turn.zip` from the exact release commit.
+/// Build deterministic `tix-agent-turn.zip` natively in Rust from the exact release commit.
 pub fn bundle_plugin(tag: &str, commit: &str, repo_dir: &Path, out_dir: &Path) -> CiResult<Value> {
     validate_tag(tag)?;
     validate_oid(commit)?;
@@ -467,40 +433,7 @@ pub fn bundle_plugin(tag: &str, commit: &str, repo_dir: &Path, out_dir: &Path) -
     fs::create_dir_all(out_dir)?;
     let out_abs = out_dir.canonicalize()?;
     let target = out_abs.join("tix-agent-turn.zip");
-    if fs::symlink_metadata(&target).is_ok() {
-        return Err(CiOpsError::new(
-            "refused",
-            "refusing to overwrite existing plugin archive",
-        ));
-    }
-    let script = bundle_script(Some(&repo_abs))?;
-    let py = python_bin();
-    let res = run_with_deadline(
-        &py,
-        &[
-            "-B".into(),
-            script.to_string_lossy().into_owned(),
-            tag.into(),
-            commit.into(),
-            target.to_string_lossy().into_owned(),
-        ],
-        &ProcessOptions {
-            cwd: Some(&repo_abs),
-            timeout: Duration::from_secs(120),
-            ..Default::default()
-        },
-        None,
-    )?;
-    if res.status != 0 || res.timed_out {
-        return Err(CiOpsError::new("refused", "bundle_codex_release failed"));
-    }
-    let digest = sha256_file(&target)?;
-    let size = fs::metadata(&target)?.len();
-    Ok(json!({
-        "name": "tix-agent-turn.zip",
-        "size": size,
-        "sha256": format!("sha256:{digest}"),
-    }))
+    crate::release_bundle::build_plugin_bundle(tag, commit, &repo_abs, &target)
 }
 
 /// Return sorted exact inventory for release assets (no symlinks or extras).
@@ -1070,7 +1003,7 @@ pub fn archive_private_original(archive_dir: &Path, original_obj: &Value) -> CiR
     Ok(sha256_hex(&payload))
 }
 
-/// Export canonical `statement.json` via `statement.py` and immediately verify as consumer.
+/// Export canonical `statement.json` natively in Rust and immediately verify as consumer.
 #[allow(clippy::too_many_arguments)]
 pub fn export_public_statement(
     tag: &str,
@@ -1082,7 +1015,7 @@ pub fn export_public_statement(
     archive_dir: &Path,
     issuer_path: &Path,
     key_path: &Path,
-    repo_dir: Option<&Path>,
+    _repo_dir: Option<&Path>,
     withhold: bool,
 ) -> CiResult<Value> {
     validate_tag(tag)?;
@@ -1096,50 +1029,17 @@ pub fn export_public_statement(
             "public export withheld by operator policy",
         ));
     }
-    let tool = statement_tool(repo_dir)?;
-    let py = python_bin();
-    let exp = run_with_deadline(
-        &py,
-        &[
-            "-I".into(),
-            "-B".into(),
-            tool.to_string_lossy().into_owned(),
-            "export".into(),
-            tag.into(),
-            commit.into(),
-            assets_dir.to_string_lossy().into_owned(),
-            pin_path.to_string_lossy().into_owned(),
-            out_dir.to_string_lossy().into_owned(),
-            "--repository".into(),
-            repository.into(),
-            "--archive".into(),
-            archive_dir.to_string_lossy().into_owned(),
-            "--issuer".into(),
-            issuer_path.to_string_lossy().into_owned(),
-            "--key".into(),
-            key_path.to_string_lossy().into_owned(),
-        ],
-        &ProcessOptions {
-            timeout: Duration::from_secs(120),
-            ..Default::default()
-        },
-        None,
-    )?;
-    if exp.status != 0 || exp.timed_out {
-        return Err(CiOpsError::new(
-            "refused",
-            "release statement export withheld",
-        ));
-    }
-    verify_statement_dir(
-        tag, commit, repository, assets_dir, pin_path, out_dir, repo_dir,
-    )?;
-    let statement_path = out_dir.join(STATEMENT_ASSET);
-    Ok(json!({
-        "statement_path": statement_path.to_string_lossy(),
-        "statement_sha256": sha256_file(&statement_path)?,
-        "size": fs::metadata(&statement_path)?.len(),
-    }))
+    crate::release_statement::export_statement(
+        tag,
+        commit,
+        repository,
+        assets_dir,
+        pin_path,
+        out_dir,
+        archive_dir,
+        issuer_path,
+        key_path,
+    )
 }
 
 pub fn verify_statement_dir(
@@ -1149,37 +1049,16 @@ pub fn verify_statement_dir(
     assets_dir: &Path,
     pin_path: &Path,
     statement_dir: &Path,
-    repo_dir: Option<&Path>,
+    _repo_dir: Option<&Path>,
 ) -> CiResult<()> {
-    let tool = statement_tool(repo_dir)?;
-    let py = python_bin();
-    let ver = run_with_deadline(
-        &py,
-        &[
-            "-I".into(),
-            "-B".into(),
-            tool.to_string_lossy().into_owned(),
-            "verify".into(),
-            tag.into(),
-            commit.into(),
-            assets_dir.to_string_lossy().into_owned(),
-            pin_path.to_string_lossy().into_owned(),
-            statement_dir.to_string_lossy().into_owned(),
-            "--repository".into(),
-            repository.into(),
-        ],
-        &ProcessOptions {
-            timeout: Duration::from_secs(120),
-            ..Default::default()
-        },
-        None,
+    let _ = crate::release_statement::inspect_statement_dir(
+        statement_dir,
+        tag,
+        commit,
+        repository,
+        assets_dir,
+        pin_path,
     )?;
-    if ver.status != 0 || ver.timed_out {
-        return Err(CiOpsError::new(
-            "refused",
-            "statement.json failed independent verification",
-        ));
-    }
     Ok(())
 }
 
@@ -1999,6 +1878,20 @@ pub fn publish_self_check(repo_root: &Path, mode: &str) -> CiResult<Value> {
             return Err(CiOpsError::new(
                 "refused",
                 "shadow production guard failed to refuse",
+            ));
+        }
+        if assert_publication_target("evil/tixology", 99, "production").is_ok()
+            || assert_publication_target("epiphytic/tixology", 99, "production").is_ok()
+            || assert_publication_target(
+                "epiphytic/tixology",
+                PRODUCTION_REPOSITORY_ID,
+                "production",
+            )
+            .is_err()
+        {
+            return Err(CiOpsError::new(
+                "refused",
+                "production positive allowlist guard failed",
             ));
         }
         let commit = "a".repeat(40);

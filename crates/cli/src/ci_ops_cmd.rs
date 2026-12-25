@@ -99,6 +99,114 @@ pub enum CiOpsCommand {
     /// Independent Detached-Review and Integrator closeout agent (AAF-03)
     #[command(subcommand)]
     Integrator(Box<IntegratorCmd>),
+    /// Isolated Release Agent with separate network perspective and permissions (AAF-04)
+    #[command(subcommand)]
+    ReleaseAgent(Box<ReleaseAgentCmd>),
+}
+
+#[derive(clap::Args)]
+pub struct ReleaseAgentResolveArgs {
+    #[arg(long)]
+    config: Option<PathBuf>,
+    #[arg(long)]
+    overlay: Option<PathBuf>,
+    #[arg(long)]
+    no_overlay: bool,
+    #[arg(long)]
+    placement: Option<String>,
+    #[arg(long)]
+    network_isolation_mode: Option<String>,
+    #[arg(long)]
+    release_mode: Option<String>,
+    #[arg(long)]
+    repository: Option<String>,
+    #[arg(long)]
+    repository_id: Option<i64>,
+    #[arg(long)]
+    max_slots: Option<u32>,
+    #[arg(long)]
+    max_retries: Option<u32>,
+    #[arg(long)]
+    base_branch: Option<String>,
+    #[arg(long)]
+    verify_local_cli_install: Option<bool>,
+}
+
+#[derive(clap::Args)]
+pub struct ReleaseAgentTickArgs {
+    #[arg(long)]
+    config: Option<PathBuf>,
+    #[arg(long)]
+    overlay: Option<PathBuf>,
+    #[arg(long)]
+    no_overlay: bool,
+    #[arg(long)]
+    state_dir: PathBuf,
+    #[arg(long)]
+    enrollment: PathBuf,
+    #[arg(long)]
+    grants: PathBuf,
+    #[arg(long)]
+    work_item: PathBuf,
+    #[arg(long)]
+    setup_script: Option<PathBuf>,
+    #[arg(long)]
+    install_dir: Option<PathBuf>,
+    #[arg(long)]
+    api_base: Option<String>,
+    #[arg(long)]
+    upload_base: Option<String>,
+    #[arg(long)]
+    token_file: Option<PathBuf>,
+    #[arg(long)]
+    tix_bin: Option<PathBuf>,
+    #[arg(long)]
+    origin: Option<String>,
+    #[arg(long)]
+    profile: Option<String>,
+}
+
+#[derive(clap::Subcommand)]
+#[allow(clippy::large_enum_variant)]
+pub enum ReleaseAgentCmd {
+    /// Resolve effective release_agent configuration from central config and overrides
+    Resolve(Box<ReleaseAgentResolveArgs>),
+    /// Verify a JSON grant list against the AAF-01 Section 3.5 Isolated Release Agent ceiling
+    VerifyGrants {
+        #[arg(long)]
+        grants: PathBuf,
+    },
+    /// Verify a ReleaseAgentEnrollment JSON file (separation, isolation, allowlist)
+    VerifyEnrollment {
+        #[arg(long)]
+        enrollment: PathBuf,
+    },
+    /// Verify installed tix and tixology --version outputs match expected stable tag
+    VerifyCliInstall {
+        #[arg(long)]
+        tag: String,
+        #[arg(long)]
+        install_dir: Option<PathBuf>,
+        #[arg(long)]
+        tix_bin: Option<PathBuf>,
+        #[arg(long)]
+        tixology_bin: Option<PathBuf>,
+    },
+    /// Read summary status from a private 0700 Isolated Release Agent ledger directory
+    LedgerStatus {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
+        max_retries: Option<u32>,
+    },
+    /// Execute one durable Isolated Release Agent tick (fail-closed)
+    Tick(Box<ReleaseAgentTickArgs>),
 }
 
 #[derive(clap::Args)]
@@ -809,6 +917,21 @@ pub enum ReleaseCmd {
         key: PathBuf,
         #[arg(long)]
         withhold_public_export: bool,
+    },
+    /// Verify an exported statement.json directory natively against pinned assets and key
+    VerifyStatement {
+        #[arg(long)]
+        tag: String,
+        #[arg(long)]
+        commit: String,
+        #[arg(long)]
+        repository: String,
+        #[arg(long)]
+        assets_dir: PathBuf,
+        #[arg(long)]
+        pin: PathBuf,
+        #[arg(long)]
+        statement_dir: PathBuf,
     },
     /// Publish one immutable signed release with retry and single-publisher guard
     #[allow(clippy::large_enum_variant)]
@@ -1682,6 +1805,7 @@ impl CiOpsCommand {
             Self::Review(cmd) => execute_review_cmd(cmd),
             Self::ReviewFix(cmd) => execute_review_fix_cmd(cmd),
             Self::Integrator(cmd) => execute_integrator_cmd(cmd),
+            Self::ReleaseAgent(cmd) => execute_release_agent_cmd(cmd),
         }
     }
 }
@@ -5146,6 +5270,608 @@ fn execute_integrator_cmd(cmd: &IntegratorCmd) -> Result<(), (u8, String)> {
     }
 }
 
+struct AgentdReleaseStore {
+    ledger: tixology_agentd::release_agent::ReleaseLedger,
+}
+
+impl AgentdReleaseStore {
+    fn map_key(
+        key: &tixology_ci_ops::release_agent::ReleaseKey,
+    ) -> tixology_agentd::release_agent::ReleaseAttemptKey {
+        tixology_agentd::release_agent::ReleaseAttemptKey {
+            tag: key.tag.clone(),
+            commit: key.commit.clone(),
+            release_ticket_id: key.release_ticket_id.clone(),
+            revision: key.revision,
+        }
+    }
+
+    fn to_agentd_state(
+        s: &tixology_ci_ops::release_agent::ReleaseStepState,
+    ) -> tixology_agentd::release_agent::ReleaseStepCheckpoints {
+        tixology_agentd::release_agent::ReleaseStepCheckpoints {
+            release_notes_pr_number: s.release_notes_pr_number,
+            release_notes_branch: s.release_notes_branch.clone(),
+            pr_review_request_id: s.pr_review_request_id.clone(),
+            pr_review_accepted: s.pr_review_accepted,
+            merge_commit: s.merge_commit.clone(),
+            workflow_verified: s.workflow_verified,
+            tag_sha: s.tag_sha.clone(),
+            release_id: s.release_id,
+            statement_sha256: s.statement_sha256.clone(),
+            asset_digests: s.asset_digests.clone(),
+            published: s.published,
+            provenance_verified: s.provenance_verified,
+            local_cli_installed: s.local_cli_installed,
+            local_cli_tix_version: s.local_cli_tix_version.clone(),
+            local_cli_tixology_version: s.local_cli_tixology_version.clone(),
+            evidence_recorded: s.evidence_recorded,
+            closed_out: s.closed_out,
+        }
+    }
+
+    fn from_agentd_state(
+        s: tixology_agentd::release_agent::ReleaseStepCheckpoints,
+    ) -> tixology_ci_ops::release_agent::ReleaseStepState {
+        tixology_ci_ops::release_agent::ReleaseStepState {
+            release_notes_pr_number: s.release_notes_pr_number,
+            release_notes_branch: s.release_notes_branch,
+            pr_review_request_id: s.pr_review_request_id,
+            pr_review_accepted: s.pr_review_accepted,
+            merge_commit: s.merge_commit,
+            workflow_verified: s.workflow_verified,
+            tag_sha: s.tag_sha,
+            release_id: s.release_id,
+            statement_sha256: s.statement_sha256,
+            asset_digests: s.asset_digests,
+            published: s.published,
+            provenance_verified: s.provenance_verified,
+            local_cli_installed: s.local_cli_installed,
+            local_cli_tix_version: s.local_cli_tix_version,
+            local_cli_tixology_version: s.local_cli_tixology_version,
+            evidence_recorded: s.evidence_recorded,
+            closed_out: s.closed_out,
+        }
+    }
+}
+
+impl tixology_ci_ops::release_agent::ReleaseStateStore for AgentdReleaseStore {
+    fn reserve(
+        &mut self,
+        key: &tixology_ci_ops::release_agent::ReleaseKey,
+        now_secs: u64,
+    ) -> CiResult<tixology_ci_ops::release_agent::ReleaseStoreReservation> {
+        use tixology_agentd::release_agent::ReleaseReservation;
+        use tixology_ci_ops::release_agent::ReleaseStoreReservation;
+        match self
+            .ledger
+            .reserve(&Self::map_key(key), now_secs)
+            .map_err(|e| CiOpsError::new("ledger_error", e.to_string()))?
+        {
+            ReleaseReservation::Reserved {
+                attempt,
+                checkpoints,
+            } => Ok(ReleaseStoreReservation::Reserved {
+                attempt,
+                checkpoints: Self::from_agentd_state(checkpoints),
+            }),
+            ReleaseReservation::AlreadyCompleted { attempt, outcome } => {
+                Ok(ReleaseStoreReservation::AlreadyCompleted {
+                    attempt,
+                    summary: outcome.summary,
+                })
+            }
+            ReleaseReservation::InFlight { attempt } => {
+                Ok(ReleaseStoreReservation::InFlight { attempt })
+            }
+            ReleaseReservation::RetryCapExceeded {
+                tag,
+                attempts_used,
+                max_retries,
+            } => Ok(ReleaseStoreReservation::RetryCapExceeded {
+                tag,
+                attempts_used,
+                max_retries,
+            }),
+        }
+    }
+
+    fn release_waiting_pr_review(
+        &mut self,
+        key: &tixology_ci_ops::release_agent::ReleaseKey,
+        state: &tixology_ci_ops::release_agent::ReleaseStepState,
+        now_secs: u64,
+    ) -> CiResult<()> {
+        self.ledger
+            .release_waiting_pr_review(&Self::map_key(key), Self::to_agentd_state(state), now_secs)
+            .map_err(|e| CiOpsError::new("ledger_error", e.to_string()))
+    }
+
+    fn update_checkpoints(
+        &mut self,
+        key: &tixology_ci_ops::release_agent::ReleaseKey,
+        state: &tixology_ci_ops::release_agent::ReleaseStepState,
+        now_secs: u64,
+    ) -> CiResult<()> {
+        self.ledger
+            .update_checkpoints(&Self::map_key(key), Self::to_agentd_state(state), now_secs)
+            .map_err(|e| CiOpsError::new("ledger_error", e.to_string()))
+    }
+
+    fn complete(
+        &mut self,
+        key: &tixology_ci_ops::release_agent::ReleaseKey,
+        tag_sha: Option<String>,
+        release_id: Option<i64>,
+        statement_sha256: Option<String>,
+        summary: &str,
+        now_secs: u64,
+    ) -> CiResult<()> {
+        self.ledger
+            .complete(
+                &Self::map_key(key),
+                tixology_agentd::release_agent::RecordedReleaseOutcome {
+                    action: "published_and_verified".into(),
+                    tag: key.tag.clone(),
+                    tag_sha,
+                    release_id,
+                    statement_sha256,
+                    summary: summary.to_owned(),
+                },
+                now_secs,
+            )
+            .map_err(|e| CiOpsError::new("ledger_error", e.to_string()))
+    }
+
+    fn record_failure(
+        &mut self,
+        key: &tixology_ci_ops::release_agent::ReleaseKey,
+        failure_code: &str,
+        now_secs: u64,
+    ) -> CiResult<()> {
+        self.ledger
+            .record_failure(&Self::map_key(key), failure_code, now_secs)
+            .map_err(|e| CiOpsError::new("ledger_error", e.to_string()))
+    }
+}
+
+struct LiveReleaseWatchClient {
+    github: UreqReleaseGithubClient,
+}
+
+impl tixology_ci_ops::release_agent::ReleaseWatchClient for LiveReleaseWatchClient {
+    fn check_release_workflow(
+        &mut self,
+        _tag: &str,
+        commit: &str,
+    ) -> CiResult<tixology_ci_ops::release_agent::ReleaseWorkflowStatus> {
+        let resp = self.github.get_json(&format!(
+            "actions/workflows/release.yml/runs?head_sha={commit}&per_page=10"
+        ))?;
+        let runs = resp
+            .get("workflow_runs")
+            .and_then(Value::as_array)
+            .ok_or_else(|| CiOpsError::new("workflow_lookup_failed", "missing workflow_runs"))?;
+        for run in runs {
+            let status = run.get("status").and_then(Value::as_str).unwrap_or("");
+            let conclusion = run.get("conclusion").and_then(Value::as_str).unwrap_or("");
+            let head_sha = run.get("head_sha").and_then(Value::as_str).unwrap_or("");
+            if head_sha == commit && status == "completed" && conclusion == "success" {
+                return Ok(tixology_ci_ops::release_agent::ReleaseWorkflowStatus {
+                    passed: true,
+                    commit: commit.to_owned(),
+                    run_id: run
+                        .get("id")
+                        .and_then(Value::as_i64)
+                        .map(|id| id.to_string()),
+                    detail: "release.yml completed with success".into(),
+                });
+            }
+        }
+        Ok(tixology_ci_ops::release_agent::ReleaseWorkflowStatus {
+            passed: false,
+            commit: commit.to_owned(),
+            run_id: None,
+            detail: "no successful release.yml run found for commit".into(),
+        })
+    }
+}
+
+struct UnwiredLiveReleaseOp;
+
+impl tixology_ci_ops::release_agent::ReleasePrHandoffClient for UnwiredLiveReleaseOp {
+    fn prepare_and_request_pr_review(
+        &mut self,
+        _item: &tixology_ci_ops::release_agent::ReleaseWorkItem,
+    ) -> CiResult<tixology_ci_ops::release_agent::PreparedPrHandoff> {
+        Err(CiOpsError::new(
+            "pr_handoff_requires_runner",
+            "prepare-release-notes PR handoff requires configured release_prepare runner",
+        ))
+    }
+}
+
+impl tixology_ci_ops::release_agent::ReleaseExecutionBackend for UnwiredLiveReleaseOp {
+    fn publish_and_verify(
+        &mut self,
+        _item: &tixology_ci_ops::release_agent::ReleaseWorkItem,
+        _prior: &tixology_ci_ops::release_agent::ReleaseStepState,
+    ) -> CiResult<tixology_ci_ops::release_agent::PublishedReleaseEvidence> {
+        Err(CiOpsError::new(
+            "publish_requires_signing_inputs",
+            "live publish_and_verify tick requires explicit release signing and statement inputs via tix ci release publish/verify-release",
+        ))
+    }
+}
+
+struct SubprocessReleaseTrackingClient {
+    tix: PathBuf,
+    origin: String,
+    profile: Option<String>,
+}
+
+impl tixology_ci_ops::release_agent::ReleaseTrackingClient for SubprocessReleaseTrackingClient {
+    fn record_release_evidence(
+        &mut self,
+        ticket_id: &str,
+        ticket_branch: &str,
+        evidence: &Value,
+    ) -> CiResult<()> {
+        if !tixology_identity::is_release_tracking_task_branch(ticket_branch) {
+            return Err(CiOpsError::new(
+                "forbidden_ticket_branch",
+                "refusing to write release evidence outside designated release-tracking branch",
+            ));
+        }
+        let body = format!("AAF-04 verified release evidence: {evidence}");
+        let mut args = vec!["--origin".to_owned(), self.origin.clone()];
+        if let Some(p) = &self.profile {
+            args.push("--profile".to_owned());
+            args.push(p.clone());
+        }
+        args.extend(["comment".to_owned(), ticket_id.to_owned(), body]);
+        let res = run_with_deadline(
+            &self.tix.to_string_lossy(),
+            &args,
+            &ProcessOptions {
+                timeout: Duration::from_secs(30),
+                ..Default::default()
+            },
+            None,
+        )?;
+        if res.timed_out || res.status != 0 {
+            return Err(CiOpsError::new(
+                "tracker_write_failed",
+                "failed to record release evidence comment",
+            ));
+        }
+        Ok(())
+    }
+
+    fn close_release_ticket(
+        &mut self,
+        ticket_id: &str,
+        ticket_branch: &str,
+        summary: &str,
+    ) -> CiResult<()> {
+        if !tixology_identity::is_release_tracking_task_branch(ticket_branch) {
+            return Err(CiOpsError::new(
+                "forbidden_ticket_branch",
+                "refusing to close ticket outside designated release-tracking branch",
+            ));
+        }
+        let mut args = vec!["--origin".to_owned(), self.origin.clone()];
+        if let Some(p) = &self.profile {
+            args.push("--profile".to_owned());
+            args.push(p.clone());
+        }
+        args.extend([
+            "comment".to_owned(),
+            ticket_id.to_owned(),
+            format!("Release closed out: {summary}"),
+        ]);
+        let res = run_with_deadline(
+            &self.tix.to_string_lossy(),
+            &args,
+            &ProcessOptions {
+                timeout: Duration::from_secs(30),
+                ..Default::default()
+            },
+            None,
+        )?;
+        if res.timed_out || res.status != 0 {
+            return Err(CiOpsError::new(
+                "tracker_write_failed",
+                "failed to close out release tracking ticket",
+            ));
+        }
+        Ok(())
+    }
+}
+
+type ReleaseGrantTuple = (String, String, Vec<String>);
+
+fn load_and_validate_release_agent_grants(
+    path: &Path,
+) -> Result<Vec<ReleaseGrantTuple>, (u8, String)> {
+    let raw = read_bounded_file(path, 64 * 1024, "grants JSON")?;
+    let val: Value =
+        serde_json::from_slice(&raw).map_err(|_| (2, "invalid grants JSON".to_owned()))?;
+    let arr = val
+        .as_array()
+        .ok_or_else(|| (2, "grants JSON must be an array".to_owned()))?;
+    let mut tuples = Vec::with_capacity(arr.len());
+    for entry in arr {
+        let tree = entry
+            .get("tree")
+            .and_then(Value::as_str)
+            .ok_or_else(|| (2, "grant missing tree".to_owned()))?;
+        let branch = entry
+            .get("branch")
+            .and_then(Value::as_str)
+            .ok_or_else(|| (2, "grant missing branch".to_owned()))?;
+        let actions: Vec<String> = entry
+            .get("actions")
+            .and_then(Value::as_array)
+            .ok_or_else(|| (2, "grant missing actions array".to_owned()))?
+            .iter()
+            .map(|a| {
+                a.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| (2, "grant action must be string".to_owned()))
+            })
+            .collect::<Result<_, _>>()?;
+        tuples.push((tree.to_owned(), branch.to_owned(), actions));
+    }
+    tixology_ci_ops::release_agent::validate_release_agent_grant_boundary(&tuples)
+        .map_err(map_err)?;
+    Ok(tuples)
+}
+
+fn execute_release_agent_cmd(cmd: &ReleaseAgentCmd) -> Result<(), (u8, String)> {
+    match cmd {
+        ReleaseAgentCmd::Resolve(boxed) => {
+            let ReleaseAgentResolveArgs {
+                config,
+                overlay,
+                no_overlay,
+                placement,
+                network_isolation_mode,
+                release_mode,
+                repository,
+                repository_id,
+                max_slots,
+                max_retries,
+                base_branch,
+                verify_local_cli_install,
+            } = boxed.as_ref();
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let loaded = load_workspace_config(
+                &cwd,
+                config.as_deref(),
+                overlay.as_deref(),
+                !*no_overlay,
+                &CliOverrides::default(),
+            )
+            .map_err(|e| (2, e.to_string()))?;
+            let overrides = tixology_ci_ops::release_agent::ReleaseAgentConfigOverrides {
+                placement: placement.clone(),
+                network_isolation_mode: network_isolation_mode.clone(),
+                release_mode: release_mode.clone(),
+                repository: repository.clone(),
+                repository_id: *repository_id,
+                max_slots: *max_slots,
+                max_retries: *max_retries,
+                base_branch: base_branch.clone(),
+                verify_local_cli_install: *verify_local_cli_install,
+            };
+            let resolved = tixology_ci_ops::release_agent::resolve_release_agent_config(
+                &loaded.config,
+                &overrides,
+            )
+            .map_err(map_err)?;
+            let val = serde_json::to_value(&resolved)
+                .map_err(|_| (1, "serialization failed".to_owned()))?;
+            print_json(&val)
+        }
+        ReleaseAgentCmd::VerifyGrants { grants } => {
+            let tuples = load_and_validate_release_agent_grants(grants)?;
+            print_json(&json!({ "ok": true, "count": tuples.len() }))
+        }
+        ReleaseAgentCmd::VerifyEnrollment { enrollment } => {
+            let raw = read_bounded_file(enrollment, 64 * 1024, "enrollment JSON")?;
+            let enr: tixology_agentd::release_agent::ReleaseAgentEnrollment =
+                serde_json::from_slice(&raw)
+                    .map_err(|_| (2, "invalid ReleaseAgentEnrollment JSON".to_owned()))?;
+            enr.validate().map_err(|e| (2, e.to_string()))?;
+            print_json(&json!({ "ok": true, "id": enr.id, "release_mode": enr.release_mode }))
+        }
+        ReleaseAgentCmd::VerifyCliInstall {
+            tag,
+            install_dir,
+            tix_bin,
+            tixology_bin,
+        } => {
+            let default_dir = std::env::var_os("HOME")
+                .map(|h| PathBuf::from(h).join(".local/bin"))
+                .unwrap_or_else(|| PathBuf::from("/usr/local/bin"));
+            let dir = install_dir.clone().unwrap_or(default_dir);
+            let tix = tix_bin.clone().unwrap_or_else(|| dir.join("tix"));
+            let tixology = tixology_bin.clone().unwrap_or_else(|| dir.join("tixology"));
+            let ev =
+                tixology_ci_ops::release_agent::verify_local_cli_installation(&tix, &tixology, tag)
+                    .map_err(map_err)?;
+            let val =
+                serde_json::to_value(&ev).map_err(|_| (1, "serialization failed".to_owned()))?;
+            print_json(&val)
+        }
+        ReleaseAgentCmd::LedgerStatus {
+            state_dir,
+            config,
+            overlay,
+            no_overlay,
+            max_retries,
+        } => {
+            let retries = match max_retries {
+                Some(r) => *r,
+                None => {
+                    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+                    let loaded = load_workspace_config(
+                        &cwd,
+                        config.as_deref(),
+                        overlay.as_deref(),
+                        !*no_overlay,
+                        &CliOverrides::default(),
+                    )
+                    .map_err(|e| (2, e.to_string()))?;
+                    loaded
+                        .config
+                        .listeners
+                        .release_agent
+                        .map_or(3, |ra| ra.max_retries)
+                }
+            };
+            let ledger = tixology_agentd::release_agent::ReleaseLedger::open(state_dir, retries)
+                .map_err(|e| (2, e.to_string()))?;
+            let summary = ledger.summary().map_err(|e| (2, e.to_string()))?;
+            print_json(&json!({ "ok": true, "summary": summary }))
+        }
+        ReleaseAgentCmd::Tick(boxed) => {
+            let ReleaseAgentTickArgs {
+                config,
+                overlay,
+                no_overlay,
+                state_dir,
+                enrollment,
+                grants,
+                work_item,
+                setup_script,
+                install_dir,
+                api_base,
+                upload_base,
+                token_file,
+                tix_bin,
+                origin,
+                profile,
+            } = boxed.as_ref();
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let loaded = load_workspace_config(
+                &cwd,
+                config.as_deref(),
+                overlay.as_deref(),
+                !*no_overlay,
+                &CliOverrides::default(),
+            )
+            .map_err(|e| (2, e.to_string()))?;
+            let resolved = tixology_ci_ops::release_agent::resolve_release_agent_config(
+                &loaded.config,
+                &tixology_ci_ops::release_agent::ReleaseAgentConfigOverrides::default(),
+            )
+            .map_err(map_err)?;
+            let enr_raw = read_bounded_file(enrollment, 64 * 1024, "enrollment JSON")?;
+            let enr: tixology_agentd::release_agent::ReleaseAgentEnrollment =
+                serde_json::from_slice(&enr_raw)
+                    .map_err(|_| (2, "invalid ReleaseAgentEnrollment JSON".to_owned()))?;
+            enr.validate().map_err(|e| (2, e.to_string()))?;
+            let grant_tuples = load_and_validate_release_agent_grants(grants)?;
+            let item_raw = read_bounded_file(work_item, 64 * 1024, "work item JSON")?;
+            let item: tixology_ci_ops::release_agent::ReleaseWorkItem =
+                serde_json::from_slice(&item_raw)
+                    .map_err(|_| (2, "invalid ReleaseWorkItem JSON".to_owned()))?;
+
+            let ab = api_base
+                .as_deref()
+                .unwrap_or("https://api.github.com")
+                .to_owned();
+            let ub = upload_base
+                .as_deref()
+                .unwrap_or("https://uploads.github.com")
+                .to_owned();
+            tixology_ci_ops::release_agent::enforce_egress_allowlist(
+                &ab,
+                &resolved.egress_allowlist,
+            )
+            .map_err(map_err)?;
+            tixology_ci_ops::release_agent::enforce_egress_allowlist(
+                &ub,
+                &resolved.egress_allowlist,
+            )
+            .map_err(map_err)?;
+            let ab_valid = validate_github_base_url(&ab)?;
+            let ub_valid = validate_github_base_url(&ub)?;
+            let token = token_file.as_deref().map(read_token_file).transpose()?;
+            let mut watch = LiveReleaseWatchClient {
+                github: UreqReleaseGithubClient::new(
+                    ab_valid,
+                    ub_valid,
+                    resolved.repository.clone(),
+                    token,
+                ),
+            };
+            let ledger = tixology_agentd::release_agent::ReleaseLedger::open(
+                state_dir,
+                resolved.max_retries,
+            )
+            .map_err(|e| (2, e.to_string()))?;
+            let mut store = AgentdReleaseStore { ledger };
+            let mut installer = tixology_ci_ops::release_agent::SetupShLocalCliInstaller {
+                setup_script: setup_script
+                    .clone()
+                    .unwrap_or_else(|| PathBuf::from("setup.sh")),
+                install_dir: install_dir.clone().unwrap_or_else(|| {
+                    std::env::var_os("HOME")
+                        .map(|h| PathBuf::from(h).join(".local/bin"))
+                        .unwrap_or_else(|| PathBuf::from("/usr/local/bin"))
+                }),
+            };
+            let orig = origin
+                .clone()
+                .unwrap_or_else(|| "https://tix.dev.epiphytic.org".to_owned());
+            tixology_ci_ops::release_agent::enforce_egress_allowlist(
+                &orig,
+                &resolved.egress_allowlist,
+            )
+            .map_err(map_err)?;
+            let tix = match tix_bin {
+                Some(p) => p.clone(),
+                None => std::env::current_exe()
+                    .map_err(|_| (2, "cannot resolve current tix binary path".to_owned()))?,
+            };
+            let mut tracker = SubprocessReleaseTrackingClient {
+                tix,
+                origin: orig,
+                profile: profile.clone(),
+            };
+            let mut unwired = UnwiredLiveReleaseOp;
+            let mut unwired_backend = UnwiredLiveReleaseOp;
+            let peer_refs: Vec<(&str, &str)> = enr
+                .other_role_npubs
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect();
+            let now_secs = now_unix_secs().max(0) as u64;
+            let out = tixology_ci_ops::release_agent::run_release_agent_tick(
+                &resolved,
+                &item,
+                &enr.release_agent_npub,
+                &peer_refs,
+                &grant_tuples,
+                &mut watch,
+                &mut unwired,
+                &mut unwired_backend,
+                &mut installer,
+                &mut tracker,
+                &mut store,
+                now_secs,
+            )
+            .map_err(map_err)?;
+            let val =
+                serde_json::to_value(&out).map_err(|_| (1, "serialization failed".to_owned()))?;
+            print_json(&val)
+        }
+    }
+}
+
 fn validate_github_base_url(raw: &str) -> Result<String, (u8, String)> {
     let parsed = Url::parse(raw).map_err(|_| (2, "invalid GitHub API base URL".to_owned()))?;
     let is_loopback = parsed.scheme() == "http"
@@ -6448,6 +7174,26 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
             )
             .map_err(map_err)?;
             print_json(&out)
+        }
+        ReleaseCmd::VerifyStatement {
+            tag,
+            commit,
+            repository,
+            assets_dir,
+            pin,
+            statement_dir,
+        } => {
+            release_publish::verify_statement_dir(
+                tag,
+                commit,
+                repository,
+                assets_dir,
+                pin,
+                statement_dir,
+                None,
+            )
+            .map_err(map_err)?;
+            print_json(&json!({ "ok": true, "verified": true }))
         }
         ReleaseCmd::Publish {
             repository,

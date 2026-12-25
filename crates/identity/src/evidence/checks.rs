@@ -313,6 +313,51 @@ pub fn assert_three_party_separation_canonical(
     Ok((builder, reviewer, integrator))
 }
 
+/// Enforce strict cryptographic separation between the Isolated Release Agent
+/// signer and every other autonomous fleet role signer using canonical 32-byte
+/// BIP-340 key decoding (defeating hex vs `npub1` aliases).
+pub fn assert_release_agent_signer_separation_canonical(
+    release_agent_pubkey: &str,
+    other_role_pubkeys: &[(&str, &str)],
+) -> std::result::Result<[u8; 32], (&'static str, String)> {
+    if other_role_pubkeys.is_empty() {
+        return Err((
+            "invalid_pubkey",
+            "other_role_pubkeys must contain at least one peer fleet role key".into(),
+        ));
+    }
+    let release = decode_canonical_bip340_pubkey(release_agent_pubkey).map_err(|_| {
+        (
+            "invalid_pubkey",
+            "release_agent_pubkey must be a canonical lowercase 64-hex BIP-340 key or lowercase npub1"
+                .into(),
+        )
+    })?;
+    for (role, key_str) in other_role_pubkeys {
+        if role.trim().is_empty() {
+            return Err((
+                "invalid_pubkey",
+                "peer fleet role name must not be empty".into(),
+            ));
+        }
+        let peer = decode_canonical_bip340_pubkey(key_str).map_err(|_| {
+            (
+                "invalid_pubkey",
+                format!(
+                    "peer role '{role}' pubkey must be a canonical lowercase 64-hex BIP-340 key or lowercase npub1"
+                ),
+            )
+        })?;
+        if release == peer {
+            return Err((
+                "signer_collision",
+                format!("release-agent signer must differ from fleet role '{role}'"),
+            ));
+        }
+    }
+    Ok(release)
+}
+
 fn timestamp(value: &str) -> Result<u64, Error> {
     if value.len() != 20 || !value.ends_with('Z') || value.as_bytes()[10] != b'T' {
         return Err(Error::Validity);

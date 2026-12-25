@@ -607,13 +607,10 @@ class ReleaseWorkflows(unittest.TestCase):
         self.assertIn("--require-hashes", commands)
 
         root = WORKFLOWS.parents[1]
-        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
-        with tempfile.TemporaryDirectory() as temp:
-            archive = Path(temp) / "bundle.zip"
-            subprocess.run([sys.executable, "-B", ".github/scripts/bundle_codex_release.py",
-                            "v1.2.3", revision, archive], cwd=root, check=True)
-            with ZipFile(archive) as zipped:
-                versions = json.loads(zipped.read("manifest.json"))["codex_versions"]
+        bundle_src = (root / "crates/ci-ops/src/release_bundle.rs").read_text(encoding="utf-8")
+        match = re.search(r'pub const CODEX_VERSIONS: \[&str; \d+\] = (\[[^\]]+\]);', bundle_src)
+        self.assertIsNotNone(match, "CODEX_VERSIONS constant missing from release_bundle.rs")
+        versions = json.loads(match.group(1))
         self.assertEqual(versions, ["0.177.1", *native["strategy"]["matrix"]["codex"]])
         self.assertNotIn("CODEX_API_KEY", commands)
 

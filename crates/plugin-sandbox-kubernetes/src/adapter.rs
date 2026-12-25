@@ -1309,3 +1309,116 @@ impl<B: KubernetesSandboxBackend> ConformanceHooks for KubernetesPlugin<B> {
         self.handles.len() + self.uncertain_creates.len()
     }
 }
+
+/// Build a deterministic `networking.k8s.io/v1` `NetworkPolicy` manifest for
+/// an Isolated Release Agent namespace (AAF-04).
+///
+/// Rejects shared namespaces (`default`, `kube-system`, `tix-workers`) and
+/// requires valid origin-only `egress_allowlist` entries. Denies all ingress
+/// and permits only DNS egress plus annotated allowlisted origins.
+pub fn build_release_agent_network_policy_spec(
+    namespace: &str,
+    egress_allowlist: &[String],
+) -> Result<Value, PluginError> {
+    if !tixology_config_core::validate::is_valid_k8s_namespace(namespace) {
+        return Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_kubernetes_namespace",
+            "release-agent kubernetes namespace is invalid",
+        ));
+    }
+    if matches!(namespace, "default" | "kube-system" | "tix-workers") {
+        return Err(PluginError::new(
+            PluginErrorKind::PermissionDenied,
+            "shared_release_namespace_forbidden",
+            "release-agent must run in a dedicated namespace, not default, kube-system, or tix-workers",
+        ));
+    }
+    if egress_allowlist.is_empty()
+        || !egress_allowlist
+            .iter()
+            .all(|o| tixology_config_core::validate::is_valid_release_egress_origin(o))
+    {
+        return Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_release_egress_allowlist",
+            "release-agent kubernetes NetworkPolicy requires valid origin-only egress_allowlist entries",
+        ));
+    }
+    let mut sorted_origins: Vec<String> = egress_allowlist.to_vec();
+    sorted_origins.sort();
+    sorted_origins.dedup();
+    Ok(serde_json::json!({
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {
+            "name": "tix-release-agent-egress",
+            "namespace": namespace,
+            "annotations": {
+                "tixology.org/egress-allowlist": serde_json::to_string(&sorted_origins)
+                    .unwrap_or_else(|_| "[]".into()),
+            },
+        },
+        "spec": {
+            "podSelector": {
+                "matchLabels": {
+                    "tixology.org/role": "release-agent",
+                },
+            },
+            "policyTypes": ["Ingress", "Egress"],
+            "ingress": [],
+            "egress": [
+                {
+                    "ports": [
+                        { "protocol": "UDP", "port": 53 },
+                        { "protocol": "TCP", "port": 53 },
+                    ],
+                },
+            ],
+        },
+    }))
+}
+
+#[cfg(test)]
+mod release_agent_tests {
+    use super::*;
+
+    #[test]
+    fn release_agent_k8s_network_policy_rejects_shared_namespaces_and_bad_egress() {
+        let allow = vec![
+            "https://uploads.github.com".to_owned(),
+            "https://api.github.com".to_owned(),
+        ];
+        let policy = build_release_agent_network_policy_spec("tix-release", &allow)
+            .expect("dedicated namespace policy must succeed");
+        assert_eq!(policy["kind"], "NetworkPolicy");
+        assert_eq!(policy["metadata"]["namespace"], "tix-release");
+        assert_eq!(policy["spec"]["ingress"], serde_json::json!([]));
+        assert_eq!(
+            policy["spec"]["policyTypes"],
+            serde_json::json!(["Ingress", "Egress"])
+        );
+        let ann = policy["metadata"]["annotations"]["tixology.org/egress-allowlist"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            ann,
+            r#"["https://api.github.com","https://uploads.github.com"]"#
+        );
+
+        for shared in ["default", "kube-system", "tix-workers"] {
+            assert!(
+                build_release_agent_network_policy_spec(shared, &allow).is_err(),
+                "shared namespace {shared} must be rejected"
+            );
+        }
+        assert!(build_release_agent_network_policy_spec("tix-release", &[]).is_err());
+        assert!(
+            build_release_agent_network_policy_spec(
+                "tix-release",
+                &["https://api.github.com/extra".into()],
+            )
+            .is_err()
+        );
+    }
+}

@@ -2106,7 +2106,9 @@ tx:history tx:includes tx:aaf03DetachedReviewIntegratorChange .
 
 tx:aaf03DetachedReviewIntegratorChange a tx:PullRequest ;
     tx:number 811 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:aaa3462a08fc330ff29e7465df21b51e7a83cebd ;
+    tx:mergedAt "2026-12-25T18:03:20Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/811> ;
     rdfs:label "feat(ci-ops): implement Detached-Review Integrator, acceptance invalidation, detached reviewer adapter, and Rust ontology batch publisher (AAF-03)" ;
     tx:workItem "plan-a896a564c6239d38446f875943a0c7a4509897a5079e4834ba371cd128dba603" ;
@@ -2148,3 +2150,46 @@ tx:enforceThreePartyDetachedIntegrationAndAcceptanceInvalidation a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/detached_integrator.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/src/publish.rs> .
+
+tx:history tx:includes tx:aaf04IsolatedReleaseAgentChange .
+
+tx:aaf04IsolatedReleaseAgentChange a tx:Change ;
+    rdfs:label "feat(ci-ops): implement Isolated Release Agent, positive target allowlist, and native Rust release statement/bundle helpers (AAF-04)" ;
+    tx:workItem "plan-537cef1a73f9d3d77a9ef53d9dd8a865a9dc1eacaf89a9545dce1ed4870241c2" ;
+    tx:phase "autonomous-agent-fleet-v2" ;
+    tx:follows tx:aaf03DetachedReviewIntegratorChange ;
+    tx:affects tx:isolatedReleaseAgent,
+        tx:cliReleasePublication,
+        tx:codexStablePluginStaging,
+        tx:autonomousAgentFleetArchitecture,
+        tx:centralConfigurationSchema,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #811 (AAF-03) to merged at aaa3462a08fc330ff29e7465df21b51e7a83cebd (2026-12-25T18:03:20Z). Implement AAF-04 Isolated Release Agent (awaiting PR number) on branch build/pool-wave14-agy-slot-3-20261225180440: canonical AAF-01 Section 3.5 grant ceiling and BIP-340 signer separation in crates/identity; [listeners.release_agent] central config, Draft 2020-12 schema parity, and .tixology/config.toml entry in crates/config-core; isolated sandbox profile validators for devcontainer, localvm, and kubernetes NetworkPolicy; positive official-repository allowlist (epiphytic/tixology, id 1481722192) in assert_publication_target; pure-Rust deterministic ZIP_STORED release_bundle.rs and Ed25519 release_statement.rs (ed25519-dalek 3.0.0) retiring .github/scripts/bundle_codex_release.py and .devcontainer/tix-ci/release/{statement,test_statement}.py and updating release.yml, publish-profile.json digest, setup.sh, callers, and python-migration-inventory.{json,md} (169 remaining files); agentd ReleaseLedger with immutable tag_sha/statement_sha256/asset_digests commitment checks; ci-ops release_agent engine enforcing workflow verification, immutable retry preservation, Check::PrReview handoff without CLAIM/self-merge, and post-release tix/tixology --version verification before closeout; thin CLI commands (tix ci release verify-statement and tix ci release-agent); live-server QA boundary test; and ontology updates covering this entry." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/checks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/validate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_bundle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_statement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_publish.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/release_agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_ops_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/release_agent_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release_agent_boundary.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/delivery-operations.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/repository-ontologies.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/repository-ontologies.ttl> .
+
+tx:enforceIsolatedReleaseAgentAndNativeReleaseHelpers a tx:Decision ;
+    rdfs:label "Enforce isolated release-agent identity, positive production allowlist, immutable retries, and native Rust release helpers" ;
+    tx:recordedIn tx:aaf04IsolatedReleaseAgentChange ;
+    tx:affects tx:isolatedReleaseAgent,
+        tx:cliReleasePublication,
+        tx:codexStablePluginStaging,
+        tx:autonomousAgentFleetArchitecture ;
+    rdfs:comment "Replace the remaining Python release helpers (bundle_codex_release.py and statement.py) with native Rust in crates/ci-ops so release bundling and Ed25519 approval statement export/verification run without Python cryptography. Require a positive allowlist (epiphytic/tixology, id 1481722192) in production mode, strictly isolated placement/network_isolation_mode with origin-only egress allowlists, immutable tag_sha/statement_sha256/asset_digests across retries, and post-release tix/tixology --version verification before closing out a release." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_bundle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_statement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/release_agent.rs> .

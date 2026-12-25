@@ -100,6 +100,27 @@ merge_strategy = "squash"
 publish_ontology_on_merge = true
 revoke_builder_on_closeout = true
 
+[listeners.release_agent]
+enabled = true
+placement = "localvm"
+network_isolation_mode = "localvm-isolated"
+signer_ref = "secret://roles/release-agent"
+tag_key_ref = "secret://roles/release-agent/tag-signing"
+release_mode = "production"
+repository = "epiphytic/tixology"
+repository_id = 1481722192
+max_slots = 1
+max_retries = 3
+base_branch = "origin/main"
+egress_allowlist = [
+    "https://api.github.com",
+    "https://uploads.github.com",
+    "https://github.com",
+    "https://tix.dev.epiphytic.org",
+]
+verify_local_cli_install = true
+allow_production_deploy = false
+
 [plugins]
 enabled = ["agy", "claude", "codex", "opencode", "cloudflare", "devcontainer", "github-events"]
 

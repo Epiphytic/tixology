@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "workflow_path": ".github/workflows/release.yml",
-  "expected_release_digest": "6a24865647b339b84d6bce8cfecdcffdb1472dfbdd9a42e260c786a62462409d",
+  "expected_release_digest": "42ff9ca71e4c6ac2cc93317dfd6cac3de124f44428f101a0bfbb44eee6b54dde",
   "image_amd64": "ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8",
   "image_ubuntu_2204": "ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb",
   "platform_amd64": "linux/amd64",
@@ -23,9 +23,7 @@
     ".github/scripts/release.py",
     ".github/scripts/tix_event.py",
     ".github/scripts/tix_shadow.py",
-    ".github/scripts/bundle_codex_release.py",
-    ".github/scripts/stage_codex_release.py",
-    ".devcontainer/tix-ci/release/statement.py"
+    ".github/scripts/stage_codex_release.py"
   ],
   "fixtures": [
     ".github/scripts/fixtures/phase-v1.36.0.bundle"

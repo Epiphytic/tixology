@@ -277,6 +277,149 @@ pub fn validate_detached_integrator_grants_canonical(
     Ok(())
 }
 
+/// Check whether a `/task/...` branch path designates a release-tracking branch
+/// eligible for `write` under the AAF-01 Section 3.5 Isolated Release Agent ceiling.
+pub fn is_release_tracking_task_branch(branch: &str) -> bool {
+    let Some(rest) = branch.strip_prefix("/task/") else {
+        return false;
+    };
+    let trimmed = rest.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return false;
+    }
+    trimmed.split('/').any(|seg| {
+        matches!(seg, "release" | "releases" | "release-tracking")
+            || seg.starts_with("release-")
+            || seg.ends_with("-release")
+    })
+}
+
+/// Canonical AAF-01 Section 3.5 Isolated Release Agent grant ceiling validation
+/// shared by `tixology-agentd`, `tixology-ci-ops`, and `tixology-cli`.
+///
+/// Enforces:
+/// - 1..=64 grants
+/// - Safe absolute slash-bounded branch paths (no `..`, `//`, `*`, `%2e`, control chars, or whitespace)
+/// - `task`: scoped under `/task/`; allowed actions ONLY `read` and `write`
+///   (never `claim`, `approve`, `secrets_manage`, `suggest`, or `append`).
+///   `write` is permitted ONLY on designated release-tracking branches.
+/// - `spec`: scoped to `/spec/repository/`, strictly `read` only
+/// - `history`: scoped to `/history/repository/`, strictly `read` only
+/// - At least one designated release-tracking `/task/` grant carrying both `read` and `write`
+pub fn validate_release_agent_grants_canonical(
+    grants: &[(&str, &str, &[&str])],
+) -> std::result::Result<(), (&'static str, String)> {
+    const SPEC_REPO_PREFIX: &str = "/spec/repository/";
+    const HISTORY_REPO_PREFIX: &str = "/history/repository/";
+
+    if grants.is_empty() || grants.len() > 64 {
+        return Err((
+            "invalid_grants",
+            "release-agent grants must contain 1..=64 entries".into(),
+        ));
+    }
+    let mut saw_release_task_rw = false;
+    for (tree, branch, actions) in grants {
+        let branch_lower = branch.to_ascii_lowercase();
+        if !branch.starts_with('/')
+            || !branch.ends_with('/')
+            || branch.contains("..")
+            || branch.contains("//")
+            || branch.contains('*')
+            || branch_lower.contains("%2e")
+            || branch.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(("invalid_grants", "invalid grant branch path".into()));
+        }
+        if actions.is_empty() {
+            return Err(("invalid_grants", "grant actions must not be empty".into()));
+        }
+        let mut set = std::collections::BTreeSet::new();
+        for action in *actions {
+            if action.is_empty() || action.chars().any(|c| c.is_control() || c.is_whitespace()) {
+                return Err(("invalid_grants", "invalid grant action".into()));
+            }
+            set.insert(*action);
+        }
+        match *tree {
+            "task" => {
+                if !branch.starts_with("/task/") {
+                    return Err((
+                        "invalid_grants",
+                        "task grant branch must be scoped under /task/".into(),
+                    ));
+                }
+                for action in &set {
+                    if !matches!(*action, "read" | "write") {
+                        return Err((
+                            "forbidden_grant",
+                            format!("forbidden task action for release-agent: {action}"),
+                        ));
+                    }
+                }
+                if set.contains("write") {
+                    if !is_release_tracking_task_branch(branch) {
+                        return Err((
+                            "forbidden_grant",
+                            format!(
+                                "release-agent write grant is restricted to release tracking branches, got {branch}"
+                            ),
+                        ));
+                    }
+                    if set.contains("read") {
+                        saw_release_task_rw = true;
+                    }
+                }
+            }
+            "spec" => {
+                if !branch.starts_with(SPEC_REPO_PREFIX) {
+                    return Err((
+                        "forbidden_grant",
+                        "spec grant branch must be scoped to /spec/repository/".into(),
+                    ));
+                }
+                for action in &set {
+                    if *action != "read" {
+                        return Err((
+                            "forbidden_grant",
+                            format!("forbidden spec action for release-agent: {action}"),
+                        ));
+                    }
+                }
+            }
+            "history" => {
+                if !branch.starts_with(HISTORY_REPO_PREFIX) {
+                    return Err((
+                        "forbidden_grant",
+                        "history grant branch must be scoped to /history/repository/".into(),
+                    ));
+                }
+                for action in &set {
+                    if *action != "read" {
+                        return Err((
+                            "forbidden_history_grant",
+                            format!("forbidden history action for release-agent: {action}"),
+                        ));
+                    }
+                }
+            }
+            _ => {
+                return Err((
+                    "invalid_grants",
+                    "unknown grant tree; expected task, spec, or history".into(),
+                ));
+            }
+        }
+    }
+    if !saw_release_task_rw {
+        return Err((
+            "invalid_grants",
+            "release-agent requires at least one release-tracking /task/ read+write grant".into(),
+        ));
+    }
+    Ok(())
+}
+
 const KIND: u32 = 27_235;
 const CLOCK_WINDOW: i64 = 60;
 const MAX_HEADER_BYTES: usize = 8_192;
@@ -1013,6 +1156,125 @@ mod detached_integrator_identity_tests {
                 &b.to_ascii_uppercase(),
                 &r,
                 &i
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn release_agent_grant_ceiling_allows_expected_and_denies_excess() {
+        let valid = [
+            ("task", "/task/", &["read"][..]),
+            ("task", "/task/release/", &["read", "write"][..]),
+            ("spec", "/spec/repository/", &["read"][..]),
+            ("history", "/history/repository/", &["read"][..]),
+        ];
+        assert!(validate_release_agent_grants_canonical(&valid).is_ok());
+
+        for alt_branch in [
+            "/task/releases/",
+            "/task/release-tracking/",
+            "/task/release-v1-52-0/",
+            "/task/phase-release/",
+            "/task/autonomous-agent-fleet-v2/aaf-04-release/",
+        ] {
+            assert!(
+                validate_release_agent_grants_canonical(&[(
+                    "task",
+                    alt_branch,
+                    &["read", "write"][..]
+                )])
+                .is_ok(),
+                "expected valid release tracking branch {alt_branch}"
+            );
+        }
+
+        for forbidden in [
+            vec![("task", "/task/", &["read", "write"][..])],
+            vec![("task", "/task/delivery/", &["read", "write"][..])],
+            vec![("task", "/task/release/", &["read", "write", "claim"][..])],
+            vec![("task", "/task/release/", &["read", "write", "approve"][..])],
+            vec![("task", "/task/release/", &["read", "write", "suggest"][..])],
+            vec![("task", "/task/release/", &["read", "write", "append"][..])],
+            vec![(
+                "task",
+                "/task/release/",
+                &["read", "write", "secrets_manage"][..],
+            )],
+            vec![
+                ("task", "/task/release/", &["read", "write"][..]),
+                ("spec", "/spec/repository/", &["read", "write"][..]),
+            ],
+            vec![
+                ("task", "/task/release/", &["read", "write"][..]),
+                ("spec", "/spec/repository/", &["read", "suggest"][..]),
+            ],
+            vec![
+                ("task", "/task/release/", &["read", "write"][..]),
+                ("history", "/history/repository/", &["read", "append"][..]),
+            ],
+            vec![
+                ("task", "/task/release/", &["read", "write"][..]),
+                ("history", "/history/repository/", &["read", "write"][..]),
+            ],
+            vec![("task", "/task/release/", &["read"][..])],
+            vec![("task", "/task/release/../delivery/", &["read", "write"][..])],
+            vec![("unknown", "/task/release/", &["read", "write"][..])],
+        ] {
+            assert!(
+                validate_release_agent_grants_canonical(&forbidden).is_err(),
+                "expected rejection for {forbidden:?}"
+            );
+        }
+    }
+
+    #[cfg(feature = "checks")]
+    #[test]
+    fn release_agent_signer_separation_rejects_hex_and_npub_aliases() {
+        let to_npub = |hex_key: &str| {
+            let raw = hex::decode(hex_key).unwrap();
+            let hrp = bech32::Hrp::parse("npub").unwrap();
+            bech32::encode::<bech32::Bech32>(hrp, &raw).unwrap()
+        };
+        let rel = public_key(&format!("{:064x}", 1u8)).unwrap();
+        let builder = public_key(&format!("{:064x}", 2u8)).unwrap();
+        let reviewer = public_key(&format!("{:064x}", 3u8)).unwrap();
+        let fixer = public_key(&format!("{:064x}", 4u8)).unwrap();
+        let integrator = public_key(&format!("{:064x}", 5u8)).unwrap();
+        let peers = [
+            ("builder", builder.as_str()),
+            ("reviewer", reviewer.as_str()),
+            ("review_fixer", fixer.as_str()),
+            ("detached_integrator", integrator.as_str()),
+        ];
+        assert!(
+            evidence::checks::assert_release_agent_signer_separation_canonical(&rel, &peers)
+                .is_ok()
+        );
+        assert!(
+            evidence::checks::assert_release_agent_signer_separation_canonical(
+                &to_npub(&rel),
+                &peers
+            )
+            .is_ok()
+        );
+        // Empty peer list rejected.
+        assert!(
+            evidence::checks::assert_release_agent_signer_separation_canonical(&rel, &[]).is_err()
+        );
+        // Alias collision rejected.
+        assert!(
+            evidence::checks::assert_release_agent_signer_separation_canonical(
+                &to_npub(&integrator),
+                &peers
+            )
+            .is_err()
+        );
+        // Uppercase hex rejected.
+        assert!(
+            evidence::checks::assert_release_agent_signer_separation_canonical(
+                &rel.to_ascii_uppercase(),
+                &peers
             )
             .is_err()
         );

@@ -69,7 +69,6 @@ def make_disposable_release_repo(root):
         "integrations/agent-turn/plugin.json",
         "integrations/agent-turn/hooks/hooks.json",
         ".github/scripts/stage_codex_release.py",
-        ".github/scripts/bundle_codex_release.py",
     ):
         dst = repo / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
