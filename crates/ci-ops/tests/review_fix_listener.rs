@@ -2313,3 +2313,272 @@ fn sf2_sf4_n3_dirty_edit_autocommit_post_push_resume_and_preserved_branch_msg() 
         push_err.message
     );
 }
+
+#[test]
+fn r1_approved_delivery_prep_retry_rechecks_ci_and_preserves_re_review_invalidation() {
+    let approved_head = "d".repeat(40);
+    let rebased_head = "e".repeat(40);
+    let rec = make_record(Verdict::Approved, &approved_head, "task-r1", Vec::new());
+    let env = sign_review_record_deterministic(&reviewer_secret(), &rec).unwrap();
+    let mut item = sample_item("task-r1", &approved_head, env, None, None);
+    item.snapshot.state = "accepted".into();
+    let ctx = base_ctx(3);
+    let onto = StubOntology::passing();
+    let verifier = StubVerifier {
+        result: RefCell::new(Ok(VerificationOutcome {
+            passed: true,
+            summary: "ok".into(),
+        })),
+        calls: Cell::new(0),
+    };
+    let handoff = StubHandoff::new();
+
+    // Case 1: CI failed, head unchanged -> retry rechecks CI (and returns ReadyForIntegratorMerge once passed)
+    let key1 = RetryAttemptKey {
+        task_id: item.snapshot.task_id.clone(),
+        handoff_operation_id: "r1-case1".into(),
+        artifact_head: approved_head.clone(),
+        verdict_sha256: "1".repeat(64),
+    };
+    let retries1 = InMemoryRetryStore::new(3);
+    let wt1 = StubWorktree::new(&approved_head);
+    let ci_fail_broker = StubBroker {
+        pushes: RefCell::new(Vec::new()),
+        prs: RefCell::new(Vec::new()),
+        ci_status: RefCell::new(CiStatusReport {
+            head: approved_head.clone(),
+            state: CiCheckState::Failed,
+            required_checks: vec!["unit".into()],
+            failed_checks: vec!["unit".into()],
+        }),
+    };
+    let _ = retries1.reserve(&key1, 100).unwrap();
+    let out1a = run_approved_delivery_prep(
+        &ctx,
+        &item,
+        &key1.verdict_sha256,
+        1,
+        &key1,
+        &wt1,
+        &onto,
+        &verifier,
+        &ci_fail_broker,
+        &handoff,
+        &retries1,
+        &mut || false,
+    )
+    .unwrap();
+    assert!(matches!(
+        out1a,
+        ReviewFixOutcome::BlockedOnCi {
+            state: CiCheckState::Failed,
+            ..
+        }
+    ));
+    let ci_pass_broker = StubBroker::passing(&approved_head);
+    let _ = retries1.reserve(&key1, 110).unwrap();
+    let out1b = run_approved_delivery_prep(
+        &ctx,
+        &item,
+        &key1.verdict_sha256,
+        2,
+        &key1,
+        &wt1,
+        &onto,
+        &verifier,
+        &ci_pass_broker,
+        &handoff,
+        &retries1,
+        &mut || false,
+    )
+    .unwrap();
+    assert!(matches!(
+        out1b,
+        ReviewFixOutcome::ReadyForIntegratorMerge { .. }
+    ));
+
+    // Case 2: 503 from CI query, head unchanged -> retry rechecks CI and returns ReadyForIntegratorMerge
+    struct FlakyCiBroker {
+        head: String,
+        ci_calls: Cell<usize>,
+    }
+    impl PrBrokerClient for FlakyCiBroker {
+        fn push_branch(&self, _wt: &WorktreeHandle, _branch: &str, _head: &str) -> CiResult<()> {
+            Ok(())
+        }
+        fn upsert_pr(
+            &self,
+            _item: &ReviewFixWorkItem,
+            _branch: &str,
+            head: &str,
+            _title: &str,
+            _body: &str,
+        ) -> CiResult<PrUpsertResult> {
+            Ok(PrUpsertResult {
+                pr_number: 42,
+                url: "https://github.com/Epiphytic/tixology/pull/42".into(),
+                head: head.to_owned(),
+            })
+        }
+        fn check_required_ci(&self, _pr_number: u32, _head: &str) -> CiResult<CiStatusReport> {
+            let n = self.ci_calls.get() + 1;
+            self.ci_calls.set(n);
+            if n == 1 {
+                return Err(CiOpsError::retryable("disconnected", "HTTP 503"));
+            }
+            Ok(CiStatusReport {
+                head: self.head.clone(),
+                state: CiCheckState::Passed,
+                required_checks: vec!["unit".into()],
+                failed_checks: Vec::new(),
+            })
+        }
+    }
+    let key2 = RetryAttemptKey {
+        task_id: item.snapshot.task_id.clone(),
+        handoff_operation_id: "r1-case2".into(),
+        artifact_head: approved_head.clone(),
+        verdict_sha256: "2".repeat(64),
+    };
+    let retries2 = InMemoryRetryStore::new(3);
+    let broker2 = FlakyCiBroker {
+        head: approved_head.clone(),
+        ci_calls: Cell::new(0),
+    };
+    let _ = retries2.reserve(&key2, 100).unwrap();
+    let err2 = run_approved_delivery_prep(
+        &ctx,
+        &item,
+        &key2.verdict_sha256,
+        1,
+        &key2,
+        &wt1,
+        &onto,
+        &verifier,
+        &broker2,
+        &handoff,
+        &retries2,
+        &mut || false,
+    )
+    .unwrap_err();
+    assert_eq!(err2.code, "disconnected");
+    let _ = retries2.reserve(&key2, 110).unwrap();
+    let out2b = run_approved_delivery_prep(
+        &ctx,
+        &item,
+        &key2.verdict_sha256,
+        2,
+        &key2,
+        &wt1,
+        &onto,
+        &verifier,
+        &broker2,
+        &handoff,
+        &retries2,
+        &mut || false,
+    )
+    .unwrap();
+    assert!(matches!(
+        out2b,
+        ReviewFixOutcome::ReadyForIntegratorMerge { .. }
+    ));
+    assert_eq!(broker2.ci_calls.get(), 2);
+
+    // Case 3: Rebase changed head, then 503 on PR upsert -> retry resumes WITHOUT re-pushing
+    // and returns ReReviewRequiredAfterRebase with requires_acceptance_invalidation == true.
+    struct FlakyRebaseUpsertBroker {
+        pushes: Cell<usize>,
+        upserts: Cell<usize>,
+    }
+    impl PrBrokerClient for FlakyRebaseUpsertBroker {
+        fn push_branch(&self, _wt: &WorktreeHandle, _branch: &str, _head: &str) -> CiResult<()> {
+            self.pushes.set(self.pushes.get() + 1);
+            Ok(())
+        }
+        fn upsert_pr(
+            &self,
+            _item: &ReviewFixWorkItem,
+            _branch: &str,
+            head: &str,
+            _title: &str,
+            _body: &str,
+        ) -> CiResult<PrUpsertResult> {
+            let n = self.upserts.get() + 1;
+            self.upserts.set(n);
+            if n == 1 {
+                return Err(CiOpsError::retryable("disconnected", "HTTP 503"));
+            }
+            Ok(PrUpsertResult {
+                pr_number: 42,
+                url: "https://github.com/Epiphytic/tixology/pull/42".into(),
+                head: head.to_owned(),
+            })
+        }
+        fn check_required_ci(&self, _pr_number: u32, _head: &str) -> CiResult<CiStatusReport> {
+            unreachable!("rebased head must require re-review, not CI gate")
+        }
+    }
+    let key3 = RetryAttemptKey {
+        task_id: item.snapshot.task_id.clone(),
+        handoff_operation_id: "r1-case3".into(),
+        artifact_head: approved_head.clone(),
+        verdict_sha256: "3".repeat(64),
+    };
+    let retries3 = InMemoryRetryStore::new(3);
+    let wt3 = StubWorktree::new(&rebased_head);
+    let broker3 = FlakyRebaseUpsertBroker {
+        pushes: Cell::new(0),
+        upserts: Cell::new(0),
+    };
+    let _ = retries3.reserve(&key3, 100).unwrap();
+    let err3 = run_approved_delivery_prep(
+        &ctx,
+        &item,
+        &key3.verdict_sha256,
+        1,
+        &key3,
+        &wt3,
+        &onto,
+        &verifier,
+        &broker3,
+        &handoff,
+        &retries3,
+        &mut || false,
+    )
+    .unwrap_err();
+    assert_eq!(err3.code, "disconnected");
+    assert_eq!(broker3.pushes.get(), 1);
+    let _ = retries3.reserve(&key3, 110).unwrap();
+    let out3b = run_approved_delivery_prep(
+        &ctx,
+        &item,
+        &key3.verdict_sha256,
+        2,
+        &key3,
+        &wt3,
+        &onto,
+        &verifier,
+        &broker3,
+        &handoff,
+        &retries3,
+        &mut || false,
+    )
+    .unwrap();
+    match out3b {
+        ReviewFixOutcome::ReReviewRequiredAfterRebase {
+            approved_head: ah,
+            rebased_head: rh,
+            requires_acceptance_invalidation,
+            worktree_cleaned,
+            ..
+        } => {
+            assert_eq!(ah, approved_head);
+            assert_eq!(rh, rebased_head);
+            assert!(requires_acceptance_invalidation);
+            assert!(worktree_cleaned);
+        }
+        other => panic!("expected ReReviewRequiredAfterRebase, got {other:?}"),
+    }
+    assert_eq!(broker3.pushes.get(), 1, "must NOT re-push rebased head");
+    assert_eq!(broker3.upserts.get(), 2);
+}

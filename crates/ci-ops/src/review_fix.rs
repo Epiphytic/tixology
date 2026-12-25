@@ -1622,9 +1622,13 @@ pub fn run_approved_delivery_prep(
         let _ = retries.record_failure(key, &e.code, item.now_secs);
         return Err(e);
     }
-    // SF4: if a previous attempt already received broker confirmation for a push,
-    // resume directly from PR upsert without re-running the fixer or re-pushing.
-    if let Some(already_pushed) = retries.pushed_head(key) {
+    // R1: resume directly ONLY when a previously pushed rebased head differs from
+    // the approved artifact head (requiring acceptance invalidation and fresh review).
+    // When already_pushed == item.artifact_head (or unset), continue through the normal
+    // path so required CI checks are always evaluated.
+    if let Some(already_pushed) = retries.pushed_head(key)
+        && already_pushed != item.artifact_head
+    {
         if let Err(e) = check_cancelled(cancelled, "PR upsert") {
             let _ = retries.record_failure(key, &e.code, item.now_secs);
             return Err(e);
@@ -1633,8 +1637,11 @@ pub fn run_approved_delivery_prep(
             item,
             &item.branch,
             &already_pushed,
-            &format!("fix({}): address review findings", item.snapshot.task_id),
-            "Resumed PR upsert for previously pushed review-fix commit.",
+            &format!(
+                "feat({}): prepared for integrator merge",
+                item.snapshot.task_id
+            ),
+            "Prepared for Detached-Review Integrator; final squash-merge restricted to Integrator.",
         ) {
             Ok(pr) => pr,
             Err(e) => {
@@ -1645,7 +1652,7 @@ pub fn run_approved_delivery_prep(
         if pr.head != already_pushed {
             let err = CiOpsError::new(
                 "pr_head_mismatch",
-                "broker returned PR head different from pushed fix commit",
+                "broker returned PR head different from pushed rebased commit",
             );
             let _ = retries.record_failure(key, &err.code, item.now_secs);
             return Err(err);
@@ -1660,7 +1667,7 @@ pub fn run_approved_delivery_prep(
             let _ = retries.record_failure(key, &err.code, item.now_secs);
             return Err(err);
         }
-        if let Err(e) = check_cancelled(cancelled, "review resubmission") {
+        if let Err(e) = check_cancelled(cancelled, "re-review resubmission") {
             let _ = retries.record_failure(key, &e.code, item.now_secs);
             return Err(e);
         }
@@ -1668,7 +1675,7 @@ pub fn run_approved_delivery_prep(
             &item.snapshot.task_id,
             &item.handoff_operation_id,
             &already_pushed,
-            &format!("review-fix attempt {attempt} resumed after confirmed push"),
+            "rebase changed HEAD after approval; requires acceptance invalidation and fresh review",
         ) {
             Ok(op) => op,
             Err(e) => {
@@ -1676,11 +1683,13 @@ pub fn run_approved_delivery_prep(
                 return Err(e);
             }
         };
-        retries.complete(key, "resubmitted_for_review", item.now_secs)?;
-        return Ok(ReviewFixOutcome::ResubmittedForReview {
+        retries.complete(key, "re_review_required_after_rebase", item.now_secs)?;
+        return Ok(ReviewFixOutcome::ReReviewRequiredAfterRebase {
             attempt,
-            new_head_sha: already_pushed,
+            approved_head: item.artifact_head.clone(),
+            rebased_head: already_pushed,
             pr_number: pr.pr_number,
+            requires_acceptance_invalidation: true,
             resubmit_operation_id: resubmit_op,
             worktree_cleaned: true,
         });
