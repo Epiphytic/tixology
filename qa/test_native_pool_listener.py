@@ -11,11 +11,34 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+REPO = Path(__file__).resolve().parents[1]
 LISTENER = Path(os.environ["NATIVE_POOL_LISTENER"])
 SCOPE = "/task/native-build-pool/"
-ENROLL = runpy.run_path(
-    str(Path(__file__).resolve().parents[1] / "deploy/native-pool/enroll-monitor.py")
-)["enroll"]
+
+
+def _tix_binary():
+    for key in ("TIX_BIN", "TIXOLOGY_TEST_BIN"):
+        value = os.environ.get(key)
+        if value:
+            path = Path(value).resolve()
+            if path.is_file():
+                return str(path)
+            raise FileNotFoundError(f"{key} does not exist: {path}")
+    target_root = Path(os.environ.get("CARGO_TARGET_DIR") or (REPO / "target"))
+    for profile in ("debug", "release"):
+        candidate = target_root / profile / "tix"
+        if candidate.is_file():
+            return str(candidate.resolve())
+    raise FileNotFoundError("tix binary not found; set TIX_BIN or build crates/cli --bin tix")
+
+
+def ENROLL(role_directory, principal):
+    proc = subprocess.run(
+        [_tix_binary(), "pool", "custody", "enroll-monitor", str(role_directory), principal],
+        capture_output=True, text=True, check=False,
+    )
+    if proc.returncode != 0:
+        raise ValueError(proc.stderr.strip() or "enroll-monitor failed")
 MONITOR = "a" * 64
 PROPOSAL = {
     "id": "test-proposal",

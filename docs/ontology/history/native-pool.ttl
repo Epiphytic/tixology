@@ -749,7 +749,7 @@ tx:keepOneHourlyVerifierWatchdog a tx:Decision ;
     rdfs:comment "Change only the frequency of the existing watchdog entry. Keep the retry time from the hourly build check. The watchdog uses launchctl kickstart without the -k option." ;
     tx:affects tx:hourlyVerifierWatchdog ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/cron-check.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/watchdog-crontab.py>,
+        <https://github.com/Epiphytic/tixology/blob/fa707e7a6d641208b151b0c0de4738ce9522425f/deploy/hourly-build-check/watchdog-crontab.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_watchdog.py> ;
     tx:recordedIn tx:hourlyVerifierWatchdogUpgradeChange .
 
@@ -1561,7 +1561,7 @@ tx:hourlyVerifierWatchdogUpgradeChange a tx:PullRequest ;
         tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/cron-check.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/watchdog-crontab.py>,
+        <https://github.com/Epiphytic/tixology/blob/fa707e7a6d641208b151b0c0de4738ce9522425f/deploy/hourly-build-check/watchdog-crontab.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_watchdog.py>,
@@ -1799,7 +1799,7 @@ tx:nativePoolTixProposalRecheckChange a tx:Change ;
         tx:repositoryOntologies,
         tx:reviewedProposals ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/enroll-monitor.py>,
+        <https://github.com/Epiphytic/tixology/blob/fa707e7a6d641208b151b0c0de4738ce9522425f/deploy/native-pool/enroll-monitor.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/reviewer-intake.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
@@ -3455,7 +3455,7 @@ tx:reviewHistoricalNonDeliveryWithoutReattachment a tx:Decision ;
     rdfs:comment "Pin the approved evidence envelope and original outbox digest. Compare the accepted records with authenticated evidence and preserve all original delivery states. Keep the runtime claim and reattachment rules in force." ;
     tx:recordedIn tx:historicalNativeActivityReviewChange ;
     tx:affects tx:reviewHistoricalNativeActivity ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/historical_activity_review.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/fa707e7a6d641208b151b0c0de4738ce9522425f/integrations/native-pool/historical_activity_review.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_historical_activity_review.py> .
 
 tx:history tx:includes tx:nativePool028QualificationQuickStartChange .

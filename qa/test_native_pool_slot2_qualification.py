@@ -283,6 +283,39 @@ class Slot2Qualification(unittest.TestCase):
     def test_expired_observation_blocks(self):
         self.check("readback_unverified", clock=iter((0, 61)).__next__)
 
+    def test_rust_cli_blocks_without_installed_guardian_even_with_home_override(self):
+        tix = None
+        for key in ("TIX_BIN", "TIXOLOGY_TEST_BIN"):
+            value = os.environ.get(key)
+            if value:
+                path = Path(value).resolve()
+                if not path.is_file():
+                    raise FileNotFoundError(f"{key} does not exist: {path}")
+                tix = str(path)
+                break
+        if tix is None:
+            target_root = Path(os.environ.get("CARGO_TARGET_DIR") or (ROOT / "target"))
+            for profile in ("debug", "release"):
+                candidate = target_root / profile / "tix"
+                if candidate.is_file():
+                    tix = str(candidate.resolve())
+                    break
+        if tix is None:
+            self.skipTest("tix binary not built; set TIX_BIN")
+        fake = self.root / ".local/state/tixology/native-pool/guardian.py"
+        fake.parent.mkdir(parents=True)
+        fake.write_text("from pathlib import Path\nroot = Path(__file__).parent\n")
+        result = subprocess.run(
+            [tix, "pool", "slot2", "qualify", "6", TICKET, PATH, "99", GENERATION],
+            env={**os.environ, "HOME": str(self.root)},
+            text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(result.stdout),
+            {"mode": "dry", "status": "blocked", "blocker": "guardian_unavailable"},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

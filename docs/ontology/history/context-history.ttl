@@ -202,8 +202,8 @@ tx:configuredNativePoolReviewerSetupChange a tx:PullRequest ;
         tx:phasedCoordinatorGuidance,
         tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/enroll-monitor.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/setup-phase.py>,
+        <https://github.com/Epiphytic/tixology/blob/fa707e7a6d641208b151b0c0de4738ce9522425f/deploy/native-pool/enroll-monitor.py>,
+        <https://github.com/Epiphytic/tixology/blob/fa707e7a6d641208b151b0c0de4738ce9522425f/deploy/native-pool/setup-phase.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_listener.py>,

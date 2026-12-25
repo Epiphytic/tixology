@@ -6,9 +6,15 @@
 //! reconciliation with a private SQLite ledger, and custody install preflight.
 
 pub mod builder_roster;
+pub mod custody_setup;
 pub mod error;
 pub mod fs_and_proc;
 pub mod held_alias_policy;
+pub mod historical_activity_review;
+pub mod hourly_watchdog;
+pub mod migration;
+pub mod retrospective_review;
+pub mod review_artifact;
 pub mod rollout_and_custody;
 pub mod scheduler_guard;
 pub mod slot2_qualification;

@@ -597,6 +597,71 @@ class Rcp08ParityTests(unittest.TestCase):
             self.assertEqual(out["status"], "rework_required")
             self.assertEqual(out["reason"], "duplicate_pull_request_number")
 
+    def test_pcr03_retrospective_review_artifact_and_cron_check_parity(self):
+        sys.path.insert(0, str(ROOT / "deploy/hourly-build-check"))
+        sys.path.insert(0, str(ROOT / "integrations/native-pool"))
+        import retrospective_review
+        import review_artifact
+        import supervision
+
+        with tempfile.TemporaryDirectory(prefix="pcr03-parity-") as tmp_s:
+            tmp = Path(tmp_s).resolve()
+            # 1. review_artifact permitted_branches parity.
+            rev = tmp / "reviewer"
+            rev.mkdir(mode=0o700)
+            policy = rev / "implementation-branches.json"
+            policy.write_text(json.dumps({"t-9": ["feat/sample-1"]}))
+            os.chmod(policy, 0o600)
+            py_branches = sorted(review_artifact.permitted_branches("t-9", rev))
+            rs_branches = run_json([self.tix, "pool", "review-artifact", "permitted-branches", "t-9", str(rev)])["branches"]
+            self.assertEqual(rs_branches, py_branches)
+
+            # 2. retrospective_review parity with deterministic reviewer command.
+            snaps = [{
+                "task": "t1",
+                "gaps": [],
+                "events": [
+                    {"kind": "command_execution", "ref": "0" * 64, "operation": "status", "attempt": "r1", "outcome": "failed", "duration_ms": 40, "time_us": 1000},
+                    {"kind": "command_execution", "ref": "1" * 64, "operation": "status", "attempt": "r1", "outcome": "failed", "duration_ms": 60, "time_us": 2000},
+                    {"kind": "command_execution", "ref": "2" * 64, "operation": "status", "attempt": "r1", "outcome": "success", "duration_ms": 10, "time_us": 3000},
+                ],
+            }]
+            def py_rev(prompt):
+                rows = json.loads(prompt.splitlines()[-1])
+                return json.dumps([{"id": r["id"], "cause": "harness", "confidence": "high"} for r in rows]).encode()
+            py_report = retrospective_review.analyze(snaps, reviewer=py_rev)
+            rev_cmd = (
+                f"{sys.executable} -c 'import json,sys; "
+                "rows=json.loads(sys.stdin.read().splitlines()[-1]); "
+                "print(json.dumps([{\"id\":r[\"id\"],\"cause\":\"harness\",\"confidence\":\"high\"} for r in rows]))'"
+            )
+            proc = subprocess.run(
+                [self.tix, "pool", "retrospective", "review", "--reviewer-cmd", rev_cmd],
+                input=json.dumps(snaps[0]) + "\n",
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout), py_report)
+
+            # 3. cron-check kick_due parity.
+            state = tmp / "hourly"
+            state.mkdir(mode=0o700)
+            req = state / "requests"
+            lctl = state / "launchctl"
+            lctl.write_text(f"#!/bin/sh\necho \"$2\" >> '{req}'\n")
+            lctl.chmod(0o700)
+            (state / "latest-check.json").write_text(json.dumps({
+                "sampled_at": 120.0,
+                "state": "productive",
+                "verification_version": supervision.VERIFICATION_VERSION,
+            }))
+            r1 = subprocess.run([self.tix, "pool", "hourly", "cron-check", "--state", str(state), "--now", "600", "--launchctl", str(lctl)], check=False)
+            self.assertEqual(r1.returncode, 0)
+            self.assertFalse(req.exists())
+            r2 = subprocess.run([self.tix, "pool", "hourly", "cron-check", "--state", str(state), "--now", "3720", "--launchctl", str(lctl)], check=False)
+            self.assertEqual(r2.returncode, 0)
+            self.assertEqual(len(req.read_text().splitlines()), 1)
+
 
 def main():
     global TIX_BIN

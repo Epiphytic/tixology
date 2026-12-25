@@ -14,7 +14,7 @@ use crate::{
     error::{PoolOpsError, PoolResult},
     fs_and_proc::{
         ensure_private_dir, is_git_sha_hex, is_sha256_hex, open_private_read, read_private_json,
-        sha256_hex,
+        sha256_hex, write_ensure_ascii_string,
     },
 };
 
@@ -43,32 +43,6 @@ pub const SHARED_FILES: &[&str] = &[
     "recovery-common.py",
     "provider_capacity.py",
 ];
-
-/// Encode a JSON string with Python's default `ensure_ascii=True` escaping.
-fn write_ensure_ascii_string(s: &str, out: &mut String) {
-    out.push('"');
-    for ch in s.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\x08' => out.push_str("\\b"),
-            '\x0c' => out.push_str("\\f"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c if (c as u32) <= 0x7f => out.push(c),
-            c if (c as u32) <= 0xffff => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => {
-                let mut buf = [0u16; 2];
-                for unit in c.encode_utf16(&mut buf) {
-                    out.push_str(&format!("\\u{unit:04x}"));
-                }
-            }
-        }
-    }
-    out.push('"');
-}
 
 /// Compute deterministic SHA-256 tree digest of a plugin directory, refusing
 /// `__pycache__`, `.pyc`, symlinks, or unsafe modes.

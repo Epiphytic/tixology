@@ -9,12 +9,14 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 - Original RCP-01 baseline (`0890262254ee75326bd3cd847255fb1b216b4a2e`): **210** files (63,463 lines).
 - RCP-11 PR base (`641a2bb01249ed08c7d2b79ce225f72f00a9109d`): **210** files (63,604 lines).
 - Retired in RCP-11 (verified full Rust CLI parity): **1** file (153 lines, 0.5% of files / 0.2% of lines vs. `641a2bb0`).
-- Remaining tracked non-QA Python files: **209** (63,451 lines).
-- **100** of the **209** remaining entries are tracked for genuine Rust CLI parity and future retirement in phase `python-cli-parity-retirement` (`p=90`, gated on `RCP-12`); the other **109** remain for active CI, hooks, deploy, and differential parity harnesses:
-  - `pcr-01-release-shadow-ci-cli` (30 files): `plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df`
+- Retired in `pcr-03-native-pool-hourly-cli` (verified full Rust CLI parity): **6** files (651 lines).
+- Total retired (verified full Rust CLI parity): **7** files (804 lines).
+- Remaining tracked non-QA Python files: **203** (62,800 lines).
+- **94** of the **203** remaining entries are tracked for genuine Rust CLI parity and future retirement in phase `python-cli-parity-retirement` (`p=90`, gated on `RCP-12`); the other **109** remain for active CI, hooks, deploy, and differential parity harnesses:
+  - `pcr-01-release-shadow-ci-cli` (16 direct files + 14 retained scripts deferred to `pcr-05-ci-migration-drivers` = 30 total): `plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df`
   - `pcr-05-ci-migration-drivers` (14 retained scripts from `pcr-01`, depends on `pcr-01`): `/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/` (0 newly retired scripts in `pcr-01` Option A; full driver parity, container `tix` pinning, and retirement of these 14 scripts + `convert.py` deferred to `pcr-05`)
   - `pcr-02-actions-converter-cli` (2 files): `plan-7272ef804636db74bcbcca9bebbb5c7e6335e427b713213eaa11c7f5308f3e50`
-  - `pcr-03-native-pool-hourly-cli` (50 files): `plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742`
+  - `pcr-03-native-pool-hourly-cli` (44 remaining files; 6 retired): `plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742`
   - `pcr-04-cloud-sandbox-cli-wrappers` (18 files): `plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852`
 - Test files under `qa/` stay outside this inventory.
 
@@ -22,16 +24,22 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 
 | Classification | Files | Meaning |
 | --- | ---: | --- |
-| `modular-rust-crate` | 138 | Runtime scripts backing active CI, hooks, deploy, runbooks, QA suites, or awaiting full Rust CLI parity (`pcr-01`..`pcr-04`). |
+| `modular-rust-crate` | 132 | Runtime scripts backing active CI, hooks, deploy, runbooks, QA suites, or awaiting full Rust CLI parity (`pcr-01`..`pcr-05`). |
 | `wasm-shared-crate` | 7 | Pure validation, policy, model, or ontology logic compiled for native CLI and `crates/dashboard-web` (`wasm32-unknown-unknown`); Python copies remain for active CI/parity tests. |
 | `external-schema-config` | 0 | Pure high-touch mapping, policy catalog, roster, or registry data moved into a versioned JSON or TOML schema file. |
 | `test-only-harness` | 64 | Test suite, fixture, vector generator, or offline qualification script. Do not invoke it in production runtime. |
 
-### Retired in RCP-11 (verified)
+### Retired (verified)
 
 | Path | Lines | Replacement | Verification |
 | --- | ---: | --- | --- |
 | `integrations/agent-turn/scripts/ontology-merge-preview.py` | 153 | tix ontology merge-preview (crates/ontology-ops/src/merge_preview.rs) | qa/test_ontology_merge_preview.py (9/9 passing verbatim against tix ontology merge-preview); crates/ontology-ops/tests/ontology_ops.rs (4/4) |
+| `deploy/hourly-build-check/watchdog-crontab.py` | 88 | tix pool hourly watchdog-crontab (crates/pool-ops/src/hourly_watchdog.rs) | qa/hourly_watchdog.py (4/4 passing against tix pool hourly); crates/pool-ops/tests/pool_ops_pcr03.rs; crates/cli/tests/pool_cli_parity.rs |
+| `deploy/native-pool/enroll-monitor.py` | 51 | tix pool custody enroll-monitor (crates/pool-ops/src/custody_setup.rs) | qa/test_native_pool_listener.py (ported helper); crates/pool-ops/tests/pool_ops_pcr03.rs; crates/cli/tests/pool_cli_parity.rs |
+| `deploy/native-pool/setup-phase.py` | 54 | tix pool custody setup-phase (crates/pool-ops/src/custody_setup.rs) | qa/test_native_pool_phase_setup.py (ported); crates/pool-ops/tests/pool_ops_pcr03.rs; crates/cli/tests/pool_cli_parity.rs |
+| `integrations/native-pool/historical_activity_review.py` | 257 | tix pool historical-review (crates/pool-ops/src/historical_activity_review.rs) | qa/test_historical_activity_review.py (10/10 passing against tix pool historical-review); crates/pool-ops/tests/pool_ops_pcr03.rs; crates/cli/tests/pool_cli_parity.rs |
+| `integrations/native-pool/migration_inventory.py` | 139 | tix pool migration inventory (crates/pool-ops/src/migration.rs) | qa/test_scheduler_guard.py (7/7 passing against tix pool migration); crates/pool-ops/tests/pool_ops_pcr03.rs; crates/cli/tests/pool_cli_parity.rs |
+| `integrations/native-pool/migration_stage.py` | 62 | tix pool migration stage / transform (crates/pool-ops/src/migration.rs) | qa/test_scheduler_guard.py (7/7 passing against tix pool migration transform); crates/pool-ops/tests/pool_ops_pcr03.rs; crates/cli/tests/pool_cli_parity.rs |
 
 ### Counts by directory group (remaining)
 
@@ -48,13 +56,13 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `crates/worker` | 3 | 1,413 |
 | `deploy` | 1 | 252 |
 | `deploy/cloudflare` | 18 | 5,144 |
-| `deploy/hourly-build-check` | 9 | 3,860 |
-| `deploy/native-pool` | 15 | 2,643 |
+| `deploy/hourly-build-check` | 8 | 3,772 |
+| `deploy/native-pool` | 13 | 2,538 |
 | `docs/checks` | 2 | 285 |
 | `docs/ci-migration` | 25 | 13,005 |
 | `integrations/agent-turn` | 47 | 14,784 |
 | `integrations/beads-sync` | 1 | 224 |
-| `integrations/native-pool` | 26 | 7,120 |
+| `integrations/native-pool` | 23 | 6,662 |
 | `integrations/queue-watcher` | 2 | 326 |
 
 ## Remaining tracked files
@@ -196,25 +204,23 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `deploy/cloudflare/tests/test_write_budget.py` | 123 | `test-only-harness` | crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retained pending pcr-04/full Rust parity) | RCP-11 | Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
 | `deploy/cloudflare/write_budget.py` | 257 | `modular-rust-crate` | crates/plugin-cloud-cloudflare | RCP-07 | Estimates Durable Object SQL write costs from analytics; migrate to crates/plugin-cloud-cloudflare. Retained pending full Rust CLI parity in pcr-04-cloud-sandbox-cli-wrappers (plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852). |
 
-### `deploy/hourly-build-check` (9 files)
+### `deploy/hourly-build-check` (8 files)
 
 | Path | Lines | Classification | Target | Owner | Rationale |
 | --- | ---: | --- | --- | --- | --- |
 | `deploy/hourly-build-check/blocker_review.py` | 450 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
-| `deploy/hourly-build-check/cron-check.py` | 21 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
+| `deploy/hourly-build-check/cron-check.py` | 21 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). Verified Rust CLI parity achieved by `tix pool hourly cron-check` in pcr-03-native-pool-hourly-cli; retained solely because deploy/hourly-build-check/install.py copies it in FILES. |
 | `deploy/hourly-build-check/install.py` | 187 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/hourly-build-check/native_pool.py` | 1604 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Core hourly native pool observation helper imported directly by observe.py (check.sh), integrations/native-pool/slot_capacity.py, and QA hourly suites. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/hourly-build-check/observe.py` | 309 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Hourly build pool observer invoked by deploy/hourly-build-check/check.sh; imports sibling native_pool.py. Retained with native_pool.py and hourly-check installers pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/hourly-build-check/retrospective_report.py` | 465 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/hourly-build-check/retrospective_wake.py` | 377 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/hourly-build-check/supervision.py` | 359 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
-| `deploy/hourly-build-check/watchdog-crontab.py` | 88 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 
-### `deploy/native-pool` (15 files)
+### `deploy/native-pool` (13 files)
 
 | Path | Lines | Classification | Target | Owner | Rationale |
 | --- | ---: | --- | --- | --- | --- |
-| `deploy/native-pool/enroll-monitor.py` | 51 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/native-pool/install-builder-roster.py` | 236 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/native-pool/install-detached-reassignment.py` | 227 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/native-pool/install-detached-reviewer.py` | 149 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
@@ -228,7 +234,6 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `deploy/native-pool/install-reviewer-registration.py` | 250 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/native-pool/preflight-review-artifact.py` | 54 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `deploy/native-pool/preflight-reviewer-registration.py` | 71 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
-| `deploy/native-pool/setup-phase.py` | 54 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 
 ### `docs/checks` (2 files)
 
@@ -325,7 +330,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | --- | ---: | --- | --- | --- | --- |
 | `integrations/beads-sync/sync.py` | 224 | `modular-rust-crate` | crates/ci-ops (beads-sync bridge plugin) | RCP-08 | Beads tracker reconciliation bridge; migrate to BridgePlugin implementation in crates/ci-ops. |
 
-### `integrations/native-pool` (26 files)
+### `integrations/native-pool` (23 files)
 
 | Path | Lines | Classification | Target | Owner | Rationale |
 | --- | ---: | --- | --- | --- | --- |
@@ -335,10 +340,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `integrations/native-pool/expired_reassignment.py` | 208 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `integrations/native-pool/held_alias_policy.py` | 254 | `modular-rust-crate` | crates/pool-ops + .tixology/config.toml + schemas/central-config/v1/schema.json | RCP-02, RCP-08 | Performs digest and ownership checks, Git checkout checks, locking, and atomic publish; migrate runtime enforcement to crates/pool-ops and move alias policy data to .tixology/config.toml validated by schemas/central-config/v1/schema.json. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `integrations/native-pool/held_provider.py` | 259 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
-| `integrations/native-pool/historical_activity_review.py` | 257 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `integrations/native-pool/install_observer_sweep.py` | 195 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
-| `integrations/native-pool/migration_inventory.py` | 139 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
-| `integrations/native-pool/migration_stage.py` | 62 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `integrations/native-pool/observer_sweep.py` | 214 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `integrations/native-pool/plugin_cutover.py` | 175 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `integrations/native-pool/project-routing-listener.py` | 547 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
@@ -348,12 +350,12 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `integrations/native-pool/retrospective_findings.py` | 423 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `integrations/native-pool/retrospective_history.py` | 370 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `integrations/native-pool/retrospective_measure.py` | 350 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
-| `integrations/native-pool/retrospective_review.py` | 205 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
-| `integrations/native-pool/review_artifact.py` | 81 | `modular-rust-crate` | crates/pool-ops | RCP-08, RCP-13 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Also converges into the unified configurable reviewer listener (RCP-13). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
+| `integrations/native-pool/retrospective_review.py` | 205 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). Verified Rust CLI parity achieved by `tix pool retrospective review` in pcr-03-native-pool-hourly-cli; retained solely because retrospective_findings.py, retrospective_wake.py, and QA harnesses import it directly. |
+| `integrations/native-pool/review_artifact.py` | 81 | `modular-rust-crate` | crates/pool-ops | RCP-08, RCP-13 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Also converges into the unified configurable reviewer listener (RCP-13). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). Verified Rust CLI parity achieved by `tix pool review-artifact` in pcr-03-native-pool-hourly-cli; retained solely because project-routing-listener.py, install-retained-admission.py, and preflight-review-artifact.py import or copy it. |
 | `integrations/native-pool/reviewer_registration.py` | 111 | `modular-rust-crate` | crates/pool-ops | RCP-08, RCP-13 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Also converges into the unified configurable reviewer listener (RCP-13). Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `integrations/native-pool/scheduler_guard.py` | 101 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 | `integrations/native-pool/slot2_operator.py` | 396 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
-| `integrations/native-pool/slot2_qualification.py` | 478 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Imported at runtime by integrations/native-pool/slot2_operator.py and documented for pool host execution; migrate custody fence qualification logic to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
+| `integrations/native-pool/slot2_qualification.py` | 478 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Imported at runtime by integrations/native-pool/slot2_operator.py and documented for pool host execution; migrate custody fence qualification logic to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). Verified Rust CLI parity achieved by `tix pool slot2 qualify` (replacing full_guardian_observe_not_implemented) in pcr-03-native-pool-hourly-cli; retained solely because integrations/native-pool/slot2_operator.py and qa/test_native_pool_slot2_operator.py import it directly. |
 | `integrations/native-pool/slot_capacity.py` | 426 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Retained pending full Rust CLI parity in pcr-03-native-pool-hourly-cli (plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742). |
 
 ### `integrations/queue-watcher` (2 files)

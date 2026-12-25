@@ -144,7 +144,8 @@ tx:hourlyVerifierWatchdog a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/cron-check.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/supervision.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/watchdog-crontab.py> ;
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/hourly_watchdog.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/pool_cmd.rs> ;
     tx:partOf tx:hourlyBuildSupervision ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_watchdog.py> .
 
@@ -901,8 +902,11 @@ tx:reviewHistoricalNativeActivity a tx:Capability ;
     tx:partOf tx:boundHostActivity ;
     rdfs:seeAlso tx:recoverNativeSlotAfterDetachedHold, tx:historicalNativeActivityReviewChange,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/historical-activity-review.md> ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/historical_activity_review.py> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_historical_activity_review.py> .
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/historical_activity_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/pool_cmd.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_historical_activity_review.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/tests/pool_ops_pcr03.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/pool_cli_parity.rs> .
 
 tx:nativePoolQuickStart a tx:Capability ;
     rdfs:label "Start the first supervised worker for a ready tix" ;

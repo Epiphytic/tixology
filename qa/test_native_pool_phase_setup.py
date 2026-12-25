@@ -10,17 +10,35 @@ import tempfile
 import unittest
 
 REPO = Path(__file__).resolve().parents[1]
-SETUP = REPO / "deploy/native-pool/setup-phase.py"
 LISTENER_SOURCE = Path(os.environ["NATIVE_POOL_LISTENER_SOURCE"])
 MONITOR = "a" * 64
 REPOSITORY_PROPOSER = "b" * 64
+
+
+def _tix_binary():
+    for key in ("TIX_BIN", "TIXOLOGY_TEST_BIN"):
+        value = os.environ.get(key)
+        if value:
+            path = Path(value).resolve()
+            if path.is_file():
+                return str(path)
+            raise FileNotFoundError(f"{key} does not exist: {path}")
+    target_root = Path(os.environ.get("CARGO_TARGET_DIR") or (REPO / "target"))
+    for profile in ("debug", "release"):
+        candidate = target_root / profile / "tix"
+        if candidate.is_file():
+            return str(candidate.resolve())
+    raise FileNotFoundError("tix binary not found; set TIX_BIN or build crates/cli --bin tix")
+
+
+TIX = _tix_binary()
 
 
 class PhaseSetupTests(unittest.TestCase):
     def test_first_install_enrolls_monitor_and_runs_intake_checks(self):
         with tempfile.TemporaryDirectory() as directory:
             review_root = Path(directory) / "review"
-            command = [sys.executable, str(SETUP), str(review_root), str(LISTENER_SOURCE), MONITOR]
+            command = [TIX, "pool", "custody", "setup-phase", str(review_root), str(LISTENER_SOURCE), MONITOR]
             review_root.mkdir()
             proposer = review_root / "repository-proposer"
             proposer.write_text(REPOSITORY_PROPOSER + "\n")
@@ -62,7 +80,7 @@ class PhaseSetupTests(unittest.TestCase):
                     (review_root / "repository-proposer").write_text(value)
                 original = set(review_root.iterdir())
                 run = subprocess.run(
-                    [sys.executable, str(SETUP), str(review_root), str(LISTENER_SOURCE), MONITOR],
+                    [TIX, "pool", "custody", "setup-phase", str(review_root), str(LISTENER_SOURCE), MONITOR],
                     capture_output=True,
                     text=True,
                 )
@@ -86,7 +104,7 @@ class PhaseSetupTests(unittest.TestCase):
             config.write_text("[]\n")
 
             run = subprocess.run(
-                [sys.executable, str(SETUP), str(review_root), str(source), MONITOR],
+                [TIX, "pool", "custody", "setup-phase", str(review_root), str(source), MONITOR],
                 capture_output=True,
             )
             self.assertNotEqual(run.returncode, 0)

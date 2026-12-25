@@ -197,9 +197,9 @@ tx:nativePoolTixProposalRecheck a tx:Capability ;
         tx:phasedCoordinatorGuidance,
         tx:workflowQueueWatches ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/enroll-monitor.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/reviewer-intake.patch>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/setup-phase.py> ;
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/custody_setup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/pool_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/reviewer-intake.patch> ;
     tx:partOf tx:reviewedProposals ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_listener.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_phase_setup.py>,

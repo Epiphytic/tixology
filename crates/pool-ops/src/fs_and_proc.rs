@@ -3,9 +3,12 @@
 //! draining for `tixology-pool-ops`.
 
 use std::{
+    collections::BTreeMap,
+    ffi::CString,
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::{
+        ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
         io::AsRawFd,
         process::CommandExt,
@@ -35,12 +38,99 @@ pub fn now_unix_secs() -> f64 {
         .as_secs_f64()
 }
 
+pub fn is_hex_lower(s: &str, len: usize) -> bool {
+    s.len() == len && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 pub fn is_sha256_hex(s: &str) -> bool {
-    s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    is_hex_lower(s, 64)
 }
 
 pub fn is_git_sha_hex(s: &str) -> bool {
-    s.len() == 40 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    is_hex_lower(s, 40)
+}
+
+/// Encode a JSON string with Python's default `ensure_ascii=True` escaping.
+pub fn write_ensure_ascii_string(s: &str, out: &mut String) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c if (c as u32) <= 0x7f => out.push(c),
+            c if (c as u32) <= 0xffff => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => {
+                let mut buf = [0u16; 2];
+                for unit in c.encode_utf16(&mut buf) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+        }
+    }
+    out.push('"');
+}
+
+fn write_py_json(value: &Value, item_sep: &str, kv_sep: &str, out: &mut String) {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => out.push_str(&n.to_string()),
+        Value::String(s) => write_ensure_ascii_string(s, out),
+        Value::Array(items) => {
+            out.push('[');
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push_str(item_sep);
+                }
+                write_py_json(item, item_sep, kv_sep, out);
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            out.push('{');
+            let sorted: BTreeMap<&str, &Value> = map.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            for (idx, (k, v)) in sorted.into_iter().enumerate() {
+                if idx > 0 {
+                    out.push_str(item_sep);
+                }
+                write_ensure_ascii_string(k, out);
+                out.push_str(kv_sep);
+                write_py_json(v, item_sep, kv_sep, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// Encode JSON matching Python `json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)`.
+pub fn encode_py_canonical_json(value: &Value) -> String {
+    let mut out = String::new();
+    write_py_json(value, ",", ":", &mut out);
+    out
+}
+
+/// Encode JSON matching Python `json.dumps(value, sort_keys=True, ensure_ascii=True)` (default separators `", "` and `": "`).
+pub fn encode_py_default_json(value: &Value) -> String {
+    let mut out = String::new();
+    write_py_json(value, ", ", ": ", &mut out);
+    out
+}
+
+/// Encode JSON matching Python `held_alias_policy.encode(value)` (`json.dumps(value, sort_keys=True).encode() + b"\n"`).
+pub fn encode_py_default_json_line(value: &Value) -> Vec<u8> {
+    let mut s = encode_py_default_json(value);
+    s.push('\n');
+    s.into_bytes()
+}
+
+pub fn sha256_py_json(value: &Value) -> String {
+    sha256_hex(encode_py_canonical_json(value).as_bytes())
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -164,6 +254,41 @@ pub fn atomic_write_private(path: &Path, bytes: &[u8], mode: u32) -> PoolResult<
     Ok(())
 }
 
+/// Atomically publish `bytes` to `path` with `mode`, failing without modifying
+/// `path` if it already exists (matching Python `held_alias_policy.publish`).
+pub fn publish_exclusive(path: &Path, bytes: &[u8], mode: u32) -> PoolResult<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| PoolOpsError::new("insecure_path", "file path has no parent"))?;
+    let mut tmp = NamedTempFile::new_in(parent)?;
+    let tmp_path = tmp.path().to_path_buf();
+    fs::set_permissions(&tmp_path, fs::Permissions::from_mode(mode))?;
+    {
+        let f = tmp.as_file_mut();
+        f.write_all(bytes)?;
+        f.flush()?;
+        f.sync_all()?;
+    }
+    let src = CString::new(tmp_path.as_os_str().as_bytes())
+        .map_err(|_| PoolOpsError::new("insecure_path", "invalid temp path"))?;
+    let dst = CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| PoolOpsError::new("insecure_path", "invalid target path"))?;
+    let rc = unsafe { libc::link(src.as_ptr(), dst.as_ptr()) };
+    if rc != 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::EEXIST) {
+            return Err(PoolOpsError::new(
+                "already_exists",
+                "output path already exists",
+            ));
+        }
+        return Err(err.into());
+    }
+    let _ = tmp.close();
+    fsync_dir(parent)?;
+    Ok(())
+}
+
 pub struct FileLock {
     _file: File,
 }
@@ -176,6 +301,64 @@ pub fn flock_exclusive_nonblocking(path: &Path) -> PoolResult<FileLock> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
     let file = opts.open(path)?;
+    let meta = file.metadata()?;
+    if !meta.file_type().is_file()
+        || meta.uid() != current_uid()
+        || meta.nlink() != 1
+        || meta.mode() & 0o022 != 0
+    {
+        return Err(PoolOpsError::new("insecure_path", "invalid lock file"));
+    }
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc != 0 {
+        return Err(PoolOpsError::new("busy", "lock held by another process"));
+    }
+    Ok(FileLock { _file: file })
+}
+
+/// Acquire a blocking exclusive lock (creating the lock file if missing).
+pub fn flock_blocking(path: &Path) -> PoolResult<FileLock> {
+    let mut opts = OpenOptions::new();
+    opts.read(true)
+        .write(true)
+        .create(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    let file = opts.open(path)?;
+    let meta = file.metadata()?;
+    if !meta.file_type().is_file()
+        || meta.uid() != current_uid()
+        || meta.nlink() != 1
+        || meta.mode() & 0o022 != 0
+    {
+        return Err(PoolOpsError::new("insecure_path", "invalid lock file"));
+    }
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+    if rc != 0 {
+        return Err(PoolOpsError::new("io_error", "failed to acquire lock"));
+    }
+    Ok(FileLock { _file: file })
+}
+
+/// Open an existing regular single-link lock file without creating it and take
+/// a non-blocking exclusive flock.
+pub fn open_existing_flock_nonblocking(path: &Path) -> PoolResult<FileLock> {
+    if !path.is_absolute() {
+        return Err(PoolOpsError::new(
+            "insecure_path",
+            "lock path must be absolute",
+        ));
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC);
+    let file = opts.open(path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            PoolOpsError::new("not_found", "lock file missing")
+        } else {
+            PoolOpsError::new("insecure_path", "cannot safely open lock file")
+        }
+    })?;
     let meta = file.metadata()?;
     if !meta.file_type().is_file()
         || meta.uid() != current_uid()
@@ -239,18 +422,49 @@ pub fn run_with_deadline(
     cwd: Option<&Path>,
     timeout: Duration,
 ) -> PoolResult<ProcessOutput> {
+    run_with_deadline_env(program, args, cwd, None, false, None, timeout)
+}
+
+pub fn run_with_deadline_env(
+    program: &str,
+    args: &[String],
+    cwd: Option<&Path>,
+    env: Option<&BTreeMap<String, String>>,
+    clear_env: bool,
+    stdin_bytes: Option<&[u8]>,
+    timeout: Duration,
+) -> PoolResult<ProcessOutput> {
     let mut cmd = Command::new(program);
     cmd.args(args)
-        .stdin(Stdio::null())
+        .stdin(if stdin_bytes.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0);
     if let Some(d) = cwd {
         cmd.current_dir(d);
     }
+    if clear_env {
+        cmd.env_clear();
+    }
+    if let Some(vars) = env {
+        cmd.envs(vars);
+    }
     let mut child = cmd
         .spawn()
         .map_err(|_| PoolOpsError::new("subprocess_failed", "failed to spawn subprocess"))?;
+    if let Some(payload) = stdin_bytes
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        let owned = payload.to_vec();
+        thread::spawn(move || {
+            let _ = stdin.write_all(&owned);
+            let _ = stdin.flush();
+        });
+    }
     let pgid = child.id() as i32;
     let out_acc = Arc::new(Mutex::new(Vec::new()));
     let err_acc = Arc::new(Mutex::new(Vec::new()));

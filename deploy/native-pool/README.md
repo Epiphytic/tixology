@@ -15,12 +15,13 @@ repository proposer's 64-digit lowercase hexadecimal public key. Set
 command as the owner of the reviewer directory.
 
 ```sh
-python3 deploy/native-pool/setup-phase.py "$REVIEW_ROOT" "$LISTENER_SOURCE" "$MONITOR_PUBLIC_KEY"
+tix pool custody setup-phase "$REVIEW_ROOT" "$LISTENER_SOURCE" "$MONITOR_PUBLIC_KEY"
 ```
 
 Setup checks the `repository-proposer` file before it changes any files.
-Setup applies the intake patch to the listener. It calls `enroll-monitor.py`
-to add a scoped entry to `tix/approved-external-proposers.json`. It puts the
+Setup applies the intake patch to the listener. It adds a scoped entry for the
+monitor public key to `tix/approved-external-proposers.json`. Use
+`tix pool custody enroll-monitor` for standalone enrollment. It puts the
 patched file at `$REVIEW_ROOT/listener.py` after enrollment. You can run the
 same setup command again. Use the existing reviewer launcher after setup.
 

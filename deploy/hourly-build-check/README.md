@@ -270,7 +270,7 @@ check, it waits until the retry time. It uses `launchctl kickstart` without
    there is no watchdog entry.
 
    ```sh
-   /usr/bin/python3 -B deploy/hourly-build-check/watchdog-crontab.py \
+   tix pool hourly watchdog-crontab \
      upgrade "$watchdog_command" < "$before" > "$candidate"
    ```
 
@@ -283,7 +283,7 @@ For restore, save the current crontab to a private file. Use the copy
 from before the change as `$before`.
 
 ```sh
-/usr/bin/python3 -B deploy/hourly-build-check/watchdog-crontab.py \
+tix pool hourly watchdog-crontab \
   restore "$watchdog_command" --previous "$before" < "$current" > "$candidate"
 ```
 
