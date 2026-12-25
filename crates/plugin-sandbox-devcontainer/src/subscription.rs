@@ -1,7 +1,9 @@
 //! Subscription pilot placement composition, isolated runner argv,
 //! error classification, and slot lock offset derivation.
-//! Mirrors `.devcontainer/tix-worker/subscription.py` and reuses
+//! Native replacement for the retired `.devcontainer/tix-worker/subscription.py` and reuses
 //! `tixology_config_core::placement::admit_local_placement`.
+
+use std::collections::BTreeMap;
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -223,34 +225,202 @@ pub fn compute_task_slot_offset(tenant: &str, task: &str) -> u64 {
 }
 
 pub fn validate_rust_module_path(path: &str) -> Result<(), PluginError> {
-    let Some(rest) = path.strip_prefix("crates/") else {
-        return Err(PluginError::new(
+    let invalid = || {
+        PluginError::new(
             PluginErrorKind::InvalidConfig,
             "invalid_rust_module_path",
-            "select a Rust module under crates/",
-        ));
+            "select a Rust module under crates",
+        )
     };
-    if !rest.ends_with(".rs") {
-        return Err(PluginError::new(
-            PluginErrorKind::InvalidConfig,
-            "invalid_rust_module_path",
-            "Rust module path must end with .rs",
-        ));
+    let Some(rest) = path.strip_prefix("crates/") else {
+        return Err(invalid());
+    };
+    let Some(stem_path) = rest.strip_suffix(".rs") else {
+        return Err(invalid());
+    };
+    let segs: Vec<&str> = stem_path.split('/').collect();
+    if segs.len() < 2 {
+        return Err(invalid());
     }
-    let valid = rest.split('/').all(|seg| {
+    let is_ident = |seg: &str| {
         !seg.is_empty()
-            && seg != "."
-            && seg != ".."
             && seg
                 .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-    });
-    if !valid {
-        return Err(PluginError::new(
-            PluginErrorKind::InvalidConfig,
-            "invalid_rust_module_path",
-            "Rust module path contains invalid segments",
-        ));
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    };
+    if !segs.into_iter().all(is_ident) {
+        return Err(invalid());
     }
     Ok(())
+}
+
+/// Default isolated runner configuration matching `.devcontainer/tix-worker/subscription.py::runner`.
+pub fn default_isolated_runner_config() -> DevcontainerResolvedConfig {
+    DevcontainerResolvedConfig {
+        image_digest: "sha256:placeholder".to_owned(),
+        network: Some("none".to_owned()),
+        memory: Some("2g".to_owned()),
+        cpus: Some(2.0),
+        pids_limit: Some(128),
+        profile: None,
+    }
+}
+
+/// Validate a Python module filename matching `^[a-zA-Z_][a-zA-Z0-9_]*\.py$`.
+pub fn validate_module_filename(name: &str) -> Result<(), PluginError> {
+    let invalid = || {
+        PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_module",
+            "invalid module",
+        )
+    };
+    let Some(stem) = name.strip_suffix(".py") else {
+        return Err(invalid());
+    };
+    let bytes = stem.as_bytes();
+    if bytes.is_empty()
+        || !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_')
+        || !bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+/// Validate a model identifier matching `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$`.
+pub fn validate_model_id(model: &str) -> Result<(), PluginError> {
+    let bytes = model.as_bytes();
+    if (1..=80).contains(&bytes.len())
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'.' | b'_' | b'-'))
+    {
+        Ok(())
+    } else {
+        Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_model",
+            "invalid model",
+        ))
+    }
+}
+
+/// Validate a trusted SSH alias matching `^[a-zA-Z][a-zA-Z0-9-]{0,62}$`.
+pub fn validate_ssh_alias(host: &str) -> Result<(), PluginError> {
+    let bytes = host.as_bytes();
+    if (1..=63).contains(&bytes.len())
+        && bytes[0].is_ascii_alphabetic()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+    {
+        Ok(())
+    } else {
+        Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_ssh_alias",
+            "expected trusted SSH alias",
+        ))
+    }
+}
+
+/// Build an uncompressed POSIX ustar archive matching Python `tarfile.open(mode="w")`
+/// with default `TarInfo(name)` fields (`mode=0644`, `uid=0`, `gid=0`, `mtime=0`,
+/// `RECORDSIZE=10240`).
+pub fn build_ustar_archive(entries: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, PluginError> {
+    const BLOCK: usize = 512;
+    const RECORD: usize = 10_240;
+    let mut out = Vec::new();
+    for (name, data) in entries {
+        if name.is_empty() || name.len() > 100 || name.contains('\0') {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_archive_entry",
+                "invalid archive entry name",
+            ));
+        }
+        let mut header = [0u8; BLOCK];
+        header[..name.len()].copy_from_slice(name.as_bytes());
+        header[100..108].copy_from_slice(b"0000644\0");
+        header[108..116].copy_from_slice(b"0000000\0");
+        header[116..124].copy_from_slice(b"0000000\0");
+        let size_field = format!("{:011o}\0", data.len());
+        if size_field.len() != 12 {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_archive_entry",
+                "archive entry exceeds ustar size limit",
+            ));
+        }
+        header[124..136].copy_from_slice(size_field.as_bytes());
+        header[136..148].copy_from_slice(b"00000000000\0");
+        header[148..156].copy_from_slice(b"        ");
+        header[156] = b'0';
+        header[257..263].copy_from_slice(b"ustar\0");
+        header[263..265].copy_from_slice(b"00");
+        let sum: u32 = header.iter().map(|&b| u32::from(b)).sum();
+        let chksum = format!("{sum:06o}\0 ");
+        header[148..156].copy_from_slice(chksum.as_bytes());
+        out.extend_from_slice(&header);
+        out.extend_from_slice(data);
+        let rem = data.len() % BLOCK;
+        if rem != 0 {
+            out.resize(out.len() + (BLOCK - rem), 0);
+        }
+    }
+    // Two 512-byte EOF blocks, then pad to next multiple of 10,240 bytes.
+    out.resize(out.len() + 2 * BLOCK, 0);
+    let rec_rem = out.len() % RECORD;
+    if rec_rem != 0 {
+        out.resize(out.len() + (RECORD - rec_rem), 0);
+    }
+    Ok(out)
+}
+
+/// Join argv into a POSIX shell command string matching Python `shlex.join`.
+pub fn shlex_join(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| shlex_quote(arg))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn shlex_quote(s: &str) -> String {
+    if s.is_empty() {
+        return "''".to_owned();
+    }
+    let safe = |b: u8| {
+        b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'%' | b'@' | b'+' | b'=' | b':' | b',' | b'.' | b'/' | b'-' | b'_'
+            )
+    };
+    if s.bytes().all(safe) {
+        return s.to_owned();
+    }
+    format!("'{}'", s.replace('\'', "'\"'\"'"))
+}
+
+/// Recovery guidance strings matching `.devcontainer/tix-worker/subscription.py`.
+pub fn public_reason_guidance(reason: &str) -> &'static str {
+    match reason {
+        "claim_recheck_failed" => "Outcome unknown. Discard the result and check the live claim.",
+        "ssh_unavailable" => {
+            "Check SSH connectivity and worker cleanup before retrying. Outcome unknown."
+        }
+        "timeout" => "Check worker and provider inventory before retrying. Outcome unknown.",
+        "worker_failed" => "Inspect the worker and reproduce the tests locally before retrying.",
+        "receipt_invalid" => {
+            "Check the result pin, helper version and image. Keep verification enabled."
+        }
+        "helper_failed" | "helper_timeout" | "helper_interrupted" => {
+            "Outcome unknown. Check provider inventory before retrying."
+        }
+        _ => "",
+    }
 }

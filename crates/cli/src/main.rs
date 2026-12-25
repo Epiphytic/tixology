@@ -476,6 +476,12 @@ enum Command {
     /// Native pool roster, held-alias, scheduler-guard, Slot 2, supervision, reconciliation, and custody controls
     #[command(subcommand)]
     Pool(tixology_cli::pool_cmd::PoolCommand),
+    /// Cloudflare credential onboarding, discovery, and write-budget monitoring
+    #[command(subcommand)]
+    Cloudflare(tixology_cli::cloudflare_cmd::CloudflareCommand),
+    /// DevContainer subscription pilot, receipts, native harness turns, and placement checks
+    #[command(subcommand)]
+    Devcontainer(tixology_cli::devcontainer_cmd::DevcontainerCommand),
     /// Show effective signing scope and a verified assignment when available
     Context(agent::AssignmentArgs),
     /// Read the bound assignment or a tix selected by explicit ID
@@ -1461,6 +1467,8 @@ impl Command {
             | Self::Turn(_)
             | Self::Ontology(_)
             | Self::Pool(_)
+            | Self::Cloudflare(_)
+            | Self::Devcontainer(_)
             | Self::Workflow(
                 WorkflowCommand::Catalog(_)
                 | WorkflowCommand::Validate { .. }
@@ -2587,6 +2595,28 @@ fn main() -> ExitCode {
         };
     }
     if let Command::Pool(command) = &options.command {
+        return match command.execute() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                if !error.is_empty() {
+                    eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                }
+                ExitCode::from(code)
+            }
+        };
+    }
+    if let Command::Cloudflare(command) = &options.command {
+        return match command.execute() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                if !error.is_empty() {
+                    eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                }
+                ExitCode::from(code)
+            }
+        };
+    }
+    if let Command::Devcontainer(command) = &options.command {
         return match command.execute() {
             Ok(()) => ExitCode::SUCCESS,
             Err((code, error)) => {

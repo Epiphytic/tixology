@@ -1,8 +1,11 @@
 //! SSH worker receipt statement building and framing validation.
-//! Mirrors `.devcontainer/tix-worker/receipt.py`.
+//! Native replacement for the retired `.devcontainer/tix-worker/receipt.py`.
+
+use std::collections::BTreeMap;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tixology_plugin_sdk::{PluginError, PluginErrorKind};
 
@@ -37,6 +40,67 @@ fn is_hex64(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+fn encode_json_ensure_ascii(s: &str, out: &mut String) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c if c.is_ascii() => out.push(c),
+            c => {
+                let mut buf = [0u16; 2];
+                for unit in c.encode_utf16(&mut buf) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+        }
+    }
+    out.push('"');
+}
+
+fn write_canonical_value(value: &Value, out: &mut String) {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => out.push_str(&n.to_string()),
+        Value::String(s) => encode_json_ensure_ascii(s, out),
+        Value::Array(arr) => {
+            out.push('[');
+            for (i, item) in arr.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_canonical_value(item, out);
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            let sorted: BTreeMap<&str, &Value> = map.iter().map(|(k, v)| (k.as_str(), v)).collect();
+            out.push('{');
+            for (i, (k, v)) in sorted.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                encode_json_ensure_ascii(k, out);
+                out.push(':');
+                write_canonical_value(v, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// Encode `value` as canonical JSON matching Python
+/// `json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True)`.
+/// Independent of `serde_json/preserve_order`.
 pub fn canonical_json<T: Serialize>(value: &T) -> Result<Vec<u8>, PluginError> {
     let val = serde_json::to_value(value).map_err(|_| {
         PluginError::new(
@@ -45,11 +109,57 @@ pub fn canonical_json<T: Serialize>(value: &T) -> Result<Vec<u8>, PluginError> {
             "failed to serialize receipt payload",
         )
     })?;
-    serde_json::to_vec(&val).map_err(|_| {
+    let mut out = String::new();
+    write_canonical_value(&val, &mut out);
+    Ok(out.into_bytes())
+}
+
+pub const RECEIPT_CONTEXT_FIELDS: &[&str] = &[
+    "tenant",
+    "user",
+    "task",
+    "generation",
+    "revision",
+    "expires",
+    "provider",
+    "model",
+];
+
+/// Compute SHA-256 over the canonical JSON of the 8 receipt context fields
+/// from an operator policy object.
+pub fn compute_receipt_context_sha256(
+    policy: &serde_json::Map<String, Value>,
+) -> Result<String, PluginError> {
+    let mut ctx: BTreeMap<&str, &Value> = BTreeMap::new();
+    for field in RECEIPT_CONTEXT_FIELDS {
+        let val = policy.get(*field).ok_or_else(|| {
+            PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "missing_receipt_context",
+                format!("policy is missing receipt context field '{field}'"),
+            )
+        })?;
+        ctx.insert(field, val);
+    }
+    let bytes = canonical_json(&ctx)?;
+    Ok(sha256_hex(&bytes))
+}
+
+/// Format the canonical receipt JSON envelope `{signature, statement}`.
+pub fn format_receipt_envelope(
+    statement: &ReceiptStatement,
+    signature_ascii: &str,
+) -> Result<String, PluginError> {
+    let env = serde_json::json!({
+        "statement": statement,
+        "signature": signature_ascii,
+    });
+    let bytes = canonical_json(&env)?;
+    String::from_utf8(bytes).map_err(|_| {
         PluginError::new(
             PluginErrorKind::InvalidConfig,
             "receipt_serialize_error",
-            "failed to encode canonical receipt JSON",
+            "receipt envelope is not valid UTF-8",
         )
     })
 }

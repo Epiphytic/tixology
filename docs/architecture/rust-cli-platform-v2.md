@@ -12,15 +12,16 @@ This design builds directly on commit `0890262254ee75326bd3cd847255fb1b216b4a2e`
 
 The complete audit of all **210** tracked non-QA Python files (**63,463** lines at RCP-01 baseline `0890262254ee75326bd3cd847255fb1b216b4a2e`; **63,604** lines at RCP-11 PR base `641a2bb01249ed08c7d2b79ce225f72f00a9109d`) is in [python-migration-inventory.md](python-migration-inventory.md) and [python-migration-inventory.json](python-migration-inventory.json).
 In `RCP-11`, **1** Python script with verified full Rust CLI parity (`integrations/agent-turn/scripts/ontology-merge-preview.py`, **153** lines, replaced by `tix ontology merge-preview` with `qa/test_ontology_merge_preview.py` passing 9/9 verbatim) was retired, leaving **209** tracked non-QA Python files (**63,451** lines; -1 file / -153 lines vs. `641a2bb0`).
-In `pcr-03-native-pool-hourly-cli`, **6** additional Python scripts (**651** lines: `watchdog-crontab.py`, `enroll-monitor.py`, `setup-phase.py`, `historical_activity_review.py`, `migration_inventory.py`, `migration_stage.py`) were retired after full Rust CLI parity verification, leaving **203** tracked non-QA Python files (**62,800** lines; **7** retired / **804** lines total).
-**94** of those **203** remaining entries are tracked for full Rust CLI parity and future retirement in phase `python-cli-parity-retirement` (`p=90`, gated on `RCP-12`: `pcr-01-release-shadow-ci-cli` 30, `pcr-02-actions-converter-cli` 2, `pcr-03-native-pool-hourly-cli` 44, `pcr-04-cloud-sandbox-cli-wrappers` 18); the other **109** remain for active CI workflows, `deploy.sh`/`setup.sh`, the embedded Codex release selector, active `agent-turn@tixology` hooks, and differential parity harnesses.
+In `pcr-03-native-pool-hourly-cli` (PR #806, merged as `307e6aa36bbf76106de3bc593b5e3f1617f05d7a`), **6** additional Python scripts (**651** lines: `watchdog-crontab.py`, `enroll-monitor.py`, `setup-phase.py`, `historical_activity_review.py`, `migration_inventory.py`, `migration_stage.py`) were retired after full Rust CLI parity verification, leaving **203** tracked non-QA Python files (**62,800** lines; **7** retired / **804** lines total).
+In `pcr-04-cloud-sandbox-cli-wrappers`, **14** additional Python scripts and tests (**2,240** lines) were retired after exposing hardened `tix cloudflare` and `tix devcontainer` CLI subcommands (with `.devcontainer/tix-worker/test_harness.py` retained at **166** lines of pure `harness.py` unit tests while `harness.py` stays on disk for `retrospective_review.py`), leaving **189** tracked non-QA Python files (**60,449** lines; **21** retired / **3,044** lines total).
+**76** of those **189** remaining entries are tracked for future parity retirement in phase `python-cli-parity-retirement` (`p=90`, gated on `RCP-12`: `pcr-01-release-shadow-ci-cli` 30, `pcr-02-actions-converter-cli` 2, `pcr-03-native-pool-hourly-cli` 44, `pcr-04-cloud-sandbox-cli-wrappers` 0); the other **113** remain for active CI workflows, `deploy.sh`/`setup.sh`, the embedded Codex release selector, active `agent-turn@tixology` hooks, and differential parity harnesses.
 
-| Classification | Baseline (`08902622`) | Remaining (`pcr-03`) | Migration target |
+| Classification | Baseline (`08902622`) | Remaining (`pcr-04`) | Migration target |
 | --- | ---: | ---: | --- |
-| `modular-rust-crate` | 139 | 132 | Native Rust crates behind thin CLI entrypoints (remaining files back live CI, hooks, deploy, runbooks, QA suites, or await `pcr-01`..`pcr-04` parity) |
-| `wasm-shared-crate` | 7 | 7 | Pure crates compiled for native CLI and `crates/dashboard-web` (native host IO split to Layer 2) |
+| `modular-rust-crate` | 139 | 127 | Native Rust crates behind thin CLI entrypoints (remaining files back live CI, hooks, deploy, runbooks, QA suites, or await `pcr-01`..`pcr-03` parity) |
+| `wasm-shared-crate` | 7 | 6 | Pure crates compiled for native CLI and `crates/dashboard-web` (native host IO split to Layer 2) |
 | `external-schema-config` | 0 | 0 | Pure versioned JSON or TOML schema data (no Python file is data-only; executable files pair schemas under `modular-rust-crate`) |
-| `test-only-harness` | 64 | 64 | Tests, fixtures, vector generators, and offline checks (never production runtime) |
+| `test-only-harness` | 64 | 56 | Tests, fixtures, vector generators, and offline checks (never production runtime) |
 
 The phase definitions are recorded in [rust-cli-platform-phase.json](../plans/rust-cli-platform-phase.json) (covering `RCP-01`..`RCP-12`); `RCP-13` was tracked separately as ticket `plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33`.
 `RCP-01` through `RCP-13` are shipped. `RCP-12` completes the final ontology reconciliation, Lean 4 drift audit, and phase closeout.
@@ -455,9 +456,9 @@ All 12 plugins pass `tix plugin validate --require-enabled` and strict `workflow
 
 - Baseline (`08902622`): 210 tracked non-QA `.py` files / 63,463 lines (63,604 lines at `641a2bb0`).
 - Retired in `RCP-11`: 1 verified script (`integrations/agent-turn/scripts/ontology-merge-preview.py`, 153 lines).
-- Remaining: **209 files / 63,451 lines** (`138 modular-rust-crate`, `7 wasm-shared-crate`, `0 external-schema-config`, `64 test-only-harness`):
-  - **100 files** tracked in follow-up phase `python-cli-parity-retirement` (`p=90`, gated on `RCP-12`): `pcr-01-release-shadow-ci-cli` (30), `pcr-02-actions-converter-cli` (2), `pcr-03-native-pool-hourly-cli` (50), and `pcr-04-cloud-sandbox-cli-wrappers` (18).
-  - **109 files** retained for active CI workflows, `deploy.sh`/`setup.sh`, embedded Codex release selection, active `agent-turn@tixology` hooks, and differential parity or test-only harnesses.
+- Retired in `pcr-03` (PR #806, `307e6aa3`): 6 verified scripts (651 lines).
+- Retired in `pcr-04`: 14 verified scripts and tests (2,240 lines; `test_harness.py` retained at 166 lines of pure `harness.py` tests).
+- Remaining: **189 files / 60,449 lines** (`127 modular-rust-crate`, `6 wasm-shared-crate`, `0 external-schema-config`, `56 test-only-harness`).
 
 ## 11. Verification
 

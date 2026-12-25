@@ -969,3 +969,312 @@ pub fn parse_agy_stream_proposal(raw: &[u8]) -> Result<Vec<u8>, PluginError> {
     }
     Ok(answer)
 }
+
+pub const AGY_ORCHESTRATOR_MODEL: &str = "gemini-pro-orchestrator-neon";
+
+/// Validate a Claude Opus model selection (`opus` or `claude-opus-<digits>[-<digits>]*`)
+/// matching `.devcontainer/tix-worker/harness.py`.
+pub fn validate_claude_opus_model(model: &str) -> Result<(), PluginError> {
+    let invalid = || {
+        PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "missing_model",
+            "expected opus or an exact claude-opus-* model identifier",
+        )
+    };
+    if model == "opus" {
+        return Ok(());
+    }
+    let Some(rest) = model.strip_prefix("claude-opus-") else {
+        return Err(invalid());
+    };
+    let valid = !rest.is_empty()
+        && rest
+            .split('-')
+            .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()));
+    if valid { Ok(()) } else { Err(invalid()) }
+}
+
+/// Validate an Antigravity readiness model (`gemini-pro-orchestrator-neon` or
+/// `gemini-4-neon-(low|medium|high|xhigh)`) matching `.devcontainer/tix-worker/harness.py`.
+pub fn validate_agy_readiness_model(model: &str) -> Result<(), PluginError> {
+    if model == AGY_ORCHESTRATOR_MODEL
+        || matches!(
+            model,
+            "gemini-4-neon-low"
+                | "gemini-4-neon-medium"
+                | "gemini-4-neon-high"
+                | "gemini-4-neon-xhigh"
+        )
+    {
+        Ok(())
+    } else {
+        Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "missing_model",
+            "expected gemini-pro-orchestrator-neon or gemini-4-neon-{low,medium,high,xhigh}",
+        ))
+    }
+}
+
+/// Execute one isolated native Claude Code turn matching
+/// `.devcontainer/tix-worker/harness.py::claude_turn`.
+pub fn run_claude_native_turn(
+    runner: &dyn ProcessRunner,
+    executable: &str,
+    model: &str,
+    prompt: &[u8],
+    env: &BTreeMap<String, String>,
+) -> Result<Vec<u8>, PluginError> {
+    validate_claude_opus_model(model)?;
+    let cwd = tempfile::tempdir().map_err(|_| {
+        PluginError::new(
+            PluginErrorKind::PreflightFailed,
+            "login_required",
+            "failed to create isolated temporary working directory",
+        )
+    })?;
+    let timeout = Duration::from_secs(90);
+
+    let mut auth_spec = ProcessSpec::new(executable, timeout)
+        .args(["auth", "status", "--json"])
+        .clear_env(true)
+        .cwd(cwd.path());
+    auth_spec.env = env.clone();
+    let auth_out = runner.run(&auth_spec).map_err(|err| {
+        if err.code == "process_interrupted" {
+            return err;
+        }
+        PluginError::new(
+            PluginErrorKind::PreflightFailed,
+            "login_required",
+            "Claude Code authentication status check failed",
+        )
+    })?;
+    let login_err = || {
+        PluginError::new(
+            PluginErrorKind::PreflightFailed,
+            "login_required",
+            "Claude Code requires an active first-party claude.ai session",
+        )
+    };
+    if auth_out.exit_code != 0 {
+        return Err(login_err());
+    }
+    let status: Value = serde_json::from_slice(&auth_out.stdout).map_err(|_| login_err())?;
+    if status.get("loggedIn").and_then(Value::as_bool) != Some(true)
+        || status.get("authMethod").and_then(Value::as_str) != Some("claude.ai")
+        || status.get("apiProvider").and_then(Value::as_str) != Some("firstParty")
+    {
+        return Err(login_err());
+    }
+
+    let mut turn_spec = ProcessSpec::new(executable, timeout)
+        .args([
+            "--safe-mode",
+            "--restricted",
+            "--no-session-persistence",
+            "--strict-mcp-config",
+            "--tools",
+            "",
+            "--model",
+            model,
+            "--output-format",
+            "json",
+            "-p",
+        ])
+        .clear_env(true)
+        .cwd(cwd.path())
+        .stdin_bytes(prompt.to_vec());
+    turn_spec.env = env.clone();
+    let turn_fail = || {
+        PluginError::new(
+            PluginErrorKind::Lifecycle,
+            "turn_failed",
+            "Claude Code native turn failed",
+        )
+    };
+    let turn_out = runner.run(&turn_spec).map_err(|err| {
+        if err.code == "process_interrupted" {
+            return err;
+        }
+        turn_fail()
+    })?;
+    if turn_out.exit_code != 0 {
+        return Err(turn_fail());
+    }
+    let turn: Value = serde_json::from_slice(&turn_out.stdout).map_err(|_| turn_fail())?;
+    let unexpected = || {
+        PluginError::new(
+            PluginErrorKind::Lifecycle,
+            "unexpected_response",
+            "Claude Code returned an unexpected turn payload",
+        )
+    };
+    let usage = turn
+        .get("modelUsage")
+        .and_then(Value::as_object)
+        .ok_or_else(unexpected)?;
+    let answer = turn
+        .get("result")
+        .and_then(Value::as_str)
+        .ok_or_else(unexpected)?;
+    if turn.get("is_error").and_then(Value::as_bool) != Some(false) || usage.len() != 1 {
+        return Err(unexpected());
+    }
+    let actual = usage.keys().next().ok_or_else(unexpected)?;
+    let is_opus_version = actual.strip_prefix("claude-opus-").is_some_and(|rest| {
+        !rest.is_empty()
+            && rest
+                .split('-')
+                .all(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()))
+    });
+    if !is_opus_version || (model != "opus" && model != actual) {
+        return Err(PluginError::new(
+            PluginErrorKind::Lifecycle,
+            "unexpected_model",
+            "Claude Code reported an unexpected model",
+        ));
+    }
+    Ok(answer.trim().as_bytes().to_vec())
+}
+
+/// Run an isolated Antigravity readiness probe inside a fresh temporary
+/// directory matching `.devcontainer/tix-worker/harness.py::neon_ready`.
+pub fn run_agy_readiness_probe(
+    runner: &dyn ProcessRunner,
+    executable: &str,
+    model: &str,
+    env: &BTreeMap<String, String>,
+) -> Result<(), PluginError> {
+    validate_agy_readiness_model(model)?;
+    let probe_err = || {
+        PluginError::new(
+            PluginErrorKind::PreflightFailed,
+            "native_probe_failed",
+            "Antigravity readiness probe failed",
+        )
+    };
+    let cwd = tempfile::tempdir().map_err(|_| probe_err())?;
+    let settings = json!({
+        "modelProvider": "",
+        "useG1Credits": false,
+        "agentMode": "",
+    })
+    .to_string();
+    let mut spec = ProcessSpec::new(executable, Duration::from_secs(60))
+        .args([
+            "--no-server",
+            "--sandbox",
+            "--mode",
+            "plan",
+            "--settings",
+            &settings,
+            "--model",
+            model,
+            "--output-format",
+            "json",
+            "--print-timeout",
+            "45s",
+            "-p",
+            "No tools. Reply with exactly READY.",
+        ])
+        .clear_env(true)
+        .cwd(cwd.path());
+    spec.env = env.clone();
+    let out = runner.run(&spec).map_err(|err| {
+        if err.code == "process_interrupted" {
+            return err;
+        }
+        probe_err()
+    })?;
+    if out.exit_code != 0 {
+        return Err(probe_err());
+    }
+    let payload: Value = serde_json::from_slice(&out.stdout).map_err(|_| probe_err())?;
+    if payload.get("status").and_then(Value::as_str) != Some("SUCCESS")
+        || payload.get("num_turns").and_then(Value::as_u64) != Some(1)
+        || payload
+            .get("response")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            != Some("READY")
+    {
+        return Err(probe_err());
+    }
+    Ok(())
+}
+
+/// Execute one isolated Antigravity Orchestrator proposal turn matching
+/// `.devcontainer/tix-worker/harness.py::orchestrator_turn`.
+pub fn run_agy_orchestrator_turn(
+    runner: &dyn ProcessRunner,
+    executable: &str,
+    model: &str,
+    prompt: &[u8],
+    env: &BTreeMap<String, String>,
+) -> Result<Vec<u8>, PluginError> {
+    if model != AGY_ORCHESTRATOR_MODEL {
+        return Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "missing_model",
+            "only gemini-pro-orchestrator-neon supports proposal turns",
+        ));
+    }
+    let turn_err = || {
+        PluginError::new(
+            PluginErrorKind::Lifecycle,
+            "turn_failed",
+            "Antigravity orchestrator turn failed",
+        )
+    };
+    let prompt_str = std::str::from_utf8(prompt).map_err(|_| turn_err())?;
+    let mut input = serde_json::to_vec(&json!({
+        "event": "user",
+        "message": { "content": prompt_str },
+    }))
+    .map_err(|_| turn_err())?;
+    input.push(b'\n');
+
+    let cwd = tempfile::tempdir().map_err(|_| turn_err())?;
+    let settings = json!({
+        "modelProvider": "",
+        "useG1Credits": false,
+        "agentMode": "",
+    })
+    .to_string();
+    let mut spec = ProcessSpec::new(executable, Duration::from_secs(135))
+        .args([
+            "--no-server",
+            "--sandbox",
+            "--disable-slash-commands",
+            "--mode",
+            "auto",
+            "--settings",
+            &settings,
+            "--model",
+            model,
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--print-timeout",
+            "120s",
+            "-p",
+            "",
+        ])
+        .clear_env(true)
+        .cwd(cwd.path())
+        .stdin_bytes(input);
+    spec.env = env.clone();
+    let out = runner.run(&spec).map_err(|err| {
+        if err.code == "process_interrupted" {
+            return err;
+        }
+        turn_err()
+    })?;
+    if out.exit_code != 0 {
+        return Err(turn_err());
+    }
+    parse_agy_stream_proposal(&out.stdout)
+}

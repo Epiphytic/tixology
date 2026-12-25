@@ -50,18 +50,12 @@ Run these commands from the worktree root.
 
 ```sh
 umask 077
-python3 -B - "$TASK" "$MODEL" "$POLICY" <<'PY'
-import json, sys
-sys.path.insert(0, ".devcontainer/tix-worker")
-from subscription import claim
-record = claim(sys.argv[1])
-with open(sys.argv[3], "x") as out:
-    json.dump(dict(record, provider="codex", model=sys.argv[2], host="local", capacity=1), out)
-PY
+tix devcontainer prepare-policy \
+  --ticket "$TASK" --model "$MODEL" --provider codex --policy "$POLICY"
 ```
 
 For Claude Code, set MODEL to `opus` or an exact Opus model ID such as
-`claude-opus-5-6` and change the example to `provider="claude"` before running it.
+`claude-opus-5-6` and pass `--provider claude` to `tix devcontainer prepare-policy`.
 Use the native first-party login in the operator's home directory.
 The pilot runs in a temporary directory with only HOME, USER and PATH.
 The CLI manages renewal. If you see `login_required`, sign in locally again.
@@ -85,7 +79,7 @@ The policy identifies the Tix signer. It does not verify the provider account ow
 
 ```sh
 pilot() {
-  python3 -B .devcontainer/tix-worker/subscription.py \
+  tix devcontainer subscription \
     --ticket "$TASK" --model "$MODEL" --policy "$POLICY" "$@"
 }
 pilot --preflight
@@ -96,7 +90,7 @@ Each check uses a real subscription turn.
 To request a proposal, specify the files in this directory.
 
 ```sh
-pilot --propose 'Add a regression test for an expired lease.' placement.py test_placement.py
+pilot --propose 'Add a regression test for a logged-out session.' harness.py test_harness.py
 ```
 
 Review the output before you edit a file. The pilot does not apply the proposal.
@@ -111,7 +105,7 @@ The remote command has no model login. It receives a tar archive of the named mo
 
 ```sh
 pilot --host "$HOST_ALIAS" --ssh-config "$SSH_CONFIG" --image "$IMAGE" \
-  placement.py subscription.py test_placement.py test_subscription.py
+  harness.py test_harness.py
 ```
 
 The command runs the preflight again.
@@ -124,11 +118,10 @@ The operator must verify host cleanup and arrange independent review.
 
 ## Require a signed container result
 
-Use a dedicated trusted worker account. Install reviewed copies of
-`receipt.py` and `subscription.py` under `~/.local/lib/tix-worker/` on that
-worker. Install Python 3, rootless Podman and OpenSSH with SSHSIG support.
-On the worker set IMAGE to the approved full local image ID and run once
-for a new account.
+Use a dedicated trusted worker account. Install a reviewed `tix` binary on
+that worker so `tix devcontainer receipt execute` is on `PATH`. Install rootless
+Podman and OpenSSH with SSHSIG support. On the worker set IMAGE to the approved
+full local image ID and run once for a new account.
 
 ```sh
 umask 077
@@ -157,7 +150,7 @@ a digest of the admitted user, tenant, task, generation, revision, expiry,
 provider and model. The worker receives only that digest for the claim.
 It signs after the container exits zero. The operator verifies the signature
 and checks the live claim again before returning the result. To recheck a
-saved signature use `receipt.verify(pin, result["statement"], result["signature"].encode())`.
+saved receipt file use `tix devcontainer receipt verify --pin "$PIN" --receipt "$RECEIPT_FILE"`.
 Independently compare the expected inputs and claim when reviewing evidence.
 
 The worker account is trusted. Guest code can exit early, so the receipt
@@ -183,13 +176,14 @@ Run the Cargo suite separately to check the crate integration.
 ## Native admission interface
 
 Use the [model access ledger](../../crates/agent-session/src/model_access.rs)
-at the admission authority. The Rust interface does not read credentials.
-The Python pilot still checks its separate operator policy.
+at the admission authority. The Rust ledger does not read credentials.
+The `tix devcontainer subscription` pilot checks its separate operator policy
+(validated by `crates/config-core/src/placement.rs` and `tix devcontainer placement admit`).
 
 1. Authenticate the user and tenant. Verify the provider, model, host, task,
    claim generation and mode against independent policy.
 2. Construct an approval with the authorized placement and both expiration
-   times in Unix milliseconds. The Python policy uses Unix seconds.
+   times in Unix milliseconds. The operator policy file uses Unix seconds.
 3. Use one synchronized ledger for each concurrency limit. Check readiness.
    Call `start` to reserve a slot. A readiness check does not reserve a slot.
 4. Check the grant against the current binding before use. Revoke it when
@@ -204,7 +198,7 @@ The Python pilot still checks its separate operator policy.
 | Delegated OAuth | Require explicit client consent and provider approval for the placement. Review the [OpenAI client restrictions](https://developers.openai.com/siwc/token-sharing-open-source/) before enabling an adapter. A local sign-in gives no remote permission. |
 | API | Require explicit billing approval and an authorized connector reference. Never select this mode after a subscription failure. |
 
-The ledger uses the Rust standard library. It adds no SDK or token reader.
+The model access ledger uses the Rust standard library. It adds no SDK or token reader.
 Do not use third-party adapters that extract native session credentials or
 call private subscription endpoints. Store only logical references on tickets.
 The ledger authorizes operations. Provider adapters must perform renewal

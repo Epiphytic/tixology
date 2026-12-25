@@ -200,13 +200,27 @@ fn collect_pipe(
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemProcessRunner {
     pub max_output_bytes: Option<usize>,
+    pub interrupt: Option<&'static AtomicBool>,
 }
 
 impl SystemProcessRunner {
     pub fn with_max_output_bytes(max_output_bytes: usize) -> Self {
         Self {
             max_output_bytes: Some(max_output_bytes),
+            interrupt: None,
         }
+    }
+
+    pub fn with_interrupt(interrupt: &'static AtomicBool) -> Self {
+        Self {
+            max_output_bytes: None,
+            interrupt: Some(interrupt),
+        }
+    }
+
+    fn is_interrupted(&self) -> bool {
+        self.interrupt
+            .is_some_and(|flag| flag.load(Ordering::SeqCst))
     }
 }
 
@@ -246,6 +260,14 @@ impl ProcessRunner for SystemProcessRunner {
             cmd.stdin(Stdio::piped());
         } else {
             cmd.stdin(Stdio::null());
+        }
+
+        if self.is_interrupted() {
+            return Err(PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "process_interrupted",
+                "subprocess interrupted before launch",
+            ));
         }
 
         let mut child = cmd.spawn().map_err(|err| {
@@ -308,6 +330,19 @@ impl ProcessRunner for SystemProcessRunner {
                     })?;
                     break (status, stdout, stdout_truncated, stderr, stderr_truncated);
                 }
+                if self.is_interrupted() {
+                    kill_process_group(pgid);
+                    pgid_killed = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = collect_pipe(stdout_rx, pgid, &mut pgid_killed, true);
+                    let _ = collect_pipe(stderr_rx, pgid, &mut pgid_killed, true);
+                    return Err(PluginError::new(
+                        PluginErrorKind::Lifecycle,
+                        "process_interrupted",
+                        "subprocess interrupted",
+                    ));
+                }
                 if Instant::now() >= deadline {
                     kill_process_group(pgid);
                     pgid_killed = true;
@@ -337,6 +372,19 @@ impl ProcessRunner for SystemProcessRunner {
                         break (status, stdout, stdout_truncated, stderr, stderr_truncated);
                     }
                     Ok(None) => {
+                        if self.is_interrupted() {
+                            kill_process_group(pgid);
+                            pgid_killed = true;
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            let _ = collect_pipe(stdout_rx, pgid, &mut pgid_killed, true);
+                            let _ = collect_pipe(stderr_rx, pgid, &mut pgid_killed, true);
+                            return Err(PluginError::new(
+                                PluginErrorKind::Lifecycle,
+                                "process_interrupted",
+                                "subprocess interrupted",
+                            ));
+                        }
                         if Instant::now() >= deadline {
                             kill_process_group(pgid);
                             pgid_killed = true;

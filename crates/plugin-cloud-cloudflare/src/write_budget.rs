@@ -1,12 +1,16 @@
 //! Durable Object SQL write-budget query builder, alert evaluation, and
-//! sticky suppression logic. Mirrors `deploy/cloudflare/write_budget.py`.
+//! sticky suppression logic. Native replacement for the retired `deploy/cloudflare/write_budget.py`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tixology_plugin_sdk::{PluginError, PluginErrorKind};
 
 use crate::credentials::validate_hex_id;
+
+pub const BILLING_UNAVAILABLE_MSG: &str =
+    "unavailable (analytics only, no billing permission assumed)";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WriteBudgetUsage {
@@ -270,4 +274,247 @@ pub fn select_new_alerts(
             seen: next_seen.into_iter().collect(),
         },
     )
+}
+
+fn encode_json_ensure_ascii(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c if c.is_ascii() => out.push(c),
+            c => {
+                let mut buf = [0u16; 2];
+                for unit in c.encode_utf16(&mut buf) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Compute the state filename SHA-256 matching Python `write_budget.py`:
+/// `sha256(json.dumps([account, env, namespace, project]))` with `", "` separators
+/// and `ensure_ascii=True`.
+pub fn python_state_key(
+    account_id: &str,
+    environment: &str,
+    namespace: &str,
+    project: &str,
+) -> String {
+    let encoded = format!(
+        "[{}, {}, {}, {}]",
+        encode_json_ensure_ascii(account_id),
+        encode_json_ensure_ascii(environment),
+        encode_json_ensure_ascii(namespace),
+        encode_json_ensure_ascii(project),
+    );
+    hex::encode(Sha256::digest(encoded.as_bytes()))
+}
+
+/// Parse an alert suppression state file written by either `write_budget.py`
+/// (integer `start`/`end`/`allowance` in `scope`) or Rust (stringified `scope`).
+pub fn parse_suppression_state_compat(raw: &[u8]) -> Result<AlertSuppressionState, PluginError> {
+    let err = || {
+        PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_suppression_state",
+            "unreadable suppression state",
+        )
+    };
+    let val: serde_json::Value = serde_json::from_slice(raw).map_err(|_| err())?;
+    let obj = val.as_object().ok_or_else(err)?;
+    let seen_arr = obj.get("seen").and_then(|v| v.as_array()).ok_or_else(err)?;
+    let mut seen = Vec::with_capacity(seen_arr.len());
+    for item in seen_arr {
+        let s = item.as_str().ok_or_else(err)?;
+        seen.push(s.to_owned());
+    }
+    let scope = match obj.get("scope").and_then(|v| v.as_array()) {
+        Some(arr) => arr
+            .iter()
+            .filter_map(|v| match v {
+                serde_json::Value::String(s) => Some(s.clone()),
+                serde_json::Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+    Ok(AlertSuppressionState { scope, seen })
+}
+
+/// Serialize suppression state in the exact JSON shape written by `write_budget.py`.
+pub fn serialize_python_suppression_state(
+    usage: &WriteBudgetUsage,
+    allowance: u64,
+    state: &AlertSuppressionState,
+) -> serde_json::Value {
+    serde_json::json!({
+        "scope": [
+            usage.start,
+            usage.end,
+            usage.environment,
+            usage.name,
+            usage.namespace,
+            allowance
+        ],
+        "seen": state.seen
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphqlParsedUsage {
+    pub usage: WriteBudgetUsage,
+    pub last_bucket: Option<String>,
+}
+
+fn is_python_truthy(value: &serde_json::Value) -> bool {
+    match value {
+        serde_json::Value::Null => false,
+        serde_json::Value::Bool(b) => *b,
+        serde_json::Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
+        serde_json::Value::String(s) => !s.is_empty(),
+        serde_json::Value::Array(a) => !a.is_empty(),
+        serde_json::Value::Object(m) => !m.is_empty(),
+    }
+}
+
+/// Parse and validate a Cloudflare GraphQL Durable Object analytics payload
+/// with exact parity to `deploy/cloudflare/write_budget.py::collect`.
+#[allow(clippy::too_many_arguments)]
+pub fn parse_graphql_response(
+    payload: &[u8],
+    start: i64,
+    end: i64,
+    asof: i64,
+    environment: &str,
+    namespace: &str,
+    project: &str,
+    today_ymd: &str,
+    publish_times: &[i64],
+    parse_iso_unix: impl Fn(&str) -> Result<i64, PluginError>,
+) -> Result<GraphqlParsedUsage, PluginError> {
+    let invalid = |msg: &str| PluginError::new(PluginErrorKind::InvalidConfig, "invalid_row", msg);
+    let decoded: serde_json::Value = serde_json::from_slice(payload)
+        .map_err(|_| invalid("analytics response is not valid JSON"))?;
+    let obj = decoded
+        .as_object()
+        .ok_or_else(|| invalid("analytics response must be a JSON object"))?;
+    if obj.get("errors").is_some_and(is_python_truthy)
+        || !obj.get("data").is_some_and(is_python_truthy)
+    {
+        return Err(PluginError::new(
+            PluginErrorKind::PreflightFailed,
+            "analytics_unavailable",
+            "analytics unavailable, check Account Analytics Read permission and query window",
+        ));
+    }
+    let accounts = obj
+        .get("data")
+        .and_then(|d| d.get("viewer"))
+        .and_then(|v| v.get("accounts"))
+        .and_then(|a| a.as_array())
+        .ok_or_else(|| invalid("missing viewer.accounts array"))?;
+    if accounts.len() != 1 {
+        return Err(invalid("expected exactly one account in viewer.accounts"));
+    }
+    let account_obj = accounts[0]
+        .as_object()
+        .ok_or_else(|| invalid("account entry must be an object"))?;
+
+    let totals = |key: &str, dimension: &str| -> Result<BTreeMap<String, u64>, PluginError> {
+        let rows = account_obj
+            .get(key)
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| invalid("missing analytics series"))?;
+        if rows.len() >= 100 {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "possible_truncation",
+                "possible truncation",
+            ));
+        }
+        let mut values = BTreeMap::new();
+        for row in rows {
+            let count_val = row
+                .get("sum")
+                .and_then(|s| s.get("rowsWritten"))
+                .ok_or_else(|| invalid("invalid analytics row"))?;
+            let count = count_val
+                .as_u64()
+                .ok_or_else(|| invalid("invalid analytics row"))?;
+            if count_val.is_boolean() || count_val.is_f64() {
+                return Err(invalid("invalid analytics row"));
+            }
+            let when = row
+                .get("dimensions")
+                .and_then(|d| d.get(dimension))
+                .and_then(|w| w.as_str())
+                .ok_or_else(|| invalid("invalid analytics row"))?;
+            if values.insert(when.to_owned(), count).is_some() {
+                return Err(invalid("invalid analytics row"));
+            }
+        }
+        Ok(values)
+    };
+
+    let days = totals("allDays", "date")?;
+    let project_days = totals("projectDays", "date")?;
+    let recent = totals("recent", "datetimeFiveMinutes")?;
+
+    let last_bucket = recent.keys().next_back().cloned();
+    let last_bucket_unix = match &last_bucket {
+        Some(ts) => Some(parse_iso_unix(ts)?),
+        None => None,
+    };
+    let mut near_publication = 0u64;
+    for (when, count) in &recent {
+        let bucket_ts = parse_iso_unix(when)?;
+        if publish_times
+            .iter()
+            .any(|&t| bucket_ts - 600 <= t && t < bucket_ts + 900)
+        {
+            near_publication = near_publication.saturating_add(*count);
+        }
+    }
+
+    let account = days.values().copied().fold(0u64, u64::saturating_add);
+    let today = days.get(today_ymd).copied().unwrap_or(0);
+    let project_total = project_days
+        .values()
+        .copied()
+        .fold(0u64, u64::saturating_add);
+    let project_today = project_days.get(today_ymd).copied().unwrap_or(0);
+    let rate = recent.values().copied().fold(0u64, u64::saturating_add);
+
+    Ok(GraphqlParsedUsage {
+        usage: WriteBudgetUsage {
+            start,
+            end,
+            asof,
+            environment: environment.to_owned(),
+            namespace: namespace.to_owned(),
+            name: project.to_owned(),
+            account,
+            today,
+            project: project_total,
+            project_today,
+            rate,
+            last_bucket_unix,
+            near_publication,
+        },
+        last_bucket,
+    })
 }

@@ -1,6 +1,6 @@
 //! Cloudflare credential onboarding policy, R2 key derivation, environment
 //! scrubbing, and token issuance with fail-closed rollback.
-//! Mirrors `deploy/cloudflare/credentials.py`.
+//! Native replacement for the retired `deploy/cloudflare/credentials.py`.
 
 use std::{collections::BTreeMap, fmt};
 
@@ -226,6 +226,68 @@ pub fn parse_env_settings(raw: &str) -> Result<BTreeMap<String, String>, PluginE
     Ok(result)
 }
 
+/// Update or append literal `KEY=VALUE` lines in raw `.env` bytes while
+/// preserving comments, quoting, and existing line endings on untouched lines.
+/// Native replacement for the retired `deploy/cloudflare/credentials.py::save_env`.
+pub fn save_env_bytes(raw: &[u8], changes: &[(String, String)]) -> Vec<u8> {
+    let mut lines: Vec<Vec<u8>> = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < raw.len() {
+        if raw[i] == b'\n' {
+            lines.push(raw[start..=i].to_vec());
+            i += 1;
+            start = i;
+        } else if raw[i] == b'\r' {
+            if i + 1 < raw.len() && raw[i + 1] == b'\n' {
+                lines.push(raw[start..=i + 1].to_vec());
+                i += 2;
+            } else {
+                lines.push(raw[start..=i].to_vec());
+                i += 1;
+            }
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    if start < raw.len() {
+        lines.push(raw[start..].to_vec());
+    }
+
+    let mut remaining: Vec<(&str, &str)> = changes
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    for line in &mut lines {
+        let name = line
+            .iter()
+            .position(|&b| b == b'=')
+            .map_or(&line[..], |idx| &line[..idx]);
+        if let Ok(name_str) = std::str::from_utf8(name)
+            && let Some(pos) = remaining.iter().position(|(k, _)| *k == name_str)
+        {
+            let (k, v) = remaining.remove(pos);
+            *line = format!("{k}={v}\n").into_bytes();
+        }
+    }
+
+    if let Some(last) = lines.last_mut()
+        && !last.ends_with(b"\n")
+    {
+        last.push(b'\n');
+    }
+    for (k, v) in remaining {
+        lines.push(format!("{k}={v}\n").into_bytes());
+    }
+
+    let mut out = Vec::with_capacity(lines.iter().map(Vec::len).sum());
+    for line in lines {
+        out.extend_from_slice(&line);
+    }
+    out
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BucketMetadata {
     pub name: String,
@@ -241,6 +303,17 @@ pub trait CloudflareTokenApi {
         name: &str,
         policies: &[Value],
     ) -> Result<IssuedToken, PluginError>;
+    /// Create a token while keeping its ID available for rollback even when
+    /// `value` is missing or empty.
+    fn create_token_maybe_value(
+        &mut self,
+        account: &str,
+        name: &str,
+        policies: &[Value],
+    ) -> Result<(String, Option<String>), PluginError> {
+        let token = self.create_token(account, name, policies)?;
+        Ok((token.id, Some(token.value)))
+    }
     fn delete_token(
         &mut self,
         account: &str,
@@ -267,8 +340,8 @@ where
     F: FnOnce(&IssuedToken) -> Result<(), PluginError>,
 {
     let acct = validate_hex_id(account)?;
-    let token = api.create_token(acct, name, grants)?;
-    let token_id = validate_hex_id(&token.id)
+    let (raw_id, raw_value) = api.create_token_maybe_value(acct, name, grants)?;
+    let token_id = validate_hex_id(&raw_id)
         .map_err(|_| {
             PluginError::new(
                 PluginErrorKind::Lifecycle,
@@ -277,18 +350,22 @@ where
             )
         })?
         .to_owned();
-    let valid_value = !token.value.is_empty()
-        && token
-            .value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-    let outcome = if valid_value {
+    let valid_value = raw_value.as_deref().filter(|v| {
+        !v.is_empty()
+            && v.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    });
+    let outcome = if let Some(val) = valid_value {
+        let token = IssuedToken {
+            id: token_id.clone(),
+            value: val.to_owned(),
+        };
         deliver(&token)
     } else {
         Err(PluginError::new(
             PluginErrorKind::InvalidConfig,
             "invalid_token_value",
-            "Cloudflare returned an invalid token format",
+            "Cloudflare returned an invalid or missing token value",
         ))
     };
 
@@ -300,7 +377,10 @@ where
                     return Err(PluginError::new(
                         PluginErrorKind::Lifecycle,
                         "token_revocation_unconfirmed",
-                        format!("token still exists after deletion attempt ({token_id})"),
+                        format!(
+                            "token still exists after deletion attempt ({token_id}); original error: {}",
+                            orig_err.message
+                        ),
                     ));
                 }
             }
@@ -309,7 +389,10 @@ where
                 return Err(PluginError::new(
                     PluginErrorKind::Lifecycle,
                     "token_revocation_unconfirmed",
-                    format!("could not confirm revocation for token ID {token_id}"),
+                    format!(
+                        "could not confirm revocation for token ID {token_id}; original error: {}",
+                        orig_err.message
+                    ),
                 ));
             }
         }

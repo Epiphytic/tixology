@@ -1,7 +1,7 @@
 //! Pure local subscription placement admission and effective placement resolver.
 //!
-//! `admit_local_placement` mirrors `.devcontainer/tix-worker/placement.py` with
-//! identical fail-closed semantics.
+//! `admit_local_placement` is the native replacement for the retired
+//! `.devcontainer/tix-worker/placement.py` with identical fail-closed semantics.
 
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +63,55 @@ fn check_matching_field(name: &str, expected: &str, actual: &str) -> Result<(), 
         ));
     }
     Ok(())
+}
+
+/// Subscription policy JSON schema emitted by `tix devcontainer prepare-policy`.
+/// Accepts the documented operator policy metadata fields while still
+/// rejecting unknown fields.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubscriptionPlacementPolicy {
+    pub user: String,
+    pub tenant: String,
+    pub task: String,
+    pub generation: String,
+    pub provider: String,
+    pub model: String,
+    pub host: String,
+    pub expires: i64,
+    pub capacity: i64,
+    #[serde(default)]
+    pub revision: Option<i64>,
+    #[serde(default)]
+    pub mode: Option<String>,
+    #[serde(default)]
+    pub permissions: Option<String>,
+    #[serde(default)]
+    pub receipt_key: Option<String>,
+    #[serde(default)]
+    pub provisioner: Option<String>,
+    #[serde(default)]
+    pub sha256: Option<String>,
+}
+
+/// Parse a local placement policy JSON document, accepting both the minimal
+/// `LocalPlacementPolicy` shape and the metadata fields written by
+/// `tix devcontainer prepare-policy`. Unknown fields are rejected.
+pub fn parse_subscription_placement_policy(
+    raw: &str,
+) -> Result<LocalPlacementPolicy, serde_json::Error> {
+    let parsed: SubscriptionPlacementPolicy = serde_json::from_str(raw)?;
+    Ok(LocalPlacementPolicy {
+        user: parsed.user,
+        tenant: parsed.tenant,
+        task: parsed.task,
+        generation: parsed.generation,
+        provider: parsed.provider,
+        model: parsed.model,
+        host: parsed.host,
+        expires: parsed.expires,
+        capacity: parsed.capacity,
+    })
 }
 
 pub fn admit_local_placement(
