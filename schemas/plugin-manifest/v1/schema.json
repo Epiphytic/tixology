@@ -1,0 +1,277 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tixology.dev/schemas/plugin-manifest/v1/schema.json",
+  "title": "Tixology Plugin Manifest v1",
+  "description": "Validates uniform plugin manifests for harness, cloud, sandbox, and bridge plugins.",
+  "$comment": "Rust-only invariants additionally enforced by tixology-plugin-sdk::validate_manifest: (1) config.required_keys and config.optional_keys must be disjoint; (2) config.secret_refs[].config_key values must be unique; (3) every config.secret_refs[].default_ref must fall within a declared permissions.secret_scopes prefix on a segment boundary; (4) text fields are scanned for inline secret markers; (5) strict Rust/TOML integer decoding rejects floating-point tokens such as 10.0 for schema_version and timeout fields even though Draft 2020-12 type 'integer' accepts mathematically integral floats.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "kind",
+    "version",
+    "display_name",
+    "description",
+    "entrypoint",
+    "platforms",
+    "capabilities",
+    "permissions",
+    "config",
+    "lifecycle"
+  ],
+  "$defs": {
+    "secretRef": {
+      "type": "string",
+      "minLength": 10,
+      "maxLength": 256,
+      "pattern": "^secret://(?!(?:\\.|\\.\\.)(?:/|$))[A-Za-z0-9._-]+(?:/(?!(?:\\.|\\.\\.)(?:/|$))[A-Za-z0-9._-]+)*$"
+    },
+    "safeRelativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^(?!/)(?!.*\\\\)(?!.*:)(?!\\.(?:/|$))(?!\\.\\.(?:/|$))(?!.*/\\.(?:/|$))(?!.*/\\.\\.(?:/|$))[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
+    },
+    "configPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-z][a-z0-9_-]*(?:\\.[a-z0-9_-]+)*$"
+    },
+    "secretRefBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["config_key", "required"],
+      "properties": {
+        "config_key": { "$ref": "#/$defs/configPath" },
+        "required": { "type": "boolean" },
+        "default_ref": { "$ref": "#/$defs/secretRef" }
+      }
+    }
+  },
+  "properties": {
+    "schema_version": { "const": 1 },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 63,
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["harness", "cloud", "sandbox", "bridge"]
+    },
+    "version": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 64,
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$"
+    },
+    "display_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "\\S"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "\\S"
+    },
+    "entrypoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["crate", "symbol", "execution_mode"],
+      "properties": {
+        "crate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 63,
+          "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$"
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "\\S"
+        },
+        "execution_mode": {
+          "type": "string",
+          "enum": ["in_process", "subprocess", "wasm"]
+        }
+      }
+    },
+    "platforms": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": ["macos", "linux", "windows", "wasm32"]
+      }
+    },
+    "capabilities": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z][a-z0-9._-]{0,63}$"
+      }
+    },
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["filesystem", "network", "process_exec", "env_read", "secret_scopes"],
+      "properties": {
+        "filesystem": {
+          "type": "string",
+          "enum": ["none", "workspace_read", "workspace_write", "host_scoped"]
+        },
+        "network": {
+          "type": "string",
+          "enum": ["none", "loopback", "outbound"]
+        },
+        "process_exec": { "type": "boolean" },
+        "env_read": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+          }
+        },
+        "secret_scopes": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/secretRef" }
+        }
+      }
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["section", "required_keys", "optional_keys", "secret_refs"],
+      "properties": {
+        "section": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^(?:agents|placement|clouds|sandboxes|listeners|plugins|pool|search)(?:\\.[a-z0-9_-]+)*$"
+        },
+        "required_keys": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/configPath" }
+        },
+        "optional_keys": {
+          "type": "array",
+          "maxItems": 64,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/configPath" }
+        },
+        "secret_refs": {
+          "type": "array",
+          "maxItems": 32,
+          "items": { "$ref": "#/$defs/secretRefBinding" }
+        },
+        "schema_path": { "$ref": "#/$defs/safeRelativePath" }
+      }
+    },
+    "lifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "preflight_timeout_seconds",
+        "shutdown_timeout_seconds",
+        "supports_replay_idempotency",
+        "supports_health_check"
+      ],
+      "properties": {
+        "preflight_timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        },
+        "shutdown_timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        },
+        "supports_replay_idempotency": { "type": "boolean" },
+        "supports_health_check": { "type": "boolean" }
+      }
+    },
+    "skill_path": { "$ref": "#/$defs/safeRelativePath" },
+    "mappings_dir": { "$ref": "#/$defs/safeRelativePath" },
+    "conformance_dir": { "$ref": "#/$defs/safeRelativePath" },
+    "ontology_capabilities": {
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 4,
+        "maxLength": 131,
+        "pattern": "^tx:[A-Za-z][A-Za-z0-9_-]{0,127}$"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "harness" } } },
+      "then": {
+        "properties": {
+          "capabilities": {
+            "contains": { "type": "string", "pattern": "^harness\\." },
+            "items": { "pattern": "^(?:harness|lifecycle|preflight|telemetry)\\." }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "cloud" } } },
+      "then": {
+        "properties": {
+          "capabilities": {
+            "contains": { "type": "string", "pattern": "^cloud\\." },
+            "items": { "pattern": "^(?:cloud|placement|lifecycle|preflight|telemetry)\\." }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "sandbox" } } },
+      "then": {
+        "properties": {
+          "capabilities": {
+            "contains": { "type": "string", "pattern": "^sandbox\\." },
+            "items": { "pattern": "^(?:sandbox|lifecycle|preflight|telemetry)\\." }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "kind": { "const": "bridge" } } },
+      "then": {
+        "properties": {
+          "capabilities": {
+            "contains": { "type": "string", "pattern": "^bridge\\." },
+            "items": { "pattern": "^(?:bridge|lifecycle|preflight|telemetry)\\." }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -6,7 +6,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 
 ## Summary
 
-- Total tracked non-QA Python files: **210** (63,463 lines).
+- Total tracked non-QA Python files: **210** (63,469 lines).
 - Test files under `qa/` stay outside this inventory.
 
 ### Counts by classification
@@ -25,7 +25,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `.agents/skills` | 2 | 1,090 |
 | `.devcontainer/tix-ci` | 10 | 2,366 |
 | `.devcontainer/tix-worker` | 14 | 2,024 |
-| `.github/scripts` | 21 | 6,924 |
+| `.github/scripts` | 21 | 6,930 |
 | `crates/agent-session` | 1 | 109 |
 | `crates/agent-transport` | 2 | 231 |
 | `crates/identity` | 8 | 1,368 |
@@ -104,7 +104,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `.github/scripts/test_publish.py` | 293 | `test-only-harness` | crates/ci-ops tests (retire migrated script tests in RCP-11) | RCP-11 | Test-only CI script unit suite; never invoked in production runtime. |
 | `.github/scripts/test_release.py` | 46 | `test-only-harness` | crates/ci-ops tests (retire migrated script tests in RCP-11) | RCP-11 | Test-only CI script unit suite; never invoked in production runtime. |
 | `.github/scripts/test_release_inputs.py` | 70 | `test-only-harness` | crates/ci-ops tests (retire migrated script tests in RCP-11) | RCP-11 | Test-only CI script unit suite; never invoked in production runtime. |
-| `.github/scripts/test_workflows.py` | 675 | `test-only-harness` | crates/ci-ops tests (retire migrated script tests in RCP-11) | RCP-11 | Test-only CI script unit suite; never invoked in production runtime. |
+| `.github/scripts/test_workflows.py` | 681 | `test-only-harness` | crates/ci-ops tests (retire migrated script tests in RCP-11) | RCP-11 | Test-only CI script unit suite; never invoked in production runtime. |
 | `.github/scripts/tix_event.py` | 311 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Authenticated GitHub PR event bridge; migrate to crates/ci-ops github-events bridge plugin. |
 | `.github/scripts/tix_release_prepare.py` | 1183 | `modular-rust-crate` | crates/ci-ops | RCP-08 | CI phase release preparation and preview validator; migrate to crates/ci-ops. |
 | `.github/scripts/tix_release_publish.py` | 1420 | `modular-rust-crate` | crates/ci-ops | RCP-08 | CI release build, native provenance, and publication orchestrator; migrate to crates/ci-ops. |

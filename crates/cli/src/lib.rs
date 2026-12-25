@@ -6,6 +6,7 @@ pub mod human_protocol;
 pub mod human_sync;
 pub mod human_workspace;
 pub mod markdown;
+pub mod plugin_cmd;
 pub mod python;
 pub mod rust_source;
 pub mod source_range;

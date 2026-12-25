@@ -463,6 +463,9 @@ enum Command {
     /// Validate, inspect, and resolve central runtime configuration
     #[command(subcommand)]
     Config(tixology_cli::config_cmd::ConfigCommand),
+    /// Validate, list, and inspect unified Tixology plugins
+    #[command(subcommand)]
+    Plugin(tixology_cli::plugin_cmd::PluginCommand),
     /// Show effective signing scope and a verified assignment when available
     Context(agent::AssignmentArgs),
     /// Read the bound assignment or a tix selected by explicit ID
@@ -1442,6 +1445,7 @@ impl Command {
             | Self::Registry(_)
             | Self::Code(_)
             | Self::Config(_)
+            | Self::Plugin(_)
             | Self::Workflow(
                 WorkflowCommand::Catalog(_)
                 | WorkflowCommand::Validate { .. }
@@ -2531,6 +2535,17 @@ fn main() -> ExitCode {
         };
     }
     if let Command::Config(command) = &options.command {
+        return match command.execute() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                if !error.is_empty() {
+                    eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                }
+                ExitCode::from(code)
+            }
+        };
+    }
+    if let Command::Plugin(command) = &options.command {
         return match command.execute() {
             Ok(()) => ExitCode::SUCCESS,
             Err((code, error)) => {

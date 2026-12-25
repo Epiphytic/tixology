@@ -970,7 +970,9 @@ tx:history tx:includes tx:rcp02CentralConfigSchemaChange .
 
 tx:rcp02CentralConfigSchemaChange a tx:PullRequest ;
     tx:number 791 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:0c33851a83cac7cd6d51e9c65f2f183167d1ea52 ;
+    tx:mergedAt "2026-12-25T01:19:53Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/791> ;
     rdfs:label "feat(config): add central config-core crate, external schemas, and WASM validator (RCP-02)" ;
     tx:workItem "plan-394d680c68aef554834878db7ea02046112ee5dc83f6e56105d21ea8c7aa9dfd" ;
@@ -981,7 +983,7 @@ tx:rcp02CentralConfigSchemaChange a tx:PullRequest ;
         tx:cli,
         tx:portableDashboardBrowserClient,
         tx:repositoryOntologies ;
-    rdfs:comment "Reconcile PR #790 (RCP-01) to merged at commit 4b9ac2daaeebcea7913e4e66d44927177237985b (2026-12-25T00:43:34Z). Add Layer 1 pure-Rust/WASM crate crates/config-core (tixology-config-core) with default = [] free of OS/FS/process/network APIs and native-gated bounded O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC loading enforcing 0600 host overlays and fail-closed non-NotFound overlay errors. Add Draft 2020-12 external versioned schemas under schemas/central-config/v1/, schemas/harness-mappings/v1/ (agy, claude, codex, opencode), and schemas/profiles/v1/ (runtime-profiles.json), plus repository defaults in .tixology/config.toml and ASD-STE100 documentation in docs/configuration.md. Wire tix config subcommands into crates/cli and the platform feature into crates/dashboard-web, add crates/config-core and schemas to qa/ci_qualification.py:extract_inputs() and .github/scripts/release.py RELEASE_INPUTS (preserving exact Python line counts), and add crates/config-core native and wasm32-unknown-unknown checks to Makefile. Associate this change with open PR #791 (awaiting merge, no merge metadata recorded) covering commits 3743cda6bdfde827699aad9da5c023aa5a233ea4 (initial RCP-02 implementation), 4f429e12d6e4ac952329d969dd90f2e366a208c7 (error redaction, validator/schema parity, CI wiring), a02d504a79f939852541cf9025626ad034191d47 (split-flag secret detection in plugin arrays, rfind serde error redaction, preset validation without schemas dir), and f896febc5d2e70461cb69ad5839b01843d08721b (warning-level unresolved preset/profile diagnostics in WASM when external profiles are absent), plus this ontology maintenance update linking PR #791 and reconciling the hardened contracts." ;
+    rdfs:comment "Reconcile PR #790 (RCP-01) to merged at commit 4b9ac2daaeebcea7913e4e66d44927177237985b (2026-12-25T00:43:34Z). Add Layer 1 pure-Rust/WASM crate crates/config-core (tixology-config-core) with default = [] free of OS/FS/process/network APIs and native-gated bounded O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC loading enforcing 0600 host overlays and fail-closed non-NotFound overlay errors. Add Draft 2020-12 external versioned schemas under schemas/central-config/v1/, schemas/harness-mappings/v1/ (agy, claude, codex, opencode), and schemas/profiles/v1/ (runtime-profiles.json), plus repository defaults in .tixology/config.toml and ASD-STE100 documentation in docs/configuration.md. Wire tix config subcommands into crates/cli and the platform feature into crates/dashboard-web, add crates/config-core and schemas to qa/ci_qualification.py:extract_inputs() and .github/scripts/release.py RELEASE_INPUTS (preserving exact Python line counts), and add crates/config-core native and wasm32-unknown-unknown checks to Makefile. PR #791 is merged at commit 0c33851a83cac7cd6d51e9c65f2f183167d1ea52 (2026-12-25T01:19:53Z), covering commits 3743cda6bdfde827699aad9da5c023aa5a233ea4 (initial RCP-02 implementation), 4f429e12d6e4ac952329d969dd90f2e366a208c7 (error redaction, validator/schema parity, CI wiring), a02d504a79f939852541cf9025626ad034191d47 (split-flag secret detection in plugin arrays, rfind serde error redaction, preset validation without schemas dir), and f896febc5d2e70461cb69ad5839b01843d08721b (warning-level unresolved preset/profile diagnostics in WASM when external profiles are absent), plus its ontology maintenance update." ;
     tx:verification "Verified at commit f896febc5d2e70461cb69ad5839b01843d08721b: Claude Opus 5.6 auto-mode review VERDICT: APPROVE (0 findings) after v1-v4 hardening. With CARGO_TARGET_DIR=/tmp/tixqueue.ZvetTdPk/target: cargo test --locked --manifest-path crates/config-core/Cargo.toml passed 17/17; --features native passed 20/20; cargo clippy --locked --manifest-path crates/config-core/Cargo.toml --all-targets -- -D warnings clean (default + --features native); cargo fmt -- --check clean for crates/config-core and crates/cli; cargo check --locked --manifest-path crates/config-core/Cargo.toml --no-default-features --target wasm32-unknown-unknown clean; cargo check --locked --manifest-path crates/dashboard-web/Cargo.toml --no-default-features --features platform --target wasm32-unknown-unknown clean; cargo test --locked --manifest-path crates/cli/Cargo.toml --lib config_cmd passed 4/4; cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology passed 8/8 (1 ignored); python3 -B -m unittest discover -s qa -p test_ci_qualification.py passed 1/1; python3 -B -m unittest discover -s .github/scripts -p test_release_inputs.py passed 2/2." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/791>,
         commit:3743cda6bdfde827699aad9da5c023aa5a233ea4,
@@ -1025,3 +1027,73 @@ tx:centralizeRuntimeConfigurationAndSchemas a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/wasm_api.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/schemas/central-config/v1/schema.json>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/configuration.md> .
+
+tx:history tx:includes tx:rcp03PluginArchitectureSdkChange .
+
+tx:rcp03PluginArchitectureSdkChange a tx:PullRequest ;
+    tx:number 792 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/792> ;
+    rdfs:label "feat(plugin-sdk): add unified plugin manifest schema, SDK traits, registry, and conformance harness (RCP-03)" ;
+    tx:workItem "plan-1aaf5ee41faf06990f660cdfee40cc094192fc53d6bbd670a22c572e4dce8720" ;
+    tx:phase "rust-cli-platform-v2" ;
+    tx:follows tx:rcp02CentralConfigSchemaChange ;
+    tx:affects tx:unifiedPluginArchitectureSdk,
+        tx:rustCliPlatformArchitecture,
+        tx:centralConfigurationSchema,
+        tx:cli,
+        tx:portableDashboardBrowserClient,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #791 (RCP-02) to merged at commit 0c33851a83cac7cd6d51e9c65f2f183167d1ea52 (2026-12-25T01:19:53Z). Associate this change with open PR #792 (no merge metadata recorded). Expose reusable secret-hygiene helpers (is_sensitive_key_name, check_secret_hygiene_string, check_secret_hygiene_args, check_secret_hygiene_value) from crates/config-core/src/validate.rs. Add Draft 2020-12 plugin manifest schema at schemas/plugin-manifest/v1/schema.json. Add Layer 1 pure-Rust/WASM crate crates/plugin-sdk (tixology-plugin-sdk, default = [], native feature) providing manifest parsing/validation, TixPlugin/HarnessPlugin/CloudPlugin/SandboxPlugin/BridgePlugin traits, ProviderEvidence, PluginRegistry startup validation, a reusable 8-scenario conformance harness, and <=64 KiB capped WASM envelopes with zero secret echoing. Add plugins/_template/ scaffold (plugin.toml, schema.json, SKILL.md, conformance/scenarios.json, mappings/example.json), tix plugin CLI subcommands, dashboard-web platform WASM exports, docs/plugins.md, and CI/release/Makefile wiring (preserving exact Python line counts in release.py and test_release_inputs.py). Hardening across v1-v5 (commits 593809c5, 1a8d2184, e59594b2, ff7994c7, c6e5b677) added segment-boundary secret_ref_within_scope and recursive check_all_secret_refs_in_scope checks, fail-closed missing_plugin_schema in both PluginRegistry::register() and the native loader, zero-dep WASM schema validator crates/plugin-sdk/src/schema_subset.rs with BTreeSet<usize> NFA position propagation, is_literal_class_escape, and per-call MAX_MATCH_STEPS = 250_000 step budget, openat(O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC) parent-directory walks in crates/config-core/src/native.rs, validate_central_config on WASM startup, zero secret echoing across indexed paths, redacted keys, and err.code canary scans, optional-secret empty-store conformance, runner kind match, active_handles == 0, post-teardown exec refusal, round-trip IDs, explicit null rejection, and the 256-char secret:// limit. This entry also covers the ontology maintenance edits reconciling specification/repository-ontologies.ttl and history/repository-ontologies.ttl for PR #792." ;
+    tx:verification "Verified at commit c6e5b67770c685ad497f92856397c5b8200004d3: Claude Opus 5.6 auto-mode review VERDICT: APPROVE (0 findings) after v1-v5 hardening (including 300k random regex differential checks with 0 mismatches and 96 Ajv/Rust manifest comparisons). With CARGO_TARGET_DIR=/tmp/tixqueue.ZvetTdPk/target: cargo test --locked --manifest-path crates/plugin-sdk/Cargo.toml passed 20/20; --features native passed 24/24; cargo clippy --locked --manifest-path crates/plugin-sdk/Cargo.toml --all-targets -- -D warnings clean (default + --features native); cargo fmt -- --check clean for crates/plugin-sdk and crates/config-core; cargo check --locked --manifest-path crates/plugin-sdk/Cargo.toml --no-default-features --target wasm32-unknown-unknown clean; cargo check --locked --manifest-path crates/dashboard-web/Cargo.toml --no-default-features --features platform --target wasm32-unknown-unknown clean; cargo test --locked --manifest-path crates/cli/Cargo.toml --lib plugin_cmd passed 2/2; cargo test --locked --manifest-path qa/Cargo.toml --test python_migration_inventory --test repository_ontology passed (python_migration_inventory 3/3; repository_ontology 8/8, 1 ignored); python3 -B -m unittest discover -s qa -p test_ci_qualification.py passed 1/1; full CI script suite (pyenv Python 3.14.5) passed 92/92." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/792>,
+        commit:593809c53b9c22efabad17a61ec046b5d0c6102e,
+        commit:1a8d2184a633e6f0f13c701c839fbddba0e9a478,
+        commit:e59594b27ae277050ca9f96ce0d3d313ee4c7949,
+        commit:ff7994c7bdabf4d6e75ac8f6d7c9546b4af9fb86,
+        commit:c6e5b67770c685ad497f92856397c5b8200004d3,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/validate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/native.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/plugin-manifest/v1/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/error.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/manifest.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/validate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/schema_subset.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/traits.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/registry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/wasm_api.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/native.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/tests/manifest_and_registry.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/tests/conformance_suite.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/tests/schema_parity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/tests/wasm_parity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/_template/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/_template/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/_template/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/_template/conformance/scenarios.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/_template/mappings/example.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/plugin_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/plugins.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:unifyPluginManifestTraitsAndConformanceSdk a tx:Decision ;
+    rdfs:label "Unify plugin manifest schema, trait contracts, registry validation, and conformance harness in crates/plugin-sdk" ;
+    tx:recordedIn tx:rcp03PluginArchitectureSdkChange ;
+    tx:affects tx:unifiedPluginArchitectureSdk,
+        tx:rustCliPlatformArchitecture,
+        tx:cli,
+        tx:portableDashboardBrowserClient ;
+    rdfs:comment "Share one Draft 2020-12 plugin manifest schema, pure-Rust/WASM validation, secret-hygiene checks reused from crates/config-core, uniform plugin traits (TixPlugin, HarnessPlugin, CloudPlugin, SandboxPlugin, BridgePlugin), startup registry enforcement, and an 8-scenario conformance harness in Layer 1 crate crates/plugin-sdk. Expose identical <=64 KiB JSON envelopes to crates/cli (tix plugin) and crates/dashboard-web (platform feature) with zero secret echoing and no duplicated validation logic." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/wasm_api.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/plugin-manifest/v1/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/plugins.md> .

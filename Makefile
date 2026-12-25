@@ -1,6 +1,6 @@
 .PHONY: check unit unit-tests lint runtime conformance-native conformance-worker preview-native preview-worker parity profile ratchet registry registry-sync registry-rehearsal finding-exchange registry-mirror registry-checkpoint
 
-UNIT_CRATES := . crates/code-search crates/config-core crates/ticket-archive crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli
+UNIT_CRATES := . crates/code-search crates/config-core crates/plugin-sdk crates/ticket-archive crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli
 
 check: unit runtime
 
@@ -57,6 +57,7 @@ unit-tests:
 		cargo test --locked --manifest-path $$crate/Cargo.toml; \
 	done
 	cargo test --locked --manifest-path crates/config-core/Cargo.toml --features native
+	cargo test --locked --manifest-path crates/plugin-sdk/Cargo.toml --features native
 	python3 -B crates/identity/tools/test_consume_providers.py
 	cargo test --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview --test composition_contract
 	cargo test --locked --manifest-path crates/workflow/Cargo.toml --features governance-signatures --test governance
@@ -103,6 +104,8 @@ lint:
 	done
 	cargo clippy --locked --manifest-path crates/config-core/Cargo.toml --features native --all-targets -- -D warnings
 	cargo check --locked --manifest-path crates/config-core/Cargo.toml --no-default-features --target wasm32-unknown-unknown
+	cargo clippy --locked --manifest-path crates/plugin-sdk/Cargo.toml --features native --all-targets -- -D warnings
+	cargo check --locked --manifest-path crates/plugin-sdk/Cargo.toml --no-default-features --target wasm32-unknown-unknown
 	cargo check --locked --manifest-path crates/dashboard-web/Cargo.toml --no-default-features --features platform --target wasm32-unknown-unknown
 	cargo clippy --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview,governance-signatures,managed-events,managed-authority,managed-workflows,managed-templates --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --all-targets -- -D warnings

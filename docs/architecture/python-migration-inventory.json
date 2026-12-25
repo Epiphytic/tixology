@@ -4,7 +4,7 @@
   "task_id": "plan-d2c681b2c9d46845baf36f6cb2266ee034a540a3db8a83df175d58a111fdcdd0",
   "summary": {
     "total_files": 210,
-    "total_lines": 63463,
+    "total_lines": 63469,
     "by_classification": {
       "modular-rust-crate": 139,
       "test-only-harness": 64,
@@ -408,7 +408,7 @@
     {
       "path": ".github/scripts/test_workflows.py",
       "directory_group": ".github/scripts",
-      "lines": 675,
+      "lines": 681,
       "classification": "test-only-harness",
       "target": "crates/ci-ops tests (retire migrated script tests in RCP-11)",
       "owner_task": "RCP-11",
