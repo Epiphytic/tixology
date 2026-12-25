@@ -480,8 +480,23 @@ impl TixPlugin for BeadsSyncBridge {
     }
 
     fn preflight(&self, ctx: &PreflightContext) -> Result<PreflightReport, PluginError> {
-        self.lock_state()?
-            .preflight(&self.manifest, &self.schema, ctx)
+        let mut report = self
+            .lock_state()?
+            .preflight(&self.manifest, &self.schema, ctx)?;
+        let backend_ready = self.backend.is_some();
+        report.checks.push(tixology_plugin_sdk::PreflightCheck {
+            name: "beads_backend".into(),
+            passed: backend_ready,
+            message: if backend_ready {
+                "beads-sync backend configured".into()
+            } else {
+                "beads-sync tix/bd backend is not configured; ingest will refuse".into()
+            },
+        });
+        if !backend_ready {
+            report.ready = false;
+        }
+        Ok(report)
     }
 
     fn health(&self) -> HealthStatus {

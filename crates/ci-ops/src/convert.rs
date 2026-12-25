@@ -1,6 +1,6 @@
 //! Frozen GitHub Actions workflow YAML-to-Tix CI conversion preview and
 //! deterministic digest verification. Mirrors `.agents/skills/actions-to-tix/scripts/convert.py`
-//! using a small, bounded YAML subset parser so no extra YAML crate is required.
+//! using a strict `unsafe-libyaml` event parser matching `convert.py`'s `Loader`.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -8,9 +8,14 @@ use std::{
     io::Read,
     os::unix::fs::OpenOptionsExt,
     path::{Component, Path},
+    slice,
 };
 
 use serde_json::{Map, Value, json};
+use unsafe_libyaml::{
+    yaml_event_delete, yaml_event_t, yaml_event_type_t, yaml_parser_delete, yaml_parser_initialize,
+    yaml_parser_parse, yaml_parser_set_input_string, yaml_parser_t, yaml_scalar_style_t,
+};
 
 use crate::{
     error::{CiOpsError, CiResult},
@@ -18,6 +23,8 @@ use crate::{
 };
 
 pub const MAX_WORKFLOW_BYTES: usize = 2 * 1024 * 1024;
+pub const MAX_YAML_NODES: usize = 20_000;
+pub const MAX_YAML_DEPTH: usize = 40;
 
 #[derive(Debug, Clone)]
 pub struct WorkflowFileSummary {
@@ -79,412 +86,336 @@ fn read_workflow_bounded(path: &Path) -> CiResult<String> {
         .map_err(|_| CiOpsError::new("invalid_yaml", "workflow file is not valid UTF-8"))
 }
 
-fn is_block_scalar_indicator(val: &str) -> bool {
-    let v = val.split('#').next().unwrap_or(val).trim();
-    matches!(v, "|" | "|-" | "|+" | ">" | ">-" | ">+")
+struct ParserGuard {
+    parser: Box<yaml_parser_t>,
 }
 
-/// Scan a non-quoted, non-block-scalar YAML line segment for forbidden anchors (`&name`),
-/// aliases (`*name`), tags (`!tag` / `!!type`), or merge keys (`<<`), including inside
-/// flow collections (`{...}`, `[...]`).
-fn validate_yaml_constructs_in_segment(seg: &str) -> CiResult<()> {
-    let bytes = seg.as_bytes();
-    let mut i = 0;
-    let mut in_single = false;
-    let mut in_double = false;
-    while i < bytes.len() {
-        let ch = bytes[i];
-        if in_single {
-            if ch == b'\'' {
-                in_single = false;
-            }
-            i += 1;
-            continue;
+impl ParserGuard {
+    fn new(input: &[u8]) -> CiResult<Self> {
+        let mut parser: Box<yaml_parser_t> = Box::new(unsafe { std::mem::zeroed() });
+        let ok = unsafe { yaml_parser_initialize(&mut *parser) };
+        if !ok.ok {
+            return Err(CiOpsError::new(
+                "invalid_yaml",
+                "failed to initialize YAML parser",
+            ));
         }
-        if in_double {
-            if ch == b'\\' {
-                i += 2;
-                continue;
-            }
-            if ch == b'"' {
-                in_double = false;
-            }
-            i += 1;
-            continue;
+        unsafe {
+            yaml_parser_set_input_string(&mut *parser, input.as_ptr(), input.len() as u64);
         }
-        match ch {
-            b'#' if i == 0 || bytes[i - 1].is_ascii_whitespace() => break,
-            b'\'' => {
-                in_single = true;
-                i += 1;
+        Ok(Self { parser })
+    }
+
+    fn next_event(&mut self) -> CiResult<EventGuard> {
+        let mut event: yaml_event_t = unsafe { std::mem::zeroed() };
+        let ok = unsafe { yaml_parser_parse(&mut *self.parser, &mut event) };
+        if !ok.ok {
+            unsafe {
+                yaml_event_delete(&mut event);
             }
-            b'"' => {
-                in_double = true;
-                i += 1;
+            return Err(CiOpsError::new(
+                "invalid_yaml",
+                "YAML syntax error while parsing workflow",
+            ));
+        }
+        Ok(EventGuard { event })
+    }
+}
+
+impl Drop for ParserGuard {
+    fn drop(&mut self) {
+        unsafe {
+            yaml_parser_delete(&mut *self.parser);
+        }
+    }
+}
+
+struct EventGuard {
+    event: yaml_event_t,
+}
+
+impl Drop for EventGuard {
+    fn drop(&mut self) {
+        unsafe {
+            yaml_event_delete(&mut self.event);
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+enum YamlNode {
+    Scalar { value: String, plain: bool },
+    Seq(Vec<YamlNode>),
+    Map(Vec<(String, YamlNode)>),
+}
+
+fn check_no_anchor_or_tag(anchor: *mut u8, tag: *mut u8) -> CiResult<()> {
+    if !anchor.is_null() {
+        return Err(CiOpsError::new(
+            "invalid_yaml",
+            "YAML anchors are forbidden",
+        ));
+    }
+    if !tag.is_null() {
+        return Err(CiOpsError::new(
+            "invalid_yaml",
+            "YAML explicit tags are forbidden",
+        ));
+    }
+    Ok(())
+}
+
+fn read_node(
+    parser: &mut ParserGuard,
+    first: EventGuard,
+    nodes: &mut usize,
+    depth: usize,
+) -> CiResult<YamlNode> {
+    *nodes += 1;
+    let next_depth = depth + 1;
+    if *nodes > MAX_YAML_NODES || next_depth > MAX_YAML_DEPTH {
+        return Err(CiOpsError::new(
+            "invalid_yaml",
+            "YAML workflow exceeds node or nesting limit",
+        ));
+    }
+    match first.event.type_ {
+        yaml_event_type_t::YAML_ALIAS_EVENT => Err(CiOpsError::new(
+            "invalid_yaml",
+            "YAML aliases are forbidden",
+        )),
+        yaml_event_type_t::YAML_SCALAR_EVENT => {
+            let s = unsafe { first.event.data.scalar };
+            check_no_anchor_or_tag(s.anchor, s.tag)?;
+            let raw = if s.value.is_null() || s.length == 0 {
+                &[]
+            } else {
+                unsafe { slice::from_raw_parts(s.value, s.length as usize) }
+            };
+            let value = std::str::from_utf8(raw)
+                .map_err(|_| CiOpsError::new("invalid_yaml", "YAML scalar is not valid UTF-8"))?
+                .to_owned();
+            let plain = matches!(s.style, yaml_scalar_style_t::YAML_PLAIN_SCALAR_STYLE);
+            Ok(YamlNode::Scalar { value, plain })
+        }
+        yaml_event_type_t::YAML_SEQUENCE_START_EVENT => {
+            let seq = unsafe { first.event.data.sequence_start };
+            check_no_anchor_or_tag(seq.anchor, seq.tag)?;
+            let mut items = Vec::new();
+            loop {
+                let ev = parser.next_event()?;
+                if matches!(ev.event.type_, yaml_event_type_t::YAML_SEQUENCE_END_EVENT) {
+                    break;
+                }
+                items.push(read_node(parser, ev, nodes, next_depth)?);
             }
-            b'<' if bytes.get(i + 1) == Some(&b'<') => {
-                let prev_ok = i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'{' | b',' | b'-');
-                let next_ok = bytes
-                    .get(i + 2)
-                    .is_some_and(|&n| n == b':' || n.is_ascii_whitespace());
-                if prev_ok && next_ok {
+            Ok(YamlNode::Seq(items))
+        }
+        yaml_event_type_t::YAML_MAPPING_START_EVENT => {
+            let map = unsafe { first.event.data.mapping_start };
+            check_no_anchor_or_tag(map.anchor, map.tag)?;
+            let mut entries = Vec::new();
+            let mut seen = BTreeSet::new();
+            loop {
+                let key_ev = parser.next_event()?;
+                if matches!(
+                    key_ev.event.type_,
+                    yaml_event_type_t::YAML_MAPPING_END_EVENT
+                ) {
+                    break;
+                }
+                let key_node = read_node(parser, key_ev, nodes, next_depth)?;
+                let YamlNode::Scalar { value: key, plain } = key_node else {
+                    return Err(CiOpsError::new(
+                        "invalid_yaml",
+                        "YAML mapping keys must be scalars",
+                    ));
+                };
+                if plain && key == "<<" {
                     return Err(CiOpsError::new(
                         "invalid_yaml",
                         "YAML merge keys ('<<') are forbidden",
                     ));
                 }
-                i += 1;
-            }
-            b'&' | b'*' => {
-                let prev_ok = i == 0
-                    || matches!(
-                        bytes[i - 1],
-                        b' ' | b'\t' | b':' | b'-' | b'[' | b'{' | b','
-                    );
-                let mut j = i + 1;
-                while j < bytes.len()
-                    && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_' || bytes[j] == b'-')
-                {
-                    j += 1;
-                }
-                let next_ok = j > i + 1
-                    && (j == bytes.len()
-                        || matches!(bytes[j], b' ' | b'\t' | b',' | b']' | b'}' | b':' | b'#'));
-                if prev_ok && next_ok {
+                if !seen.insert(key.clone()) {
                     return Err(CiOpsError::new(
                         "invalid_yaml",
-                        "YAML anchors and aliases are forbidden",
+                        format!("duplicate YAML mapping key: {key}"),
                     ));
                 }
-                i += 1;
+                let val_ev = parser.next_event()?;
+                let val_node = read_node(parser, val_ev, nodes, next_depth)?;
+                entries.push((key, val_node));
             }
-            b'!' => {
-                let prev_ok = i == 0
-                    || matches!(
-                        bytes[i - 1],
-                        b' ' | b'\t' | b':' | b'-' | b'[' | b'{' | b','
-                    );
-                if prev_ok {
-                    let mut j = i + 1;
-                    if bytes.get(j) == Some(&b'!') {
-                        j += 1;
-                    }
-                    if j < bytes.len()
-                        && (bytes[j].is_ascii_alphanumeric()
-                            || bytes[j] == b'_'
-                            || bytes[j] == b'<')
-                    {
-                        return Err(CiOpsError::new(
-                            "invalid_yaml",
-                            "YAML explicit tags are forbidden",
-                        ));
-                    }
-                }
-                i += 1;
-            }
-            _ => i += 1,
+            Ok(YamlNode::Map(entries))
         }
+        _ => Err(CiOpsError::new(
+            "invalid_yaml",
+            "unexpected YAML event inside document",
+        )),
     }
-    Ok(())
 }
 
-/// Check flow mappings (`{k: v, ...}`) for duplicate keys and nested flow `jobs:` entries.
-fn validate_flow_mapping_keys(seg: &str) -> CiResult<Vec<(String, String)>> {
-    let mut entries = Vec::new();
-    let trimmed = seg.trim();
-    if !trimmed.starts_with('{') || !trimmed.ends_with('}') {
-        return Ok(entries);
-    }
-    let inner = &trimmed[1..trimmed.len() - 1];
-    let mut depth = 0i32;
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut start = 0usize;
-    let bytes = inner.as_bytes();
-    let mut parts = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        let ch = bytes[i];
-        if in_single {
-            if ch == b'\'' {
-                in_single = false;
-            }
-        } else if in_double {
-            if ch == b'\\' {
-                i += 1;
-            } else if ch == b'"' {
-                in_double = false;
-            }
-        } else {
-            match ch {
-                b'\'' => in_single = true,
-                b'"' => in_double = true,
-                b'{' | b'[' => depth += 1,
-                b'}' | b']' => depth -= 1,
-                b',' if depth == 0 => {
-                    parts.push(&inner[start..i]);
-                    start = i + 1;
-                }
-                _ => {}
-            }
-        }
-        i += 1;
-    }
-    if start < inner.len() {
-        parts.push(&inner[start..]);
-    }
-    let mut seen = BTreeSet::new();
-    for part in parts {
-        let p = part.trim();
-        if p.is_empty() {
-            continue;
-        }
-        if let Some((k, v)) = p.split_once(':') {
-            let key = k.trim().trim_matches('"').trim_matches('\'').to_owned();
-            if !seen.insert(key.clone()) {
-                return Err(CiOpsError::new(
-                    "invalid_yaml",
-                    format!("duplicate key '{key}' in flow mapping"),
-                ));
-            }
-            let val = v.trim();
-            if val.starts_with('{') && val.ends_with('}') {
-                let _ = validate_flow_mapping_keys(val)?;
-            }
-            entries.push((key, val.to_owned()));
-        }
-    }
-    Ok(entries)
-}
-
-fn parse_needs_list(val: &str) -> Vec<String> {
-    let v = val.split('#').next().unwrap_or(val).trim();
-    if v.is_empty() {
-        return Vec::new();
-    }
-    if let Some(inner) = v.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        return inner
-            .split(',')
-            .map(|item| item.trim().trim_matches('"').trim_matches('\'').to_owned())
-            .filter(|s| !s.is_empty())
-            .collect();
-    }
-    vec![v.trim_matches('"').trim_matches('\'').to_owned()]
-}
-
-/// Minimal indentation-based YAML subset parser covering top-level keys,
-/// nested mappings, `jobs:` entries, `uses:`, `runs-on:`, `timeout-minutes:`,
-/// and `strategy: matrix:` lists found in `.github/workflows/*.yml`.
-/// Rejects YAML tags, anchors, aliases, merge keys, duplicate keys at every
-/// nesting level (including flow mappings), and unknown `needs` targets,
-/// while allowing literal text inside block scalars (`|` / `>`).
-pub fn parse_workflow_yaml_summary(path: &str, text: &str) -> CiResult<Value> {
+fn parse_strict_yaml_document(text: &str) -> CiResult<Option<YamlNode>> {
     if text.len() > MAX_WORKFLOW_BYTES {
         return Err(CiOpsError::new(
             "invalid_yaml",
             "workflow file exceeds 2 MiB limit",
         ));
     }
-    let mut jobs: Vec<(String, Map<String, Value>)> = Vec::new();
-    let mut job_needs: Vec<(String, Vec<String>)> = Vec::new();
-    let mut seen_job_ids: BTreeSet<String> = BTreeSet::new();
-    // Stack of (indent, is_seq_item_scope, seen_keys) to detect duplicate keys at every nesting level.
-    let mut key_scopes: Vec<(usize, bool, BTreeSet<String>)> = Vec::new();
-    let mut block_scalar_indent: Option<usize> = None;
-    let mut in_jobs = false;
-    let mut in_needs_seq: Option<(usize, String)> = None;
-    let mut jobs_indent: Option<usize> = None;
-    let mut current_job_indent: Option<usize> = None;
-    let mut current_job: Option<(String, Map<String, Value>)> = None;
-    let mut obligations: Vec<String> = Vec::new();
-
-    for raw_line in text.lines() {
-        let trimmed_end = raw_line.trim_end();
-        let trimmed = trimmed_end.trim_start();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let indent = trimmed_end.len() - trimmed.len();
-        // Skip literal contents inside block scalars (`|`, `>`).
-        if let Some(bs_indent) = block_scalar_indent {
-            if indent > bs_indent {
-                continue;
-            }
-            block_scalar_indent = None;
-        }
-        if trimmed.starts_with('#') {
-            continue;
-        }
-        validate_yaml_constructs_in_segment(trimmed)?;
-
-        let is_seq_item = trimmed.starts_with("- ") || trimmed == "-";
-        if is_seq_item {
-            while let Some(&(top_indent, top_is_seq, _)) = key_scopes.last() {
-                if top_indent > indent || (top_indent == indent && top_is_seq) {
-                    key_scopes.pop();
-                } else {
-                    break;
-                }
-            }
-            if let Some((needs_indent, ref jid)) = in_needs_seq
-                && indent >= needs_indent
-            {
-                let item = trimmed
-                    .trim_start_matches('-')
-                    .split('#')
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .trim_matches('"')
-                    .trim_matches('\'');
-                if !item.is_empty() {
-                    job_needs.push((jid.clone(), vec![item.to_owned()]));
-                }
-                continue;
-            }
-            let after_dash = trimmed.strip_prefix('-').unwrap_or("").trim();
-            if let Some((k, v)) = after_dash.split_once(':') {
-                let key = k.trim().trim_matches('"').trim_matches('\'').to_owned();
-                let mut scope_set = BTreeSet::new();
-                scope_set.insert(key);
-                let item_key_indent = indent + 2;
-                key_scopes.push((item_key_indent, true, scope_set));
-                let val = v.trim();
-                if is_block_scalar_indicator(val) {
-                    block_scalar_indent = Some(indent);
-                } else if val.starts_with('{') && val.ends_with('}') {
-                    let _ = validate_flow_mapping_keys(val)?;
-                }
-            }
-            continue;
-        }
-
-        if let Some((needs_indent, _)) = in_needs_seq
-            && indent <= needs_indent
-        {
-            in_needs_seq = None;
-        }
-
-        // Maintain mapping key scopes for duplicate-key detection at every nesting level.
-        while let Some(&(top_indent, _, _)) = key_scopes.last() {
-            if top_indent > indent {
-                key_scopes.pop();
-            } else {
-                break;
-            }
-        }
-        if let Some((k, v)) = trimmed.split_once(':') {
-            let key = k.trim().trim_matches('"').trim_matches('\'').to_owned();
-            let val = v.trim();
-            if let Some((top_indent, _, seen)) = key_scopes.last_mut()
-                && *top_indent == indent
-            {
-                if !seen.insert(key.clone()) {
+    let mut parser = ParserGuard::new(text.as_bytes())?;
+    let start = parser.next_event()?;
+    if !matches!(
+        start.event.type_,
+        yaml_event_type_t::YAML_STREAM_START_EVENT
+    ) {
+        return Err(CiOpsError::new(
+            "invalid_yaml",
+            "expected YAML stream start event",
+        ));
+    }
+    let mut doc_count = 0usize;
+    let mut root = None;
+    let mut nodes = 0usize;
+    loop {
+        let ev = parser.next_event()?;
+        match ev.event.type_ {
+            yaml_event_type_t::YAML_STREAM_END_EVENT => break,
+            yaml_event_type_t::YAML_DOCUMENT_START_EVENT => {
+                doc_count += 1;
+                if doc_count > 1 {
                     return Err(CiOpsError::new(
                         "invalid_yaml",
-                        format!("duplicate YAML key: {key}"),
+                        "multi-document YAML workflows are forbidden",
                     ));
                 }
-            } else {
-                let mut seen = BTreeSet::new();
-                seen.insert(key.clone());
-                key_scopes.push((indent, false, seen));
-            }
-            if is_block_scalar_indicator(val) {
-                block_scalar_indent = Some(indent);
-            } else if val.starts_with('{') && val.ends_with('}') {
-                let flow_entries = validate_flow_mapping_keys(val)?;
-                if indent == 0 && key == "jobs" {
-                    for (jid, jval) in flow_entries {
-                        if !seen_job_ids.insert(jid.clone()) {
-                            return Err(CiOpsError::new(
-                                "invalid_yaml",
-                                format!("duplicate job key in workflow: {jid}"),
-                            ));
-                        }
-                        if jval.starts_with('{') && jval.ends_with('}') {
-                            for (pk, pv) in validate_flow_mapping_keys(&jval)? {
-                                if pk == "needs" {
-                                    job_needs.push((jid.clone(), parse_needs_list(&pv)));
-                                }
-                            }
-                        }
-                        jobs.push((jid, Map::new()));
+                let root_ev = parser.next_event()?;
+                if !matches!(
+                    root_ev.event.type_,
+                    yaml_event_type_t::YAML_DOCUMENT_END_EVENT
+                ) {
+                    root = Some(read_node(&mut parser, root_ev, &mut nodes, 0)?);
+                    let end_ev = parser.next_event()?;
+                    if !matches!(
+                        end_ev.event.type_,
+                        yaml_event_type_t::YAML_DOCUMENT_END_EVENT
+                    ) {
+                        return Err(CiOpsError::new(
+                            "invalid_yaml",
+                            "expected YAML document end event",
+                        ));
                     }
-                    continue;
                 }
             }
-        }
-
-        if indent == 0 {
-            if let Some(job) = current_job.take() {
-                jobs.push(job);
-            }
-            current_job_indent = None;
-            in_needs_seq = None;
-            if let Some((k, _)) = trimmed.split_once(':') {
-                let key = k.trim().trim_matches('"').trim_matches('\'').to_owned();
-                if key == "jobs" {
-                    in_jobs = true;
-                    jobs_indent = None;
-                } else {
-                    in_jobs = false;
-                    obligations.push(key);
-                }
-            }
-            continue;
-        }
-        if !in_jobs {
-            continue;
-        }
-        let j_indent = *jobs_indent.get_or_insert(indent);
-        if indent == j_indent {
-            if let Some(job) = current_job.take() {
-                jobs.push(job);
-            }
-            in_needs_seq = None;
-            if let Some((key, _)) = trimmed.split_once(':') {
-                let job_id = key.trim().trim_matches('"').trim_matches('\'').to_owned();
-                if !job_id.is_empty() {
-                    seen_job_ids.insert(job_id.clone());
-                    current_job_indent = Some(indent);
-                    current_job = Some((job_id, Map::new()));
-                }
-            }
-        } else if let Some(cj_indent) = current_job_indent
-            && indent > cj_indent
-            && let Some((ref job_id, ref mut meta)) = current_job
-            && let Some((k, v)) = trimmed.split_once(':')
-        {
-            let key = k.trim().trim_matches('"').trim_matches('\'');
-            let val = v.trim();
-            if key == "needs" {
-                let parsed = parse_needs_list(val);
-                if parsed.is_empty() {
-                    in_needs_seq = Some((indent, job_id.clone()));
-                } else {
-                    job_needs.push((job_id.clone(), parsed));
-                }
-            }
-            if matches!(
-                key,
-                "runs-on" | "uses" | "container" | "timeout-minutes" | "name"
-            ) && !meta.contains_key(key)
-            {
-                meta.insert(key.to_owned(), Value::String(val.to_owned()));
-            }
-            if key == "uses" && !val.starts_with("./") {
-                meta.insert("external_action".into(), Value::Bool(true));
+            _ => {
+                return Err(CiOpsError::new(
+                    "invalid_yaml",
+                    "unexpected YAML stream event",
+                ));
             }
         }
     }
-    if let Some(job) = current_job.take() {
-        jobs.push(job);
+    Ok(root)
+}
+
+fn extract_needs(node: &YamlNode, job_id: &str) -> CiResult<Vec<String>> {
+    match node {
+        YamlNode::Scalar { value, .. } => {
+            if value.is_empty() {
+                Ok(Vec::new())
+            } else {
+                Ok(vec![value.clone()])
+            }
+        }
+        YamlNode::Seq(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                match item {
+                    YamlNode::Scalar { value, .. } if !value.is_empty() => out.push(value.clone()),
+                    _ => {
+                        return Err(CiOpsError::new(
+                            "invalid_yaml",
+                            format!("job '{job_id}' needs entries must be non-empty strings"),
+                        ));
+                    }
+                }
+            }
+            Ok(out)
+        }
+        YamlNode::Map(_) => Err(CiOpsError::new(
+            "invalid_yaml",
+            format!("job '{job_id}' needs must be a string or sequence"),
+        )),
+    }
+}
+
+/// Strict `unsafe-libyaml` workflow YAML parser matching `convert.py`'s `Loader`.
+/// Rejects aliases, anchors, explicit tags, merge keys, duplicate keys at every
+/// nesting level (block or flow), multi-document streams, and unknown `jobs.<id>.needs` targets.
+pub fn parse_workflow_yaml_summary(path: &str, text: &str) -> CiResult<Value> {
+    let root = parse_strict_yaml_document(text)?;
+    let mut jobs_out: Vec<Value> = Vec::new();
+    let mut obligations: Vec<String> = Vec::new();
+    let mut job_needs: Vec<(String, Vec<String>)> = Vec::new();
+    let mut job_ids: BTreeSet<String> = BTreeSet::new();
+
+    if let Some(root_node) = root {
+        let YamlNode::Map(top_entries) = root_node else {
+            return Err(CiOpsError::new(
+                "invalid_yaml",
+                "workflow root must be a YAML mapping",
+            ));
+        };
+        for (k, v) in top_entries {
+            if k == "jobs" {
+                let YamlNode::Map(job_entries) = v else {
+                    return Err(CiOpsError::new(
+                        "invalid_yaml",
+                        "workflow 'jobs' must be a YAML mapping",
+                    ));
+                };
+                for (pos, (job_id, job_node)) in job_entries.into_iter().enumerate() {
+                    let YamlNode::Map(props) = job_node else {
+                        return Err(CiOpsError::new(
+                            "invalid_yaml",
+                            format!("job '{job_id}' must be a YAML mapping"),
+                        ));
+                    };
+                    job_ids.insert(job_id.clone());
+                    let mut meta = Map::new();
+                    for (pk, pv) in props {
+                        if pk == "needs" {
+                            job_needs.push((job_id.clone(), extract_needs(&pv, &job_id)?));
+                        }
+                        if matches!(
+                            pk.as_str(),
+                            "runs-on" | "uses" | "container" | "timeout-minutes" | "name"
+                        ) && let YamlNode::Scalar { ref value, .. } = pv
+                        {
+                            meta.insert(pk.clone(), Value::String(value.clone()));
+                        }
+                        if pk == "uses"
+                            && let YamlNode::Scalar { ref value, .. } = pv
+                            && !value.starts_with("./")
+                        {
+                            meta.insert("external_action".into(), Value::Bool(true));
+                        }
+                    }
+                    jobs_out.push(json!({
+                        "position": pos,
+                        "id": job_id,
+                        "meta": Value::Object(meta),
+                    }));
+                }
+            } else {
+                obligations.push(k);
+            }
+        }
     }
 
     for (job_id, needs) in &job_needs {
         for target in needs {
-            if !seen_job_ids.contains(target) {
+            if !job_ids.contains(target) {
                 return Err(CiOpsError::new(
                     "invalid_yaml",
                     format!("job '{job_id}' references unknown needs target '{target}'"),
@@ -493,23 +424,12 @@ pub fn parse_workflow_yaml_summary(path: &str, text: &str) -> CiResult<Value> {
         }
     }
 
-    let job_values: Vec<Value> = jobs
-        .into_iter()
-        .enumerate()
-        .map(|(pos, (id, meta))| {
-            json!({
-                "position": pos,
-                "id": id,
-                "meta": Value::Object(meta),
-            })
-        })
-        .collect();
     obligations.sort();
     obligations.dedup();
     Ok(json!({
         "path": path,
         "sha256": sha256_hex(text.as_bytes()),
-        "jobs": job_values,
+        "jobs": jobs_out,
         "top_keys": obligations,
     }))
 }

@@ -69,6 +69,7 @@ fn make_fixture(
 }
 
 const TEST_WEBHOOK_SECRET: &[u8] = b"0123456789abcdef0123456789abcdef";
+const TEST_CLOCK_SECS: i64 = 1_700_000_000;
 
 fn sign_gh_payload(event: Value) -> Value {
     let raw_body = serde_json::to_string(&event).unwrap();
@@ -82,22 +83,68 @@ fn sign_gh_payload(event: Value) -> Value {
     })
 }
 
+fn gh_supersede_fixture() -> (Value, Box<StubGithub>, Box<StubTixCi>) {
+    let base = "a".repeat(40);
+    let head = "b".repeat(40);
+    let tree = "c".repeat(40);
+    let plan = json!({
+        "repository": "Epiphytic/tixology",
+        "head": head,
+        "tree": tree,
+        "checks": [{ "check_id": "unit", "kind": "command" }],
+        "execution": { "approval": "op-sig-1" },
+        "execution_sha256": "d".repeat(64),
+        "policy_sha256": "e".repeat(64),
+    });
+    let pin = json!({
+        "project": "tixology",
+        "ticket": "task-1",
+        "revision": 1,
+        "plan_sha256": canonical_json_sha256(&plan).unwrap(),
+        "repository_id": 42,
+        "pr": 7,
+        "base": base,
+        "expires_at": TEST_CLOCK_SECS + 3600,
+    });
+    let frozen = event::build_snapshot(&pin, &plan).unwrap();
+    let req_id = frozen["request_id"].as_str().unwrap().to_owned();
+    let payload = sign_gh_payload(json!({
+        "action": "supersede_stale",
+        "pin": pin,
+        "plan": plan,
+        "request_id": req_id,
+    }));
+    let gh_api = Box::new(StubGithub {
+        pr_state: "closed".into(),
+        head_sha: head,
+        base_sha: base,
+        tree_sha: tree,
+        repo_id: 42,
+        repo_name: "Epiphytic/tixology".into(),
+        pr_num: 7,
+    });
+    let tix = Box::new(StubTixCi {
+        frozen,
+        state: "waiting_for_listener".into(),
+        superseded_at: None,
+        drop_next_supersede_reply: false,
+        supersede_calls: 0,
+        request_calls: 0,
+    });
+    (payload, gh_api, tix)
+}
+
 fn gh_payload() -> Value {
-    sign_gh_payload(json!({
-        "target": {
-            "pr": 1,
-            "repository_id": 42,
-            "repository": "Epiphytic/tixology",
-            "head": "b".repeat(40),
-            "base": "a".repeat(40),
-        },
-        "pr": {
-            "number": 1,
-            "state": "open",
-            "head": { "sha": "b".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
-            "base": { "sha": "a".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
-        }
-    }))
+    gh_supersede_fixture().0
+}
+
+fn new_configured_gh_bridge() -> GithubEventsBridge {
+    let (_, gh_api, tix) = gh_supersede_fixture();
+    GithubEventsBridge::new()
+        .expect("github-events")
+        .with_webhook_secret(TEST_WEBHOOK_SECRET.to_vec())
+        .with_clock(Box::new(|| TEST_CLOCK_SECS))
+        .with_backends(gh_api, tix)
 }
 
 struct TestBeadsBackend {
@@ -216,9 +263,7 @@ fn all_three_bridge_plugins_pass_8_scenario_sdk_conformance() {
     register_all_bridge_plugins(&mut registry).expect("register all bridge plugins");
     assert_eq!(registry.len(), 3);
 
-    let mut gh = GithubEventsBridge::new()
-        .expect("github-events")
-        .with_webhook_secret(TEST_WEBHOOK_SECRET.to_vec());
+    let mut gh = new_configured_gh_bridge();
     let gh_fix = make_fixture(
         &gh,
         "webhook_secret_ref",
@@ -256,9 +301,7 @@ fn all_three_bridge_plugins_pass_8_scenario_sdk_conformance() {
 
 #[test]
 fn bridges_refuse_before_preflight_on_stale_revision_and_after_shutdown() {
-    let mut gh = GithubEventsBridge::new()
-        .expect("github-events")
-        .with_webhook_secret(TEST_WEBHOOK_SECRET.to_vec());
+    let mut gh = new_configured_gh_bridge();
     let fix = make_fixture(
         &gh,
         "webhook_secret_ref",
@@ -343,7 +386,7 @@ fn bridges_refuse_before_preflight_on_stale_revision_and_after_shutdown() {
 
 #[test]
 fn github_bridge_enforces_webhook_hmac_and_beads_uses_show_for_comma_ids() {
-    // 1. Refuse ingest when no webhook secret is loaded.
+    // 1. Preflight reports ready: false and ingest refuses when no webhook secret is loaded.
     let mut gh_no_secret = GithubEventsBridge::new().expect("github-events");
     let no_sec_fix = make_fixture(
         &gh_no_secret,
@@ -351,9 +394,16 @@ fn github_bridge_enforces_webhook_hmac_and_beads_uses_show_for_comma_ids() {
         "secret://bridges/github-events/webhook",
         gh_payload(),
     );
-    gh_no_secret
+    let pf_no_sec = gh_no_secret
         .preflight(&no_sec_fix.preflight_context)
         .unwrap();
+    assert!(!pf_no_sec.ready);
+    assert!(
+        pf_no_sec
+            .checks
+            .iter()
+            .any(|c| c.name == "webhook_secret" && !c.passed)
+    );
     let err = gh_no_secret
         .ingest(&no_sec_fix.envelope)
         .expect_err("must refuse without webhook secret");
@@ -394,13 +444,13 @@ fn github_bridge_enforces_webhook_hmac_and_beads_uses_show_for_comma_ids() {
         "secret://bridges/github-events/webhook",
         bad_payload,
     );
-    gh.preflight(&fix.preflight_context).unwrap();
+    assert!(gh.preflight(&fix.preflight_context).unwrap().ready);
     let err = gh
         .ingest(&fix.envelope)
         .expect_err("invalid signature must fail");
     assert_eq!(err.code, "invalid_signature");
 
-    // 3. Valid signed body succeeds; sender now_secs cannot bypass expired pin check.
+    // 3. Valid read-only check_pull reports effects_applied == 0 (never counts validation as mutation).
     let good_payload = json!({ "raw_body": raw_body, "signature": sig });
     let good_env = BridgeEnvelope {
         delivery_id: "signed-1".into(),
@@ -413,6 +463,41 @@ fn github_bridge_enforces_webhook_hmac_and_beads_uses_show_for_comma_ids() {
     };
     let ok = gh.ingest(&good_env).expect("valid signature must pass");
     assert_eq!(ok.status, BridgeStatus::Accepted);
+    assert_eq!(
+        ok.effects_applied, 0,
+        "read-only check_pull must report 0 effects"
+    );
+
+    // 3b. Zero-cancellation supersede_stale (already superseded, check passed) reports effects_applied == 0.
+    let (sup_payload, gh_api_zero, mut tix_zero) = gh_supersede_fixture();
+    tix_zero.state = "superseded".into();
+    tix_zero.superseded_at = Some(TEST_CLOCK_SECS - 10);
+    let tix_zero_passed = ZeroCancelTixCi { inner: *tix_zero };
+    let mut gh_zero = GithubEventsBridge::new()
+        .expect("github-events")
+        .with_webhook_secret(TEST_WEBHOOK_SECRET.to_vec())
+        .with_clock(Box::new(|| TEST_CLOCK_SECS))
+        .with_backends(gh_api_zero, Box::new(tix_zero_passed));
+    let zero_fix = make_fixture(
+        &gh_zero,
+        "webhook_secret_ref",
+        "secret://bridges/github-events/webhook",
+        sup_payload,
+    );
+    assert!(
+        gh_zero
+            .preflight(&zero_fix.preflight_context)
+            .unwrap()
+            .ready
+    );
+    let zero_res = gh_zero
+        .ingest(&zero_fix.envelope)
+        .expect("zero-cancel supersede");
+    assert_eq!(zero_res.status, BridgeStatus::Accepted);
+    assert_eq!(
+        zero_res.effects_applied, 0,
+        "supersede_stale cancelling 0 runs must report 0 effects"
+    );
 
     let plan = json!({
         "repository": "Epiphytic/tixology",
@@ -452,7 +537,7 @@ fn github_bridge_enforces_webhook_hmac_and_beads_uses_show_for_comma_ids() {
         "sender now_secs must not override bridge clock for expired pin"
     );
 
-    // 4. Beads sync without injected backend refuses cleanly; already-current returns 0 effects.
+    // 4. Beads sync preflight reports ready: false without backend; already-current returns 0 effects.
     let mut bd_no_be = BeadsSyncBridge::new().expect("beads-sync");
     let bd_fix = make_fixture(
         &bd_no_be,
@@ -460,7 +545,14 @@ fn github_bridge_enforces_webhook_hmac_and_beads_uses_show_for_comma_ids() {
         "secret://bridges/beads-sync/signer",
         beads_payload(),
     );
-    bd_no_be.preflight(&bd_fix.preflight_context).unwrap();
+    let pf_bd_missing = bd_no_be.preflight(&bd_fix.preflight_context).unwrap();
+    assert!(!pf_bd_missing.ready);
+    assert!(
+        pf_bd_missing
+            .checks
+            .iter()
+            .any(|c| c.name == "beads_backend" && !c.passed)
+    );
     assert_eq!(
         bd_no_be.ingest(&bd_fix.envelope).unwrap_err().code,
         "unsupported"
@@ -469,7 +561,7 @@ fn github_bridge_enforces_webhook_hmac_and_beads_uses_show_for_comma_ids() {
     let mut bd_live = BeadsSyncBridge::new()
         .expect("beads-sync")
         .with_backend(beads_backend());
-    bd_live.preflight(&bd_fix.preflight_context).unwrap();
+    assert!(bd_live.preflight(&bd_fix.preflight_context).unwrap().ready);
     let d1 = bd_live.ingest(&bd_fix.envelope).unwrap();
     assert_eq!(d1.effects_applied, 1);
     let second_env = BridgeEnvelope {
@@ -561,6 +653,24 @@ impl GithubApi for StubGithub {
                 "stub github miss",
             ))
         }
+    }
+}
+
+struct ZeroCancelTixCi {
+    inner: StubTixCi,
+}
+
+impl TixCiClient for ZeroCancelTixCi {
+    fn request_ci(&mut self, args: &[String]) -> tixology_ci_ops::CiResult<Value> {
+        let mut out = self.inner.request_ci(args)?;
+        if args.first().map(String::as_str) == Some("inspect") {
+            let req_id = self.inner.frozen["request_id"].as_str().unwrap();
+            out["dispatch"]["checks"][0]["state"] = json!("passed");
+            out["dispatch"]["checks"][0]["attempt"] = json!(1);
+            out["dispatch"]["checks"][0]["run_id"] =
+                json!(sha256_hex(format!("ci-run:\"{req_id}.0\":1").as_bytes()));
+        }
+        Ok(out)
     }
 }
 

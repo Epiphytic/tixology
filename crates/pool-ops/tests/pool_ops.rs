@@ -440,4 +440,142 @@ fn supervision_and_workflow_reconcile_sqlite_ledger_resume_cleanly() {
             .iter()
             .any(|c| c.name == "held_alias_ledger" && !c.passed)
     );
+
+    // v3 #3: all 6 additional malformed supervision snapshot classes rejected.
+    let mut s_rw = base_snap.clone();
+    s_rw["slots"] = json!([{ "slot": "slot-1", "role_work": true }]);
+    assert!(supervision::assess(&s_rw, Some(1000.0)).is_err());
+
+    let mut s_or = base_snap.clone();
+    s_or["slots"] = json!([{ "slot": "slot-1", "outstanding_roles": { "a": 1 } }]);
+    assert!(supervision::assess(&s_or, Some(1000.0)).is_err());
+
+    let mut s_noslot = base_snap.clone();
+    s_noslot["slots"] = json!([{}]);
+    assert!(supervision::assess(&s_noslot, Some(1000.0)).is_err());
+
+    let mut s_nonobj = base_snap.clone();
+    s_nonobj["slots"] = json!(["not-an-object"]);
+    assert!(supervision::assess(&s_nonobj, Some(1000.0)).is_err());
+
+    let mut s_bind = base_snap.clone();
+    s_bind["slots"] = json!([{ "slot": "slot-1", "binding": "not-an-object" }]);
+    assert!(supervision::assess(&s_bind, Some(1000.0)).is_err());
+
+    let mut s_fexp = base_snap.clone();
+    s_fexp["slots"] = json!([{ "slot": "slot-1", "signed": { "expires_at": 1500.5 } }]);
+    assert!(supervision::assess(&s_fexp, Some(1000.0)).is_err());
+
+    // v3 #4: retry counter reset parity with Python supervision.py:
+    // Case A: 3 failures -> queue_complete -> new failure resets to attempt 1 (300s).
+    let rdir_a = tmp.path().join("sup-reset-qc");
+    fs::create_dir(&rdir_a).unwrap();
+    fs::set_permissions(&rdir_a, fs::Permissions::from_mode(0o700)).unwrap();
+    let fail_snap = |ts: f64| {
+        json!({
+            "configured_slots": ["slot-1"],
+            "sampled_at": ts,
+            "slots": [],
+            "queue": { "state": "unknown" },
+        })
+    };
+    let qc_snap = |ts: f64| {
+        json!({
+            "configured_slots": ["slot-1"],
+            "sampled_at": ts,
+            "slots": [{
+                "slot": "slot-1",
+                "host_state": "idle",
+                "scope_verified": true,
+                "active_claim": false,
+                "ready": [],
+            }],
+            "queue": {
+                "state": "complete",
+                "source": "signed_queue_summary",
+                "origin": "https://tix.dev.epiphytic.org",
+                "project": "tixology",
+                "scope": "/task/",
+                "total": 1,
+                "completed": 1,
+                "remaining": 0,
+                "observed_at": ts,
+            },
+        })
+    };
+    assert_eq!(
+        supervision::run_cycle(&rdir_a, &fail_snap(1000.0), 1000.0).unwrap()["attempt"],
+        1
+    );
+    assert_eq!(
+        supervision::run_cycle(&rdir_a, &fail_snap(1400.0), 1400.0).unwrap()["attempt"],
+        2
+    );
+    assert_eq!(
+        supervision::run_cycle(&rdir_a, &fail_snap(2400.0), 2400.0).unwrap()["attempt"],
+        3
+    );
+    let qcr = supervision::run_cycle(&rdir_a, &qc_snap(5000.0), 5000.0).unwrap();
+    assert_eq!(qcr["state"], "queue_complete");
+    assert!(qcr.get("attempt").is_none());
+    assert!(qcr.get("retry_after").is_none());
+    let after_qc = supervision::run_cycle(&rdir_a, &fail_snap(5010.0), 5010.0).unwrap();
+    assert_eq!(after_qc["attempt"], 1);
+    assert_eq!(after_qc["retry_after"], 5310.0);
+
+    // Case B: 3 failures -> productive (past retry_after) -> new failure is attempt 2 (900s).
+    let rdir_b = tmp.path().join("sup-reset-prod");
+    fs::create_dir(&rdir_b).unwrap();
+    fs::set_permissions(&rdir_b, fs::Permissions::from_mode(0o700)).unwrap();
+    let prod_snap = |ts: f64| {
+        json!({
+            "configured_slots": ["slot-1"],
+            "sampled_at": ts,
+            "slots": [{
+                "slot": "slot-1",
+                "host_state": "live",
+                "scope_verified": true,
+                "active_claim": true,
+                "owner": "a".repeat(64),
+                "host": { "pid": 4242, "birth": 100.0 },
+                "operation": "build",
+                "command_at": ts,
+                "ready": [],
+                "binding": {
+                    "origin": "https://tix.dev.epiphytic.org",
+                    "project": "tixology",
+                    "ticket": "t-1",
+                    "signer": "a".repeat(64),
+                    "generation": "b".repeat(64),
+                    "claim": "c".repeat(64),
+                },
+                "signed": {
+                    "id": "t-1",
+                    "claimant": "a".repeat(64),
+                    "generation": "b".repeat(64),
+                    "status": "claimed",
+                    "expires_at": (ts as i64) + 600,
+                },
+            }],
+            "queue": { "state": "unknown" },
+        })
+    };
+    assert_eq!(
+        supervision::run_cycle(&rdir_b, &fail_snap(1000.0), 1000.0).unwrap()["attempt"],
+        1
+    );
+    assert_eq!(
+        supervision::run_cycle(&rdir_b, &fail_snap(1400.0), 1400.0).unwrap()["attempt"],
+        2
+    );
+    assert_eq!(
+        supervision::run_cycle(&rdir_b, &fail_snap(2400.0), 2400.0).unwrap()["attempt"],
+        3
+    );
+    let pr = supervision::run_cycle(&rdir_b, &prod_snap(5000.0), 5000.0).unwrap();
+    assert_eq!(pr["state"], "productive");
+    assert_eq!(pr["attempt"], 1);
+    let after_prod = supervision::run_cycle(&rdir_b, &fail_snap(5010.0), 5010.0).unwrap();
+    assert_eq!(after_prod["attempt"], 2);
+    assert_eq!(after_prod["retry_after"], 5910.0);
 }

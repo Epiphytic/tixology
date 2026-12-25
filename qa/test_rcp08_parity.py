@@ -280,15 +280,50 @@ class Rcp08ParityTests(unittest.TestCase):
             self.assertEqual(r1["manifest_sha256"], expected_manifest_sha)
             self.assertEqual(r1["graph_sha256"], expected_graph_sha)
 
-            # RDFLib-exact parity for RDF list (1 2 3), symmetric blank nodes, and tab literal.
-            for name, body, want_graph_sha in [
-                ("list", b"<urn:s> <urn:p> ( 1 2 3 ) .\n", "a5c2cfb27c17b01f440f8b71c694fa04225ba9b0902de497e9cc165fa614529a"),
-                ("sym", b"_:a <urn:r> _:b . _:b <urn:r> _:a .\n", "e2147f1666eb57609ae4c5ea920dbfae90941c5cc5a8aa4b0dc8a1e7a510fce2"),
-                ("tab", b'<urn:s> <urn:p> "a\\tb" .\n', "f9e1ed47ecc228dfc0ab5aa49613633bf7ce698d01e240d4a0ff71d6386b1295"),
-            ]:
-                (tmp / rel).write_bytes(body)
-                got = run_json([self.tix, "ontology", "digest", "--repo", str(tmp), "--family", "specification"])
-                self.assertEqual(got["graph_sha256"], want_graph_sha, f"mismatch for {name}")
+            # Direct runtime comparison against pinned rdflib==7.4.0 when available
+            # (incl. 3-node multi-permutation blank-node graphs carrying \t, \n, \r, \u0001).
+            import itertools
+            sys.path.insert(0, str(ROOT / "deploy/cloudflare"))
+            sys.path.insert(0, str(ROOT / "integrations/agent-turn/scripts"))
+            try:
+                import repository_ontology_sync as ros
+            except ImportError:
+                ros = None
+            if ros is not None:
+                cases = [
+                    ("list", b"<urn:s> <urn:p> ( 1 2 3 ) .\n"),
+                    ("sym", b"_:a <urn:r> _:b . _:b <urn:r> _:a .\n"),
+                    ("tab", b'<urn:s> <urn:p> "a\\tb" .\n'),
+                ]
+                for lit_name, lit in [
+                    ("tab", r'"a\tb"'),
+                    ("nl", r'"a\nb"'),
+                    ("cr", r'"a\rb"'),
+                    ("ctrl1", r'"a\u0001b"'),
+                ]:
+                    for idx, perm in enumerate(itertools.permutations(["a", "b", "c"])):
+                        body = (
+                            f"_:{perm[0]} <urn:e> _:{perm[1]} .\n"
+                            f"_:{perm[1]} <urn:e> _:{perm[2]} .\n"
+                            f"_:{perm[2]} <urn:v> {lit} .\n"
+                            f'_:{perm[0]} <urn:v> "x" .\n'
+                        ).encode("utf-8")
+                        cases.append((f"bn3-{lit_name}-{idx}", body))
+                for name, body in cases:
+                    (tmp / rel).write_bytes(body)
+                    py_m = ros.source_manifest("specification", {rel: body})
+                    got = run_json([self.tix, "ontology", "digest", "--repo", str(tmp), "--family", "specification"])
+                    self.assertEqual(got["manifest_sha256"], py_m.manifest_sha256, f"manifest mismatch for {name}")
+                    self.assertEqual(got["graph_sha256"], py_m.graph_sha256, f"graph mismatch for {name}")
+            else:
+                for name, body, want_graph_sha in [
+                    ("list", b"<urn:s> <urn:p> ( 1 2 3 ) .\n", "a5c2cfb27c17b01f440f8b71c694fa04225ba9b0902de497e9cc165fa614529a"),
+                    ("sym", b"_:a <urn:r> _:b . _:b <urn:r> _:a .\n", "e2147f1666eb57609ae4c5ea920dbfae90941c5cc5a8aa4b0dc8a1e7a510fce2"),
+                    ("tab", b'<urn:s> <urn:p> "a\\tb" .\n', "f9e1ed47ecc228dfc0ab5aa49613633bf7ce698d01e240d4a0ff71d6386b1295"),
+                ]:
+                    (tmp / rel).write_bytes(body)
+                    got = run_json([self.tix, "ontology", "digest", "--repo", str(tmp), "--family", "specification"])
+                    self.assertEqual(got["graph_sha256"], want_graph_sha, f"mismatch for {name}")
 
             # Orphan unimported module is excluded; missing imported module fails closed.
             (tmp / "docs/ontology/specification").mkdir(exist_ok=True)
@@ -347,6 +382,108 @@ class Rcp08ParityTests(unittest.TestCase):
             self.assertEqual(rs_sup["state"], py_sup["state"])
             self.assertFalse(rs_sup["healthy"])
             self.assertEqual(len(rs_sup["issues"]), len(py_sup["issues"]))
+
+            # 1b. Mutated malformed snapshots never report healthy (reject or unresolved).
+            healthy_slot = {
+                "slot": "slot-1",
+                "host_state": "live",
+                "scope_verified": True,
+                "active_claim": True,
+                "binding": {
+                    "origin": "https://tix.dev.epiphytic.org",
+                    "project": "tixology",
+                    "ticket": "t-1",
+                    "signer": "a" * 64,
+                    "generation": "b" * 64,
+                    "claim": "c" * 64,
+                },
+                "signed": {
+                    "id": "t-1",
+                    "claimant": "a" * 64,
+                    "generation": "b" * 64,
+                    "status": "claimed",
+                    "expires_at": 1500,
+                },
+                "owner": "a" * 64,
+                "host": {"pid": 4242, "birth": 900.0},
+                "operation": "build",
+                "command_at": 990.0,
+                "ready": [],
+            }
+            mutations = [
+                ("role_work_bool", {**healthy_slot, "role_work": True}),
+                ("outstanding_roles_obj", {**healthy_slot, "outstanding_roles": {"a": 1}}),
+                ("empty_slot_obj", {}),
+                ("slot_string", "not-an-object"),
+                ("binding_string", {**healthy_slot, "binding": "not-an-object"}),
+                ("float_expires_at", {**healthy_slot, "signed": {**healthy_slot["signed"], "expires_at": 1500.5}}),
+            ]
+            for name, bad_slot in mutations:
+                bad_snap = {
+                    "configured_slots": ["slot-1"],
+                    "sampled_at": 1000.0,
+                    "slots": [bad_slot],
+                    "queue": {"state": "unknown"},
+                }
+                bad_file = tmp / f"bad-{name}.json"
+                bad_file.write_text(json.dumps(bad_snap))
+                proc = subprocess.run(
+                    [self.tix, "pool", "supervise", "assess", "--snapshot", str(bad_file), "--now", "1000"],
+                    text=True, capture_output=True, check=False,
+                )
+                if proc.returncode == 0:
+                    out = json.loads(proc.stdout)
+                    self.assertFalse(out.get("healthy", False), f"mutation {name} must not report healthy")
+                    self.assertEqual(out.get("state"), "unresolved", f"mutation {name} must be unresolved")
+
+            # 1c. Retry backoff reset parity against Python supervision.run_cycle (queue_complete + productive).
+            def make_snap(ts, slot_row, queue=None):
+                return {
+                    "configured_slots": ["slot-1"],
+                    "sampled_at": ts,
+                    "slots": [slot_row],
+                    "queue": queue or {"state": "unknown"},
+                }
+
+            fail_slot = {"slot": "slot-1", "host_state": "idle", "scope_verified": True, "active_claim": False, "ready": ["t-1"]}
+            idle_slot = {"slot": "slot-1", "host_state": "idle", "scope_verified": True, "active_claim": False, "ready": []}
+            complete_q = {
+                "state": "complete",
+                "source": "signed_queue_summary",
+                "origin": "https://tix.dev.epiphytic.org",
+                "project": "tixology",
+                "scope": "/task/",
+                "total": 1,
+                "completed": 1,
+                "remaining": 0,
+                "observed_at": 5000.0,
+            }
+            for mode in ("queue_complete", "productive"):
+                py_state_dir = tmp / f"py-cyc-{mode}"
+                rs_state_dir = tmp / f"rs-cyc-{mode}"
+                py_state_dir.mkdir(mode=0o700)
+                rs_state_dir.mkdir(mode=0o700)
+                py_sp = py_state_dir / "latest-check.json"
+                rs_sp = rs_state_dir / "supervisor-state.json"
+                py_res = None
+                rs_res = None
+                for ts, srow, q in [
+                    (1000.0, fail_slot, None),
+                    (1300.0, fail_slot, None),
+                    (2200.0, fail_slot, None),
+                    (5000.0, idle_slot if mode == "queue_complete" else {**healthy_slot, "signed": {**healthy_slot["signed"], "expires_at": 5500}, "command_at": 4990.0}, complete_q if mode == "queue_complete" else None),
+                    (6000.0, fail_slot, None),
+                ]:
+                    sn = make_snap(ts, srow, q)
+                    sn_file = tmp / "cyc-snap.json"
+                    sn_file.write_text(json.dumps(sn))
+                    py_res = supervision.cycle(py_state_dir, lambda s=sn: s, lambda _ctx: 0, clock=lambda t=ts: t)
+                    rs_res = run_json([self.tix, "pool", "supervise", "cycle", "--state-dir", str(rs_state_dir), "--snapshot", str(sn_file), "--now", str(ts)])
+                py_state = json.loads(py_sp.read_text())
+                rs_state = json.loads(rs_sp.read_text())
+                self.assertEqual(rs_state.get("attempt"), py_state.get("attempt"), f"attempt mismatch for {mode}")
+                self.assertEqual(rs_state.get("retry_after"), py_state.get("retry_after"), f"retry_after mismatch for {mode}")
+                self.assertEqual(rs_res["state"], py_res["state"], f"state mismatch for {mode}")
 
             # 2. Unsorted keys in scheduler_guard (value before authorization).
             slot = tmp / "slot-2"

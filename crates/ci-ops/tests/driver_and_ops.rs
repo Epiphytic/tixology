@@ -471,36 +471,39 @@ fn schemas_release_bump_convert_and_image_policy_work() {
     let mut noop = |_: &Value| Ok(json!({}));
     assert!(Archive::new(&offer["assignment"], too_many, &mut noop).is_err());
 
-    // YAML v2 hardening: block scalar `run: |` allows literal `x: *foo`, while
-    // tags, flow-collection anchors/dups, and nested duplicate keys are rejected.
-    assert!(
-        convert::parse_workflow_yaml_summary(
-            "ok.yml",
-            "name: OK\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          echo \"x: *foo\"\n"
-        )
-        .is_ok()
-    );
-    assert!(
-        convert::parse_workflow_yaml_summary(
-            "tag.yml",
-            "name: !!str bad\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n"
-        )
-        .is_err()
-    );
-    assert!(
-        convert::parse_workflow_yaml_summary(
-            "flow.yml",
-            "name: Flow\non: push\njobs: {a: {needs: nope}, a: {}}\n"
-        )
-        .is_err()
-    );
-    assert!(
-        convert::parse_workflow_yaml_summary(
-            "envdup.yml",
-            "name: Dup\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    env:\n      FOO: 1\n      FOO: 2\n"
-        )
-        .is_err()
-    );
+    // YAML v3 regression suite backed by real unsafe-libyaml event parser.
+    for bad in [
+        "name: &a.b foo\non: push\n",
+        "name: &é foo\non: push\n",
+        "name: ! foo\non: push\n",
+        "name: !!str bad\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n",
+        "name: Flow\non: push\njobs: {a: {needs: nope}, a: {}} # trailing comment\n",
+        "name: FlowJob\non: push\njobs:\n  a: {runs-on: x, needs: nope}\n",
+        "name: SeqDup\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - {run: a, run: b}\n",
+        "name: ArrDup\non: push\nenv: [{A: 1, A: 2}]\n",
+        "name: MultiFlowDup\non: push\njobs: {\n  a: {runs-on: x},\n  a: {runs-on: y}\n}\n",
+        "name: Apostrophe\non: push\nenv: {B: don't, A: *foo}\n",
+        "name: PostBlockAlias\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: |\n          echo hi\n        env: *foo\n",
+        "name: EnvDup\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    env:\n      FOO: 1\n      FOO: 2\n",
+    ] {
+        assert!(
+            convert::parse_workflow_yaml_summary("bad.yml", bad).is_err(),
+            "expected invalid YAML to be rejected:\n{bad}"
+        );
+    }
+    for good in [
+        "name: OK\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          echo \"x: *foo\"\n",
+        "name: Cond\non: push\njobs:\n  a:\n    if: github.ref == 'x' && !cancelled()\n    runs-on: x\n",
+        "name: MultiNeeds\non: push\njobs:\n  a:\n    runs-on: x\n  c:\n    runs-on: x\n  b:\n    runs-on: x\n    needs: [a,\n      c]\n",
+        "name: EnvNeeds\non: push\nenv:\n  needs: ok\njobs:\n  a:\n    runs-on: x\n    steps:\n      - uses: ./act\n        with:\n          needs: fine\n",
+        "name: DashBlock\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - |\n        *foo\n",
+        "name: PlainAmp\non: push\nname2: a &b c\n",
+    ] {
+        assert!(
+            convert::parse_workflow_yaml_summary("good.yml", good).is_ok(),
+            "expected valid YAML to be accepted:\n{good}"
+        );
+    }
 
     // Transient current() poll error MUST abort tick() with Err, never signing cancelled.
     struct ErrPollHost {

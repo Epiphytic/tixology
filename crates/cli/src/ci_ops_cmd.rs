@@ -324,25 +324,124 @@ impl CiOpsCommand {
                 BridgeCmd::Conformance => {
                     let mut reports = Vec::new();
 
+                    struct ConfGithub {
+                        head: String,
+                        base: String,
+                        tree: String,
+                    }
+                    impl tixology_ci_ops::event::GithubApi for ConfGithub {
+                        fn get(&mut self, path: &str) -> tixology_ci_ops::CiResult<Value> {
+                            if path == "git/ref/heads/main" {
+                                Ok(json!({ "object": { "type": "commit", "sha": self.base } }))
+                            } else if path == format!("git/commits/{}", self.head) {
+                                Ok(json!({ "sha": self.head, "tree": { "sha": self.tree } }))
+                            } else if path == "pulls/7" {
+                                Ok(json!({
+                                    "number": 7,
+                                    "state": "closed",
+                                    "head": { "sha": self.head, "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
+                                    "base": { "ref": "main", "sha": self.base, "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
+                                }))
+                            } else {
+                                Err(tixology_ci_ops::CiOpsError::new("not_found", "gh miss"))
+                            }
+                        }
+                    }
+                    struct ConfTixCi {
+                        frozen: Value,
+                        state: String,
+                        superseded_at: Option<i64>,
+                    }
+                    impl ConfTixCi {
+                        fn view(&self) -> Value {
+                            let req_id = self.frozen["request_id"].as_str().unwrap();
+                            let mut dispatch = json!({
+                                "state": self.state,
+                                "checks": [{
+                                    "operation_id": format!("{req_id}.0"),
+                                    "check_id": "unit",
+                                    "required": 1,
+                                    "retry_authorized": 0,
+                                    "state": if self.state == "superseded" { "cancelled" } else { "queued" },
+                                    "attempt": if self.state == "superseded" { json!(1) } else { Value::Null },
+                                    "run_id": if self.state == "superseded" {
+                                        json!(sha256_hex(format!("ci-run:\"{req_id}.0\":1").as_bytes()))
+                                    } else {
+                                        Value::Null
+                                    },
+                                }]
+                            });
+                            if let Some(ts) = self.superseded_at {
+                                dispatch["superseded_at"] = json!(ts);
+                            }
+                            json!({ "request": self.frozen, "dispatch": dispatch })
+                        }
+                    }
+                    impl tixology_ci_ops::event::TixCiClient for ConfTixCi {
+                        fn request_ci(
+                            &mut self,
+                            args: &[String],
+                        ) -> tixology_ci_ops::CiResult<Value> {
+                            match args.first().map(String::as_str) {
+                                Some("inspect") => Ok(self.view()),
+                                Some("supersede") => {
+                                    self.state = "superseded".into();
+                                    self.superseded_at = Some(1_700_000_100);
+                                    Ok(self.view())
+                                }
+                                _ => Err(tixology_ci_ops::CiOpsError::new(
+                                    "invalid_input",
+                                    "bad ci op",
+                                )),
+                            }
+                        }
+                    }
+
                     let gh_secret = b"0123456789abcdef0123456789abcdef".to_vec();
+                    let gh_clock = 1_700_000_000i64;
+                    let base = "a".repeat(40);
+                    let head = "b".repeat(40);
+                    let tree = "c".repeat(40);
+                    let plan = json!({
+                        "repository": "Epiphytic/tixology",
+                        "head": head,
+                        "tree": tree,
+                        "checks": [{ "check_id": "unit", "kind": "command" }],
+                        "execution": { "approval": "op-sig-1" },
+                        "execution_sha256": "d".repeat(64),
+                        "policy_sha256": "e".repeat(64),
+                    });
+                    let pin = json!({
+                        "project": "tixology",
+                        "ticket": "task-1",
+                        "revision": 1,
+                        "plan_sha256": tixology_ci_ops::process::canonical_json_sha256(&plan).map_err(map_err)?,
+                        "repository_id": 42,
+                        "pr": 7,
+                        "base": base,
+                        "expires_at": gh_clock + 3600,
+                    });
+                    let frozen =
+                        tixology_ci_ops::event::build_snapshot(&pin, &plan).map_err(map_err)?;
+                    let req_id = frozen["request_id"].as_str().unwrap().to_owned();
+                    let gh_event = json!({
+                        "action": "supersede_stale",
+                        "pin": pin,
+                        "plan": plan,
+                        "request_id": req_id,
+                    });
                     let mut gh = GithubEventsBridge::new()
                         .map_err(|e| (1, e.to_string()))?
-                        .with_webhook_secret(gh_secret.clone());
-                    let gh_event = json!({
-                        "target": {
-                            "pr": 1,
-                            "repository_id": 42,
-                            "repository": "Epiphytic/tixology",
-                            "head": "b".repeat(40),
-                            "base": "a".repeat(40),
-                        },
-                        "pr": {
-                            "number": 1,
-                            "state": "open",
-                            "head": { "sha": "b".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
-                            "base": { "sha": "a".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
-                        }
-                    });
+                        .with_webhook_secret(gh_secret.clone())
+                        .with_clock(Box::new(move || gh_clock))
+                        .with_backends(
+                            Box::new(ConfGithub { head, base, tree }),
+                            Box::new(ConfTixCi {
+                                frozen,
+                                state: "waiting_for_listener".into(),
+                                superseded_at: None,
+                            }),
+                        );
                     let raw_body = serde_json::to_string(&gh_event).unwrap();
                     let sig = format!(
                         "sha256={}",

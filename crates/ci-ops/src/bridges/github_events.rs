@@ -181,14 +181,15 @@ impl GithubEventsBridge {
         })?;
         let now = self.now_secs();
 
+        let mut ran_check = false;
         let mut applied = 0usize;
         if let (Some(pin), Some(plan)) = (obj.get("pin"), obj.get("plan")) {
             event::validate_approved(pin, plan, now).map_err(Self::map_ci_err)?;
-            applied += 1;
+            ran_check = true;
         }
         if let (Some(target), Some(pr)) = (obj.get("target"), obj.get("pr")) {
             event::check_pull(target, pr).map_err(Self::map_ci_err)?;
-            applied += 1;
+            ran_check = true;
         }
         if obj.get("action").and_then(Value::as_str) == Some("supersede_stale") {
             let pin = obj.get("pin").ok_or_else(|| {
@@ -227,9 +228,11 @@ impl GithubEventsBridge {
             };
             let superseded = event::supersede_stale(pin, plan, key, gh, client, now)
                 .map_err(Self::map_ci_err)?;
+            // Count ONLY confirmed mutating cancellations applied via the backend.
             applied += superseded.len();
+            ran_check = true;
         }
-        if applied == 0 {
+        if !ran_check {
             return Err(PluginError::new(
                 PluginErrorKind::InvalidConfig,
                 "invalid_event_payload",
@@ -250,8 +253,23 @@ impl TixPlugin for GithubEventsBridge {
     }
 
     fn preflight(&self, ctx: &PreflightContext) -> Result<PreflightReport, PluginError> {
-        self.lock_state()?
-            .preflight(&self.manifest, &self.schema, ctx)
+        let mut report = self
+            .lock_state()?
+            .preflight(&self.manifest, &self.schema, ctx)?;
+        let secret_loaded = self.webhook_secret.is_some();
+        report.checks.push(tixology_plugin_sdk::PreflightCheck {
+            name: "webhook_secret".into(),
+            passed: secret_loaded,
+            message: if secret_loaded {
+                "webhook secret loaded".into()
+            } else {
+                "webhook secret is not loaded on bridge; ingest will refuse".into()
+            },
+        });
+        if !secret_loaded {
+            report.ready = false;
+        }
+        Ok(report)
     }
 
     fn health(&self) -> HealthStatus {

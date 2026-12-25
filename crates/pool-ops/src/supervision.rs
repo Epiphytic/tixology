@@ -186,10 +186,10 @@ pub fn classify(
         if !matches {
             return "claim_mismatch";
         }
-        let Some(expires_at) = signed_obj.get("expires_at").and_then(Value::as_f64) else {
+        let Some(expires_at) = signed_obj.get("expires_at").and_then(Value::as_i64) else {
             return "lease_not_fresh";
         };
-        if expires_at < now + LEASE_MARGIN_SECS {
+        if (expires_at as f64) < now + LEASE_MARGIN_SECS {
             return "lease_not_fresh";
         }
         let Some((_, birth)) = identity else {
@@ -285,8 +285,32 @@ pub fn assess(snapshot: &Value, now_opt: Option<f64>) -> PoolResult<Value> {
             }
         }
     }
+    if let Some(settled) = snapshot.get("settled") {
+        let arr = settled.as_array().ok_or_else(|| {
+            PoolOpsError::new("invalid_input", "snapshot settled must be an array")
+        })?;
+        if !arr.iter().all(Value::is_object) {
+            return Err(PoolOpsError::new(
+                "invalid_input",
+                "snapshot settled entries must be objects",
+            ));
+        }
+    }
     for row in all_slots {
-        if let Some(ac) = row.get("active_claim")
+        let row_obj = row.as_object().ok_or_else(|| {
+            PoolOpsError::new("invalid_input", "snapshot slot row must be an object")
+        })?;
+        if row_obj
+            .get("slot")
+            .and_then(Value::as_str)
+            .is_none_or(|s| s.is_empty())
+        {
+            return Err(PoolOpsError::new(
+                "invalid_input",
+                "snapshot slot row requires non-empty string slot",
+            ));
+        }
+        if let Some(ac) = row_obj.get("active_claim")
             && !ac.is_boolean()
         {
             return Err(PoolOpsError::new(
@@ -294,7 +318,126 @@ pub fn assess(snapshot: &Value, now_opt: Option<f64>) -> PoolResult<Value> {
                 "slot active_claim must be a boolean",
             ));
         }
-        if let Some(oa) = row.get("other_active") {
+        if let Some(b) = row_obj.get("binding")
+            && !b.is_null()
+            && !b.is_object()
+        {
+            return Err(PoolOpsError::new(
+                "invalid_input",
+                "slot binding must be an object or null",
+            ));
+        }
+        if let Some(s) = row_obj.get("signed")
+            && !s.is_null()
+        {
+            let sobj = s.as_object().ok_or_else(|| {
+                PoolOpsError::new("invalid_input", "slot signed must be an object or null")
+            })?;
+            if let Some(exp) = sobj.get("expires_at")
+                && !exp.is_null()
+                && !exp.is_i64()
+                && !exp.is_u64()
+            {
+                return Err(PoolOpsError::new(
+                    "invalid_input",
+                    "slot signed.expires_at must be an integer",
+                ));
+            }
+        }
+        if let Some(rw) = row_obj.get("role_work")
+            && !rw.is_null()
+            && !rw.is_string()
+        {
+            return Err(PoolOpsError::new(
+                "invalid_input",
+                "slot role_work must be a string or null",
+            ));
+        }
+        if let Some(or) = row_obj.get("outstanding_roles")
+            && !or.is_null()
+        {
+            let arr = or.as_array().ok_or_else(|| {
+                PoolOpsError::new("invalid_input", "slot outstanding_roles must be an array")
+            })?;
+            if !arr.iter().all(Value::is_object) {
+                return Err(PoolOpsError::new(
+                    "invalid_input",
+                    "slot outstanding_roles entries must be objects",
+                ));
+            }
+        }
+        if let Some(h) = row_obj.get("host")
+            && !h.is_null()
+        {
+            let hobj = h.as_object().ok_or_else(|| {
+                PoolOpsError::new("invalid_input", "slot host must be an object or null")
+            })?;
+            if let Some(pid) = hobj.get("pid")
+                && !pid.is_null()
+                && !pid.is_i64()
+                && !pid.is_u64()
+            {
+                return Err(PoolOpsError::new(
+                    "invalid_input",
+                    "slot host.pid must be an integer",
+                ));
+            }
+        }
+        if let Some(hs) = row_obj.get("host_state")
+            && !hs.is_null()
+            && !hs.is_string()
+        {
+            return Err(PoolOpsError::new(
+                "invalid_input",
+                "slot host_state must be a string or null",
+            ));
+        }
+        if let Some(sv) = row_obj.get("scope_verified")
+            && !sv.is_null()
+            && !sv.is_boolean()
+        {
+            return Err(PoolOpsError::new(
+                "invalid_input",
+                "slot scope_verified must be a boolean or null",
+            ));
+        }
+        if let Some(hb) = row_obj.get("human_block")
+            && !hb.is_null()
+            && !hb.is_boolean()
+        {
+            return Err(PoolOpsError::new(
+                "invalid_input",
+                "slot human_block must be a boolean or null",
+            ));
+        }
+        if let Some(r) = row_obj.get("ready")
+            && !r.is_null()
+            && !r.is_array()
+        {
+            return Err(PoolOpsError::new(
+                "invalid_input",
+                "slot ready must be an array or null",
+            ));
+        }
+        if let Some(op) = row_obj.get("operation")
+            && !op.is_null()
+            && !op.is_string()
+        {
+            return Err(PoolOpsError::new(
+                "invalid_input",
+                "slot operation must be a string or null",
+            ));
+        }
+        if let Some(ow) = row_obj.get("owner")
+            && !ow.is_null()
+            && !ow.is_string()
+        {
+            return Err(PoolOpsError::new(
+                "invalid_input",
+                "slot owner must be a string or null",
+            ));
+        }
+        if let Some(oa) = row_obj.get("other_active") {
             let arr = oa.as_array().ok_or_else(|| {
                 PoolOpsError::new("invalid_input", "slot other_active must be an array")
             })?;
@@ -726,6 +869,20 @@ pub fn run_cycle(state_dir: &Path, snapshot: &Value, now: f64) -> PoolResult<Val
         .unwrap_or_default();
     let assessed = assess(snapshot, Some(now))?;
     let mut reconciled = reconcile(&prior_issues, snapshot, assessed);
+    // Exact parity with Python supervision.py:cycle / kick_due:
+    // On queue_complete, clear attempt and retry_after so the next outage starts at attempt 1 (300s).
+    if reconciled["state"].as_str() == Some("queue_complete") {
+        if let Some(obj) = reconciled.as_object_mut() {
+            obj.remove("attempt");
+            obj.remove("retry_after");
+            obj.insert("due_kicks".into(), json!([]));
+            obj.insert("updated_at".into(), json!(now));
+        }
+        let bytes = serde_json::to_vec(&reconciled)?;
+        atomic_write_private(&state_path, &bytes, 0o600)?;
+        return Ok(reconciled);
+    }
+
     let prior_state = prior.get("state").and_then(Value::as_str).unwrap_or("");
     let prior_ver = prior
         .get("verification_version")
@@ -741,41 +898,39 @@ pub fn run_cycle(state_dir: &Path, snapshot: &Value, now: f64) -> PoolResult<Val
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
 
-    let healthy_now = matches!(
-        reconciled["state"].as_str(),
-        Some("productive" | "queue_complete")
-    );
     let prior_healthy = matches!(prior_state, "productive" | "queue_complete");
-    let new_shortfall = prior_healthy && !healthy_now;
+    let has_issues = reconciled["issues"]
+        .as_array()
+        .is_some_and(|a| !a.is_empty());
+    let new_shortfall = prior_healthy && reconciled["state"].as_str() == Some("unresolved");
     let kick_due = prior_ver != VERIFICATION_VERSION
         || prior_sampled > now
-        || if prior_healthy {
+        || if prior_state == "queue_complete" {
+            !complete_queue(
+                prior.get("queue").unwrap_or(&Value::Null),
+                prior_sampled,
+                prior_sampled,
+            )
+        } else if prior_healthy {
             ((prior_sampled as i64) / 3600) < ((now as i64) / 3600)
         } else {
             now >= prior_retry_after
         };
-    let due = if healthy_now {
-        false
+    let due = new_shortfall || kick_due;
+    if due {
+        // Matches Python: attempt = prior.get("attempt", 0) + 1 if initial["issues"] else 1
+        let next_attempt = if has_issues { prior_attempt + 1 } else { 1 };
+        let retry_after = now + backoff_seconds(next_attempt - 1);
+        reconciled["attempt"] = json!(next_attempt);
+        reconciled["retry_after"] = json!(retry_after);
+        reconciled["due_kicks"] = reconciled["issues"].clone();
     } else {
-        new_shortfall || kick_due
-    };
-    let (attempts, retry_after) = if due {
-        let next_attempt = if reconciled["state"] == "unresolved" {
-            prior_attempt + 1
-        } else {
-            1
-        };
-        (next_attempt, now + backoff_seconds(next_attempt - 1))
-    } else {
-        (prior_attempt, prior_retry_after)
-    };
-    reconciled["attempt"] = json!(attempts);
-    reconciled["retry_after"] = json!(retry_after);
-    reconciled["due_kicks"] = if due {
-        reconciled["issues"].clone()
-    } else {
-        json!([])
-    };
+        reconciled["attempt"] = json!(prior_attempt);
+        if let Some(ra) = prior.get("retry_after") {
+            reconciled["retry_after"] = ra.clone();
+        }
+        reconciled["due_kicks"] = json!([]);
+    }
     reconciled["updated_at"] = json!(now);
     let bytes = serde_json::to_vec(&reconciled)?;
     atomic_write_private(&state_path, &bytes, 0o600)?;

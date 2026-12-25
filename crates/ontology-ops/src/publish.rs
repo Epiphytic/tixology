@@ -74,6 +74,48 @@ fn format_nt_term(term: &Term) -> String {
     }
 }
 
+/// RDFLib 7.4.0-exact `Literal._quote_encode()` + `n3()` formatting used strictly
+/// for `Color.hash_color()` parity (keeps raw tabs & control chars, triple-quotes
+/// strings containing `\n`).
+fn format_rdflib_n3_term(term: &Term) -> String {
+    match term {
+        Term::NamedNode(n) => format!("<{}>", n.as_str()),
+        Term::BlankNode(b) => format!("_:{}", b.as_str()),
+        Term::Literal(l) => {
+            let val = l.value();
+            let quoted = if val.contains('\n') {
+                let mut enc = val.replace('\\', "\\\\");
+                if enc.contains("\"\"\"") {
+                    enc = enc.replace("\"\"\"", "\\\"\\\"\\\"");
+                }
+                let bytes = enc.as_bytes();
+                if bytes.len() >= 2
+                    && bytes[bytes.len() - 1] == b'"'
+                    && bytes[bytes.len() - 2] != b'\\'
+                {
+                    enc.pop();
+                    enc.push_str("\\\"");
+                }
+                format!("\"\"\"{}\"\"\"", enc.replace('\r', "\\r"))
+            } else {
+                let enc = val
+                    .replace('\n', "\\n")
+                    .replace('\\', "\\\\")
+                    .replace('"', "\\\"")
+                    .replace('\r', "\\r");
+                format!("\"{enc}\"")
+            };
+            if let Some(lang) = l.language() {
+                format!("{quoted}@{}", lang.to_ascii_lowercase())
+            } else if l.datatype().as_str() != XSD_STRING {
+                format!("{quoted}^^<{}>", l.datatype().as_str())
+            } else {
+                quoted
+            }
+        }
+    }
+}
+
 fn format_nt_statement(triple: &Triple) -> String {
     let subj = match &triple.subject {
         NamedOrBlankNode::NamedNode(n) => format!("<{}>", n.as_str()),
@@ -276,7 +318,7 @@ impl RdfColor {
                         NamedOrBlankNode::BlankNode(b) => format!("_:{}", b.as_str()),
                         NamedOrBlankNode::NamedNode(nn) => format!("<{}>", nn.as_str()),
                     };
-                    let o_key = format_nt_term(&t.object);
+                    let o_key = format_rdflib_n3_term(&t.object);
                     let p_n3 = format!("<{}>", t.predicate.as_str());
                     if s_key == *n && o_key == *node {
                         new_items.push(format!("1 {p_n3} {w_hash}"));
@@ -429,7 +471,7 @@ fn canonicalize_blank_component(comp: &[Triple]) -> OntologyResult<Vec<Triple>> 
             NamedOrBlankNode::BlankNode(b) => format!("_:{}", b.as_str()),
             NamedOrBlankNode::NamedNode(nn) => format!("<{}>", nn.as_str()),
         };
-        let o_n3 = format_nt_term(&t.object);
+        let o_n3 = format_rdflib_n3_term(&t.object);
         let p_n3 = format!("<{}>", t.predicate.as_str());
         if matches!(t.subject, NamedOrBlankNode::BlankNode(_)) {
             bnodes.insert(s_n3);
