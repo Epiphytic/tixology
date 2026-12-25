@@ -208,8 +208,6 @@ fn check_optional_safe_path(path: &str, value: &Option<String>, out: &mut Vec<Co
     }
 }
 
-/// Returns `true` iff `secret_ref` is a valid `secret://` reference equal to
-/// `scope` or nested strictly beneath `scope` on a `/` segment boundary.
 pub(crate) fn check_all_secret_refs_in_scope(
     path: &str,
     value: &Value,
@@ -263,6 +261,8 @@ pub(crate) fn check_all_secret_refs_in_scope(
     }
 }
 
+/// Returns `true` iff `secret_ref` is a valid `secret://` reference equal to
+/// `scope` or nested strictly beneath `scope` on a `/` segment boundary.
 pub fn secret_ref_within_scope(secret_ref: &str, scope: &str) -> bool {
     if !validate_secret_ref(secret_ref) || !validate_secret_ref(scope) {
         return false;

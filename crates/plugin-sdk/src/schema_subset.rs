@@ -2,7 +2,7 @@
 //! regex subset matcher. Rejects unsupported schema keywords and unsupported
 //! pattern syntax at registration time so validation never fails open.
 
-use std::cmp::Ordering;
+use std::{cmp::Ordering, collections::BTreeSet};
 
 use serde_json::{Map, Value};
 use tixology_config_core::ConfigDiagnostic;
@@ -32,7 +32,7 @@ const SUPPORTED_KEYWORDS: &[&str] = &[
 ];
 
 const MAX_PATTERN_LEN: usize = 512;
-const MAX_MATCH_STEPS: usize = 100_000;
+const MAX_MATCH_STEPS: usize = 250_000;
 
 /// Validates a plugin configuration JSON Schema at registration time, rejecting
 /// any unsupported keyword, invalid constraint type, or unsupported pattern syntax.
@@ -474,13 +474,11 @@ fn match_expr(expr: &Expr, chars: &[char], pos: usize, steps: &mut usize) -> Opt
     match_expr_all(expr, chars, pos, steps).into_iter().next()
 }
 
-fn match_expr_all(expr: &Expr, chars: &[char], pos: usize, steps: &mut usize) -> Vec<usize> {
-    let mut ends = Vec::new();
+fn match_expr_all(expr: &Expr, chars: &[char], pos: usize, steps: &mut usize) -> BTreeSet<usize> {
+    let mut ends = BTreeSet::new();
     for branch in &expr.branches {
         for end in match_seq_all(branch, chars, pos, steps) {
-            if !ends.contains(&end) {
-                ends.push(end);
-            }
+            ends.insert(end);
         }
         if *steps >= MAX_MATCH_STEPS {
             break;
@@ -489,81 +487,69 @@ fn match_expr_all(expr: &Expr, chars: &[char], pos: usize, steps: &mut usize) ->
     ends
 }
 
-fn match_seq_all(pieces: &[Piece], chars: &[char], pos: usize, steps: &mut usize) -> Vec<usize> {
-    *steps += 1;
-    if *steps >= MAX_MATCH_STEPS {
-        return Vec::new();
-    }
-    let Some((first, rest)) = pieces.split_first() else {
-        return vec![pos];
-    };
-
-    if matches!(first.atom, Atom::AnchorStart) {
-        return if pos == 0 {
-            match_seq_all(rest, chars, pos, steps)
+fn match_seq_all(
+    pieces: &[Piece],
+    chars: &[char],
+    pos: usize,
+    steps: &mut usize,
+) -> BTreeSet<usize> {
+    let mut current = BTreeSet::from([pos]);
+    for piece in pieces {
+        match piece.atom {
+            Atom::AnchorStart => {
+                *steps += 1;
+                current.retain(|&p| p == 0);
+                if current.is_empty() || *steps >= MAX_MATCH_STEPS {
+                    return BTreeSet::new();
+                }
+                continue;
+            }
+            Atom::AnchorEnd => {
+                *steps += 1;
+                current.retain(|&p| p == chars.len());
+                if current.is_empty() || *steps >= MAX_MATCH_STEPS {
+                    return BTreeSet::new();
+                }
+                continue;
+            }
+            _ => {}
+        }
+        let limit = piece.max.unwrap_or(usize::MAX);
+        let mut reached = if piece.min == 0 {
+            current.clone()
         } else {
-            Vec::new()
+            BTreeSet::new()
         };
-    }
-    if matches!(first.atom, Atom::AnchorEnd) {
-        return if pos == chars.len() {
-            match_seq_all(rest, chars, pos, steps)
-        } else {
-            Vec::new()
-        };
-    }
-
-    // Track reachable positions after exactly `k` repetitions of `first.atom`.
-    let limit = first.max.unwrap_or(usize::MAX);
-    let mut all_candidates = Vec::new();
-    if first.min == 0 {
-        all_candidates.push(pos);
-    }
-    let mut frontier = vec![pos];
-    let mut count = 0usize;
-    while count < limit && !frontier.is_empty() {
-        let mut next_frontier = Vec::new();
-        for &cur in &frontier {
-            for next in match_atom_all(&first.atom, chars, cur, steps) {
-                if next == cur && count + 1 > first.min {
-                    continue;
+        let mut frontier = current;
+        let mut count = 0usize;
+        while count < limit && !frontier.is_empty() {
+            count += 1;
+            let mut next_frontier = BTreeSet::new();
+            for &cur in &frontier {
+                for next in match_atom_all(&piece.atom, chars, cur, steps) {
+                    if count < piece.min || reached.insert(next) {
+                        next_frontier.insert(next);
+                    }
                 }
-                if !next_frontier.contains(&next) {
-                    next_frontier.push(next);
+                if *steps >= MAX_MATCH_STEPS {
+                    return BTreeSet::new();
                 }
             }
-            if *steps >= MAX_MATCH_STEPS {
-                return Vec::new();
-            }
+            frontier = next_frontier;
         }
-        count += 1;
-        if count >= first.min {
-            for &p in &next_frontier {
-                if !all_candidates.contains(&p) {
-                    all_candidates.push(p);
-                }
-            }
-        }
-        frontier = next_frontier;
-    }
-
-    let mut out = Vec::new();
-    for &candidate in all_candidates.iter().rev() {
-        for end in match_seq_all(rest, chars, candidate, steps) {
-            if !out.contains(&end) {
-                out.push(end);
-            }
-        }
-        if *steps >= MAX_MATCH_STEPS {
-            return Vec::new();
+        current = reached;
+        if current.is_empty() {
+            break;
         }
     }
-    out
+    current
 }
 
 fn match_atom_all(atom: &Atom, chars: &[char], pos: usize, steps: &mut usize) -> Vec<usize> {
     match atom {
-        Atom::Group(expr) => match_expr_all(expr, chars, pos, steps),
+        Atom::Group(expr) => match_expr_all(expr, chars, pos, steps)
+            .into_iter()
+            .collect(),
         Atom::AnchorStart => {
             *steps += 1;
             if pos == 0 { vec![pos] } else { Vec::new() }

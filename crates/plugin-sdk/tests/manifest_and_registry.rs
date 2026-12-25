@@ -709,6 +709,45 @@ fn v2_fixes_out_of_scope_refs_missing_schema_register_and_pattern_backtracking()
     );
     let err = slow_reg.validate_startup(&slow_cfg, &policy).unwrap_err();
     assert!(!err.diagnostics.is_empty());
+
+    // v3 NFA regression: multiple sequential quantifiers and large inputs must match linearly.
+    let nfa_schema = json!({
+        "type": "object",
+        "properties": {
+            "path3": { "type": "string", "pattern": "^.*/.*/.*$" },
+            "w3": { "type": "string", "pattern": "^\\w+\\w+\\w+$" },
+            "slug": { "type": "string", "pattern": "^[a-z]+[a-z0-9]*[a-z0-9-]*$" },
+            "w2": { "type": "string", "pattern": "^\\w+\\w+$" },
+            "any60k": { "type": "string", "pattern": "^.*$" }
+        },
+        "additionalProperties": false
+    });
+    let mut nfa_m = sample_manifest("nfa", PluginKind::Harness, "harness.execute");
+    nfa_m.config.schema_path = Some("schema.json".to_owned());
+    nfa_m.config.section = "plugins.settings.nfa".to_owned();
+    nfa_m.config.required_keys.clear();
+    nfa_m.config.secret_refs.clear();
+    nfa_m.permissions.secret_scopes.clear();
+    let mut nfa_reg = PluginRegistry::new();
+    nfa_reg.register(nfa_m, Some(nfa_schema)).unwrap();
+    let mut nfa_cfg = sample_central_config("schema_version = 1\n");
+    let p200 = format!("{}/a/{}", "x".repeat(100), "y".repeat(97));
+    let w100 = "a".repeat(100);
+    let slug100 = format!("a{}z", "b1-".repeat(32));
+    let w500 = "z".repeat(500);
+    let any60k = "k".repeat(60_000);
+    nfa_cfg.plugins.settings.insert(
+        "nfa".to_owned(),
+        serde_json::from_value(json!({
+            "path3": p200,
+            "w3": w100,
+            "slug": slug100,
+            "w2": w500,
+            "any60k": any60k
+        }))
+        .unwrap(),
+    );
+    nfa_reg.validate_startup(&nfa_cfg, &policy).unwrap();
 }
 
 #[cfg(feature = "native")]
