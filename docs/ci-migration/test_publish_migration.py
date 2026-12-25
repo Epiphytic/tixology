@@ -1293,6 +1293,45 @@ class SetupNativeTrustTests(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
             self.assertNotIn("attestation", gh_log.read_text("utf-8"))
 
+    def test_tix_bin_accepts_hardlink_and_rejects_writable_or_relative(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            root.chmod(0o700)
+            orig = root / "tix-orig"
+            orig.write_text("#!/bin/sh\nexit 0\n", "utf-8")
+            orig.chmod(0o755)
+            link = root / "tix-hardlink"
+            os.link(orig, link)
+            prev = os.environ.get("TIX_BIN")
+            try:
+                # Hardlinked regular executable under trusted parents must succeed (NS3).
+                os.environ["TIX_BIN"] = str(link)
+                self.assertEqual(pub._tix_bin(), str(link))
+                # Relative path refused.
+                os.environ["TIX_BIN"] = "tix"
+                with self.assertRaises(Refused):
+                    pub._tix_bin()
+                # World-writable executable refused.
+                orig.chmod(0o777)
+                os.environ["TIX_BIN"] = str(orig)
+                with self.assertRaises(Refused):
+                    pub._tix_bin()
+                # Group/world-writable parent refused.
+                bad_dir = root / "writable-dir"
+                bad_dir.mkdir(mode=0o777)
+                bad_dir.chmod(0o777)
+                bad_bin = bad_dir / "tix"
+                bad_bin.write_text("#!/bin/sh\nexit 0\n", "utf-8")
+                bad_bin.chmod(0o755)
+                os.environ["TIX_BIN"] = str(bad_bin)
+                with self.assertRaises(Refused):
+                    pub._tix_bin()
+            finally:
+                if prev is None:
+                    os.environ.pop("TIX_BIN", None)
+                else:
+                    os.environ["TIX_BIN"] = prev
+
 
 if __name__ == "__main__":
     unittest.main()

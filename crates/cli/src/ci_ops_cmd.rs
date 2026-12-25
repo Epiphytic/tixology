@@ -151,9 +151,13 @@ pub struct ReleaseAgentTickArgs {
     #[arg(long)]
     placement_attestation: Option<PathBuf>,
     #[arg(long)]
+    provisioner_pubkey: Option<String>,
+    #[arg(long)]
     prepare_inputs: Option<PathBuf>,
     #[arg(long)]
     publish_inputs: Option<PathBuf>,
+    #[arg(long)]
+    expected_publisher_login: Option<String>,
     #[arg(long)]
     recover_abandoned: bool,
     #[arg(long)]
@@ -5301,6 +5305,7 @@ impl AgentdReleaseStore {
             release_notes_pr_number: s.release_notes_pr_number,
             release_notes_branch: s.release_notes_branch.clone(),
             pr_review_request_id: s.pr_review_request_id.clone(),
+            _legacy_pr_review_accepted: None,
             merge_commit: s.merge_commit.clone(),
             workflow_verified: s.workflow_verified,
             tag_sha: s.tag_sha.clone(),
@@ -5390,6 +5395,23 @@ impl tixology_ci_ops::release_agent::ReleaseStateStore for AgentdReleaseStore {
     ) -> CiResult<()> {
         self.ledger
             .release_waiting_pr_review(&Self::map_key(key), Self::to_agentd_state(state), now_secs)
+            .map_err(|e| CiOpsError::new("ledger_error", e.to_string()))
+    }
+
+    fn release_waiting(
+        &mut self,
+        key: &tixology_ci_ops::release_agent::ReleaseKey,
+        state: &tixology_ci_ops::release_agent::ReleaseStepState,
+        reason_code: &str,
+        now_secs: u64,
+    ) -> CiResult<()> {
+        self.ledger
+            .release_waiting(
+                &Self::map_key(key),
+                Self::to_agentd_state(state),
+                reason_code,
+                now_secs,
+            )
             .map_err(|e| CiOpsError::new("ledger_error", e.to_string()))
     }
 
@@ -5528,7 +5550,30 @@ fn validate_enrollment_matches_config(
     Ok(())
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReleasePlacementAttestation {
+    placement: String,
+    network_isolation_mode: String,
+    egress_allowlist: Vec<String>,
+    host_or_guest_id: String,
+    dedicated_host: bool,
+    shared_worktree_or_pool: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    image_path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    image_digest: Option<String>,
+    issued_at_secs: u64,
+    expires_at_secs: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    devcontainer: Option<tixology_plugin_sandbox_devcontainer::config::DevcontainerResolvedConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    localvm: Option<LocalVmAttestation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kubernetes_namespace: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LocalVmMountAttestation {
     source: String,
@@ -5536,11 +5581,11 @@ struct LocalVmMountAttestation {
     sha256: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LocalVmAttestation {
     network_isolated: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     network_segment: Option<String>,
     #[serde(default)]
     mounts: Vec<LocalVmMountAttestation>,
@@ -5548,27 +5593,140 @@ struct LocalVmAttestation {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ReleasePlacementAttestation {
-    placement: String,
-    network_isolation_mode: String,
-    egress_allowlist: Vec<String>,
-    dedicated_host: bool,
-    shared_worktree_or_pool: bool,
-    #[serde(default)]
-    devcontainer: Option<tixology_plugin_sandbox_devcontainer::config::DevcontainerResolvedConfig>,
-    #[serde(default)]
-    localvm: Option<LocalVmAttestation>,
-    #[serde(default)]
-    kubernetes_namespace: Option<String>,
+struct SignedPlacementAttestation {
+    payload: ReleasePlacementAttestation,
+    provisioner_pubkey: String,
+    signature_hex: String,
+}
+
+fn decode_xonly_pubkey_bytes(raw: &str) -> Result<[u8; 32], (u8, String)> {
+    use nostr::FromBech32;
+    let trimmed = raw.trim();
+    if trimmed.starts_with("npub1") {
+        let pk = nostr::PublicKey::from_bech32(trimmed)
+            .map_err(|_| (2, "invalid_pubkey: malformed npub".to_owned()))?;
+        return Ok(pk.to_bytes());
+    }
+    if trimmed.len() == 64 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let bytes = hex::decode(trimmed)
+            .map_err(|_| (2, "invalid_pubkey: malformed hex pubkey".to_owned()))?;
+        return bytes
+            .try_into()
+            .map_err(|_| (2, "invalid_pubkey: expected 32-byte key".to_owned()));
+    }
+    Err((2, "invalid_pubkey: expected npub or 64-char hex".to_owned()))
+}
+
+fn parse_sha256_digest_bytes(raw: &str) -> Result<[u8; 32], (u8, String)> {
+    let hex_str = raw.strip_prefix("sha256:").ok_or_else(|| {
+        (
+            2,
+            "placement_attestation_invalid: image_digest must start with 'sha256:'".to_owned(),
+        )
+    })?;
+    if hex_str.len() != 64 || !hex_str.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err((
+            2,
+            "placement_attestation_invalid: image_digest must be sha256:<64-hex>".to_owned(),
+        ));
+    }
+    let bytes = hex::decode(hex_str).map_err(|_| {
+        (
+            2,
+            "placement_attestation_invalid: invalid image_digest hex".to_owned(),
+        )
+    })?;
+    bytes.try_into().map_err(|_| {
+        (
+            2,
+            "placement_attestation_invalid: image_digest must be 32 bytes".to_owned(),
+        )
+    })
 }
 
 fn validate_placement_attestation(
     path: &Path,
+    expected_provisioner_key: &str,
+    release_agent_npub: &str,
     resolved: &tixology_ci_ops::release_agent::ResolvedReleaseAgentConfig,
+    now_secs: u64,
 ) -> Result<(), (u8, String)> {
+    use k256::schnorr::{Signature, VerifyingKey, signature::hazmat::PrehashVerifier};
+    use sha2::{Digest, Sha256};
+
     let raw = read_bounded_file(path, 64 * 1024, "placement attestation JSON")?;
-    let att: ReleasePlacementAttestation = serde_json::from_slice(&raw)
-        .map_err(|e| (2, format!("invalid placement attestation JSON: {e}")))?;
+    let signed: SignedPlacementAttestation = serde_json::from_slice(&raw)
+        .map_err(|e| (2, format!("invalid signed placement attestation JSON: {e}")))?;
+
+    let expected_prov_bytes = decode_xonly_pubkey_bytes(expected_provisioner_key)?;
+    let claimed_prov_bytes = decode_xonly_pubkey_bytes(&signed.provisioner_pubkey)?;
+    let release_bytes = decode_xonly_pubkey_bytes(release_agent_npub)?;
+    if claimed_prov_bytes == release_bytes || expected_prov_bytes == release_bytes {
+        return Err((
+            2,
+            "attestation_self_signed_forbidden: provisioner_pubkey must differ from release_agent_npub".to_owned(),
+        ));
+    }
+    if claimed_prov_bytes != expected_prov_bytes {
+        return Err((
+            2,
+            "attestation_provisioner_mismatch: attestation signer does not match expected provisioner pubkey".to_owned(),
+        ));
+    }
+    let sig_bytes = hex::decode(signed.signature_hex.trim()).map_err(|_| {
+        (
+            2,
+            "attestation_signature_invalid: signature_hex is not valid hex".to_owned(),
+        )
+    })?;
+    let sig = Signature::try_from(sig_bytes.as_slice()).map_err(|_| {
+        (
+            2,
+            "attestation_signature_invalid: expected 64-byte BIP-340 signature".to_owned(),
+        )
+    })?;
+    let vk = VerifyingKey::from_bytes(&claimed_prov_bytes).map_err(|_| {
+        (
+            2,
+            "attestation_provisioner_invalid: invalid BIP-340 verifying key".to_owned(),
+        )
+    })?;
+    let payload_val = serde_json::to_value(&signed.payload).map_err(|_| {
+        (
+            2,
+            "attestation_payload_invalid: serialization failed".to_owned(),
+        )
+    })?;
+    let canonical_payload =
+        tixology_ci_ops::process::python_compact_ascii_json(&payload_val).map_err(map_err)?;
+    let mut hasher = Sha256::new();
+    hasher.update(b"tixology-release-placement-attestation-v1\0");
+    hasher.update(canonical_payload.as_bytes());
+    let digest = hasher.finalize();
+    vk.verify_prehash(&digest, &sig).map_err(|_| {
+        (
+            2,
+            "attestation_signature_invalid: BIP-340 signature verification failed".to_owned(),
+        )
+    })?;
+
+    let att = &signed.payload;
+    if att.host_or_guest_id.trim().is_empty() {
+        return Err((
+            2,
+            "placement_attestation_invalid: host_or_guest_id must not be empty".to_owned(),
+        ));
+    }
+    if att.expires_at_secs <= att.issued_at_secs
+        || att.issued_at_secs > now_secs
+        || now_secs >= att.expires_at_secs
+    {
+        return Err((
+            2,
+            "placement_attestation_expired: attestation timestamp window is invalid or expired"
+                .to_owned(),
+        ));
+    }
     if att.placement != resolved.placement
         || att.network_isolation_mode != resolved.network_isolation_mode
     {
@@ -5623,6 +5781,21 @@ fn validate_placement_attestation(
                         .to_owned(),
                 )
             })?;
+            let img_path = att.image_path.clone().ok_or_else(|| {
+                (
+                    2,
+                    "placement_attestation_invalid: localvm attestation requires image_path"
+                        .to_owned(),
+                )
+            })?;
+            let img_digest_raw = att.image_digest.as_deref().ok_or_else(|| {
+                (
+                    2,
+                    "placement_attestation_invalid: localvm attestation requires image_digest"
+                        .to_owned(),
+                )
+            })?;
+            let image_sha256 = parse_sha256_digest_bytes(img_digest_raw)?;
             let network = if lvm.network_isolated {
                 match lvm.network_segment.as_deref() {
                     Some(seg) => tixology_agent_localvm::Network::Isolated {
@@ -5657,9 +5830,9 @@ fn validate_placement_attestation(
                 });
             }
             let params = tixology_plugin_sandbox_localvm::adapter::LocalVmWorkloadParams {
-                host: resolved.placement.clone(),
-                image: PathBuf::from("/var/lib/tix/release.img"),
-                image_sha256: [0x11; 32],
+                host: att.host_or_guest_id.clone(),
+                image: img_path,
+                image_sha256,
                 export_root: None,
                 mounts,
                 network,
@@ -5896,13 +6069,11 @@ struct LiveReleaseWatchClient {
 }
 
 impl tixology_ci_ops::release_agent::ReleaseWatchClient for LiveReleaseWatchClient {
-    fn check_release_workflow(
+    fn check_commit_on_base_branch(
         &mut self,
-        _tag: &str,
         commit: &str,
     ) -> CiResult<tixology_ci_ops::release_agent::ReleaseWorkflowStatus> {
-        let base_short = short_branch_name(&self.base_branch);
-        // S1: Confirm commit is actually reachable on base_branch (equal or ancestor).
+        let base_short = short_branch_name(&self.base_branch).to_owned();
         let cmp = self
             .github
             .get_json(&format!("compare/{commit}...{base_short}"))?;
@@ -5916,6 +6087,25 @@ impl tixology_ci_ops::release_agent::ReleaseWatchClient for LiveReleaseWatchClie
                     "commit {commit} is not on base branch '{base_short}' (compare status='{cmp_status}')"
                 ),
             });
+        }
+        Ok(tixology_ci_ops::release_agent::ReleaseWorkflowStatus {
+            passed: true,
+            commit: commit.to_owned(),
+            run_id: None,
+            detail: format!("commit {commit} is reachable on '{base_short}'"),
+        })
+    }
+
+    fn check_release_workflow(
+        &mut self,
+        _tag: &str,
+        commit: &str,
+    ) -> CiResult<tixology_ci_ops::release_agent::ReleaseWorkflowStatus> {
+        let base_short = short_branch_name(&self.base_branch).to_owned();
+        // S1: Confirm commit is actually reachable on base_branch (equal or ancestor).
+        let base_ok = self.check_commit_on_base_branch(commit)?;
+        if !base_ok.passed {
+            return Ok(base_ok);
         }
 
         let resp = self.github.get_json(&format!(
@@ -5981,6 +6171,33 @@ impl tixology_ci_ops::release_agent::ReleasePrHandoffClient for LiveReleasePrHan
         &mut self,
         item: &tixology_ci_ops::release_agent::ReleaseWorkItem,
     ) -> CiResult<tixology_ci_ops::release_agent::PreparedPrHandoff> {
+        // NB3: Compute the release tag prepare_release will produce BEFORE any git push or GitHub write.
+        let repo = self
+            .inputs
+            .pin
+            .get("repository")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CiOpsError::new("invalid_prepare_pin", "pin missing repository"))?;
+        let base = self
+            .inputs
+            .pin
+            .get("base")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CiOpsError::new("invalid_prepare_pin", "pin missing base"))?;
+        let releases = release_prepare::github_paginated(&mut self.github, "releases", 100, 50)?;
+        let planned =
+            release_prepare::compute_notes(repo, base, &releases, &self.inputs.repo_dir, true)?;
+        let planned_tag = planned.get("tag").and_then(Value::as_str).unwrap_or("");
+        if planned_tag != item.tag {
+            return Err(CiOpsError::new(
+                "prepare_tag_mismatch",
+                format!(
+                    "planned release tag '{planned_tag}' does not match work item tag '{}'",
+                    item.tag
+                ),
+            ));
+        }
+
         let out = release_prepare::prepare_release(
             &self.inputs.pin,
             &self.inputs.repo_dir,
@@ -5994,7 +6211,7 @@ impl tixology_ci_ops::release_agent::ReleasePrHandoffClient for LiveReleasePrHan
             .ok_or_else(|| {
                 CiOpsError::new(
                     "pr_handoff_missing_pr",
-                    "prepare_release did not return a pull_number for Check::PrReview handoff",
+                    "prepare_release did not return a pull_number for PR handoff",
                 )
             })?;
         let branch = out
@@ -6002,15 +6219,86 @@ impl tixology_ci_ops::release_agent::ReleasePrHandoffClient for LiveReleasePrHan
             .and_then(Value::as_str)
             .map(str::to_owned)
             .unwrap_or_else(|| format!("release/{}", item.tag));
-        let pr_review_request_id = self
-            .inputs
-            .pr_review_request_id
-            .clone()
-            .unwrap_or_else(|| format!("pr-review-{}-pr-{pr_number}", item.tag));
+        // NB3: Never fabricate a Check::PrReview request receipt; pass None unless a real one was provided.
+        let pr_review_request_id = self.inputs.pr_review_request_id.clone();
         Ok(tixology_ci_ops::release_agent::PreparedPrHandoff {
             pr_number,
             branch,
             pr_review_request_id,
+        })
+    }
+}
+
+struct LiveWorkflowVerifyBackend {
+    github: UreqReleaseGithubClient,
+    resolved: tixology_ci_ops::release_agent::ResolvedReleaseAgentConfig,
+    expected_publisher_login: Option<String>,
+}
+
+impl tixology_ci_ops::release_agent::ReleaseExecutionBackend for LiveWorkflowVerifyBackend {
+    fn publish_and_verify(
+        &mut self,
+        _item: &tixology_ci_ops::release_agent::ReleaseWorkItem,
+        _prior: &tixology_ci_ops::release_agent::ReleaseStepState,
+    ) -> CiResult<tixology_ci_ops::release_agent::PublishedReleaseEvidence> {
+        Err(CiOpsError::new(
+            "publish_inputs_required",
+            "PublishAndVerify requires --publish-inputs <JSON>",
+        ))
+    }
+
+    fn verify_workflow_release(
+        &mut self,
+        item: &tixology_ci_ops::release_agent::ReleaseWorkItem,
+        _prior: &tixology_ci_ops::release_agent::ReleaseStepState,
+    ) -> CiResult<tixology_ci_ops::release_agent::PublishedReleaseEvidence> {
+        let params = release_publish::VerifyWorkflowReleaseParams {
+            repository: &self.resolved.repository,
+            repository_id: self.resolved.repository_id,
+            tag: &item.tag,
+            commit: &item.commit,
+            expected_publisher_login: self.expected_publisher_login.as_deref(),
+        };
+        let out = release_publish::verify_workflow_release(&params, &mut self.github)?;
+        let tag_sha = out
+            .get("tag_sha")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CiOpsError::new("invalid_release_evidence", "missing verified tag_sha"))?
+            .to_owned();
+        let release_id = out
+            .get("release_id")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| CiOpsError::new("invalid_release_evidence", "missing release_id"))?;
+        let digests_obj = out
+            .get("digests")
+            .and_then(Value::as_object)
+            .ok_or_else(|| {
+                CiOpsError::new("invalid_release_evidence", "missing verified asset digests")
+            })?;
+        let mut asset_digests = BTreeMap::new();
+        for (name, val) in digests_obj {
+            let digest = val.as_str().ok_or_else(|| {
+                CiOpsError::new("invalid_release_evidence", "asset digest must be string")
+            })?;
+            asset_digests.insert(name.clone(), digest.to_owned());
+        }
+        let attested_targets: Vec<String> = release_publish::TARGETS
+            .iter()
+            .filter(|t| asset_digests.contains_key(&format!("tix-{t}")))
+            .map(|t| (*t).to_owned())
+            .collect();
+        let provenance_verified =
+            out.get("provenance_verified").and_then(Value::as_bool) == Some(true);
+        Ok(tixology_ci_ops::release_agent::PublishedReleaseEvidence {
+            tag: item.tag.clone(),
+            tag_sha,
+            commit: item.commit.clone(),
+            release_id,
+            statement_sha256: None,
+            asset_digests,
+            attested_targets,
+            provenance_verified,
+            already_published: true,
         })
     }
 }
@@ -6118,18 +6406,30 @@ impl tixology_ci_ops::release_agent::ReleaseExecutionBackend for LiveReleaseExec
             })?;
             asset_digests.insert(name.clone(), digest.to_owned());
         }
+        // NS2: Derive attested_targets and provenance_verified strictly from verify_out.
+        let attested_targets: Vec<String> = release_publish::TARGETS
+            .iter()
+            .filter(|t| asset_digests.contains_key(&format!("tix-{t}")))
+            .map(|t| (*t).to_owned())
+            .collect();
+        let status_ok = verify_out.get("status").and_then(Value::as_str) == Some("verified");
+        let archive_ok = if self.inputs.tix_archive_dir.is_some() {
+            verify_out
+                .get("cross_checked_private_archive")
+                .and_then(Value::as_bool)
+                == Some(true)
+        } else {
+            true
+        };
         Ok(tixology_ci_ops::release_agent::PublishedReleaseEvidence {
             tag: item.tag.clone(),
             tag_sha,
             commit: item.commit.clone(),
             release_id,
-            statement_sha256,
+            statement_sha256: Some(statement_sha256),
             asset_digests,
-            attested_targets: release_publish::TARGETS
-                .into_iter()
-                .map(str::to_owned)
-                .collect(),
-            provenance_verified: true,
+            attested_targets,
+            provenance_verified: status_ok && archive_ok,
             already_published: false,
         })
     }
@@ -6422,9 +6722,11 @@ fn execute_release_agent_cmd(cmd: &ReleaseAgentCmd) -> Result<(), (u8, String)> 
                 grants,
                 work_item,
                 placement_attestation,
+                provisioner_pubkey,
                 prepare_inputs,
                 publish_inputs,
-                recover_abandoned: _,
+                expected_publisher_login,
+                recover_abandoned,
                 setup_script,
                 install_dir,
                 api_base,
@@ -6434,6 +6736,7 @@ fn execute_release_agent_cmd(cmd: &ReleaseAgentCmd) -> Result<(), (u8, String)> 
                 origin,
                 profile,
             } = boxed.as_ref();
+            let now_secs = now_unix_secs().max(0) as u64;
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             let loaded = load_workspace_config(
                 &cwd,
@@ -6455,7 +6758,7 @@ fn execute_release_agent_cmd(cmd: &ReleaseAgentCmd) -> Result<(), (u8, String)> 
             enr.validate().map_err(|e| (2, e.to_string()))?;
             // B4: Require exact equality between enrollment and resolved config before reserve.
             validate_enrollment_matches_config(&enr, &resolved)?;
-            // B5: Require verified runtime placement attestation before reserve.
+            // NB4: Require BIP-340 signed placement attestation from a distinct provisioner key before reserve.
             let att_path = placement_attestation.as_deref().ok_or_else(|| {
                 (
                     2,
@@ -6463,14 +6766,27 @@ fn execute_release_agent_cmd(cmd: &ReleaseAgentCmd) -> Result<(), (u8, String)> 
                         .to_owned(),
                 )
             })?;
-            validate_placement_attestation(att_path, &resolved)?;
+            let prov_key = provisioner_pubkey.as_deref().ok_or_else(|| {
+                (
+                    2,
+                    "provisioner_pubkey_required: --provisioner-pubkey <npub|hex> is required"
+                        .to_owned(),
+                )
+            })?;
+            validate_placement_attestation(
+                att_path,
+                prov_key,
+                &enr.release_agent_npub,
+                &resolved,
+                now_secs,
+            )?;
             let grant_tuples = load_and_validate_release_agent_grants(grants)?;
             let item_raw = read_bounded_file(work_item, 64 * 1024, "work item JSON")?;
             let item: tixology_ci_ops::release_agent::ReleaseWorkItem =
                 serde_json::from_slice(&item_raw)
                     .map_err(|_| (2, "invalid ReleaseWorkItem JSON".to_owned()))?;
 
-            // B1: Require live backend inputs BEFORE store.reserve so omissions burn zero retries.
+            // B1 / NB3: Require live backend inputs BEFORE store.reserve so omissions burn zero retries.
             let parsed_prepare_inputs = match item.kind {
                 tixology_ci_ops::release_agent::ReleaseWorkKind::PrepareReleaseNotesPr => {
                     let path = prepare_inputs.as_deref().ok_or_else(|| {
@@ -6483,9 +6799,17 @@ fn execute_release_agent_cmd(cmd: &ReleaseAgentCmd) -> Result<(), (u8, String)> 
                     let raw = read_bounded_file(path, 128 * 1024, "prepare inputs JSON")?;
                     let parsed: LivePrepareInputs = serde_json::from_slice(&raw)
                         .map_err(|e| (2, format!("invalid --prepare-inputs JSON: {e}")))?;
+                    if parsed.pin.get("create_pr").and_then(Value::as_bool) != Some(true) {
+                        return Err((
+                            2,
+                            "prepare_create_pr_required: --prepare-inputs pin.create_pr must be true"
+                                .to_owned(),
+                        ));
+                    }
                     Some(parsed)
                 }
-                tixology_ci_ops::release_agent::ReleaseWorkKind::PublishAndVerify => None,
+                tixology_ci_ops::release_agent::ReleaseWorkKind::VerifyWorkflowRelease
+                | tixology_ci_ops::release_agent::ReleaseWorkKind::PublishAndVerify => None,
             };
             let parsed_publish_inputs = match item.kind {
                 tixology_ci_ops::release_agent::ReleaseWorkKind::PublishAndVerify => {
@@ -6501,7 +6825,8 @@ fn execute_release_agent_cmd(cmd: &ReleaseAgentCmd) -> Result<(), (u8, String)> 
                         .map_err(|e| (2, format!("invalid --publish-inputs JSON: {e}")))?;
                     Some(parsed)
                 }
-                tixology_ci_ops::release_agent::ReleaseWorkKind::PrepareReleaseNotesPr => None,
+                tixology_ci_ops::release_agent::ReleaseWorkKind::PrepareReleaseNotesPr
+                | tixology_ci_ops::release_agent::ReleaseWorkKind::VerifyWorkflowRelease => None,
             };
 
             let ab = api_base
@@ -6569,11 +6894,18 @@ fn execute_release_agent_cmd(cmd: &ReleaseAgentCmd) -> Result<(), (u8, String)> 
                 resolved.max_retries,
             )
             .map_err(|e| (2, e.to_string()))?;
-            let now_secs = now_unix_secs().max(0) as u64;
-            // B2: Automatically recover dead-PID in-flight entries before reserve.
-            let recovered_abandoned = ledger
-                .recover_abandoned(now_secs)
-                .map_err(|e| (2, format!("recover_abandoned_failed: {e}")))?;
+            // B2 / NN1: Automatically recover dead-PID in-flight entries before reserve;
+            // explicit --recover-abandoned also reclaims stale/expired entries.
+            let recovered_abandoned = if *recover_abandoned {
+                ledger.recover_abandoned_with_options(
+                    now_secs,
+                    tixology_agentd::release_agent::DEFAULT_ABANDONED_TTL_SECS,
+                    true,
+                )
+            } else {
+                ledger.recover_abandoned(now_secs)
+            }
+            .map_err(|e| (2, format!("recover_abandoned_failed: {e}")))?;
             let mut store = AgentdReleaseStore { ledger };
             let mut installer = tixology_ci_ops::release_agent::SetupShLocalCliInstaller {
                 setup_script: setup_script
@@ -6608,6 +6940,22 @@ fn execute_release_agent_cmd(cmd: &ReleaseAgentCmd) -> Result<(), (u8, String)> 
                 }
                 None => None,
             };
+            let mut live_wf_backend = (item.kind
+                == tixology_ci_ops::release_agent::ReleaseWorkKind::VerifyWorkflowRelease)
+                .then(|| LiveWorkflowVerifyBackend {
+                    github: UreqReleaseGithubClient::new(
+                        ab_valid.clone(),
+                        ub_valid.clone(),
+                        resolved.repository.clone(),
+                        token.clone(),
+                    ),
+                    resolved: resolved.clone(),
+                    expected_publisher_login: Some(
+                        expected_publisher_login
+                            .clone()
+                            .unwrap_or_else(|| "github-actions[bot]".to_owned()),
+                    ),
+                });
             let mut live_backend =
                 parsed_publish_inputs.map(|inputs| LiveReleaseExecutionBackend {
                     github: UreqReleaseGithubClient::new(
@@ -6625,9 +6973,12 @@ fn execute_release_agent_cmd(cmd: &ReleaseAgentCmd) -> Result<(), (u8, String)> 
                     None => &mut unused_pr,
                 };
             let backend: &mut dyn tixology_ci_ops::release_agent::ReleaseExecutionBackend =
-                match live_backend.as_mut() {
-                    Some(client) => client,
-                    None => &mut unused_backend,
+                if let Some(client) = live_wf_backend.as_mut() {
+                    client
+                } else if let Some(client) = live_backend.as_mut() {
+                    client
+                } else {
+                    &mut unused_backend
                 };
             let peer_refs: Vec<(&str, &str)> = enr
                 .other_role_npubs

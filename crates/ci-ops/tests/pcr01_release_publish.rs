@@ -664,4 +664,25 @@ fn publish_and_verify_release_end_to_end_preserves_tag_and_assets_on_retry() {
     .expect("verify_release must succeed");
     assert_eq!(ver["status"], "verified");
     assert_eq!(ver["cross_checked_private_archive"], true);
+
+    // NB2: Lowercase config repository matches mixed-case GitHub full_name and adopts canonical casing.
+    let ver_lower = verify_release(
+        &VerifyReleaseParams {
+            repository: &repo.to_ascii_lowercase(),
+            repository_id: 99,
+            tag,
+            commit: &commit,
+            pin_path: &pin_path,
+            allowed_signers_path: &allowed_signers,
+            tag_principal: "release-agent",
+            expected_publisher_id: 42,
+            expected_publisher_login: "bot",
+            tix_archive_dir: Some(&archive),
+            repo_dir: None,
+        },
+        &mut gh,
+    )
+    .expect("case-insensitive repo match must adopt canonical GitHub full_name");
+    assert_eq!(ver_lower["status"], "verified");
+    assert_eq!(ver_lower["repository"], repo);
 }

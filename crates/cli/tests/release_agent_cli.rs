@@ -111,6 +111,46 @@ fn npub(seed: u8) -> String {
     bech32::encode::<Bech32>(Hrp::parse("npub").unwrap(), &raw).unwrap()
 }
 
+fn sign_placement_attestation(seed: u8, payload: &Value) -> Value {
+    use k256::schnorr::{SigningKey, signature::hazmat::PrehashSigner};
+    use sha2::{Digest, Sha256};
+
+    let sk_hex = format!("{:064x}", u64::from(seed));
+    let sk_bytes: [u8; 32] = hex::decode(sk_hex).unwrap().try_into().unwrap();
+    let sk = SigningKey::from_bytes(&sk_bytes).unwrap();
+    let canonical = python_compact_ascii_json(payload).unwrap();
+    let mut hasher = Sha256::new();
+    hasher.update(b"tixology-release-placement-attestation-v1\0");
+    hasher.update(canonical.as_bytes());
+    let digest = hasher.finalize();
+    let sig = sk.sign_prehash(&digest).unwrap();
+    json!({
+        "payload": payload,
+        "provisioner_pubkey": npub(seed),
+        "signature_hex": hex::encode(sig.to_bytes()),
+    })
+}
+
+fn now_secs_u64() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+fn dedicated_host_payload(gh_base: &str, shared: bool, issued_at: u64, expires_at: u64) -> Value {
+    json!({
+        "placement": "local",
+        "network_isolation_mode": "dedicated-host",
+        "egress_allowlist": [gh_base, "https://tix.dev.epiphytic.org"],
+        "host_or_guest_id": "release-host-01",
+        "dedicated_host": true,
+        "shared_worktree_or_pool": shared,
+        "issued_at_secs": issued_at,
+        "expires_at_secs": expires_at
+    })
+}
+
 #[test]
 fn release_agent_cli_resolve_grants_enrollment_cli_install_and_ledger() {
     let tmp = tempfile::tempdir().unwrap();
@@ -837,17 +877,13 @@ allow_production_deploy = false
     )
     .unwrap();
 
+    let now = now_secs_u64();
+    let prov_npub = npub(10);
+    let att_payload = dedicated_host_payload(&gh_base, false, now - 10, now + 600);
     let att_path = root.join("att.json");
     fs::write(
         &att_path,
-        json!({
-            "placement": "local",
-            "network_isolation_mode": "dedicated-host",
-            "egress_allowlist": [gh_base, "https://tix.dev.epiphytic.org"],
-            "dedicated_host": true,
-            "shared_worktree_or_pool": false
-        })
-        .to_string(),
+        sign_placement_attestation(10, &att_payload).to_string(),
     )
     .unwrap();
 
@@ -911,6 +947,8 @@ allow_production_deploy = false
                 item_path.to_str().unwrap(),
                 "--placement-attestation",
                 att_path.to_str().unwrap(),
+                "--provisioner-pubkey",
+                &prov_npub,
                 "--api-base",
                 &gh_base,
                 "--upload-base",
@@ -967,6 +1005,8 @@ allow_production_deploy = false
             item_path.to_str().unwrap(),
             "--placement-attestation",
             att_path.to_str().unwrap(),
+            "--provisioner-pubkey",
+            &prov_npub,
             "--api-base",
             &gh_base,
             "--upload-base",
@@ -1021,6 +1061,8 @@ allow_production_deploy = false
             item_path.to_str().unwrap(),
             "--placement-attestation",
             att_path.to_str().unwrap(),
+            "--provisioner-pubkey",
+            &prov_npub,
             "--publish-inputs",
             placeholder_pub_inputs.to_str().unwrap(),
             "--api-base",
@@ -1039,18 +1081,12 @@ allow_production_deploy = false
         String::from_utf8_lossy(&out.stderr)
     );
 
-    // B5: Missing placement attestation and shared_worktree_or_pool=true fail pre-reserve.
+    // NB4 / B5: Signed shared_worktree_or_pool=true fails pre-reserve.
     let shared_att = root.join("shared-att.json");
+    let shared_payload = dedicated_host_payload(&gh_base, true, now - 10, now + 600);
     fs::write(
         &shared_att,
-        json!({
-            "placement": "local",
-            "network_isolation_mode": "dedicated-host",
-            "egress_allowlist": [gh_base, "https://tix.dev.epiphytic.org"],
-            "dedicated_host": true,
-            "shared_worktree_or_pool": true
-        })
-        .to_string(),
+        sign_placement_attestation(10, &shared_payload).to_string(),
     )
     .unwrap();
     let out = Command::new(tix_bin())
@@ -1071,6 +1107,8 @@ allow_production_deploy = false
             item_path.to_str().unwrap(),
             "--placement-attestation",
             shared_att.to_str().unwrap(),
+            "--provisioner-pubkey",
+            &prov_npub,
             "--api-base",
             &gh_base,
             "--upload-base",
@@ -1081,7 +1119,81 @@ allow_production_deploy = false
         .output()
         .unwrap();
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("shared_host_forbidden"));
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("shared_host_forbidden"),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // NB4: Unsigned, tampered, self-signed, wrong-provisioner, and expired attestations fail pre-reserve.
+    let unsigned_att = root.join("unsigned-att.json");
+    fs::write(&unsigned_att, att_payload.to_string()).unwrap();
+    let mut tampered_val = sign_placement_attestation(10, &att_payload);
+    tampered_val["payload"]["host_or_guest_id"] = json!("tampered-host");
+    let tampered_att = root.join("tampered-att.json");
+    fs::write(&tampered_att, tampered_val.to_string()).unwrap();
+    let self_signed_att = root.join("self-signed-att.json");
+    fs::write(
+        &self_signed_att,
+        sign_placement_attestation(1, &att_payload).to_string(),
+    )
+    .unwrap();
+    let wrong_prov_att = root.join("wrong-prov-att.json");
+    fs::write(
+        &wrong_prov_att,
+        sign_placement_attestation(11, &att_payload).to_string(),
+    )
+    .unwrap();
+    let expired_payload = dedicated_host_payload(&gh_base, false, now - 600, now - 10);
+    let expired_att = root.join("expired-att.json");
+    fs::write(
+        &expired_att,
+        sign_placement_attestation(10, &expired_payload).to_string(),
+    )
+    .unwrap();
+    for (path, expected_err) in [
+        (&unsigned_att, "invalid signed placement attestation"),
+        (&tampered_att, "attestation_signature_invalid"),
+        (&self_signed_att, "attestation_self_signed_forbidden"),
+        (&wrong_prov_att, "attestation_provisioner_mismatch"),
+        (&expired_att, "placement_attestation_expired"),
+    ] {
+        let out = Command::new(tix_bin())
+            .args([
+                "ci",
+                "release-agent",
+                "tick",
+                "--config",
+                cfg_path.to_str().unwrap(),
+                "--no-overlay",
+                "--state-dir",
+                ledger_dir.to_str().unwrap(),
+                "--enrollment",
+                enroll_path.to_str().unwrap(),
+                "--grants",
+                grants_path.to_str().unwrap(),
+                "--work-item",
+                item_path.to_str().unwrap(),
+                "--placement-attestation",
+                path.to_str().unwrap(),
+                "--provisioner-pubkey",
+                &prov_npub,
+                "--api-base",
+                &gh_base,
+                "--upload-base",
+                &gh_base,
+                "--tix-bin",
+                fake_tix.to_str().unwrap(),
+            ])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains(expected_err),
+            "expected {expected_err}, got stderr={stderr}"
+        );
+    }
 
     // Prepare real assets, Ed25519 statement, SSH tag key, notes, publish_inputs, and setup.sh.
     let assets_dir = root.join("assets");
@@ -1256,6 +1368,8 @@ allow_production_deploy = false
             item_path.to_str().unwrap(),
             "--placement-attestation",
             att_path.to_str().unwrap(),
+            "--provisioner-pubkey",
+            &prov_npub,
             "--publish-inputs",
             pub_inputs_path.to_str().unwrap(),
             "--setup-script",
@@ -1276,8 +1390,8 @@ allow_production_deploy = false
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("ticket_branch_mismatch"));
 
-    // S1: Reject workflow_dispatch run.
-    gh_state.lock().unwrap().workflow_event = "workflow_dispatch".into();
+    // NS1: Commit not yet on base_branch returns waiting_for_workflow without burning a retry.
+    gh_state.lock().unwrap().compare_status = "behind".into();
     let out = Command::new(tix_bin())
         .args([
             "ci",
@@ -1296,6 +1410,8 @@ allow_production_deploy = false
             item_path.to_str().unwrap(),
             "--placement-attestation",
             att_path.to_str().unwrap(),
+            "--provisioner-pubkey",
+            &prov_npub,
             "--publish-inputs",
             pub_inputs_path.to_str().unwrap(),
             "--setup-script",
@@ -1313,9 +1429,14 @@ allow_production_deploy = false
         ])
         .output()
         .unwrap();
-    assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stderr).contains("workflow_not_passed"));
-    gh_state.lock().unwrap().workflow_event = "push".into();
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let wait_val: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(wait_val["status"], "waiting_for_workflow");
+    gh_state.lock().unwrap().compare_status = "identical".into();
 
     // B2: Simulate a crashed dead-PID in-flight entry in the ledger and confirm automatic recovery.
     let ledger_json_path = ledger_dir.join("release-agent-ledger.json");
@@ -1366,6 +1487,8 @@ allow_production_deploy = false
             item_path.to_str().unwrap(),
             "--placement-attestation",
             att_path.to_str().unwrap(),
+            "--provisioner-pubkey",
+            &prov_npub,
             "--publish-inputs",
             pub_inputs_path.to_str().unwrap(),
             "--setup-script",
@@ -1409,6 +1532,8 @@ allow_production_deploy = false
             item_path.to_str().unwrap(),
             "--placement-attestation",
             att_path.to_str().unwrap(),
+            "--provisioner-pubkey",
+            &prov_npub,
             "--publish-inputs",
             pub_inputs_path.to_str().unwrap(),
             "--setup-script",
@@ -1436,4 +1561,756 @@ allow_production_deploy = false
     assert_eq!(val["cli_install_verified"], true);
     assert!(val["tag_sha"].as_str().is_some());
     assert!(val["release_id"].as_i64().is_some());
+}
+
+#[test]
+fn verify_workflow_release_accepts_live_v151_shape_without_statement() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let repo_name = "shadow-org/tixology-rehearsal";
+    let repo_id = 4242_i64;
+    let tag = "v1.51.0";
+    let commit = "c".repeat(40);
+    let agent_npub = npub(1);
+    let prov_npub = npub(10);
+    let host_asset = tixology_ci_ops::release_agent::host_cli_asset_name().unwrap();
+
+    let mut refs = std::collections::BTreeMap::new();
+    // Exact live v1.51.0 shape: lightweight commit tag (object.type == "commit").
+    refs.insert(
+        format!("refs/tags/{tag}"),
+        json!({
+            "ref": format!("refs/tags/{tag}"),
+            "object": { "type": "commit", "sha": commit },
+        }),
+    );
+    let mut blobs = std::collections::BTreeMap::new();
+    let mut rel_assets = Vec::new();
+    let mut host_bytes = Vec::new();
+    for (idx, name) in BUILD_ASSETS.iter().enumerate() {
+        let data = if *name == host_asset {
+            let b = format!("#!/bin/sh\nif [ \"$(basename \"$0\")\" = \"tix\" ]; then echo 'tix 1.51.0'; else echo 'tixology 1.51.0'; fi\n# {name}\n").into_bytes();
+            host_bytes = b.clone();
+            b
+        } else {
+            format!("wf-{name}").into_bytes()
+        };
+        let aid = 800 + idx as i64;
+        blobs.insert(aid, data.clone());
+        rel_assets.push(json!({
+            "id": aid,
+            "name": name,
+            "state": "uploaded",
+            "size": data.len(),
+            "digest": format!("sha256:{}", sha256_hex(&data)),
+            "uploader": { "id": 41898282 },
+        }));
+    }
+    let mut assets = std::collections::BTreeMap::new();
+    assets.insert(51, rel_assets);
+
+    let gh_state = std::sync::Arc::new(std::sync::Mutex::new(StubGhState {
+        repo_name: repo_name.into(),
+        repo_id,
+        compare_status: "identical".into(),
+        workflow_event: "workflow_dispatch".into(),
+        workflow_branch: "main".into(),
+        commit: commit.clone(),
+        author_id: 41898282,
+        author_login: "github-actions[bot]".into(),
+        refs,
+        releases: vec![json!({
+            "id": 51,
+            "tag_name": tag,
+            "name": tag,
+            "target_commitish": commit,
+            "draft": false,
+            "prerelease": false,
+            "author": { "id": 41898282, "login": "github-actions[bot]" },
+        })],
+        assets,
+        blobs,
+        next_release_id: 60,
+        next_asset_id: 900,
+        ..Default::default()
+    }));
+    let (gh_base, _gh_thread) = start_loopback_gh(gh_state.clone());
+
+    let cfg_path = root.join("config.toml");
+    fs::write(
+        &cfg_path,
+        format!(
+            r#"
+schema_version = 1
+[listeners.release_agent]
+enabled = true
+placement = "local"
+network_isolation_mode = "dedicated-host"
+signer_ref = "secret://roles/release-agent"
+tag_key_ref = "secret://roles/release-agent/tag-signing"
+release_mode = "shadow"
+repository = "{repo_name}"
+repository_id = {repo_id}
+max_slots = 1
+max_retries = 3
+base_branch = "origin/main"
+egress_allowlist = ["{gh_base}", "https://tix.dev.epiphytic.org"]
+verify_local_cli_install = true
+allow_production_deploy = false
+"#
+        ),
+    )
+    .unwrap();
+    let enroll_path = root.join("enroll.json");
+    fs::write(
+        &enroll_path,
+        json!({
+            "id": "rel-wf-1",
+            "project": "tixology",
+            "audience": "tixology-release",
+            "release_agent_npub": agent_npub,
+            "other_role_npubs": {
+                "builder": npub(2),
+                "reviewer": npub(3),
+                "review_fixer": npub(4),
+                "detached_integrator": npub(5)
+            },
+            "placement": "local",
+            "network_isolation_mode": "dedicated-host",
+            "signer_ref": "secret://roles/release-agent",
+            "tag_key_ref": "secret://roles/release-agent/tag-signing",
+            "release_mode": "shadow",
+            "repository": repo_name,
+            "repository_id": repo_id,
+            "egress_allowlist": [gh_base, "https://tix.dev.epiphytic.org"],
+            "capacity": 1,
+            "max_retries": 3,
+            "allow_production_deploy": false
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let grants_path = root.join("grants.json");
+    fs::write(
+        &grants_path,
+        json!([
+            { "tree": "task", "branch": "/task/", "actions": ["read"] },
+            { "tree": "task", "branch": "/task/release/", "actions": ["read", "write"] },
+            { "tree": "spec", "branch": "/spec/repository/", "actions": ["read"] },
+            { "tree": "history", "branch": "/history/repository/", "actions": ["read"] }
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let now = now_secs_u64();
+    let att_path = root.join("att.json");
+    fs::write(
+        &att_path,
+        sign_placement_attestation(
+            10,
+            &dedicated_host_payload(&gh_base, false, now - 10, now + 600),
+        )
+        .to_string(),
+    )
+    .unwrap();
+    let item_path = root.join("item.json");
+    fs::write(
+        &item_path,
+        json!({
+            "tag": tag,
+            "commit": commit,
+            "release_ticket_id": "REL-151",
+            "release_ticket_branch": "/task/release/v1-51-0/",
+            "revision": 1,
+            "kind": "VerifyWorkflowRelease",
+            "notes_pr_number": null,
+            "notes_branch": null
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let ledger_dir = root.join("ledger");
+    let install_dir = root.join("install-bin");
+    for d in [&ledger_dir, &install_dir] {
+        fs::create_dir(d).unwrap();
+        fs::set_permissions(d, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let host_bin = root.join("host-tix");
+    fs::write(&host_bin, &host_bytes).unwrap();
+    fs::set_permissions(&host_bin, fs::Permissions::from_mode(0o755)).unwrap();
+    let setup_script = root.join("setup.sh");
+    fs::write(
+        &setup_script,
+        format!(
+            "#!/bin/sh\nset -eu\n[ \"${{TIX_EXPECTED_RELEASE_TAG:-}}\" = \"{tag}\" ]\n[ \"${{TIX_EXPECTED_RELEASE_COMMIT:-}}\" = \"{commit}\" ]\ncp \"{src}\" \"$TIX_INSTALL_DIR/tix\"\ncp \"{src}\" \"$TIX_INSTALL_DIR/tixology\"\nchmod 755 \"$TIX_INSTALL_DIR/tix\" \"$TIX_INSTALL_DIR/tixology\"\n",
+            src = host_bin.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&setup_script, fs::Permissions::from_mode(0o755)).unwrap();
+    let fake_tix = root.join("fake-tix");
+    fs::write(
+        &fake_tix,
+        format!(
+            "#!/bin/sh\nset -eu\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    --origin|--profile) shift 2 ;;\n    whoami) printf '{{\"profile\":\"release\",\"public_key\":\"00\",\"npub\":\"{agent_npub}\"}}\\n'; exit 0 ;;\n    status) printf '{{\"task\":{{\"id\":\"REL-151\",\"path\":\"/task/release/v1-51-0/\",\"status\":\"ready\"}}}}\\n'; exit 0 ;;\n    comment) printf '{{\"sequence\":7,\"task_id\":\"REL-151\",\"owner\":\"release-agent\",\"comment\":\"ok\",\"recorded_at\":1700000000,\"kind\":\"comment\"}}\\n'; exit 0 ;;\n    *) exit 2 ;;\n  esac\ndone\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake_tix, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // S1 + NS1: workflow_dispatch returns waiting_for_workflow (no retry burn).
+    let out = Command::new(tix_bin())
+        .args([
+            "ci",
+            "release-agent",
+            "tick",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--no-overlay",
+            "--state-dir",
+            ledger_dir.to_str().unwrap(),
+            "--enrollment",
+            enroll_path.to_str().unwrap(),
+            "--grants",
+            grants_path.to_str().unwrap(),
+            "--work-item",
+            item_path.to_str().unwrap(),
+            "--placement-attestation",
+            att_path.to_str().unwrap(),
+            "--provisioner-pubkey",
+            &prov_npub,
+            "--setup-script",
+            setup_script.to_str().unwrap(),
+            "--install-dir",
+            install_dir.to_str().unwrap(),
+            "--api-base",
+            &gh_base,
+            "--upload-base",
+            &gh_base,
+            "--tix-bin",
+            fake_tix.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let wait_val: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(wait_val["status"], "waiting_for_workflow");
+
+    // Now switch to real push run on main -> VerifyWorkflowRelease succeeds without statement.json!
+    gh_state.lock().unwrap().workflow_event = "push".into();
+    let out = Command::new(tix_bin())
+        .args([
+            "ci",
+            "release-agent",
+            "tick",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--no-overlay",
+            "--state-dir",
+            ledger_dir.to_str().unwrap(),
+            "--enrollment",
+            enroll_path.to_str().unwrap(),
+            "--grants",
+            grants_path.to_str().unwrap(),
+            "--work-item",
+            item_path.to_str().unwrap(),
+            "--placement-attestation",
+            att_path.to_str().unwrap(),
+            "--provisioner-pubkey",
+            &prov_npub,
+            "--setup-script",
+            setup_script.to_str().unwrap(),
+            "--install-dir",
+            install_dir.to_str().unwrap(),
+            "--api-base",
+            &gh_base,
+            "--upload-base",
+            &gh_base,
+            "--tix-bin",
+            fake_tix.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let ok_val: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(ok_val["status"], "published_and_verified");
+    assert_eq!(ok_val["cli_install_verified"], true);
+    assert_eq!(ok_val["statement_sha256"], Value::Null);
+    assert_eq!(ok_val["tag_sha"], commit);
+}
+
+#[test]
+fn prepare_release_notes_pr_validates_create_pr_and_tag_before_write() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+
+    // Create a minimal disposable git repo with v1.1.0 tag and one fix: commit -> plans v1.1.1.
+    let repo = root.join("repo");
+    fs::create_dir(&repo).unwrap();
+    let git = |args: &[&str]| -> String {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.email", "rel@example.invalid"]);
+    git(&["config", "user.name", "Rel"]);
+    git(&["config", "commit.gpgsign", "false"]);
+    fs::write(repo.join("README.md"), "init\n").unwrap();
+    git(&["add", "README.md"]);
+    git(&["commit", "-q", "-m", "feat: initial"]);
+    let tag_commit = git(&["rev-parse", "HEAD"]);
+    git(&["-c", "tag.gpgsign=false", "tag", "-m", "v1.1.0", "v1.1.0"]);
+    fs::write(repo.join("fix.txt"), "fix\n").unwrap();
+    git(&["add", "fix.txt"]);
+    git(&["commit", "-q", "-m", "fix(cli): keep profile"]);
+    let main_sha = git(&["rev-parse", "HEAD"]);
+
+    let repo_name = "shadow-org/tixology-rehearsal";
+    let repo_id = 4242_i64;
+    let post_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let pc = post_count.clone();
+    let main_sha_s = main_sha.clone();
+    let tag_commit_s = tag_commit.clone();
+    let planned_info = tixology_ci_ops::release_prepare::compute_notes(
+        repo_name,
+        &main_sha,
+        &[json!({ "tag_name": "v1.1.0", "draft": false, "prerelease": false, "target_commitish": tag_commit })],
+        &repo,
+        true,
+    )
+    .unwrap();
+    let (expected_blob, expected_tree) = tixology_ci_ops::release_prepare::compute_tree_sha(
+        &repo,
+        &main_sha,
+        planned_info["notes_path"].as_str().unwrap(),
+        planned_info["notes"].as_str().unwrap().as_bytes(),
+    )
+    .unwrap();
+    let expected_commit = "3".repeat(40);
+    let expected_commit_s = expected_commit.clone();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let gh_base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let _th = std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut stream = stream;
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 8192];
+            let hend = loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break None,
+                    Ok(n) => {
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break Some(pos + 4);
+                        }
+                    }
+                }
+            };
+            let Some(hend) = hend else { continue };
+            let hstr = String::from_utf8_lossy(&buf[..hend]).to_string();
+            let mut lines = hstr.lines();
+            let mut parts = lines.next().unwrap_or("").split_whitespace();
+            let method = parts.next().unwrap_or("GET");
+            let full_path = parts.next().unwrap_or("/");
+            let clen: usize = lines
+                .find_map(|l| {
+                    let (k, v) = l.split_once(':')?;
+                    if k.eq_ignore_ascii_case("content-length") {
+                        v.trim().parse().ok()
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(0);
+            let mut body = buf[hend..].to_vec();
+            while body.len() < clen {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => body.extend_from_slice(&chunk[..n]),
+                }
+            }
+            let (path, _) = full_path.split_once('?').unwrap_or((full_path, ""));
+            let prefix = format!("/repos/{repo_name}");
+            let (code, resp) = if method == "POST" {
+                pc.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if path == format!("{prefix}/git/blobs") {
+                    (201, json!({ "sha": expected_blob }))
+                } else if path == format!("{prefix}/git/trees") {
+                    (201, json!({ "sha": expected_tree }))
+                } else if path == format!("{prefix}/git/commits") {
+                    (201, json!({ "sha": expected_commit_s }))
+                } else if path == format!("{prefix}/git/refs") {
+                    (
+                        201,
+                        json!({ "ref": "refs/heads/release/v1.1.1", "object": { "type": "commit", "sha": expected_commit_s } }),
+                    )
+                } else if path == format!("{prefix}/pulls") {
+                    (
+                        201,
+                        json!({
+                            "number": 88,
+                            "html_url": "http://127.0.0.1/pull/88",
+                            "state": "open",
+                            "head": { "ref": "release/v1.1.1", "sha": expected_commit_s },
+                            "base": { "ref": "main", "sha": main_sha_s },
+                            "labels": []
+                        }),
+                    )
+                } else if path.ends_with("/labels") {
+                    (200, json!([{ "name": "phase-release" }]))
+                } else {
+                    (404, json!({}))
+                }
+            } else if path == prefix {
+                (200, json!({ "id": repo_id, "full_name": repo_name }))
+            } else if path == format!("{prefix}/git/ref/heads/main") {
+                (
+                    200,
+                    json!({ "object": { "type": "commit", "sha": main_sha_s } }),
+                )
+            } else if path == format!("{prefix}/releases") {
+                (
+                    200,
+                    json!([{ "tag_name": "v1.1.0", "draft": false, "prerelease": false, "target_commitish": tag_commit_s }]),
+                )
+            } else if path.starts_with(&format!("{prefix}/git/ref/tags/")) {
+                (404, json!({}))
+            } else if path.starts_with(&format!("{prefix}/git/ref/heads/release/")) {
+                (404, json!({}))
+            } else if path == format!("{prefix}/pulls") {
+                (200, json!([]))
+            } else {
+                (404, json!({}))
+            };
+            let bytes = serde_json::to_vec(&resp).unwrap();
+            let hdr = format!(
+                "HTTP/1.1 {code} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                bytes.len()
+            );
+            let _ = stream.write_all(hdr.as_bytes());
+            let _ = stream.write_all(&bytes);
+            let _ = stream.flush();
+        }
+    });
+
+    let cfg_path = root.join("config.toml");
+    fs::write(
+        &cfg_path,
+        format!(
+            r#"
+schema_version = 1
+[listeners.release_agent]
+enabled = true
+placement = "local"
+network_isolation_mode = "dedicated-host"
+signer_ref = "secret://roles/release-agent"
+tag_key_ref = "secret://roles/release-agent/tag-signing"
+release_mode = "shadow"
+repository = "{repo_name}"
+repository_id = {repo_id}
+max_slots = 1
+max_retries = 3
+base_branch = "origin/main"
+egress_allowlist = ["{gh_base}", "https://tix.dev.epiphytic.org"]
+verify_local_cli_install = true
+allow_production_deploy = false
+"#
+        ),
+    )
+    .unwrap();
+    let agent_npub = npub(1);
+    let prov_npub = npub(10);
+    let enroll_path = root.join("enroll.json");
+    fs::write(
+        &enroll_path,
+        json!({
+            "id": "rel-prep-1",
+            "project": "tixology",
+            "audience": "tixology-release",
+            "release_agent_npub": agent_npub,
+            "other_role_npubs": {
+                "builder": npub(2),
+                "reviewer": npub(3),
+                "review_fixer": npub(4),
+                "detached_integrator": npub(5)
+            },
+            "placement": "local",
+            "network_isolation_mode": "dedicated-host",
+            "signer_ref": "secret://roles/release-agent",
+            "tag_key_ref": "secret://roles/release-agent/tag-signing",
+            "release_mode": "shadow",
+            "repository": repo_name,
+            "repository_id": repo_id,
+            "egress_allowlist": [gh_base, "https://tix.dev.epiphytic.org"],
+            "capacity": 1,
+            "max_retries": 3,
+            "allow_production_deploy": false
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let grants_path = root.join("grants.json");
+    fs::write(
+        &grants_path,
+        json!([
+            { "tree": "task", "branch": "/task/", "actions": ["read"] },
+            { "tree": "task", "branch": "/task/release/", "actions": ["read", "write"] },
+            { "tree": "spec", "branch": "/spec/repository/", "actions": ["read"] },
+            { "tree": "history", "branch": "/history/repository/", "actions": ["read"] }
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let now = now_secs_u64();
+    let att_path = root.join("att.json");
+    fs::write(
+        &att_path,
+        sign_placement_attestation(
+            10,
+            &dedicated_host_payload(&gh_base, false, now - 10, now + 600),
+        )
+        .to_string(),
+    )
+    .unwrap();
+    let ledger_dir = root.join("ledger");
+    let prep_state = root.join("prep-state");
+    for d in [&ledger_dir, &prep_state] {
+        fs::create_dir(d).unwrap();
+        fs::set_permissions(d, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let token_path = root.join("token");
+    fs::write(&token_path, "ghp_prep_token\n").unwrap();
+    fs::set_permissions(&token_path, fs::Permissions::from_mode(0o600)).unwrap();
+    let fake_tix = root.join("fake-tix");
+    fs::write(
+        &fake_tix,
+        format!(
+            "#!/bin/sh\nset -eu\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    --origin|--profile) shift 2 ;;\n    whoami) printf '{{\"profile\":\"release\",\"public_key\":\"00\",\"npub\":\"{agent_npub}\"}}\\n'; exit 0 ;;\n    status) printf '{{\"task\":{{\"id\":\"REL-111\",\"path\":\"/task/release/v1-1-1/\",\"status\":\"ready\"}}}}\\n'; exit 0 ;;\n    *) exit 2 ;;\n  esac\ndone\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&fake_tix, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // (a) create_pr = false refused pre-reserve with zero POSTs.
+    let item_ok = root.join("item-ok.json");
+    fs::write(
+        &item_ok,
+        json!({
+            "tag": "v1.1.1",
+            "commit": main_sha,
+            "release_ticket_id": "REL-111",
+            "release_ticket_branch": "/task/release/v1-1-1/",
+            "revision": 1,
+            "kind": "PrepareReleaseNotesPr",
+            "notes_pr_number": null,
+            "notes_branch": null
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let prep_no_pr = root.join("prep-no-pr.json");
+    fs::write(
+        &prep_no_pr,
+        json!({
+            "repo_dir": repo,
+            "prepare_state_dir": prep_state,
+            "pin": {
+                "repository": repo_name,
+                "repository_id": repo_id,
+                "base": main_sha,
+                "ref": "refs/heads/main",
+                "create_pr": false,
+                "expires_at": (now + 600) as i64,
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let out = Command::new(tix_bin())
+        .args([
+            "ci",
+            "release-agent",
+            "tick",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--no-overlay",
+            "--state-dir",
+            ledger_dir.to_str().unwrap(),
+            "--enrollment",
+            enroll_path.to_str().unwrap(),
+            "--grants",
+            grants_path.to_str().unwrap(),
+            "--work-item",
+            item_ok.to_str().unwrap(),
+            "--placement-attestation",
+            att_path.to_str().unwrap(),
+            "--provisioner-pubkey",
+            &prov_npub,
+            "--prepare-inputs",
+            prep_no_pr.to_str().unwrap(),
+            "--api-base",
+            &gh_base,
+            "--upload-base",
+            &gh_base,
+            "--token-file",
+            token_path.to_str().unwrap(),
+            "--tix-bin",
+            fake_tix.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("prepare_create_pr_required"));
+    assert_eq!(post_count.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    // (b) Mismatched tag (v9.9.9 vs planned v1.1.1) refused pre-write with zero POSTs.
+    let prep_ok = root.join("prep-ok.json");
+    fs::write(
+        &prep_ok,
+        json!({
+            "repo_dir": repo,
+            "prepare_state_dir": prep_state,
+            "pin": {
+                "repository": repo_name,
+                "repository_id": repo_id,
+                "base": main_sha,
+                "ref": "refs/heads/main",
+                "create_pr": true,
+                "expires_at": (now + 600) as i64,
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let item_bad_tag = root.join("item-bad.json");
+    fs::write(
+        &item_bad_tag,
+        json!({
+            "tag": "v9.9.9",
+            "commit": main_sha,
+            "release_ticket_id": "REL-111",
+            "release_ticket_branch": "/task/release/v1-1-1/",
+            "revision": 1,
+            "kind": "PrepareReleaseNotesPr",
+            "notes_pr_number": null,
+            "notes_branch": null
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let out = Command::new(tix_bin())
+        .args([
+            "ci",
+            "release-agent",
+            "tick",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--no-overlay",
+            "--state-dir",
+            ledger_dir.to_str().unwrap(),
+            "--enrollment",
+            enroll_path.to_str().unwrap(),
+            "--grants",
+            grants_path.to_str().unwrap(),
+            "--work-item",
+            item_bad_tag.to_str().unwrap(),
+            "--placement-attestation",
+            att_path.to_str().unwrap(),
+            "--provisioner-pubkey",
+            &prov_npub,
+            "--prepare-inputs",
+            prep_ok.to_str().unwrap(),
+            "--api-base",
+            &gh_base,
+            "--upload-base",
+            &gh_base,
+            "--token-file",
+            token_path.to_str().unwrap(),
+            "--tix-bin",
+            fake_tix.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("prepare_tag_mismatch"),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(post_count.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    // (c) Matching tag (v1.1.1) opens PR cleanly with honest non-fabricated status.
+    let out = Command::new(tix_bin())
+        .args([
+            "ci",
+            "release-agent",
+            "tick",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--no-overlay",
+            "--state-dir",
+            ledger_dir.to_str().unwrap(),
+            "--enrollment",
+            enroll_path.to_str().unwrap(),
+            "--grants",
+            grants_path.to_str().unwrap(),
+            "--work-item",
+            item_ok.to_str().unwrap(),
+            "--placement-attestation",
+            att_path.to_str().unwrap(),
+            "--provisioner-pubkey",
+            &prov_npub,
+            "--prepare-inputs",
+            prep_ok.to_str().unwrap(),
+            "--api-base",
+            &gh_base,
+            "--upload-base",
+            &gh_base,
+            "--token-file",
+            token_path.to_str().unwrap(),
+            "--tix-bin",
+            fake_tix.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let pr_val: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(pr_val["status"], "pr_opened_awaiting_review_dispatch");
+    assert!(
+        pr_val["summary"]
+            .as_str()
+            .unwrap()
+            .contains("awaiting Check::PrReview dispatch")
+    );
 }

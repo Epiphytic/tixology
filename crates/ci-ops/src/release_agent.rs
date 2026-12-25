@@ -53,7 +53,7 @@ use crate::{
     error::{CiOpsError, CiResult},
     process::{ProcessOptions, canonical_json_sha256, is_sha1_hex, run_with_deadline},
     release::parse_release_tag,
-    release_publish::{ALL_PUBLISHED_ASSETS, TARGETS, assert_publication_target},
+    release_publish::{ALL_PUBLISHED_ASSETS, BUILD_ASSETS, TARGETS, assert_publication_target},
 };
 
 pub const DEFAULT_RELEASE_AGENT_SIGNER_REF: &str = "secret://roles/release-agent";
@@ -604,6 +604,17 @@ pub trait ReleaseStateStore {
         state: &ReleaseStepState,
         now_secs: u64,
     ) -> CiResult<()>;
+    /// Release an `InFlight` reservation without consuming a retry attempt
+    /// (e.g. while waiting for CI workflow completion).
+    fn release_waiting(
+        &mut self,
+        key: &ReleaseKey,
+        state: &ReleaseStepState,
+        _reason_code: &str,
+        now_secs: u64,
+    ) -> CiResult<()> {
+        self.release_waiting_pr_review(key, state, now_secs)
+    }
     fn update_checkpoints(
         &mut self,
         key: &ReleaseKey,
@@ -630,6 +641,7 @@ pub trait ReleaseStateStore {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReleaseWorkKind {
     PrepareReleaseNotesPr,
+    VerifyWorkflowRelease,
     PublishAndVerify,
 }
 
@@ -659,7 +671,7 @@ pub struct PublishedReleaseEvidence {
     pub tag_sha: String,
     pub commit: String,
     pub release_id: i64,
-    pub statement_sha256: String,
+    pub statement_sha256: Option<String>,
     pub asset_digests: BTreeMap<String, String>,
     pub attested_targets: Vec<String>,
     pub provenance_verified: bool,
@@ -670,7 +682,8 @@ pub struct PublishedReleaseEvidence {
 pub struct PreparedPrHandoff {
     pub pr_number: u64,
     pub branch: String,
-    pub pr_review_request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pr_review_request_id: Option<String>,
 }
 
 pub trait ReleaseWatchClient {
@@ -679,11 +692,16 @@ pub trait ReleaseWatchClient {
         tag: &str,
         commit: &str,
     ) -> CiResult<ReleaseWorkflowStatus>;
+    /// Verify `commit` is reachable on the configured base branch without
+    /// requiring a prior `release.yml` publication (used for `PublishAndVerify`).
+    fn check_commit_on_base_branch(&mut self, commit: &str) -> CiResult<ReleaseWorkflowStatus> {
+        self.check_release_workflow("", commit)
+    }
 }
 
 pub trait ReleasePrHandoffClient {
-    /// Prepare the `releases/vX.Y.Z.md` PR and submit a `Check::PrReview`
-    /// review request without `CLAIM`, self-review, or self-merge.
+    /// Prepare the `releases/vX.Y.Z.md` PR (and optional real `Check::PrReview`
+    /// request receipt) without `CLAIM`, self-review, or self-merge.
     fn prepare_and_request_pr_review(
         &mut self,
         item: &ReleaseWorkItem,
@@ -699,6 +717,19 @@ pub trait ReleaseExecutionBackend {
         item: &ReleaseWorkItem,
         prior: &ReleaseStepState,
     ) -> CiResult<PublishedReleaseEvidence>;
+    /// Independently verify a release already published by `release.yml`
+    /// (lightweight or annotated tag resolving to `commit`, 4 binaries +
+    /// `tix-agent-turn.zip`, no `statement.json` required).
+    fn verify_workflow_release(
+        &mut self,
+        _item: &ReleaseWorkItem,
+        _prior: &ReleaseStepState,
+    ) -> CiResult<PublishedReleaseEvidence> {
+        Err(CiOpsError::new(
+            "verify_workflow_release_not_configured",
+            "VerifyWorkflowRelease requires a workflow verification backend",
+        ))
+    }
 }
 
 pub trait LocalCliInstaller {
@@ -873,6 +904,7 @@ fn verify_published_evidence_completeness_and_immutability(
     item: &ReleaseWorkItem,
     prior: &ReleaseStepState,
     ev: &PublishedReleaseEvidence,
+    require_statement: bool,
 ) -> CiResult<()> {
     if ev.tag != item.tag || ev.commit != item.commit {
         return Err(CiOpsError::new(
@@ -892,6 +924,12 @@ fn verify_published_evidence_completeness_and_immutability(
             "release provenance/attestations must be verified before closeout",
         ));
     }
+    if require_statement && ev.statement_sha256.is_none() {
+        return Err(CiOpsError::new(
+            "missing_release_statement",
+            "PublishAndVerify requires a verified statement.json SHA-256",
+        ));
+    }
     let req_targets: BTreeSet<&str> = TARGETS.into_iter().collect();
     let obs_targets: BTreeSet<&str> = ev.attested_targets.iter().map(String::as_str).collect();
     if obs_targets != req_targets {
@@ -900,13 +938,19 @@ fn verify_published_evidence_completeness_and_immutability(
             "all four attested CLI binary targets are required before closeout",
         ));
     }
-    let req_assets: BTreeSet<&str> = ALL_PUBLISHED_ASSETS.into_iter().collect();
+    let req_assets: BTreeSet<&str> = if require_statement {
+        ALL_PUBLISHED_ASSETS.into_iter().collect()
+    } else {
+        BUILD_ASSETS.into_iter().collect()
+    };
     let obs_assets: BTreeSet<&str> = ev.asset_digests.keys().map(String::as_str).collect();
     if obs_assets != req_assets {
-        return Err(CiOpsError::new(
-            "missing_release_assets",
-            "all six published release assets (4 binaries, plugin zip, statement.json) are required",
-        ));
+        let msg = if require_statement {
+            "all six published release assets (4 binaries, plugin zip, statement.json) are required"
+        } else {
+            "all five workflow release assets (4 binaries and plugin zip) are required"
+        };
+        return Err(CiOpsError::new("missing_release_assets", msg));
     }
     if let Some(prev_tag_sha) = &prior.tag_sha
         && prev_tag_sha != &ev.tag_sha
@@ -916,12 +960,18 @@ fn verify_published_evidence_completeness_and_immutability(
             "tag_sha changed on retry; refusing to replace original release tag",
         ));
     }
-    if let Some(prev_stmt) = &prior.statement_sha256
-        && prev_stmt != &ev.statement_sha256
+    if let (Some(prev_stmt), Some(new_stmt)) = (&prior.statement_sha256, &ev.statement_sha256)
+        && prev_stmt != new_stmt
     {
         return Err(CiOpsError::new(
             "immutable_release_mismatch",
             "statement_sha256 changed on retry; refusing to replace original statement",
+        ));
+    }
+    if prior.statement_sha256.is_some() && ev.statement_sha256.is_none() {
+        return Err(CiOpsError::new(
+            "immutable_release_mismatch",
+            "statement_sha256 disappeared on retry; refusing to downgrade release commitment",
         ));
     }
     for (name, prev_digest) in &prior.asset_digests {
@@ -1015,21 +1065,34 @@ pub fn run_release_agent_tick(
         match pr_handoff.prepare_and_request_pr_review(item) {
             Ok(handoff) => {
                 state.release_notes_pr_number = Some(handoff.pr_number);
-                state.release_notes_branch = Some(handoff.branch);
-                state.pr_review_request_id = Some(handoff.pr_review_request_id.clone());
+                state.release_notes_branch = Some(handoff.branch.clone());
+                state.pr_review_request_id = handoff.pr_review_request_id.clone();
                 store.release_waiting_pr_review(&key, &state, now_secs)?;
+                let (status, summary) = match &handoff.pr_review_request_id {
+                    Some(req_id) => (
+                        "awaiting_pr_review".into(),
+                        format!(
+                            "Release notes PR #{} submitted for Check::PrReview ({req_id})",
+                            handoff.pr_number
+                        ),
+                    ),
+                    None => (
+                        "pr_opened_awaiting_review_dispatch".into(),
+                        format!(
+                            "Release notes PR #{} opened on {} awaiting Check::PrReview dispatch",
+                            handoff.pr_number, handoff.branch
+                        ),
+                    ),
+                };
                 return Ok(ReleaseAgentOutcome {
-                    status: "awaiting_pr_review".into(),
+                    status,
                     tag: item.tag.clone(),
                     attempt,
                     tag_sha: None,
                     release_id: None,
                     statement_sha256: None,
                     cli_install_verified: false,
-                    summary: format!(
-                        "Release notes PR #{} submitted for Check::PrReview ({})",
-                        handoff.pr_number, handoff.pr_review_request_id
-                    ),
+                    summary,
                 });
             }
             Err(err) => {
@@ -1039,9 +1102,18 @@ pub fn run_release_agent_tick(
         }
     }
 
-    // Step 1: Verify release workflow passed for the exact merge commit.
+    let is_workflow_verify = item.kind == ReleaseWorkKind::VerifyWorkflowRelease;
+
+    // Step 1:
+    // - VerifyWorkflowRelease confirms release.yml passed on exact merge commit on base_branch.
+    // - PublishAndVerify confirms commit is on base_branch (without requiring a conflicting workflow tag).
     if !state.workflow_verified {
-        let wf = match watch.check_release_workflow(&item.tag, &item.commit) {
+        let wf_res = if is_workflow_verify {
+            watch.check_release_workflow(&item.tag, &item.commit)
+        } else {
+            watch.check_commit_on_base_branch(&item.commit)
+        };
+        let wf = match wf_res {
             Ok(wf) => wf,
             Err(err) => {
                 let _ = store.record_failure(&key, &err.code, now_secs);
@@ -1049,38 +1121,55 @@ pub fn run_release_agent_tick(
             }
         };
         if !wf.passed || wf.commit != item.commit {
-            let _ = store.record_failure(&key, "workflow_not_passed", now_secs);
-            return Err(CiOpsError::new(
-                "workflow_not_passed",
-                format!(
-                    "release workflow has not passed for {} at {}: {}",
+            // NS1: Waiting for CI must release the reservation without burning a retry.
+            store.release_waiting(&key, &state, "waiting_for_workflow", now_secs)?;
+            return Ok(ReleaseAgentOutcome {
+                status: "waiting_for_workflow".into(),
+                tag: item.tag.clone(),
+                attempt,
+                tag_sha: state.tag_sha,
+                release_id: state.release_id,
+                statement_sha256: state.statement_sha256,
+                cli_install_verified: false,
+                summary: format!(
+                    "Waiting for release readiness for {} at {}: {}",
                     item.tag, item.commit, wf.detail
                 ),
-            ));
+            });
         }
         state.workflow_verified = true;
         state.merge_commit = Some(wf.commit);
         store.update_checkpoints(&key, &state, now_secs)?;
     }
 
-    // Step 2: Publish/resume and independently verify tag, 4 binaries, plugin zip,
-    // statement.json, and provenance, preserving original tag and asset bytes on retry.
+    // Step 2:
+    // - VerifyWorkflowRelease verifies the release published by release.yml (5 build assets, no statement.json).
+    // - PublishAndVerify publishes/resumes and verifies SSH-signed annotated tag + 6 assets + statement.json.
     if !state.provenance_verified || !state.published {
-        let ev = match backend.publish_and_verify(item, &state) {
+        let ev_res = if is_workflow_verify {
+            backend.verify_workflow_release(item, &state)
+        } else {
+            backend.publish_and_verify(item, &state)
+        };
+        let ev = match ev_res {
             Ok(ev) => ev,
             Err(err) => {
                 let _ = store.record_failure(&key, &err.code, now_secs);
                 return Err(err);
             }
         };
-        if let Err(err) = verify_published_evidence_completeness_and_immutability(item, &state, &ev)
-        {
+        if let Err(err) = verify_published_evidence_completeness_and_immutability(
+            item,
+            &state,
+            &ev,
+            !is_workflow_verify,
+        ) {
             let _ = store.record_failure(&key, &err.code, now_secs);
             return Err(err);
         }
         state.tag_sha = Some(ev.tag_sha);
         state.release_id = Some(ev.release_id);
-        state.statement_sha256 = Some(ev.statement_sha256);
+        state.statement_sha256 = ev.statement_sha256;
         state.asset_digests = ev.asset_digests;
         state.published = true;
         state.provenance_verified = true;

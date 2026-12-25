@@ -246,6 +246,20 @@ pub trait KubernetesSandboxBackend {
     fn expected_namespace(&self) -> Option<&str> {
         None
     }
+    /// Apply the required `networking.k8s.io/v1` `NetworkPolicy` before
+    /// creating a release-agent pod. Defaults to fail-closed refusal so
+    /// backends without NetworkPolicy enforcement cannot silently skip it.
+    fn apply_network_policy(
+        &mut self,
+        _namespace: &str,
+        _policy: &Value,
+    ) -> Result<(), PluginError> {
+        Err(PluginError::new(
+            PluginErrorKind::Lifecycle,
+            "network_policy_enforcement_unavailable",
+            "kubernetes backend does not support NetworkPolicy enforcement for release profile",
+        ))
+    }
     fn create_pod(
         &mut self,
         operation_id: &str,
@@ -587,6 +601,10 @@ pub struct MockKubernetesSandboxBackend {
     pub deleted: Vec<String>,
     pub exec_timeouts: Vec<u32>,
     pub exec_calls: Vec<(String, String, Vec<String>)>,
+    pub support_network_policy: bool,
+    pub fail_network_policy: bool,
+    pub applied_policies: Vec<(String, Value)>,
+    pub event_log: Vec<String>,
 }
 
 impl MockKubernetesSandboxBackend {
@@ -596,12 +614,34 @@ impl MockKubernetesSandboxBackend {
 }
 
 impl KubernetesSandboxBackend for MockKubernetesSandboxBackend {
+    fn apply_network_policy(&mut self, namespace: &str, policy: &Value) -> Result<(), PluginError> {
+        if !self.support_network_policy {
+            return Err(PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "network_policy_enforcement_unavailable",
+                "mock backend configured without NetworkPolicy enforcement",
+            ));
+        }
+        if self.fail_network_policy {
+            return Err(PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "network_policy_apply_failed",
+                "mock backend failed applying NetworkPolicy",
+            ));
+        }
+        self.event_log.push("apply_network_policy".into());
+        self.applied_policies
+            .push((namespace.to_owned(), policy.clone()));
+        Ok(())
+    }
+
     fn create_pod(
         &mut self,
         operation_id: &str,
         namespace: &str,
         image_digest: &str,
     ) -> Result<String, PluginError> {
+        self.event_log.push("create_pod".into());
         let uid = hex::encode(
             Sha256::new()
                 .chain_update(operation_id.as_bytes())
@@ -1009,12 +1049,14 @@ impl<B: KubernetesSandboxBackend> SandboxPlugin for KubernetesPlugin<B> {
                 "kubernetes image_digest must be a valid sha256:<64-hex> digest",
             ));
         }
-        if spec.profile == "release" {
-            let _policy = build_release_agent_network_policy_spec(
+        let release_network_policy = if spec.profile == "release" {
+            Some(build_release_agent_network_policy_spec(
                 &approved.namespace,
                 &self.release_egress_allowlist,
-            )?;
-        }
+            )?)
+        } else {
+            None
+        };
         if let Some(expected_ns) = self.backend.expected_namespace()
             && approved.namespace != expected_ns
         {
@@ -1118,6 +1160,11 @@ impl<B: KubernetesSandboxBackend> SandboxPlugin for KubernetesPlugin<B> {
                     ));
                 }
             }
+        }
+
+        if let Some(policy) = &release_network_policy {
+            self.backend
+                .apply_network_policy(&approved.namespace, policy)?;
         }
 
         let pod_uid = match self.backend.create_pod(
@@ -1515,5 +1562,68 @@ mod release_agent_tests {
             })
             .unwrap_err();
         assert_eq!(err.code, "shared_release_namespace_forbidden");
+    }
+
+    #[test]
+    fn kubernetes_prepare_applies_network_policy_before_pod_creation_and_fails_closed() {
+        let cfg = KubernetesResolvedConfig {
+            namespace: "tix-release".into(),
+            context: None,
+            profile: Some("release".into()),
+        };
+        let manifest = crate::manifest();
+        let make_plugin = |support: bool, fail: bool| {
+            let backend = MockKubernetesSandboxBackend {
+                support_network_policy: support,
+                fail_network_policy: fail,
+                ..Default::default()
+            };
+            let plugin = KubernetesPlugin::new(cfg.clone(), backend)
+                .unwrap()
+                .with_release_egress_allowlist(vec!["https://api.github.com".into()]);
+            let pcfg = cfg.to_plugin_config(1, manifest.permissions.clone());
+            plugin
+                .preflight(&PreflightContext {
+                    plugin_id: manifest.id.clone(),
+                    config: pcfg,
+                    expected_revision: 1,
+                    available_secrets: BTreeSet::new(),
+                    granted_permissions: manifest.permissions.clone(),
+                    platform: tixology_plugin_sdk::PluginPlatform::Linux,
+                })
+                .unwrap();
+            plugin
+        };
+        let spec = SandboxSpec {
+            operation_id: "op-rel-np-1".into(),
+            profile: "release".into(),
+            image_digest: format!("sha256:{}", "a".repeat(64)),
+            revision: 1,
+            workspace_path: "/tmp/work".into(),
+            requested_permissions: manifest.permissions.clone(),
+            secret_refs: Vec::new(),
+        };
+
+        // Unsupported backend refuses before creating any pod.
+        let mut unsupported = make_plugin(false, false);
+        let err = unsupported.prepare(&spec).unwrap_err();
+        assert_eq!(err.code, "network_policy_enforcement_unavailable");
+        assert_eq!(unsupported.backend().active_count(), 0);
+
+        // Failing apply refuses before creating any pod.
+        let mut failing = make_plugin(true, true);
+        let err = failing.prepare(&spec).unwrap_err();
+        assert_eq!(err.code, "network_policy_apply_failed");
+        assert_eq!(failing.backend().active_count(), 0);
+
+        // Compliant backend applies NetworkPolicy strictly before create_pod.
+        let mut compliant = make_plugin(true, false);
+        let _handle = compliant.prepare(&spec).unwrap();
+        assert_eq!(compliant.backend().active_count(), 1);
+        assert_eq!(compliant.backend().applied_policies.len(), 1);
+        assert_eq!(
+            compliant.backend().event_log,
+            vec!["apply_network_policy", "create_pod"]
+        );
     }
 }

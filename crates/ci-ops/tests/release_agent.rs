@@ -102,7 +102,7 @@ fn full_published_evidence(tag: &str, commit: &str, tag_sha: &str) -> PublishedR
         tag_sha: tag_sha.into(),
         commit: commit.into(),
         release_id: 77,
-        statement_sha256: "c".repeat(64),
+        statement_sha256: Some("c".repeat(64)),
         asset_digests,
         attested_targets: TARGETS.iter().map(|s| (*s).to_owned()).collect(),
         provenance_verified: true,
@@ -205,7 +205,7 @@ impl ReleasePrHandoffClient for MockPrHandoff {
         Ok(PreparedPrHandoff {
             pr_number: 812,
             branch: "release/v1.52.0".into(),
-            pr_review_request_id: "req-1".into(),
+            pr_review_request_id: Some("req-1".into()),
         })
     }
 }
@@ -571,4 +571,136 @@ fn eligibility_rejects_flag_like_ticket_id() {
         decision,
         ReleaseEligibilityDecision::Refuse { code, .. } if code == "invalid_ticket_id"
     ));
+}
+
+#[test]
+fn waiting_for_workflow_does_not_burn_retries_and_recovers_cleanly() {
+    let cfg = resolved_config();
+    let owned_peers = peer_keys();
+    let peers: Vec<(&str, &str)> = owned_peers.iter().map(|(r, k)| (*r, k.as_str())).collect();
+    let item = sample_item(ReleaseWorkKind::VerifyWorkflowRelease);
+    let mut store = MockStore::default();
+    let mut tracker = MockTracker::default();
+    let ev = full_published_evidence(&item.tag, &item.commit, &"b".repeat(40));
+
+    struct MockWfBackend {
+        ev: PublishedReleaseEvidence,
+    }
+    impl ReleaseExecutionBackend for MockWfBackend {
+        fn publish_and_verify(
+            &mut self,
+            _item: &ReleaseWorkItem,
+            _prior: &ReleaseStepState,
+        ) -> CiResult<PublishedReleaseEvidence> {
+            Err(CiOpsError::new("unexpected", "should verify workflow"))
+        }
+        fn verify_workflow_release(
+            &mut self,
+            _item: &ReleaseWorkItem,
+            _prior: &ReleaseStepState,
+        ) -> CiResult<PublishedReleaseEvidence> {
+            Ok(self.ev.clone())
+        }
+    }
+
+    let mut wf_ev = ev;
+    wf_ev.statement_sha256 = None;
+    wf_ev.asset_digests.remove("statement.json");
+
+    // NS1: 5 waiting ticks must NOT burn retry attempts.
+    for tick in 0..5 {
+        let out = run_release_agent_tick(
+            &cfg,
+            &item,
+            &pk(1),
+            &peers,
+            &valid_grants(),
+            &mut MockWatch { passed: false },
+            &mut MockPrHandoff,
+            &mut MockWfBackend { ev: wf_ev.clone() },
+            &mut MockInstaller {
+                version: "1.52.0".into(),
+                fail: false,
+                calls: 0,
+            },
+            &mut tracker,
+            &mut store,
+            300 + tick,
+        )
+        .unwrap();
+        assert_eq!(out.status, "waiting_for_workflow");
+        assert_eq!(store.attempts, 0);
+        assert!(store.failures.is_empty());
+    }
+
+    // 6th tick passes and completes VerifyWorkflowRelease cleanly.
+    let out = run_release_agent_tick(
+        &cfg,
+        &item,
+        &pk(1),
+        &peers,
+        &valid_grants(),
+        &mut MockWatch { passed: true },
+        &mut MockPrHandoff,
+        &mut MockWfBackend { ev: wf_ev },
+        &mut MockInstaller {
+            version: "1.52.0".into(),
+            fail: false,
+            calls: 0,
+        },
+        &mut tracker,
+        &mut store,
+        310,
+    )
+    .unwrap();
+    assert_eq!(out.status, "published_and_verified");
+    assert!(store.completed);
+    assert_eq!(store.attempts, 1);
+}
+
+#[test]
+fn prepare_release_notes_pr_reports_honest_status_without_fabricated_receipt() {
+    struct HonestPrHandoff;
+    impl ReleasePrHandoffClient for HonestPrHandoff {
+        fn prepare_and_request_pr_review(
+            &mut self,
+            _item: &ReleaseWorkItem,
+        ) -> CiResult<PreparedPrHandoff> {
+            Ok(PreparedPrHandoff {
+                pr_number: 812,
+                branch: "release/v1.52.0".into(),
+                pr_review_request_id: None,
+            })
+        }
+    }
+    let cfg = resolved_config();
+    let owned_peers = peer_keys();
+    let peers: Vec<(&str, &str)> = owned_peers.iter().map(|(r, k)| (*r, k.as_str())).collect();
+    let item = sample_item(ReleaseWorkKind::PrepareReleaseNotesPr);
+    let mut store = MockStore::default();
+    let out = run_release_agent_tick(
+        &cfg,
+        &item,
+        &pk(1),
+        &peers,
+        &valid_grants(),
+        &mut MockWatch { passed: true },
+        &mut HonestPrHandoff,
+        &mut MockBackend {
+            result: Err(CiOpsError::new("unused", "unused")),
+        },
+        &mut MockInstaller {
+            version: "1.52.0".into(),
+            fail: false,
+            calls: 0,
+        },
+        &mut MockTracker::default(),
+        &mut store,
+        400,
+    )
+    .unwrap();
+    assert_eq!(out.status, "pr_opened_awaiting_review_dispatch");
+    assert!(out.summary.contains("awaiting Check::PrReview dispatch"));
+    assert_eq!(store.state.pr_review_request_id, None);
+    assert_eq!(store.attempts, 0);
 }

@@ -279,4 +279,16 @@ fn ledger_checkpoints_enforce_immutable_tag_and_asset_bytes() {
     let sum = ledger.summary().unwrap();
     assert_eq!(sum.completed, 1);
     assert_eq!(sum.total_records, 2);
+
+    // NN2: Legacy v1 ledger JSON containing `pr_review_accepted` must still deserialize cleanly.
+    let ledger_path = tmp.path().join("release-agent-ledger.json");
+    let mut raw: serde_json::Value =
+        serde_json::from_slice(&fs::read(&ledger_path).unwrap()).unwrap();
+    for rec in raw["records"].as_object_mut().unwrap().values_mut() {
+        rec["checkpoints"]["pr_review_accepted"] = serde_json::json!(true);
+    }
+    fs::write(&ledger_path, serde_json::to_vec(&raw).unwrap()).unwrap();
+    fs::set_permissions(&ledger_path, fs::Permissions::from_mode(0o600)).unwrap();
+    let reopened = ReleaseLedger::open(tmp.path(), 4).unwrap();
+    assert_eq!(reopened.summary().unwrap().total_records, 2);
 }

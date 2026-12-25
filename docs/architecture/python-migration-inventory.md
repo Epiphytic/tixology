@@ -8,7 +8,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 ## Summary
 
 - Remaining tracked non-QA Python files: **170**
-- Remaining tracked non-QA Python lines: **50887**
+- Remaining tracked non-QA Python lines: **50926**
 - Original baseline files: **210** (63463 lines)
 - Retired files: **40** (12753 lines)
 
@@ -252,7 +252,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `docs/ci-migration/test_event.py` | 546 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only offline CI migration verification suite; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). |
 | `docs/ci-migration/test_observations.py` | 109 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only unit suite retained alongside observations.py for qa/ticket_ci_hosts.py / .github/workflows/tix-shadow.yml; never invoked in production runtime. |
 | `docs/ci-migration/test_prepare_preview.py` | 1775 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only offline CI migration verification suite; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). |
-| `docs/ci-migration/test_publish_migration.py` | 1298 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only offline CI migration verification suite; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). |
+| `docs/ci-migration/test_publish_migration.py` | 1337 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only offline CI migration verification suite; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). |
 | `docs/ci-migration/test_report.py` | 208 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only offline CI migration verification suite; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). |
 | `docs/ci-migration/test_shadow.py` | 74 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only offline CI migration verification suite; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). |
 | `docs/ci-migration/test_shadow_gate.py` | 571 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only offline CI migration verification suite; never invoked in production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). |

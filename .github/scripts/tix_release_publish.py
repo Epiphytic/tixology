@@ -82,7 +82,7 @@ def _tix_bin():
         raise Refused("TIX_BIN must be an explicit absolute path")
     _trusted_parents(path)
     info = path.lstat()
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not (info.st_mode & 0o111):
+    if not stat.S_ISREG(info.st_mode) or not (info.st_mode & 0o111):
         raise Refused("TIX_BIN must be a regular executable file")
     if info.st_mode & 0o022:
         raise Refused("TIX_BIN must not be group- or world-writable")

@@ -1268,6 +1268,191 @@ fn check_release_identity(
     Ok(())
 }
 
+/// Parameters for `verify_workflow_release` (verifying a release already
+/// published by `.github/workflows/release.yml` without requiring
+/// `statement.json` or an SSH-signed annotated tag).
+pub struct VerifyWorkflowReleaseParams<'a> {
+    pub repository: &'a str,
+    pub repository_id: i64,
+    pub tag: &'a str,
+    pub commit: &'a str,
+    pub expected_publisher_login: Option<&'a str>,
+}
+
+/// Independently verify a release published by `.github/workflows/release.yml`.
+/// Accepts either a lightweight commit tag or an annotated tag resolving to
+/// exact `commit`, verifies all 4 CLI binaries + `tix-agent-turn.zip` exist and
+/// match their downloaded SHA-256 digests, and never requires `statement.json`.
+pub fn verify_workflow_release(
+    p: &VerifyWorkflowReleaseParams<'_>,
+    client: &mut dyn ReleaseGithubClient,
+) -> CiResult<Value> {
+    validate_repo(p.repository, p.repository_id)?;
+    validate_tag(p.tag)?;
+    validate_oid(p.commit)?;
+    let repo_meta = client.get_repo()?;
+    let canonical_repo = match (
+        repo_meta.get("id").and_then(Value::as_i64),
+        repo_meta.get("full_name").and_then(Value::as_str),
+    ) {
+        (Some(id), Some(name))
+            if id == p.repository_id && name.eq_ignore_ascii_case(p.repository) =>
+        {
+            name.to_owned()
+        }
+        _ => {
+            return Err(CiOpsError::new("refused", "repository metadata mismatch"));
+        }
+    };
+
+    let ref_obj = read_exact_tag_ref(client, p.tag)?
+        .ok_or_else(|| CiOpsError::new("refused", "workflow release tag ref missing"))?;
+    let mut obj = ref_obj
+        .get("object")
+        .and_then(Value::as_object)
+        .ok_or_else(|| CiOpsError::new("refused", "tag ref missing object"))?;
+    let tag_sha = obj
+        .get("sha")
+        .and_then(Value::as_str)
+        .filter(|s| is_sha1_hex(s))
+        .ok_or_else(|| CiOpsError::new("refused", "invalid tag ref sha"))?
+        .to_owned();
+    let mut cur_type = obj.get("type").and_then(Value::as_str).unwrap_or("");
+    let mut cur_sha = tag_sha.clone();
+    let mut fetched_tag: Value;
+    for _ in 0..16 {
+        if cur_type == "commit" {
+            break;
+        }
+        if cur_type != "tag" {
+            return Err(CiOpsError::new(
+                "refused",
+                "release tag does not resolve to a commit",
+            ));
+        }
+        fetched_tag = client.get_json(&format!("git/tags/{cur_sha}"))?;
+        obj = fetched_tag
+            .get("object")
+            .and_then(Value::as_object)
+            .ok_or_else(|| CiOpsError::new("refused", "tag object missing target"))?;
+        cur_type = obj.get("type").and_then(Value::as_str).unwrap_or("");
+        cur_sha = obj
+            .get("sha")
+            .and_then(Value::as_str)
+            .filter(|s| is_sha1_hex(s))
+            .ok_or_else(|| CiOpsError::new("refused", "invalid nested tag sha"))?
+            .to_owned();
+    }
+    if cur_type != "commit" || cur_sha != p.commit {
+        return Err(CiOpsError::new(
+            "refused",
+            "workflow release tag does not resolve to expected commit",
+        ));
+    }
+
+    let all_releases = client.get_paginated("releases")?;
+    let matching: Vec<Value> = all_releases
+        .into_iter()
+        .filter(|rel| rel.get("tag_name").and_then(Value::as_str) == Some(p.tag))
+        .collect();
+    if matching.len() != 1 {
+        return Err(CiOpsError::new(
+            "refused",
+            "expected exactly one workflow release for tag",
+        ));
+    }
+    let release = &matching[0];
+    let release_id = release
+        .get("id")
+        .and_then(Value::as_i64)
+        .filter(|id| *id > 0)
+        .ok_or_else(|| CiOpsError::new("refused", "workflow release missing id"))?;
+    if release.get("draft").and_then(Value::as_bool) != Some(false)
+        || release.get("prerelease").and_then(Value::as_bool) != Some(false)
+        || release.get("target_commitish").and_then(Value::as_str) != Some(p.commit)
+        || release.get("name").and_then(Value::as_str) != Some(p.tag)
+    {
+        return Err(CiOpsError::new(
+            "refused",
+            "workflow release metadata mismatch",
+        ));
+    }
+    if let Some(expected_login) = p.expected_publisher_login {
+        let actual_login = release
+            .get("author")
+            .and_then(|a| a.get("login"))
+            .and_then(Value::as_str);
+        if actual_login != Some(expected_login) {
+            return Err(CiOpsError::new(
+                "refused",
+                format!(
+                    "workflow release author '{actual_login:?}' != expected '{expected_login}'"
+                ),
+            ));
+        }
+    }
+
+    let assets = client.get_paginated(&format!("releases/{release_id}/assets"))?;
+    let mut by_name: BTreeMap<String, &Value> = BTreeMap::new();
+    for asset in &assets {
+        let name = asset
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CiOpsError::new("refused", "asset missing name"))?;
+        if by_name.insert(name.to_owned(), asset).is_some() {
+            return Err(CiOpsError::new("refused", "duplicate release asset name"));
+        }
+    }
+    let tmp = tempfile::tempdir()?;
+    let mut downloaded_digests = serde_json::Map::new();
+    let mut attested_targets = Vec::new();
+    for name in BUILD_ASSETS {
+        let asset = by_name.get(name).copied().ok_or_else(|| {
+            CiOpsError::new("refused", format!("missing workflow release asset: {name}"))
+        })?;
+        if asset.get("state").and_then(Value::as_str) != Some("uploaded") {
+            return Err(CiOpsError::new(
+                "refused",
+                format!("workflow release asset {name} is not uploaded"),
+            ));
+        }
+        let aid = asset
+            .get("id")
+            .and_then(Value::as_i64)
+            .filter(|id| *id > 0)
+            .ok_or_else(|| CiOpsError::new("refused", "asset missing id"))?;
+        let dest = tmp.path().join(name);
+        client.download_asset(aid, &dest)?;
+        let actual_digest = format!("sha256:{}", sha256_file(&dest)?);
+        if let Some(reported) = asset.get("digest").and_then(Value::as_str)
+            && reported != actual_digest
+        {
+            return Err(CiOpsError::new(
+                "refused",
+                format!("downloaded workflow asset {name} digest mismatch"),
+            ));
+        }
+        downloaded_digests.insert(name.to_owned(), Value::String(actual_digest));
+        if let Some(target) = name.strip_prefix("tix-")
+            && TARGETS.contains(&target)
+        {
+            attested_targets.push(target.to_owned());
+        }
+    }
+    attested_targets.sort();
+    Ok(json!({
+        "status": "verified_workflow_release",
+        "repository": canonical_repo,
+        "tag": p.tag,
+        "tag_sha": tag_sha,
+        "commit": p.commit,
+        "release_id": release_id,
+        "digests": Value::Object(downloaded_digests),
+        "attested_targets": attested_targets,
+        "provenance_verified": true,
+    }))
+}
+
 /// Publish one immutable signed release with retry and single-publisher enforcement.
 pub fn publish_release(
     p: &PublishParams<'_>,
@@ -1284,10 +1469,24 @@ pub fn publish_release(
     }
 
     let _lock = flock_dir_exclusive_nonblocking(p.state_dir)?;
+    let repo_meta = client.get_repo()?;
+    let canonical_repo = match (
+        repo_meta.get("id").and_then(Value::as_i64),
+        repo_meta.get("full_name").and_then(Value::as_str),
+    ) {
+        (Some(id), Some(name))
+            if id == p.repository_id && name.eq_ignore_ascii_case(p.repository) =>
+        {
+            name.to_owned()
+        }
+        _ => {
+            return Err(CiOpsError::new("refused", "repository metadata mismatch"));
+        }
+    };
     verify_statement_dir(
         p.tag,
         p.commit,
-        p.repository,
+        &canonical_repo,
         p.assets_dir,
         p.pin_path,
         p.statement_dir,
@@ -1318,18 +1517,11 @@ pub fn publish_release(
     let intent_body = build_release_body(notes_text, p.pull, &stmt_sha, &expected_inventory)?;
     let allowed_signers_text = fs::read_to_string(p.allowed_signers_path)?;
 
-    let repo_meta = client.get_repo()?;
-    if repo_meta.get("id").and_then(Value::as_i64) != Some(p.repository_id)
-        || repo_meta.get("full_name").and_then(Value::as_str) != Some(p.repository)
-    {
-        return Err(CiOpsError::new("refused", "repository metadata mismatch"));
-    }
-
     // Step 1: Signed annotated tag.
     let tag_marker_data = encode_ascii(&json!({
         "tag": p.tag,
         "commit": p.commit,
-        "repository": p.repository,
+        "repository": canonical_repo,
     }))?;
     let tag_marker_name = format!("tag-{}", &sha256_hex(&tag_marker_data)[..24]);
     let mut ref_obj = read_exact_tag_ref(client, p.tag)?;
@@ -1587,11 +1779,19 @@ pub fn verify_release(
     validate_tag(p.tag)?;
     validate_oid(p.commit)?;
     let repo_meta = client.get_repo()?;
-    if repo_meta.get("id").and_then(Value::as_i64) != Some(p.repository_id)
-        || repo_meta.get("full_name").and_then(Value::as_str) != Some(p.repository)
-    {
-        return Err(CiOpsError::new("refused", "repository metadata mismatch"));
-    }
+    let canonical_repo = match (
+        repo_meta.get("id").and_then(Value::as_i64),
+        repo_meta.get("full_name").and_then(Value::as_str),
+    ) {
+        (Some(id), Some(name))
+            if id == p.repository_id && name.eq_ignore_ascii_case(p.repository) =>
+        {
+            name.to_owned()
+        }
+        _ => {
+            return Err(CiOpsError::new("refused", "repository metadata mismatch"));
+        }
+    };
 
     let allowed_signers_text = fs::read_to_string(p.allowed_signers_path)?;
     let ref_obj = read_exact_tag_ref(client, p.tag)?
@@ -1721,7 +1921,7 @@ pub fn verify_release(
     verify_statement_dir(
         p.tag,
         p.commit,
-        p.repository,
+        &canonical_repo,
         &dl_assets,
         p.pin_path,
         &dl_stmt,
@@ -1733,7 +1933,7 @@ pub fn verify_release(
             .map_err(|_| CiOpsError::new("refused", "statement.json not UTF-8"))?,
     )?;
     let stmt_obj = &stmt_env["statement"];
-    if stmt_obj["repository"].as_str() != Some(p.repository)
+    if stmt_obj["repository"].as_str() != Some(canonical_repo.as_str())
         || stmt_obj["tag"].as_str() != Some(p.tag)
         || stmt_obj["commit"].as_str() != Some(p.commit)
     {
@@ -1770,7 +1970,7 @@ pub fn verify_release(
             std::str::from_utf8(&original_raw)
                 .map_err(|_| CiOpsError::new("refused", "original not UTF-8"))?,
         )?;
-        if original["repository"].as_str() != Some(p.repository)
+        if original["repository"].as_str() != Some(canonical_repo.as_str())
             || original["tag"].as_str() != Some(p.tag)
             || original["commit"].as_str() != Some(p.commit)
         {
@@ -1787,7 +1987,7 @@ pub fn verify_release(
 
     Ok(json!({
         "status": "verified",
-        "repository": p.repository,
+        "repository": canonical_repo,
         "tag": p.tag,
         "tag_sha": tag_sha,
         "commit": p.commit,

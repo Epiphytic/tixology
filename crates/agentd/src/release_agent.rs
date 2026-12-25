@@ -361,6 +361,9 @@ pub struct ReleaseStepCheckpoints {
     pub release_notes_branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_review_request_id: Option<String>,
+    /// Legacy v1 field retained read-only for backward-compatible deserialization.
+    #[serde(default, rename = "pr_review_accepted", skip_serializing)]
+    pub _legacy_pr_review_accepted: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_commit: Option<String>,
     #[serde(default)]
@@ -865,7 +868,23 @@ impl ReleaseLedger {
         checkpoints: ReleaseStepCheckpoints,
         now_secs: u64,
     ) -> Result<()> {
+        self.release_waiting(key, checkpoints, "awaiting_pr_review", now_secs)
+    }
+
+    /// Release an `InFlight` reservation WITHOUT incrementing `tag_attempts`,
+    /// preserving recorded checkpoints (used for `awaiting_pr_review` and
+    /// `waiting_for_workflow`).
+    pub fn release_waiting(
+        &self,
+        key: &ReleaseAttemptKey,
+        checkpoints: ReleaseStepCheckpoints,
+        reason_code: &str,
+        now_secs: u64,
+    ) -> Result<()> {
         key.validate()?;
+        if !valid_id(reason_code) {
+            return Err("invalid waiting reason code".into());
+        }
         let digest = key.digest();
         self.with_lock(|state| {
             let mut commitment = effective_tag_commitment(state, &key.tag).unwrap_or_default();
@@ -887,7 +906,7 @@ impl ReleaseLedger {
             record.checkpoints = checkpoints;
             record.state = AttemptState::Failed;
             record.updated_at = now_secs;
-            record.failure_code = Some("awaiting_pr_review".to_owned());
+            record.failure_code = Some(reason_code.to_owned());
             if let Some(used) = state.tag_attempts.get_mut(&key.tag) {
                 if *used <= 1 {
                     state.tag_attempts.remove(&key.tag);
@@ -1043,6 +1062,15 @@ impl ReleaseLedger {
     }
 
     pub fn recover_abandoned_with_ttl(&self, now_secs: u64, ttl_secs: u64) -> Result<usize> {
+        self.recover_abandoned_with_options(now_secs, ttl_secs, false)
+    }
+
+    pub fn recover_abandoned_with_options(
+        &self,
+        now_secs: u64,
+        ttl_secs: u64,
+        force_stale: bool,
+    ) -> Result<usize> {
         let host = current_hostname();
         self.with_lock(|state| {
             let mut recovered = 0usize;
@@ -1050,14 +1078,13 @@ impl ReleaseLedger {
                 if record.state != AttemptState::InFlight {
                     continue;
                 }
+                let started = record.started_at.unwrap_or(record.updated_at);
+                let expired = now_secs.saturating_sub(started) >= ttl_secs;
                 let should_reclaim = match (record.owner_host.as_deref(), record.owner_pid) {
                     (Some(owner_host), Some(pid)) if owner_host == host => {
-                        pid_is_definitely_dead(pid)
+                        pid_is_definitely_dead(pid) || (force_stale && expired)
                     }
-                    _ => {
-                        let started = record.started_at.unwrap_or(record.updated_at);
-                        now_secs.saturating_sub(started) >= ttl_secs
-                    }
+                    _ => expired,
                 };
                 if should_reclaim {
                     record.state = AttemptState::Failed;
