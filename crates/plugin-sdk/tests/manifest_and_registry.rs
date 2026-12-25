@@ -710,6 +710,31 @@ fn v2_fixes_out_of_scope_refs_missing_schema_register_and_pattern_backtracking()
     let err = slow_reg.validate_startup(&slow_cfg, &policy).unwrap_err();
     assert!(!err.diagnostics.is_empty());
 
+    // Empty-group huge quantifier must hit step budget immediately rather than hanging.
+    let mut empty_grp_reg = PluginRegistry::new();
+    let mut empty_grp_m = sample_manifest("emptygrp", PluginKind::Harness, "harness.execute");
+    empty_grp_m.config.schema_path = Some("schema.json".to_owned());
+    empty_grp_m.config.section = "plugins.settings.emptygrp".to_owned();
+    empty_grp_m.config.required_keys.clear();
+    empty_grp_m.config.secret_refs.clear();
+    empty_grp_m.permissions.secret_scopes.clear();
+    let empty_grp_s = json!({
+        "type": "object",
+        "properties": { "x": { "type": "string", "pattern": "^(){18446744073709551615}$" } }
+    });
+    empty_grp_reg
+        .register(empty_grp_m, Some(empty_grp_s))
+        .unwrap();
+    let mut empty_grp_cfg = sample_central_config("schema_version = 1\n");
+    empty_grp_cfg.plugins.settings.insert(
+        "emptygrp".to_owned(),
+        serde_json::from_value(json!({ "x": "" })).unwrap(),
+    );
+    let err = empty_grp_reg
+        .validate_startup(&empty_grp_cfg, &policy)
+        .unwrap_err();
+    assert!(!err.diagnostics.is_empty());
+
     // v3 NFA regression: multiple sequential quantifiers and large inputs must match linearly.
     let nfa_schema = json!({
         "type": "object",

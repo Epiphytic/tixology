@@ -493,6 +493,10 @@ fn match_seq_all(
     pos: usize,
     steps: &mut usize,
 ) -> BTreeSet<usize> {
+    *steps += 1;
+    if *steps >= MAX_MATCH_STEPS {
+        return BTreeSet::new();
+    }
     let mut current = BTreeSet::from([pos]);
     for piece in pieces {
         match piece.atom {
