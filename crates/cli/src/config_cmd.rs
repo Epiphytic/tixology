@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use tixology_config_core::{
     CENTRAL_CONFIG_SCHEMA_JSON, CliOverrides, ConfigError, DiagnosticSeverity,
     HARNESS_MAPPING_SCHEMA_JSON, RUNTIME_PROFILES_SCHEMA_JSON,
+    error::sanitize_serde_error,
     mappings::validate_config_with_externals,
     native::{load_harness_mappings, load_runtime_profiles, load_workspace_config},
     placement::admit_local_placement,
@@ -198,11 +199,21 @@ fn exit_code_for_error(err: &ConfigError) -> u8 {
     if err.is_validation_or_input() { 2 } else { 1 }
 }
 
+fn discover_repo_root(start: &Path) -> PathBuf {
+    for ancestor in start.ancestors() {
+        if ancestor.join(".tixology/config.toml").is_file() || ancestor.join(".git").exists() {
+            return ancestor.to_path_buf();
+        }
+    }
+    start.to_path_buf()
+}
+
 impl ConfigCommand {
     /// Execute the subcommand and return `(exit_code, stdout, stderr)`.
     pub fn execute(&self) -> Result<(), (u8, String)> {
         let cwd = std::env::current_dir()
             .map_err(|err| (1, format!("failed to determine current directory: {err}")))?;
+        let repo_root = discover_repo_root(&cwd);
         match self {
             Self::Validate {
                 config,
@@ -210,40 +221,54 @@ impl ConfigCommand {
                 no_overlay,
                 schemas_dir,
                 json,
-            } => match validate_with_optional_externals(
-                &cwd,
-                config.as_deref(),
-                overlay.as_deref(),
-                *no_overlay,
-                schemas_dir.as_deref(),
-                &CliOverrides::default(),
-            ) {
-                Ok(projection) => {
-                    if *json {
-                        println!("{}", ok_envelope(&projection, &projection.diagnostics));
-                    } else {
-                        let warnings = projection
-                            .diagnostics
-                            .iter()
-                            .filter(|d| d.severity == DiagnosticSeverity::Warning)
-                            .count();
-                        println!(
-                            "valid (schema_version={}, digest={}, warnings={warnings})",
-                            projection.schema_version, projection.config_digest
-                        );
-                    }
-                    Ok(())
-                }
-                Err(err) => {
+            } => {
+                if config.is_none() && !repo_root.join(".tixology/config.toml").is_file() {
+                    let err = ConfigError::new(
+                        "config_not_found",
+                        "no .tixology/config.toml found; pass --config or run inside a configured repository",
+                    );
                     let code = exit_code_for_error(&err);
                     if *json {
                         println!("{}", err_envelope(&err));
-                        Err((code, String::new()))
-                    } else {
-                        Err((code, err.to_string()))
+                        return Err((code, String::new()));
+                    }
+                    return Err((code, err.to_string()));
+                }
+                match validate_with_optional_externals(
+                    &repo_root,
+                    config.as_deref(),
+                    overlay.as_deref(),
+                    *no_overlay,
+                    schemas_dir.as_deref(),
+                    &CliOverrides::default(),
+                ) {
+                    Ok(projection) => {
+                        if *json {
+                            println!("{}", ok_envelope(&projection, &projection.diagnostics));
+                        } else {
+                            let warnings = projection
+                                .diagnostics
+                                .iter()
+                                .filter(|d| d.severity == DiagnosticSeverity::Warning)
+                                .count();
+                            println!(
+                                "valid (schema_version={}, digest={}, warnings={warnings})",
+                                projection.schema_version, projection.config_digest
+                            );
+                        }
+                        Ok(())
+                    }
+                    Err(err) => {
+                        let code = exit_code_for_error(&err);
+                        if *json {
+                            println!("{}", err_envelope(&err));
+                            Err((code, String::new()))
+                        } else {
+                            Err((code, err.to_string()))
+                        }
                     }
                 }
-            },
+            }
             Self::Show {
                 config,
                 overlay,
@@ -267,7 +292,7 @@ impl ConfigCommand {
                     ..CliOverrides::default()
                 };
                 match validate_with_optional_externals(
-                    &cwd,
+                    &repo_root,
                     config.as_deref(),
                     overlay.as_deref(),
                     *no_overlay,
@@ -313,11 +338,13 @@ impl ConfigCommand {
                     let policy_val = tixology_config_core::parse::parse_json_unique(policy_json)?;
                     let claim_val = tixology_config_core::parse::parse_json_unique(claim_json)?;
                     let policy: tixology_config_core::LocalPlacementPolicy =
-                        serde_json::from_value(policy_val)
-                            .map_err(|err| ConfigError::new("schema_error", err.to_string()))?;
+                        serde_json::from_value(policy_val).map_err(|err| {
+                            ConfigError::new("schema_error", sanitize_serde_error(&err))
+                        })?;
                     let claim: tixology_config_core::LocalPlacementClaim =
-                        serde_json::from_value(claim_val)
-                            .map_err(|err| ConfigError::new("schema_error", err.to_string()))?;
+                        serde_json::from_value(claim_val).map_err(|err| {
+                            ConfigError::new("schema_error", sanitize_serde_error(&err))
+                        })?;
                     admit_local_placement(&policy, &claim, *now, *active)
                 })();
                 match res {
@@ -345,7 +372,9 @@ impl ConfigCommand {
                 schemas_dir,
                 json,
             } => {
-                let dir = schemas_dir.clone().unwrap_or_else(|| cwd.join("schemas"));
+                let dir = schemas_dir
+                    .clone()
+                    .unwrap_or_else(|| repo_root.join("schemas"));
                 match load_harness_mappings(&dir) {
                     Ok(mut mappings) => {
                         if let Some(filter) = harness {

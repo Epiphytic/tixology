@@ -132,3 +132,34 @@ fn wasm_envelope_parity_for_mappings_profiles_placement_and_schema() {
 
     assert_eq!(central_config_schema_json(), CENTRAL_CONFIG_SCHEMA_JSON);
 }
+
+#[test]
+fn wasm_error_output_capped_at_64_kib() {
+    let mut ids = Vec::new();
+    let prefix = "schema_version = 1\n[plugins]\nenabled = [\n";
+    let suffix = "\n]\n";
+    let mut approx_len = prefix.len() + suffix.len();
+    let mut i = 0usize;
+    while approx_len < MAX_WASM_PAYLOAD_BYTES - 100 {
+        let entry = format!("\"INVALID_{i:05}\",");
+        approx_len += entry.len();
+        ids.push(entry);
+        i += 1;
+    }
+    let toml = format!("{prefix}{}{suffix}", ids.join(""));
+    assert!(toml.len() <= MAX_WASM_PAYLOAD_BYTES);
+
+    let out = validate_central_config_json(&toml);
+    assert!(
+        out.len() <= MAX_WASM_PAYLOAD_BYTES,
+        "WASM error output exceeded 64 KiB: {} bytes",
+        out.len()
+    );
+    let parsed: Value = serde_json::from_str(&out).expect("output must be valid JSON");
+    assert_eq!(parsed["ok"], false);
+    let diags = parsed["error"]["diagnostics"].as_array().unwrap();
+    assert!(
+        diags.iter().any(|d| d["code"] == "diagnostics_truncated"),
+        "expected diagnostics_truncated entry"
+    );
+}

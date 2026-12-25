@@ -28,15 +28,22 @@ Every leaf key records its winning source in the `sources` map returned by `tix 
 ## Secret reference rules
 
 Do not put tokens, API keys, or private keys in `.tixology/config.toml` or `~/.config/tixology/config.toml`.
-Use a `secret://` reference for every `*_ref` field (`secret_ref`, `account_ref`, `signer_ref`).
-The validator rejects any `*_ref` field that does not match `^secret://[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$`.
-The validator also rejects inline secret markers (such as `-----BEGIN `, `sk-`, `ghp_`, `github_pat_`, `AIza`, `nsec1`, and `Bearer `) in string fields and argument lists.
+Use a `secret://` reference for every `*_ref` field (`secret_ref`, `account_ref`, `signer_ref`, and any `*_ref` key under `[plugins.settings.*]`).
+The validator requires every `*_ref` value (including array elements) to match `^secret://[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$`, and rejects objects or primitive non-string values under `*_ref` keys.
+The validator also rejects:
+
+- Inline secret token prefixes matched at non-alphanumeric token boundaries (`-----BEGIN `, `sk-`, `ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`, `github_pat_`, `npm_`, `AIza`, `nsec1`, `AKIA`, `ASIA`, `xoxb-`, `xoxp-`, `xoxa-`, `xoxr-`, `xoxs-`, `glpat-`, and `Bearer `).
+- URL userinfo credentials (`scheme://user:pass@host`) in string values.
+- Literal non-`secret://` values under sensitive keys (`password`, `passwd`, `pwd`, `passphrase`, `token`, `secret`, `api_key`, `apikey`, `private_key`, `authorization`) and sensitive CLI flags (such as `--password=value` or `--password value`).
+
+Valid `secret://` references skip token-prefix scanning.
+Diagnostic messages never echo rejected secret values, offending TOML source lines, or raw deserialization inputs.
 
 ## External versioned schemas
 
 Versioned JSON Schema Draft 2020-12 files live under `schemas/`:
 
-- `schemas/central-config/v1/schema.json`: validates central configuration files.
+- `schemas/central-config/v1/schema.json`: validates the effective merged central configuration. Partial repository configs (which must include `schema_version`) and partial host overlays are merged with schema defaults before validation.
 - `schemas/harness-mappings/v1/schema.json`: validates per-harness event and tool mapping files (`agy.json`, `claude.json`, `codex.json`, `opencode.json`).
 - `schemas/profiles/v1/schema.json`: validates runtime profile tables (`runtime-profiles.json`).
 
@@ -65,4 +72,5 @@ Input/output errors exit with code `1`.
 `crates/config-core` compiles with `default = []` for `wasm32-unknown-unknown` without operating system, filesystem, process, or network APIs.
 `crates/dashboard-web` enables `crates/config-core` through the `platform` Cargo feature.
 The JSON envelope boundary enforces a 64 KiB (`65536` byte) limit on both input and output payloads.
+Error envelopes cap diagnostic lists at 64 entries (appending a `diagnostics_truncated` warning when entries are omitted) and shrink further if needed so serialized error output stays valid JSON within 64 KiB.
 Both `crates/cli` and `crates/dashboard-web` return identical JSON envelopes and diagnostic codes for the same inputs.

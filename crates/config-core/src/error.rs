@@ -98,3 +98,45 @@ impl fmt::Display for ConfigError {
 }
 
 impl std::error::Error for ConfigError {}
+
+/// Formats a `serde_json::Error` without echoing offending raw input values.
+pub fn sanitize_serde_error(err: &serde_json::Error) -> String {
+    let msg = err.to_string();
+    if let Some(rest) = msg.strip_prefix("missing field ") {
+        return format!("missing required field {rest}");
+    }
+    if let Some(rest) = msg.strip_prefix("duplicate field ") {
+        return format!("duplicate field {rest}");
+    }
+    if msg.starts_with("unknown field ") {
+        if let Some(idx) = msg.find(", expected ") {
+            return format!("unknown field (expected {})", &msg[idx + 11..]);
+        }
+        return "unknown field".to_owned();
+    }
+    if msg.starts_with("unknown variant ") {
+        if let Some(idx) = msg.find(", expected ") {
+            return format!("unknown variant (expected {})", &msg[idx + 11..]);
+        }
+        return "unknown variant".to_owned();
+    }
+    if msg.starts_with("invalid type:") {
+        if let Some(idx) = msg.find(", expected ") {
+            return format!("invalid value type (expected {})", &msg[idx + 11..]);
+        }
+        return "invalid value type".to_owned();
+    }
+    if msg.starts_with("invalid value:") {
+        if let Some(idx) = msg.find(", expected ") {
+            return format!("invalid value (expected {})", &msg[idx + 11..]);
+        }
+        return "invalid value".to_owned();
+    }
+    if msg.starts_with("invalid length ") {
+        if let Some(idx) = msg.find(", expected ") {
+            return format!("invalid length (expected {})", &msg[idx + 11..]);
+        }
+        return "invalid length".to_owned();
+    }
+    "configuration does not match expected schema".to_owned()
+}

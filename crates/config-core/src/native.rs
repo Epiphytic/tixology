@@ -9,7 +9,7 @@ use std::{
 
 use crate::{
     MAX_CONFIG_FILE_BYTES,
-    error::ConfigError,
+    error::{ConfigError, sanitize_serde_error},
     mappings::{
         HarnessMapping, RuntimeProfiles, validate_harness_mapping_json,
         validate_runtime_profiles_json,
@@ -42,7 +42,7 @@ pub fn read_bounded_file(path: &Path, require_private_mode: bool) -> Result<Stri
         let fd = unsafe {
             libc::open(
                 c_path.as_ptr(),
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK,
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
             )
         };
         if fd < 0 {
@@ -178,10 +178,14 @@ fn read_optional_file(
     path: &Path,
     require_private_mode: bool,
 ) -> Result<Option<String>, ConfigError> {
-    if !path.exists() && fs::symlink_metadata(path).is_err() {
-        return Ok(None);
+    match fs::symlink_metadata(path) {
+        Ok(_) => read_bounded_file(path, require_private_mode).map(Some),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(ConfigError::new(
+            "io_error",
+            format!("failed to stat '{}': {err}", path.display()),
+        )),
     }
-    read_bounded_file(path, require_private_mode).map(Some)
 }
 
 pub fn load_workspace_config(
@@ -218,7 +222,7 @@ pub fn load_workspace_config(
     {
         let value = parse_json_unique(&raw_search)?;
         let search: SearchConfig = serde_json::from_value(value)
-            .map_err(|err| ConfigError::new("schema_error", err.to_string()))?;
+            .map_err(|err| ConfigError::new("schema_error", sanitize_serde_error(&err)))?;
         resolved.config.search = Some(search);
         resolved
             .sources
@@ -280,4 +284,37 @@ pub fn load_runtime_profiles(schemas_dir: &Path) -> Result<RuntimeProfiles, Conf
             err.diagnostics,
         )
     })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn inaccessible_overlay_dir_fails_closed() {
+        // Root bypasses directory mode 000 permission checks.
+        if unsafe { libc::geteuid() } == 0 {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let restricted = tmp.path().join("restricted");
+        fs::create_dir_all(&restricted).unwrap();
+        let overlay = restricted.join("config.toml");
+        fs::write(&overlay, "[agents]\ndefault_count = 2\n").unwrap();
+        fs::set_permissions(&overlay, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::set_permissions(&restricted, fs::Permissions::from_mode(0o000)).unwrap();
+
+        let err = read_optional_file(&overlay, true).unwrap_err();
+        // Restore permissions before asserting so tempdir cleanup succeeds.
+        let _ = fs::set_permissions(&restricted, fs::Permissions::from_mode(0o700));
+        assert_eq!(err.code, "io_error");
+    }
+
+    #[test]
+    fn missing_optional_overlay_returns_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("does-not-exist.toml");
+        assert!(read_optional_file(&missing, true).unwrap().is_none());
+    }
 }

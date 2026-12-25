@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://tixology.dev/schemas/central-config/v1/schema.json",
   "title": "Tixology Central Configuration v1",
-  "description": "Validates .tixology/config.toml, ~/.config/tixology/config.toml, and the effective merged configuration.",
+  "description": "Validates the effective merged central configuration. Partial repository files (which must include schema_version) and partial host overlay files are merged with schema defaults before full validation.",
   "type": "object",
   "additionalProperties": false,
   "required": [

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{
-    error::{ConfigDiagnostic, ConfigError, DiagnosticSeverity},
+    error::{ConfigDiagnostic, ConfigError, DiagnosticSeverity, sanitize_serde_error},
     model::{CentralConfig, CliOverrides},
     parse::parse_toml_to_value,
     validate::validate_central_config,
@@ -34,12 +34,32 @@ pub fn resolve_central_config(
     cli_overrides: &CliOverrides,
 ) -> Result<ResolvedConfig, ConfigError> {
     let mut merged = serde_json::to_value(CentralConfig::default())
-        .map_err(|err| ConfigError::new("serialization_error", err.to_string()))?;
+        .map_err(|_| ConfigError::new("serialization_error", "failed to serialize defaults"))?;
     let mut sources = BTreeMap::new();
     record_leaf_sources(&merged, "", ConfigSource::SchemaDefault, &mut sources);
 
     if let Some(raw_repo) = repo_toml {
         let repo_value = parse_toml_to_value(raw_repo)?;
+        match repo_value.as_object() {
+            Some(map) if map.contains_key("schema_version") => {}
+            Some(_) => {
+                return Err(ConfigError::with_diagnostics(
+                    "validation_error",
+                    "central configuration failed validation",
+                    vec![ConfigDiagnostic::error(
+                        "missing_schema_version",
+                        "schema_version",
+                        "repository configuration must specify schema_version",
+                    )],
+                ));
+            }
+            None => {
+                return Err(ConfigError::new(
+                    "schema_error",
+                    "configuration root must be a table",
+                ));
+            }
+        }
         deep_merge_object(
             &mut merged,
             repo_value,
@@ -63,7 +83,7 @@ pub fn resolve_central_config(
     apply_cli_overrides(&mut merged, cli_overrides, &mut sources)?;
 
     let config: CentralConfig = serde_json::from_value(merged)
-        .map_err(|err| ConfigError::new("schema_error", err.to_string()))?;
+        .map_err(|err| ConfigError::new("schema_error", sanitize_serde_error(&err)))?;
 
     let diagnostics = validate_central_config(&config);
     if diagnostics

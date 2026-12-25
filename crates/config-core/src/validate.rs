@@ -27,11 +27,41 @@ const INLINE_SECRET_MARKERS: &[&str] = &[
     "-----BEGIN ",
     "sk-",
     "ghp_",
+    "gho_",
+    "ghu_",
+    "ghs_",
+    "ghr_",
     "github_pat_",
+    "npm_",
     "AIza",
     "nsec1",
+    "AKIA",
+    "ASIA",
+    "xoxb-",
+    "xoxp-",
+    "xoxa-",
+    "xoxr-",
+    "xoxs-",
+    "glpat-",
     "Bearer ",
 ];
+
+const SENSITIVE_KEY_NAMES: &[&str] = &[
+    "password",
+    "passwd",
+    "pwd",
+    "passphrase",
+    "token",
+    "secret",
+    "api_key",
+    "apikey",
+    "private_key",
+    "authorization",
+];
+
+const SECRET_REF_ERR_MSG: &str =
+    "secret reference field must match secret://<segment>(/<segment>)*";
+const INLINE_SECRET_ERR_MSG: &str = "inline secret detected; use a secret:// reference instead";
 
 pub fn has_errors(diagnostics: &[ConfigDiagnostic]) -> bool {
     diagnostics
@@ -56,10 +86,106 @@ pub fn validate_secret_ref(value: &str) -> bool {
     })
 }
 
+fn contains_token_prefix(value: &str, prefix: &str) -> bool {
+    let mut search_from = 0;
+    while let Some(rel) = value[search_from..].find(prefix) {
+        let start = search_from + rel;
+        let at_boundary = start == 0
+            || !value[..start]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric());
+        if at_boundary {
+            return true;
+        }
+        let step = value[start..].chars().next().map_or(1, char::len_utf8);
+        search_from = start + step;
+    }
+    false
+}
+
+fn contains_url_userinfo(value: &str) -> bool {
+    let mut search_from = 0;
+    while let Some(rel) = value[search_from..].find("://") {
+        let scheme_end = search_from + rel;
+        let before = &value[..scheme_end];
+        let scheme_len = before
+            .bytes()
+            .rev()
+            .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-'))
+            .count();
+        let has_valid_scheme =
+            scheme_len > 0 && before.as_bytes()[before.len() - scheme_len].is_ascii_alphabetic();
+        let after_start = scheme_end + 3;
+        if has_valid_scheme {
+            let authority_end = value[after_start..]
+                .find(|c: char| {
+                    matches!(c, '/' | '?' | '#' | '"' | '\'') || c.is_ascii_whitespace()
+                })
+                .map_or(value.len(), |idx| after_start + idx);
+            let authority = &value[after_start..authority_end];
+            if let Some((userinfo, host)) = authority.split_once('@')
+                && !host.is_empty()
+                && userinfo.contains(':')
+            {
+                return true;
+            }
+        }
+        search_from = after_start;
+    }
+    false
+}
+
+fn is_sensitive_key_name(raw_key: &str) -> bool {
+    let trimmed = raw_key.trim_start_matches('-').to_ascii_lowercase();
+    let normalized = trimmed.replace('-', "_");
+    if normalized.ends_with("_ref") {
+        return false;
+    }
+    SENSITIVE_KEY_NAMES.iter().any(|sens| {
+        normalized == *sens
+            || normalized
+                .strip_suffix(sens)
+                .is_some_and(|prefix| prefix.ends_with('_'))
+    })
+}
+
+fn contains_sensitive_flag_or_assignment(value: &str) -> bool {
+    let tokens: Vec<&str> = value.split_whitespace().collect();
+    for (idx, token) in tokens.iter().enumerate() {
+        if let Some((lhs, rhs)) = token.split_once('=') {
+            let clean_rhs = rhs.trim_matches(|c| matches!(c, '"' | '\'' | ',' | ';'));
+            if is_sensitive_key_name(lhs)
+                && !clean_rhs.is_empty()
+                && !validate_secret_ref(clean_rhs)
+            {
+                return true;
+            }
+        } else if token.starts_with('-')
+            && is_sensitive_key_name(token)
+            && let Some(next) = tokens.get(idx + 1)
+        {
+            let clean_next = next.trim_matches(|c| matches!(c, '"' | '\'' | ',' | ';'));
+            if !clean_next.is_empty()
+                && !clean_next.starts_with('-')
+                && !validate_secret_ref(clean_next)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 pub fn contains_inline_secret(value: &str) -> bool {
+    if validate_secret_ref(value) {
+        return false;
+    }
     INLINE_SECRET_MARKERS
         .iter()
-        .any(|marker| value.contains(marker))
+        .any(|marker| contains_token_prefix(value, marker))
+        || contains_url_userinfo(value)
+        || contains_sensitive_flag_or_assignment(value)
 }
 
 pub fn is_valid_plugin_id(id: &str) -> bool {
@@ -152,8 +278,36 @@ pub(crate) fn check_secret_hygiene_string(
         out.push(ConfigDiagnostic::error(
             "inline_secret_forbidden",
             path,
-            "inline secret detected; use a secret:// reference instead",
+            INLINE_SECRET_ERR_MSG,
         ));
+    }
+}
+
+pub(crate) fn check_secret_hygiene_args(
+    base_path: &str,
+    args: &[String],
+    out: &mut Vec<ConfigDiagnostic>,
+) {
+    let mut skip_next = false;
+    for (idx, arg) in args.iter().enumerate() {
+        if skip_next {
+            skip_next = false;
+            continue;
+        }
+        check_secret_hygiene_string(&format!("{base_path}[{idx}]"), arg, out);
+        if arg.starts_with('-')
+            && !arg.contains('=')
+            && is_sensitive_key_name(arg)
+            && let Some(next) = args.get(idx + 1)
+            && !validate_secret_ref(next)
+        {
+            out.push(ConfigDiagnostic::error(
+                "inline_secret_forbidden",
+                format!("{base_path}[{}]", idx + 1),
+                INLINE_SECRET_ERR_MSG,
+            ));
+            skip_next = true;
+        }
     }
 }
 
@@ -162,20 +316,82 @@ pub(crate) fn check_secret_hygiene_value(
     value: &Value,
     out: &mut Vec<ConfigDiagnostic>,
 ) {
-    match value {
-        Value::String(s) => {
-            if path.ends_with("_ref") && !validate_secret_ref(s) {
+    let leaf_key = path.rsplit('.').next().unwrap_or(path);
+    let in_ref = leaf_key.ends_with("_ref");
+    let in_sensitive = is_sensitive_key_name(leaf_key);
+    check_secret_hygiene_value_inner(path, value, in_ref, in_sensitive, out);
+}
+
+fn check_secret_hygiene_value_inner(
+    path: &str,
+    value: &Value,
+    in_ref: bool,
+    in_sensitive: bool,
+    out: &mut Vec<ConfigDiagnostic>,
+) {
+    if in_ref {
+        match value {
+            Value::String(s) => {
+                if !validate_secret_ref(s) {
+                    out.push(ConfigDiagnostic::error(
+                        "invalid_secret_ref",
+                        path,
+                        SECRET_REF_ERR_MSG,
+                    ));
+                }
+            }
+            Value::Array(items) => {
+                if items.is_empty() {
+                    out.push(ConfigDiagnostic::error(
+                        "invalid_secret_ref",
+                        path,
+                        SECRET_REF_ERR_MSG,
+                    ));
+                }
+                for (idx, item) in items.iter().enumerate() {
+                    check_secret_hygiene_value_inner(
+                        &format!("{path}[{idx}]"),
+                        item,
+                        true,
+                        false,
+                        out,
+                    );
+                }
+            }
+            _ => {
                 out.push(ConfigDiagnostic::error(
                     "invalid_secret_ref",
                     path,
-                    "secret reference field must match secret://<segment>(/<segment>)*",
+                    SECRET_REF_ERR_MSG,
                 ));
             }
-            check_secret_hygiene_string(path, s, out);
+        }
+        return;
+    }
+
+    match value {
+        Value::String(s) => {
+            if in_sensitive {
+                if !validate_secret_ref(s) {
+                    out.push(ConfigDiagnostic::error(
+                        "inline_secret_forbidden",
+                        path,
+                        INLINE_SECRET_ERR_MSG,
+                    ));
+                }
+            } else {
+                check_secret_hygiene_string(path, s, out);
+            }
         }
         Value::Array(items) => {
             for (idx, item) in items.iter().enumerate() {
-                check_secret_hygiene_value(&format!("{path}[{idx}]"), item, out);
+                check_secret_hygiene_value_inner(
+                    &format!("{path}[{idx}]"),
+                    item,
+                    false,
+                    in_sensitive,
+                    out,
+                );
             }
         }
         Value::Object(map) => {
@@ -185,10 +401,20 @@ pub(crate) fn check_secret_hygiene_value(
                 } else {
                     format!("{path}.{k}")
                 };
-                check_secret_hygiene_value(&child, v, out);
+                let child_ref = k.ends_with("_ref");
+                let child_sensitive = !child_ref && (in_sensitive || is_sensitive_key_name(k));
+                check_secret_hygiene_value_inner(&child, v, child_ref, child_sensitive, out);
             }
         }
-        _ => {}
+        _ => {
+            if in_sensitive {
+                out.push(ConfigDiagnostic::error(
+                    "inline_secret_forbidden",
+                    path,
+                    INLINE_SECRET_ERR_MSG,
+                ));
+            }
+        }
     }
 }
 
@@ -197,7 +423,74 @@ fn check_secret_ref_field(path: &str, value: &str, out: &mut Vec<ConfigDiagnosti
         out.push(ConfigDiagnostic::error(
             "invalid_secret_ref",
             path,
-            format!("invalid secret reference '{value}'; expected secret://<path>"),
+            SECRET_REF_ERR_MSG,
+        ));
+    }
+}
+
+fn check_bounded_string(path: &str, value: &str, max_len: usize, out: &mut Vec<ConfigDiagnostic>) {
+    if value.trim().is_empty() {
+        out.push(ConfigDiagnostic::error(
+            "empty_field",
+            path,
+            "field must not be empty",
+        ));
+    } else if value.chars().count() > max_len {
+        out.push(ConfigDiagnostic::error(
+            "string_too_long",
+            path,
+            format!("field exceeds maximum length of {max_len} characters"),
+        ));
+    }
+}
+
+fn check_optional_bounded_string(
+    path: &str,
+    value: Option<&str>,
+    max_len: usize,
+    out: &mut Vec<ConfigDiagnostic>,
+) {
+    if let Some(s) = value {
+        check_bounded_string(path, s, max_len, out);
+    }
+}
+
+fn check_max_len(path: &str, value: &str, max_len: usize, out: &mut Vec<ConfigDiagnostic>) {
+    if value.chars().count() > max_len {
+        out.push(ConfigDiagnostic::error(
+            "string_too_long",
+            path,
+            format!("field exceeds maximum length of {max_len} characters"),
+        ));
+    }
+}
+
+fn check_devcontainer_bounds(
+    prefix: &str,
+    memory: Option<&str>,
+    network: Option<&str>,
+    cpus: Option<f64>,
+    pids_limit: Option<u32>,
+    out: &mut Vec<ConfigDiagnostic>,
+) {
+    check_optional_bounded_string(&format!("{prefix}.memory"), memory, 32, out);
+    check_optional_bounded_string(&format!("{prefix}.network"), network, 64, out);
+    if let Some(c) = cpus
+        && (!c.is_finite() || c <= 0.0 || c > 128.0)
+    {
+        out.push(ConfigDiagnostic::error(
+            "invalid_cpus",
+            format!("{prefix}.cpus"),
+            "devcontainer cpus must be finite and within (0, 128]",
+        ));
+    }
+    if let Some(pids) = pids_limit
+        && (pids == 0 || pids > 65536)
+    {
+        out.push(ConfigDiagnostic::error(
+            "invalid_pids_limit",
+            format!("{prefix}.pids_limit"),
+            "devcontainer pids_limit must be within 1..=65536",
         ));
     }
 }
@@ -221,17 +514,14 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         diags.push(ConfigDiagnostic::error(
             "invalid_harness",
             "agents.default_harness",
-            format!("unknown harness '{}'", config.agents.default_harness),
+            "unknown harness",
         ));
     }
     if !VALID_ORCHESTRATORS.contains(&config.agents.default_orchestrator.as_str()) {
         diags.push(ConfigDiagnostic::error(
             "invalid_orchestrator",
             "agents.default_orchestrator",
-            format!(
-                "unknown orchestrator '{}'",
-                config.agents.default_orchestrator
-            ),
+            "unknown orchestrator",
         ));
     }
     if config.agents.max_count == 0 || config.agents.max_count > 64 {
@@ -270,13 +560,13 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
             diags.push(ConfigDiagnostic::error(
                 "invalid_placement",
                 p,
-                format!("unknown placement target '{target}'"),
+                "unknown placement target",
             ));
         } else if !allowed_set.insert(target.as_str()) {
             diags.push(ConfigDiagnostic::error(
                 "duplicate_placement",
                 p,
-                format!("duplicate placement target '{target}'"),
+                "duplicate placement target",
             ));
         }
     }
@@ -284,10 +574,7 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         diags.push(ConfigDiagnostic::error(
             "disallowed_placement",
             "placement.default",
-            format!(
-                "placement.default '{}' is not in placement.allowed",
-                config.placement.default
-            ),
+            "placement.default is not in placement.allowed",
         ));
     }
     let mut local_providers = BTreeSet::new();
@@ -304,13 +591,13 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
             diags.push(ConfigDiagnostic::error(
                 "invalid_local_provider",
                 p,
-                format!("unknown local provider '{provider}'"),
+                "unknown local provider",
             ));
         } else if !local_providers.insert(provider.as_str()) {
             diags.push(ConfigDiagnostic::error(
                 "duplicate_local_provider",
                 p,
-                format!("duplicate local provider '{provider}'"),
+                "duplicate local provider",
             ));
         }
     }
@@ -322,26 +609,24 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
             diags.push(ConfigDiagnostic::error(
                 "invalid_identifier",
                 &base,
-                format!("invalid preset name '{name}'"),
+                "invalid preset identifier",
             ));
         }
         if !VALID_HARNESSES.contains(&preset.harness.as_str()) {
             diags.push(ConfigDiagnostic::error(
                 "invalid_harness",
                 format!("{base}.harness"),
-                format!("unknown harness '{}'", preset.harness),
+                "unknown harness",
             ));
         }
-        if preset.model.trim().is_empty() {
-            diags.push(ConfigDiagnostic::error(
-                "empty_model",
-                format!("{base}.model"),
-                "preset model must not be empty",
-            ));
+        check_bounded_string(&format!("{base}.model"), &preset.model, 128, &mut diags);
+        if let Some(ref desc) = preset.description {
+            check_max_len(&format!("{base}.description"), desc, 512, &mut diags);
         }
         for (idx, arg) in preset.args.iter().enumerate() {
-            check_secret_hygiene_string(&format!("{base}.args[{idx}]"), arg, &mut diags);
+            check_max_len(&format!("{base}.args[{idx}]"), arg, 512, &mut diags);
         }
+        check_secret_hygiene_args(&format!("{base}.args"), &preset.args, &mut diags);
     }
 
     for (name, profile) in &config.agents.profiles {
@@ -350,28 +635,22 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
             diags.push(ConfigDiagnostic::error(
                 "invalid_identifier",
                 &base,
-                format!("invalid profile name '{name}'"),
+                "invalid profile identifier",
             ));
         }
         if !VALID_HARNESSES.contains(&profile.harness.as_str()) {
             diags.push(ConfigDiagnostic::error(
                 "invalid_harness",
                 format!("{base}.harness"),
-                format!("unknown harness '{}'", profile.harness),
+                "unknown harness",
             ));
         }
-        if profile.model.trim().is_empty() {
-            diags.push(ConfigDiagnostic::error(
-                "empty_model",
-                format!("{base}.model"),
-                "profile model must not be empty",
-            ));
-        }
+        check_bounded_string(&format!("{base}.model"), &profile.model, 128, &mut diags);
         if !VALID_ORCHESTRATORS.contains(&profile.orchestrator.as_str()) {
             diags.push(ConfigDiagnostic::error(
                 "invalid_orchestrator",
                 format!("{base}.orchestrator"),
-                format!("unknown orchestrator '{}'", profile.orchestrator),
+                "unknown orchestrator",
             ));
         }
         if let Some(count) = profile.count
@@ -392,22 +671,40 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
             diags.push(ConfigDiagnostic::error(
                 "disallowed_placement",
                 format!("{base}.placement"),
-                format!("profile placement '{placement}' is not in placement.allowed"),
+                "profile placement is not in placement.allowed",
+            ));
+        }
+        if let Some(ref cp) = profile.cloud_profile
+            && !is_valid_identifier(cp)
+        {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_identifier",
+                format!("{base}.cloud_profile"),
+                "invalid cloud_profile identifier",
+            ));
+        }
+        if let Some(ref sp) = profile.sandbox_profile
+            && !is_valid_identifier(sp)
+        {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_identifier",
+                format!("{base}.sandbox_profile"),
+                "invalid sandbox_profile identifier",
             ));
         }
         if let Some(ref preset_name) = profile.preset
-            && !config.agents.presets.is_empty()
-            && !config.agents.presets.contains_key(preset_name)
+            && !is_valid_identifier(preset_name)
         {
             diags.push(ConfigDiagnostic::error(
-                "unknown_preset",
+                "invalid_identifier",
                 format!("{base}.preset"),
-                format!("preset '{preset_name}' is not defined in agents.presets"),
+                "invalid preset identifier",
             ));
         }
         for (idx, arg) in profile.args.iter().enumerate() {
-            check_secret_hygiene_string(&format!("{base}.args[{idx}]"), arg, &mut diags);
+            check_max_len(&format!("{base}.args[{idx}]"), arg, 512, &mut diags);
         }
+        check_secret_hygiene_args(&format!("{base}.args"), &profile.args, &mut diags);
     }
 
     // Clouds: GCP
@@ -416,13 +713,18 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         &config.clouds.gcp.secret_ref,
         &mut diags,
     );
-    if config.clouds.gcp.region.trim().is_empty() {
-        diags.push(ConfigDiagnostic::error(
-            "empty_region",
-            "clouds.gcp.region",
-            "GCP region must not be empty",
-        ));
-    }
+    check_bounded_string(
+        "clouds.gcp.region",
+        &config.clouds.gcp.region,
+        64,
+        &mut diags,
+    );
+    check_optional_bounded_string(
+        "clouds.gcp.zone",
+        config.clouds.gcp.zone.as_deref(),
+        64,
+        &mut diags,
+    );
     if config.clouds.gcp.enabled {
         if config.clouds.gcp.project_id == "placeholder-project" {
             diags.push(ConfigDiagnostic::error(
@@ -434,9 +736,16 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
             diags.push(ConfigDiagnostic::error(
                 "invalid_gcp_project_id",
                 "clouds.gcp.project_id",
-                format!("invalid GCP project_id '{}'", config.clouds.gcp.project_id),
+                "invalid GCP project_id",
             ));
         }
+    } else {
+        check_bounded_string(
+            "clouds.gcp.project_id",
+            &config.clouds.gcp.project_id,
+            64,
+            &mut diags,
+        );
     }
     if let Some(ref conn) = config.clouds.gcp.connection
         && !is_valid_gcp_connection(conn)
@@ -444,7 +753,7 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         diags.push(ConfigDiagnostic::error(
             "invalid_gcp_connection",
             "clouds.gcp.connection",
-            format!("invalid GCP connection name '{conn}'"),
+            "invalid GCP connection name",
         ));
     }
     for (name, profile) in &config.clouds.gcp.profiles {
@@ -452,13 +761,25 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         if let Some(ref sr) = profile.secret_ref {
             check_secret_ref_field(&format!("{base}.secret_ref"), sr, &mut diags);
         }
+        check_optional_bounded_string(
+            &format!("{base}.region"),
+            profile.region.as_deref(),
+            64,
+            &mut diags,
+        );
+        check_optional_bounded_string(
+            &format!("{base}.zone"),
+            profile.zone.as_deref(),
+            64,
+            &mut diags,
+        );
         if let Some(ref conn) = profile.connection
             && !is_valid_gcp_connection(conn)
         {
             diags.push(ConfigDiagnostic::error(
                 "invalid_gcp_connection",
                 format!("{base}.connection"),
-                format!("invalid GCP connection name '{conn}'"),
+                "invalid GCP connection name",
             ));
         }
         if let Some(ref pid) = profile.project_id
@@ -468,7 +789,7 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
             diags.push(ConfigDiagnostic::error(
                 "invalid_gcp_project_id",
                 format!("{base}.project_id"),
-                format!("invalid GCP project_id '{pid}'"),
+                "invalid GCP project_id",
             ));
         }
     }
@@ -479,14 +800,23 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         &config.clouds.cloudflare.account_ref,
         &mut diags,
     );
+    check_optional_bounded_string(
+        "clouds.cloudflare.worker_name",
+        config.clouds.cloudflare.worker_name.as_deref(),
+        64,
+        &mut diags,
+    );
     for (name, profile) in &config.clouds.cloudflare.profiles {
+        let base = format!("clouds.cloudflare.profiles.{name}");
         if let Some(ref ar) = profile.account_ref {
-            check_secret_ref_field(
-                &format!("clouds.cloudflare.profiles.{name}.account_ref"),
-                ar,
-                &mut diags,
-            );
+            check_secret_ref_field(&format!("{base}.account_ref"), ar, &mut diags);
         }
+        check_optional_bounded_string(
+            &format!("{base}.worker_name"),
+            profile.worker_name.as_deref(),
+            64,
+            &mut diags,
+        );
     }
 
     // Sandboxes
@@ -506,73 +836,88 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
             "devcontainer image_digest uses placeholder; pin a sha256 digest before CI execution",
         ));
     }
-    if let Some(cpus) = config.sandboxes.devcontainer.cpus
-        && (!cpus.is_finite() || cpus <= 0.0 || cpus > 128.0)
-    {
-        diags.push(ConfigDiagnostic::error(
-            "invalid_cpus",
-            "sandboxes.devcontainer.cpus",
-            "devcontainer cpus must be finite and within (0, 128]",
-        ));
-    }
-    if let Some(pids) = config.sandboxes.devcontainer.pids_limit
-        && (pids == 0 || pids > 65536)
-    {
-        diags.push(ConfigDiagnostic::error(
-            "invalid_pids_limit",
-            "sandboxes.devcontainer.pids_limit",
-            "devcontainer pids_limit must be within 1..=65536",
-        ));
-    }
+    check_devcontainer_bounds(
+        "sandboxes.devcontainer",
+        config.sandboxes.devcontainer.memory.as_deref(),
+        config.sandboxes.devcontainer.network.as_deref(),
+        config.sandboxes.devcontainer.cpus,
+        config.sandboxes.devcontainer.pids_limit,
+        &mut diags,
+    );
     for (name, prof) in &config.sandboxes.devcontainer.profiles {
+        let base = format!("sandboxes.devcontainer.profiles.{name}");
         if let Some(ref d) = prof.image_digest
             && !is_valid_image_digest(d)
         {
             diags.push(ConfigDiagnostic::error(
                 "invalid_image_digest",
-                format!("sandboxes.devcontainer.profiles.{name}.image_digest"),
+                format!("{base}.image_digest"),
                 "image_digest must be 'sha256:placeholder' or 'sha256:<64 lowercase hex chars>'",
             ));
         }
+        check_devcontainer_bounds(
+            &base,
+            prof.memory.as_deref(),
+            prof.network.as_deref(),
+            prof.cpus,
+            prof.pids_limit,
+            &mut diags,
+        );
     }
 
     if !is_valid_identifier(&config.sandboxes.localvm.profile) {
         diags.push(ConfigDiagnostic::error(
             "invalid_identifier",
             "sandboxes.localvm.profile",
-            format!(
-                "invalid localvm profile '{}'",
-                config.sandboxes.localvm.profile
-            ),
+            "invalid localvm profile identifier",
         ));
+    }
+    for (name, prof) in &config.sandboxes.localvm.profiles {
+        if let Some(ref p) = prof.profile
+            && !is_valid_identifier(p)
+        {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_identifier",
+                format!("sandboxes.localvm.profiles.{name}.profile"),
+                "invalid localvm profile identifier",
+            ));
+        }
     }
 
     if !is_valid_k8s_namespace(&config.sandboxes.kubernetes.namespace) {
         diags.push(ConfigDiagnostic::error(
             "invalid_kubernetes_namespace",
             "sandboxes.kubernetes.namespace",
-            format!(
-                "invalid Kubernetes namespace '{}'",
-                config.sandboxes.kubernetes.namespace
-            ),
+            "invalid Kubernetes namespace",
         ));
     }
+    check_optional_bounded_string(
+        "sandboxes.kubernetes.context",
+        config.sandboxes.kubernetes.context.as_deref(),
+        128,
+        &mut diags,
+    );
     for (name, prof) in &config.sandboxes.kubernetes.profiles {
+        let base = format!("sandboxes.kubernetes.profiles.{name}");
         if let Some(ref ns) = prof.namespace
             && !is_valid_k8s_namespace(ns)
         {
             diags.push(ConfigDiagnostic::error(
                 "invalid_kubernetes_namespace",
-                format!("sandboxes.kubernetes.profiles.{name}.namespace"),
-                format!("invalid Kubernetes namespace '{ns}'"),
+                format!("{base}.namespace"),
+                "invalid Kubernetes namespace",
             ));
         }
+        check_optional_bounded_string(
+            &format!("{base}.context"),
+            prof.context.as_deref(),
+            128,
+            &mut diags,
+        );
     }
 
-    // Listeners: CI
-    if config.listeners.ci.enabled
-        && (config.listeners.ci.max_slots == 0 || config.listeners.ci.max_slots > 64)
-    {
+    // Listeners: CI (max_slots enforced even when disabled, matching schema.json)
+    if config.listeners.ci.max_slots == 0 || config.listeners.ci.max_slots > 64 {
         diags.push(ConfigDiagnostic::error(
             "invalid_max_slots",
             "listeners.ci.max_slots",
@@ -586,10 +931,7 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         diags.push(ConfigDiagnostic::error(
             "disallowed_placement",
             "listeners.ci.placement",
-            format!(
-                "listeners.ci.placement '{}' is not in placement.allowed",
-                config.listeners.ci.placement
-            ),
+            "listeners.ci.placement is not in placement.allowed",
         ));
     }
     if let Some(ref h) = config.listeners.ci.harness
@@ -598,7 +940,7 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         diags.push(ConfigDiagnostic::error(
             "invalid_harness",
             "listeners.ci.harness",
-            format!("unknown harness '{h}'"),
+            "unknown harness",
         ));
     }
     if let Some(ref o) = config.listeners.ci.orchestrator
@@ -607,7 +949,7 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         diags.push(ConfigDiagnostic::error(
             "invalid_orchestrator",
             "listeners.ci.orchestrator",
-            format!("unknown orchestrator '{o}'"),
+            "unknown orchestrator",
         ));
     }
     if let Some(ref sr) = config.listeners.ci.signer_ref {
@@ -619,29 +961,32 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         diags.push(ConfigDiagnostic::error(
             "invalid_harness",
             "listeners.review.harness",
-            format!("unknown harness '{}'", config.listeners.review.harness),
+            "unknown harness",
         ));
     }
     if !VALID_REVIEW_MODES.contains(&config.listeners.review.mode.as_str()) {
         diags.push(ConfigDiagnostic::error(
             "invalid_review_mode",
             "listeners.review.mode",
-            format!("unknown review mode '{}'", config.listeners.review.mode),
+            "unknown review mode",
         ));
     }
     if !allowed_set.contains(config.listeners.review.placement.as_str()) {
         diags.push(ConfigDiagnostic::error(
             "disallowed_placement",
             "listeners.review.placement",
-            format!(
-                "listeners.review.placement '{}' is not in placement.allowed",
-                config.listeners.review.placement
-            ),
+            "listeners.review.placement is not in placement.allowed",
         ));
     }
     check_secret_ref_field(
         "listeners.review.signer_ref",
         &config.listeners.review.signer_ref,
+        &mut diags,
+    );
+    check_optional_bounded_string(
+        "listeners.review.model",
+        config.listeners.review.model.as_deref(),
+        128,
         &mut diags,
     );
     if let Some(slots) = config.listeners.review.max_slots
@@ -654,8 +999,18 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         ));
     }
     for (idx, arg) in config.listeners.review.args.iter().enumerate() {
-        check_secret_hygiene_string(&format!("listeners.review.args[{idx}]"), arg, &mut diags);
+        check_max_len(
+            &format!("listeners.review.args[{idx}]"),
+            arg,
+            512,
+            &mut diags,
+        );
     }
+    check_secret_hygiene_args(
+        "listeners.review.args",
+        &config.listeners.review.args,
+        &mut diags,
+    );
 
     // Plugins
     let mut seen_plugins = BTreeSet::new();
@@ -665,13 +1020,13 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
             diags.push(ConfigDiagnostic::error(
                 "invalid_plugin_id",
                 p,
-                format!("invalid plugin id '{id}'"),
+                "invalid plugin id",
             ));
         } else if !seen_plugins.insert(id.as_str()) {
             diags.push(ConfigDiagnostic::error(
                 "duplicate_plugin_id",
                 p,
-                format!("duplicate plugin id '{id}'"),
+                "duplicate plugin id",
             ));
         }
     }
@@ -681,7 +1036,7 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
             diags.push(ConfigDiagnostic::error(
                 "invalid_plugin_id",
                 &base,
-                format!("invalid plugin id '{plugin_id}'"),
+                "invalid plugin id",
             ));
         }
         for (k, v) in settings_map {
@@ -715,32 +1070,78 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
                 ),
             ));
         }
-        if search.telemetry.max_events == 0 {
+        if search.telemetry.max_events == 0 || search.telemetry.max_events > 100_000 {
             diags.push(ConfigDiagnostic::error(
                 "invalid_search_config",
                 "search.telemetry.max_events",
-                "search.telemetry.max_events must be >= 1",
+                "search.telemetry.max_events must be within 1..=100000",
             ));
         }
-        if search.telemetry.max_bytes < 1024 {
+        if search.telemetry.max_bytes < 1024 || search.telemetry.max_bytes > 104_857_600 {
             diags.push(ConfigDiagnostic::error(
                 "invalid_search_config",
                 "search.telemetry.max_bytes",
-                "search.telemetry.max_bytes must be >= 1024",
+                "search.telemetry.max_bytes must be within 1024..=104857600",
             ));
         }
-        if search.improver.interval_seconds < 60 {
+        if search.telemetry.top_k_logged == 0 || search.telemetry.top_k_logged > 100 {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_search_config",
+                "search.telemetry.top_k_logged",
+                "search.telemetry.top_k_logged must be within 1..=100",
+            ));
+        }
+        if search.telemetry.refinement_window_secs == 0
+            || search.telemetry.refinement_window_secs > 3600
+        {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_search_config",
+                "search.telemetry.refinement_window_secs",
+                "search.telemetry.refinement_window_secs must be within 1..=3600",
+            ));
+        }
+        if search.improver.interval_seconds < 60 || search.improver.interval_seconds > 604_800 {
             diags.push(ConfigDiagnostic::error(
                 "invalid_search_config",
                 "search.improver.interval_seconds",
-                "search.improver.interval_seconds must be >= 60",
+                "search.improver.interval_seconds must be within 60..=604800",
             ));
         }
-        if search.improver.no_improvement_threshold == 0 {
+        if search.improver.no_improvement_threshold == 0
+            || search.improver.no_improvement_threshold > 100
+        {
             diags.push(ConfigDiagnostic::error(
                 "invalid_search_config",
                 "search.improver.no_improvement_threshold",
-                "search.improver.no_improvement_threshold must be >= 1",
+                "search.improver.no_improvement_threshold must be within 1..=100",
+            ));
+        }
+        check_bounded_string(
+            "search.improver.benchmark_json_path",
+            &search.improver.benchmark_json_path,
+            256,
+            &mut diags,
+        );
+        check_bounded_string(
+            "search.improver.benchmark_md_path",
+            &search.improver.benchmark_md_path,
+            256,
+            &mut diags,
+        );
+        if search.improver.min_telemetry_events == 0
+            || search.improver.min_telemetry_events > 100_000
+        {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_search_config",
+                "search.improver.min_telemetry_events",
+                "search.improver.min_telemetry_events must be within 1..=100000",
+            ));
+        }
+        if search.improver.max_tickets_per_run == 0 || search.improver.max_tickets_per_run > 20 {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_search_config",
+                "search.improver.max_tickets_per_run",
+                "search.improver.max_tickets_per_run must be within 1..=20",
             ));
         }
     }

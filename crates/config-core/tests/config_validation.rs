@@ -335,3 +335,426 @@ fn native_loader_loads_code_search_compat_and_enforces_overlay_permissions() {
         assert_eq!(err.code, "unsafe_symlink");
     }
 }
+
+#[test]
+fn no_secret_echo_in_any_error_envelope() {
+    use tixology_config_core::wasm_api::{
+        admit_local_placement_json, resolve_central_config_json, validate_central_config_json,
+        validate_harness_mapping_json_envelope, validate_runtime_profiles_json_envelope,
+    };
+
+    let sentinels = ["hunter2-REALSECRET", "sk-REALSECRET", "ghp_REALSECRET"];
+    let cases = [
+        "schema_version = 1\nbad = \"hunter2-REALSECRET\" = oops\n",
+        "schema_version = 1\ndefault_count = \"hunter2-REALSECRET\"\n",
+        "schema_version = \"sk-REALSECRET\"\n",
+        "schema_version = 1\n\"hunter2-REALSECRET\" = 1\n",
+        "schema_version = 1\n[agents]\ndefault_count = \"hunter2-REALSECRET\"\n",
+        "schema_version = 1\n[clouds.gcp]\nenabled = false\nproject_id = \"placeholder-project\"\nregion = \"us-central1\"\nsecret_ref = \"hunter2-REALSECRET\"\n",
+        "schema_version = 1\n[clouds.cloudflare]\nenabled = true\naccount_ref = \"sk-REALSECRET\"\n",
+        "schema_version = 1\n[listeners.review]\nenabled = true\nharness = \"claude\"\nmode = \"auto\"\nplacement = \"local\"\nsigner_ref = \"secret://roles/reviewer\"\nargs = [\"--password=hunter2-REALSECRET\", \"ghp_REALSECRET\"]\n",
+        "schema_version = 1\n[plugins]\nenabled = [\"sk-REALSECRET\"]\n[plugins.settings.demo]\napi_ref = [\"hunter2-REALSECRET\"]\n",
+    ];
+
+    for raw in cases {
+        let env = validate_central_config_json(raw);
+        for s in sentinels {
+            assert!(!env.contains(s), "sentinel '{s}' leaked in envelope: {env}");
+        }
+        let parsed: serde_json::Value = serde_json::from_str(&env).unwrap();
+        assert_eq!(parsed["ok"], false, "expected failure for: {raw}");
+    }
+
+    let overlay_env = resolve_central_config_json(
+        "schema_version = 1\n",
+        "[agents]\ndefault_count = \"hunter2-REALSECRET\"\n",
+        r#"{"default_count":"sk-REALSECRET"}"#,
+    );
+    for s in sentinels {
+        assert!(
+            !overlay_env.contains(s),
+            "sentinel '{s}' leaked in overlay envelope: {overlay_env}"
+        );
+    }
+
+    let bad_profiles = r#"{"schema_version":1,"model_presets":{},"cloud_profiles":{"c":{"provider":"gcp","secret_ref":"hunter2-REALSECRET"}},"sandbox_profiles":{}}"#;
+    let profiles_env = validate_runtime_profiles_json_envelope(bad_profiles);
+    assert!(
+        !profiles_env.contains("hunter2-REALSECRET"),
+        "{profiles_env}"
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&profiles_env).unwrap()["ok"],
+        false
+    );
+
+    let bad_profiles_type = r#"{"schema_version":"sk-REALSECRET","model_presets":{},"cloud_profiles":{},"sandbox_profiles":{}}"#;
+    let profiles_type_env = validate_runtime_profiles_json_envelope(bad_profiles_type);
+    assert!(
+        !profiles_type_env.contains("sk-REALSECRET"),
+        "{profiles_type_env}"
+    );
+
+    let bad_mapping_type = r#"{"schema_version":"hunter2-REALSECRET"}"#;
+    let mapping_env = validate_harness_mapping_json_envelope(bad_mapping_type);
+    assert!(!mapping_env.contains("hunter2-REALSECRET"), "{mapping_env}");
+
+    let bad_placement = r#"{"policy":"hunter2-REALSECRET","claim":{},"now":0,"active":0}"#;
+    let placement_env = admit_local_placement_json(bad_placement);
+    assert!(
+        !placement_env.contains("hunter2-REALSECRET"),
+        "{placement_env}"
+    );
+    let bad_json_err =
+        parse_json_unique(r#"{"hunter2-REALSECRET": 1, "hunter2-REALSECRET": 2}"#).unwrap_err();
+    assert!(!bad_json_err.to_string().contains("hunter2-REALSECRET"));
+    let bad_json_syntax = parse_json_unique(r#"{"bad": "hunter2-REALSECRET""#).unwrap_err();
+    assert!(!bad_json_syntax.to_string().contains("hunter2-REALSECRET"));
+}
+
+#[test]
+fn secret_detector_boundaries_prefixes_userinfo_sensitive_keys_and_refs() {
+    // False positives must NOT trigger
+    let mut ok_cfg = CentralConfig::default();
+    ok_cfg.sandboxes.kubernetes.namespace = "task-workers".into();
+    ok_cfg.plugins.enabled.push("task-bridge".into());
+    ok_cfg.clouds.gcp.secret_ref = "secret://task-runner/key".into();
+    ok_cfg.listeners.review.signer_ref = "secret://roles/token".into();
+    let settings = ok_cfg.plugins.settings.entry("demo".into()).or_default();
+    settings.insert(
+        "repo_ssh".into(),
+        serde_json::json!("ssh://git@github.com/org/repo.git"),
+    );
+    settings.insert(
+        "contact_url".into(),
+        serde_json::json!("https://example.com/user@domain"),
+    );
+    settings.insert("token_ttl".into(), serde_json::json!(300));
+    settings.insert(
+        "label".into(),
+        serde_json::json!("task-workers disk-cache flask-app"),
+    );
+    settings.insert(
+        "api_ref".into(),
+        serde_json::json!("secret://plugins/demo/api"),
+    );
+    let ok_diags = validate_central_config(&ok_cfg);
+    assert!(
+        !has_errors(&ok_diags),
+        "unexpected errors for benign values: {ok_diags:?}"
+    );
+
+    // Token prefixes must trigger at non-alphanumeric boundaries
+    let prefixes = [
+        "ghp_12345",
+        "gho_12345",
+        "ghu_12345",
+        "ghs_12345",
+        "ghr_12345",
+        "github_pat_12345",
+        "sk-12345",
+        "npm_12345",
+        "AIza12345",
+        "nsec112345",
+        "AKIA12345",
+        "ASIA12345",
+        "xoxb-12345",
+        "xoxp-12345",
+        "xoxa-12345",
+        "xoxr-12345",
+        "xoxs-12345",
+        "glpat-12345",
+        "-----BEGIN PRIVATE KEY-----",
+        "Bearer abcdef",
+    ];
+    for sample in prefixes {
+        let mut cfg = CentralConfig::default();
+        cfg.listeners.review.args = vec![sample.into()];
+        let diags = validate_central_config(&cfg);
+        assert!(
+            diags.iter().any(|d| d.code == "inline_secret_forbidden"),
+            "expected inline_secret_forbidden for prefix sample '{sample}', got {diags:?}"
+        );
+    }
+
+    // URL userinfo must be rejected
+    for url in [
+        "https://user:pass@example.com/repo.git",
+        "postgres://admin:secret@db.internal:5432/app",
+    ] {
+        let mut cfg = CentralConfig::default();
+        cfg.plugins
+            .settings
+            .entry("demo".into())
+            .or_default()
+            .insert("endpoint".into(), serde_json::json!(url));
+        let diags = validate_central_config(&cfg);
+        assert!(
+            diags.iter().any(|d| d.code == "inline_secret_forbidden"),
+            "expected rejection for URL userinfo '{url}', got {diags:?}"
+        );
+    }
+
+    // Sensitive keys under plugins.settings must reject literal values
+    for key in [
+        "password",
+        "passwd",
+        "pwd",
+        "passphrase",
+        "token",
+        "secret",
+        "api_key",
+        "apikey",
+        "private_key",
+        "authorization",
+    ] {
+        let mut cfg = CentralConfig::default();
+        cfg.plugins
+            .settings
+            .entry("demo".into())
+            .or_default()
+            .insert(key.into(), serde_json::json!("literal-value"));
+        let diags = validate_central_config(&cfg);
+        assert!(
+            diags.iter().any(|d| d.code == "inline_secret_forbidden"),
+            "expected rejection for sensitive key '{key}', got {diags:?}"
+        );
+    }
+
+    // Sensitive CLI flags must reject literal values
+    for args in [
+        vec!["--password=hunter2"],
+        vec!["--token=abc"],
+        vec!["--api-key=xyz"],
+        vec!["--password", "hunter2"],
+        vec!["password=hunter2"],
+    ] {
+        let mut cfg = CentralConfig::default();
+        cfg.listeners.review.args = args.into_iter().map(str::to_owned).collect();
+        let diags = validate_central_config(&cfg);
+        assert!(
+            diags.iter().any(|d| d.code == "inline_secret_forbidden"),
+            "expected rejection for args {:?}, got {diags:?}",
+            cfg.listeners.review.args
+        );
+    }
+
+    // *_ref must reject non-secret arrays, objects, and primitives
+    for bad_val in [
+        serde_json::json!("plaintext"),
+        serde_json::json!(["plaintext"]),
+        serde_json::json!({"nested": "plaintext"}),
+        serde_json::json!(42),
+    ] {
+        let mut cfg = CentralConfig::default();
+        cfg.plugins
+            .settings
+            .entry("demo".into())
+            .or_default()
+            .insert("api_ref".into(), bad_val.clone());
+        let diags = validate_central_config(&cfg);
+        assert!(
+            diags.iter().any(|d| d.code == "invalid_secret_ref"),
+            "expected invalid_secret_ref for api_ref={bad_val}, got {diags:?}"
+        );
+    }
+}
+
+#[test]
+fn schema_bounds_parity_and_required_repo_schema_version() {
+    // Missing schema_version in repo config fails closed.
+    let err = resolve_central_config(
+        Some("[agents]\ndefault_count = 2\n"),
+        None,
+        &CliOverrides::default(),
+    )
+    .unwrap_err();
+    assert!(err.is_validation_or_input());
+
+    // Missing schema_version in overlay is allowed when repo config provides it.
+    assert!(
+        resolve_central_config(
+            Some("schema_version = 1\n"),
+            Some("[agents]\ndefault_count = 2\n"),
+            &CliOverrides::default(),
+        )
+        .is_ok()
+    );
+
+    let mut cfg = CentralConfig::default();
+    cfg.sandboxes.devcontainer.profiles.insert(
+        "bad".into(),
+        tixology_config_core::DevcontainerProfileOverride {
+            cpus: Some(0.0),
+            pids_limit: Some(0),
+            memory: Some("".into()),
+            network: Some("x".repeat(65)),
+            image_digest: None,
+        },
+    );
+    cfg.sandboxes.localvm.profiles.insert(
+        "bad".into(),
+        tixology_config_core::LocalVmProfileOverride {
+            profile: Some("!!".into()),
+        },
+    );
+    cfg.clouds.cloudflare.worker_name = Some("".into());
+    cfg.listeners.review.model = Some("".into());
+    cfg.listeners.ci.enabled = false;
+    cfg.listeners.ci.max_slots = 0;
+    cfg.agents.profiles.insert(
+        "p".into(),
+        tixology_config_core::AgentProfile {
+            harness: "codex".into(),
+            model: "m".repeat(129),
+            args: vec!["a".repeat(513)],
+            orchestrator: "local".into(),
+            count: None,
+            placement: None,
+            cloud_profile: Some("!!".into()),
+            sandbox_profile: Some("!!".into()),
+            preset: Some("!!".into()),
+        },
+    );
+    cfg.search = Some(tixology_config_core::SearchConfig {
+        version: 1,
+        telemetry: tixology_config_core::SearchTelemetryConfig {
+            enabled: true,
+            max_events: 100_001,
+            max_bytes: 104_857_601,
+            top_k_logged: 0,
+            refinement_window_secs: 3601,
+        },
+        improver: tixology_config_core::SearchImproverConfig {
+            enabled: true,
+            interval_seconds: 604_801,
+            no_improvement_threshold: 101,
+            benchmark_json_path: "".into(),
+            benchmark_md_path: "b".repeat(257),
+            min_telemetry_events: 0,
+            max_tickets_per_run: 21,
+        },
+    });
+
+    let diags = validate_central_config(&cfg);
+    let paths: std::collections::BTreeSet<&str> = diags.iter().map(|d| d.path.as_str()).collect();
+    for expected in [
+        "sandboxes.devcontainer.profiles.bad.cpus",
+        "sandboxes.devcontainer.profiles.bad.pids_limit",
+        "sandboxes.devcontainer.profiles.bad.memory",
+        "sandboxes.devcontainer.profiles.bad.network",
+        "sandboxes.localvm.profiles.bad.profile",
+        "clouds.cloudflare.worker_name",
+        "listeners.review.model",
+        "listeners.ci.max_slots",
+        "agents.profiles.p.model",
+        "agents.profiles.p.args[0]",
+        "agents.profiles.p.cloud_profile",
+        "agents.profiles.p.sandbox_profile",
+        "agents.profiles.p.preset",
+        "search.telemetry.max_events",
+        "search.telemetry.max_bytes",
+        "search.telemetry.top_k_logged",
+        "search.telemetry.refinement_window_secs",
+        "search.improver.interval_seconds",
+        "search.improver.no_improvement_threshold",
+        "search.improver.benchmark_json_path",
+        "search.improver.benchmark_md_path",
+        "search.improver.min_telemetry_events",
+        "search.improver.max_tickets_per_run",
+    ] {
+        assert!(
+            paths.contains(expected),
+            "missing expected diagnostic at '{expected}', got paths: {paths:?}"
+        );
+    }
+}
+
+#[test]
+fn resolves_inline_and_external_profiles_and_presets() {
+    let root = repo_root();
+    let profiles_raw =
+        std::fs::read_to_string(root.join("schemas/profiles/v1/runtime-profiles.json")).unwrap();
+    let ext_profiles = validate_runtime_profiles_json(&profiles_raw).unwrap();
+
+    let mut cfg = CentralConfig::default();
+    // Inline-only preset, inline-only cloud profile, inline-only sandbox profile
+    cfg.agents.presets.insert(
+        "inline-preset".into(),
+        tixology_config_core::ModelArgPreset {
+            harness: "codex".into(),
+            model: "default".into(),
+            args: vec![],
+            description: None,
+        },
+    );
+    cfg.clouds
+        .gcp
+        .profiles
+        .insert("inline-cloud".into(), Default::default());
+    cfg.sandboxes
+        .devcontainer
+        .profiles
+        .insert("inline-sb".into(), Default::default());
+
+    cfg.agents.profiles.insert(
+        "uses-inline".into(),
+        tixology_config_core::AgentProfile {
+            harness: "codex".into(),
+            model: "default".into(),
+            args: vec![],
+            orchestrator: "local".into(),
+            count: None,
+            placement: None,
+            cloud_profile: Some("inline-cloud".into()),
+            sandbox_profile: Some("inline-sb".into()),
+            preset: Some("inline-preset".into()),
+        },
+    );
+
+    // External-only preset (even when inline presets map is non-empty!)
+    let ext_preset_name = ext_profiles.model_presets.keys().next().unwrap().clone();
+    let ext_cloud_name = ext_profiles.cloud_profiles.keys().next().cloned();
+    let ext_sb_name = ext_profiles.sandbox_profiles.keys().next().cloned();
+    cfg.agents.profiles.insert(
+        "uses-external".into(),
+        tixology_config_core::AgentProfile {
+            harness: "codex".into(),
+            model: "default".into(),
+            args: vec![],
+            orchestrator: "local".into(),
+            count: None,
+            placement: None,
+            cloud_profile: ext_cloud_name,
+            sandbox_profile: ext_sb_name,
+            preset: Some(ext_preset_name),
+        },
+    );
+
+    assert!(
+        !has_errors(&validate_central_config(&cfg)),
+        "external-only preset should not fail validate_central_config"
+    );
+    let diags = validate_config_with_externals(&cfg, Some(&ext_profiles), &[]);
+    assert!(
+        !has_errors(&diags),
+        "expected inline and external refs to resolve, got {diags:?}"
+    );
+
+    // Unknown refs in neither inline nor external must fail.
+    cfg.agents.profiles.get_mut("uses-inline").unwrap().preset = Some("does-not-exist".into());
+    cfg.agents
+        .profiles
+        .get_mut("uses-inline")
+        .unwrap()
+        .cloud_profile = Some("does-not-exist".into());
+    cfg.agents
+        .profiles
+        .get_mut("uses-inline")
+        .unwrap()
+        .sandbox_profile = Some("does-not-exist".into());
+    let bad = validate_config_with_externals(&cfg, Some(&ext_profiles), &[]);
+    assert!(bad.iter().any(|d| d.code == "unknown_preset"));
+    assert!(bad.iter().any(|d| d.code == "unknown_cloud_profile"));
+    assert!(bad.iter().any(|d| d.code == "unknown_sandbox_profile"));
+}

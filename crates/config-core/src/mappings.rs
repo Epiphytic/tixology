@@ -6,12 +6,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     SUPPORTED_SCHEMA_VERSION,
-    error::{ConfigDiagnostic, ConfigError, DiagnosticSeverity},
+    error::{ConfigDiagnostic, ConfigError, DiagnosticSeverity, sanitize_serde_error},
     model::CentralConfig,
     parse::parse_json_unique,
     validate::{
-        VALID_HARNESSES, check_secret_hygiene_string, is_valid_image_digest,
-        is_valid_k8s_namespace, validate_secret_ref,
+        VALID_HARNESSES, check_secret_hygiene_args, is_valid_image_digest, is_valid_k8s_namespace,
+        validate_secret_ref,
     },
 };
 
@@ -134,7 +134,7 @@ pub struct RuntimeSandboxProfile {
 pub fn validate_harness_mapping_json(raw: &str) -> Result<HarnessMapping, ConfigError> {
     let value = parse_json_unique(raw)?;
     let mapping: HarnessMapping = serde_json::from_value(value)
-        .map_err(|err| ConfigError::new("schema_error", err.to_string()))?;
+        .map_err(|err| ConfigError::new("schema_error", sanitize_serde_error(&err)))?;
 
     let mut diags = Vec::new();
     if mapping.schema_version != SUPPORTED_SCHEMA_VERSION {
@@ -151,17 +151,14 @@ pub fn validate_harness_mapping_json(raw: &str) -> Result<HarnessMapping, Config
         diags.push(ConfigDiagnostic::error(
             "invalid_harness",
             "harness_id",
-            format!("unknown harness_id '{}'", mapping.harness_id),
+            "unknown harness_id",
         ));
     }
     if !VALID_ENVELOPE_FORMATS.contains(&mapping.hook_envelope_format.as_str()) {
         diags.push(ConfigDiagnostic::error(
             "invalid_envelope_format",
             "hook_envelope_format",
-            format!(
-                "unknown hook_envelope_format '{}'",
-                mapping.hook_envelope_format
-            ),
+            "unknown hook_envelope_format",
         ));
     }
     if mapping.display_name.trim().is_empty() {
@@ -224,17 +221,13 @@ pub fn validate_harness_mapping_json(raw: &str) -> Result<HarnessMapping, Config
             "harness mapping must declare at least one tool table entry",
         ));
     }
-    for (idx, arg) in mapping.default_args.iter().enumerate() {
-        check_secret_hygiene_string(&format!("default_args[{idx}]"), arg, &mut diags);
-    }
+    check_secret_hygiene_args("default_args", &mapping.default_args, &mut diags);
     for (name, preset) in &mapping.model_presets {
-        for (idx, arg) in preset.args.iter().enumerate() {
-            check_secret_hygiene_string(
-                &format!("model_presets.{name}.args[{idx}]"),
-                arg,
-                &mut diags,
-            );
-        }
+        check_secret_hygiene_args(
+            &format!("model_presets.{name}.args"),
+            &preset.args,
+            &mut diags,
+        );
     }
 
     if !diags.is_empty() {
@@ -250,7 +243,7 @@ pub fn validate_harness_mapping_json(raw: &str) -> Result<HarnessMapping, Config
 pub fn validate_runtime_profiles_json(raw: &str) -> Result<RuntimeProfiles, ConfigError> {
     let value = parse_json_unique(raw)?;
     let profiles: RuntimeProfiles = serde_json::from_value(value)
-        .map_err(|err| ConfigError::new("schema_error", err.to_string()))?;
+        .map_err(|err| ConfigError::new("schema_error", sanitize_serde_error(&err)))?;
 
     let mut diags = Vec::new();
     if profiles.schema_version != SUPPORTED_SCHEMA_VERSION {
@@ -270,7 +263,7 @@ pub fn validate_runtime_profiles_json(raw: &str) -> Result<RuntimeProfiles, Conf
             diags.push(ConfigDiagnostic::error(
                 "invalid_harness",
                 format!("{base}.harness"),
-                format!("unknown harness '{}'", preset.harness),
+                "unknown harness",
             ));
         }
         if preset.model.trim().is_empty() {
@@ -280,9 +273,7 @@ pub fn validate_runtime_profiles_json(raw: &str) -> Result<RuntimeProfiles, Conf
                 "preset model must not be empty",
             ));
         }
-        for (idx, arg) in preset.args.iter().enumerate() {
-            check_secret_hygiene_string(&format!("{base}.args[{idx}]"), arg, &mut diags);
-        }
+        check_secret_hygiene_args(&format!("{base}.args"), &preset.args, &mut diags);
     }
 
     for (name, cloud) in &profiles.cloud_profiles {
@@ -291,14 +282,14 @@ pub fn validate_runtime_profiles_json(raw: &str) -> Result<RuntimeProfiles, Conf
             diags.push(ConfigDiagnostic::error(
                 "invalid_cloud_provider",
                 format!("{base}.provider"),
-                format!("unknown cloud provider '{}'", cloud.provider),
+                "unknown cloud provider",
             ));
         }
         if !validate_secret_ref(&cloud.secret_ref) {
             diags.push(ConfigDiagnostic::error(
                 "invalid_secret_ref",
                 format!("{base}.secret_ref"),
-                format!("invalid secret reference '{}'", cloud.secret_ref),
+                "secret reference field must match secret://<segment>(/<segment>)*",
             ));
         }
     }
@@ -309,7 +300,7 @@ pub fn validate_runtime_profiles_json(raw: &str) -> Result<RuntimeProfiles, Conf
             diags.push(ConfigDiagnostic::error(
                 "invalid_sandbox_kind",
                 format!("{base}.kind"),
-                format!("unknown sandbox kind '{}'", sb.kind),
+                "unknown sandbox kind",
             ));
         }
         if let Some(ref digest) = sb.image_digest
@@ -327,7 +318,7 @@ pub fn validate_runtime_profiles_json(raw: &str) -> Result<RuntimeProfiles, Conf
             diags.push(ConfigDiagnostic::error(
                 "invalid_kubernetes_namespace",
                 format!("{base}.namespace"),
-                format!("invalid Kubernetes namespace '{ns}'"),
+                "invalid Kubernetes namespace",
             ));
         }
         if let Some(cpus) = sb.cpus
@@ -391,36 +382,50 @@ pub fn validate_config_with_externals(
         }
     }
 
-    if let Some(ext) = profiles {
-        for (name, profile) in &config.agents.profiles {
-            let base = format!("agents.profiles.{name}");
-            if let Some(ref preset_name) = profile.preset
-                && !config.agents.presets.contains_key(preset_name)
-                && !ext.model_presets.contains_key(preset_name)
-            {
+    for (name, profile) in &config.agents.profiles {
+        let base = format!("agents.profiles.{name}");
+        if let Some(ref preset_name) = profile.preset {
+            let in_inline = config.agents.presets.contains_key(preset_name);
+            let in_ext = profiles.is_some_and(|ext| ext.model_presets.contains_key(preset_name));
+            if let Some(_ext) = profiles {
+                if !in_inline && !in_ext {
+                    diags.push(ConfigDiagnostic::error(
+                        "unknown_preset",
+                        format!("{base}.preset"),
+                        format!("preset '{preset_name}' not found in config or runtime profiles"),
+                    ));
+                }
+            } else if !config.agents.presets.is_empty() && !in_inline {
                 diags.push(ConfigDiagnostic::error(
                     "unknown_preset",
                     format!("{base}.preset"),
-                    format!("preset '{preset_name}' not found in config or runtime profiles"),
+                    format!("preset '{preset_name}' not found in config"),
                 ));
             }
-            if let Some(ref cp) = profile.cloud_profile
-                && !ext.cloud_profiles.contains_key(cp)
-            {
-                diags.push(ConfigDiagnostic::error(
-                    "unknown_cloud_profile",
-                    format!("{base}.cloud_profile"),
-                    format!("cloud_profile '{cp}' not found in runtime profiles"),
-                ));
+        }
+        if let Some(ext) = profiles {
+            if let Some(ref cp) = profile.cloud_profile {
+                let in_inline = config.clouds.gcp.profiles.contains_key(cp)
+                    || config.clouds.cloudflare.profiles.contains_key(cp);
+                if !in_inline && !ext.cloud_profiles.contains_key(cp) {
+                    diags.push(ConfigDiagnostic::error(
+                        "unknown_cloud_profile",
+                        format!("{base}.cloud_profile"),
+                        format!("cloud_profile '{cp}' not found in config or runtime profiles"),
+                    ));
+                }
             }
-            if let Some(ref sp) = profile.sandbox_profile
-                && !ext.sandbox_profiles.contains_key(sp)
-            {
-                diags.push(ConfigDiagnostic::error(
-                    "unknown_sandbox_profile",
-                    format!("{base}.sandbox_profile"),
-                    format!("sandbox_profile '{sp}' not found in runtime profiles"),
-                ));
+            if let Some(ref sp) = profile.sandbox_profile {
+                let in_inline = config.sandboxes.devcontainer.profiles.contains_key(sp)
+                    || config.sandboxes.localvm.profiles.contains_key(sp)
+                    || config.sandboxes.kubernetes.profiles.contains_key(sp);
+                if !in_inline && !ext.sandbox_profiles.contains_key(sp) {
+                    diags.push(ConfigDiagnostic::error(
+                        "unknown_sandbox_profile",
+                        format!("{base}.sandbox_profile"),
+                        format!("sandbox_profile '{sp}' not found in config or runtime profiles"),
+                    ));
+                }
             }
         }
     }

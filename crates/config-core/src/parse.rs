@@ -11,8 +11,42 @@ use crate::{MAX_NESTING_DEPTH, error::ConfigError};
 pub fn parse_toml_to_value(input: &str) -> Result<Value, ConfigError> {
     let doc = input
         .parse::<DocumentMut>()
-        .map_err(|err| ConfigError::new("toml_parse_error", err.to_string()))?;
+        .map_err(|err| format_toml_parse_error(input, &err))?;
     convert_table_like(doc.as_table(), 0)
+}
+
+fn byte_offset_to_line_col(input: &str, offset: usize) -> (usize, usize) {
+    let clamped = offset.min(input.len());
+    let mut line = 1usize;
+    let mut col = 1usize;
+    for b in input.as_bytes().iter().take(clamped) {
+        if *b == b'\n' {
+            line += 1;
+            col = 1;
+        } else {
+            col += 1;
+        }
+    }
+    (line, col)
+}
+
+fn format_toml_parse_error(input: &str, err: &toml_edit::TomlError) -> ConfigError {
+    let raw_message = err.message();
+    let safe_message = if raw_message.contains("duplicate key") {
+        "duplicate key"
+    } else if raw_message.contains('`') || raw_message.contains('"') {
+        "invalid TOML syntax"
+    } else {
+        raw_message
+    };
+    let message = match err.span() {
+        Some(span) => {
+            let (line, col) = byte_offset_to_line_col(input, span.start);
+            format!("TOML parse error at line {line}, column {col}: {safe_message}")
+        }
+        None => format!("TOML parse error: {safe_message}"),
+    };
+    ConfigError::new("toml_parse_error", message)
 }
 
 fn convert_table_like(table: &dyn TableLike, depth: usize) -> Result<Value, ConfigError> {
@@ -26,10 +60,7 @@ fn convert_table_like(table: &dyn TableLike, depth: usize) -> Result<Value, Conf
     for (key, item) in table.iter() {
         let converted = convert_item(item, depth + 1)?;
         if map.insert(key.to_owned(), converted).is_some() {
-            return Err(ConfigError::new(
-                "duplicate_key",
-                format!("duplicate TOML key '{key}'"),
-            ));
+            return Err(ConfigError::new("duplicate_key", "duplicate TOML key"));
         }
     }
     Ok(Value::Object(map))
@@ -106,19 +137,43 @@ pub fn parse_json_unique(input: &str) -> Result<Value, ConfigError> {
     let mut de = serde_json::Deserializer::from_str(input);
     let value = DepthUniqueSeed(0)
         .deserialize(&mut de)
-        .map_err(|err| classify_json_error(err.to_string()))?;
-    de.end()
-        .map_err(|err| ConfigError::new("json_parse_error", err.to_string()))?;
+        .map_err(|err| classify_json_error(&err))?;
+    de.end().map_err(|err| {
+        ConfigError::new(
+            "json_parse_error",
+            format!(
+                "invalid JSON at line {}, column {}",
+                err.line(),
+                err.column()
+            ),
+        )
+    })?;
     Ok(value)
 }
 
-fn classify_json_error(message: String) -> ConfigError {
+fn classify_json_error(err: &serde_json::Error) -> ConfigError {
+    let message = err.to_string();
     if message.contains("duplicate key") {
-        ConfigError::new("duplicate_key", message)
+        ConfigError::new("duplicate_key", "duplicate key in JSON object")
     } else if message.contains("maximum nesting depth") {
-        ConfigError::new("nesting_depth_exceeded", message)
+        ConfigError::new(
+            "nesting_depth_exceeded",
+            format!("JSON exceeds maximum nesting depth of {MAX_NESTING_DEPTH}"),
+        )
+    } else if message.contains("non-finite floating-point") {
+        ConfigError::new(
+            "invalid_number",
+            "non-finite floating-point value is forbidden",
+        )
     } else {
-        ConfigError::new("json_parse_error", message)
+        ConfigError::new(
+            "json_parse_error",
+            format!(
+                "invalid JSON at line {}, column {}",
+                err.line(),
+                err.column()
+            ),
+        )
     }
 }
 
@@ -193,9 +248,7 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
         let mut seen = BTreeSet::new();
         while let Some(key) = access.next_key::<String>()? {
             if !seen.insert(key.clone()) {
-                return Err(serde::de::Error::custom(format!(
-                    "duplicate key '{key}' in JSON object"
-                )));
+                return Err(serde::de::Error::custom("duplicate key in JSON object"));
             }
             let val = access.next_value_seed(DepthUniqueSeed(self.0 + 1))?;
             map.insert(key, val);

@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::{
     CENTRAL_CONFIG_SCHEMA_JSON, MAX_WASM_PAYLOAD_BYTES,
-    error::{ConfigDiagnostic, ConfigError},
+    error::{ConfigDiagnostic, ConfigError, sanitize_serde_error},
     mappings::{validate_harness_mapping_json, validate_runtime_profiles_json},
     merge::resolve_central_config,
     model::CliOverrides,
@@ -15,6 +15,8 @@ use crate::{
     placement::{LocalPlacementRequest, admit_local_placement},
     projection::project_resolved_config,
 };
+
+pub const MAX_WASM_DIAGNOSTICS: usize = 64;
 
 #[derive(Serialize)]
 struct OkEnvelope<'a, T: Serialize> {
@@ -48,7 +50,12 @@ fn ok_json<T: Serialize>(data: &T, diagnostics: &[ConfigDiagnostic]) -> String {
         data,
         diagnostics,
     })
-    .unwrap_or_else(|err| err_json(&ConfigError::new("serialization_error", err.to_string())));
+    .unwrap_or_else(|_| {
+        err_json(&ConfigError::new(
+            "serialization_error",
+            "failed to encode response",
+        ))
+    });
     if encoded.len() > MAX_WASM_PAYLOAD_BYTES {
         return err_json(&ConfigError::new(
             "payload_too_large",
@@ -61,11 +68,78 @@ fn ok_json<T: Serialize>(data: &T, diagnostics: &[ConfigDiagnostic]) -> String {
     encoded
 }
 
+fn truncation_diagnostic(kept: usize, total: usize) -> ConfigDiagnostic {
+    ConfigDiagnostic::warning(
+        "diagnostics_truncated",
+        "",
+        format!("diagnostics truncated: showing {kept} of {total} entries"),
+    )
+}
+
+fn encode_err_envelope(error: &ConfigError) -> Option<String> {
+    serde_json::to_string(&ErrEnvelope { ok: false, error }).ok()
+}
+
 fn err_json(error: &ConfigError) -> String {
-    serde_json::to_string(&ErrEnvelope { ok: false, error }).unwrap_or_else(|_| {
-        r#"{"ok":false,"error":{"code":"serialization_error","message":"failed to encode error","diagnostics":[]}}"#
-            .to_owned()
-    })
+    const FALLBACK: &str = r#"{"ok":false,"error":{"code":"payload_too_large","message":"error output exceeded 65536 byte limit","diagnostics":[]}}"#;
+    let total = error.diagnostics.len();
+    let initial_keep = if total > MAX_WASM_DIAGNOSTICS {
+        MAX_WASM_DIAGNOSTICS - 1
+    } else {
+        total
+    };
+
+    let build_bounded = |keep: usize, truncated: bool| -> ConfigError {
+        let mut diagnostics = error.diagnostics[..keep].to_vec();
+        if truncated {
+            diagnostics.push(truncation_diagnostic(keep, total));
+        }
+        ConfigError {
+            code: error.code.clone(),
+            message: error.message.clone(),
+            diagnostics,
+        }
+    };
+
+    let needs_truncation = total > MAX_WASM_DIAGNOSTICS;
+    let mut keep = initial_keep;
+    loop {
+        let truncated = needs_truncation || keep < total;
+        let candidate = build_bounded(keep, truncated);
+        if let Some(encoded) = encode_err_envelope(&candidate)
+            && encoded.len() <= MAX_WASM_PAYLOAD_BYTES
+        {
+            return encoded;
+        }
+        if keep == 0 {
+            // Even with zero diagnostics, message exceeded limit; truncate message safely.
+            let max_msg_bytes = 256;
+            let mut end = error.message.len().min(max_msg_bytes);
+            while end > 0 && !error.message.is_char_boundary(end) {
+                end -= 1;
+            }
+            let mut truncated_msg = error.message[..end].to_owned();
+            if end < error.message.len() {
+                truncated_msg.push_str(" (truncated)");
+            }
+            let fallback_err = ConfigError {
+                code: error.code.clone(),
+                message: truncated_msg,
+                diagnostics: if total > 0 {
+                    vec![truncation_diagnostic(0, total)]
+                } else {
+                    Vec::new()
+                },
+            };
+            if let Some(encoded) = encode_err_envelope(&fallback_err)
+                && encoded.len() <= MAX_WASM_PAYLOAD_BYTES
+            {
+                return encoded;
+            }
+            return FALLBACK.to_owned();
+        }
+        keep = keep.saturating_sub(1).min(keep / 2);
+    }
 }
 
 fn parse_cli_overrides(cli_overrides_json: &str) -> Result<CliOverrides, ConfigError> {
@@ -75,7 +149,8 @@ fn parse_cli_overrides(cli_overrides_json: &str) -> Result<CliOverrides, ConfigE
         return Ok(CliOverrides::default());
     }
     let value = parse_json_unique(trimmed)?;
-    serde_json::from_value(value).map_err(|err| ConfigError::new("schema_error", err.to_string()))
+    serde_json::from_value(value)
+        .map_err(|err| ConfigError::new("schema_error", sanitize_serde_error(&err)))
 }
 
 pub fn validate_central_config_json(toml_input: &str) -> String {
@@ -184,7 +259,12 @@ pub fn admit_local_placement_json(request_json: &str) -> String {
     };
     let req: LocalPlacementRequest = match serde_json::from_value(value) {
         Ok(r) => r,
-        Err(err) => return err_json(&ConfigError::new("schema_error", err.to_string())),
+        Err(err) => {
+            return err_json(&ConfigError::new(
+                "schema_error",
+                sanitize_serde_error(&err),
+            ));
+        }
     };
     match admit_local_placement(&req.policy, &req.claim, req.now, req.active) {
         Ok(decision) => ok_json(&decision, &[]),
