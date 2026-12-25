@@ -154,6 +154,13 @@ impl PluginRegistry {
                 "a plugin with this id is already registered",
             ));
         }
+        if manifest.config.schema_path.is_some() && plugin_schema.is_none() {
+            return Err(PluginError::new(
+                PluginErrorKind::NotFound,
+                "missing_plugin_schema",
+                "manifest declares config.schema_path but no plugin schema was supplied",
+            ));
+        }
         if let Some(schema) = &plugin_schema {
             validate_plugin_schema(schema)?;
         }
@@ -269,9 +276,18 @@ impl PluginRegistry {
                     }
 
                     for binding in &manifest.config.secret_refs {
-                        let resolved = lookup_map_path(map, &binding.config_key)
-                            .and_then(Value::as_str)
-                            .or(binding.default_ref.as_deref());
+                        let resolved = match lookup_map_path(map, &binding.config_key) {
+                            Some(Value::String(s)) => Some(s.as_str()),
+                            Some(_) => {
+                                diagnostics.push(ConfigDiagnostic::error(
+                                    "invalid_secret_ref",
+                                    format!("{}.{}", manifest.config.section, binding.config_key),
+                                    "secret reference value must be a secret:// string",
+                                ));
+                                continue;
+                            }
+                            None => binding.default_ref.as_deref(),
+                        };
                         check_secret_binding(
                             &manifest.config.section,
                             binding.config_key.as_str(),
@@ -283,6 +299,21 @@ impl PluginRegistry {
                             &mut diagnostics,
                         );
                     }
+
+                    // Enforce secret-scope and ceiling checks across every `secret://` string
+                    // anywhere inside this plugin's config section (including undeclared/nested keys).
+                    crate::validate::check_all_secret_refs_in_scope(
+                        &manifest.config.section,
+                        &Value::Object(map.clone()),
+                        &manifest.permissions.secret_scopes,
+                        &|s| match &policy.permission_ceiling.secret_scopes {
+                            SecretScopeAllowlist::All => true,
+                            SecretScopeAllowlist::Prefixes(prefixes) => prefixes
+                                .iter()
+                                .any(|prefix| secret_ref_within_scope(s, prefix)),
+                        },
+                        &mut diagnostics,
+                    );
 
                     if let Some(schema) = &reg.plugin_schema {
                         validate_object_against_schema(

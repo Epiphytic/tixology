@@ -210,6 +210,59 @@ fn check_optional_safe_path(path: &str, value: &Option<String>, out: &mut Vec<Co
 
 /// Returns `true` iff `secret_ref` is a valid `secret://` reference equal to
 /// `scope` or nested strictly beneath `scope` on a `/` segment boundary.
+pub(crate) fn check_all_secret_refs_in_scope(
+    path: &str,
+    value: &Value,
+    declared_scopes: &[String],
+    ceiling_allows: &dyn Fn(&str) -> bool,
+    out: &mut Vec<ConfigDiagnostic>,
+) {
+    match value {
+        Value::String(s) => {
+            if s.starts_with("secret://")
+                && (!declared_scopes
+                    .iter()
+                    .any(|scope| secret_ref_within_scope(s, scope))
+                    || !ceiling_allows(s))
+            {
+                out.push(ConfigDiagnostic::error(
+                    "permission_denied",
+                    path,
+                    "secret reference is outside declared or permitted secret scopes",
+                ));
+            }
+        }
+        Value::Array(items) => {
+            for (idx, item) in items.iter().enumerate() {
+                check_all_secret_refs_in_scope(
+                    &format!("{path}[{idx}]"),
+                    item,
+                    declared_scopes,
+                    ceiling_allows,
+                    out,
+                );
+            }
+        }
+        Value::Object(map) => {
+            for (idx, (k, v)) in map.iter().enumerate() {
+                let safe_k = if contains_inline_secret(k) || !is_valid_config_path(k) {
+                    format!("<redacted[{idx}]>")
+                } else {
+                    k.clone()
+                };
+                check_all_secret_refs_in_scope(
+                    &format!("{path}.{safe_k}"),
+                    v,
+                    declared_scopes,
+                    ceiling_allows,
+                    out,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn secret_ref_within_scope(secret_ref: &str, scope: &str) -> bool {
     if !validate_secret_ref(secret_ref) || !validate_secret_ref(scope) {
         return false;
@@ -662,6 +715,24 @@ pub fn validate_plugin_config(
 
     for (idx, (key, value)) in config.values.iter().enumerate() {
         check_secret_hygiene_entry("values", key, idx, value, &mut out);
+        let safe_key = if contains_inline_secret(key) || !is_valid_config_path(key) {
+            format!("<redacted[{idx}]>")
+        } else {
+            key.clone()
+        };
+        check_all_secret_refs_in_scope(
+            &format!("values.{safe_key}"),
+            value,
+            &manifest.permissions.secret_scopes,
+            &|s| {
+                config
+                    .granted_permissions
+                    .secret_scopes
+                    .iter()
+                    .any(|scope| secret_ref_within_scope(s, scope))
+            },
+            &mut out,
+        );
     }
 
     for (idx, (key, secret_ref)) in config.secret_refs.iter().enumerate() {

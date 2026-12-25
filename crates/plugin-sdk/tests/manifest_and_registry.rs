@@ -354,6 +354,7 @@ fn b1_secret_scope_ceiling_cannot_be_bypassed_by_default_ref_or_config() {
 
     // Registry startup must reject config secret_ref outside ceiling even if manifest is valid.
     let mut reg2 = PluginRegistry::new();
+    scoped.config.schema_path = None;
     reg2.register(scoped, None).unwrap();
     let central_cfg = sample_central_config(
         r#"
@@ -559,6 +560,155 @@ fn b4_registry_never_echoes_secret_canaries_or_raw_plugin_ids() {
         "expected indexed path plugins.enabled[1], got {:?}",
         err.diagnostics
     );
+}
+
+#[test]
+fn v2_fixes_out_of_scope_refs_missing_schema_register_and_pattern_backtracking() {
+    let mut manifest = sample_manifest("demo", PluginKind::Harness, "harness.execute");
+    manifest.config.schema_path = Some("schema.json".to_owned());
+    manifest.permissions.secret_scopes = vec!["secret://plugins/demo".to_owned()];
+    manifest.config.secret_refs = vec![tixology_plugin_sdk::SecretRefBinding {
+        config_key: "cred".to_owned(),
+        required: false,
+        default_ref: Some("secret://plugins/demo/default".to_owned()),
+    }];
+
+    // Finding 3: register() rejects manifest declaring schema_path with plugin_schema == None.
+    let mut reg_missing = PluginRegistry::new();
+    let err = reg_missing.register(manifest.clone(), None).unwrap_err();
+    assert_eq!(err.kind, PluginErrorKind::NotFound);
+    assert_eq!(err.code, "missing_plugin_schema");
+
+    // Finding 1: declared binding non-string/array, undeclared ref, and nested ref all refused.
+    let schema = json!({
+        "type": "object",
+        "additionalProperties": true
+    });
+    let mut reg = PluginRegistry::new();
+    reg.register(manifest.clone(), Some(schema)).unwrap();
+    let policy = StartupPolicy {
+        platform: PluginPlatform::Macos,
+        permission_ceiling: tixology_plugin_sdk::PermissionCeiling {
+            secret_scopes: tixology_plugin_sdk::SecretScopeAllowlist::Prefixes(
+                ["secret://plugins/demo".to_owned()].into_iter().collect(),
+            ),
+            ..Default::default()
+        },
+        require_enabled_registered: false,
+        available_secrets: None,
+    };
+
+    for (label, section) in [
+        ("array_binding", json!({ "cred": ["secret://admin/root"] })),
+        ("int_binding", json!({ "cred": 5 })),
+        (
+            "undeclared_ref",
+            json!({ "other_ref": "secret://admin/root" }),
+        ),
+        (
+            "nested_ref",
+            json!({ "n": { "token": "secret://admin/root" } }),
+        ),
+    ] {
+        let mut cfg = sample_central_config("schema_version = 1\n");
+        cfg.plugins
+            .settings
+            .insert("demo".to_owned(), serde_json::from_value(section).unwrap());
+        let err = reg.validate_startup(&cfg, &policy).unwrap_err();
+        assert!(
+            err.diagnostics
+                .iter()
+                .any(|d| d.code == "permission_denied" || d.code == "invalid_secret_ref"),
+            "case {label} must fail closed, got {:?}",
+            err.diagnostics
+        );
+    }
+
+    // validate_plugin_config also refuses out-of-scope secret:// inside values.
+    let bad_pc = tixology_plugin_sdk::PluginConfig {
+        plugin_id: "demo".to_owned(),
+        revision: 1,
+        values: serde_json::from_value(json!({
+            "api_key_ref": "secret://admin/root",
+            "nested": { "other_ref": "secret://admin/root" }
+        }))
+        .unwrap(),
+        secret_refs: Default::default(),
+        granted_permissions: manifest.permissions.clone(),
+    };
+    let pc_diags = tixology_plugin_sdk::validate_plugin_config(&manifest, &bad_pc);
+    assert!(
+        pc_diags
+            .iter()
+            .filter(|d| d.code == "permission_denied")
+            .count()
+            >= 2,
+        "expected permission_denied for out-of-scope secret:// in values, got {pc_diags:?}"
+    );
+
+    // Finding 2: group backtracking matches valid values; escaped class range ends rejected.
+    let pat_schema = json!({
+        "type": "object",
+        "properties": {
+            "url": { "type": "string", "pattern": "^(http|https)://" },
+            "env": { "type": "string", "pattern": "^(dev|dev-east)$" },
+            "ver": { "type": "string", "pattern": "^(\\d+|\\d+\\.\\d+)$" },
+            "rep": { "type": "string", "pattern": "^(a+)ab$" }
+        },
+        "additionalProperties": false
+    });
+    let mut pat_manifest = sample_manifest("pat", PluginKind::Harness, "harness.execute");
+    pat_manifest.config.schema_path = Some("schema.json".to_owned());
+    pat_manifest.config.section = "plugins.settings.pat".to_owned();
+    pat_manifest.config.required_keys.clear();
+    pat_manifest.config.secret_refs.clear();
+    pat_manifest.permissions.secret_scopes.clear();
+    let mut pat_reg = PluginRegistry::new();
+    pat_reg.register(pat_manifest, Some(pat_schema)).unwrap();
+    let mut pat_cfg = sample_central_config("schema_version = 1\n");
+    pat_cfg.plugins.settings.insert(
+        "pat".to_owned(),
+        serde_json::from_value(json!({
+            "url": "https://x",
+            "env": "dev-east",
+            "ver": "1.5",
+            "rep": "aaab"
+        }))
+        .unwrap(),
+    );
+    pat_reg.validate_startup(&pat_cfg, &policy).unwrap();
+
+    for bad_pat in ["[+-\\d]", "[a-\\n]"] {
+        let mut r = PluginRegistry::new();
+        let mut m = sample_manifest("badpat", PluginKind::Harness, "harness.execute");
+        m.config.schema_path = Some("schema.json".to_owned());
+        let s = json!({
+            "type": "object",
+            "properties": { "x": { "type": "string", "pattern": bad_pat } }
+        });
+        assert!(
+            r.register(m, Some(s)).is_err(),
+            "expected escaped range pattern {bad_pat} to be rejected"
+        );
+    }
+
+    // Step-limit check: a{99999}b against 60k chars must terminate fast without hanging.
+    let mut slow_reg = PluginRegistry::new();
+    let mut slow_m = sample_manifest("slow", PluginKind::Harness, "harness.execute");
+    slow_m.config.schema_path = Some("schema.json".to_owned());
+    slow_m.config.section = "plugins.settings.slow".to_owned();
+    let slow_s = json!({
+        "type": "object",
+        "properties": { "x": { "type": "string", "pattern": "a{99999}b" } }
+    });
+    slow_reg.register(slow_m, Some(slow_s)).unwrap();
+    let mut slow_cfg = sample_central_config("schema_version = 1\n");
+    slow_cfg.plugins.settings.insert(
+        "slow".to_owned(),
+        serde_json::from_value(json!({ "x": "a".repeat(60_000) })).unwrap(),
+    );
+    let err = slow_reg.validate_startup(&slow_cfg, &policy).unwrap_err();
+    assert!(!err.diagnostics.is_empty());
 }
 
 #[cfg(feature = "native")]

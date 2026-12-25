@@ -75,8 +75,11 @@ mode = "demo"
         require_enabled_registered: true,
         available_secrets: None,
     };
+    let raw_schema =
+        std::fs::read_to_string(repo_root().join("plugins/_template/schema.json")).unwrap();
+    let plugin_schema: Value = serde_json::from_str(&raw_schema).unwrap();
     let req = json!({
-        "registrations": [{ "manifest": manifest, "plugin_schema": null }],
+        "registrations": [{ "manifest": manifest, "plugin_schema": plugin_schema }],
         "central_config": central_config,
         "policy": policy,
     });

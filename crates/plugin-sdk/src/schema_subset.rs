@@ -449,82 +449,141 @@ impl CompiledPattern {
     }
 }
 
-fn match_expr(expr: &Expr, chars: &[char], pos: usize, steps: &mut usize) -> Option<usize> {
-    for branch in &expr.branches {
-        if let Some(end) = match_seq(branch, chars, pos, steps) {
-            return Some(end);
-        }
-        if *steps >= MAX_MATCH_STEPS {
-            return None;
-        }
-    }
-    None
+fn is_literal_class_escape(c: char) -> bool {
+    matches!(
+        c,
+        '.' | '/'
+            | '\\'
+            | '-'
+            | '+'
+            | '?'
+            | '*'
+            | '^'
+            | '$'
+            | '('
+            | ')'
+            | '['
+            | ']'
+            | '{'
+            | '}'
+            | '|'
+    )
 }
 
-fn match_seq(pieces: &[Piece], chars: &[char], pos: usize, steps: &mut usize) -> Option<usize> {
+fn match_expr(expr: &Expr, chars: &[char], pos: usize, steps: &mut usize) -> Option<usize> {
+    match_expr_all(expr, chars, pos, steps).into_iter().next()
+}
+
+fn match_expr_all(expr: &Expr, chars: &[char], pos: usize, steps: &mut usize) -> Vec<usize> {
+    let mut ends = Vec::new();
+    for branch in &expr.branches {
+        for end in match_seq_all(branch, chars, pos, steps) {
+            if !ends.contains(&end) {
+                ends.push(end);
+            }
+        }
+        if *steps >= MAX_MATCH_STEPS {
+            break;
+        }
+    }
+    ends
+}
+
+fn match_seq_all(pieces: &[Piece], chars: &[char], pos: usize, steps: &mut usize) -> Vec<usize> {
     *steps += 1;
     if *steps >= MAX_MATCH_STEPS {
-        return None;
+        return Vec::new();
     }
     let Some((first, rest)) = pieces.split_first() else {
-        return Some(pos);
+        return vec![pos];
     };
 
     if matches!(first.atom, Atom::AnchorStart) {
         return if pos == 0 {
-            match_seq(rest, chars, pos, steps)
+            match_seq_all(rest, chars, pos, steps)
         } else {
-            None
+            Vec::new()
         };
     }
     if matches!(first.atom, Atom::AnchorEnd) {
         return if pos == chars.len() {
-            match_seq(rest, chars, pos, steps)
+            match_seq_all(rest, chars, pos, steps)
         } else {
-            None
+            Vec::new()
         };
     }
 
-    // Collect positions after matching `first.atom` between min..=max times (greedy).
-    let mut positions = vec![pos];
-    let mut current = pos;
+    // Track reachable positions after exactly `k` repetitions of `first.atom`.
     let limit = first.max.unwrap_or(usize::MAX);
-    while positions.len() - 1 < limit {
-        let Some(next) = match_atom(&first.atom, chars, current, steps) else {
-            break;
-        };
-        if next == current && positions.len() > first.min {
-            break;
+    let mut all_candidates = Vec::new();
+    if first.min == 0 {
+        all_candidates.push(pos);
+    }
+    let mut frontier = vec![pos];
+    let mut count = 0usize;
+    while count < limit && !frontier.is_empty() {
+        let mut next_frontier = Vec::new();
+        for &cur in &frontier {
+            for next in match_atom_all(&first.atom, chars, cur, steps) {
+                if next == cur && count + 1 > first.min {
+                    continue;
+                }
+                if !next_frontier.contains(&next) {
+                    next_frontier.push(next);
+                }
+            }
+            if *steps >= MAX_MATCH_STEPS {
+                return Vec::new();
+            }
         }
-        positions.push(next);
-        current = next;
-        if *steps >= MAX_MATCH_STEPS {
-            return None;
+        count += 1;
+        if count >= first.min {
+            for &p in &next_frontier {
+                if !all_candidates.contains(&p) {
+                    all_candidates.push(p);
+                }
+            }
         }
+        frontier = next_frontier;
     }
 
-    if positions.len() - 1 < first.min {
-        return None;
-    }
-
-    for &candidate in positions[first.min..].iter().rev() {
-        if let Some(end) = match_seq(rest, chars, candidate, steps) {
-            return Some(end);
+    let mut out = Vec::new();
+    for &candidate in all_candidates.iter().rev() {
+        for end in match_seq_all(rest, chars, candidate, steps) {
+            if !out.contains(&end) {
+                out.push(end);
+            }
         }
         if *steps >= MAX_MATCH_STEPS {
-            return None;
+            return Vec::new();
         }
     }
-    None
+    out
 }
 
-fn match_atom(atom: &Atom, chars: &[char], pos: usize, steps: &mut usize) -> Option<usize> {
+fn match_atom_all(atom: &Atom, chars: &[char], pos: usize, steps: &mut usize) -> Vec<usize> {
     match atom {
-        Atom::Group(expr) => match_expr(expr, chars, pos, steps),
-        Atom::AnchorStart => (pos == 0).then_some(pos),
-        Atom::AnchorEnd => (pos == chars.len()).then_some(pos),
+        Atom::Group(expr) => match_expr_all(expr, chars, pos, steps),
+        Atom::AnchorStart => {
+            *steps += 1;
+            if pos == 0 { vec![pos] } else { Vec::new() }
+        }
+        Atom::AnchorEnd => {
+            *steps += 1;
+            if pos == chars.len() {
+                vec![pos]
+            } else {
+                Vec::new()
+            }
+        }
         other => {
-            let ch = *chars.get(pos)?;
+            *steps += 1;
+            if *steps >= MAX_MATCH_STEPS {
+                return Vec::new();
+            }
+            let Some(&ch) = chars.get(pos) else {
+                return Vec::new();
+            };
             let ok = match other {
                 Atom::Literal(c) => ch == *c,
                 Atom::Any => ch != '\n',
@@ -549,7 +608,7 @@ fn match_atom(atom: &Atom, chars: &[char], pos: usize, steps: &mut usize) -> Opt
                 }
                 Atom::Group(_) | Atom::AnchorStart | Atom::AnchorEnd => unreachable!(),
             };
-            ok.then_some(pos + 1)
+            if ok { vec![pos + 1] } else { Vec::new() }
         }
     }
 }
@@ -741,8 +800,15 @@ impl Parser<'_> {
                     return Err("plugin schema pattern has unclosed range".to_owned());
                 };
                 let end = if end_raw == '\\' {
-                    self.bump()
-                        .ok_or_else(|| "dangling escape in character class range".to_owned())?
+                    match self.bump() {
+                        Some(c) if is_literal_class_escape(c) => c,
+                        _ => {
+                            return Err(
+                                "plugin schema pattern uses unsupported escape in character class range"
+                                    .to_owned(),
+                            );
+                        }
+                    }
                 } else {
                     end_raw
                 };
