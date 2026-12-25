@@ -1,4 +1,4 @@
-//! 3-way RDF ontology merge preview matching
+//! 3-way RDF ontology merge preview matching the retired
 //! `integrations/agent-turn/scripts/ontology-merge-preview.py`.
 
 use std::{
@@ -188,6 +188,21 @@ fn read_graph_triples(repo: &Path, rev: &str, path: &str) -> OntologyResult<BTre
     Ok(triples)
 }
 
+fn display_rdf_term(nt: &str) -> String {
+    if let Some(iri) = nt.strip_prefix('<').and_then(|s| s.strip_suffix('>')) {
+        return iri.to_owned();
+    }
+    let synthetic = format!("<urn:s> <urn:p> {nt} .");
+    if let Some(Ok(t)) = TurtleParser::new().for_slice(synthetic.as_bytes()).next() {
+        return match t.object.as_ref() {
+            TermRef::NamedNode(n) => n.as_str().to_owned(),
+            TermRef::Literal(l) => l.value().to_owned(),
+            TermRef::BlankNode(b) => b.as_str().to_owned(),
+        };
+    }
+    nt.to_owned()
+}
+
 fn group_by_sp(triples: &BTreeSet<TripleKey>) -> BTreeMap<(String, String), BTreeSet<String>> {
     let mut grouped: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
     for (s, p, o) in triples {
@@ -239,7 +254,11 @@ pub fn expected_graph(
             return Err(OntologyOpsError::with_details(
                 "rework_required",
                 "divergent_values",
-                json!({ "path": path, "subject": s, "predicate": p }),
+                json!({
+                    "path": path,
+                    "subject": display_rdf_term(&s),
+                    "predicate": display_rdf_term(&p),
+                }),
             ));
         };
         if p == number && path == HISTORY_PATH {
@@ -247,7 +266,7 @@ pub fn expected_graph(
                 return Err(OntologyOpsError::with_details(
                     "rework_required",
                     "multiple_pull_request_numbers",
-                    json!({ "path": path, "subject": s }),
+                    json!({ "path": path, "subject": display_rdf_term(&s) }),
                 ));
             }
             for num in &selected {
@@ -257,7 +276,7 @@ pub fn expected_graph(
                     return Err(OntologyOpsError::with_details(
                         "rework_required",
                         "duplicate_pull_request_number",
-                        json!({ "path": path, "number": num }),
+                        json!({ "path": path, "number": display_rdf_term(num) }),
                     ));
                 }
             }

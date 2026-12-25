@@ -253,16 +253,17 @@ tx:siteSetup a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/src/setup.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/init.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/setup/config.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/src/credentials.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/credentials.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/deploy.sh>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/src/discovery.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/discovery.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/operations.md> ;
     tx:partOf tx:cloudflareSites ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/84236a35536c3ee943d458305982bd8e68dd647c/crates/cli/src/setup.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/http.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/tests/conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_credentials.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_deploy.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_discover.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh> .
 
 tx:standaloneMacSigning a tx:Capability ;
@@ -338,8 +339,8 @@ tx:cliReleasePublication a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/runner-rust.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/phase.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/publish.sh>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/images.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_release_publish.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/publish_profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/publish.md>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/release.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
@@ -349,7 +350,7 @@ tx:cliReleasePublication a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/fixtures/phase-v1.36.0.json>, <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/fixtures/phase-v1.36.0-head.txt>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_phase.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_publish.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/driver_and_ops.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_publish_migration.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_migration_publish_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py>,
@@ -466,7 +467,7 @@ tx:cliInstaller a tx:Capability ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/0a977d6b8bd52b82d9cf101507defa17eb62ee3b/qa/installer.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_codex_release_installer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_update_schedule.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/driver_and_ops.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_publish_migration.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/installer.sh> .
 
@@ -1280,8 +1281,8 @@ tx:cloudflareWriteBudget a tx:Capability ;
     rdfs:label "Monitor Durable Object SQLite write usage and estimated overage" ;
     tx:partOf tx:cloudflareSites ;
     rdfs:comment "Read account and project daily totals plus the last hour of five-minute project buckets with one analytics query. Use a verified namespace and project name for attribution. The environment is a label. Supply UTC cycle dates with an exclusive end. Count each bucket near the supplied publication times once and treat overlap as correlation. Estimate overage from account usage and begin cycle projections after one hour. A stale report suppresses estimates. A missing project bucket or one older than 30 minutes raises idle-or-stale while preserving account alerts. Label project bursts near publication separately.\n\nEmit JSON with current and new alerts. Keep private, locked local state per account, environment, namespace and project. Suppress repeat threshold alerts within a cycle and allowance. Rearm projection, rate and staleness alerts when their conditions clear. Discard malformed suppression state to rearm alerts. Scheduling and routing notifications are external. No invoice access, project requests or database writes are required." ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/src/write_budget.rs> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/tests/conformance.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/write_budget.py> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_write_budget.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/write-budget.md> .
 
 tx:delegatedCredentialHelper a tx:Capability ;

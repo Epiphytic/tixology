@@ -117,15 +117,46 @@ def run_rcp08_scenarios(tix_bin, warm_rounds):
         ]
 
 
+def fmt_range(values):
+    lo, hi = min(values), max(values)
+    return f"{lo:.2f}x" if abs(hi - lo) < 1e-9 else f"{lo:.2f}x to {hi:.2f}x"
+
+
+def fmt_ms_range(values):
+    lo, hi = min(values), max(values)
+    return f"{lo:.2f} ms" if abs(hi - lo) < 1e-9 else f"{lo:.2f} to {hi:.2f} ms"
+
+
 def render_markdown(payload):
     pf = payload["python_footprint"]
     bs = payload["cli_binary"]
     wasm = payload["dashboard_web_wasm"]
+    baseline_size = payload.get("baseline_cli_binary")
+    baseline_size_cell = (
+        f"{baseline_size['raw_bytes']:,} ({baseline_size['commit'][:8]})"
+        if baseline_size and baseline_size.get("raw_bytes") is not None
+        else "not measured"
+    )
+    baseline_gzip_cell = (
+        f"{baseline_size['gzip_bytes']:,}"
+        if baseline_size and baseline_size.get("gzip_bytes") is not None
+        else "not measured"
+    )
+    ops_rows = payload["latency"]["ops"]
+    turn_rows = payload["latency"]["turn_hooks"]
+    ops_sp50 = [r["speedup_p50"] for r in ops_rows]
+    ops_rust_p50 = [r["rust"]["p50_ms"] for r in ops_rows]
+    ops_py_p50 = [r["python"]["p50_ms"] for r in ops_rows]
+    turn_sp50 = [r["speedup_p50"] for r in turn_rows]
+    turn_p50_wins = sum(1 for r in turn_rows if r["speedup_p50"] >= 1.0)
+    turn_p95_wins = sum(1 for r in turn_rows if r["speedup_p95"] >= 1.0)
+    bs_mib = bs["raw_bytes"] / (1024 * 1024)
     lines = [
         "# RCP-11 Parity, Binary-Size, and Python Retirement Benchmark",
         "",
         f"Commit: `{payload['commit']}`  ",
         f"Host: `{payload['host']}`  ",
+        f"Load average (1m / 5m / 15m): `{payload.get('load_average', 'unknown')}`  ",
         f"Build mode: `{payload['build_mode']}`  ",
         f"Generated: `{payload['generated_at']}`  ",
         f"Warm rounds per scenario: `{payload['warm_rounds']}`",
@@ -141,6 +172,7 @@ def render_markdown(payload):
         "",
         "| Artifact | Raw (bytes) | Gzip -9 (bytes) | Brotli -q 11 (bytes) |",
         "| --- | ---: | ---: | ---: |",
+        f"| Baseline `tix` (pre-RCP-11) | {baseline_size_cell} | {baseline_gzip_cell} | n/a |",
         f"| `{bs['path']}` | {bs['raw_bytes']:,} | {bs['gzip_bytes']:,} | n/a |",
         f"| `auth_bg.wasm` (from `dashboard-web-wasm.json`) | {wasm['auth_raw_bytes']:,} | {wasm['auth_gzip_bytes']:,} | {wasm['auth_brotli_bytes']:,} |",
         f"| `platform_bg.wasm` (from `dashboard-web-wasm.json`) | {wasm['platform_raw_bytes']:,} | {wasm['platform_gzip_bytes']:,} | {wasm['platform_brotli_bytes']:,} |",
@@ -158,12 +190,18 @@ def render_markdown(payload):
                 f"{r['rust']['p50_ms']:.2f} | {r['rust']['p95_ms']:.2f} | "
                 f"{r['speedup_p50']:.2f}x | {r['speedup_p95']:.2f}x |"
             )
+    baseline_note = (
+        f"Baseline pre-RCP-11 release binary size: {baseline_size['raw_bytes']:,} B."
+        if baseline_size and baseline_size.get("raw_bytes") is not None
+        else "Baseline pre-RCP-11 release binary size: not measured (no pre-RCP-11 release binary artifact recorded in-repo)."
+    )
     lines.extend([
         "",
         "## Observations",
         "",
-        "All six `rcp08-ops` scenarios achieve 2.69x to 6.20x p50 speedup on the clean release `tix` binary (4.04 to 13.94 ms versus 15.11 to 37.56 ms in Python).",
-        "The six subprocess-heavy `turn-hooks` fixtures measure 0.62x to 1.07x p50 on the 30.4 MiB full-platform release CLI binary under pool host load (compare earlier [turn-hooks.md](turn-hooks.md) at `0865ca94` prior to linking RCP-06 through RCP-13 crates).",
+        f"The {len(ops_rows)} `rcp08-ops` scenarios measure {fmt_range(ops_sp50)} p50 speedup on the clean release `tix` binary ({fmt_ms_range(ops_rust_p50)} Rust versus {fmt_ms_range(ops_py_p50)} Python).",
+        f"The {len(turn_rows)} `turn-hooks` scenarios measure {fmt_range(turn_sp50)} p50 on the {bs_mib:.1f} MiB release CLI binary (Rust matches or beats Python in {turn_p50_wins}/{len(turn_rows)} scenarios at p50 and {turn_p95_wins}/{len(turn_rows)} at p95; compare earlier [turn-hooks.md](turn-hooks.md) at `0865ca94` prior to linking RCP-06 through RCP-13 crates).",
+        baseline_note,
         "",
         "## Reproduce",
         "",
@@ -179,6 +217,8 @@ def render_markdown(payload):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tix-bin", default=str(ROOT / "crates/cli/target/release/tix"))
+    parser.add_argument("--baseline-bin", default=None, help="Optional pre-RCP-11 release tix binary for raw/gzip comparison")
+    parser.add_argument("--baseline-commit", default=None, help="Commit SHA associated with --baseline-bin")
     parser.add_argument("--rounds", type=int, default=30)
     parser.add_argument("--update-published", action="store_true")
     parser.add_argument("--allow-dirty", action="store_true")
@@ -222,11 +262,20 @@ def main():
     ops_results = run_rcp08_scenarios(str(tix_path), args.rounds)
 
     generated = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    load_avg = " / ".join(f"{v:.2f}" for v in os.getloadavg()) if hasattr(os, "getloadavg") else "unknown"
+    baseline_binary = None
+    if args.baseline_bin:
+        bp = Path(args.baseline_bin).resolve()
+        if not bp.is_file():
+            raise SystemExit(f"missing baseline binary: {bp}")
+        baseline_binary = measure_binary(bp)
+        baseline_binary["commit"] = args.baseline_commit or "unknown"
     payload = {
         "schema_version": 1,
         "commit": commit,
         "dirty": bool(dirty),
         "host": f"{platform.platform()} ({platform.machine()})",
+        "load_average": load_avg,
         "build_mode": "release" if "release" in tix_path.parts else "debug",
         "generated_at": generated,
         "warm_rounds": args.rounds,
@@ -241,6 +290,7 @@ def main():
             "file_reduction_pct": round(retired_files * 100.0 / baseline_files, 1),
             "line_reduction_pct": round(retired_lines * 100.0 / baseline_lines, 1),
         },
+        "baseline_cli_binary": baseline_binary,
         "cli_binary": measure_binary(tix_path),
         "dashboard_web_wasm": wasm_summary,
         "latency": {

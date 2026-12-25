@@ -71,7 +71,8 @@ tx:hourlyDistinctMilestoneWork a tx:Capability ;
         tx:hourlyDistinctMilestoneWorkChange,
         tx:hourlySuccessiveMilestonesChange,
         tx:useCurrentSignedHourlyMilestone ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/install.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py> ;
     tx:partOf tx:hourlyBuildSupervision ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_build_supervision.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_strict_occupancy.py> .
@@ -83,7 +84,8 @@ tx:hourlyEnrolledBuildActivity a tx:Capability ;
         <https://github.com/Epiphytic/tixology/pull/128/files>,
         tx:hourlyEnrolledBuildActivityChange,
         tx:protectHourlyCheckoutRegistration ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/install.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py> ;
     tx:partOf tx:hourlyBuildSupervision ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_strict_occupancy.py> .
 
@@ -97,7 +99,8 @@ tx:hourlyProjectQueueEvidence a tx:Capability ;
         tx:queue,
         tx:readHourlyProjectQueueSummary ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/install.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/observe.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/supervision.py> ;
     tx:partOf tx:hourlyBuildSupervision ;
@@ -112,7 +115,7 @@ tx:hourlyRoleQueueEvidence a tx:Capability ;
     rdfs:seeAlso tx:hourlyProjectQueueEvidence,
         tx:hourlyRecoveryReport,
         tx:hourlyPendingRoleQueueEvidenceChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/c3e15a8e641621822c1590796b4b41820eac4455/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/c3e15a8e641621822c1590796b4b41820eac4455/deploy/hourly-build-check/observe.py>,
         <https://github.com/Epiphytic/tixology/blob/c3e15a8e641621822c1590796b4b41820eac4455/deploy/hourly-build-check/supervision.py> ;
     tx:partOf tx:hourlyBuildSupervision ;
@@ -139,8 +142,9 @@ tx:hourlyVerifierWatchdog a tx:Capability ;
         tx:hourlyVerifierWatchdogUpgradeChange,
         tx:keepOneHourlyVerifierWatchdog ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/supervision.py> ;
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/cron-check.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/supervision.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/watchdog-crontab.py> ;
     tx:partOf tx:hourlyBuildSupervision ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_watchdog.py> .
 
@@ -177,9 +181,9 @@ tx:nativePoolBuilderRoster a tx:Capability ;
         tx:observeScopedBuildActivity,
         tx:recoverExpiredReassignedNativeCheckout ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/builder-roster.patch>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/builder_roster.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-builder-roster.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/builder_roster.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/project-routing-listener.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/slot_capacity.py> ;
     tx:partOf tx:supervisedWorkerLoop ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_builder_roster.py>,
@@ -203,7 +207,7 @@ tx:recoverNativeProviderCapacityHold a tx:Capability ;
         tx:nativePoolProviderCapacityReadbackRecoveryChange,
         tx:nativePoolProviderDenialCaptureChange,
         tx:nativePoolSupervisorTimeoutIncidentChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-provider-capacity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/provider-capacity.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/provider-denial-capture.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/provider_capacity.py> ;
@@ -216,7 +220,7 @@ tx:verifyRetainedNativeHeartbeat a tx:Capability ;
     rdfs:comment "Read initial signed status with the original signing context and binding. Require the exact tix ID and a canonical /task/ path of at most 1024 characters. Compare the path without normalization. If the guardian recovery record has a path, it must agree exactly.\n\nBefore claim resumption, verify the original binding snapshot for the expected signer, tix, claim ID and generation. Require signed status for the original live claimant and generation with at least 60 seconds remaining. Require a successful resumption of that claim, a matching retained binding, and a fresh signed status for the same tix and path with at least 30 seconds remaining. Then keep the canonical path in memory for this recovery. The guardian recovery record stays intact.\n\nEach later signed status read must match the tix ID and the path kept in memory. An invalid or missing path, a moved path or another tix stops recovery. A stale lease, a different claimant or generation, or a binding mismatch stops claim recovery. Provider host admission still requires a path in the guardian recovery record.\n\nSend one heartbeat with a requested duration of 900 seconds. Its 12-second timeout must fit strictly before the signed expiry. The heartbeat command removes TIXOLOGY_LEASE_TOKEN from its child environment so the CLI gets the lease token from the original binding.\n\nOn CLI exit 3 or a heartbeat timeout, check both the original and retained binding snapshots against their saved values. Both must identify the expected signer, tix, claim ID and generation. Read signed status for that tix in the same signing context before another heartbeat. A different heartbeat error stops recovery.\n\nRequire a status object with the exact tix ID and path, claimed state, original claimant and generation, and an integer expiry. The expiry must be at least 25 seconds after the integer read time and strictly later than the prior expiry. The inclusive lower bound is the integer request start time plus 900 seconds minus 5 seconds. The inclusive upper bound is the integer time at which the error was observed plus 900 seconds plus 5 seconds.\n\nThe signed read must finish before the prior expiry. Start a status call only if its 12-second timeout fits strictly before that expiry. After a status timeout, wait 5 seconds and retry only the signed read if both the wait and the next timeout fit strictly before the expiry. A permission error or insufficient proof stops recovery. A verified renewal supplies the deadline for the next hold check.\n\nCompleted status gives no proof of renewal after an uncertain heartbeat. The separate ordinary completion check requires the exact tix, a canonical path through the initial signed scope check or the exact path kept after resumption, and an accepted and settled local outbox. A moved path or another tix prevents successor launch even when the outbox is settled. Detached release and provider host completion retain their applicable receipt and completion checks.\n\nInstall and restore require the exclusive lock on the existing guardian.lock. The installer accepts only the specified original and patched SHA-256 digests of recover-slot.py. The expected patched digest is 7d72d133bcaaeca6310e78db466e3561da9d5c7682f0307ed2632be48b8b191d. The installer checks this digest and compiles the source before replacement. It keeps a private backup outside the pool with the original bytes and mode. Restore checks the current source and the backup before it replaces only recover-slot.py in one atomic operation. A busy guardian, a changed source or an invalid backup prevents replacement. The installer copies no credentials." ;
     rdfs:seeAlso tx:boundHostLeaseRenewal,
         tx:nativePoolRetainedHeartbeatReadbackChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-retained-heartbeat.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retained-heartbeat.patch> ;
     tx:partOf tx:supervisedWorkerLoop ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_retained_heartbeat.py> .
@@ -232,7 +236,7 @@ tx:recoverNativeSlotAfterDetachedSuccessor a tx:Capability ;
         tx:recheckNativePoolDetachedReassignmentBeforeLaunch,
         tx:runExactHeldNativeProvider,
         tx:ordinaryDetachedWorkerHandoff ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-detached-reassignment.py>,
         <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/integrations/native-pool/detached_reassignment.py#L453-L508>,
         <https://github.com/Epiphytic/tixology/blob/aa9f6a956bcea63687db56f5d5a5c9ac7d55b7c6/integrations/agent-turn/scripts/worker_loop.py#L23>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/expired_reassignment.py> ;
@@ -251,7 +255,7 @@ tx:recoverNativeSlotAfterDetachedHold a tx:Capability ;
         tx:nativePoolReviewedReassignmentLoopInitializationChange,
         tx:nativePoolTerminalActivityReattachmentChange,
         tx:reviewHistoricalNativeActivity ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/2b8aece527c0aa492929222bdf5b7fdbd1dac2bb/deploy/native-pool/install-detached-reassignment.py>,
         <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/integrations/native-pool/detached_reassignment.py#L453-L508>,
         <https://github.com/Epiphytic/tixology/blob/158fc53b0f6d78f82e18817bf597f5b73c948554/integrations/agent-turn/scripts/worker_loop.py#L23> ;
     tx:partOf tx:recoverNativeSlotAfterDetachedSuccessor ;
@@ -265,12 +269,14 @@ tx:runExactHeldNativeProvider a tx:Capability ;
     rdfs:comment "Require independent approval for one held recovery. Bind the approval to the original roster slot, isolated destination, predecessor tix, generation, signer, release operation, and canonical scoped CLI. For the alias, also bind the approval to the exact destination Git directory and full signed hold checkpoint. Require a clean checkout at that checkpoint.\n\nUse the existing signed hold and activity checks under the guardian lock. Compare the signed recovery evidence with the approval before creating the paired reservations. Check both reservations again before launch. Require the same one-use admission, current supervisor ancestry and process start, and inherited slot launch lock at the provider entry points.\n\nPin the SHA-256 digests of launch-held.py, held-bin/codex, rollover-held.py, recover-held.py, held_alias_policy.py and held_alias_provider.py. Also pin launch.py, bin/codex, rollover.py, guardian.py, builder_roster.py, detached_reassignment.py, plugin_runtime.py, detached_release.py, expired_reassignment.py, recovery-common.py and provider_capacity.py. Compare launch.py and bin/codex with launcher_sha256 and wrapper_sha256 in the Slot 5 capacity receipt. Compare the shared digests, modes and inodes before and after installation or resumption. Rollback removes the approved alias files and keeps the shared sources and incident records in place.\n\nUse the approved agent-turn tree in the private held-codex-home of the destination slot. Check its source selector, cache and manifest version, and full tree digest. Reject a pending plugin cutover, source changes, unsafe files, and bytecode in the plugin tree. Keep the existing detached archive authorization. Use the existing scoped signing session. Copy no credentials from another slot. The Codex executor must report enabled and trusted hooks from the exact installed plugin, with the approved manifests and hook counts.\n\nCheck the exact plugin transport and scoped signer before consuming admission. The wrapper permits one startup signing probe and one bound signing probe. Confirm the alias startup against the live supervisor and admission before claim wait. If confirmation fails, preserve the reservation and admission for reconciliation.\n\nPermit one new claim and one rollover. For the bound operations, require the exact binding in the private loop and current signed unexpired claim status under the approved signer. Rollover requires the wrapper's one-use record and process-bound pipe. Reject a replay or a different scope. Close the launch lock descriptor in the wrapper before starting Codex. The alias writes no ordinary provider-capacity receipt. Keep the ordinary roster and capacity receipt rules in force.\n\nFor the later shared installation, complete alias rollback first. Wait for signed Slot 5 settlement and supervisor exit. Stop the guardian and all pool supervisors. Reconcile the previous destination attempt. Verify the reviewed preimages of launch.py, bin/codex and rollover.py and the installed agent-launch.py and codex_preflight.py digests. Use the saved installation state to resume or to restore the original bytes and modes with the pool stopped." ;
     rdfs:seeAlso tx:nativePoolHeldProviderExecutorAdmissionChange,
         tx:recoverNativeSlotAfterDetachedSuccessor ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/held_alias_policy.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/deploy/native-pool/install-held-provider-alias.py#L244>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/deploy/native-pool/install-held-provider.py#L153>,
         <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/agent-turn/scripts/codex_preflight.py#L234>,
         <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/agent-turn/scripts/git_activity_capture.py>,
         <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/native-pool/held-provider.patch>,
         <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/native-pool/held_alias_policy.py#L140>,
+        <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/native-pool/held_provider.py#L199>,
         <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/native-pool/recover-held.py#L80> ;
     tx:partOf tx:recoverNativeSlotAfterDetachedHold ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/qa/agent_turn.py>,
@@ -322,7 +328,7 @@ tx:detachedReviewRoleEnrollment a tx:Capability ;
         tx:nativePoolDetachedSubmissionReview ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_detached_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/detached-review-router.patch>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/project-routing-listener.py> ;
     tx:partOf tx:ordinaryDetachedWorkerHandoff ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_installer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_routing.py>,
@@ -366,8 +372,9 @@ tx:nativePoolDetachedSubmissionReview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/detached-review-router.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/detached-reviewer.md>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/detached-reviewer.patch>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reviewer.py> ;
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-detached-reviewer.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reviewer.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/project-routing-listener.py> ;
     tx:partOf tx:nativePoolSubmittedArtifactReview ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_installer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_listener.py>,
@@ -390,7 +397,7 @@ tx:nativePoolObserverSignerRestartability a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/slot_capacity.py> ;
     tx:partOf tx:observeScopedBuildActivity ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/workflow-handoffs.yml>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/preflight-reviewer-registration.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_restartability.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_stop_gate.py> .
 
@@ -401,7 +408,7 @@ tx:nativePoolObserverSweepRollback a tx:Capability ;
         tx:nativePoolSignedSweepChange,
         tx:observeSignedNativeSlotCapacity ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/install_observer_sweep.py> ;
     tx:partOf tx:observeNativePoolSignedReads ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_install.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_layout.py>,
@@ -418,9 +425,11 @@ tx:nativePoolRetainedStructuredReviewAdmission a tx:Capability ;
         tx:nativePoolRetainedClaimantEnrollmentEndorsement,
         tx:nativePoolRetainedStructuredReviewAdmissionChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-retained-admission.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/retained-admission.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/retained-admission.patch> ;
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/retained-admission.patch>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/project-routing-listener.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retained_admission.py> ;
     tx:partOf tx:nativePoolSubmittedArtifactReview ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/retained_claimant_endorsement.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_retained_admission.py>,
@@ -436,12 +445,12 @@ tx:observeCoordinatorReservedNativeSlot a tx:Capability ;
         tx:observeNativeBoundHostLiveness,
         tx:observeRetainedNativeCheckoutHost,
         tx:recoverExactClaimBinding ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/monitor-roster.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/monitor.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/slot_capacity.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/slot2_qualification.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/073f5422c335bacf66bf237b346c4564f6830d84/integrations/native-pool/slot2_qualification.py#L290-L429> ;
     tx:partOf tx:observeSignedNativeSlotCapacity ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_monitor_install.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_slot_capacity.py>,
@@ -455,7 +464,8 @@ tx:qualifySlotTwoReservedAdmission a tx:Capability ;
         tx:recoverExactClaimBinding,
         tx:slotTwoSupervisedExactOperatorChange,
         tx:slotTwoReservedAdmissionQualificationChange ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/slot2_qualification.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/073f5422c335bacf66bf237b346c4564f6830d84/integrations/native-pool/slot2_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/073f5422c335bacf66bf237b346c4564f6830d84/integrations/native-pool/slot2_operator.py>,
         <https://github.com/Epiphytic/tixology/blob/073f5422c335bacf66bf237b346c4564f6830d84/integrations/native-pool/README.md#supervise-one-exact-pilot> ;
     tx:partOf tx:observeCoordinatorReservedNativeSlot ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/073f5422c335bacf66bf237b346c4564f6830d84/qa/test_native_pool_slot2_qualification.py>,
@@ -489,9 +499,9 @@ tx:nativePoolSubmittedArtifactReview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/review-artifact.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/reviewer-registration.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reviewer.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/review_artifact.py> ;
     tx:partOf tx:claimantArtifactReviewReadiness ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/preflight-review-artifact.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_listener.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_review_artifact.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_reviewer_registration.py> .
@@ -504,9 +514,10 @@ tx:observeNativePoolSignedReads a tx:Capability ;
         tx:nativePoolSignedSweepChange,
         tx:observeScopedNativeQueueEligibility ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/install_observer_sweep.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep-roster.patch>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep.patch> ;
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep.patch>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer_sweep.py> ;
     tx:partOf tx:observeSignedNativeSlotCapacity ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_install.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_sweep.py> .
@@ -539,7 +550,7 @@ tx:nativePoolImplementationReviewerRegistration a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/reviewer-registration.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/reviewer_registration.py> ;
     tx:partOf tx:observeScopedBuildActivity ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/preflight-reviewer-registration.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_restartability.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_reviewer_registration.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_reviewer_restart.py> .
@@ -582,17 +593,18 @@ tx:observeRetainedNativeCheckoutHost a tx:Capability ;
         tx:nativePoolExpiredReassignedCheckoutChange,
         tx:recoverExpiredReassignedNativeCheckout,
         tx:supervisedWorkerLoop ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/install.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/expired-reassignment.patch> ;
     tx:partOf tx:observeNativeBoundHostLiveness ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_retained_checkout.py> .
 
 tx:observeScopedBuildActivity a tx:Capability ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retrospective_measure.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_retrospective_measure.py> ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retrospective_review.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_retrospective_review.py> ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retrospective_history.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_retrospective_history.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/retrospective_hosts.py> ;
     rdfs:label "Observe live and historical build work and review handoffs" ;
@@ -617,9 +629,9 @@ tx:observeScopedBuildActivity a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_reviewer_restart.py> .
 
 tx:hourlyBuildSupervision a tx:Capability ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/retrospective_report.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_retrospective_report.py> ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/retrospective_wake.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_retrospective_wake.py> ;
     rdfs:label "Hourly supervision of native build work" ;
     rdfs:comment "Report scheduler health separately from manual runs and selected findings. Recheck live access and filter by review time and current phase. Show history gaps, decisions, call costs and adoption outcomes in text or JSON. Retain fixes beyond the observation window. Use the latest listed fix unless an explicit decision overrides it. Preserve authorized ticket links when phase filtering omits a partial comparison. Withhold net token estimates when usage or samples are incomplete. A separate optional job refreshes the private snapshot and records errors on failure.\n\nA separate opt-in retrospective wake scans completed tickets. Skip titles starting with [tix-retrospective] on scheduled scans to avoid reviewing generated improvements. Default to ten tickets per hourly batch, a thirty-day lookback and eight reviewer calls per UTC day. Treat CLI timeouts and the 270-second collection deadline as read_failed gaps. Keep manual backfill independent of the scheduled cursor. Share the call budget, reserve before invoking the model and save validated answers for resumption. Dry runs preview coverage without model calls or cursor changes.\n\nAn independent launchd wake checks blockers every ten minutes in the logged-in session. Keep the hourly build check separate.\n\nAn unreadable or locked SQLite handoff journal leaves the affected slot unverified. The observer records the error class and continues checking other slots. A completed settlement requires signed evidence.\n\nThe check records verified pending role work separately from role verification failures. Either issue keeps the check unresolved. The builder productivity count uses only evidence from builder slots.\n\nThe check keeps pre-recovery and post-recovery summaries. For each productive slot, the result records the tix, claimant, generation, lease expiry, host process ID and start time, operation and command time. It does not record the claim ID. The result has a verification version. A result from an earlier version starts a new check. A manual observation uses the same lock as the hourly check. It reads the recovery report for the repository with the recovery run ID. It reads the recovery report for each other checkout from the recovery start time, because a running worker can have an earlier run ID. The summary counts unresolved and repeated recovered failures. More than one active binding in a slot is a duplicate claim. It records unresolved conditions. The retry delays are 5, 15, 30 and then at most 60 minutes. One check at a time can run the recovery operator. The native pool controls claims, worker start and handoff.\n\nThe check reads signed release evidence for the old claim even after the tix is completed. The receipt must match the tix, signer, claim ID and claim generation. If the retained binding has an armed handoff, the receipt must also match its operation ID and revision. Signed status for the same tix can show that a different claim generation has an active lease. This evidence can resolve a claim or lease issue. A completion in the signed effective revision of the same tix can resolve an earlier claim or handoff issue. The completion must identify the claim generation and its signer.\n\nThe check uses the eligible work visible to the scoped roles. It identifies idle queues and blocks that need a human decision. It also identifies missing evidence, duplicate claims and claims without a live host. It starts the recovery operator through the existing coordinator entry point. Then it reads the current state again. Recovery is complete only when a new observation shows productive work, a matching signed handoff receipt or a signed terminal result. A productive replacement claim for the same tix can clear an expired claim. Its host must start after the problem started. Progress on a different tix does not resolve the problem.\n\nThe configured builder capacity sets the slots. The default capacity is 3. The check observes a configured slot also before its directory exists. Each configured slot must have one row. A productive pool result requires productive work in each configured slot. Each productive slot must have its own live host process and its own signed tix. An idle slot, a human block or a missing slot is a shortfall while another slot has work. A slot with a pending review is a shortfall unless the check verifies the test for the current signed milestone assignment. On the five-slot roster, the held provider alias in physical Slot 6 can supply work evidence only for logical Slot 3. A shortfall keeps the result unresolved and starts a recovery attempt. An idle pool needs a current signed queue summary for the full project. An unresolved claim or handoff can require recovery even when the queue is complete.\n\nThe hourly build check compares signed tix status with local worker data. The project, scope, owner and claim generation must agree with signed data. The lease must have at least 45 seconds before expiry. The process start identity, process ancestry and tix binding must agree with local records. Each work event must be in the last 20 minutes and after the host process start. A work event is a completed or failed build, test or diagnostic command item in the transcript of the live host. The command must run in the slot worktree or in a registered checkout for the current claim. The command output must show the operation. A work event can also be a signed file change action for the same run, worktree, claim generation and signer. The check finds the transcript from the open files of the host. If that fails, it uses the thread marker in the slot event output and the start time and directory of that session. Lease renewal, status polling, version and help output, compound commands and declined commands do not show work.\n\nThe hourly check, manual observation and installer use the same lock. A separate process keeps the lock while the operator runs, even if the hourly check stops. The operator starts with the lock file descriptor closed. Background processes from the operator cannot keep the lock open after the operator exits." ;
@@ -629,7 +641,9 @@ tx:hourlyBuildSupervision a tx:Capability ;
         tx:phasedCoordinatorGuidance,
         tx:supervisedWorkerLoop ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/check.sh>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/cron-check.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/install.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/observe.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/supervision.py> ;
     tx:partOf tx:agentWorkflows ;
@@ -645,7 +659,8 @@ tx:hourlyHeldProviderAliasActivity a tx:Capability ;
     rdfs:seeAlso tx:hourlyEnrolledBuildActivity,
         tx:hourlyHeldProviderAliasActivityChange,
         tx:runExactHeldNativeProvider ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/80a6864b85eb7a652cc141b1755d736c6100fb13/deploy/hourly-build-check/install.py>,
+        <https://github.com/Epiphytic/tixology/blob/80a6864b85eb7a652cc141b1755d736c6100fb13/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/80a6864b85eb7a652cc141b1755d736c6100fb13/deploy/hourly-build-check/supervision.py>,
         <https://github.com/Epiphytic/tixology/blob/6a5aeeaba50dfe60a66f2cf33b519794a8bbe51d/integrations/native-pool/held_alias_policy.py> ;
     tx:partOf tx:hourlyBuildSupervision ;
@@ -694,7 +709,7 @@ tx:observeNativeDetachedReservation a tx:Capability ;
         tx:recoverNativeSlotAfterDetachedHold,
         tx:recoverNativeSlotAfterDetachedSuccessor ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep-roster.patch>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer_sweep.py> ;
     tx:partOf tx:observeSignedNativeSlotCapacity ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_sweep.py> .
 
@@ -711,7 +726,7 @@ tx:recoverExpiredReassignedNativeCheckout a tx:Capability ;
         tx:nativePoolRolloverReleaseReceipt,
         tx:observeNativeBoundHostLiveness,
         tx:ordinaryDetachedWorkerHandoff ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-detached-reassignment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/expired-reassignment.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/expired_reassignment.py>,
         <https://github.com/Epiphytic/tixology/blob/8e41cf2e422dd82b7f73aed3f7d711360f1ee69a/integrations/native-pool/detached_reassignment.py#L453-L508> ;
@@ -886,7 +901,7 @@ tx:reviewHistoricalNativeActivity a tx:Capability ;
     tx:partOf tx:boundHostActivity ;
     rdfs:seeAlso tx:recoverNativeSlotAfterDetachedHold, tx:historicalNativeActivityReviewChange,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/historical-activity-review.md> ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/historical_activity_review.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_historical_activity_review.py> .
 
 tx:nativePoolQuickStart a tx:Capability ;

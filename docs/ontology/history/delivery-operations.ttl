@@ -929,10 +929,10 @@ tx:useCfForOnboarding a tx:Decision ;
         tx:siteSetup ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/credentials.md>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/cloudflare/credentials.py>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/cloudflare/discovery.py>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/cloudflare/tests/test_credentials.py>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/cloudflare/tests/test_discover.py> ;
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/credentials.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_credentials.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_discover.py> ;
     tx:recordedIn tx:devWorkerRelease ;
     tx:supersedes tx:onboardDeploymentCredentials .
 
@@ -5313,11 +5313,11 @@ tx:mci09ReleasePublishConversionChange a tx:PullRequest ;
     tx:verification "statement tests 13/13 OK; test_publish_migration.py 16/16 OK; .github/scripts suites 92/92 OK; qa/installer.sh OK; publish_profile.py verify-conversion OK (source 26d39c383fb0820317fddb1bf061c8f77072163ef6d09f3850341174b2d0ced7, digest bf080407ba94b0db69b27661b0bf3496e7a8933463a6519cc794afe2a1645047, active false, rendered j7r0 and j10r0); qa/ci_migration_publish_hosts.py passed on SQLite (stage_assets 106.7 ms, tix_ci_checks 4687.1 ms, archive_and_export 1454.8 ms, publish_with_recovery 221.2 ms, verify_and_install 464.3 ms) and local workerd (stage_assets 101.0 ms, tix_ci_checks 1098.1 ms, archive_and_export 562.7 ms, publish_with_recovery 216.7 ms, verify_and_install 448.0 ms)." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/release/statement.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/release/test_statement.py>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/.github/scripts/tix_release_publish.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_release_publish.py>,
         <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/docs/ci-migration/publish_profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/publish_profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/publish.md>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/docs/ci-migration/test_publish_migration.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_publish_migration.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_migration_publish_hosts.py> .
 
 tx:bindNativeReleaseProvenanceLayers a tx:Decision ;
@@ -5325,7 +5325,7 @@ tx:bindNativeReleaseProvenanceLayers a tx:Decision ;
     rdfs:comment "Keep private Tix CI DSSE receipts and ASSET_DIGEST logs in immutable archive/original committed before any public export, expose only canonical Ed25519-signed statement.json on the public release, and sign annotated Git tags with SSH namespace git so public consumers verify identical repository, tag, commit, and asset digests without access to private records." ;
     tx:recordedIn tx:mci09ReleasePublishConversionChange ;
     tx:affects tx:cliReleasePublication ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/.github/scripts/tix_release_publish.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_release_publish.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/release/statement.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/publish.md> .
 
@@ -5335,7 +5335,7 @@ tx:preserveHistoricalActionsInstallerTrust a tx:Decision ;
     tx:recordedIn tx:mci09ReleasePublishConversionChange ;
     tx:affects tx:cliInstaller ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/docs/ci-migration/test_publish_migration.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_publish_migration.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/publish.md> .
 
 tx:avoidRuntimeGithubAttestationBridge a tx:Decision ;

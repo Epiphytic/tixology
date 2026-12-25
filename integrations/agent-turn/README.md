@@ -391,12 +391,12 @@ read-only and can track these same proposal IDs.
 ## Prepare a candidate after the target branch changes
 
 Run the ontology merge preview from the repository checkout. Use Git 2.38 or
-later and an interpreter with the RDFLib dependency from the script metadata.
-Supply the full commit ID of the current target branch and the full commit ID
-of the reviewed head.
+later and the built `tix` CLI (`tix ontology merge-preview`, implemented in
+`crates/ontology-ops`). Supply the full commit ID of the current target branch
+and the full commit ID of the reviewed head.
 
 ```sh
-uv run integrations/agent-turn/scripts/ontology-merge-preview.py "$base" "$reviewed_head"
+tix ontology merge-preview "$base" "$reviewed_head"
 ```
 
 The preview uses a temporary Git index for a history root conflict. It reads

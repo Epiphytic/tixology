@@ -11,14 +11,15 @@ This design builds directly on commit `0890262254ee75326bd3cd847255fb1b216b4a2e`
 - PR #789 (`0890262254ee75326bd3cd847255fb1b216b4a2e`) added comparative search benchmarks, bounded privacy-safe telemetry, and the self-stopping search improver agent configured by `.tixology/code-search.json`.
 
 The complete audit of all **210** tracked non-QA Python files (**63,604** lines) is in [python-migration-inventory.md](python-migration-inventory.md) and [python-migration-inventory.json](python-migration-inventory.json).
-In `RCP-11`, **80** migrated runtime and superseded test scripts (**28,739** lines, 45.2% reduction) were retired, leaving **130** justified files (**34,865** lines) for active CI workflows, `deploy.sh`/`setup.sh` compatibility, the embedded Codex release selector, active `agent-turn@tixology` hooks, and differential parity checks.
+In `RCP-11`, **1** Python script with verified full Rust CLI parity (`integrations/agent-turn/scripts/ontology-merge-preview.py`, **153** lines, replaced by `tix ontology merge-preview` with `qa/test_ontology_merge_preview.py` passing 9/9 verbatim) was retired, leaving **209** tracked non-QA Python files (**63,451** lines).
+The remaining un-migrated subsystems were preserved and tracked for full Rust CLI parity and future retirement in phase `python-cli-parity-retirement` (`p=90`, gated on `RCP-12`: `pcr-01-release-shadow-ci-cli`, `pcr-02-actions-converter-cli`, `pcr-03-native-pool-hourly-cli`, `pcr-04-cloud-sandbox-cli-wrappers`).
 
 | Classification | Baseline (`08902622`) | Remaining (`RCP-11`) | Migration target |
 | --- | ---: | ---: | --- |
-| `modular-rust-crate` | 139 | 89 | Native Rust crates behind thin CLI entrypoints (remaining files back live CI, hooks, deploy, or parity checks) |
-| `wasm-shared-crate` | 7 | 6 | Pure crates compiled for native CLI and `crates/dashboard-web` (native host IO split to Layer 2) |
+| `modular-rust-crate` | 139 | 138 | Native Rust crates behind thin CLI entrypoints (remaining files back live CI, hooks, deploy, runbooks, QA suites, or await `pcr-01`..`pcr-04` parity) |
+| `wasm-shared-crate` | 7 | 7 | Pure crates compiled for native CLI and `crates/dashboard-web` (native host IO split to Layer 2) |
 | `external-schema-config` | 0 | 0 | Pure versioned JSON or TOML schema data (no Python file is data-only; executable files pair schemas under `modular-rust-crate`) |
-| `test-only-harness` | 64 | 35 | Tests, fixtures, vector generators, and offline checks (never production runtime) |
+| `test-only-harness` | 64 | 64 | Tests, fixtures, vector generators, and offline checks (never production runtime) |
 
 The planned phase definitions live in [rust-cli-platform-phase.json](../plans/rust-cli-platform-phase.json) (which covers `RCP-01`..`RCP-12`); `RCP-13` is tracked separately as ticket `plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33`.
 `RCP-01` ratifies this architecture only. `RCP-02` through `RCP-13` implement and ship each layer.
@@ -384,7 +385,7 @@ qa/
 | `RCP-08` | CI, ontology, and pool ops | `crates/ci-ops`, `crates/ontology-ops`, `crates/pool-ops`, bridge plugins | Merged |
 | `RCP-09` | Web UI WASM integration | `platform_bg.wasm` in `crates/dashboard-web`, bundle budgets, CLI parity tests | Merged |
 | `RCP-10` | Plugin docs and skills | Authoring guide, `plugins/_template/`, `SKILL.md` for every harness, cloud, sandbox, and bridge plugin | Merged (`#800`) |
-| `RCP-11` | Retirement and benchmarks | Retire 80 migrated Python scripts (28,739 lines), document crate/plugin ownership convention, record before/after parity & binary-size benchmarks | This change |
+| `RCP-11` | Retirement and benchmarks | Retire verified `ontology-merge-preview.py` (153 lines, 9/9 `tix ontology merge-preview` parity), retain un-migrated subsystems under `pcr-01`..`pcr-04`, document crate/plugin ownership convention, record clean parity & binary-size benchmarks | This change |
 | `RCP-12` | Final ontology and Lean audit | Full reconciliation across ontology, crates, schemas, plugins, skills, and Lean proofs | Planned |
 | `RCP-13` | Unified reviewer listener | Configurable review listener in `crates/ci-ops` (`plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33`), deterministic signed verdicts and metadata | Merged (`#799`) |
 

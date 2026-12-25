@@ -260,7 +260,10 @@ fn live_workspace_search_finds_repo_modules_and_tracks_dirty_edits() {
         ),
         ("crates/agentd", "crates/agentd/"),
         ("crates/agent-supervisor", "crates/agent-supervisor/"),
-        ("release.rs", "crates/ci-ops/src/release.rs"),
+        (
+            "tix_release_prepare.py",
+            ".github/scripts/tix_release_prepare.py",
+        ),
         ("ontology code search", "repository-ontologies.ttl"),
     ];
     for (query, expected_path_fragment) in cases {

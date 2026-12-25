@@ -17,7 +17,7 @@ tx:nativePoolExpirySourceUpgradeChange a tx:PullRequest ;
         tx:repositoryOntologies,
         tx:settleAcknowledgedSelectorArchive ;
     tx:evidence commit:3bc04e09cdbfb78359e65b4bead4082a6ef6ab28,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/install-detached-reassignment.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-detached-reassignment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md> ;
     tx:follows tx:nativePoolAcknowledgedArchiveReassignmentChange,
         tx:nativePoolArchiveFixtureExpectedSignerChange ;
@@ -154,7 +154,7 @@ tx:checkDetachedReservationBeforeNativeWake a tx:Decision ;
     tx:affects tx:observeNativeDetachedReservation,
         tx:observeSignedNativeSlotCapacity ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep-roster.patch>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/native-pool/observer_sweep.py> ;
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer_sweep.py> ;
     tx:recordedIn tx:nativePoolDetachedReservationWakeChange .
 
 tx:history tx:includes tx:hourlyPendingRoleQueueEvidenceChange .
@@ -599,7 +599,7 @@ tx:confirmNativePoolReadOutageRecovery a tx:Decision ;
     rdfs:label "Confirm recovery of each signed read operation" ;
     rdfs:comment "Keep the first failure time and any active outage until two successive attempted reads for that tix and operation succeed. A deferral does not change the count. A later failure requires a new outage interval after recovery." ;
     tx:affects tx:observeNativePoolSignedReads ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/native-pool/observer_sweep.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer_sweep.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_sweep.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signed-sweep-starvation-20261209/turns?after=1566> ;
     tx:recordedIn tx:nativePoolSignedSweepChange ;
@@ -627,7 +627,7 @@ tx:guardNativePoolObserverSweepRollback a tx:Decision ;
     rdfs:label "Check the recorded source files before sweep rollback" ;
     rdfs:comment "Compare all sweep source files with the state recorded by the installer before a rollback replaces a file. Use the rollback procedures for later source changes first." ;
     tx:affects tx:nativePoolObserverSweepRollback ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/native-pool/install_observer_sweep.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/install_observer_sweep.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_install.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signed-sweep-starvation-20261209/turns?after=1545> ;
     tx:recordedIn tx:nativePoolSignedSweepChange .
@@ -715,7 +715,7 @@ tx:keepFiveSlotRoutingDuringDetachedReviewInstall a tx:Decision ;
     tx:affects tx:detachedReviewRoleEnrollment,
         tx:nativePoolDetachedSubmissionReview ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/detached-review-router.patch>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/install-detached-reviewer.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-detached-reviewer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_installer.py> ;
     tx:recordedIn tx:nativePoolDetachedReviewInstallerCompatibilityChange .
 
@@ -748,8 +748,8 @@ tx:keepOneHourlyVerifierWatchdog a tx:Decision ;
     rdfs:label "Use the existing watchdog and the existing launchd job" ;
     rdfs:comment "Change only the frequency of the existing watchdog entry. Keep the retry time from the hourly build check. The watchdog uses launchctl kickstart without the -k option." ;
     tx:affects tx:hourlyVerifierWatchdog ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/cron-check.py>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/watchdog-crontab.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/cron-check.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/watchdog-crontab.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_watchdog.py> ;
     tx:recordedIn tx:hourlyVerifierWatchdogUpgradeChange .
 
@@ -811,7 +811,7 @@ tx:nativePoolFiveBuilderEnrollmentChange a tx:PullRequest ;
         tx:repositoryOntologies,
         tx:supervisedWorkerLoop ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/builder-roster.patch>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/install-builder-roster.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-builder-roster.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/builder_roster.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_builder_roster.py>,
         commit:9f17c012870f2edcdea4e68878a4a0bedc495ce8,
@@ -944,7 +944,7 @@ tx:protectHourlyCheckoutRegistration a tx:Decision ;
     tx:affects tx:hourlyBuildSupervision,
         tx:hourlyEnrolledBuildActivity ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/native_pool.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_strict_occupancy.py>,
         commit:4d1e6277de3cdce65ba97c403cfafc325ce7f476,
         commit:78873de9094ba5f158a7643a07cf42b1b96d042e,
@@ -993,7 +993,7 @@ tx:readHourlyProjectQueueSummary a tx:Decision ;
     tx:affects tx:hourlyBuildSupervision,
         tx:hourlyProjectQueueEvidence ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/87a12f80c4c503cda4151672b512adbe39ad8615/qa/tests/task_queue_summary.rs>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/native_pool.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/supervision.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_queue_summary.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_strict_occupancy.py> ;
@@ -1096,7 +1096,7 @@ tx:requireCurrentSignedReleaseForDetachedRoleEnrollment a tx:Decision ;
     rdfs:comment "Use the signed release receipt for the original claim. Compare it with the current detached review record before the listener issues a grant. Use the existing exact leaf scope and the existing reviewer and operations grant actions. Keep the same grant IDs for a retry." ;
     tx:affects tx:detachedReviewRoleEnrollment,
         tx:ordinaryDetachedWorkerHandoff ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/native-pool/project-routing-listener.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/project-routing-listener.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_routing.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-capacity-retained-review-claims/turns?after=918> ;
     tx:recordedIn tx:detachedReviewRoleEnrollmentChange .
@@ -1106,7 +1106,7 @@ tx:requireExactCoordinatorAdmissionForRetainedReview a tx:Decision ;
     rdfs:comment "Use the latest signed coordinator approval of the exact admission digest on the original task leaf. Require the original claimant to confirm the same digest if the approved source grant covers an ancestor. Compare the installed package with the reviewed Git source. Bind the two scoped roles to the admission and check signed currentness before grant issuance, review and settlement." ;
     tx:affects tx:claimantArtifactReviewReadiness,
         tx:nativePoolRetainedStructuredReviewAdmission ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/native-pool/retained_admission.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retained_admission.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_retained_admission.py>,
         commit:6d25ad4ba29a7952ce0de5f23a0ef5020cf12cec,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-retained-structured-review-admission/turns?after=1571>,
@@ -1223,7 +1223,7 @@ tx:useCurrentSignedHourlyMilestone a tx:Decision ;
     rdfs:comment "Connect each successor to the signed sequence of the preceding assignment. Keep one chain for the current readiness. Keep the live claim, host and test evidence checks. The latest assignment supplies the test digest. Earlier digests cannot supply evidence after a successor." ;
     tx:affects tx:hourlyBuildSupervision,
         tx:hourlyDistinctMilestoneWork ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/native_pool.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_strict_occupancy.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/native-build-pool/turns?after=1413> ;
     tx:recordedIn tx:hourlySuccessiveMilestonesChange .
@@ -1233,7 +1233,7 @@ tx:useEnrolledCheckoutEvidenceForNativeHostObservation a tx:Decision ;
     rdfs:comment "The hourly observer and guardian use the same retained host check. The check matches signed claim status and enrolled checkout with the existing host receipt and live processes." ;
     tx:affects tx:observeRetainedNativeCheckoutHost,
         tx:supervisedWorkerLoop ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/native_pool.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/expired-reassignment.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_retained_checkout.py> ;
     tx:recordedIn tx:nativePoolExpiredReassignedCheckoutChange .
@@ -1254,7 +1254,7 @@ tx:useRegisteredRouteForDetachedSubmissionReview a tx:Decision ;
     tx:affects tx:detachedReviewRoleEnrollment,
         tx:nativePoolDetachedSubmissionReview ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reviewer.py>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/native-pool/project-routing-listener.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/project-routing-listener.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_listener.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_routing.py> ;
     tx:recordedIn tx:nativePoolDetachedSubmissionReviewChange .
@@ -1334,7 +1334,7 @@ tx:countCompletedHostCommands a tx:Decision ;
     rdfs:label "Count only completed work commands from the live host as work" ;
     rdfs:comment "A tool call request does not show that a command ran. Use a completed or failed build, test or diagnostic command item with an exit code, the slot worktree and output that shows the operation. Exclude lease renewal, status polling, version, help, compound and declined commands." ;
     tx:affects tx:hourlyBuildSupervision ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/native_pool.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_build_supervision.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_strict_occupancy.py> ;
     tx:recordedIn tx:hourlyBuildSupervisionChange .
@@ -1395,7 +1395,7 @@ tx:detectNativePoolReadOutageByOperation a tx:Decision ;
     rdfs:comment "Use a status or comments read failure at least 180 seconds after the first failure for the same tix and operation. Preserve the check through sweep deferrals. Reset it after a successful read for that operation." ;
     tx:affects tx:observeNativePoolSignedReads ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep.patch>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/native-pool/observer_sweep.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer_sweep.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_sweep.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-observer-signed-sweep-starvation-20261209/turns?after=1544> ;
     tx:recordedIn tx:nativePoolSignedSweepChange ;
@@ -1416,7 +1416,7 @@ tx:hourlyDistinctMilestoneWorkChange a tx:PullRequest ;
     tx:affects tx:hourlyBuildSupervision,
         tx:hourlyDistinctMilestoneWork ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/native_pool.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_build_supervision.py>,
@@ -1452,8 +1452,8 @@ tx:hourlyProjectQueueSummaryChange a tx:PullRequest ;
         tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/87a12f80c4c503cda4151672b512adbe39ad8615/qa/tests/task_queue_summary.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/install.py>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/native_pool.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/install.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/observe.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/supervision.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
@@ -1524,8 +1524,8 @@ tx:hourlySuccessiveMilestonesChange a tx:PullRequest ;
     tx:affects tx:hourlyBuildSupervision,
         tx:hourlyDistinctMilestoneWork,
         tx:repositoryOntologies ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/install.py>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/native_pool.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/install.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_strict_occupancy.py>,
@@ -1560,8 +1560,8 @@ tx:hourlyVerifierWatchdogUpgradeChange a tx:PullRequest ;
         tx:hourlyVerifierWatchdog,
         tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/cron-check.py>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/watchdog-crontab.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/cron-check.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/watchdog-crontab.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_watchdog.py>,
@@ -1596,7 +1596,7 @@ tx:nativePoolCoordinatorReservationObservationChange a tx:PullRequest ;
         tx:observeNativeBoundHostLiveness,
         tx:observeSignedNativeSlotCapacity,
         tx:repositoryOntologies ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/native_pool.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md>,
@@ -1641,7 +1641,7 @@ tx:nativePoolDetachedReviewInstallerCompatibilityChange a tx:Change ;
         tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/detached-review-legacy-import.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/detached-review-router.patch>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/install-detached-reviewer.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-detached-reviewer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_installer.py>,
@@ -1666,7 +1666,7 @@ tx:nativePoolDetachedSuccessorRecoveryChange a tx:PullRequest ;
     tx:affects tx:recoverExpiredReassignedNativeCheckout,
         tx:recoverNativeSlotAfterDetachedSuccessor,
         tx:repositoryOntologies ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/install-detached-reassignment.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-detached-reassignment.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reassignment.py>,
@@ -1748,7 +1748,7 @@ tx:nativePoolRetainedClaimantEnrollmentEndorsement a tx:Change ;
         tx:nativePoolSubmittedArtifactReview,
         tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/native-pool/retained_admission.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retained_admission.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/retained_claimant_endorsement.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_retained_admission.py>,
         commit:d9112cbb94ae6a560f07b9fff261440d70b55cba,
@@ -1770,7 +1770,7 @@ tx:nativePoolReviewerRestartExitProbeChange a tx:Change ;
     tx:affects tx:nativePoolImplementationReviewerRegistration,
         tx:observeScopedBuildActivity,
         tx:repositoryOntologies ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/preflight-reviewer-registration.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/preflight-reviewer-registration.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/reviewer_registration.py>,
@@ -1799,7 +1799,7 @@ tx:nativePoolTixProposalRecheckChange a tx:Change ;
         tx:repositoryOntologies,
         tx:reviewedProposals ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/enroll-monitor.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/enroll-monitor.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/reviewer-intake.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
@@ -1830,7 +1830,7 @@ tx:requireEveryConfiguredSeat a tx:Decision ;
     rdfs:comment "One productive slot does not show that the pool is full. Keep a partly filled pool unresolved and retry recovery. Accept an idle pool only after signed readback shows that the full task root is completed." ;
     tx:affects tx:hourlyBuildSupervision,
         tx:lostTixInvestigation ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/native_pool.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/supervision.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_strict_occupancy.py> ;
     tx:recordedIn tx:hourlyBuildSupervisionChange .
@@ -1903,7 +1903,7 @@ tx:nativePoolDetachedReviewTestIsolationChange a tx:Change ;
         tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/detached-review-isolation.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/detached-reviewer.md>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/install-detached-reviewer.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-detached-reviewer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reviewer.py>,
@@ -2007,7 +2007,7 @@ tx:nativePoolProviderCapacityReadbackRecoveryChange a tx:PullRequest ;
         tx:repositoryOntologies,
         tx:supervisedWorkerLoop ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/7b8b7f4f8c0054c6f47794bb2b59f2aa2c2b0746/qa/test_native_pool_provider_install.py>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/install-provider-capacity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-provider-capacity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/provider-capacity.patch>,
@@ -2047,12 +2047,12 @@ tx:nativePoolSubmittedArtifactReviewChange a tx:PullRequest ;
         tx:lostTixInvestigation,
         tx:nativePoolSubmittedArtifactReview,
         tx:repositoryOntologies ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/preflight-review-artifact.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/preflight-review-artifact.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/review-artifact.md>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/review-artifact.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/native-pool/review_artifact.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/review_artifact.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_review_artifact.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
         commit:0dcb0c64d7a7a9a725aa3df3e48ca8c4bd02b20d,
@@ -2222,8 +2222,8 @@ tx:hourlyEnrolledBuildActivityChange a tx:PullRequest ;
     tx:affects tx:hourlyBuildSupervision,
         tx:hourlyEnrolledBuildActivity,
         tx:repositoryOntologies ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/install.py>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/native_pool.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/install.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_strict_occupancy.py>,
@@ -2358,13 +2358,13 @@ tx:nativePoolRetainedStructuredReviewAdmissionChange a tx:PullRequest ;
         tx:nativePoolSubmittedArtifactReview,
         tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/watch.rs>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/install-retained-admission.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-retained-admission.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/retained-admission.md>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/retained-admission.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/native-pool/project-routing-listener.py>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/native-pool/retained_admission.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/project-routing-listener.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/retained_admission.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_retained_admission.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_routing.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/claimed_revisions.rs>,
@@ -2432,9 +2432,9 @@ tx:nativePoolSignedSweepChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/native-pool/install_observer_sweep.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/install_observer_sweep.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep.patch>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/native-pool/observer_sweep.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer_sweep.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_install.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_layout.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_sweep.py>,
@@ -2669,11 +2669,11 @@ tx:nativePoolDetachedSubmissionReviewChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/09f5325b11aef833cc337502f7c96eccddae9086/qa/test_native_pool_detached_installer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/detached-reviewer.md>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/detached-reviewer.patch>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/install-detached-reviewer.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-detached-reviewer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reviewer.py>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/native-pool/project-routing-listener.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/project-routing-listener.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_listener.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_routing.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs>,
@@ -2758,8 +2758,8 @@ tx:nativePoolExpiredReassignedCheckoutChange a tx:PullRequest ;
         tx:supervisedWorkerLoop ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/d90be6134c39701e18cef13a5bd4e59b86fdfc75/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/f48fbc4f09055516b53ac48e013b890c13327d94/integrations/native-pool/retained-checkout-observer.patch>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/install.py>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/native_pool.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/install.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/expired-reassignment.patch>,
@@ -2816,7 +2816,7 @@ tx:detachedReviewRoleEnrollmentChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/authority.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/native-pool/project-routing-listener.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/project-routing-listener.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_routing.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/grant_replay.rs>,
@@ -2866,8 +2866,8 @@ tx:hourlyBuildSupervisionChange a tx:PullRequest ;
         tx:lostTixInvestigation,
         tx:repositoryOntologies,
         tx:verification ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/install.py>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/hourly-build-check/native_pool.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/install.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/native_pool.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/observe.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/supervision.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
@@ -2910,7 +2910,7 @@ tx:nativePoolImplementationReviewerRegistrationChange a tx:PullRequest ;
         tx:observeScopedBuildActivity,
         tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-reviewer-registration.py>,
-        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/preflight-reviewer-registration.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/preflight-reviewer-registration.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/reviewer-registration.md>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/reviewer-registration.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
@@ -3455,7 +3455,7 @@ tx:reviewHistoricalNonDeliveryWithoutReattachment a tx:Decision ;
     rdfs:comment "Pin the approved evidence envelope and original outbox digest. Compare the accepted records with authenticated evidence and preserve all original delivery states. Keep the runtime claim and reattachment rules in force." ;
     tx:recordedIn tx:historicalNativeActivityReviewChange ;
     tx:affects tx:reviewHistoricalNativeActivity ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/native-pool/historical_activity_review.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/historical_activity_review.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_historical_activity_review.py> .
 
 tx:history tx:includes tx:nativePool028QualificationQuickStartChange .

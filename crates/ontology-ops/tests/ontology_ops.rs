@@ -526,6 +526,14 @@ fn ontology_ops_regression_tests_for_imports_blanks_shards_safety_and_deadlines(
     let err = merge_preview::preview(&repo, &left_sha, &right_sha)
         .expect_err("duplicate PR number across imported modules must fail");
     assert_eq!(err.message, "duplicate_pull_request_number");
+    assert_eq!(
+        err.details
+            .as_ref()
+            .and_then(|d| d.get("number"))
+            .and_then(|v| v.as_str()),
+        Some("99"),
+        "duplicate PR number detail must emit bare lexical value matching Python str(term)"
+    );
 
     // 5. Process-group deadline returns promptly when grandchild holds stdout.
     let t0 = Instant::now();
