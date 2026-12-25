@@ -21,8 +21,8 @@ In `RCP-11`, **1** Python script with verified full Rust CLI parity (`integratio
 | `external-schema-config` | 0 | 0 | Pure versioned JSON or TOML schema data (no Python file is data-only; executable files pair schemas under `modular-rust-crate`) |
 | `test-only-harness` | 64 | 64 | Tests, fixtures, vector generators, and offline checks (never production runtime) |
 
-The planned phase definitions live in [rust-cli-platform-phase.json](../plans/rust-cli-platform-phase.json) (which covers `RCP-01`..`RCP-12`); `RCP-13` is tracked separately as ticket `plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33`.
-`RCP-01` ratifies this architecture only. `RCP-02` through `RCP-13` implement and ship each layer.
+The phase definitions are recorded in [rust-cli-platform-phase.json](../plans/rust-cli-platform-phase.json) (covering `RCP-01`..`RCP-12`); `RCP-13` was tracked separately as ticket `plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33`.
+`RCP-01` through `RCP-13` are shipped. `RCP-12` completes the final ontology reconciliation, Lean 4 drift audit, and phase closeout.
 
 ## 2. Four-layer crate architecture
 
@@ -71,7 +71,7 @@ flowchart TD
   - `crates/ci-ops` (`RCP-08`): CI driver, shadow gates, release preparation/publication, `actions-to-tix` conversion, image build pipeline, baseline/report evidence helpers, bridge plugins, and unified listener engine (`RCP-13`).
   - `crates/ontology-ops` (`RCP-08`): batch Dev publication, signed RDF transport, worktree/Git ontology IO, ontology merge preview, and sync client.
   - `crates/pool-ops` (`RCP-08`): native pool supervision, slot admission (`builder_roster`), alias policy enforcement (`held_alias_policy`), custody fence qualification (`slot2_qualification`), hourly observer checks, rollout, standby workers, and custody installers.
-- Rule: Compose existing `crates/agent-*` crates behind Layer 3 plugin traits rather than rewriting them. Evaluate overlapping helper crates for consolidation in `RCP-11`.
+- Rule: Compose existing `crates/agent-*` crates behind Layer 3 plugin traits rather than rewriting them. Overlapping helper-crate consolidation was not performed in `RCP-11` and remains a deferred follow-up (separate from `pcr-01`..`pcr-04`, which track Python CLI parity and retirement).
 
 ### Layer 3: Uniform plugin adapter crates
 
@@ -375,21 +375,92 @@ qa/
 
 | Task | Scope | Key deliverables | Status |
 | --- | --- | --- | --- |
-| `RCP-01` | Audit and architecture | 210-file inventory (`JSON` + `MD`), ratified architecture doc, ontology update | Merged |
-| `RCP-02` | Central config and schemas | `crates/config-core`, `.tixology/config.toml`, `schemas/central-config/v1/`, WASM validator, `qa/ci_qualification.py` + `RELEASE_INPUTS` crate list updates | Merged |
-| `RCP-03` | Plugin SDK and conformance | `crates/plugin-sdk`, `schemas/plugin-manifest/v1/`, reusable conformance harness, `qa/ci_qualification.py` + `RELEASE_INPUTS` crate list updates | Merged |
-| `RCP-04` | Lean ontology drift gate | `crates/workflow-lean` drift models, negative drift tests, CI gate (phased `SKILL.md` check) | Merged |
-| `RCP-05` | Agent-turn runtime in Rust | `crates/turn-policy`, `crates/turn-runtime`, external harness event/tool mappings, `qa/ci_qualification.py` + `RELEASE_INPUTS` crate list updates | Merged |
-| `RCP-06` | Unified harness plugins | `crates/plugin-harness`, `plugins/harness/{agy,claude,codex,opencode}/` | Merged |
-| `RCP-07` | Cloud and sandbox plugins | `crates/plugin-cloud-*`, `crates/plugin-sandbox-*`, `plugins/{cloud,sandbox}/*/` | Merged |
-| `RCP-08` | CI, ontology, and pool ops | `crates/ci-ops`, `crates/ontology-ops`, `crates/pool-ops`, bridge plugins | Merged |
-| `RCP-09` | Web UI WASM integration | `platform_bg.wasm` in `crates/dashboard-web`, bundle budgets, CLI parity tests | Merged |
+| `RCP-01` | Audit and architecture | 210-file inventory (`JSON` + `MD`), ratified architecture doc, ontology update | Merged (`#790`) |
+| `RCP-02` | Central config and schemas | `crates/config-core`, `.tixology/config.toml`, `schemas/central-config/v1/`, WASM validator, `qa/ci_qualification.py` + `RELEASE_INPUTS` crate list updates | Merged (`#791`) |
+| `RCP-03` | Plugin SDK and conformance | `crates/plugin-sdk`, `schemas/plugin-manifest/v1/`, reusable conformance harness, `qa/ci_qualification.py` + `RELEASE_INPUTS` crate list updates | Merged (`#792`) |
+| `RCP-04` | Lean ontology drift gate | `crates/workflow-lean` drift models, negative drift tests, CI gate (phased `SKILL.md` check) | Merged (`#793`) |
+| `RCP-05` | Agent-turn runtime in Rust | `crates/turn-policy`, `crates/turn-runtime`, external harness event/tool mappings, `qa/ci_qualification.py` + `RELEASE_INPUTS` crate list updates | Merged (`#795`) |
+| `RCP-06` | Unified harness plugins | `crates/plugin-harness`, `plugins/harness/{agy,claude,codex,opencode}/` | Merged (`#796`) |
+| `RCP-07` | Cloud and sandbox plugins | `crates/plugin-cloud-*`, `crates/plugin-sandbox-*`, `plugins/{cloud,sandbox}/*/` | Merged (`#794`) |
+| `RCP-08` | CI, ontology, and pool ops | `crates/ci-ops`, `crates/ontology-ops`, `crates/pool-ops`, bridge plugins | Merged (`#797`) |
+| `RCP-09` | Web UI WASM integration | `platform_bg.wasm` in `crates/dashboard-web`, bundle budgets, CLI parity tests | Merged (`#798`) |
 | `RCP-10` | Plugin docs and skills | Authoring guide, `plugins/_template/`, `SKILL.md` for every harness, cloud, sandbox, and bridge plugin | Merged (`#800`) |
-| `RCP-11` | Retirement and benchmarks | Retire verified `ontology-merge-preview.py` (153 lines, 9/9 `tix ontology merge-preview` parity), retain un-migrated subsystems under `pcr-01`..`pcr-04`, document crate/plugin ownership convention, record clean parity & binary-size benchmarks | This change |
-| `RCP-12` | Final ontology and Lean audit | Full reconciliation across ontology, crates, schemas, plugins, skills, and Lean proofs | Planned |
+| `RCP-11` | Retirement and benchmarks | Retire verified `ontology-merge-preview.py` (153 lines, 9/9 `tix ontology merge-preview` parity), retain un-migrated subsystems under `pcr-01`..`pcr-04`, document crate/plugin ownership convention, record clean parity & binary-size benchmarks | Merged (`#801`) |
+| `RCP-12` | Final ontology and Lean audit | Full reconciliation across ontology, crates, schemas, plugins, skills, and Lean proofs | This change |
 | `RCP-13` | Unified reviewer listener | Configurable review listener in `crates/ci-ops` (`plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33`), deterministic signed verdicts and metadata | Merged (`#799`) |
 
-## 10. Verification
+## 10. Phase closeout summary (`RCP-12`)
+
+Phase `rust-cli-platform-v2` (`RCP-01` through `RCP-13`) is complete.
+All 12 built-in plugins, external schemas, shared WASM modules, Lean 4 drift proofs, and repository ontologies are aligned.
+
+### Delivered crates by layer
+
+- **Layer 1 (WASM-shared pure crates)**: `crates/config-core`, `crates/plugin-sdk`, `crates/turn-policy`, alongside `tixology` (root), `crates/identity` (extended with deterministic review record signing in `RCP-13`), `crates/ontology`, `crates/code-search` (PR `#788`), and `crates/workflow`.
+- **Portable server core (native + WASM)**: `crates/domain` and `crates/ticket-archive`.
+- **Layer 2 (native runtime and operations)**: `crates/turn-runtime`, `crates/ci-ops` (including bridge modules and the `RCP-13` unified review listener), `crates/ontology-ops`, and `crates/pool-ops`, composing existing `crates/agent-*`.
+- **Layer 3 (uniform plugin adapters)**: `crates/plugin-harness`, `crates/plugin-cloud-gcp`, `crates/plugin-cloud-cloudflare`, `crates/plugin-sandbox-devcontainer`, `crates/plugin-sandbox-localvm`, and `crates/plugin-sandbox-kubernetes`.
+- **Layer 4 (entrypoints, servers, web, and Lean)**: `crates/cli`, `crates/dashboard-web`, `crates/worker`, `crates/native`, and `crates/workflow-lean`.
+
+### External versioned schemas and central config
+
+- Configuration files: `.tixology/config.toml` and `.tixology/code-search.json`.
+- Schemas under `schemas/`:
+  - `schemas/central-config/v1/schema.json`
+  - `schemas/plugin-manifest/v1/schema.json`
+  - `schemas/harness-mappings/v1/{schema,agy,claude,codex,opencode}.json`
+  - `schemas/profiles/v1/{schema,runtime-profiles}.json`
+  - `schemas/plugins/codex-releases.v1.json`
+  - `schemas/ci-migration/v1/{source-contract,image-policy,prepare-profile,publish-profile,checks-catalog}.json`
+
+### WASM modules and exports (`crates/dashboard-web/src/lib.rs`)
+
+- `auth_bg.wasm`: canonical request signing, BIP-340 keys, and wrapped origin storage (`crates/identity`).
+- `graph_bg.wasm`: `phase_graph` and `tokenize_code_query` (`crates/ontology`, `crates/code-search`).
+- `platform_bg.wasm` (deferred, 17 exports):
+  - `config-core` (7): `validate_central_config`, `resolve_central_config`, `project_central_config`, `validate_harness_mapping`, `validate_runtime_profiles`, `admit_local_placement`, `central_config_schema`.
+  - `plugin-sdk` (5): `validate_plugin_manifest_toml`, `validate_plugin_manifest_json`, `validate_plugin_registry_startup`, `project_plugin_registry`, `plugin_manifest_schema`.
+  - `turn-policy` (5): `verify_execution_brief`, `evaluate_path_policy`, `classify_tool_access`, `project_role_guidance`, `resolve_hook_event`.
+
+### Built-in plugins and standardized ASD-STE100 skills
+
+All 12 built-in plugins live under `plugins/<kind>/<id>/`, with scaffold `plugins/_template/` and authoring guide [../plugins.md](../plugins.md):
+
+- `harness` (4): `agy`, `claude`, `codex`, `opencode`.
+- `cloud` (2): `gcp`, `cloudflare`.
+- `sandbox` (3): `devcontainer`, `localvm`, `kubernetes`.
+- `bridge` (3): `github-events`, `beads-sync`, `queue-watcher`.
+
+Each built-in plugin declares `skill_path = "SKILL.md"` with five ordered ASD-STE100 headings (`Purpose`, `Common usage`, `Configuration keys`, `Preflight checks`, `Troubleshooting`).
+All 12 plugins pass `tix plugin validate --require-enabled` and strict `workflow-lean verify-ontology-drift --require-plugin-skills --require-enabled-registered`.
+
+### Benchmarks
+
+- **Dashboard WASM** ([dashboard-web-wasm.md](../benchmarks/dashboard-web-wasm.md), `RCP-09`, commit `04dbcd50`):
+  - Public shell: 9,583 B Brotli (budget 25,600 B).
+  - Authorized startup JS: 16,805 B Brotli (budget 76,800 B).
+  - `auth_bg.wasm`: 46,350 B Brotli (budget 51,200 B).
+  - `platform.js`: 2,277 B Brotli (budget 10,240 B).
+  - `platform_bg.wasm`: 230,401 B Brotli (budget 266,240 B).
+  - Cold deferred load: 8.00 ms p50 / 8.60 ms p95 (budget 250 ms).
+  - Warm operations: `<= 0.90 ms` p95 (budget 25 ms).
+- **RCP-11 parity and binary size** ([rcp11-parity.md](../benchmarks/rcp11-parity.md), `RCP-11`, commit `d222f60c`, release `tix` 30,419,648 B raw / 12,614,081 B gzip):
+  - Parity: 12/12 scenarios `ok`.
+  - 6 `rcp08-ops` scenarios: 2.73x to 6.82x p50 speedup (4.02 to 13.01 ms Rust vs. 16.65 to 35.56 ms Python).
+  - 6 `turn-hooks` scenarios: 1.38x to 2.22x p50 speedup (29.17 to 57.32 ms Rust vs. 64.81 to 98.05 ms Python).
+- Earlier wave benchmarks remain archived in [turn-hooks.md](../benchmarks/turn-hooks.md) (`RCP-05`) and [rcp08-ops.md](../benchmarks/rcp08-ops.md) (`RCP-08`).
+
+### Remaining Python scripts and follow-up phase
+
+- Baseline (`08902622`): 210 tracked non-QA `.py` files / 63,463 lines (63,604 lines at `641a2bb0`).
+- Retired in `RCP-11`: 1 verified script (`integrations/agent-turn/scripts/ontology-merge-preview.py`, 153 lines).
+- Remaining: **209 files / 63,451 lines** (`138 modular-rust-crate`, `7 wasm-shared-crate`, `0 external-schema-config`, `64 test-only-harness`):
+  - **100 files** tracked in follow-up phase `python-cli-parity-retirement` (`p=90`, gated on `RCP-12`): `pcr-01-release-shadow-ci-cli` (30), `pcr-02-actions-converter-cli` (2), `pcr-03-native-pool-hourly-cli` (50), and `pcr-04-cloud-sandbox-cli-wrappers` (18).
+  - **109 files** retained for active CI workflows, `deploy.sh`/`setup.sh`, embedded Codex release selection, active `agent-turn@tixology` hooks, and differential parity or test-only harnesses.
+
+## 11. Verification
 
 - Run `cargo test --locked --manifest-path qa/Cargo.toml --test python_migration_inventory` to check inventory completeness, classifications, and architecture coverage.
 - Run `cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology` to verify ontology links and statement limits.
+- Run `cargo run --locked --manifest-path crates/workflow-lean/Cargo.toml -- verify-ontology-drift --repo . --require-plugin-skills --require-enabled-registered --lean /path/to/lean` to replay the Lean 4 drift proofs with zero warnings.
+- Run `cargo run --locked --manifest-path crates/cli/Cargo.toml --bin tix -- plugin validate --require-enabled` to validate all 12 built-in plugins against `.tixology/config.toml`.
