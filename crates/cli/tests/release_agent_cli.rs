@@ -138,12 +138,22 @@ fn now_secs_u64() -> u64 {
         .as_secs()
 }
 
+fn local_hostname() -> String {
+    let mut buf = [0u8; 256];
+    let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+    if rc != 0 {
+        return "unknown".into();
+    }
+    let len = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+    String::from_utf8_lossy(&buf[..len]).trim().to_owned()
+}
+
 fn dedicated_host_payload(gh_base: &str, shared: bool, issued_at: u64, expires_at: u64) -> Value {
     json!({
         "placement": "local",
         "network_isolation_mode": "dedicated-host",
         "egress_allowlist": [gh_base, "https://tix.dev.epiphytic.org"],
-        "host_or_guest_id": "release-host-01",
+        "host_or_guest_id": local_hostname(),
         "dedicated_host": true,
         "shared_worktree_or_pool": shared,
         "issued_at_secs": issued_at,
@@ -1151,13 +1161,72 @@ allow_production_deploy = false
         sign_placement_attestation(10, &expired_payload).to_string(),
     )
     .unwrap();
-    for (path, expected_err) in [
-        (&unsigned_att, "invalid signed placement attestation"),
-        (&tampered_att, "attestation_signature_invalid"),
-        (&self_signed_att, "attestation_self_signed_forbidden"),
-        (&wrong_prov_att, "attestation_provisioner_mismatch"),
-        (&expired_att, "placement_attestation_expired"),
+    // V3-4: Wrong host_or_guest_id, peer-role provisioner, and >24h TTL must all fail pre-reserve.
+    let mut wrong_host_payload = att_payload.clone();
+    wrong_host_payload["host_or_guest_id"] = json!("not-this-machine");
+    let wrong_host_att = root.join("wrong-host-att.json");
+    fs::write(
+        &wrong_host_att,
+        sign_placement_attestation(10, &wrong_host_payload).to_string(),
+    )
+    .unwrap();
+    let ten_year_payload =
+        dedicated_host_payload(&gh_base, false, now - 10, now + 10 * 365 * 86400);
+    let ten_year_att = root.join("ten-year-att.json");
+    fs::write(
+        &ten_year_att,
+        sign_placement_attestation(10, &ten_year_payload).to_string(),
+    )
+    .unwrap();
+    let peer_prov_att = root.join("peer-prov-att.json");
+    fs::write(
+        &peer_prov_att,
+        sign_placement_attestation(2, &att_payload).to_string(),
+    )
+    .unwrap();
+    for (path, prov_arg, expected_err) in [
+        (
+            &unsigned_att,
+            prov_npub.as_str(),
+            "invalid signed placement attestation",
+        ),
+        (
+            &tampered_att,
+            prov_npub.as_str(),
+            "attestation_signature_invalid",
+        ),
+        (
+            &self_signed_att,
+            prov_npub.as_str(),
+            "attestation_self_signed_forbidden",
+        ),
+        (
+            &wrong_prov_att,
+            prov_npub.as_str(),
+            "attestation_provisioner_mismatch",
+        ),
+        (
+            &expired_att,
+            prov_npub.as_str(),
+            "placement_attestation_expired",
+        ),
+        (&wrong_host_att, prov_npub.as_str(), "host_id_mismatch"),
+        (
+            &ten_year_att,
+            prov_npub.as_str(),
+            "placement_attestation_ttl_exceeded",
+        ),
+        (
+            &peer_prov_att,
+            prov_npub.as_str(),
+            "attestation_peer_signer_forbidden",
+        ),
     ] {
+        let prov_override = if std::ptr::eq(path, &peer_prov_att) {
+            npub(2)
+        } else {
+            prov_arg.to_owned()
+        };
         let out = Command::new(tix_bin())
             .args([
                 "ci",
@@ -1177,7 +1246,7 @@ allow_production_deploy = false
                 "--placement-attestation",
                 path.to_str().unwrap(),
                 "--provisioner-pubkey",
-                &prov_npub,
+                &prov_override,
                 "--api-base",
                 &gh_base,
                 "--upload-base",
@@ -1605,7 +1674,7 @@ fn verify_workflow_release_accepts_live_v151_shape_without_statement() {
             "state": "uploaded",
             "size": data.len(),
             "digest": format!("sha256:{}", sha256_hex(&data)),
-            "uploader": { "id": 41898282 },
+            "uploader": { "id": 41898282, "login": "github-actions[bot]" },
         }));
     }
     let mut assets = std::collections::BTreeMap::new();
@@ -1802,8 +1871,34 @@ allow_production_deploy = false
     let wait_val: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(wait_val["status"], "waiting_for_workflow");
 
-    // Now switch to real push run on main -> VerifyWorkflowRelease succeeds without statement.json!
+    // V3-2: Local attestation verifier stubs (one failing, one verifying all required flags).
+    let fail_verifier = root.join("gh-att-fail");
+    fs::write(&fail_verifier, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&fail_verifier, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let ok_verifier = root.join("gh-att-ok");
+    fs::write(
+        &ok_verifier,
+        format!(
+            "#!/bin/sh\nset -eu\n[ \"$1\" = \"attestation\" ] && [ \"$2\" = \"verify\" ]\nshift 3\nwhile [ $# -gt 0 ]; do\n  case \"$1\" in\n    --repo) [ \"$2\" = \"{repo_name}\" ]; shift 2 ;;\n    --signer-workflow) [ \"$2\" = \"{repo_name}/.github/workflows/release.yml\" ]; shift 2 ;;\n    --source-ref) [ \"$2\" = \"refs/heads/main\" ]; shift 2 ;;\n    --source-digest) [ \"$2\" = \"{commit}\" ]; shift 2 ;;\n    *) exit 2 ;;\n  esac\ndone\nexit 0\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&ok_verifier, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // Now switch to real push run on main.
     gh_state.lock().unwrap().workflow_event = "push".into();
+
+    // V3-2(a): Swapping tix-agent-turn.zip uploader to mallory (id 666) must fail closed.
+    {
+        let mut st = gh_state.lock().unwrap();
+        let list = st.assets.get_mut(&51).unwrap();
+        for a in list.iter_mut() {
+            if a["name"] == "tix-agent-turn.zip" {
+                a["uploader"] = json!({ "id": 666, "login": "mallory" });
+            }
+        }
+    }
     let out = Command::new(tix_bin())
         .args([
             "ci",
@@ -1824,6 +1919,104 @@ allow_production_deploy = false
             att_path.to_str().unwrap(),
             "--provisioner-pubkey",
             &prov_npub,
+            "--attestation-verifier-bin",
+            ok_verifier.to_str().unwrap(),
+            "--setup-script",
+            setup_script.to_str().unwrap(),
+            "--install-dir",
+            install_dir.to_str().unwrap(),
+            "--api-base",
+            &gh_base,
+            "--upload-base",
+            &gh_base,
+            "--tix-bin",
+            fake_tix.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("asset_uploader_mismatch"),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // Restore legitimate uploader.
+    {
+        let mut st = gh_state.lock().unwrap();
+        let list = st.assets.get_mut(&51).unwrap();
+        for a in list.iter_mut() {
+            if a["name"] == "tix-agent-turn.zip" {
+                a["uploader"] = json!({ "id": 41898282, "login": "github-actions[bot]" });
+            }
+        }
+    }
+
+    // V3-2(b): Failing attestation verification must fail closed (never report provenance_verified).
+    let out = Command::new(tix_bin())
+        .args([
+            "ci",
+            "release-agent",
+            "tick",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--no-overlay",
+            "--state-dir",
+            ledger_dir.to_str().unwrap(),
+            "--enrollment",
+            enroll_path.to_str().unwrap(),
+            "--grants",
+            grants_path.to_str().unwrap(),
+            "--work-item",
+            item_path.to_str().unwrap(),
+            "--placement-attestation",
+            att_path.to_str().unwrap(),
+            "--provisioner-pubkey",
+            &prov_npub,
+            "--attestation-verifier-bin",
+            fail_verifier.to_str().unwrap(),
+            "--setup-script",
+            setup_script.to_str().unwrap(),
+            "--install-dir",
+            install_dir.to_str().unwrap(),
+            "--api-base",
+            &gh_base,
+            "--upload-base",
+            &gh_base,
+            "--tix-bin",
+            fake_tix.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("attestation_verify_failed"),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // V3-2(c): Valid v1.51.0 shape with verified attestations for all 5 assets passes!
+    let out = Command::new(tix_bin())
+        .args([
+            "ci",
+            "release-agent",
+            "tick",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--no-overlay",
+            "--state-dir",
+            ledger_dir.to_str().unwrap(),
+            "--enrollment",
+            enroll_path.to_str().unwrap(),
+            "--grants",
+            grants_path.to_str().unwrap(),
+            "--work-item",
+            item_path.to_str().unwrap(),
+            "--placement-attestation",
+            att_path.to_str().unwrap(),
+            "--provisioner-pubkey",
+            &prov_npub,
+            "--attestation-verifier-bin",
+            ok_verifier.to_str().unwrap(),
             "--setup-script",
             setup_script.to_str().unwrap(),
             "--install-dir",
@@ -1847,6 +2040,154 @@ allow_production_deploy = false
     assert_eq!(ok_val["cli_install_verified"], true);
     assert_eq!(ok_val["statement_sha256"], Value::Null);
     assert_eq!(ok_val["tag_sha"], commit);
+}
+
+#[test]
+fn localvm_attestation_rejects_mismatched_image_digest() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+    let img_path = root.join("release.img");
+    fs::write(&img_path, b"actual-vm-image-bytes").unwrap();
+    let wrong_digest = format!("sha256:{}", "0".repeat(64));
+    let gh_base = "https://api.github.com";
+    let cfg_path = root.join("config.toml");
+    fs::write(
+        &cfg_path,
+        format!(
+            r#"
+schema_version = 1
+[listeners.release_agent]
+enabled = true
+placement = "localvm"
+network_isolation_mode = "localvm-isolated"
+signer_ref = "secret://roles/release-agent"
+tag_key_ref = "secret://roles/release-agent/tag-signing"
+release_mode = "shadow"
+repository = "shadow-org/tixology-rehearsal"
+repository_id = 4242
+max_slots = 1
+max_retries = 3
+base_branch = "origin/main"
+egress_allowlist = ["{gh_base}", "https://tix.dev.epiphytic.org"]
+verify_local_cli_install = true
+allow_production_deploy = false
+"#
+        ),
+    )
+    .unwrap();
+    let agent_npub = npub(1);
+    let prov_npub = npub(10);
+    let enroll_path = root.join("enroll.json");
+    fs::write(
+        &enroll_path,
+        json!({
+            "id": "rel-lvm-1",
+            "project": "tixology",
+            "audience": "tixology-release",
+            "release_agent_npub": agent_npub,
+            "provisioner_npub": prov_npub,
+            "other_role_npubs": {
+                "builder": npub(2),
+                "reviewer": npub(3),
+                "review_fixer": npub(4),
+                "detached_integrator": npub(5)
+            },
+            "placement": "localvm",
+            "network_isolation_mode": "localvm-isolated",
+            "signer_ref": "secret://roles/release-agent",
+            "tag_key_ref": "secret://roles/release-agent/tag-signing",
+            "release_mode": "shadow",
+            "repository": "shadow-org/tixology-rehearsal",
+            "repository_id": 4242,
+            "egress_allowlist": [gh_base, "https://tix.dev.epiphytic.org"],
+            "capacity": 1,
+            "max_retries": 3,
+            "allow_production_deploy": false
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let grants_path = root.join("grants.json");
+    fs::write(
+        &grants_path,
+        json!([
+            { "tree": "task", "branch": "/task/", "actions": ["read"] },
+            { "tree": "task", "branch": "/task/release/", "actions": ["read", "write"] }
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    let item_path = root.join("item.json");
+    fs::write(
+        &item_path,
+        json!({
+            "tag": "v1.52.0",
+            "commit": "a".repeat(40),
+            "release_ticket_id": "REL-152",
+            "release_ticket_branch": "/task/release/v1-52-0/",
+            "revision": 1,
+            "kind": "VerifyWorkflowRelease",
+            "notes_pr_number": null,
+            "notes_branch": null
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let now = now_secs_u64();
+    let att_payload = json!({
+        "placement": "localvm",
+        "network_isolation_mode": "localvm-isolated",
+        "egress_allowlist": [gh_base, "https://tix.dev.epiphytic.org"],
+        "host_or_guest_id": "localvm-guest-01",
+        "dedicated_host": false,
+        "shared_worktree_or_pool": false,
+        "image_path": img_path,
+        "image_digest": wrong_digest,
+        "issued_at_secs": now - 10,
+        "expires_at_secs": now + 600,
+        "localvm": {
+            "network_isolated": true,
+            "network_segment": "tix-release-egress",
+            "mounts": []
+        }
+    });
+    let att_path = root.join("att.json");
+    fs::write(
+        &att_path,
+        sign_placement_attestation(10, &att_payload).to_string(),
+    )
+    .unwrap();
+    let ledger_dir = root.join("ledger");
+    fs::create_dir(&ledger_dir).unwrap();
+    fs::set_permissions(&ledger_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let out = Command::new(tix_bin())
+        .args([
+            "ci",
+            "release-agent",
+            "tick",
+            "--config",
+            cfg_path.to_str().unwrap(),
+            "--no-overlay",
+            "--state-dir",
+            ledger_dir.to_str().unwrap(),
+            "--enrollment",
+            enroll_path.to_str().unwrap(),
+            "--grants",
+            grants_path.to_str().unwrap(),
+            "--work-item",
+            item_path.to_str().unwrap(),
+            "--placement-attestation",
+            att_path.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("localvm_image_digest_mismatch"),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 #[test]
@@ -2000,9 +2341,9 @@ fn prepare_release_notes_pr_validates_create_pr_and_tag_before_write() {
                     200,
                     json!([{ "tag_name": "v1.1.0", "draft": false, "prerelease": false, "target_commitish": tag_commit_s }]),
                 )
-            } else if path.starts_with(&format!("{prefix}/git/ref/tags/")) {
-                (404, json!({}))
-            } else if path.starts_with(&format!("{prefix}/git/ref/heads/release/")) {
+            } else if path.starts_with(&format!("{prefix}/git/ref/tags/"))
+                || path.starts_with(&format!("{prefix}/git/ref/heads/release/"))
+            {
                 (404, json!({}))
             } else if path == format!("{prefix}/pulls") {
                 (200, json!([]))

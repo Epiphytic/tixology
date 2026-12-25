@@ -549,6 +549,8 @@ pub fn verify_local_cli_installation_with_digest(
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleaseStepState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_kind: Option<String>,
     pub release_notes_pr_number: Option<u64>,
     pub release_notes_branch: Option<String>,
     pub pr_review_request_id: Option<String>,
@@ -643,6 +645,16 @@ pub enum ReleaseWorkKind {
     PrepareReleaseNotesPr,
     VerifyWorkflowRelease,
     PublishAndVerify,
+}
+
+impl ReleaseWorkKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::PrepareReleaseNotesPr => "prepare_release_notes_pr",
+            Self::VerifyWorkflowRelease => "verify_workflow_release",
+            Self::PublishAndVerify => "publish_and_verify",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1060,6 +1072,25 @@ pub fn run_release_agent_tick(
             ));
         }
     };
+
+    // V3-1: Bind and enforce immutable work_kind before skipping any step or reusing checkpoints.
+    if let Some(prev_kind) = &state.work_kind
+        && prev_kind != item.kind.as_str()
+    {
+        let _ = store.record_failure(&key, "work_kind_mismatch", now_secs);
+        return Err(CiOpsError::new(
+            "work_kind_mismatch",
+            format!(
+                "cannot switch work_kind from '{prev_kind}' to '{}' for {}",
+                item.kind.as_str(),
+                item.tag
+            ),
+        ));
+    }
+    if state.work_kind.is_none() {
+        state.work_kind = Some(item.kind.as_str().to_owned());
+        store.update_checkpoints(&key, &state, now_secs)?;
+    }
 
     if item.kind == ReleaseWorkKind::PrepareReleaseNotesPr {
         match pr_handoff.prepare_and_request_pr_review(item) {

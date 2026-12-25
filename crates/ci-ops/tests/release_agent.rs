@@ -704,3 +704,132 @@ fn prepare_release_notes_pr_reports_honest_status_without_fabricated_receipt() {
     assert_eq!(store.state.pr_review_request_id, None);
     assert_eq!(store.attempts, 0);
 }
+
+#[test]
+fn switching_work_kind_is_rejected_in_both_directions() {
+    let cfg = resolved_config();
+    let owned_peers = peer_keys();
+    let peers: Vec<(&str, &str)> = owned_peers.iter().map(|(r, k)| (*r, k.as_str())).collect();
+    let ev = full_published_evidence("v1.52.0", &"a".repeat(40), &"b".repeat(40));
+
+    struct MockWfBackend {
+        ev: PublishedReleaseEvidence,
+    }
+    impl ReleaseExecutionBackend for MockWfBackend {
+        fn publish_and_verify(
+            &mut self,
+            _item: &ReleaseWorkItem,
+            _prior: &ReleaseStepState,
+        ) -> CiResult<PublishedReleaseEvidence> {
+            Ok(self.ev.clone())
+        }
+        fn verify_workflow_release(
+            &mut self,
+            _item: &ReleaseWorkItem,
+            _prior: &ReleaseStepState,
+        ) -> CiResult<PublishedReleaseEvidence> {
+            let mut wf = self.ev.clone();
+            wf.statement_sha256 = None;
+            wf.asset_digests.remove("statement.json");
+            Ok(wf)
+        }
+    }
+
+    // Order 1: VerifyWorkflowRelease (fails at installer) -> PublishAndVerify must be refused.
+    let mut store1 = MockStore::default();
+    let wf_item = sample_item(ReleaseWorkKind::VerifyWorkflowRelease);
+    let err1 = run_release_agent_tick(
+        &cfg,
+        &wf_item,
+        &pk(1),
+        &peers,
+        &valid_grants(),
+        &mut MockWatch { passed: true },
+        &mut MockPrHandoff,
+        &mut MockWfBackend { ev: ev.clone() },
+        &mut MockInstaller {
+            version: "1.52.0".into(),
+            fail: true,
+            calls: 0,
+        },
+        &mut MockTracker::default(),
+        &mut store1,
+        500,
+    )
+    .unwrap_err();
+    assert_eq!(err1.code, "cli_install_failed");
+    assert_eq!(
+        store1.state.work_kind.as_deref(),
+        Some("verify_workflow_release")
+    );
+
+    let pub_item = sample_item(ReleaseWorkKind::PublishAndVerify);
+    let err_switch_1 = run_release_agent_tick(
+        &cfg,
+        &pub_item,
+        &pk(1),
+        &peers,
+        &valid_grants(),
+        &mut MockWatch { passed: true },
+        &mut MockPrHandoff,
+        &mut MockWfBackend { ev: ev.clone() },
+        &mut MockInstaller {
+            version: "1.52.0".into(),
+            fail: false,
+            calls: 0,
+        },
+        &mut MockTracker::default(),
+        &mut store1,
+        501,
+    )
+    .unwrap_err();
+    assert_eq!(err_switch_1.code, "work_kind_mismatch");
+
+    // Order 2: PublishAndVerify (failed) -> VerifyWorkflowRelease must be refused.
+    let mut store2 = MockStore::default();
+    let err2 = run_release_agent_tick(
+        &cfg,
+        &pub_item,
+        &pk(1),
+        &peers,
+        &valid_grants(),
+        &mut MockWatch { passed: true },
+        &mut MockPrHandoff,
+        &mut MockWfBackend { ev: ev.clone() },
+        &mut MockInstaller {
+            version: "1.52.0".into(),
+            fail: true,
+            calls: 0,
+        },
+        &mut MockTracker::default(),
+        &mut store2,
+        510,
+    )
+    .unwrap_err();
+    assert_eq!(err2.code, "cli_install_failed");
+    assert_eq!(
+        store2.state.work_kind.as_deref(),
+        Some("publish_and_verify")
+    );
+
+    let err_switch_2 = run_release_agent_tick(
+        &cfg,
+        &wf_item,
+        &pk(1),
+        &peers,
+        &valid_grants(),
+        &mut MockWatch { passed: false },
+        &mut MockPrHandoff,
+        &mut MockWfBackend { ev },
+        &mut MockInstaller {
+            version: "1.52.0".into(),
+            fail: false,
+            calls: 0,
+        },
+        &mut MockTracker::default(),
+        &mut store2,
+        511,
+    )
+    .unwrap_err();
+    assert_eq!(err_switch_2.code, "work_kind_mismatch");
+}

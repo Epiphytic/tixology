@@ -618,8 +618,14 @@ pub fn validate_preview_offline(
         .get("id")
         .and_then(Value::as_i64)
         .filter(|n| *n > 0);
-    if head_repo.get("full_name").and_then(Value::as_str) != Some(repo)
-        || base_repo.get("full_name").and_then(Value::as_str) != Some(repo)
+    if !head_repo
+        .get("full_name")
+        .and_then(Value::as_str)
+        .is_some_and(|n| n.eq_ignore_ascii_case(repo))
+        || !base_repo
+            .get("full_name")
+            .and_then(Value::as_str)
+            .is_some_and(|n| n.eq_ignore_ascii_case(repo))
         || head_repo_id.is_none()
         || head_repo_id != base_repo.get("id").and_then(Value::as_i64)
     {

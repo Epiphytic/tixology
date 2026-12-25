@@ -153,11 +153,17 @@ pub struct ReleaseAgentTickArgs {
     #[arg(long)]
     provisioner_pubkey: Option<String>,
     #[arg(long)]
+    expected_host_id: Option<String>,
+    #[arg(long)]
     prepare_inputs: Option<PathBuf>,
     #[arg(long)]
     publish_inputs: Option<PathBuf>,
     #[arg(long)]
     expected_publisher_login: Option<String>,
+    #[arg(long)]
+    expected_publisher_id: Option<i64>,
+    #[arg(long)]
+    attestation_verifier_bin: Option<PathBuf>,
     #[arg(long)]
     recover_abandoned: bool,
     #[arg(long)]
@@ -5302,6 +5308,7 @@ impl AgentdReleaseStore {
         s: &tixology_ci_ops::release_agent::ReleaseStepState,
     ) -> tixology_agentd::release_agent::ReleaseStepCheckpoints {
         tixology_agentd::release_agent::ReleaseStepCheckpoints {
+            work_kind: s.work_kind.clone(),
             release_notes_pr_number: s.release_notes_pr_number,
             release_notes_branch: s.release_notes_branch.clone(),
             pr_review_request_id: s.pr_review_request_id.clone(),
@@ -5326,6 +5333,7 @@ impl AgentdReleaseStore {
         s: tixology_agentd::release_agent::ReleaseStepCheckpoints,
     ) -> tixology_ci_ops::release_agent::ReleaseStepState {
         tixology_ci_ops::release_agent::ReleaseStepState {
+            work_kind: s.work_kind,
             release_notes_pr_number: s.release_notes_pr_number,
             release_notes_branch: s.release_notes_branch,
             pr_review_request_id: s.pr_review_request_id,
@@ -5644,10 +5652,55 @@ fn parse_sha256_digest_bytes(raw: &str) -> Result<[u8; 32], (u8, String)> {
     })
 }
 
+const MAX_PLACEMENT_ATTESTATION_TTL_SECS: u64 = 24 * 3600;
+
+fn os_hostname() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: buf is valid writable storage of size buf.len().
+    let rc = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) };
+    if rc != 0 {
+        return String::new();
+    }
+    let len = buf.iter().position(|b| *b == 0).unwrap_or(buf.len());
+    String::from_utf8_lossy(&buf[..len]).trim().to_owned()
+}
+
+fn sha256_file_bytes(path: &Path) -> Result<[u8; 32], (u8, String)> {
+    use sha2::{Digest, Sha256};
+    let mut file = File::open(path).map_err(|e| {
+        (
+            2,
+            format!(
+                "localvm_image_unreadable: cannot open attested image {}: {e}",
+                path.display()
+            ),
+        )
+    })?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 65_536];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| {
+            (
+                2,
+                format!(
+                    "localvm_image_unreadable: cannot read attested image {}: {e}",
+                    path.display()
+                ),
+            )
+        })?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().into())
+}
+
 fn validate_placement_attestation(
     path: &Path,
     expected_provisioner_key: &str,
-    release_agent_npub: &str,
+    enrollment: &tixology_agentd::release_agent::ReleaseAgentEnrollment,
+    expected_host_id: Option<&str>,
     resolved: &tixology_ci_ops::release_agent::ResolvedReleaseAgentConfig,
     now_secs: u64,
 ) -> Result<(), (u8, String)> {
@@ -5660,12 +5713,24 @@ fn validate_placement_attestation(
 
     let expected_prov_bytes = decode_xonly_pubkey_bytes(expected_provisioner_key)?;
     let claimed_prov_bytes = decode_xonly_pubkey_bytes(&signed.provisioner_pubkey)?;
-    let release_bytes = decode_xonly_pubkey_bytes(release_agent_npub)?;
+    let release_bytes = decode_xonly_pubkey_bytes(&enrollment.release_agent_npub)?;
     if claimed_prov_bytes == release_bytes || expected_prov_bytes == release_bytes {
         return Err((
             2,
             "attestation_self_signed_forbidden: provisioner_pubkey must differ from release_agent_npub".to_owned(),
         ));
+    }
+    // V3-4: Reject any provisioner pubkey reused from another fleet role.
+    for (role, peer_npub) in &enrollment.other_role_npubs {
+        let peer_bytes = decode_xonly_pubkey_bytes(peer_npub)?;
+        if claimed_prov_bytes == peer_bytes || expected_prov_bytes == peer_bytes {
+            return Err((
+                2,
+                format!(
+                    "attestation_peer_signer_forbidden: provisioner_pubkey must not reuse peer role '{role}'"
+                ),
+            ));
+        }
     }
     if claimed_prov_bytes != expected_prov_bytes {
         return Err((
@@ -5726,6 +5791,35 @@ fn validate_placement_attestation(
             "placement_attestation_expired: attestation timestamp window is invalid or expired"
                 .to_owned(),
         ));
+    }
+    if att.expires_at_secs - att.issued_at_secs > MAX_PLACEMENT_ATTESTATION_TTL_SECS {
+        return Err((
+            2,
+            "placement_attestation_ttl_exceeded: attestation lifetime exceeds 24h maximum"
+                .to_owned(),
+        ));
+    }
+    if let Some(exp_host) = expected_host_id {
+        if att.host_or_guest_id != exp_host {
+            return Err((
+                2,
+                format!(
+                    "host_id_mismatch: attested host_or_guest_id '{}' != expected '{exp_host}'",
+                    att.host_or_guest_id
+                ),
+            ));
+        }
+    } else if resolved.network_isolation_mode == "dedicated-host" {
+        let actual_host = os_hostname();
+        if actual_host.is_empty() || att.host_or_guest_id != actual_host {
+            return Err((
+                2,
+                format!(
+                    "host_id_mismatch: attested host_or_guest_id '{}' != local hostname '{actual_host}'",
+                    att.host_or_guest_id
+                ),
+            ));
+        }
     }
     if att.placement != resolved.placement
         || att.network_isolation_mode != resolved.network_isolation_mode
@@ -5796,6 +5890,14 @@ fn validate_placement_attestation(
                 )
             })?;
             let image_sha256 = parse_sha256_digest_bytes(img_digest_raw)?;
+            // V3-4: Stream-hash actual image file on disk and assert exact SHA-256 match.
+            let actual_image_sha = sha256_file_bytes(&img_path)?;
+            if actual_image_sha != image_sha256 {
+                return Err((
+                    2,
+                    "localvm_image_digest_mismatch: attested image file SHA-256 does not match image_digest".to_owned(),
+                ));
+            }
             let network = if lvm.network_isolated {
                 match lvm.network_segment.as_deref() {
                     Some(seg) => tixology_agent_localvm::Network::Isolated {
@@ -6233,6 +6335,8 @@ struct LiveWorkflowVerifyBackend {
     github: UreqReleaseGithubClient,
     resolved: tixology_ci_ops::release_agent::ResolvedReleaseAgentConfig,
     expected_publisher_login: Option<String>,
+    expected_publisher_id: Option<i64>,
+    verifier_bin: PathBuf,
 }
 
 impl tixology_ci_ops::release_agent::ReleaseExecutionBackend for LiveWorkflowVerifyBackend {
@@ -6257,9 +6361,15 @@ impl tixology_ci_ops::release_agent::ReleaseExecutionBackend for LiveWorkflowVer
             repository_id: self.resolved.repository_id,
             tag: &item.tag,
             commit: &item.commit,
+            base_branch: &self.resolved.base_branch,
             expected_publisher_login: self.expected_publisher_login.as_deref(),
+            expected_publisher_id: self.expected_publisher_id,
         };
-        let out = release_publish::verify_workflow_release(&params, &mut self.github)?;
+        let mut verifier = release_publish::GhAttestationVerifier {
+            gh_bin: self.verifier_bin.clone(),
+        };
+        let out =
+            release_publish::verify_workflow_release(&params, &mut self.github, &mut verifier)?;
         let tag_sha = out
             .get("tag_sha")
             .and_then(Value::as_str)
@@ -6282,11 +6392,16 @@ impl tixology_ci_ops::release_agent::ReleaseExecutionBackend for LiveWorkflowVer
             })?;
             asset_digests.insert(name.clone(), digest.to_owned());
         }
-        let attested_targets: Vec<String> = release_publish::TARGETS
-            .iter()
-            .filter(|t| asset_digests.contains_key(&format!("tix-{t}")))
-            .map(|t| (*t).to_owned())
-            .collect();
+        let attested_targets: Vec<String> = out
+            .get("attested_targets")
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
         let provenance_verified =
             out.get("provenance_verified").and_then(Value::as_bool) == Some(true);
         Ok(tixology_ci_ops::release_agent::PublishedReleaseEvidence {
@@ -6723,9 +6838,12 @@ fn execute_release_agent_cmd(cmd: &ReleaseAgentCmd) -> Result<(), (u8, String)> 
                 work_item,
                 placement_attestation,
                 provisioner_pubkey,
+                expected_host_id,
                 prepare_inputs,
                 publish_inputs,
                 expected_publisher_login,
+                expected_publisher_id,
+                attestation_verifier_bin,
                 recover_abandoned,
                 setup_script,
                 install_dir,
@@ -6766,17 +6884,32 @@ fn execute_release_agent_cmd(cmd: &ReleaseAgentCmd) -> Result<(), (u8, String)> 
                         .to_owned(),
                 )
             })?;
-            let prov_key = provisioner_pubkey.as_deref().ok_or_else(|| {
-                (
-                    2,
-                    "provisioner_pubkey_required: --provisioner-pubkey <npub|hex> is required"
-                        .to_owned(),
-                )
-            })?;
+            let prov_key = match (&enr.provisioner_npub, provisioner_pubkey.as_deref()) {
+                (Some(enr_prov), Some(cli_prov)) => {
+                    let a = decode_xonly_pubkey_bytes(enr_prov)?;
+                    let b = decode_xonly_pubkey_bytes(cli_prov)?;
+                    if a != b {
+                        return Err((
+                            2,
+                            "attestation_provisioner_mismatch: --provisioner-pubkey differs from enrollment provisioner_npub".to_owned(),
+                        ));
+                    }
+                    enr_prov.as_str()
+                }
+                (Some(enr_prov), None) => enr_prov.as_str(),
+                (None, Some(cli_prov)) => cli_prov,
+                (None, None) => {
+                    return Err((
+                        2,
+                        "provisioner_pubkey_required: --provisioner-pubkey <npub|hex> or enrollment provisioner_npub is required".to_owned(),
+                    ));
+                }
+            };
             validate_placement_attestation(
                 att_path,
                 prov_key,
-                &enr.release_agent_npub,
+                &enr,
+                expected_host_id.as_deref(),
                 &resolved,
                 now_secs,
             )?;
@@ -6955,6 +7088,10 @@ fn execute_release_agent_cmd(cmd: &ReleaseAgentCmd) -> Result<(), (u8, String)> 
                             .clone()
                             .unwrap_or_else(|| "github-actions[bot]".to_owned()),
                     ),
+                    expected_publisher_id: expected_publisher_id.or(Some(41_898_282)),
+                    verifier_bin: attestation_verifier_bin
+                        .clone()
+                        .unwrap_or_else(|| PathBuf::from("gh")),
                 });
             let mut live_backend =
                 parsed_publish_inputs.map(|inputs| LiveReleaseExecutionBackend {

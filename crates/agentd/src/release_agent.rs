@@ -207,6 +207,10 @@ pub struct ReleaseAgentEnrollment {
     pub project: String,
     pub audience: String,
     pub release_agent_npub: String,
+    /// Optional dedicated placement-attestation provisioner npub (distinct from
+    /// release-agent and all peer fleet roles).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provisioner_npub: Option<String>,
     /// Map of peer fleet role name -> npub. Must include at least
     /// `builder`, `reviewer`, `review_fixer`, and `detached_integrator`.
     pub other_role_npubs: BTreeMap<String, String>,
@@ -313,6 +317,22 @@ impl ReleaseAgentEnrollment {
                 .into());
             }
         }
+        if let Some(prov_npub) = &self.provisioner_npub {
+            let prov_pk = principal(prov_npub)?;
+            if prov_pk == release_pk {
+                return Err(
+                    "release-agent provisioner_npub must differ from release_agent_npub".into(),
+                );
+            }
+            for (role, npub) in &self.other_role_npubs {
+                if principal(npub)? == prov_pk {
+                    return Err(format!(
+                        "release-agent provisioner_npub must differ from peer role '{role}'"
+                    )
+                    .into());
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -356,6 +376,8 @@ impl ReleaseAttemptKey {
 #[serde(deny_unknown_fields)]
 pub struct ReleaseStepCheckpoints {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_notes_pr_number: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_notes_branch: Option<String>,
@@ -397,6 +419,8 @@ pub struct ReleaseStepCheckpoints {
 pub struct TagCommitment {
     pub commit: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_kind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag_sha: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_id: Option<i64>,
@@ -408,13 +432,17 @@ pub struct TagCommitment {
 
 impl TagCommitment {
     fn has_immutable_fields(&self) -> bool {
-        self.tag_sha.is_some()
+        self.work_kind.is_some()
+            || self.tag_sha.is_some()
             || self.release_id.is_some()
             || self.statement_sha256.is_some()
             || !self.asset_digests.is_empty()
     }
 
     fn seed_checkpoints(&self, cp: &mut ReleaseStepCheckpoints) {
+        if cp.work_kind.is_none() {
+            cp.work_kind = self.work_kind.clone();
+        }
         if cp.tag_sha.is_none() {
             cp.tag_sha = self.tag_sha.clone();
         }
@@ -440,6 +468,7 @@ impl TagCommitment {
             .into());
         }
         let prior = ReleaseStepCheckpoints {
+            work_kind: self.work_kind.clone(),
             tag_sha: self.tag_sha.clone(),
             release_id: self.release_id,
             statement_sha256: self.statement_sha256.clone(),
@@ -454,6 +483,9 @@ impl TagCommitment {
             self.commit = commit.to_owned();
         }
         self.verify_matches(commit, cp)?;
+        if self.work_kind.is_none() {
+            self.work_kind = cp.work_kind.clone();
+        }
         if self.tag_sha.is_none() {
             self.tag_sha = cp.tag_sha.clone();
         }
@@ -478,6 +510,17 @@ pub fn verify_immutable_release_commitment(
     prior: &ReleaseStepCheckpoints,
     next: &ReleaseStepCheckpoints,
 ) -> Result<()> {
+    if let (Some(prev_kind), Some(new_kind)) = (&prior.work_kind, &next.work_kind)
+        && prev_kind != new_kind
+    {
+        return Err(format!(
+            "work_kind_mismatch: tag already bound to work_kind '{prev_kind}', got '{new_kind}'"
+        )
+        .into());
+    }
+    if prior.work_kind.is_some() && next.work_kind.is_none() {
+        return Err("work_kind_mismatch: work_kind was cleared across retry".into());
+    }
     if let (Some(prev_tag), Some(new_tag)) = (&prior.tag_sha, &next.tag_sha)
         && prev_tag != new_tag
     {
@@ -603,7 +646,8 @@ fn effective_tag_commitment(state: &LedgerState, tag: &str) -> Option<TagCommitm
             continue;
         }
         let cp = &rec.checkpoints;
-        if cp.tag_sha.is_none()
+        if cp.work_kind.is_none()
+            && cp.tag_sha.is_none()
             && cp.release_id.is_none()
             && cp.statement_sha256.is_none()
             && cp.asset_digests.is_empty()

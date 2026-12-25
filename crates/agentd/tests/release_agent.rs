@@ -38,6 +38,7 @@ fn valid_enrollment() -> ReleaseAgentEnrollment {
         project: "tixology".into(),
         audience: "tixology-release".into(),
         release_agent_npub: test_npub(1),
+        provisioner_npub: None,
         other_role_npubs: others,
         placement: "localvm".into(),
         network_isolation_mode: "localvm-isolated".into(),

@@ -1268,6 +1268,67 @@ fn check_release_identity(
     Ok(())
 }
 
+/// Trait verifying GitHub Actions build provenance attestations for each
+/// downloaded workflow release asset (V3-2).
+pub trait AttestationVerifier {
+    fn verify_asset_attestation(
+        &mut self,
+        file_path: &Path,
+        repository: &str,
+        base_branch_short: &str,
+        commit: &str,
+    ) -> CiResult<()>;
+}
+
+/// Real `AttestationVerifier` invoking `gh attestation verify` against the
+/// exact repository, `release.yml` workflow, `base_branch`, and merge commit.
+pub struct GhAttestationVerifier {
+    pub gh_bin: std::path::PathBuf,
+}
+
+impl AttestationVerifier for GhAttestationVerifier {
+    fn verify_asset_attestation(
+        &mut self,
+        file_path: &Path,
+        repository: &str,
+        base_branch_short: &str,
+        commit: &str,
+    ) -> CiResult<()> {
+        let args = vec![
+            "attestation".to_owned(),
+            "verify".to_owned(),
+            file_path.to_string_lossy().into_owned(),
+            "--repo".to_owned(),
+            repository.to_owned(),
+            "--signer-workflow".to_owned(),
+            format!("{repository}/.github/workflows/release.yml"),
+            "--source-ref".to_owned(),
+            format!("refs/heads/{base_branch_short}"),
+            "--source-digest".to_owned(),
+            commit.to_owned(),
+        ];
+        let res = run_with_deadline(
+            &self.gh_bin.to_string_lossy(),
+            &args,
+            &ProcessOptions {
+                timeout: Duration::from_secs(60),
+                ..Default::default()
+            },
+            None,
+        )?;
+        if res.timed_out || res.status != 0 {
+            return Err(CiOpsError::new(
+                "attestation_verify_failed",
+                format!(
+                    "gh attestation verify failed for {}",
+                    file_path.file_name().unwrap_or_default().to_string_lossy()
+                ),
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// Parameters for `verify_workflow_release` (verifying a release already
 /// published by `.github/workflows/release.yml` without requiring
 /// `statement.json` or an SSH-signed annotated tag).
@@ -1276,20 +1337,29 @@ pub struct VerifyWorkflowReleaseParams<'a> {
     pub repository_id: i64,
     pub tag: &'a str,
     pub commit: &'a str,
+    pub base_branch: &'a str,
     pub expected_publisher_login: Option<&'a str>,
+    pub expected_publisher_id: Option<i64>,
 }
 
 /// Independently verify a release published by `.github/workflows/release.yml`.
 /// Accepts either a lightweight commit tag or an annotated tag resolving to
-/// exact `commit`, verifies all 4 CLI binaries + `tix-agent-turn.zip` exist and
-/// match their downloaded SHA-256 digests, and never requires `statement.json`.
+/// exact `commit`, requires uploader identity + reported `digest` + verified
+/// attestation for all 5 `BUILD_ASSETS`, and never requires `statement.json`.
 pub fn verify_workflow_release(
     p: &VerifyWorkflowReleaseParams<'_>,
     client: &mut dyn ReleaseGithubClient,
+    verifier: &mut dyn AttestationVerifier,
 ) -> CiResult<Value> {
     validate_repo(p.repository, p.repository_id)?;
     validate_tag(p.tag)?;
     validate_oid(p.commit)?;
+    let base_short = p
+        .base_branch
+        .strip_prefix("refs/remotes/origin/")
+        .or_else(|| p.base_branch.strip_prefix("origin/"))
+        .or_else(|| p.base_branch.strip_prefix("refs/heads/"))
+        .unwrap_or(p.base_branch);
     let repo_meta = client.get_repo()?;
     let canonical_repo = match (
         repo_meta.get("id").and_then(Value::as_i64),
@@ -1382,12 +1452,26 @@ pub fn verify_workflow_release(
             .get("author")
             .and_then(|a| a.get("login"))
             .and_then(Value::as_str);
-        if actual_login != Some(expected_login) {
+        if !actual_login.is_some_and(|l| l.eq_ignore_ascii_case(expected_login)) {
             return Err(CiOpsError::new(
                 "refused",
                 format!(
                     "workflow release author '{actual_login:?}' != expected '{expected_login}'"
                 ),
+            ));
+        }
+    }
+    if let Some(expected_id) = p.expected_publisher_id
+        && expected_id > 0
+    {
+        let actual_id = release
+            .get("author")
+            .and_then(|a| a.get("id"))
+            .and_then(Value::as_i64);
+        if actual_id != Some(expected_id) {
+            return Err(CiOpsError::new(
+                "refused",
+                format!("workflow release author id '{actual_id:?}' != expected '{expected_id}'"),
             ));
         }
     }
@@ -1406,6 +1490,7 @@ pub fn verify_workflow_release(
     let tmp = tempfile::tempdir()?;
     let mut downloaded_digests = serde_json::Map::new();
     let mut attested_targets = Vec::new();
+    let mut verified_asset_count = 0usize;
     for name in BUILD_ASSETS {
         let asset = by_name.get(name).copied().ok_or_else(|| {
             CiOpsError::new("refused", format!("missing workflow release asset: {name}"))
@@ -1416,6 +1501,48 @@ pub fn verify_workflow_release(
                 format!("workflow release asset {name} is not uploaded"),
             ));
         }
+        // V3-2: Verify uploader identity on every workflow asset.
+        if let Some(expected_login) = p.expected_publisher_login {
+            let uploader_login = asset
+                .get("uploader")
+                .and_then(|u| u.get("login"))
+                .and_then(Value::as_str);
+            if !uploader_login.is_some_and(|l| l.eq_ignore_ascii_case(expected_login)) {
+                return Err(CiOpsError::new(
+                    "asset_uploader_mismatch",
+                    format!(
+                        "workflow asset {name} uploader login '{uploader_login:?}' != expected '{expected_login}'"
+                    ),
+                ));
+            }
+        }
+        if let Some(expected_id) = p.expected_publisher_id
+            && expected_id > 0
+        {
+            let uploader_id = asset
+                .get("uploader")
+                .and_then(|u| u.get("id"))
+                .and_then(Value::as_i64);
+            if uploader_id != Some(expected_id) {
+                return Err(CiOpsError::new(
+                    "asset_uploader_mismatch",
+                    format!(
+                        "workflow asset {name} uploader id '{uploader_id:?}' != expected '{expected_id}'"
+                    ),
+                ));
+            }
+        }
+        // V3-2: Require GitHub-reported digest (fail closed if missing) and match downloaded bytes.
+        let reported = asset
+            .get("digest")
+            .and_then(Value::as_str)
+            .filter(|d| is_sha256_digest(d))
+            .ok_or_else(|| {
+                CiOpsError::new(
+                    "missing_asset_digest",
+                    format!("workflow release asset {name} is missing a valid sha256 digest"),
+                )
+            })?;
         let aid = asset
             .get("id")
             .and_then(Value::as_i64)
@@ -1424,14 +1551,15 @@ pub fn verify_workflow_release(
         let dest = tmp.path().join(name);
         client.download_asset(aid, &dest)?;
         let actual_digest = format!("sha256:{}", sha256_file(&dest)?);
-        if let Some(reported) = asset.get("digest").and_then(Value::as_str)
-            && reported != actual_digest
-        {
+        if reported != actual_digest {
             return Err(CiOpsError::new(
-                "refused",
+                "asset_digest_mismatch",
                 format!("downloaded workflow asset {name} digest mismatch"),
             ));
         }
+        // V3-2: Explicitly verify build provenance attestation for every asset.
+        verifier.verify_asset_attestation(&dest, &canonical_repo, base_short, p.commit)?;
+        verified_asset_count += 1;
         downloaded_digests.insert(name.to_owned(), Value::String(actual_digest));
         if let Some(target) = name.strip_prefix("tix-")
             && TARGETS.contains(&target)
@@ -1440,6 +1568,7 @@ pub fn verify_workflow_release(
         }
     }
     attested_targets.sort();
+    let provenance_verified = verified_asset_count == BUILD_ASSETS.len();
     Ok(json!({
         "status": "verified_workflow_release",
         "repository": canonical_repo,
@@ -1449,7 +1578,7 @@ pub fn verify_workflow_release(
         "release_id": release_id,
         "digests": Value::Object(downloaded_digests),
         "attested_targets": attested_targets,
-        "provenance_verified": true,
+        "provenance_verified": provenance_verified,
     }))
 }
 
