@@ -170,8 +170,14 @@ impl IntegratorServerClient for MockServer {
         }))
     }
 
-    fn inspect_task_status(&self, _task_id: &str) -> CiResult<Value> {
-        Ok(json!({ "status": "open" }))
+    fn inspect_task_status(&self, task_id: &str) -> CiResult<Value> {
+        // Mirror real server `dependency_blocked` field; tests can override per task
+        // via `self.receipts` using key `"__status__:<task_id>"`.
+        let key = format!("__status__:{task_id}");
+        if let Some(custom) = self.receipts.get(&key) {
+            return Ok(custom.clone());
+        }
+        Ok(json!({ "status": "open", "dependency_blocked": false }))
     }
 
     fn closeout(&mut self, task_id: &str, body: &Value) -> CiResult<Value> {
@@ -1009,14 +1015,14 @@ fn b2_b3_squash_merge_onto_moved_base_requires_broker_confirmation_and_ancestry(
         ],
     );
 
-    // Create feature branch with artifact_head and push PR head so verifier can read it.
+    // Create feature branch with artifact_head and push to origin.
+    // Do NOT manually fetch into `local` — the verifier MUST fetch `artifact_head` itself (N1 1a)!
     git(&work, &["checkout", "-q", "-b", "feat"]);
     fs::write(work.join("feat.txt"), "feature\n").unwrap();
     git(&work, &["add", "."]);
     git(&work, &["commit", "-q", "-m", "feat"]);
     let artifact_head = git(&work, &["rev-parse", "HEAD"]);
     git(&work, &["push", "-q", "origin", "feat"]);
-    git(&local, &["fetch", "-q", "origin", "feat"]);
 
     // Advance main with an unrelated commit AND squash-merge feat onto moved main.
     git(&work, &["checkout", "-q", "main"]);
@@ -1113,6 +1119,202 @@ fn b2_b3_squash_merge_onto_moved_base_requires_broker_confirmation_and_ancestry(
         )
         .unwrap();
     assert_eq!(rel, "verified squash merge");
+
+    // N1 Case 4: Genuine squash merge onto moved main with `pre_merge_base_tip = None`
+    // (externally merged before checkpoint) succeeds via `merge-tree --write-tree`!
+    let status = MergeBrokerStatus {
+        merged: true,
+        head_sha: artifact_head.clone(),
+        merge_commit: Some(squash_commit.clone()),
+    };
+    let rel_none = verifier
+        .verify_landing_with_broker_and_pre_base(
+            &artifact_head,
+            &squash_commit,
+            "origin/main",
+            Some(&status),
+            None,
+        )
+        .unwrap();
+    assert_eq!(rel_none, "verified squash merge");
+
+    // N1 (1b): Nearby context line edit on main PASSES via merge-tree, while
+    // Python whitespace/dedent tampering in merge_commit is REJECTED!
+    let ctx_tmp = tempfile::tempdir().unwrap();
+    let ctx_origin = ctx_tmp.path().join("origin.git");
+    let ctx_work = ctx_tmp.path().join("work");
+    let ctx_local = ctx_tmp.path().join("local");
+    fs::create_dir(&ctx_origin).unwrap();
+    git(&ctx_origin, &["init", "--bare", "-q", "-b", "main"]);
+    git(
+        ctx_tmp.path(),
+        &[
+            "clone",
+            "-q",
+            ctx_origin.to_str().unwrap(),
+            ctx_work.to_str().unwrap(),
+        ],
+    );
+    fs::write(
+        ctx_work.join("app.py"),
+        "l1 = 1\nl2 = 2\nl3 = 3\nl4 = 4\nif ok:\n    run()\n",
+    )
+    .unwrap();
+    git(&ctx_work, &["add", "."]);
+    git(&ctx_work, &["commit", "-q", "-m", "base py"]);
+    git(&ctx_work, &["push", "-q", "origin", "main"]);
+    git(
+        ctx_tmp.path(),
+        &[
+            "clone",
+            "-q",
+            ctx_origin.to_str().unwrap(),
+            ctx_local.to_str().unwrap(),
+        ],
+    );
+    // Feature edits the `if ok:` block.
+    git(&ctx_work, &["checkout", "-q", "-b", "py-feat"]);
+    fs::write(
+        ctx_work.join("app.py"),
+        "l1 = 1\nl2 = 2\nl3 = 3\nl4 = 4\nif ok:\n    run()\n    log()\n",
+    )
+    .unwrap();
+    git(&ctx_work, &["add", "."]);
+    git(&ctx_work, &["commit", "-q", "-m", "py feat"]);
+    let py_head = git(&ctx_work, &["rev-parse", "HEAD"]);
+    git(&ctx_work, &["push", "-q", "origin", "py-feat"]);
+
+    // Main edits a nearby line (`l3 = 30`).
+    git(&ctx_work, &["checkout", "-q", "main"]);
+    fs::write(
+        ctx_work.join("app.py"),
+        "l1 = 1\nl2 = 2\nl3 = 30\nl4 = 4\nif ok:\n    run()\n",
+    )
+    .unwrap();
+    git(&ctx_work, &["add", "."]);
+    git(&ctx_work, &["commit", "-q", "-m", "nearby main edit"]);
+    let main_before_py = git(&ctx_work, &["rev-parse", "HEAD"]);
+    // Clean squash merge onto moved main (with `l3 = 30` AND indented `log()`).
+    fs::write(
+        ctx_work.join("app.py"),
+        "l1 = 1\nl2 = 2\nl3 = 30\nl4 = 4\nif ok:\n    run()\n    log()\n",
+    )
+    .unwrap();
+    git(&ctx_work, &["add", "."]);
+    git(&ctx_work, &["commit", "-q", "-m", "clean py squash"]);
+    let py_clean = git(&ctx_work, &["rev-parse", "HEAD"]);
+    git(&ctx_work, &["push", "-q", "origin", "main"]);
+
+    let py_verifier = LocalReadOnlyGitVerifier {
+        repo_path: ctx_local,
+    };
+    py_verifier.fetch_base("origin/main").unwrap();
+    let py_status = MergeBrokerStatus {
+        merged: true,
+        head_sha: py_head.clone(),
+        merge_commit: Some(py_clean.clone()),
+    };
+    assert_eq!(
+        py_verifier
+            .verify_landing_with_broker_and_pre_base(
+                &py_head,
+                &py_clean,
+                "origin/main",
+                Some(&py_status),
+                Some(&main_before_py),
+            )
+            .unwrap(),
+        "verified squash merge"
+    );
+
+    // Tampered Python dedent (`log()` moved outside `if ok:`) MUST be rejected!
+    // Create a fresh fast-forward commit on a separate `main2` remote to avoid force-push.
+    let tamper_tmp = tempfile::tempdir().unwrap();
+    let tamper_origin = tamper_tmp.path().join("origin.git");
+    let tamper_work = tamper_tmp.path().join("work");
+    let tamper_local = tamper_tmp.path().join("local");
+    fs::create_dir(&tamper_origin).unwrap();
+    git(&tamper_origin, &["init", "--bare", "-q", "-b", "main"]);
+    git(
+        tamper_tmp.path(),
+        &[
+            "clone",
+            "-q",
+            tamper_origin.to_str().unwrap(),
+            tamper_work.to_str().unwrap(),
+        ],
+    );
+    fs::write(
+        tamper_work.join("app.py"),
+        "l1 = 1\nl2 = 2\nl3 = 3\nl4 = 4\nif ok:\n    run()\n",
+    )
+    .unwrap();
+    git(&tamper_work, &["add", "."]);
+    git(&tamper_work, &["commit", "-q", "-m", "base py"]);
+    git(&tamper_work, &["push", "-q", "origin", "main"]);
+    git(
+        tamper_tmp.path(),
+        &[
+            "clone",
+            "-q",
+            tamper_origin.to_str().unwrap(),
+            tamper_local.to_str().unwrap(),
+        ],
+    );
+    git(&tamper_work, &["checkout", "-q", "-b", "py-feat"]);
+    fs::write(
+        tamper_work.join("app.py"),
+        "l1 = 1\nl2 = 2\nl3 = 3\nl4 = 4\nif ok:\n    run()\n    log()\n",
+    )
+    .unwrap();
+    git(&tamper_work, &["add", "."]);
+    git(&tamper_work, &["commit", "-q", "-m", "py feat"]);
+    let tamper_head = git(&tamper_work, &["rev-parse", "HEAD"]);
+    git(&tamper_work, &["push", "-q", "origin", "py-feat"]);
+
+    git(&tamper_work, &["checkout", "-q", "main"]);
+    fs::write(
+        tamper_work.join("app.py"),
+        "l1 = 1\nl2 = 2\nl3 = 30\nl4 = 4\nif ok:\n    run()\n",
+    )
+    .unwrap();
+    git(&tamper_work, &["add", "."]);
+    git(&tamper_work, &["commit", "-q", "-m", "nearby main edit"]);
+    let tamper_pre = git(&tamper_work, &["rev-parse", "HEAD"]);
+    fs::write(
+        tamper_work.join("app.py"),
+        "l1 = 1\nl2 = 2\nl3 = 30\nl4 = 4\nif ok:\n    run()\nlog()\n",
+    )
+    .unwrap();
+    git(&tamper_work, &["add", "."]);
+    git(
+        &tamper_work,
+        &["commit", "-q", "-m", "tampered dedent squash"],
+    );
+    let py_tampered = git(&tamper_work, &["rev-parse", "HEAD"]);
+    git(&tamper_work, &["push", "-q", "origin", "main"]);
+
+    let tamper_verifier = LocalReadOnlyGitVerifier {
+        repo_path: tamper_local,
+    };
+    tamper_verifier.fetch_base("origin/main").unwrap();
+    let py_tampered_status = MergeBrokerStatus {
+        merged: true,
+        head_sha: tamper_head.clone(),
+        merge_commit: Some(py_tampered.clone()),
+    };
+    assert!(
+        tamper_verifier
+            .verify_landing_with_broker_and_pre_base(
+                &tamper_head,
+                &py_tampered,
+                "origin/main",
+                Some(&py_tampered_status),
+                Some(&tamper_pre),
+            )
+            .is_err(),
+        "N1: tampered Python whitespace/dedent MUST be rejected by merge-tree verification"
+    );
 
     // Wrong head_sha in broker status must be rejected.
     let bad = MergeBrokerStatus {
@@ -1390,8 +1592,19 @@ fn b7_dependents_check_and_s1_s2_closeout_before_ontology_and_s3_cancel() {
         }
     }
 
-    // B7: Dependent blocked by an UNRELATED open blocker (`producer.id != "t-ord"`) MUST pass!
+    // B7 / N3: Real `POST /graph/dependencies` downstream depth=1 returns ONLY edges
+    // whose `producer.id == "t-ord"`. `t-next` has `dependency_blocked=true` (blocked by
+    // another open task) while `t-ready` has `dependency_blocked=false`.
     let mut store = MemStore::default();
+    let mut receipts = BTreeMap::new();
+    receipts.insert(
+        "__status__:t-next".into(),
+        json!({ "status": "open", "dependency_blocked": true }),
+    );
+    receipts.insert(
+        "__status__:t-ready".into(),
+        json!({ "status": "open", "dependency_blocked": false }),
+    );
     let mut server = OrderedServer {
         inner: MockServer {
             review: json!({
@@ -1405,7 +1618,7 @@ fn b7_dependents_check_and_s1_s2_closeout_before_ontology_and_s3_cancel() {
                 "protocol": "detached-review-v1",
                 "supported": true,
             }),
-            receipts: BTreeMap::new(),
+            receipts,
             dependents: vec![
                 json!({
                     "depth": 1,
@@ -1417,12 +1630,12 @@ fn b7_dependents_check_and_s1_s2_closeout_before_ontology_and_s3_cancel() {
                     "milestone": null
                 }),
                 json!({
-                    "depth": 2,
+                    "depth": 1,
                     "kind": "depends_on",
-                    "consumer": { "kind": "task", "id": "t-next", "completed": false },
-                    "producer": { "kind": "task", "id": "t-other-open", "completed": false },
+                    "consumer": { "kind": "task", "id": "t-ready", "completed": false },
+                    "producer": { "kind": "task", "id": "t-ord", "completed": true },
                     "via": null,
-                    "blocking": true,
+                    "blocking": false,
                     "milestone": null
                 }),
             ],
@@ -1478,9 +1691,10 @@ fn b7_dependents_check_and_s1_s2_closeout_before_ontology_and_s3_cancel() {
                 !ontology_published,
                 "S1: waiting must not report ontology_published=true"
             );
-            assert!(
-                unlocked_dependents.is_empty(),
-                "R14: dependent still blocked by unrelated open task must not appear in unlocked_dependents"
+            assert_eq!(
+                unlocked_dependents,
+                vec!["t-ready"],
+                "N3: t-next (dependency_blocked=true) must be excluded while t-ready (false) is included"
             );
         }
         other => panic!("unexpected: {other:?}"),
@@ -1707,6 +1921,52 @@ fn r1_r2_r10_non_fatal_ontology_error_pre_merge_status_adoption_and_bare_base_re
     .unwrap_err();
     assert_eq!(err.code, "invalid_config");
     assert_eq!(merger.merge_calls, 0);
+
+    // N5: 40-hex SHA base_branch rejected BEFORE reserving or merging.
+    cfg.base_branch = "0".repeat(40);
+    let err_sha = run_detached_integrator_tick(IntegratorTickParams {
+        config: &cfg,
+        grants: &grants,
+        integrator_pubkey: &i_pk,
+        item: &item,
+        store: &mut store,
+        server: &mut server,
+        merger: &mut merger,
+        ontology: &mut ont,
+        cleanup: &mut cleanup,
+        now_secs: 1001,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: None,
+        trusted_release_agent_pubkey: None,
+        cancelled: None,
+    })
+    .unwrap_err();
+    assert_eq!(err_sha.code, "invalid_config");
+    assert_eq!(merger.merge_calls, 0);
+
+    // N1 (1c): Unsupported `rebase` strategy rejected BEFORE reserving or merging.
+    cfg.base_branch = "origin/main".into();
+    cfg.merge_strategy = "rebase".into();
+    let err_rebase = run_detached_integrator_tick(IntegratorTickParams {
+        config: &cfg,
+        grants: &grants,
+        integrator_pubkey: &i_pk,
+        item: &item,
+        store: &mut store,
+        server: &mut server,
+        merger: &mut merger,
+        ontology: &mut ont,
+        cleanup: &mut cleanup,
+        now_secs: 1002,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: None,
+        trusted_release_agent_pubkey: None,
+        cancelled: None,
+    })
+    .unwrap_err();
+    assert_eq!(err_rebase.code, "unsupported_merge_strategy");
+    assert_eq!(merger.merge_calls, 0);
+    cfg.merge_strategy = "squash".into();
 
     // R1 + R2: Already-merged status adopted without calling merge; failing ontology
     // publish happens AFTER handoff+cleanup and does NOT fail the tick!

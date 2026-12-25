@@ -369,6 +369,9 @@ pub trait IntegratorMergeClient {
     fn fetch_base(&mut self, _base_branch: &str) -> CiResult<()> {
         Ok(())
     }
+    fn fetch_commit(&mut self, _base_branch: &str, _commit: &str) -> CiResult<()> {
+        Ok(())
+    }
     fn resolve_base_tip(&self, _base_branch: &str) -> CiResult<Option<String>> {
         Ok(None)
     }
@@ -508,36 +511,6 @@ impl LocalReadOnlyGitVerifier {
         Ok(String::from_utf8_lossy(&bytes).trim().to_owned())
     }
 
-    fn patch_id_for_range(&self, from_ref: &str, to_ref: &str) -> CiResult<String> {
-        let range = format!("{from_ref}..{to_ref}");
-        let diff = self.git_raw(
-            &["diff", "--binary", "--no-ext-diff", "--no-color", &range],
-            None,
-            16 * 1024 * 1024,
-        )?;
-        if diff.is_empty() {
-            return Err(CiOpsError::new(
-                "landing_verification_failed",
-                "empty diff cannot establish patch-id equivalence",
-            ));
-        }
-        let out = self.git_raw(&["patch-id", "--stable"], Some(&diff), 64 * 1024)?;
-        let line = String::from_utf8_lossy(&out);
-        let id = line
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_owned();
-        if !is_sha1_hex(&id) {
-            return Err(CiOpsError::new(
-                "landing_verification_failed",
-                "git patch-id --stable did not produce a valid digest",
-            ));
-        }
-        Ok(id)
-    }
-
     pub fn resolve_base_tip(&self, base_branch: &str) -> CiResult<String> {
         self.git(&[
             "rev-parse",
@@ -547,12 +520,30 @@ impl LocalReadOnlyGitVerifier {
     }
 
     pub fn fetch_base(&self, base_branch: &str) -> CiResult<()> {
-        if is_sha1_hex(base_branch) {
-            return Ok(());
-        }
         let (remote, branch) = validate_remote_base_branch(base_branch)?;
         let refspec = format!("refs/heads/{branch}:refs/remotes/{remote}/{branch}");
         self.git(&["fetch", "--no-tags", "--", remote, &refspec])?;
+        Ok(())
+    }
+
+    /// Ensure exact `commit` exists in the local Git object database, fetching it
+    /// from the base branch's remote if absent (`N1`). Fails closed if unavailable.
+    pub fn fetch_commit(&self, base_branch: &str, commit: &str) -> CiResult<()> {
+        if !is_sha1_hex(commit) {
+            return Err(CiOpsError::new(
+                "invalid_commit",
+                "commit must be a full 40-hex SHA",
+            ));
+        }
+        if self
+            .git(&["cat-file", "-e", &format!("{commit}^{{commit}}")])
+            .is_ok()
+        {
+            return Ok(());
+        }
+        let (remote, _branch) = validate_remote_base_branch(base_branch)?;
+        self.git(&["fetch", "--no-tags", "--", remote, commit])?;
+        self.git(&["cat-file", "-e", &format!("{commit}^{{commit}}")])?;
         Ok(())
     }
 
@@ -593,7 +584,7 @@ impl LocalReadOnlyGitVerifier {
         merge_commit: &str,
         base_branch: &str,
         broker: Option<&MergeBrokerStatus>,
-        pre_merge_base_tip: Option<&str>,
+        _pre_merge_base_tip: Option<&str>,
     ) -> CiResult<String> {
         if !is_sha1_hex(artifact_head) || !is_sha1_hex(merge_commit) {
             return Err(CiOpsError::new(
@@ -623,17 +614,16 @@ impl LocalReadOnlyGitVerifier {
                 "merge_commit is not contained in base_branch",
             ));
         }
-        // Exact tree equality (squash merge onto unmoved base) or ancestry (merge/FF).
-        let art_tree_res = self.git(&[
+        // N1: Ensure artifact_head is available locally so every landing check can inspect it.
+        self.fetch_commit(base_branch, artifact_head)?;
+        // Exact tree equality (squash merge onto unmoved base) or ancestry (FF / merge commit).
+        let art_tree = self.git(&[
             "rev-parse",
             "--verify",
             &format!("{artifact_head}^{{tree}}"),
-        ]);
-        let mrg_tree_res =
-            self.git(&["rev-parse", "--verify", &format!("{merge_commit}^{{tree}}")]);
-        if let (Ok(art_tree), Ok(mrg_tree)) = (art_tree_res, mrg_tree_res)
-            && art_tree == mrg_tree
-        {
+        ])?;
+        let mrg_tree = self.git(&["rev-parse", "--verify", &format!("{merge_commit}^{{tree}}")])?;
+        if art_tree == mrg_tree {
             return Ok("identical tree".to_owned());
         }
         if self
@@ -642,54 +632,41 @@ impl LocalReadOnlyGitVerifier {
         {
             return Ok("ancestor".to_owned());
         }
-        // R3: For a squash merge onto a moved base, require ALL THREE:
-        //  1. Broker confirmation matching exact head_sha and merge_commit.
-        //  2. `merge_commit` is strictly NEW relative to `pre_merge_base_tip`
-        //     (rejects forged old base commits).
-        //  3. Stable Git `patch-id` equivalence between the artifact diff
-        //     (`merge-base(pre_merge_base_tip, artifact_head)..artifact_head`) and
-        //     the landed commit (`merge_commit^1..merge_commit`).
+        // N1: For a moved-base merge or squash commit, require exact broker confirmation
+        // AND exact tree equivalence via Git 3-way merge (`git merge-tree --write-tree`),
+        // which handles moved nearby context lines cleanly while rejecting whitespace/dedent
+        // tampering, forged old base commits, and unrelated commits.
         if let Some(status) = broker
             && status.merged
             && status.head_sha == artifact_head
             && status.merge_commit.as_deref() == Some(merge_commit)
         {
-            let pre_base = pre_merge_base_tip.ok_or_else(|| {
-                CiOpsError::new(
-                    "landing_verification_failed",
-                    "squash-merge verification onto moved base requires pre_merge_base_tip",
-                )
-            })?;
-            if !is_sha1_hex(pre_base) {
+            // Check 2-parent merge commit with exact second parent == artifact_head.
+            let parents_line = self.git(&["rev-list", "--parents", "-n", "1", merge_commit])?;
+            let parents: Vec<&str> = parents_line.split_whitespace().skip(1).collect();
+            if parents.len() == 2 && parents[1] == artifact_head {
+                return Ok("merge parent".to_owned());
+            }
+            if parents.is_empty() {
                 return Err(CiOpsError::new(
                     "landing_verification_failed",
-                    "pre_merge_base_tip must be a full 40-hex commit SHA",
+                    "root commit without first parent cannot be verified as a squash merge",
                 ));
             }
-            if self
-                .git(&["merge-base", "--is-ancestor", merge_commit, pre_base])
-                .is_ok()
-            {
+            let first_parent = parents[0];
+            let merged_tree =
+                self.git(&["merge-tree", "--write-tree", first_parent, artifact_head])?;
+            if merged_tree != mrg_tree {
                 return Err(CiOpsError::new(
                     "landing_verification_failed",
-                    "merge_commit was already an ancestor of pre-merge base (forged/stale commit)",
-                ));
-            }
-            let art_base = self.git(&["merge-base", pre_base, artifact_head])?;
-            let art_patch = self.patch_id_for_range(&art_base, artifact_head)?;
-            let mrg_parent = format!("{merge_commit}^1");
-            let mrg_patch = self.patch_id_for_range(&mrg_parent, merge_commit)?;
-            if art_patch != mrg_patch {
-                return Err(CiOpsError::new(
-                    "landing_verification_failed",
-                    "landed commit patch-id does not match reviewed artifact patch-id",
+                    "git merge-tree --write-tree does not match landed merge_commit tree",
                 ));
             }
             return Ok("verified squash merge".to_owned());
         }
         Err(CiOpsError::new(
             "landing_verification_failed",
-            "artifact_head is neither an ancestor of, tree-identical to, nor patch-id-verified squash merge at merge_commit",
+            "artifact_head is neither an ancestor of, tree-identical to, nor merge-tree-verified squash merge at merge_commit",
         ))
     }
 }
@@ -1192,13 +1169,11 @@ fn verify_dependents_unlocked(
     task_id: &str,
 ) -> CiResult<Vec<String>> {
     let rows = server.inspect_dependents(task_id)?;
-    let mut blocked_by_other = std::collections::BTreeSet::new();
     let mut candidates = std::collections::BTreeSet::new();
     for row in rows {
-        // Real `POST /graph/dependencies` row schema (`B7`, `R14`):
-        // - Fail closeout ONLY when a `depends_on` edge whose `producer.id == task_id`
-        //   remains `blocking == true`.
-        // - Exclude consumers still blocked by ANY other open row from `unlocked_dependents`.
+        // Real `POST /graph/dependencies` row schema (`B7`, `N3`):
+        // fail closeout ONLY when a `depends_on` edge whose `producer.id == task_id`
+        // remains `blocking == true`.
         if let Some(kind) = row.get("kind").and_then(Value::as_str) {
             if kind != "depends_on" {
                 continue;
@@ -1208,6 +1183,9 @@ fn verify_dependents_unlocked(
                 .and_then(|p| p.get("id"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
+            if producer_id != task_id {
+                continue;
+            }
             let consumer_id = row
                 .get("consumer")
                 .and_then(|c| c.get("id"))
@@ -1217,23 +1195,19 @@ fn verify_dependents_unlocked(
             if consumer_id.is_empty() {
                 continue;
             }
-            let is_blocking = row
+            if row
                 .get("blocking")
                 .and_then(Value::as_bool)
-                .unwrap_or(false);
-            if producer_id == task_id {
-                if is_blocking {
-                    return Err(CiOpsError::new(
-                        "downstream_still_blocked",
-                        format!(
-                            "dependent ticket '{consumer_id}' remains blocked by completed task '{task_id}'"
-                        ),
-                    ));
-                }
-                candidates.insert(consumer_id);
-            } else if is_blocking {
-                blocked_by_other.insert(consumer_id);
+                .unwrap_or(false)
+            {
+                return Err(CiOpsError::new(
+                    "downstream_still_blocked",
+                    format!(
+                        "dependent ticket '{consumer_id}' remains blocked by completed task '{task_id}'"
+                    ),
+                ));
             }
+            candidates.insert(consumer_id);
         } else {
             return Err(CiOpsError::new(
                 "invalid_graph_response",
@@ -1241,10 +1215,29 @@ fn verify_dependents_unlocked(
             ));
         }
     }
-    Ok(candidates
-        .into_iter()
-        .filter(|id| !blocked_by_other.contains(id))
-        .collect())
+    // N3: Because real `POST /graph/dependencies` downstream depth=1 only returns
+    // edges whose producer is `task_id`, query each candidate's real `dependency_blocked`
+    // flag via `inspect_task_status` so dependents still blocked by another open task
+    // are excluded from `unlocked_dependents` (fail closed on errors or missing field).
+    let mut unlocked = Vec::new();
+    for dep_id in candidates {
+        let status = server.inspect_task_status(&dep_id)?;
+        let dep_blocked = status
+            .get("dependency_blocked")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| {
+                CiOpsError::new(
+                    "invalid_status_response",
+                    format!(
+                        "task status for '{dep_id}' missing boolean 'dependency_blocked' field"
+                    ),
+                )
+            })?;
+        if !dep_blocked {
+            unlocked.push(dep_id);
+        }
+    }
+    Ok(unlocked)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1329,9 +1322,15 @@ pub fn run_detached_integrator_tick(
             "artifact_head must be a full 40-hex commit SHA",
         ));
     }
-    // R10: Reject bare base_branch values (e.g. "main") without a remote prefix BEFORE merging.
-    if !is_sha1_hex(&params.config.base_branch) {
-        let _ = validate_remote_base_branch(&params.config.base_branch)?;
+    // R10 / N5: Require an explicit remote-prefixed base_branch (reject bare "main"
+    // AND 40-hex SHAs, which never advance) BEFORE reserving or merging.
+    let _ = validate_remote_base_branch(&params.config.base_branch)?;
+    // N1 (1c): Refuse unsupported multi-commit `rebase` strategy before reserving/merging.
+    if params.config.merge_strategy == "rebase" {
+        return Err(CiOpsError::new(
+            "unsupported_merge_strategy",
+            "merge_strategy 'rebase' is not supported for automated landing verification; use 'squash' or 'merge'",
+        ));
     }
 
     let key = IntegratorKey {
@@ -1466,6 +1465,9 @@ pub fn run_detached_integrator_tick(
             }
             let merge_commit = if let Some(ref existing) = steps.merged_commit {
                 params.merger.fetch_base(&params.config.base_branch)?;
+                params
+                    .merger
+                    .fetch_commit(&params.config.base_branch, &item.artifact_head)?;
                 let broker_status = params.merger.inspect_merge_status(item.pr_number)?;
                 let _ = params.merger.verify_merge_on_base_with_broker(
                     &item.artifact_head,
@@ -1477,6 +1479,9 @@ pub fn run_detached_integrator_tick(
                 existing.clone()
             } else {
                 params.merger.fetch_base(&params.config.base_branch)?;
+                params
+                    .merger
+                    .fetch_commit(&params.config.base_branch, &item.artifact_head)?;
                 if steps.pre_merge_base_tip.is_none()
                     && let Some(tip) = params.merger.resolve_base_tip(&params.config.base_branch)?
                 {
@@ -1886,6 +1891,9 @@ pub fn run_detached_integrator_tick(
         let (merge_commit, landing_relation) = if let Some(ref existing_merge) = steps.merged_commit
         {
             params.merger.fetch_base(&params.config.base_branch)?;
+            params
+                .merger
+                .fetch_commit(&params.config.base_branch, &item.artifact_head)?;
             let broker_status = params.merger.inspect_merge_status(item.pr_number)?;
             let rel = params.merger.verify_merge_on_base_with_broker(
                 &item.artifact_head,
@@ -1901,6 +1909,9 @@ pub fn run_detached_integrator_tick(
             (existing_merge.clone(), rel)
         } else {
             params.merger.fetch_base(&params.config.base_branch)?;
+            params
+                .merger
+                .fetch_commit(&params.config.base_branch, &item.artifact_head)?;
             if steps.pre_merge_base_tip.is_none()
                 && let Some(tip) = params.merger.resolve_base_tip(&params.config.base_branch)?
             {

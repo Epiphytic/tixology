@@ -848,6 +848,48 @@ fn r4_r13_cancellation_aborts_before_decide_and_nested_scratch_rejected_before_a
         "R13: must not create nested scratch directory"
     );
 
+    // N4: Non-existent RELATIVE scratch_root (`scratch-new`) when cwd is inside source_repo
+    // must ALSO fail BEFORE acquire and leave no directory.
+    let orig_cwd = std::env::current_dir().unwrap();
+    struct CwdGuard(std::path::PathBuf);
+    impl Drop for CwdGuard {
+        fn drop(&mut self) {
+            let _ = std::env::set_current_dir(&self.0);
+        }
+    }
+    let _cwd_guard = CwdGuard(orig_cwd);
+    std::env::set_current_dir(repo.path()).unwrap();
+    let rel_scratch = Path::new("scratch-new");
+    let err_rel = run_detached_review_tick(DetachedReviewTickParams {
+        project: "tixology".into(),
+        repository: "epiphytic/tixology".into(),
+        base_branch: base.clone(),
+        pr_number: 811,
+        resolved: resolved_cfg(),
+        reviewer_pubkey: rev_pk.clone(),
+        listener_secret_hex: rev_sec.clone(),
+        harness: &harness,
+        harness_preflight_ctx: preflight_ctx(),
+        runner: &runner,
+        server: &mut server,
+        source_repo: repo.path().to_path_buf(),
+        scratch_root: rel_scratch.to_path_buf(),
+        instructions: "Review diff carefully".into(),
+        lease_seconds: 900,
+        timeout: Duration::from_secs(30),
+        redaction_literals: vec![],
+        now_secs: 1000,
+        cancelled: None,
+    })
+    .unwrap_err();
+    assert_eq!(err_rel.code, "non_disposable_checkout");
+    assert_eq!(
+        server.acquires, 0,
+        "N4: must not acquire lease for relative nested scratch_root"
+    );
+    assert!(!repo.path().join("scratch-new").exists());
+    drop(_cwd_guard);
+
     // R4: Cancellation after runner completes must abort as review_cancelled WITHOUT deciding!
     let mut cancel_now = || true;
     let out = run_detached_review_tick(DetachedReviewTickParams {

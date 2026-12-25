@@ -4445,6 +4445,10 @@ impl IntegratorMergeClient for HttpIntegratorMergeClient {
         self.verifier.fetch_base(base_branch)
     }
 
+    fn fetch_commit(&mut self, base_branch: &str, commit: &str) -> CiResult<()> {
+        self.verifier.fetch_commit(base_branch, commit)
+    }
+
     fn resolve_base_tip(&self, base_branch: &str) -> CiResult<Option<String>> {
         Ok(Some(self.verifier.resolve_base_tip(base_branch)?))
     }
@@ -4663,6 +4667,19 @@ impl IntegratorOntologyClient for SubprocessOntologyPublisher {
         serde_json::from_slice(&out.stdout)
             .map_err(|_| CiOpsError::new("invalid_json", "invalid ontology batch tick JSON"))
     }
+}
+
+fn has_partial_integrator_checkpoints(
+    cp: &tixology_agentd::detached_integrator::StepCheckpoints,
+) -> bool {
+    cp.merge_recorded
+        || cp.closed_out
+        || cp.disposition_applied
+        || cp.disposition_operation_id.is_some()
+        || cp.revocation_requested
+        || cp.revocation_recorded
+        || cp.cleaned_up
+        || cp.cleanup_recorded
 }
 
 fn load_and_validate_integrator_grants(path: &Path) -> Result<GrantTupleList, (u8, String)> {
@@ -4932,15 +4949,7 @@ fn execute_integrator_cmd(cmd: &IntegratorCmd) -> Result<(), (u8, String)> {
                     let has_partial = ledger
                         .checkpoints_for(&attempt_key)
                         .map_err(|e| (2, e.to_string()))?
-                        .is_some_and(|cp| {
-                            cp.merge_recorded
-                                || cp.closed_out
-                                || cp.disposition_applied
-                                || cp.revocation_requested
-                                || cp.revocation_recorded
-                                || cp.cleaned_up
-                                || cp.cleanup_recorded
-                        });
+                        .is_some_and(|cp| has_partial_integrator_checkpoints(&cp));
                     if !has_partial {
                         let reviews = poll_all_queue_pages(server.as_mut())?;
                         let present = reviews.iter().any(|row| {
@@ -8778,5 +8787,13 @@ mod tests {
         fs::write(&dpath, &det_bundle).unwrap();
         git(&bare, &["bundle", "verify", dpath.to_str().unwrap()]);
         wt_mgr.cleanup_worktree(&wt_det).unwrap();
+    }
+
+    #[test]
+    fn n2_interrupted_retire_with_disposition_op_id_triggers_partial_resume() {
+        let mut cp = tixology_agentd::detached_integrator::StepCheckpoints::default();
+        assert!(!has_partial_integrator_checkpoints(&cp));
+        cp.disposition_operation_id = Some("int-ret-abc".to_owned());
+        assert!(has_partial_integrator_checkpoints(&cp));
     }
 }

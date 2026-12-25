@@ -2298,9 +2298,17 @@ fn check_scratch_outside_source(source_repo: &Path, scratch_root: &Path) -> CiRe
     let src_canon = source_repo
         .canonicalize()
         .map_err(|_| CiOpsError::new("refused", "source repo path cannot be canonicalized"))?;
-    // Walk up to the nearest existing ancestor so we can reject nested scratch_root
-    // BEFORE creating directories or acquiring any review lease (R13).
-    let mut probe = scratch_root.to_path_buf();
+    // N4: Resolve relative scratch_root against cwd BEFORE walking to the nearest
+    // existing ancestor so relative paths like `scratch-new` inside `source_repo`
+    // are rejected before lease acquisition.
+    let abs_scratch = if scratch_root.is_absolute() {
+        scratch_root.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|_| CiOpsError::new("io_error", "cannot resolve current working directory"))?
+            .join(scratch_root)
+    };
+    let mut probe = abs_scratch.clone();
     let mut suffix = Vec::new();
     while !probe.exists() {
         let Some(name) = probe.file_name() else {
@@ -2316,7 +2324,7 @@ fn check_scratch_outside_source(source_repo: &Path, scratch_root: &Path) -> CiRe
             .canonicalize()
             .map_err(|_| CiOpsError::new("io_error", "cannot canonicalize scratch root"))?
     } else {
-        scratch_root.to_path_buf()
+        abs_scratch
     };
     for part in suffix.into_iter().rev() {
         resolved.push(part);
