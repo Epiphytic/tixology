@@ -25,7 +25,7 @@ const REQUIRED_SCOPE_PREFIXES: [&str; 5] = [
     "docs/ci-migration/",
 ];
 
-const REQUIRED_ARCHITECTURE_TOKENS: [&str; 33] = [
+const REQUIRED_ARCHITECTURE_TOKENS: [&str; 36] = [
     "crates/config-core",
     "crates/plugin-sdk",
     "crates/turn-policy",
@@ -34,6 +34,9 @@ const REQUIRED_ARCHITECTURE_TOKENS: [&str; 33] = [
     "crates/ontology-ops",
     "crates/pool-ops",
     "crates/code-search",
+    "crates/domain",
+    "crates/ticket-archive",
+    "crates/native",
     "wasm32-unknown-unknown",
     "crates/dashboard-web",
     ".tixology/config.toml",
@@ -61,9 +64,24 @@ const REQUIRED_ARCHITECTURE_TOKENS: [&str; 33] = [
     "RCP-11",
 ];
 
+const VALID_TARGET_PREFIXES: [&str; 6] = [
+    "crates/",
+    "schemas/",
+    ".tixology/",
+    "docs/",
+    "qa/",
+    "plugins/",
+];
+
+const VALID_OWNER_TASKS: [&str; 13] = [
+    "RCP-01", "RCP-02", "RCP-03", "RCP-04", "RCP-05", "RCP-06", "RCP-07", "RCP-08", "RCP-09",
+    "RCP-10", "RCP-11", "RCP-12", "RCP-13",
+];
+
 #[derive(Debug, Deserialize)]
 struct InventoryDocument {
     schema_version: u32,
+    baseline_commit: String,
     summary: InventorySummary,
     entries: Vec<InventoryEntry>,
 }
@@ -71,6 +89,7 @@ struct InventoryDocument {
 #[derive(Debug, Deserialize)]
 struct InventorySummary {
     total_files: usize,
+    total_lines: usize,
     by_classification: BTreeMap<String, usize>,
     by_directory: BTreeMap<String, usize>,
 }
@@ -118,6 +137,13 @@ fn load_inventory(root: &Path) -> InventoryDocument {
         .unwrap_or_else(|err| panic!("failed to parse {}: {err}", json_path.display()))
 }
 
+fn file_line_count(path: &Path) -> usize {
+    let bytes = fs::read(path)
+        .unwrap_or_else(|err| panic!("failed to read {} for line count: {err}", path.display()));
+    bytes.iter().filter(|&&b| b == b'\n').count()
+        + usize::from(!bytes.is_empty() && !bytes.ends_with(b"\n"))
+}
+
 #[test]
 fn python_migration_inventory_covers_every_tracked_non_qa_script() {
     let root = repo_root();
@@ -125,10 +151,22 @@ fn python_migration_inventory_covers_every_tracked_non_qa_script() {
     let doc = load_inventory(root);
 
     assert_eq!(doc.schema_version, 1, "expected schema_version 1");
+    assert_eq!(
+        doc.baseline_commit.len(),
+        40,
+        "baseline_commit must be a 40-char hex SHA"
+    );
+    assert!(
+        doc.baseline_commit.bytes().all(|b| b.is_ascii_hexdigit()),
+        "baseline_commit must be hex: {}",
+        doc.baseline_commit
+    );
 
     let mut seen_paths = BTreeSet::new();
     let mut by_class: BTreeMap<String, usize> = BTreeMap::new();
     let mut by_dir: BTreeMap<String, usize> = BTreeMap::new();
+    let mut computed_lines = 0usize;
+    let mut class_by_path: BTreeMap<String, String> = BTreeMap::new();
 
     for entry in &doc.entries {
         assert!(
@@ -148,25 +186,32 @@ fn python_migration_inventory_covers_every_tracked_non_qa_script() {
             entry.path
         );
         assert!(
-            !entry.target.trim().is_empty(),
-            "empty target for {}",
+            VALID_TARGET_PREFIXES
+                .iter()
+                .any(|prefix| entry.target.trim().starts_with(prefix)),
+            "target '{}' for {} must start with a valid workspace prefix",
+            entry.target,
             entry.path
         );
-        assert!(
-            !entry.owner_task.trim().is_empty(),
-            "empty owner_task for {}",
-            entry.path
-        );
+        for task in entry.owner_task.split(',').map(str::trim) {
+            assert!(
+                VALID_OWNER_TASKS.contains(&task),
+                "invalid owner_task '{task}' for {}",
+                entry.path
+            );
+        }
         assert!(
             !entry.rationale.trim().is_empty(),
             "empty rationale for {}",
             entry.path
         );
-        assert!(
-            entry.lines > 0,
-            "expected positive lines for {}",
-            entry.path
+        let actual_lines = file_line_count(&root.join(&entry.path));
+        assert_eq!(
+            entry.lines, actual_lines,
+            "line count mismatch for {} (json={}, disk={})",
+            entry.path, entry.lines, actual_lines
         );
+        computed_lines += entry.lines;
 
         if entry.classification == "wasm-shared-crate" {
             assert!(
@@ -204,6 +249,7 @@ fn python_migration_inventory_covers_every_tracked_non_qa_script() {
             );
         }
 
+        class_by_path.insert(entry.path.clone(), entry.classification.clone());
         *by_class.entry(entry.classification.clone()).or_insert(0) += 1;
         *by_dir.entry(entry.directory_group.clone()).or_insert(0) += 1;
     }
@@ -216,8 +262,44 @@ fn python_migration_inventory_covers_every_tracked_non_qa_script() {
     );
 
     assert_eq!(doc.summary.total_files, doc.entries.len());
+    assert_eq!(doc.summary.total_lines, computed_lines);
     assert_eq!(doc.summary.by_classification, by_class);
     assert_eq!(doc.summary.by_directory, by_dir);
+
+    // Runtime scripts must not import test-only-harness sibling modules in the same directory.
+    for entry in &doc.entries {
+        if entry.classification == "test-only-harness" {
+            continue;
+        }
+        let source = fs::read_to_string(root.join(&entry.path)).unwrap_or_default();
+        let parent = Path::new(&entry.path).parent().unwrap_or(Path::new(""));
+        for line in source.lines() {
+            let trimmed = line.trim();
+            let module = if let Some(rest) = trimmed.strip_prefix("from ") {
+                rest.split_whitespace()
+                    .next()
+                    .map(|m| m.trim_start_matches('.'))
+            } else if let Some(rest) = trimmed.strip_prefix("import ") {
+                rest.split([',', ' ']).next()
+            } else {
+                None
+            };
+            if let Some(mod_name) = module
+                && !mod_name.is_empty()
+                && !mod_name.contains('.')
+            {
+                let sibling = parent.join(format!("{mod_name}.py"));
+                let sibling_str = sibling.to_string_lossy();
+                if let Some(sib_class) = class_by_path.get(sibling_str.as_ref()) {
+                    assert_ne!(
+                        sib_class, "test-only-harness",
+                        "runtime entry {} imports test-only-harness sibling {}",
+                        entry.path, sibling_str
+                    );
+                }
+            }
+        }
+    }
 
     for prefix in REQUIRED_SCOPE_PREFIXES {
         assert!(
@@ -235,15 +317,20 @@ fn python_migration_inventory_markdown_lists_every_path() {
     let markdown = fs::read_to_string(&md_path)
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", md_path.display()));
 
-    let missing: Vec<_> = doc
-        .entries
-        .iter()
-        .map(|e| e.path.as_str())
-        .filter(|p| !markdown.contains(p))
-        .collect();
+    let mut mismatched = Vec::new();
+    for entry in &doc.entries {
+        let expected_prefix = format!(
+            "| `{}` | {} | `{}` |",
+            entry.path, entry.lines, entry.classification
+        );
+        if !markdown.contains(&expected_prefix) {
+            mismatched.push(expected_prefix);
+        }
+    }
     assert!(
-        missing.is_empty(),
-        "python-migration-inventory.md is missing paths: {missing:?}"
+        mismatched.is_empty(),
+        "python-migration-inventory.md is missing exact rows:\n{}",
+        mismatched.join("\n")
     );
 }
 

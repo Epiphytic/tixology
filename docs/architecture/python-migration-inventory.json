@@ -6,9 +6,9 @@
     "total_files": 210,
     "total_lines": 63463,
     "by_classification": {
-      "external-schema-config": 9,
-      "modular-rust-crate": 127,
-      "test-only-harness": 67,
+      "external-schema-config": 4,
+      "modular-rust-crate": 135,
+      "test-only-harness": 64,
       "wasm-shared-crate": 7
     },
     "by_directory": {
@@ -1019,10 +1019,10 @@
       "path": "docs/ci-migration/baseline.py",
       "directory_group": "docs/ci-migration",
       "lines": 142,
-      "classification": "test-only-harness",
-      "target": "docs/ci-migration/ (retire after MCI-12 in RCP-11)",
-      "owner_task": "RCP-11",
-      "rationale": "Test-only historical GitHub timing observation collector; retired after MCI-12 in RCP-11 and not production runtime."
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Imported by docs/ci-migration/evidence.py (assigned to crates/ci-ops); migrate baseline timing collection logic into crates/ci-ops."
     },
     {
       "path": "docs/ci-migration/checks.py",
@@ -1055,10 +1055,10 @@
       "path": "docs/ci-migration/images.py",
       "directory_group": "docs/ci-migration",
       "lines": 840,
-      "classification": "external-schema-config",
-      "target": "schemas/ci-migration/v1/image-policy.json (evaluated by crates/ci-ops)",
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops + schemas/ci-migration/v1/image-policy.json",
       "owner_task": "RCP-08",
-      "rationale": "High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops."
+      "rationale": "Runs image builds, cancels process groups, and downloads buildx; migrate build pipeline execution to crates/ci-ops and externalize declarative image policy data to schemas/ci-migration/v1/image-policy.json."
     },
     {
       "path": "docs/ci-migration/inventory.py",
@@ -1109,10 +1109,10 @@
       "path": "docs/ci-migration/report.py",
       "directory_group": "docs/ci-migration",
       "lines": 122,
-      "classification": "test-only-harness",
-      "target": "docs/ci-migration/ (retire after MCI-12 in RCP-11)",
-      "owner_task": "RCP-11",
-      "rationale": "Test-only offline summary reporter for frozen shadow-trial tables; not production runtime."
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Imported by docs/ci-migration/evidence.py (assigned to crates/ci-ops); migrate shadow-trial summary reporting into crates/ci-ops."
     },
     {
       "path": "docs/ci-migration/test_baseline.py",
@@ -1352,10 +1352,10 @@
       "path": "integrations/agent-turn/scripts/codex_release_registry.py",
       "directory_group": "integrations/agent-turn",
       "lines": 823,
-      "classification": "external-schema-config",
-      "target": "schemas/plugins/codex-releases.v1.json",
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-harness + schemas/plugins/codex-releases.v1.json",
       "owner_task": "RCP-06",
-      "rationale": "Immutable Codex release references and digests; externalize as versioned JSON schema loaded by codex harness plugin."
+      "rationale": "Implements mutable, locked release registry lifecycle (reserve, bind, reject, retire, collect); migrate executable state machine to crates/plugin-harness and externalize immutable release digest data to schemas/plugins/codex-releases.v1.json."
     },
     {
       "path": "integrations/agent-turn/scripts/command_activity.py",
@@ -1454,10 +1454,10 @@
       "path": "integrations/agent-turn/scripts/live_release.py",
       "directory_group": "integrations/agent-turn",
       "lines": 62,
-      "classification": "external-schema-config",
-      "target": "schemas/plugin-manifest/v1/schema.json (plugin registry resolution)",
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-harness + crates/turn-runtime + schemas/plugin-manifest/v1/schema.json",
       "owner_task": "RCP-03, RCP-05",
-      "rationale": "Hook release dispatch lookup table; replace with versioned plugin manifest schema and Rust plugin registry resolution."
+      "rationale": "Verifies a release, acquires a lock, and invokes os.execv; migrate verification/lock/exec behavior to crates/plugin-harness and crates/turn-runtime while externalizing dispatch metadata in schemas/plugin-manifest/v1/schema.json."
     },
     {
       "path": "integrations/agent-turn/scripts/managed_secrets.py",
@@ -1518,9 +1518,9 @@
       "directory_group": "integrations/agent-turn",
       "lines": 608,
       "classification": "wasm-shared-crate",
-      "target": "crates/turn-policy",
+      "target": "crates/turn-policy + crates/turn-runtime",
       "owner_task": "RCP-05, RCP-09",
-      "rationale": "Pure signed path-policy-v1 evaluator shared across CLI hooks and dashboard-web via WASM.",
+      "rationale": "Split pure signed path-policy-v1 evaluation into WASM-shared crates/turn-policy; move locked fsynced on-disk Ledger, signed policy lookup subprocess, and Git subprocess handling into Layer 2 crates/turn-runtime.",
       "wasm_consumers": [
         "crates/dashboard-web"
       ]
@@ -1566,9 +1566,9 @@
       "directory_group": "integrations/agent-turn",
       "lines": 174,
       "classification": "wasm-shared-crate",
-      "target": "crates/ontology",
+      "target": "crates/ontology + crates/ontology-ops",
       "owner_task": "RCP-05, RCP-08, RCP-09",
-      "rationale": "Pure Turtle root and OWL import closure reader shared across CLI, ontology-ops, and dashboard-web via WASM.",
+      "rationale": "Split pure Turtle root and OWL import closure parsing into WASM-shared crates/ontology; move worktree file reads and Git environment handling into Layer 2 crates/ontology-ops.",
       "wasm_consumers": [
         "crates/dashboard-web"
       ]
@@ -1697,10 +1697,10 @@
       "path": "integrations/native-pool/builder_roster.py",
       "directory_group": "integrations/native-pool",
       "lines": 53,
-      "classification": "external-schema-config",
-      "target": ".tixology/config.toml + schemas/central-config/v1/schema.json",
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops + .tixology/config.toml + schemas/central-config/v1/schema.json",
       "owner_task": "RCP-02, RCP-08",
-      "rationale": "Operator-approved native builder roster; move to central config TOML validated by central-config schema."
+      "rationale": "Implements slot admission, launch locking, and bootstrap gating; migrate executable enforcement to crates/pool-ops and move declarative roster data to .tixology/config.toml validated by schemas/central-config/v1/schema.json."
     },
     {
       "path": "integrations/native-pool/detached_reassignment.py",
@@ -1733,10 +1733,10 @@
       "path": "integrations/native-pool/held_alias_policy.py",
       "directory_group": "integrations/native-pool",
       "lines": 254,
-      "classification": "external-schema-config",
-      "target": ".tixology/config.toml + schemas/central-config/v1/schema.json",
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops + .tixology/config.toml + schemas/central-config/v1/schema.json",
       "owner_task": "RCP-02, RCP-08",
-      "rationale": "Isolated held provider route alias policy; move to central config TOML validated by central-config schema."
+      "rationale": "Performs digest and ownership checks, Git checkout checks, locking, and atomic publish; migrate runtime enforcement to crates/pool-ops and move alias policy data to .tixology/config.toml validated by schemas/central-config/v1/schema.json."
     },
     {
       "path": "integrations/native-pool/held_provider.py",
@@ -1913,10 +1913,10 @@
       "path": "integrations/native-pool/slot2_qualification.py",
       "directory_group": "integrations/native-pool",
       "lines": 478,
-      "classification": "test-only-harness",
-      "target": "qa/ pool qualification check (test-only)",
-      "owner_task": "RCP-11",
-      "rationale": "Test-only read-only Slot 2 custody fence qualification check; never invoked in production runtime."
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Imported at runtime by integrations/native-pool/slot2_operator.py and documented for pool host execution; migrate custody fence qualification logic to crates/pool-ops."
     },
     {
       "path": "integrations/native-pool/slot_capacity.py",

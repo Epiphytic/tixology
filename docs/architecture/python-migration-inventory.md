@@ -13,10 +13,10 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 
 | Classification | Files | Meaning |
 | --- | ---: | --- |
-| `modular-rust-crate` | 127 | Native runtime or operator automation that moves into a modular Rust crate. |
-| `wasm-shared-crate` | 7 | Pure validation, policy, model, or ontology logic compiled for native CLI and `crates/dashboard-web` (`wasm32-unknown-unknown`). |
-| `external-schema-config` | 9 | High-touch mapping, policy catalog, roster, or registry moved into a versioned JSON or TOML schema file. |
-| `test-only-harness` | 67 | Test suite, fixture, vector generator, or offline qualification script. Do not invoke it in production runtime. |
+| `modular-rust-crate` | 135 | Native runtime or operator automation that moves into a modular Rust crate. |
+| `wasm-shared-crate` | 7 | Pure validation, policy, model, or ontology logic compiled for native CLI and `crates/dashboard-web` (`wasm32-unknown-unknown`); native host IO splits to Layer 2. |
+| `external-schema-config` | 4 | Pure high-touch mapping, policy catalog, roster, or registry data moved into a versioned JSON or TOML schema file. |
+| `test-only-harness` | 64 | Test suite, fixture, vector generator, or offline qualification script. Do not invoke it in production runtime. |
 
 ### Counts by directory group
 
@@ -226,17 +226,17 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 
 | Path | Lines | Classification | Target | Owner | Rationale |
 | --- | ---: | --- | --- | --- | --- |
-| `docs/ci-migration/baseline.py` | 142 | `test-only-harness` | docs/ci-migration/ (retire after MCI-12 in RCP-11) | RCP-11 | Test-only historical GitHub timing observation collector; retired after MCI-12 in RCP-11 and not production runtime. |
+| `docs/ci-migration/baseline.py` | 142 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Imported by docs/ci-migration/evidence.py (assigned to crates/ci-ops); migrate baseline timing collection logic into crates/ci-ops. |
 | `docs/ci-migration/checks.py` | 1872 | `external-schema-config` | schemas/ci-migration/v1/checks-catalog.json (evaluated by crates/ci-ops) | RCP-08 | High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops. |
 | `docs/ci-migration/claims.py` | 117 | `test-only-harness` | docs/ci-migration/ (retire after MCI-12 in RCP-11) | RCP-11 | Test-only shadow-trial claim snapshot helper; retired after MCI-12 in RCP-11 and not production runtime. |
 | `docs/ci-migration/evidence.py` | 550 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Collects and verifies sanitized live, telemetry, billing, and pin evidence; migrate to crates/ci-ops. |
-| `docs/ci-migration/images.py` | 840 | `external-schema-config` | schemas/ci-migration/v1/image-policy.json (evaluated by crates/ci-ops) | RCP-08 | High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops. |
+| `docs/ci-migration/images.py` | 840 | `modular-rust-crate` | crates/ci-ops + schemas/ci-migration/v1/image-policy.json | RCP-08 | Runs image builds, cancels process groups, and downloads buildx; migrate build pipeline execution to crates/ci-ops and externalize declarative image policy data to schemas/ci-migration/v1/image-policy.json. |
 | `docs/ci-migration/inventory.py` | 82 | `external-schema-config` | schemas/ci-migration/v1/source-contract.json (evaluated by crates/ci-ops) | RCP-08 | High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops. |
 | `docs/ci-migration/observations.py` | 184 | `test-only-harness` | docs/ci-migration/ (retire after MCI-12 in RCP-11) | RCP-11 | Test-only unsigned listener sample reconciler for shadow trials; not production runtime. |
 | `docs/ci-migration/parity.py` | 1533 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Runs side-by-side workflow conversion parity and rollback rehearsal; migrate to crates/ci-ops. |
 | `docs/ci-migration/prepare_profile.py` | 161 | `external-schema-config` | schemas/ci-migration/v1/prepare-profile.json (evaluated by crates/ci-ops) | RCP-08 | High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops. |
 | `docs/ci-migration/publish_profile.py` | 316 | `external-schema-config` | schemas/ci-migration/v1/publish-profile.json (evaluated by crates/ci-ops) | RCP-08 | High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops. |
-| `docs/ci-migration/report.py` | 122 | `test-only-harness` | docs/ci-migration/ (retire after MCI-12 in RCP-11) | RCP-11 | Test-only offline summary reporter for frozen shadow-trial tables; not production runtime. |
+| `docs/ci-migration/report.py` | 122 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Imported by docs/ci-migration/evidence.py (assigned to crates/ci-ops); migrate shadow-trial summary reporting into crates/ci-ops. |
 | `docs/ci-migration/test_baseline.py` | 93 | `test-only-harness` | crates/ci-ops tests (retire after Rust parity in RCP-11) | RCP-11 | Test-only offline CI migration verification suite; never invoked in production runtime. |
 | `docs/ci-migration/test_checks.py` | 552 | `test-only-harness` | crates/ci-ops tests (retire after Rust parity in RCP-11) | RCP-11 | Test-only offline CI migration verification suite; never invoked in production runtime. |
 | `docs/ci-migration/test_claims.py` | 116 | `test-only-harness` | crates/ci-ops tests (retire after Rust parity in RCP-11) | RCP-11 | Test-only offline CI migration verification suite; never invoked in production runtime. |
@@ -268,7 +268,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `integrations/agent-turn/scripts/codex_inventory_lock.py` | 38 | `modular-rust-crate` | crates/plugin-harness | RCP-06 | Harness-specific enrollment, preflight, release launch, or Stop adapter; unify behind HarnessPlugin trait. |
 | `integrations/agent-turn/scripts/codex_preflight.py` | 447 | `modular-rust-crate` | crates/plugin-harness | RCP-06 | Harness-specific enrollment, preflight, release launch, or Stop adapter; unify behind HarnessPlugin trait. |
 | `integrations/agent-turn/scripts/codex_release_launch.py` | 408 | `modular-rust-crate` | crates/plugin-harness | RCP-06 | Harness-specific enrollment, preflight, release launch, or Stop adapter; unify behind HarnessPlugin trait. |
-| `integrations/agent-turn/scripts/codex_release_registry.py` | 823 | `external-schema-config` | schemas/plugins/codex-releases.v1.json | RCP-06 | Immutable Codex release references and digests; externalize as versioned JSON schema loaded by codex harness plugin. |
+| `integrations/agent-turn/scripts/codex_release_registry.py` | 823 | `modular-rust-crate` | crates/plugin-harness + schemas/plugins/codex-releases.v1.json | RCP-06 | Implements mutable, locked release registry lifecycle (reserve, bind, reject, retire, collect); migrate executable state machine to crates/plugin-harness and externalize immutable release digest data to schemas/plugins/codex-releases.v1.json. |
 | `integrations/agent-turn/scripts/command_activity.py` | 228 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
 | `integrations/agent-turn/scripts/commit-notification-hook.py` | 98 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
 | `integrations/agent-turn/scripts/commit_notifications.py` | 427 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
@@ -279,19 +279,19 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `integrations/agent-turn/scripts/intake-hook.py` | 90 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
 | `integrations/agent-turn/scripts/intake.py` | 498 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
 | `integrations/agent-turn/scripts/lease_heartbeat.py` | 206 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
-| `integrations/agent-turn/scripts/live_release.py` | 62 | `external-schema-config` | schemas/plugin-manifest/v1/schema.json (plugin registry resolution) | RCP-03, RCP-05 | Hook release dispatch lookup table; replace with versioned plugin manifest schema and Rust plugin registry resolution. |
+| `integrations/agent-turn/scripts/live_release.py` | 62 | `modular-rust-crate` | crates/plugin-harness + crates/turn-runtime + schemas/plugin-manifest/v1/schema.json | RCP-03, RCP-05 | Verifies a release, acquires a lock, and invokes os.execv; migrate verification/lock/exec behavior to crates/plugin-harness and crates/turn-runtime while externalizing dispatch metadata in schemas/plugin-manifest/v1/schema.json. |
 | `integrations/agent-turn/scripts/managed_secrets.py` | 245 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
 | `integrations/agent-turn/scripts/memory_delivery.py` | 128 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
 | `integrations/agent-turn/scripts/memory_hook.py` | 180 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
 | `integrations/agent-turn/scripts/notification_delivery.py` | 378 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
 | `integrations/agent-turn/scripts/ontology-merge-preview.py` | 153 | `modular-rust-crate` | crates/ontology-ops | RCP-05, RCP-08 | Repository ontology merge preview and intake-advertised source reader; migrate to crates/ontology-ops. |
 | `integrations/agent-turn/scripts/opencode_adapter.py` | 340 | `modular-rust-crate` | crates/plugin-harness | RCP-06 | Harness-specific enrollment, preflight, release launch, or Stop adapter; unify behind HarnessPlugin trait. |
-| `integrations/agent-turn/scripts/path_policy.py` | 608 | `wasm-shared-crate` | crates/turn-policy | RCP-05, RCP-09 | Pure signed path-policy-v1 evaluator shared across CLI hooks and dashboard-web via WASM. |
+| `integrations/agent-turn/scripts/path_policy.py` | 608 | `wasm-shared-crate` | crates/turn-policy + crates/turn-runtime | RCP-05, RCP-09 | Split pure signed path-policy-v1 evaluation into WASM-shared crates/turn-policy; move locked fsynced on-disk Ledger, signed policy lookup subprocess, and Git subprocess handling into Layer 2 crates/turn-runtime. |
 | `integrations/agent-turn/scripts/path_policy_hook.py` | 228 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
 | `integrations/agent-turn/scripts/pool_rollout.py` | 535 | `modular-rust-crate` | crates/pool-ops | RCP-05, RCP-08 | Local pool rollout and standby role worker orchestration; migrate to crates/pool-ops. |
 | `integrations/agent-turn/scripts/process_identity.py` | 30 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
 | `integrations/agent-turn/scripts/read-ontology.py` | 85 | `modular-rust-crate` | crates/ontology-ops | RCP-05, RCP-08 | Repository ontology merge preview and intake-advertised source reader; migrate to crates/ontology-ops. |
-| `integrations/agent-turn/scripts/repository_ontology.py` | 174 | `wasm-shared-crate` | crates/ontology | RCP-05, RCP-08, RCP-09 | Pure Turtle root and OWL import closure reader shared across CLI, ontology-ops, and dashboard-web via WASM. |
+| `integrations/agent-turn/scripts/repository_ontology.py` | 174 | `wasm-shared-crate` | crates/ontology + crates/ontology-ops | RCP-05, RCP-08, RCP-09 | Split pure Turtle root and OWL import closure parsing into WASM-shared crates/ontology; move worktree file reads and Git environment handling into Layer 2 crates/ontology-ops. |
 | `integrations/agent-turn/scripts/review-apply.py` | 363 | `modular-rust-crate` | crates/turn-runtime | RCP-05 | Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings. |
 | `integrations/agent-turn/scripts/role_guidance.py` | 98 | `wasm-shared-crate` | crates/turn-policy | RCP-05, RCP-09 | Pure read-only role command guidance projection shared between CLI and dashboard-web via WASM. |
 | `integrations/agent-turn/scripts/role_standby.py` | 738 | `modular-rust-crate` | crates/pool-ops | RCP-05, RCP-08 | Local pool rollout and standby role worker orchestration; migrate to crates/pool-ops. |
@@ -315,11 +315,11 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 
 | Path | Lines | Classification | Target | Owner | Rationale |
 | --- | ---: | --- | --- | --- | --- |
-| `integrations/native-pool/builder_roster.py` | 53 | `external-schema-config` | .tixology/config.toml + schemas/central-config/v1/schema.json | RCP-02, RCP-08 | Operator-approved native builder roster; move to central config TOML validated by central-config schema. |
+| `integrations/native-pool/builder_roster.py` | 53 | `modular-rust-crate` | crates/pool-ops + .tixology/config.toml + schemas/central-config/v1/schema.json | RCP-02, RCP-08 | Implements slot admission, launch locking, and bootstrap gating; migrate executable enforcement to crates/pool-ops and move declarative roster data to .tixology/config.toml validated by schemas/central-config/v1/schema.json. |
 | `integrations/native-pool/detached_reassignment.py` | 543 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. |
 | `integrations/native-pool/detached_reviewer.py` | 349 | `modular-rust-crate` | crates/pool-ops | RCP-08, RCP-13 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Also converges into the unified configurable reviewer listener (RCP-13). |
 | `integrations/native-pool/expired_reassignment.py` | 208 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. |
-| `integrations/native-pool/held_alias_policy.py` | 254 | `external-schema-config` | .tixology/config.toml + schemas/central-config/v1/schema.json | RCP-02, RCP-08 | Isolated held provider route alias policy; move to central config TOML validated by central-config schema. |
+| `integrations/native-pool/held_alias_policy.py` | 254 | `modular-rust-crate` | crates/pool-ops + .tixology/config.toml + schemas/central-config/v1/schema.json | RCP-02, RCP-08 | Performs digest and ownership checks, Git checkout checks, locking, and atomic publish; migrate runtime enforcement to crates/pool-ops and move alias policy data to .tixology/config.toml validated by schemas/central-config/v1/schema.json. |
 | `integrations/native-pool/held_provider.py` | 259 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. |
 | `integrations/native-pool/historical_activity_review.py` | 257 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. |
 | `integrations/native-pool/install_observer_sweep.py` | 195 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. |
@@ -339,7 +339,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `integrations/native-pool/reviewer_registration.py` | 111 | `modular-rust-crate` | crates/pool-ops | RCP-08, RCP-13 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Also converges into the unified configurable reviewer listener (RCP-13). |
 | `integrations/native-pool/scheduler_guard.py` | 101 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. |
 | `integrations/native-pool/slot2_operator.py` | 396 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. |
-| `integrations/native-pool/slot2_qualification.py` | 478 | `test-only-harness` | qa/ pool qualification check (test-only) | RCP-11 | Test-only read-only Slot 2 custody fence qualification check; never invoked in production runtime. |
+| `integrations/native-pool/slot2_qualification.py` | 478 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Imported at runtime by integrations/native-pool/slot2_operator.py and documented for pool host execution; migrate custody fence qualification logic to crates/pool-ops. |
 | `integrations/native-pool/slot_capacity.py` | 426 | `modular-rust-crate` | crates/pool-ops | RCP-08 | Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. |
 
 ### `integrations/queue-watcher` (2 files)
@@ -348,7 +348,3 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | --- | ---: | --- | --- | --- | --- |
 | `integrations/queue-watcher/test_watcher.py` | 165 | `test-only-harness` | crates/ci-ops tests (retire in RCP-11) | RCP-11 | Test-only unit suite for queue-watcher; never invoked in production runtime. |
 | `integrations/queue-watcher/watcher.py` | 161 | `modular-rust-crate` | crates/ci-ops (queue-watcher bridge plugin) | RCP-08 | Periodic read-only Tix queue observer; migrate to BridgePlugin implementation in crates/ci-ops. |
-
-## Verification
-
-Run `cargo test --locked --manifest-path qa/Cargo.toml --test python_migration_inventory` to check that this inventory matches `git ls-files '*.py'`.
