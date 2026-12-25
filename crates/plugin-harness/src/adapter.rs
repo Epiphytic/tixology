@@ -424,18 +424,24 @@ impl<R: ProcessRunner> HarnessBackend for SystemHarnessBackend<R> {
                                 "Codex hook probe returned no hooks list",
                             )
                         })?;
-                    let has_trusted_worker_hook = hooks.iter().any(|h| {
-                        h.get("source").and_then(Value::as_str) == Some("plugin")
-                            && h.get("pluginId").and_then(Value::as_str)
-                                == Some("agent-turn@tixology")
-                            && h.get("enabled").and_then(Value::as_bool) == Some(true)
-                            && h.get("trustStatus").and_then(Value::as_str) == Some("trusted")
-                    });
+                    let mut worker_hooks = hooks
+                        .iter()
+                        .filter(|h| {
+                            h.get("source").and_then(Value::as_str) == Some("plugin")
+                                && h.get("pluginId").and_then(Value::as_str)
+                                    == Some("agent-turn@tixology")
+                        })
+                        .peekable();
+                    let has_trusted_worker_hook = worker_hooks.peek().is_some()
+                        && worker_hooks.all(|h| {
+                            h.get("enabled").and_then(Value::as_bool) == Some(true)
+                                && h.get("trustStatus").and_then(Value::as_str) == Some("trusted")
+                        });
                     if !has_trusted_worker_hook {
                         return Err(PluginError::new(
                             PluginErrorKind::PreflightFailed,
                             "codex_hooks_unavailable",
-                            "Codex hook probe found no trusted, enabled agent-turn@tixology hooks",
+                            "Codex hook probe requires all agent-turn@tixology hooks to be trusted and enabled",
                         ));
                     }
                 }

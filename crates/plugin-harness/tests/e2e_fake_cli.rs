@@ -639,6 +639,84 @@ for line in sys.stdin:
         "codex_hooks_unavailable"
     );
 
+    // v3 Item: mixed trusted/untrusted/disabled agent-turn@tixology hooks must fail preflight.
+    let canon_ws_mixed = fs::canonicalize(&ws).unwrap();
+    let mixed_resp_json = json!({
+        "data": [{
+            "cwd": canon_ws_mixed,
+            "errors": [],
+            "hooks": [
+                {
+                    "source": "plugin",
+                    "pluginId": "agent-turn@tixology",
+                    "enabled": true,
+                    "trustStatus": "trusted",
+                    "eventName": "SessionStart"
+                },
+                {
+                    "source": "plugin",
+                    "pluginId": "agent-turn@tixology",
+                    "enabled": true,
+                    "trustStatus": "untrusted",
+                    "eventName": "PreToolUse"
+                },
+                {
+                    "source": "plugin",
+                    "pluginId": "agent-turn@tixology",
+                    "enabled": false,
+                    "trustStatus": "trusted",
+                    "eventName": "Stop"
+                }
+            ]
+        }]
+    })
+    .to_string();
+    let fake_codex_mixed = write_exec(
+        tmp.path(),
+        "fake-codex-mixed",
+        &format!(
+            r#"#!/usr/bin/env python3
+import json, sys
+if len(sys.argv) > 1 and sys.argv[1] == "--version":
+    print("codex-cli 0.179.0")
+    sys.exit(0)
+resp = {mixed_resp_json:?}
+for line in sys.stdin:
+    msg = json.loads(line)
+    mid = msg.get("id")
+    if mid is None:
+        continue
+    if msg.get("method") == "initialize":
+        out = {{"id": mid, "result": {{"ok": True}}}}
+    else:
+        out = {{"id": mid, "result": json.loads(resp)}}
+    sys.stdout.write(json.dumps(out) + "\n")
+    sys.stdout.flush()
+"#
+        ),
+    );
+    let cx_mixed_cfg = resolved_for(HarnessKind::Codex, &fake_codex_mixed);
+    let cx_mixed_adapter = HarnessAdapter::new(
+        HarnessKind::Codex,
+        cx_mixed_cfg.clone(),
+        SystemHarnessBackend::default().with_probe_context(None, None, None, Some(ws.clone())),
+        None,
+    )
+    .unwrap();
+    let cx_m_mixed = tixology_plugin_harness::manifest(HarnessKind::Codex);
+    let cx_mixed_ctx = PreflightContext {
+        plugin_id: cx_m_mixed.id,
+        platform: PluginPlatform::Macos,
+        expected_revision: 1,
+        available_secrets: Default::default(),
+        granted_permissions: cx_m_mixed.permissions.clone(),
+        config: cx_mixed_cfg.to_plugin_config(1, cx_m_mixed.permissions),
+    };
+    assert_eq!(
+        cx_mixed_adapter.preflight(&cx_mixed_ctx).unwrap_err().code,
+        "codex_hooks_unavailable"
+    );
+
     // v2 Item #1: byte-identical trusted install outside repo_plugin_dir passes (exact_plugin = false).
     let repo_plugin = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
