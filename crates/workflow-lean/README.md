@@ -224,8 +224,10 @@ the regenerated bundle byte-for-byte.
 
 Add `--require-plugin-skills` to reject non-template plugins that do not declare
 a present `SKILL.md`.
-Without that flag, undeclared plugin skills emit warnings during the phased
-rollout before `RCP-10` ships concrete plugin skills.
+All twelve built-in plugins ship standardized `SKILL.md` files and pass
+`--require-plugin-skills` and `--require-enabled-registered` with zero warnings.
+Without `--require-plugin-skills`, undeclared plugin skills emit warnings in
+phased-mode fixtures.
 A declared `skill_path` whose file is missing always fails.
 Add `--require-enabled-registered` to reject enabled plugin IDs in
 `.tixology/config.toml` that are not registered under `plugins/`.

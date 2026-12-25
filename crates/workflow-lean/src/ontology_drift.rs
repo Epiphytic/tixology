@@ -631,7 +631,7 @@ pub fn diagnose_snapshot(policy: &DriftPolicy, snap: &DriftSnapshot) -> Vec<Drif
             out.push(diag(
                 "missing_plugin_skill",
                 &p.id,
-                "required plugin SKILL.md is missing",
+                "required plugin SKILL.md is missing, empty, or lacks Markdown headings",
             ));
         }
         if !p.entrypoint_registered || !registered.contains(p.entrypoint_ref.as_str()) {
@@ -3256,8 +3256,11 @@ fn inspect_plugin_dir(
             if is_safe_relative_path(rel) {
                 let skill_rel = format!("{rel_dir}/{rel}");
                 if let Ok(text) = read_source_text_hashed(root, &skill_rel, input_hashes) {
-                    let _ = text;
-                    true
+                    if policy.require_plugin_skills {
+                        has_required_skill_markdown_structure(&text)
+                    } else {
+                        true
+                    }
                 } else {
                     false
                 }
@@ -3338,6 +3341,28 @@ fn inspect_plugin_dir(
         plugin_symbols,
         warnings,
     )
+}
+
+fn has_required_skill_markdown_structure(markdown: &str) -> bool {
+    let mut has_h1 = false;
+    let mut has_h2 = false;
+    let mut in_fence = false;
+    for line in markdown.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        if line.starts_with("# ") && !line[2..].trim().is_empty() {
+            has_h1 = true;
+        } else if line.starts_with("## ") && !line[3..].trim().is_empty() {
+            has_h2 = true;
+        }
+    }
+    !markdown.trim().is_empty() && has_h1 && has_h2
 }
 
 fn collect_plugin_schema_keys(
@@ -4043,12 +4068,21 @@ supports_health_check = true
     #[test]
     fn live_repository_ontology_drift_ir_is_clean_and_deterministic() {
         let root = repo_root();
-        let first = render_bundle(&root, DriftPolicy::default()).unwrap();
-        let second = render_bundle(&root, DriftPolicy::default()).unwrap();
+        let strict_policy = DriftPolicy {
+            require_plugin_skills: true,
+            require_enabled_plugins_registered: true,
+        };
+        let first = render_bundle(&root, strict_policy).unwrap();
+        let second = render_bundle(&root, strict_policy).unwrap();
         assert!(
             first.diagnostics.is_empty(),
             "unexpected drift diagnostics: {:?}",
             first.diagnostics
+        );
+        assert!(
+            first.warnings.is_empty(),
+            "unexpected drift warnings: {:?}",
+            first.warnings
         );
         assert_eq!(first.lean, second.lean);
         assert_eq!(first.manifest, second.manifest);
@@ -4057,7 +4091,11 @@ supports_health_check = true
         assert!(!first.snapshot.hooks.is_empty());
         assert_eq!(first.snapshot.harness_mappings.len(), 4);
         assert!(!first.snapshot.agent_turn_skills.is_empty());
-        assert!(!first.snapshot.plugins.is_empty());
+        assert!(
+            first.snapshot.plugins.len() >= 13,
+            "expected at least 12 built-in plugins plus _template, got {}",
+            first.snapshot.plugins.len()
+        );
     }
 
     #[test]
@@ -4106,6 +4144,34 @@ supports_health_check = true
             "{:?}",
             enforced.diagnostics
         );
+
+        // 2b. Empty and heading-less declared SKILL.md fail when --require-plugin-skills is set.
+        for (label, content) in [
+            ("empty", ""),
+            ("whitespace", "   \n\t\n"),
+            ("no_headings", "Plain prose without any Markdown heading.\n"),
+            ("h1_only", "# Demo Skill\nNo second-level heading.\n"),
+            ("h2_only", "## Purpose\nNo top-level heading.\n"),
+            ("fenced_only", "```md\n# Fake\n## Fake\n```\n"),
+        ] {
+            let bad_skill = FixtureRepo::new_minimal();
+            bad_skill.write("plugins/harness/demo/SKILL.md", content);
+            let res = render_bundle(
+                &bad_skill.0,
+                DriftPolicy {
+                    require_plugin_skills: true,
+                    require_enabled_plugins_registered: false,
+                },
+            )
+            .unwrap();
+            assert!(
+                res.diagnostics
+                    .iter()
+                    .any(|e| e.code == "missing_plugin_skill" && e.subject == "demo"),
+                "case '{label}' must fail missing_plugin_skill under require_plugin_skills: {:?}",
+                res.diagnostics
+            );
+        }
 
         // 3. Mismatched config field (concrete section key not in central config schema).
         let bad_config_field = FixtureRepo::new_minimal();

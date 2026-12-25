@@ -6,6 +6,7 @@ display_name = "DevContainer / Podman Sandbox Plugin"
 description = "Unified sandbox adapter for isolated Podman devcontainer execution, worker receipts, subscription placement, and CI prebuild profiles."
 platforms = ["macos", "linux"]
 capabilities = ["sandbox.prepare", "sandbox.exec", "sandbox.teardown", "preflight.check", "lifecycle.health"]
+skill_path = "SKILL.md"
 conformance_dir = "conformance"
 ontology_capabilities = ["tx:cloudAndSandboxPlugins"]
 

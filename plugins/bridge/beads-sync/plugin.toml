@@ -6,6 +6,7 @@ display_name = "Beads Sync Bridge Plugin"
 description = "Reconciles an explicitly configured Tix project with a local Beads tracker using deterministic digest identities."
 platforms = ["macos", "linux"]
 capabilities = ["bridge.ingest", "bridge.sync", "preflight.check", "lifecycle.health"]
+skill_path = "SKILL.md"
 conformance_dir = "conformance"
 ontology_capabilities = ["tx:ciOpsAndEventBridges"]
 

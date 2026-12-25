@@ -662,4 +662,67 @@ network = "none"
             .execute()
             .expect("resolve claude with central config preset must succeed");
     }
+
+    #[test]
+    fn dummy_plugin_copied_from_template_validates_through_cli_commands() {
+        let root = repo_root();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let plugins_dir = tmp.path().join("plugins");
+        let dummy_dir = plugins_dir.join("harness/dummy-cli");
+        std::fs::create_dir_all(dummy_dir.join("mappings")).expect("create mappings");
+        std::fs::create_dir_all(dummy_dir.join("conformance")).expect("create conformance");
+
+        for rel in [
+            "plugin.toml",
+            "schema.json",
+            "SKILL.md",
+            "conformance/scenarios.json",
+            "mappings/example.json",
+        ] {
+            let raw = std::fs::read_to_string(root.join("plugins/_template").join(rel))
+                .expect("read template file");
+            let updated = raw
+                .replace("Example Plugin Template", "Dummy CLI Plugin")
+                .replace("tixology-plugin-example", "tixology-plugin-dummy-cli")
+                .replace("example-plugin", "dummy-cli");
+            std::fs::write(dummy_dir.join(rel), updated).expect("write dummy file");
+        }
+
+        let cfg_path = tmp.path().join("config.toml");
+        std::fs::write(
+            &cfg_path,
+            r#"
+schema_version = 1
+
+[plugins]
+enabled = ["dummy-cli"]
+
+[plugins.settings.dummy-cli]
+mode = "local"
+timeout_seconds = 15
+"#,
+        )
+        .expect("write dummy central config");
+
+        let list_cmd = PluginCommand::List {
+            plugins_dir: Some(plugins_dir.clone()),
+            json: true,
+        };
+        list_cmd
+            .execute()
+            .expect("CLI list must discover dummy plugin copied from _template");
+
+        let validate_cmd = PluginCommand::Validate {
+            plugins_dir: Some(plugins_dir),
+            config: Some(cfg_path),
+            overlay: None,
+            no_overlay: true,
+            platform: Some("macos".to_owned()),
+            require_enabled: true,
+            json: true,
+        };
+        validate_cmd
+            .execute()
+            .expect("CLI validate must accept dummy plugin copied from _template");
+    }
 }

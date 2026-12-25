@@ -6,6 +6,7 @@ display_name = "OpenAI Codex CLI Harness Plugin"
 description = "Unified harness plugin for Codex CLI hook enforcement, locked release lifecycle management, preflight RPC checks, and launch planning."
 platforms = ["macos", "linux"]
 capabilities = ["harness.execute", "harness.hooks", "harness.config", "preflight.check", "lifecycle.health"]
+skill_path = "SKILL.md"
 conformance_dir = "conformance"
 ontology_capabilities = ["tx:unifiedHarnessPlugins"]
 

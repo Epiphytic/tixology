@@ -6,6 +6,7 @@ display_name = "OpenCode V2 Harness Plugin"
 description = "Unified harness plugin for OpenCode V2 loopback session control, hook enforcement, config resolution, and launch planning."
 platforms = ["macos", "linux"]
 capabilities = ["harness.execute", "harness.hooks", "harness.config", "preflight.check", "lifecycle.health"]
+skill_path = "SKILL.md"
 conformance_dir = "conformance"
 ontology_capabilities = ["tx:unifiedHarnessPlugins"]
 
