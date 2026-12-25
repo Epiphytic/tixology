@@ -91,4 +91,29 @@ mod platform {
     pub fn plugin_manifest_schema() -> String {
         tixology_plugin_sdk::wasm_api::plugin_manifest_schema_json()
     }
+
+    #[wasm_bindgen]
+    pub fn verify_execution_brief(request_json: &str) -> String {
+        tixology_turn_policy::wasm_api::verify_execution_brief_json(request_json)
+    }
+
+    #[wasm_bindgen]
+    pub fn evaluate_path_policy(request_json: &str) -> String {
+        tixology_turn_policy::wasm_api::evaluate_path_policy_json(request_json)
+    }
+
+    #[wasm_bindgen]
+    pub fn classify_tool_access(request_json: &str) -> String {
+        tixology_turn_policy::wasm_api::classify_tool_access_json(request_json)
+    }
+
+    #[wasm_bindgen]
+    pub fn project_role_guidance(request_json: &str) -> String {
+        tixology_turn_policy::wasm_api::project_role_guidance_json(request_json)
+    }
+
+    #[wasm_bindgen]
+    pub fn resolve_hook_event(request_json: &str) -> String {
+        tixology_turn_policy::wasm_api::resolve_hook_event_json(request_json)
+    }
 }

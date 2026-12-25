@@ -665,6 +665,7 @@ dependencies = [
  "tixology-identity",
  "tixology-ontology",
  "tixology-plugin-sdk",
+ "tixology-turn-policy",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -698,6 +699,17 @@ dependencies = [
 
 [[package]]
 name = "tixology-plugin-sdk"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tixology-config-core",
+]
+
+[[package]]
+name = "tixology-turn-policy"
 version = "0.1.0"
 dependencies = [
  "hex",

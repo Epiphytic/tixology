@@ -1,6 +1,6 @@
 .PHONY: check unit unit-tests lint runtime conformance-native conformance-worker preview-native preview-worker parity profile ratchet registry registry-sync registry-rehearsal finding-exchange registry-mirror registry-checkpoint
 
-UNIT_CRATES := . crates/code-search crates/config-core crates/plugin-sdk crates/plugin-cloud-gcp crates/plugin-cloud-cloudflare crates/plugin-sandbox-devcontainer crates/plugin-sandbox-localvm crates/plugin-sandbox-kubernetes crates/ticket-archive crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli
+UNIT_CRATES := . crates/code-search crates/config-core crates/plugin-sdk crates/plugin-cloud-gcp crates/plugin-cloud-cloudflare crates/plugin-sandbox-devcontainer crates/plugin-sandbox-localvm crates/plugin-sandbox-kubernetes crates/turn-policy crates/turn-runtime crates/ticket-archive crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli
 
 check: unit runtime
 
@@ -106,6 +106,7 @@ lint:
 	cargo check --locked --manifest-path crates/config-core/Cargo.toml --no-default-features --target wasm32-unknown-unknown
 	cargo clippy --locked --manifest-path crates/plugin-sdk/Cargo.toml --features native --all-targets -- -D warnings
 	cargo check --locked --manifest-path crates/plugin-sdk/Cargo.toml --no-default-features --target wasm32-unknown-unknown
+	cargo check --locked --manifest-path crates/turn-policy/Cargo.toml --no-default-features --target wasm32-unknown-unknown
 	cargo check --locked --manifest-path crates/dashboard-web/Cargo.toml --no-default-features --features platform --target wasm32-unknown-unknown
 	cargo clippy --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview,governance-signatures,managed-events,managed-authority,managed-workflows,managed-templates --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --all-targets -- -D warnings
@@ -195,7 +196,9 @@ conformance-native:
 		cargo build --locked --manifest-path crates/$$crate/Cargo.toml --target-dir "$$out"; \
 	done; \
 	out=$$(cd "$$out/debug" && pwd); \
-	PATH="$$out:$$PATH" TIX_GUIDE_NATIVE="$$out/tixology-native" python3 -B -m unittest discover -s qa -p test_supervisor_guide.py
+	PATH="$$out:$$PATH" TIX_GUIDE_NATIVE="$$out/tixology-native" python3 -B -m unittest discover -s qa -p test_supervisor_guide.py; \
+	python3 -B qa/test_turn_parity.py --tix-bin "$$out/tix"; \
+	PYTHONPATH=crates/native/scripts python3 -B qa/test_turn_runtime_hosts.py --host native --tix-bin "$$out/tix" --native "$$out/tixology-native"
 	python3 qa/deployment.py native
 	PYTHONPATH=crates/native/scripts python3 -B qa/iam_requests.py --host sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/iam_devices.py --host sqlite
@@ -250,6 +253,10 @@ conformance-worker:
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_path_policy.py --host workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_cli.py --host workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_guidance.py --host workerd
+	@set -e; out="$${CARGO_TARGET_DIR:-$$PWD/qa/target}"; \
+	cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix --target-dir "$$out"; \
+	out=$$(cd "$$out/debug" && pwd); \
+	PYTHONPATH=crates/native/scripts python3 -B qa/test_turn_runtime_hosts.py --host workerd --tix-bin "$$out/tix"
 
 preview-native:
 	python3 qa/run.py --host native --workflow-role-preview

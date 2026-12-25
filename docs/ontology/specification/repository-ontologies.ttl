@@ -339,7 +339,7 @@ tx:repositoryDevPublicationBatch a tx:Capability ;
 
 tx:rustCliPlatformArchitecture a tx:Capability ;
     rdfs:label "Ratified Python-to-Rust migration inventory and modular Rust/WASM/plugin architecture" ;
-    rdfs:comment "RCP-01 inventories all 210 tracked non-QA Python files (63,463 lines) at baseline 0890262254ee75326bd3cd847255fb1b216b4a2e into four classes: modular-rust-crate (139), wasm-shared-crate (7), external-schema-config (0), and test-only-harness (64). The ratified architecture defines four strict crate layers plus portable server core crates/domain and crates/ticket-archive (native + WASM): Layer 1 WASM-shared pure crates (root tixology, crates/config-core, crates/plugin-sdk, crates/turn-policy alongside existing crates/identity, crates/ontology, crates/code-search, crates/workflow) shared with crates/dashboard-web via wasm32-unknown-unknown; Layer 2 native runtime/ops crates (crates/turn-runtime, crates/ci-ops, crates/ontology-ops, crates/pool-ops, crates/agent-*); Layer 3 uniform plugin adapters across harnesses (agy, claude, codex, opencode), clouds (gcp, cloudflare), sandboxes (devcontainer, localvm, kubernetes), and bridges (github-events, beads-sync, queue-watcher); and Layer 4 thin entrypoints/servers (crates/cli, crates/dashboard-web, crates/worker, crates/native, crates/workflow-lean). Central configuration uses .tixology/config.toml plus external versioned schemas. Ticket review converges onto the unified configurable listener engine (RCP-13, plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33) with deterministic signed verdicts and invocation metadata. Lean 4 ontology-to-code drift proofs extend crates/workflow-lean (RCP-04, RCP-12). RCP-01 through RCP-04 and RCP-07 are implemented; RCP-05, RCP-06, and RCP-08 through RCP-13 remain planned." ;
+    rdfs:comment "RCP-01 inventories all 210 tracked non-QA Python files (63,463 lines) at baseline 0890262254ee75326bd3cd847255fb1b216b4a2e into four classes: modular-rust-crate (139), wasm-shared-crate (7), external-schema-config (0), and test-only-harness (64). The ratified architecture defines four strict crate layers plus portable server core crates/domain and crates/ticket-archive (native + WASM): Layer 1 WASM-shared pure crates (root tixology, crates/config-core, crates/plugin-sdk, crates/turn-policy alongside existing crates/identity, crates/ontology, crates/code-search, crates/workflow) shared with crates/dashboard-web via wasm32-unknown-unknown; Layer 2 native runtime/ops crates (crates/turn-runtime, crates/ci-ops, crates/ontology-ops, crates/pool-ops, crates/agent-*); Layer 3 uniform plugin adapters across harnesses (agy, claude, codex, opencode), clouds (gcp, cloudflare), sandboxes (devcontainer, localvm, kubernetes), and bridges (github-events, beads-sync, queue-watcher); and Layer 4 thin entrypoints/servers (crates/cli, crates/dashboard-web, crates/worker, crates/native, crates/workflow-lean). Central configuration uses .tixology/config.toml plus external versioned schemas. Ticket review converges onto the unified configurable listener engine (RCP-13, plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33) with deterministic signed verdicts and invocation metadata. Lean 4 ontology-to-code drift proofs extend crates/workflow-lean (RCP-04, RCP-12). RCP-01 through RCP-05 and RCP-07 are implemented; RCP-06 and RCP-08 through RCP-13 remain planned." ;
     tx:partOf tx:repositoryOntologies ;
     rdfs:seeAlso tx:cli,
         tx:portableDashboardBrowserClient,
@@ -496,5 +496,65 @@ tx:cloudAndSandboxPlugins a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-localvm/tests/conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-kubernetes/tests/conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/ontology_drift.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py> .
+
+tx:agentTurnRustRuntime a tx:Capability ;
+    rdfs:label "Rust agent-turn policy crate, native hook runtime, SQLite outbox, and WASM exports" ;
+    rdfs:comment "Split agent-turn logic into Layer 1 pure WASM crate crates/turn-policy (default = []) and Layer 2 native runtime crate crates/turn-runtime. Evaluate execution-brief-v1 verification, signed path-policy-v1 checks, tool access classification, role guidance projection, Python ensure_ascii=True JSON parity (including DEL \\u007f escaping), and externalized schemas/harness-mappings/v1/ mappings (agy, claude, codex, opencode) with <= 64 KiB JSON envelopes exposed in crates/dashboard-web (verify_execution_brief, evaluate_path_policy, classify_tool_access, project_role_guidance, resolve_hook_event). Dispatch SessionStart intake, PreToolUse path-policy, trace, memory, commit notification, Stop outbox, host launch, and pool rollout controls through tix turn in crates/cli. Enforce fail-closed runtime hardening: process-group subprocess deadlines (process_group(0) and kill(-pgid, SIGKILL)), env::vars_os() with non-UTF-8 enforcement fail-closed and catch_unwind guards, strict ledger parsing without Drop flush or #[serde(default)], review-ready foreign outbox refusal and review_recovery handling, RLIMIT_FSIZE-bounded independent bare-repo checkpoint bundle verification, 32-hex activity flush via TIXOLOGY_ACTIVITY_FILE_CONTROL with coverage_gap Batch envelope, 2s cap, and 409 action_signed_event_consumed pending handling, DeliveryLedger ensure_outside_git with a 4-page retirement reserve and commit-feed.sqlite3 initialization, and signed_read exit-3/exit-1 clamping. Keep the SQLite outbox schema compatible with integrations/agent-turn/scripts/turn-update.py. Fail closed per host: agy returns exit 0 with JSON deny decision; other hosts return exit 2 with a stderr message. Keep integrations/agent-turn/scripts/*.py, hooks.json, and hooks/hooks.json unchanged until RCP-11 deprecation. Verify differential parity via qa/test_turn_parity.py (24/24) and track clean release Python-vs-Rust latency (1.15x-1.97x p50 speedup across 6 scenarios) in docs/benchmarks/turn-hooks.{json,md}." ;
+    tx:partOf tx:rustCliPlatformArchitecture ;
+    rdfs:seeAlso tx:centralConfigurationSchema,
+        tx:cli,
+        tx:portableDashboardBrowserClient,
+        tx:leanOntologyDriftGate ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/turn-policy/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-policy/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-policy/src/error.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-policy/src/execution_brief.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-policy/src/role_guidance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-policy/src/tool_access.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-policy/src/path_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-policy/src/wasm_api.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/src/fs_private.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/src/binding.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/src/ledger.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/src/assignment.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/src/intake.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/src/path_policy_hook.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/src/turn_update.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/src/trace_hook.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/src/memory_hook.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/src/commit_notification_hook.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/src/agent_launch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/src/pool_rollout.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/src/dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/turn_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/harness-mappings/v1/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/harness-mappings/v1/agy.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/harness-mappings/v1/claude.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/harness-mappings/v1/codex.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/harness-mappings/v1/opencode.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/turn-hooks.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/turn-hooks.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/benchmark_turn_hooks.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_turn_runtime_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/turn-policy/tests/execution_brief.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-policy/tests/path_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-policy/tests/role_guidance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-policy/tests/wasm_parity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/tests/ledger_and_hooks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/tests/sqlite_parity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/tests/pool_and_launch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_turn_parity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_turn_runtime_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/benchmark_turn_hooks.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_ci_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py> .
