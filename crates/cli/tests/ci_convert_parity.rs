@@ -442,3 +442,77 @@ fn malformed_inputs_exit_2_without_canary_on_both_tools() {
     assert_eq!(py.status.code(), Some(2));
     assert_eq!(rs.status.code(), Some(2));
 }
+
+#[test]
+fn cli_refuses_symlink_out_with_trailing_slash_or_dot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let flow = repo.join(".github/workflows/check.yml");
+    fs::create_dir_all(flow.parent().unwrap()).unwrap();
+    fs::write(&flow, SAMPLE).unwrap();
+    fs::write(repo.join("Cargo.lock"), "version = 4\n").unwrap();
+    let repo_s = repo.to_str().unwrap();
+
+    let real_out = tmp.path().join("real-out");
+    let plan = parse_ok_json(
+        &run_tix(&[repo_s, "--out", real_out.to_str().unwrap()]),
+        "initial out",
+    );
+    let digest = plan["digest"].as_str().unwrap();
+
+    let live_link = tmp.path().join("live-link");
+    symlink(&real_out, &live_link).unwrap();
+    let dangling_link = tmp.path().join("dangling-link");
+    symlink(tmp.path().join("missing-target"), &dangling_link).unwrap();
+
+    for (label, link) in [("live", &live_link), ("dangling", &dangling_link)] {
+        for suffix in ["/", "/."] {
+            let candidate = format!("{}{suffix}", link.display());
+            let write_out = run_tix(&[repo_s, "--out", &candidate]);
+            assert_eq!(
+                write_out.status.code(),
+                Some(2),
+                "{label} {candidate} should exit 2 on write"
+            );
+            let verify_out = run_tix(&[repo_s, "--out", &candidate, "--verify", digest]);
+            assert_eq!(
+                verify_out.status.code(),
+                Some(2),
+                "{label} {candidate} should exit 2 on verify"
+            );
+        }
+    }
+}
+
+#[test]
+fn cli_non_scalar_nodes_and_matrix_key_expr_match_convert_py() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    let flow = repo.join(".github/workflows/check.yml");
+    fs::create_dir_all(flow.parent().unwrap()).unwrap();
+    let repo_s = repo.to_str().unwrap();
+
+    for bad in [
+        "on: push\njobs:\n  a:\n    uses: [a]\n",
+        "on: push\njobs:\n  a:\n    uses: {a: b}\n",
+        "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: [a]\n",
+        "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: {a: b}\n",
+        "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: [5]\n    steps:\n      - run: cargo test --frozen\n",
+        "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: {a: 1}\n    steps:\n      - run: cargo test --frozen\n",
+    ] {
+        fs::write(&flow, bad).unwrap();
+        let py = run_py_convert(&[repo_s]);
+        let rs = run_tix(&[repo_s]);
+        assert_eq!(py.status.code(), Some(2), "py exit 2 for {bad}");
+        assert_eq!(rs.status.code(), Some(2), "rs exit 2 for {bad}");
+    }
+
+    fs::write(
+        &flow,
+        format!("{SAMPLE}    strategy:\n      matrix:\n        '${{{{ x }}}}': [1]\n"),
+    )
+    .unwrap();
+    let py_plan = parse_ok_json(&run_py_convert(&[repo_s]), "py matrix key expr");
+    let rs_plan = parse_ok_json(&run_tix(&[repo_s]), "rs matrix key expr");
+    assert_plan_semantic_parity(&py_plan, &rs_plan, "matrix key expr");
+}

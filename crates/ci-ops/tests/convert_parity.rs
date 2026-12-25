@@ -708,3 +708,206 @@ fn profiles_admission_verify_tamper_and_selection_rules() {
         .is_err()
     );
 }
+
+#[test]
+fn out_symlink_trailing_slash_and_dot_are_rejected_for_write_and_verify() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    write_file(&repo.join(".github/workflows/check.yml"), SAMPLE);
+    write_file(&repo.join("Cargo.lock"), "version = 4\n");
+
+    let preview = convert_workflows(&repo, &ConvertOptions::default()).unwrap();
+    let policy_path = tmp.path().join("policy.json");
+    write_file(
+        &policy_path,
+        &serde_json::to_string(&json!({
+            "source": preview["source"],
+            "profiles": {"j0r0": sample_container_profile()}
+        }))
+        .unwrap(),
+    );
+
+    let real_out = tmp.path().join("real-out");
+    let created = convert_workflows(
+        &repo,
+        &ConvertOptions {
+            workflows: None,
+            policy: Some(&policy_path),
+            out: Some(&real_out),
+            verify: None,
+        },
+    )
+    .unwrap();
+    let digest = created["digest"].as_str().unwrap().to_owned();
+
+    let live_link = tmp.path().join("live-link");
+    symlink(&real_out, &live_link).unwrap();
+    let dangling_link = tmp.path().join("dangling-link");
+    symlink(tmp.path().join("does-not-exist"), &dangling_link).unwrap();
+
+    for (label, link) in [("live", &live_link), ("dangling", &dangling_link)] {
+        for suffix in ["", "/", "/.", "/./"] {
+            let candidate = std::path::PathBuf::from(format!("{}{suffix}", link.display()));
+            let write_res = convert_workflows(
+                &repo,
+                &ConvertOptions {
+                    workflows: None,
+                    policy: Some(&policy_path),
+                    out: Some(&candidate),
+                    verify: None,
+                },
+            );
+            assert!(
+                write_res.is_err(),
+                "{label} symlink candidate {candidate:?} must be refused on write"
+            );
+            let verify_res = convert_workflows(
+                &repo,
+                &ConvertOptions {
+                    workflows: None,
+                    policy: Some(&policy_path),
+                    out: Some(&candidate),
+                    verify: Some(&digest),
+                },
+            );
+            assert!(
+                verify_res.is_err(),
+                "{label} symlink candidate {candidate:?} must be refused on verify"
+            );
+        }
+    }
+}
+
+#[test]
+fn unicode_controls_case_folding_and_char_word_boundary_match_python() {
+    use tixology_ci_ops::ci_lock::{contains_credential, has_unicode_control_char};
+
+    // Python unicodedata.category(c).startswith("C") — Cn and Cf code points.
+    for (cp, name) in [
+        (0x0378u32, "Cn U+0378"),
+        (0x2065, "Cn U+2065"),
+        (0xFFFE, "Cn U+FFFE"),
+        (0x1FFFF, "Cn U+1FFFF"),
+        (0x110BD, "Cf U+110BD"),
+        (0x13430, "Cf U+13430"),
+        (0x1BCA0, "Cf U+1BCA0"),
+        (0x1D173, "Cf U+1D173"),
+    ] {
+        let s = char::from_u32(cp).unwrap().to_string();
+        assert!(
+            has_unicode_control_char(&s),
+            "expected has_unicode_control_char({name}) == true"
+        );
+    }
+
+    // Normal visible characters must not be flagged.
+    for s in ["cargo", "test", "--frozen", "café", "日本語", "A\u{00a0}B"] {
+        assert!(
+            !has_unicode_control_char(s),
+            "expected has_unicode_control_char({s:?}) == false"
+        );
+    }
+
+    // Python re.I folds U+212A -> k, U+017F -> s, U+0130/U+0131 -> i.
+    let sk_tail = "a".repeat(20);
+    for (arg, expected) in [
+        ("to\u{212a}en=abc".to_owned(), true),
+        ("--to\u{212a}en".to_owned(), true),
+        ("pa\u{017f}\u{017f}word=x".to_owned(), true),
+        ("\u{017f}ecret=x".to_owned(), true),
+        (format!("\u{017f}k-{sk_tail}"), true),
+        ("\u{0130}dtoken=x".to_owned(), true),
+        ("ap\u{0131}_key=x".to_owned(), true),
+        (format!("ak\u{0131}a{}", "a".repeat(16)), true),
+        (format!("g\u{0130}thub_pat_{}", "a".repeat(16)), true),
+        (format!("\u{017f}ghp_{}", "a".repeat(16)), false),
+        // Non-ASCII word char before sk- must satisfy char-based \b (not UTF-8 byte boundary).
+        (format!("\u{00e9}sk-{sk_tail}"), false),
+        // Lookbehind (?<![a-z0-9]) still allows non-ASCII letter before ghp_.
+        (format!("\u{00e9}ghp_{}", "a".repeat(16)), true),
+    ] {
+        assert_eq!(
+            contains_credential(&arg),
+            expected,
+            "contains_credential({arg:?}) mismatch"
+        );
+    }
+}
+
+#[test]
+fn non_scalar_workflow_nodes_are_refused() {
+    for (name, yaml) in [
+        ("job uses seq", "on: push\njobs:\n  a:\n    uses: [a]\n"),
+        ("job uses map", "on: push\njobs:\n  a:\n    uses: {a: b}\n"),
+        (
+            "step run seq",
+            "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: [a]\n",
+        ),
+        (
+            "step run map",
+            "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: {a: b}\n",
+        ),
+        (
+            "timeout-minutes seq",
+            "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: [5]\n    steps:\n      - run: cargo test --frozen\n",
+        ),
+        (
+            "timeout-minutes map",
+            "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    timeout-minutes: {a: 1}\n    steps:\n      - run: cargo test --frozen\n",
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        write_file(&repo.join(".github/workflows/check.yml"), yaml);
+        let res = convert_workflows(&repo, &ConvertOptions::default());
+        assert!(res.is_err(), "{name} must be refused");
+    }
+
+    // Composite action with non-scalar runs.uses.
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    write_file(
+        &repo.join(".github/workflows/check.yml"),
+        "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/comp\n",
+    );
+    write_file(
+        &repo.join(".github/actions/comp/action.yml"),
+        "runs:\n  using: composite\n  uses: [q]\n  steps:\n    - run: cargo test --frozen\n",
+    );
+    assert!(
+        convert_workflows(&repo, &ConvertOptions::default()).is_err(),
+        "composite runs.uses seq must be refused"
+    );
+}
+
+#[test]
+fn expression_in_matrix_axis_name_sets_unsupported_matrix() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    write_file(
+        &repo.join(".github/workflows/check.yml"),
+        &format!("{SAMPLE}    strategy:\n      matrix:\n        '${{{{ x }}}}': [1]\n"),
+    );
+    let plan = convert_workflows(&repo, &ConvertOptions::default()).unwrap();
+    let review = plan["jobs"][0]["review"].as_array().unwrap();
+    assert!(
+        review.iter().any(|v| v == "unsupported-matrix"),
+        "expected unsupported-matrix in {review:?}"
+    );
+    assert_eq!(plan["jobs"][0]["rows"], json!([]));
+}
+
+#[test]
+fn hidden_dot_yml_workflow_is_excluded_during_directory_scan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    write_file(&repo.join(".github/workflows/check.yml"), SAMPLE);
+    write_file(&repo.join(".github/workflows/.yml"), SAMPLE);
+    write_file(&repo.join(".github/workflows/.yaml"), SAMPLE);
+    let plan = convert_workflows(&repo, &ConvertOptions::default()).unwrap();
+    assert_eq!(
+        plan["files"].as_array().unwrap().len(),
+        1,
+        ".yml and .yaml dotfiles must be excluded during scan"
+    );
+}

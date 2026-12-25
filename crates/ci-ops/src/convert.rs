@@ -565,7 +565,7 @@ fn expand_matrix(strategy: Option<&YamlNode>) -> CiResult<Vec<Value>> {
             if items.is_empty() {
                 return Err(refuse_stage("matrix"));
             }
-            if v.contains_substr("${{") {
+            if k.contains("${{") || v.contains_substr("${{") {
                 return Err(refuse_stage("matrix"));
             }
             axes.push((k.as_str(), items.iter().collect()));
@@ -761,10 +761,14 @@ fn load_graph(root: &Path, workflows: Option<&[String]>) -> CiResult<LoadedGraph
         };
 
         for (job_pos, job) in job_nodes.into_iter().enumerate() {
-            let steps = job.get("steps").and_then(YamlNode::as_seq).unwrap_or(&[]);
+            let steps = match job.get("steps") {
+                None => &[][..],
+                Some(n) => n.as_seq().ok_or_else(|| refuse_stage(stage))?,
+            };
             for (step_pos, node) in std::iter::once(job).chain(steps.iter()).enumerate() {
-                let Some(ref_str) = node.get("uses").and_then(YamlNode::as_str) else {
-                    continue;
+                let ref_str = match node.get("uses") {
+                    None => continue,
+                    Some(uses_node) => uses_node.as_str().ok_or_else(|| refuse_stage(stage))?,
                 };
                 let Some(raw_target) = ref_str.strip_prefix("./") else {
                     continue;
@@ -820,7 +824,11 @@ fn load_graph(root: &Path, workflows: Option<&[String]>) -> CiResult<LoadedGraph
                     .file_name()
                     .into_string()
                     .map_err(|_| refuse_stage(stage))?;
-                if file_name.ends_with(".yaml") || file_name.ends_with(".yml") {
+                let has_workflow_suffix = matches!(
+                    Path::new(&file_name).extension().and_then(|e| e.to_str()),
+                    Some("yaml" | "yml")
+                );
+                if has_workflow_suffix {
                     found.push(format!(".github/workflows/{file_name}"));
                 }
             }
@@ -912,7 +920,10 @@ fn inspect_steps(
                 review.insert("external-action".to_owned());
             }
         }
-        let run_str = step.get("run").and_then(YamlNode::as_str);
+        let run_str = match step.get("run") {
+            None => None,
+            Some(node) => Some(node.as_str().ok_or_else(|| refuse_stage(stage))?),
+        };
         let recognized = run_str.and_then(recognize_command);
         if has_run && recognized.is_none() {
             review.insert("unsupported-command".to_owned());
@@ -1471,14 +1482,18 @@ fn render_admission(
 /// Rejects dangling symlinks when `reject_symlink_leaf` is true.
 fn resolve_path(path: &Path, reject_symlink_leaf: bool) -> CiResult<PathBuf> {
     let stage = "source or policy path";
+    let path: PathBuf = path.components().collect();
+    if path.as_os_str().is_empty() {
+        return Err(refuse_stage(stage));
+    }
     if reject_symlink_leaf
-        && let Ok(meta) = fs::symlink_metadata(path)
+        && let Ok(meta) = fs::symlink_metadata(&path)
         && meta.file_type().is_symlink()
     {
         return Err(refuse_stage(stage));
     }
     let abs = if path.is_absolute() {
-        path.to_path_buf()
+        path
     } else {
         std::env::current_dir()
             .map_err(|_| refuse_stage(stage))?
@@ -1784,11 +1799,15 @@ where
                 }
             }
             if let Some(minutes_node) = job.get("timeout-minutes") {
-                let valid_minutes = minutes_node
+                let minutes = minutes_node
                     .as_str()
-                    .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-                    .and_then(|s| s.parse::<u64>().ok())
-                    .is_some_and(|m| (1..=15).contains(&m));
+                    .ok_or_else(|| refuse_stage("workflow YAML or local references"))?;
+                let valid_minutes = !minutes.is_empty()
+                    && minutes.bytes().all(|b| b.is_ascii_digit())
+                    && minutes
+                        .parse::<u64>()
+                        .ok()
+                        .is_some_and(|m| (1..=15).contains(&m));
                 if !valid_minutes {
                     review.insert("lease-limit".to_owned());
                 }
@@ -2013,8 +2032,12 @@ where
     {
         return Err(refuse_stage(integrity_stage));
     }
-    if let Some(folder) = opts.out {
-        let resolved_out = resolve_path(folder, true)?;
+    if let Some(raw_folder) = opts.out {
+        let folder: PathBuf = raw_folder.components().collect();
+        if folder.as_os_str().is_empty() {
+            return Err(refuse_stage(integrity_stage));
+        }
+        let resolved_out = resolve_path(&folder, true)?;
         if resolved_out.starts_with(&canon_root) {
             return Err(refuse_stage(integrity_stage));
         }
@@ -2034,9 +2057,9 @@ where
                 }
                 fs::write(&target, data).map_err(|_| refuse_stage(integrity_stage))?;
             }
-            fs::rename(&stage_dir, folder).map_err(|_| refuse_stage(integrity_stage))?;
+            fs::rename(&stage_dir, &folder).map_err(|_| refuse_stage(integrity_stage))?;
         }
-        verify_output_dir(folder, &output)?;
+        verify_output_dir(&folder, &output)?;
     }
 
     Ok(plan_val)
