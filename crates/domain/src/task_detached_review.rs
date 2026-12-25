@@ -1104,6 +1104,13 @@ pub(super) fn reap_detached_reviews(db: &dyn Db, now: i64) -> Result<(), Failure
     if !detached_schema(db)? {
         return Ok(());
     }
+    let has_since = !db
+        .query(
+            "SELECT 1 FROM pragma_table_info('task_detached_review') WHERE name='state_since'",
+            &[],
+        )
+        .map_err(|_| Failure::internal())?
+        .is_empty();
     db.query(
         "INSERT OR IGNORE INTO task_watch_dirty(task_id,previous_status)
               SELECT task_id,state FROM task_detached_review
@@ -1111,13 +1118,17 @@ pub(super) fn reap_detached_reviews(db: &dyn Db, now: i64) -> Result<(), Failure
         &[json!(now)],
     )
     .map_err(|_| Failure::internal())?;
-    db.query(
+    let update = if has_since {
         "UPDATE task_detached_review SET state='awaiting_review', reviewer=NULL,
               review_generation=NULL, review_expires_at=NULL, state_since=?1
-              WHERE state='reviewing' AND review_expires_at <= ?1",
-        &[json!(now)],
-    )
-    .map_err(|_| Failure::internal())?;
+              WHERE state='reviewing' AND review_expires_at <= ?1"
+    } else {
+        "UPDATE task_detached_review SET state='awaiting_review', reviewer=NULL,
+              review_generation=NULL, review_expires_at=NULL
+              WHERE state='reviewing' AND review_expires_at <= ?1"
+    };
+    db.query(update, &[json!(now)])
+        .map_err(|_| Failure::internal())?;
     Ok(())
 }
 

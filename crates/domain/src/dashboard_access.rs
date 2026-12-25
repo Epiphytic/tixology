@@ -226,9 +226,13 @@ fn resolve_status_and_state_since(
         }
         "ready" => {
             let max_dep = row["latest_dep_completed_at"].as_i64().filter(|&v| v > 0);
-            let max_exp_def = row["latest_expired_deferral_until"]
-                .as_i64()
-                .filter(|&v| v > 0 && v <= now);
+            let latest_def_ready = match row["latest_deferral_until"].as_i64() {
+                Some(until) if until > 0 && until <= now => Some(until),
+                Some(_) => None,
+                None => row["latest_deferral_recorded_at"]
+                    .as_i64()
+                    .filter(|&v| v > 0),
+            };
             let max_lease_rel = row["latest_lease_released_at"].as_i64().filter(|&v| v > 0);
             let max_gate_rel = row["latest_gate_released_at"].as_i64().filter(|&v| v > 0);
             let max_requeued = if detached == Some("requeued") {
@@ -236,20 +240,33 @@ fn resolve_status_and_state_since(
             } else {
                 None
             };
-            clamp_past(
-                [
-                    accepted_at,
-                    max_dep,
-                    max_exp_def,
-                    max_lease_rel,
-                    max_gate_rel,
-                    max_requeued,
-                ]
-                .into_iter()
-                .flatten()
-                .max(),
-                now,
-            )
+            let candidate = [
+                accepted_at,
+                max_dep,
+                latest_def_ready,
+                max_lease_rel,
+                max_gate_rel,
+                max_requeued,
+            ]
+            .into_iter()
+            .flatten()
+            .max();
+            let latest_claim_acquired = row["latest_claim_acquired_at"]
+                .as_i64()
+                .filter(|&v| v > 0)
+                .map(|v| v / 1_000_000);
+            // If a lease was acquired after every known return-to-ready event (for example,
+            // an expired, revoked, or reassigned lease without a release record), dwell time
+            // is unknown rather than reverting to accepted_at.
+            if let (Some(acq), Some(cand)) = (latest_claim_acquired, candidate)
+                && acq > cand
+            {
+                None
+            } else if latest_claim_acquired.is_some() && candidate.is_none() {
+                None
+            } else {
+                clamp_past(candidate, now)
+            }
         }
         // Blocked and unaccepted tasks have no authoritative transition timestamp
         // when edge/gate creation times are absent; report null ("unknown").
@@ -373,9 +390,14 @@ const STATUS_ROW_SELECT: &str = "
            deferral.deferred_until AS deferred_until,
            deferral_ev.recorded_at AS deferred_recorded_at,
            deferral_ev.reason AS deferred_reason,
-           (SELECT max(de.deferred_until) FROM task_deferral_events de
-            WHERE de.task_id = n.id AND de.deferred_until IS NOT NULL AND de.deferred_until <= ?3)
-            AS latest_expired_deferral_until,
+           (SELECT de.deferred_until FROM task_deferral_events de
+            WHERE de.task_id = n.id ORDER BY de.sequence DESC LIMIT 1)
+            AS latest_deferral_until,
+           (SELECT de.recorded_at FROM task_deferral_events de
+            WHERE de.task_id = n.id ORDER BY de.sequence DESC LIMIT 1)
+            AS latest_deferral_recorded_at,
+           (SELECT max(ca.acquired_at) FROM task_claim_acquisitions ca
+            WHERE ca.task_id = n.id) AS latest_claim_acquired_at,
            (SELECT max(lr.released_at) FROM task_lease_releases lr
             WHERE lr.task_id = n.id) AS latest_lease_released_at,
            (SELECT max(he.recorded_at) FROM human_condition_events he
@@ -1148,6 +1170,42 @@ mod tests {
         assert_eq!(
             resolve_status_and_state_since(&released, now, created),
             ("ready", Some(now - 30))
+        );
+
+        // N2: Expired/revoked lease where latest_claim_acquired_at is newer than every
+        // known return-to-ready time must return None ("unknown"), never accepted_at.
+        let expired_lease = json!({
+            "task_open": 1,
+            "is_blocked": 0,
+            "latest_claim_acquired_at": (now - 100) * 1_000_000,
+        });
+        assert_eq!(
+            resolve_status_and_state_since(&expired_lease, now, created),
+            ("ready", None)
+        );
+
+        // N2: Cancelled deferral uses the undefer event's recorded_at (never the cancelled deadline).
+        let undeferred = json!({
+            "task_open": 1,
+            "is_blocked": 0,
+            "latest_deferral_recorded_at": now - 30,
+            "latest_deferral_until": Value::Null,
+        });
+        assert_eq!(
+            resolve_status_and_state_since(&undeferred, now, created),
+            ("ready", Some(now - 30))
+        );
+
+        // N2: Expired deferral uses its expired deferred_until deadline.
+        let expired_deferral = json!({
+            "task_open": 1,
+            "is_blocked": 0,
+            "latest_deferral_recorded_at": now - 120,
+            "latest_deferral_until": now - 15,
+        });
+        assert_eq!(
+            resolve_status_and_state_since(&expired_deferral, now, created),
+            ("ready", Some(now - 15))
         );
     }
 
