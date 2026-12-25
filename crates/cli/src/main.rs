@@ -466,6 +466,9 @@ enum Command {
     /// Validate, list, and inspect unified Tixology plugins
     #[command(subcommand)]
     Plugin(tixology_cli::plugin_cmd::PluginCommand),
+    /// Run agent-turn hooks, update outbox, brief verification, and pool controls
+    #[command(subcommand)]
+    Turn(tixology_cli::turn_cmd::TurnCommand),
     /// Show effective signing scope and a verified assignment when available
     Context(agent::AssignmentArgs),
     /// Read the bound assignment or a tix selected by explicit ID
@@ -1446,6 +1449,7 @@ impl Command {
             | Self::Code(_)
             | Self::Config(_)
             | Self::Plugin(_)
+            | Self::Turn(_)
             | Self::Workflow(
                 WorkflowCommand::Catalog(_)
                 | WorkflowCommand::Validate { .. }
@@ -2551,6 +2555,17 @@ fn main() -> ExitCode {
             Err((code, error)) => {
                 if !error.is_empty() {
                     eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                }
+                ExitCode::from(code)
+            }
+        };
+    }
+    if let Command::Turn(command) = &options.command {
+        return match command.execute() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                if !error.is_empty() {
+                    eprintln!("{error}");
                 }
                 ExitCode::from(code)
             }

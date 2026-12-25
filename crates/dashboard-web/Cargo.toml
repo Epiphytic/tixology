@@ -10,7 +10,7 @@ crate-type = ["cdylib"]
 [features]
 auth = ["dep:hex", "dep:js-sys", "dep:tixology-identity", "dep:wasm-bindgen-futures", "dep:web-sys", "dep:zeroize"]
 graph = ["dep:tixology-ontology", "dep:tixology-code-search"]
-platform = ["dep:tixology-config-core", "dep:tixology-plugin-sdk"]
+platform = ["dep:tixology-config-core", "dep:tixology-plugin-sdk", "dep:tixology-turn-policy"]
 fixture = ["auth", "dep:serde_json"]
 
 [dependencies]
@@ -29,6 +29,7 @@ serde_json = { version = "1", optional = true }
 tixology-code-search = { path = "../code-search", optional = true }
 tixology-config-core = { path = "../config-core", default-features = false, optional = true }
 tixology-plugin-sdk = { path = "../plugin-sdk", default-features = false, optional = true }
+tixology-turn-policy = { path = "../turn-policy", default-features = false, optional = true }
 tixology-identity = { path = "../identity", optional = true }
 tixology-ontology = { path = "../ontology", default-features = false, features = ["navigation"], optional = true }
 zeroize = { version = "1", optional = true }

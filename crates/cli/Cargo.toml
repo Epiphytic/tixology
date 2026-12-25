@@ -50,6 +50,8 @@ tixology-plugin-cloud-cloudflare = { path = "../plugin-cloud-cloudflare" }
 tixology-plugin-sandbox-devcontainer = { path = "../plugin-sandbox-devcontainer" }
 tixology-plugin-sandbox-localvm = { path = "../plugin-sandbox-localvm" }
 tixology-plugin-sandbox-kubernetes = { path = "../plugin-sandbox-kubernetes" }
+tixology-turn-policy = { path = "../turn-policy" }
+tixology-turn-runtime = { path = "../turn-runtime" }
 tixology-agent-cloud = { path = "../agent-cloud" }
 tixology-agent-localvm = { path = "../agent-localvm" }
 tixology-agent-kubernetes = { path = "../agent-kubernetes" }

@@ -1,0 +1,160 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-25T04:07:41Z",
+  "commit": "4b891018c34908bf53bef7d92e71c664ab39b503",
+  "tix_binary": "/Users/newuser/.local/state/tixology/build-pool/shared-slot-1/work/crates/cli/target/release/tix",
+  "python_executable": "/Users/newuser/.pyenv/versions/3.14.5/bin/python3",
+  "warm_rounds": 30,
+  "results": [
+    {
+      "scenario": "SessionStart (claude)",
+      "parity": "ok",
+      "exit_code": 0,
+      "python": {
+        "cold_ms": 639.92,
+        "min_ms": 101.95,
+        "p50_ms": 161.74,
+        "mean_ms": 170.09,
+        "p95_ms": 225.45,
+        "max_ms": 242.35,
+        "samples": 30
+      },
+      "rust": {
+        "cold_ms": 59.91,
+        "min_ms": 51.06,
+        "p50_ms": 74.64,
+        "mean_ms": 81.16,
+        "p95_ms": 121.94,
+        "max_ms": 126.16,
+        "samples": 30
+      },
+      "speedup_p50": 2.17,
+      "speedup_p95": 1.85
+    },
+    {
+      "scenario": "PreToolUse allow (claude)",
+      "parity": "ok",
+      "exit_code": 0,
+      "python": {
+        "cold_ms": 375.77,
+        "min_ms": 89.46,
+        "p50_ms": 91.84,
+        "mean_ms": 92.94,
+        "p95_ms": 98.74,
+        "max_ms": 100.12,
+        "samples": 30
+      },
+      "rust": {
+        "cold_ms": 36.3,
+        "min_ms": 33.87,
+        "p50_ms": 35.2,
+        "mean_ms": 35.3,
+        "p95_ms": 36.99,
+        "max_ms": 38.13,
+        "samples": 30
+      },
+      "speedup_p50": 2.61,
+      "speedup_p95": 2.67
+    },
+    {
+      "scenario": "PreToolUse deny obligation (claude)",
+      "parity": "ok",
+      "exit_code": 0,
+      "python": {
+        "cold_ms": 306.72,
+        "min_ms": 87.03,
+        "p50_ms": 91.25,
+        "mean_ms": 91.13,
+        "p95_ms": 93.77,
+        "max_ms": 98.95,
+        "samples": 30
+      },
+      "rust": {
+        "cold_ms": 45.92,
+        "min_ms": 40.26,
+        "p50_ms": 42.4,
+        "mean_ms": 42.74,
+        "p95_ms": 45.23,
+        "max_ms": 47.07,
+        "samples": 30
+      },
+      "speedup_p50": 2.15,
+      "speedup_p95": 2.07
+    },
+    {
+      "scenario": "PreToolUse allow (codex)",
+      "parity": "ok",
+      "exit_code": 0,
+      "python": {
+        "cold_ms": 307.3,
+        "min_ms": 84.73,
+        "p50_ms": 104.66,
+        "mean_ms": 104.69,
+        "p95_ms": 134.41,
+        "max_ms": 144.24,
+        "samples": 30
+      },
+      "rust": {
+        "cold_ms": 37.06,
+        "min_ms": 32.66,
+        "p50_ms": 38.9,
+        "mean_ms": 40.28,
+        "p95_ms": 54.63,
+        "max_ms": 62.39,
+        "samples": 30
+      },
+      "speedup_p50": 2.69,
+      "speedup_p95": 2.46
+    },
+    {
+      "scenario": "PreToolUse allow (agy)",
+      "parity": "ok",
+      "exit_code": 0,
+      "python": {
+        "cold_ms": 303.45,
+        "min_ms": 88.57,
+        "p50_ms": 94.86,
+        "mean_ms": 94.83,
+        "p95_ms": 101.29,
+        "max_ms": 102.13,
+        "samples": 30
+      },
+      "rust": {
+        "cold_ms": 37.88,
+        "min_ms": 33.33,
+        "p50_ms": 35.87,
+        "mean_ms": 35.95,
+        "p95_ms": 38.86,
+        "max_ms": 40.47,
+        "samples": 30
+      },
+      "speedup_p50": 2.64,
+      "speedup_p95": 2.61
+    },
+    {
+      "scenario": "Stop (claude)",
+      "parity": "ok",
+      "exit_code": 0,
+      "python": {
+        "cold_ms": 338.82,
+        "min_ms": 118.32,
+        "p50_ms": 127.14,
+        "mean_ms": 129.08,
+        "p95_ms": 139.83,
+        "max_ms": 141.55,
+        "samples": 30
+      },
+      "rust": {
+        "cold_ms": 46.68,
+        "min_ms": 42.31,
+        "p50_ms": 45.42,
+        "mean_ms": 45.52,
+        "p95_ms": 48.27,
+        "max_ms": 49.33,
+        "samples": 30
+      },
+      "speedup_p50": 2.8,
+      "speedup_p95": 2.9
+    }
+  ]
+}
