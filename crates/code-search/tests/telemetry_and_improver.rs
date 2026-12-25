@@ -228,6 +228,32 @@ fn sanitize_query_and_path_block_all_b1_secret_and_private_path_vectors() {
         ("Authorization: ApiKey akVal99", "akVal99"),
         ("password=abc,hunter2pass", "hunter2pass"),
         ("password=[REDACTED_SECRET],hunter2pass", "hunter2pass"),
+        // Claude v4 B1 vectors:
+        ("{\"env\":\"A=1\\npassword=hunter2pass\"}", "hunter2pass"),
+        ("\\tpassword=hunter2pass", "hunter2pass"),
+        ("password != \"hunter2pass\"", "hunter2pass"),
+        ("password !== \"hunter2pass\"", "hunter2pass"),
+        ("password += \"hunter2pass\"", "hunter2pass"),
+        ("password ||= \"hunter2pass\"", "hunter2pass"),
+        ("password ?? \"hunter2pass\"", "hunter2pass"),
+        ("password?: string = \"hunter2pass\"", "hunter2pass"),
+        ("password!: string = \"hunter2pass\"", "hunter2pass"),
+        ("[\"--password\",\"hunter2pass\"]", "hunter2pass"),
+        ("[\"--password\", \"hunter2pass\"]", "hunter2pass"),
+        ("Bearer \"hunter2pass\"", "hunter2pass"),
+        ("Bearer abc,hunter2pass", "hunter2pass"),
+        ("DB_PASSWORD_PROD=hunter2pass", "hunter2pass"),
+        ("SECRET_KEY_BASE=hunter2pass", "hunter2pass"),
+        ("PASSWORD2=hunter2pass", "hunter2pass"),
+        ("API_KEY_V2=hunter2pass", "hunter2pass"),
+        ("passwords=hunter2pass", "hunter2pass"),
+        ("dbpassword=hunter2pass", "hunter2pass"),
+        ("authtoken=hunter2pass", "hunter2pass"),
+        ("secretkey=hunter2pass", "hunter2pass"),
+        ("password＝hunter2pass", "hunter2pass"),
+        ("password：hunter2pass", "hunter2pass"),
+        ("password=[REDACTED_SECRET]&hunter2pass", "hunter2pass"),
+        ("password=[REDACTED_SECRET];hunter2pass", "hunter2pass"),
     ];
     for (raw, forbidden) in secret_cases {
         let out = sanitize_query(raw);
@@ -257,6 +283,8 @@ fn sanitize_query_and_path_block_all_b1_secret_and_private_path_vectors() {
         "a café x",
         "user’s token",
         "hello→world",
+        "token_count = 5",
+        "password_hash = abc",
     ] {
         let out = sanitize_query(safe_code);
         assert!(
@@ -271,6 +299,12 @@ fn sanitize_query_and_path_block_all_b1_secret_and_private_path_vectors() {
     let unterminated = sanitize_query("password=\"unterminated secret café");
     assert!(unterminated.redacted);
     assert_eq!(unterminated.text, "<redacted>");
+
+    // Oversized input (>4096 bytes) fails closed immediately without quadratic work.
+    let huge = "a-".repeat(20_000);
+    let huge_out = sanitize_query(&huge);
+    assert!(huge_out.redacted);
+    assert_eq!(huge_out.text, "<redacted>");
 
     // Multibyte UTF-8 surrounding secret and clean text never panics.
     let utf8_secret = sanitize_query("café {\"password\":\"héllo\"} naïve");
@@ -1455,6 +1489,14 @@ fn parse_list_page_and_pagination_fail_closed() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].id, "t-1");
     assert_eq!(cursor.as_deref(), Some("cur-2"));
+
+    // Item with null title falls back to document.title.
+    let (null_title_items, _) = parse_list_page(
+        br#"{"items":[{"id":"t-2","title":null,"document":{"title":"From doc"}}],"next_cursor":null}"#,
+    )
+    .expect("null title fallback");
+    assert_eq!(null_title_items.len(), 1);
+    assert_eq!(null_title_items[0].title, "From doc");
 
     // Exceeding 100 pages with a non-null advancing cursor must fail closed (Err).
     #[cfg(unix)]

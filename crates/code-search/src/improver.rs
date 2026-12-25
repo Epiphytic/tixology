@@ -872,9 +872,14 @@ mod native {
                 .to_owned();
             let title = item
                 .get("title")
-                .or_else(|| item.get("document").and_then(|d| d.get("title")))
                 .and_then(|v| v.as_str())
                 .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    item.get("document")
+                        .and_then(|d| d.get("title"))
+                        .and_then(|v| v.as_str())
+                        .filter(|s| !s.is_empty())
+                })
                 .ok_or_else(|| format!("tix list item {idx} missing non-empty string 'title'"))?
                 .to_owned();
             let description = item

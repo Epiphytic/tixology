@@ -510,8 +510,16 @@ pub fn sanitize_filters(filters: TelemetryFilters) -> (TelemetryFilters, bool) {
 /// 4. Known secret token prefixes, JWTs, `0x`+64-hex, and 32+ hex tokens at any non-alphanumeric boundary.
 /// 5. Private filesystem paths anywhere in the string.
 /// 6. Fail-closed residual re-scan replacing the whole string with `"<redacted>"` if anything remains.
+const MAX_SCAN_INPUT_BYTES: usize = 4096;
+
 pub fn sanitize_query(raw: &str) -> SanitizedText {
     let trimmed = raw.trim();
+    if trimmed.len() > MAX_SCAN_INPUT_BYTES {
+        return SanitizedText {
+            text: "<redacted>".to_owned(),
+            redacted: true,
+        };
+    }
     let lower = trimmed.to_ascii_lowercase();
 
     if lower.contains("-----begin ") && lower.contains("private key") {
@@ -528,7 +536,7 @@ pub fn sanitize_query(raw: &str) -> SanitizedText {
     redacted |= urls_redacted;
 
     // Pass 2: Key-value & Auth-header scanning across the whole string.
-    let (after_kv, kv_redacted) = match scrub_key_values_and_auth(&after_urls) {
+    let (after_kv, kv_redacted) = match scrub_key_values_and_auth(&after_urls, urls_redacted) {
         Ok(res) => res,
         Err(()) => {
             return SanitizedText {
@@ -548,7 +556,7 @@ pub fn sanitize_query(raw: &str) -> SanitizedText {
     redacted |= paths_redacted;
 
     // Pass 5: Fail-closed residual check.
-    if has_residual_credential(&result) {
+    if has_residual_credential(&result, urls_redacted) {
         result = "<redacted>".to_owned();
         redacted = true;
     }
@@ -616,13 +624,127 @@ fn split_key_words(raw: &str) -> Vec<String> {
     words
 }
 
-fn is_strong_secret_key(raw_key: &str) -> bool {
-    let words = split_key_words(raw_key);
-    let Some(last) = words.last().map(String::as_str) else {
-        return false;
-    };
+fn is_key_boundary_before(s: &str, byte_idx: usize) -> bool {
+    if is_non_alnum_boundary_before(s, byte_idx) {
+        return true;
+    }
+    let prefix = &s[..byte_idx];
+    prefix.ends_with("\\n")
+        || prefix.ends_with("\\r")
+        || prefix.ends_with("\\t")
+        || prefix.ends_with("\\0")
+}
+
+fn normalize_key_word(word: &str) -> &str {
+    let no_digits = word.trim_end_matches(|c: char| c.is_ascii_digit());
+    match no_digits {
+        "passwords" => "password",
+        "passphrases" => "passphrase",
+        "secrets" => "secret",
+        "tokens" => "token",
+        "apikeys" => "apikey",
+        "cookies" => "cookie",
+        "credentials" => "credential",
+        "authorizations" => "authorization",
+        "keys" => "key",
+        other => other,
+    }
+}
+
+fn is_non_secret_metadata_suffix(word: &str) -> bool {
     matches!(
-        last,
+        word,
+        "count"
+            | "counts"
+            | "len"
+            | "length"
+            | "min"
+            | "max"
+            | "hash"
+            | "hashed"
+            | "digest"
+            | "ttl"
+            | "expiry"
+            | "expires"
+            | "expired"
+            | "enabled"
+            | "required"
+            | "exists"
+            | "present"
+            | "valid"
+            | "policy"
+            | "strength"
+            | "age"
+            | "id"
+            | "name"
+            | "field"
+            | "header"
+            | "env"
+            | "var"
+            | "path"
+            | "file"
+            | "dir"
+            | "format"
+            | "kind"
+            | "type"
+            | "mode"
+            | "hint"
+            | "prompt"
+            | "label"
+            | "msg"
+            | "message"
+            | "error"
+            | "status"
+            | "state"
+            | "metric"
+            | "rate"
+            | "limit"
+            | "size"
+            | "bits"
+            | "bytes"
+            | "chars"
+            | "version"
+            | "timeout"
+            | "interval"
+            | "window"
+            | "delay"
+            | "retry"
+            | "retries"
+            | "check"
+            | "checker"
+            | "validator"
+            | "parser"
+            | "matcher"
+            | "builder"
+            | "factory"
+            | "store"
+            | "provider"
+            | "source"
+            | "config"
+            | "opts"
+            | "options"
+            | "args"
+            | "flag"
+            | "flags"
+            | "ref"
+            | "refs"
+            | "index"
+            | "idx"
+            | "pos"
+            | "offset"
+            | "span"
+            | "range"
+            | "line"
+            | "lines"
+            | "col"
+            | "cols"
+            | "code"
+    )
+}
+
+fn is_strong_secret_word(norm: &str) -> bool {
+    matches!(
+        norm,
         "password"
             | "passwd"
             | "pwd"
@@ -631,37 +753,67 @@ fn is_strong_secret_key(raw_key: &str) -> bool {
             | "pass"
             | "secret"
             | "authorization"
-    )
+    ) || norm.ends_with("password")
+        || norm.ends_with("passwd")
+        || norm.ends_with("passphrase")
+        || norm.ends_with("secret")
+}
+
+fn is_strong_secret_key(raw_key: &str) -> bool {
+    let words = split_key_words(raw_key);
+    let Some(last) = words.last().map(|w| normalize_key_word(w)) else {
+        return false;
+    };
+    if is_non_secret_metadata_suffix(last) {
+        return false;
+    }
+    words
+        .iter()
+        .any(|w| is_strong_secret_word(normalize_key_word(w)))
 }
 
 fn is_secret_key_name_raw(raw_key: &str) -> bool {
     let words = split_key_words(raw_key);
-    let Some(last) = words.last().map(String::as_str) else {
+    let Some(last) = words.last().map(|w| normalize_key_word(w)) else {
         return false;
     };
-    if matches!(
-        last,
-        "password"
-            | "passwd"
-            | "pwd"
-            | "pgpassword"
-            | "passphrase"
-            | "pass"
-            | "secret"
-            | "token"
-            | "apikey"
-            | "authorization"
-            | "cookie"
-            | "credential"
-            | "credentials"
-            | "bearer"
-    ) {
+    if is_non_secret_metadata_suffix(last) {
+        return false;
+    }
+    let norm: Vec<&str> = words.iter().map(|w| normalize_key_word(w)).collect();
+    if norm.iter().any(|&w| {
+        matches!(
+            w,
+            "password"
+                | "passwd"
+                | "pwd"
+                | "pgpassword"
+                | "passphrase"
+                | "pass"
+                | "secret"
+                | "token"
+                | "apikey"
+                | "authorization"
+                | "cookie"
+                | "credential"
+                | "bearer"
+        ) || w.ends_with("password")
+            || w.ends_with("passwd")
+            || w.ends_with("passphrase")
+            || w.ends_with("secret")
+            || w.ends_with("token")
+            || w.ends_with("apikey")
+            || w.ends_with("secretkey")
+            || w.ends_with("privatekey")
+            || w.ends_with("signingkey")
+            || w.ends_with("sessionkey")
+            || w.ends_with("accesskey")
+    }) {
         return true;
     }
-    if words.len() >= 2 {
-        let pair = (words[words.len() - 2].as_str(), last);
-        return matches!(
-            pair,
+    norm.windows(2).any(|pair| {
+        matches!(
+            (pair[0], pair[1]),
             ("api", "key")
                 | ("access", "key")
                 | ("private", "key")
@@ -672,9 +824,8 @@ fn is_secret_key_name_raw(raw_key: &str) -> bool {
                 | ("encryption", "key")
                 | ("client", "secret")
                 | ("set", "cookie")
-        );
-    }
-    false
+        )
+    })
 }
 
 fn is_bare_type_expr(s: &str) -> bool {
@@ -892,20 +1043,54 @@ fn scrub_param_list(list: &str) -> (String, bool) {
     (out, changed)
 }
 
-fn is_structural_val_stop(c: char) -> bool {
-    c.is_whitespace() || matches!(c, '&' | ';' | ',' | '}' | ']' | ')' | '"' | '\'')
+fn parse_secret_delimiter(delim_slice: &str, key_str: &str) -> (Option<usize>, bool) {
+    if delim_slice.is_empty() {
+        return (None, false);
+    }
+    let bytes = delim_slice.as_bytes();
+    // Ignore Rust path `::`, URL scheme `://`, and Windows drive letters `C:\` / `C:/`.
+    if delim_slice.starts_with("::") || delim_slice.starts_with("://") {
+        return (None, false);
+    }
+    if delim_slice.starts_with(':')
+        && key_str.len() == 1
+        && matches!(bytes.get(1), Some(b'\\' | b'/'))
+    {
+        return (None, false);
+    }
+    // Single `:` (not `:=`) is eligible for bare-type exemption on non-strong keys.
+    if delim_slice.starts_with(':') && !delim_slice.starts_with(":=") {
+        return (Some(1), true);
+    }
+    // Fullwidth `：` or `＝` delimiters.
+    if let Some(ch) = delim_slice.chars().next()
+        && matches!(ch, '：' | '＝')
+    {
+        return (Some(ch.len_utf8()), false);
+    }
+    // `??` / `||` (and `??=` / `||=`).
+    if delim_slice.starts_with("??") || delim_slice.starts_with("||") {
+        let len = if bytes.get(2) == Some(&b'=') { 3 } else { 2 };
+        return (Some(len), false);
+    }
+    // Optional operator prefix chars (`!`, `?`, `+`, `|`, `*`, `:`, `=`) ending in `=` or `:`.
+    let mut k = 0usize;
+    while k < bytes.len() && matches!(bytes[k], b'!' | b'?' | b'+' | b'|' | b'*' | b':' | b'=') {
+        if matches!(bytes[k], b'=' | b':') {
+            let mut end = k + 1;
+            while end < bytes.len() && bytes[end] == b'=' {
+                end += 1;
+            }
+            return (Some(end), false);
+        }
+        k += 1;
+    }
+    (None, false)
 }
 
-fn consume_unquoted_value(s: &str, start: usize) -> usize {
-    s[start..]
-        .find(is_structural_val_stop)
-        .map(|off| start + off)
-        .unwrap_or(s.len())
-}
-
-fn scrub_key_values_and_auth(input: &str) -> Result<(String, bool), ()> {
+fn scrub_key_values_and_auth(input: &str, allow_url_markers: bool) -> Result<(String, bool), ()> {
     let mut out = String::with_capacity(input.len());
-    let mut changed = false;
+    let changed = false;
     let bytes = input.as_bytes();
     let mut i = 0usize;
 
@@ -917,41 +1102,26 @@ fn scrub_key_values_and_auth(input: &str) -> Result<(String, bool), ()> {
             continue;
         }
 
-        // Handle standalone "Bearer <token>" (e.g. `"Bearer tok"` or `Bearer eyJ...`).
-        if is_non_alnum_boundary_before(input, i)
-            && input
-                .get(i..i + 6)
-                .is_some_and(|w| w.eq_ignore_ascii_case("bearer"))
+        // Treat literal `\n`, `\r`, `\t`, `\0` escapes as separators so keys after them are matched cleanly.
+        if bytes[i] == b'\\'
+            && i + 1 < bytes.len()
+            && matches!(bytes[i + 1], b'n' | b'r' | b't' | b'0')
         {
-            let after_word = i + 6;
-            if let Some(ws_len) = input[after_word..]
-                .find(|c: char| !c.is_whitespace())
-                .filter(|&n| n > 0)
-            {
-                let val_start = after_word + ws_len;
-                let rest = &input[val_start..];
-                if let Some(mlen) = is_already_redacted_marker(rest) {
-                    out.push_str(&input[i..val_start + mlen]);
-                    i = val_start + mlen;
-                    continue;
-                }
-                if !rest.is_empty() && !is_structural_val_stop(rest.chars().next().unwrap_or(' ')) {
-                    let val_end = consume_unquoted_value(input, val_start);
-                    if val_end > val_start {
-                        out.push_str(&input[i..val_start]);
-                        out.push_str("[REDACTED_TOKEN]");
-                        changed = true;
-                        i = val_end;
-                        continue;
-                    }
-                }
-            }
+            out.push_str(&input[i..i + 2]);
+            i += 2;
+            continue;
         }
 
         // Attempt to parse a key (optionally wrapped in quotes, escapes, brackets, or `--`).
-        if is_non_alnum_boundary_before(input, i) {
+        if is_key_boundary_before(input, i) {
             let mut key_pos = i;
             while key_pos < bytes.len() && is_key_wrapper_byte(bytes[key_pos]) {
+                if bytes[key_pos] == b'\\'
+                    && key_pos + 1 < bytes.len()
+                    && matches!(bytes[key_pos + 1], b'n' | b'r' | b't' | b'0')
+                {
+                    break;
+                }
                 key_pos += 1;
             }
             let has_double_dash = key_pos + 2 < bytes.len()
@@ -973,7 +1143,36 @@ fn scrub_key_values_and_auth(input: &str) -> Result<(String, bool), ()> {
                 let key_str = &input[key_start..key_end];
                 let mut after_key = key_end;
                 while after_key < bytes.len() && is_key_wrapper_byte(bytes[after_key]) {
+                    if bytes[after_key] == b'\\'
+                        && after_key + 1 < bytes.len()
+                        && matches!(bytes[after_key + 1], b'n' | b'r' | b't' | b'0')
+                    {
+                        break;
+                    }
                     after_key += 1;
+                }
+                if key_str.eq_ignore_ascii_case("bearer")
+                    && let Some(ws_len) = input[after_key..]
+                        .find(|c: char| !c.is_whitespace())
+                        .filter(|&n| n > 0)
+                {
+                    let val_start = after_key + ws_len;
+                    let rest = &input[val_start..];
+                    if allow_url_markers && let Some(mlen) = is_already_redacted_marker(rest) {
+                        let after_marker = &rest[mlen..];
+                        if after_marker.is_empty()
+                            || after_marker.starts_with('&')
+                            || after_marker.starts_with(';')
+                            || after_marker.starts_with('#')
+                        {
+                            out.push_str(&input[i..val_start + mlen]);
+                            i = val_start + mlen;
+                            continue;
+                        }
+                    }
+                    if !rest.is_empty() {
+                        return Err(());
+                    }
                 }
                 if is_secret_key_name_raw(key_str) {
                     // Skip whitespace before delimiter.
@@ -982,28 +1181,7 @@ fn scrub_key_values_and_auth(input: &str) -> Result<(String, bool), ()> {
                         .unwrap_or(input.len() - after_key);
                     let delim_pos = after_key + ws1_len;
                     let delim_slice = &input[delim_pos..];
-                    let (delim_len, is_colon_only): (Option<usize>, bool) = if delim_slice
-                        .starts_with("=>")
-                        || delim_slice.starts_with(":=")
-                        || delim_slice.starts_with("==")
-                    {
-                        (Some(2), false)
-                    } else if delim_slice.starts_with('=') {
-                        (Some(1), false)
-                    } else if delim_slice.starts_with(':') {
-                        let next_bytes = &bytes[delim_pos + 1..];
-                        let is_scope = next_bytes.first() == Some(&b':');
-                        let is_scheme = next_bytes.starts_with(b"//");
-                        let is_win_drive =
-                            key_str.len() == 1 && matches!(next_bytes.first(), Some(b'\\' | b'/'));
-                        if is_scope || is_scheme || is_win_drive {
-                            (None, false)
-                        } else {
-                            (Some(1), true)
-                        }
-                    } else {
-                        (None, false)
-                    };
+                    let (delim_len, is_colon_only) = parse_secret_delimiter(delim_slice, key_str);
 
                     let (val_start, is_flag_form) = if let Some(dlen) = delim_len {
                         let after_d = delim_pos + dlen;
@@ -1011,7 +1189,10 @@ fn scrub_key_values_and_auth(input: &str) -> Result<(String, bool), ()> {
                             .find(|c: char| !c.is_whitespace())
                             .unwrap_or(input.len() - after_d);
                         (after_d + ws2_len, false)
-                    } else if has_double_dash && ws1_len > 0 && delim_pos < input.len() {
+                    } else if has_double_dash
+                        && (ws1_len > 0 || delim_slice.starts_with(','))
+                        && delim_pos < input.len()
+                    {
                         (delim_pos, true)
                     } else {
                         (input.len(), false)
@@ -1019,8 +1200,9 @@ fn scrub_key_values_and_auth(input: &str) -> Result<(String, bool), ()> {
 
                     if delim_len.is_some() || is_flag_form {
                         let rest = &input[val_start..];
-                        // Allow already-redacted URL parameter markers when cleanly delimited.
-                        if let Some(mlen) = is_already_redacted_marker(rest) {
+                        // Allow already-redacted URL parameter markers when cleanly delimited
+                        // and URL scrubbing actually occurred.
+                        if allow_url_markers && let Some(mlen) = is_already_redacted_marker(rest) {
                             let after_marker = &rest[mlen..];
                             if after_marker.is_empty()
                                 || after_marker.starts_with('&')
@@ -1043,10 +1225,20 @@ fn scrub_key_values_and_auth(input: &str) -> Result<(String, bool), ()> {
                             continue;
                         }
 
-                        // Fail-closed whole-query drop for any secret key followed by `:` / `=` / `--flag`.
+                        // Fail-closed whole-query drop for any secret key followed by delimiter or `--flag`.
                         return Err(());
                     }
                 }
+                // Advance past non-matching identifier in O(n) time.
+                out.push_str(&input[i..key_end]);
+                i = key_end;
+                continue;
+            }
+            if key_pos > i {
+                // Advance past wrapper run in O(n) time.
+                out.push_str(&input[i..key_pos]);
+                i = key_pos;
+                continue;
             }
         }
 
@@ -1250,7 +1442,7 @@ fn is_secret_url_param(norm_key: &str) -> bool {
     )
 }
 
-fn has_residual_credential(sanitized: &str) -> bool {
+fn has_residual_credential(sanitized: &str, allow_url_markers: bool) -> bool {
     let lower = sanitized.to_ascii_lowercase();
     if lower.contains("-----begin ") && lower.contains("private key") {
         return true;
@@ -1281,7 +1473,7 @@ fn has_residual_credential(sanitized: &str) -> bool {
         i += ch.len_utf8();
     }
     // Check any remaining unredacted secret key/value or auth header.
-    match scrub_key_values_and_auth(sanitized) {
+    match scrub_key_values_and_auth(sanitized, allow_url_markers) {
         Ok((_, changed)) => changed,
         Err(()) => true,
     }
