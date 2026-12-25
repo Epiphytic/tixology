@@ -1,105 +1,105 @@
 {
   "schema_version": 1,
-  "commit": "61338a088de8e7f9752a525d26d15e2908607b8b",
+  "commit": "bb3396ebb853cede2069e1e70d4458f4b4309662",
   "build_mode": "release",
-  "generated_at": "2026-12-25T05:34:32Z",
+  "generated_at": "2026-12-25T06:00:04Z",
   "warm_rounds": 30,
   "results": [
     {
       "scenario": "ci release bump",
       "parity": "ok",
       "python": {
-        "cold_ms": 21.56,
-        "p50_ms": 21.36,
-        "p95_ms": 24.23
+        "cold_ms": 23.17,
+        "p50_ms": 23.88,
+        "p95_ms": 25.58
       },
       "rust": {
-        "cold_ms": 741.62,
-        "p50_ms": 4.62,
-        "p95_ms": 5.0
+        "cold_ms": 5.25,
+        "p50_ms": 4.75,
+        "p95_ms": 5.29
       },
-      "speedup_p50": 4.62,
+      "speedup_p50": 5.03,
       "speedup_p95": 4.84
     },
     {
       "scenario": "ci bridge beads-digest",
       "parity": "ok",
       "python": {
-        "cold_ms": 24.69,
-        "p50_ms": 24.39,
-        "p95_ms": 26.04
+        "cold_ms": 26.86,
+        "p50_ms": 28.34,
+        "p95_ms": 29.51
       },
       "rust": {
         "cold_ms": 5.02,
-        "p50_ms": 4.66,
-        "p95_ms": 5.33
+        "p50_ms": 5.24,
+        "p95_ms": 5.7
       },
-      "speedup_p50": 5.23,
-      "speedup_p95": 4.89
+      "speedup_p50": 5.41,
+      "speedup_p95": 5.18
     },
     {
       "scenario": "ci bridge queue-watcher-poll",
       "parity": "ok",
       "python": {
-        "cold_ms": 42.9,
-        "p50_ms": 42.87,
-        "p95_ms": 44.82
+        "cold_ms": 47.57,
+        "p50_ms": 43.76,
+        "p95_ms": 46.73
       },
       "rust": {
-        "cold_ms": 16.06,
-        "p50_ms": 13.0,
-        "p95_ms": 14.04
+        "cold_ms": 14.96,
+        "p50_ms": 13.65,
+        "p95_ms": 15.02
       },
-      "speedup_p50": 3.3,
-      "speedup_p95": 3.19
+      "speedup_p50": 3.21,
+      "speedup_p95": 3.11
     },
     {
       "scenario": "pool roster slots",
       "parity": "ok",
       "python": {
-        "cold_ms": 17.39,
-        "p50_ms": 17.11,
-        "p95_ms": 17.83
+        "cold_ms": 20.46,
+        "p50_ms": 20.61,
+        "p95_ms": 21.89
       },
       "rust": {
-        "cold_ms": 5.17,
-        "p50_ms": 4.61,
-        "p95_ms": 4.91
+        "cold_ms": 5.57,
+        "p50_ms": 5.04,
+        "p95_ms": 5.6
       },
-      "speedup_p50": 3.71,
-      "speedup_p95": 3.63
+      "speedup_p50": 4.09,
+      "speedup_p95": 3.91
     },
     {
       "scenario": "pool scheduler-guard owns",
       "parity": "ok",
       "python": {
-        "cold_ms": 20.23,
-        "p50_ms": 19.73,
-        "p95_ms": 21.21
+        "cold_ms": 23.73,
+        "p50_ms": 21.91,
+        "p95_ms": 24.24
       },
       "rust": {
-        "cold_ms": 5.41,
-        "p50_ms": 4.79,
-        "p95_ms": 5.17
+        "cold_ms": 5.86,
+        "p50_ms": 5.1,
+        "p95_ms": 5.59
       },
-      "speedup_p50": 4.12,
-      "speedup_p95": 4.1
+      "speedup_p50": 4.3,
+      "speedup_p95": 4.33
     },
     {
       "scenario": "ontology batch status",
       "parity": "ok",
       "python": {
-        "cold_ms": 29.04,
-        "p50_ms": 28.71,
-        "p95_ms": 29.77
+        "cold_ms": 33.82,
+        "p50_ms": 33.18,
+        "p95_ms": 35.05
       },
       "rust": {
-        "cold_ms": 4.99,
-        "p50_ms": 4.61,
-        "p95_ms": 5.17
+        "cold_ms": 5.65,
+        "p50_ms": 5.05,
+        "p95_ms": 5.77
       },
-      "speedup_p50": 6.23,
-      "speedup_p95": 5.76
+      "speedup_p50": 6.57,
+      "speedup_p95": 6.08
     }
   ]
 }
