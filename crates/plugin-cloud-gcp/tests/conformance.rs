@@ -200,6 +200,28 @@ fn composes_agent_cloud_compute_session_and_validates_provider_evidence() {
 
     let evidence = session.provider_evidence("4b891018", "ready");
     evidence.validate().expect("evidence must be secret-clean");
+    // Session config_digest must reflect resolved config, not the static manifest hash.
+    let different_cfg = GcpResolvedConfig {
+        project_id: "tix-other-project".to_owned(),
+        ..resolved.clone()
+    };
+    let other_session = GcpComputeSession::new(
+        &different_cfg,
+        &params,
+        MockComputeTransport {
+            project: different_cfg.project_id.clone(),
+            image_id: params.image_id.clone(),
+            image_name: params.image_name.clone(),
+            last_insert_path: None,
+        },
+    )
+    .unwrap();
+    assert_ne!(
+        evidence.config_digest,
+        other_session
+            .provider_evidence("4b891018", "ready")
+            .config_digest
+    );
 
     let bad_req = EffectRequest {
         fence: Fence {
@@ -219,6 +241,96 @@ fn composes_agent_cloud_compute_session_and_validates_provider_evidence() {
         timeout: Duration::from_secs(2),
     };
     assert!(!session.accepts(&bad_req));
+}
+
+#[test]
+fn gcp_plugin_enforces_preflight_enablement_capabilities_and_wires_session() {
+    use tixology_plugin_sdk::{CloudPlugin, TixPlugin};
+
+    let m = manifest();
+    let resolved = sample_resolved();
+    let params = GcpWorkloadParams {
+        image_id: "1234567890".to_owned(),
+        image_name: "tix-worker-img".to_owned(),
+        subnetwork: "tix-subnet".to_owned(),
+        public_debian_image: false,
+        machines: BTreeMap::from([(2, "e2-standard-2".to_owned())]),
+        extra_capabilities: BTreeSet::new(),
+        unit_cost: 10,
+        max_instance_cost: 100,
+        max_total_cost: 200,
+        max_concurrency: 2,
+        provision_until_ms: 4_102_444_800_000,
+        instance_expiry_ms: 4_102_448_400_000,
+    };
+    let transport = MockComputeTransport {
+        project: resolved.project_id.clone(),
+        image_id: params.image_id.clone(),
+        image_name: params.image_name.clone(),
+        last_insert_path: None,
+    };
+    let plugin = GcpPlugin::with_session(resolved.clone(), params, transport).unwrap();
+    let available: BTreeSet<String> = [resolved.secret_ref.clone()].into_iter().collect();
+    let req = PlacementRequest {
+        request_id: "req-sess-1".to_owned(),
+        revision: 2,
+        target_placement: "gcp".to_owned(),
+        required_capabilities: ["cloud.provision".to_owned()].into_iter().collect(),
+        secret_refs: vec![SecretRef::parse(&resolved.secret_ref).unwrap()],
+        requested_permissions: m.permissions.clone(),
+    };
+
+    // Placement before preflight must fail closed.
+    assert_eq!(
+        plugin.resolve_placement(&req).unwrap_err().code,
+        "preflight_required"
+    );
+
+    plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 2,
+            available_secrets: available.clone(),
+            granted_permissions: m.permissions.clone(),
+            config: resolved.to_plugin_config(2, m.permissions.clone()),
+        })
+        .unwrap();
+    let spec = plugin.resolve_placement(&req).unwrap();
+    assert_eq!(spec.provider_id, "gcp");
+    let ev = plugin.provider_evidence("abc", "ready");
+    assert!(ev.invocation_metadata.contains_key("definition_digest"));
+
+    // Unknown capability must fail closed.
+    let mut bad_cap = req.clone();
+    bad_cap.required_capabilities = ["cloud.nonexistent".to_owned()].into_iter().collect();
+    assert_eq!(
+        plugin.resolve_placement(&bad_cap).unwrap_err().code,
+        "unsupported_capability"
+    );
+
+    // Disabled GCP plugin must refuse placement.
+    let disabled = GcpResolvedConfig {
+        enabled: false,
+        project_id: "placeholder-project".to_owned(),
+        ..resolved.clone()
+    };
+    let dis_plugin = GcpPlugin::new(disabled.clone()).unwrap();
+    dis_plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 1,
+            available_secrets: available,
+            granted_permissions: m.permissions.clone(),
+            config: disabled.to_plugin_config(1, m.permissions.clone()),
+        })
+        .unwrap();
+    let dis_req = PlacementRequest { revision: 1, ..req };
+    assert_eq!(
+        dis_plugin.resolve_placement(&dis_req).unwrap_err().code,
+        "plugin_disabled"
+    );
 }
 
 #[test]

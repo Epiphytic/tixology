@@ -72,6 +72,97 @@ pub fn is_valid_image_digest(digest: &str) -> bool {
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
+pub fn is_valid_memory_spec(s: &str) -> bool {
+    if s.is_empty() || s.len() > 32 {
+        return false;
+    }
+    let bytes = s.as_bytes();
+    let digits = if matches!(
+        bytes[bytes.len() - 1].to_ascii_lowercase(),
+        b'b' | b'k' | b'm' | b'g'
+    ) {
+        &bytes[..bytes.len() - 1]
+    } else {
+        bytes
+    };
+    !digits.is_empty()
+        && matches!(digits[0], b'1'..=b'9')
+        && digits.iter().all(|b| b.is_ascii_digit())
+}
+
+pub fn is_valid_network_mode(s: &str) -> bool {
+    if s.is_empty() || s.len() > 64 || s.starts_with('-') {
+        return false;
+    }
+    if matches!(s, "none" | "slirp4netns" | "pasta" | "bridge") {
+        return true;
+    }
+    if let Some(name) = s.strip_prefix("bridge:") {
+        let bytes = name.as_bytes();
+        return (1..=55).contains(&bytes.len())
+            && (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+            && bytes.iter().all(|b| {
+                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(*b, b'.' | b'_' | b'-')
+            });
+    }
+    false
+}
+
+pub fn validate_resource_limits(cfg: &DevcontainerResolvedConfig) -> Result<(), PluginError> {
+    let mem = cfg.memory.as_deref().ok_or_else(|| {
+        PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "missing_resource_limit",
+            "sandboxes.devcontainer.memory is required and must be positive",
+        )
+    })?;
+    if !is_valid_memory_spec(mem) {
+        return Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_memory",
+            "sandboxes.devcontainer.memory must be a positive integer with optional b/k/m/g suffix",
+        ));
+    }
+    let cpus = cfg.cpus.ok_or_else(|| {
+        PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "missing_resource_limit",
+            "sandboxes.devcontainer.cpus is required and must be in (0, 128]",
+        )
+    })?;
+    if !cpus.is_finite() || cpus <= 0.0 || cpus > 128.0 {
+        return Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_cpus",
+            "sandboxes.devcontainer.cpus must be in (0, 128]",
+        ));
+    }
+    let pids = cfg.pids_limit.ok_or_else(|| {
+        PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "missing_resource_limit",
+            "sandboxes.devcontainer.pids_limit is required and must be between 1 and 65536",
+        )
+    })?;
+    if !(1..=65536).contains(&pids) {
+        return Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_pids_limit",
+            "sandboxes.devcontainer.pids_limit must be between 1 and 65536",
+        ));
+    }
+    if let Some(net) = &cfg.network
+        && !is_valid_network_mode(net)
+    {
+        return Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_network",
+            "sandboxes.devcontainer.network must be none, slirp4netns, pasta, bridge, or bridge:<name>",
+        ));
+    }
+    Ok(())
+}
+
 pub fn validate_devcontainer_fields(values: &Map<String, Value>) -> Result<(), PluginError> {
     match values.get("image_digest").and_then(Value::as_str) {
         Some(s) if is_valid_image_digest(s) => {}
@@ -91,11 +182,11 @@ pub fn validate_devcontainer_fields(values: &Map<String, Value>) -> Result<(), P
                 "sandboxes.devcontainer.network must be a string",
             )
         })?;
-        if s.trim().is_empty() || s.len() > 64 {
+        if !is_valid_network_mode(s) {
             return Err(PluginError::new(
                 PluginErrorKind::InvalidConfig,
                 "invalid_network",
-                "sandboxes.devcontainer.network must be 1..=64 characters",
+                "sandboxes.devcontainer.network must be none, slirp4netns, pasta, bridge, or bridge:<name>",
             ));
         }
     }
@@ -107,11 +198,11 @@ pub fn validate_devcontainer_fields(values: &Map<String, Value>) -> Result<(), P
                 "sandboxes.devcontainer.memory must be a string",
             )
         })?;
-        if s.trim().is_empty() || s.len() > 32 {
+        if !is_valid_memory_spec(s) {
             return Err(PluginError::new(
                 PluginErrorKind::InvalidConfig,
                 "invalid_memory",
-                "sandboxes.devcontainer.memory must be 1..=32 characters",
+                "sandboxes.devcontainer.memory must be a positive integer with optional b/k/m/g suffix",
             ));
         }
     }

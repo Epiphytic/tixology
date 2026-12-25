@@ -2,25 +2,68 @@
 //! `tixology-agent-provider`.
 
 use std::{
+    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
+    time::Duration,
 };
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tixology_agent_localvm::{Definition, Hypervisor, LocalVm, Mount, Network};
-use tixology_agent_provider::{Adapter, EffectRequest, Observation};
+use tixology_agent_provider::{Adapter, Effect, EffectRequest, Fence, Observation, Resource};
 use tixology_config_core::validate::{has_errors, validate_secret_ref};
 use tixology_plugin_sdk::{
     CommandSpec, ConformanceFault, ConformanceHooks, ExecReceipt, HealthState, HealthStatus,
-    PluginConfig, PluginError, PluginErrorKind, PluginManifest, PreflightCheck, PreflightContext,
-    PreflightReport, ProviderEvidence, SandboxHandle, SandboxPlugin, SandboxSpec, TixPlugin,
-    manifest::manifest_digest_sha256,
+    PluginConfig, PluginError, PluginErrorKind, PluginManifest, PluginPermissions, PreflightCheck,
+    PreflightContext, PreflightReport, ProviderEvidence, SandboxHandle, SandboxPlugin, SandboxSpec,
+    TixPlugin,
     validate::{secret_ref_within_scope, validate_plugin_config},
 };
 
-use crate::config::{LocalVmResolvedConfig, validate_localvm_fields};
+use crate::config::{LocalVmResolvedConfig, is_valid_profile_id, validate_localvm_fields};
 
+fn is_valid_hex64(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn is_valid_pinned_image_digest(digest: &str) -> bool {
+    digest.strip_prefix("sha256:").is_some_and(is_valid_hex64)
+}
+
+fn is_valid_backend_id(id: &str) -> bool {
+    id.len() >= 16
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn permissions_within(requested: &PluginPermissions, allowed: &PluginPermissions) -> bool {
+    requested.filesystem <= allowed.filesystem
+        && requested.network <= allowed.network
+        && (!requested.process_exec || allowed.process_exec)
+        && requested
+            .env_read
+            .iter()
+            .all(|k| allowed.env_read.contains(k))
+        && requested.secret_scopes.iter().all(|req_scope| {
+            allowed
+                .secret_scopes
+                .iter()
+                .any(|allow_scope| secret_ref_within_scope(req_scope, allow_scope))
+        })
+}
+
+/// Per-workload runtime parameters validated through `tixology-agent-localvm`
+/// `Definition::digest()`.
+///
+/// Central configuration (`schemas/central-config/v1/schema.json`) pins the
+/// `localvm` profile name; ephemeral workload parameters (image path/digest,
+/// mounts, network, disk/memory/vcpu bounds, cost, concurrency, expiry) are
+/// caller-supplied and validated against the resolved central config when
+/// opening a `LocalVmSession`.
 #[derive(Debug, Clone)]
 pub struct LocalVmWorkloadParams {
     pub host: String,
@@ -93,9 +136,13 @@ impl<H: Hypervisor> LocalVmSession<H> {
                 "failed to open agent-localvm adapter",
             )
         })?;
+        let resolved_cfg = cfg.to_plugin_config(0, crate::manifest().permissions);
+        let config_digest = hex::encode(Sha256::digest(
+            serde_json::to_vec(&resolved_cfg.values).unwrap_or_default(),
+        ));
         Ok(Self {
             inner,
-            config_digest: manifest_digest_sha256(&crate::manifest()),
+            config_digest,
         })
     }
 
@@ -165,14 +212,197 @@ pub trait LocalVmExecBackend {
         guest_id: &str,
         command_id: &str,
         argv: &[String],
+        timeout_seconds: u32,
     ) -> Result<LocalVmExecOutput, PluginError>;
     fn dispose_guest(&mut self, guest_id: &str) -> Result<(), PluginError>;
+}
+
+/// Guest command transport composed alongside `LocalVmSession<H>` when
+/// executing inside a VM created and destroyed via `tixology-agent-localvm`.
+pub trait LocalVmGuestExec {
+    fn exec_guest(
+        &mut self,
+        guest_id: &str,
+        command_id: &str,
+        argv: &[String],
+        timeout_seconds: u32,
+    ) -> Result<LocalVmExecOutput, PluginError>;
+}
+
+/// Real `LocalVmExecBackend` routing guest lifecycle (`create`/`destroy`)
+/// directly through `LocalVmSession<H>` (`tixology-agent-localvm::LocalVm<H>` +
+/// `tixology-agent-provider::Adapter`).
+pub struct LocalVmSessionBackend<H: Hypervisor, E: LocalVmGuestExec> {
+    session: LocalVmSession<H>,
+    guest_exec: E,
+    project: String,
+    host_key: String,
+    generation: u64,
+    now_ms: u64,
+    guests: BTreeMap<String, (Fence, Resource)>,
+}
+
+impl<H: Hypervisor, E: LocalVmGuestExec> LocalVmSessionBackend<H, E> {
+    pub fn new(
+        session: LocalVmSession<H>,
+        guest_exec: E,
+        project: String,
+        host_key: String,
+        generation: u64,
+        now_ms: u64,
+    ) -> Self {
+        Self {
+            session,
+            guest_exec,
+            project,
+            host_key,
+            generation,
+            now_ms,
+            guests: BTreeMap::new(),
+        }
+    }
+
+    pub fn session(&self) -> &LocalVmSession<H> {
+        &self.session
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.guests.len()
+    }
+
+    fn make_fence(&self, operation_id: &str) -> Fence {
+        let token: [u8; 32] = Sha256::new()
+            .chain_update(b"tixology/localvm/fence/v1\0")
+            .chain_update(operation_id.as_bytes())
+            .finalize()
+            .into();
+        Fence {
+            project: self.project.clone(),
+            provider: self.session.provider_name().to_owned(),
+            generation: self.generation,
+            shortage: operation_id.to_owned(),
+            definition: self.session.definition_digest(),
+            token,
+            host_key: self.host_key.clone(),
+        }
+    }
+}
+
+impl<H: Hypervisor, E: LocalVmGuestExec> LocalVmExecBackend for LocalVmSessionBackend<H, E> {
+    fn boot_guest(
+        &mut self,
+        operation_id: &str,
+        _profile: &str,
+        _image_digest: &str,
+    ) -> Result<String, PluginError> {
+        let fence = self.make_fence(operation_id);
+        let req = EffectRequest {
+            fence: fence.clone(),
+            effect: Effect::Create { units: 1 },
+            operation: operation_id.to_owned(),
+            resource: None,
+            inspection: None,
+            now_ms: self.now_ms,
+            timeout: Duration::from_secs(5),
+        };
+        if !self.session.accepts(&req) {
+            return Err(PluginError::new(
+                PluginErrorKind::PreflightFailed,
+                "localvm_request_rejected",
+                "agent-localvm session rejected create EffectRequest",
+            ));
+        }
+        let obs = self.session.apply(&req).ok_or_else(|| {
+            PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "localvm_create_failed",
+                "agent-localvm hypervisor did not return a create observation",
+            )
+        })?;
+        let resource = match obs.presence {
+            tixology_agent_provider::Presence::Present(r)
+            | tixology_agent_provider::Presence::Drained(r) => r,
+            tixology_agent_provider::Presence::Absent => {
+                return Err(PluginError::new(
+                    PluginErrorKind::Lifecycle,
+                    "localvm_create_missing_resource",
+                    "agent-localvm observation did not include a guest resource",
+                ));
+            }
+        };
+        let id = resource.id.clone();
+        self.guests.insert(id.clone(), (fence, resource));
+        Ok(id)
+    }
+
+    fn exec_guest(
+        &mut self,
+        guest_id: &str,
+        command_id: &str,
+        argv: &[String],
+        timeout_seconds: u32,
+    ) -> Result<LocalVmExecOutput, PluginError> {
+        if !self.guests.contains_key(guest_id) {
+            return Err(PluginError::new(
+                PluginErrorKind::NotFound,
+                "guest_not_found",
+                "local VM guest is not active",
+            ));
+        }
+        self.guest_exec
+            .exec_guest(guest_id, command_id, argv, timeout_seconds)
+    }
+
+    fn dispose_guest(&mut self, guest_id: &str) -> Result<(), PluginError> {
+        let Some((fence, resource)) = self.guests.get(guest_id).cloned() else {
+            return Err(PluginError::new(
+                PluginErrorKind::NotFound,
+                "guest_not_found",
+                "local VM guest is not active",
+            ));
+        };
+        let op = format!("dispose-{guest_id}");
+        let req = EffectRequest {
+            fence,
+            effect: Effect::Destroy,
+            operation: op,
+            resource: Some(resource),
+            inspection: None,
+            now_ms: self.now_ms,
+            timeout: Duration::from_secs(5),
+        };
+        if !self.session.accepts(&req) {
+            return Err(PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "localvm_dispose_rejected",
+                "agent-localvm session rejected destroy EffectRequest",
+            ));
+        }
+        let obs = self.session.apply(&req).ok_or_else(|| {
+            PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "localvm_dispose_failed",
+                "agent-localvm hypervisor did not confirm guest disposal",
+            )
+        })?;
+        if obs.presence != tixology_agent_provider::Presence::Absent {
+            return Err(PluginError::retryable(
+                PluginErrorKind::Lifecycle,
+                "localvm_dispose_pending",
+                "agent-localvm guest is not yet confirmed absent",
+            ));
+        }
+        self.guests.remove(guest_id);
+        Ok(())
+    }
 }
 
 #[derive(Debug, Default)]
 pub struct MockLocalVmExecBackend {
     guests: BTreeSet<String>,
     pub disposed: Vec<String>,
+    pub exec_timeouts: Vec<u32>,
+    pub exec_calls: Vec<(String, String, Vec<String>)>,
 }
 
 impl MockLocalVmExecBackend {
@@ -204,6 +434,7 @@ impl LocalVmExecBackend for MockLocalVmExecBackend {
         guest_id: &str,
         command_id: &str,
         argv: &[String],
+        timeout_seconds: u32,
     ) -> Result<LocalVmExecOutput, PluginError> {
         if !self.guests.contains(guest_id) {
             return Err(PluginError::new(
@@ -212,8 +443,16 @@ impl LocalVmExecBackend for MockLocalVmExecBackend {
                 "local VM guest is not active",
             ));
         }
+        self.exec_timeouts.push(timeout_seconds);
+        self.exec_calls
+            .push((guest_id.to_owned(), command_id.to_owned(), argv.to_vec()));
+        let exit_code = if argv.first().map(String::as_str) == Some("false") {
+            1
+        } else {
+            0
+        };
         Ok(LocalVmExecOutput {
-            exit_code: 0,
+            exit_code,
             stdout: format!("{command_id}:{}", argv.join(" ")).into_bytes(),
             stderr: Vec::new(),
         })
@@ -226,16 +465,25 @@ impl LocalVmExecBackend for MockLocalVmExecBackend {
     }
 }
 
+#[derive(Clone)]
+struct ApprovedState {
+    revision: u64,
+    profile: String,
+    config_digest: String,
+    available_secrets: BTreeSet<String>,
+    granted_permissions: PluginPermissions,
+}
+
 pub struct LocalVmPlugin<B: LocalVmExecBackend> {
     manifest: PluginManifest,
     config: LocalVmResolvedConfig,
     backend: B,
     health: HealthState,
-    revision: u64,
+    approved: RefCell<Option<ApprovedState>>,
     pending_fault: ConformanceFault,
     effects: usize,
     handles: BTreeMap<String, (SandboxHandle, String)>,
-    exec_cache: BTreeMap<String, ExecReceipt>,
+    exec_cache: BTreeMap<(String, String), (Vec<String>, ExecReceipt)>,
     config_digest: String,
 }
 
@@ -267,7 +515,7 @@ impl<B: LocalVmExecBackend> LocalVmPlugin<B> {
             config: resolved,
             backend,
             health: HealthState::Healthy,
-            revision: 0,
+            approved: RefCell::new(None),
             pending_fault: ConformanceFault::None,
             effects: 0,
             handles: BTreeMap::new(),
@@ -280,17 +528,22 @@ impl<B: LocalVmExecBackend> LocalVmPlugin<B> {
         &self.backend
     }
 
+    pub fn backend_mut(&mut self) -> &mut B {
+        &mut self.backend
+    }
+
     pub fn provider_evidence(&self, source_commit: &str, outcome: &str) -> ProviderEvidence {
+        let (cfg_digest, profile) = match self.approved.borrow().as_ref() {
+            Some(ap) => (ap.config_digest.clone(), ap.profile.clone()),
+            None => (self.config_digest.clone(), self.config.profile.clone()),
+        };
         let mut invocation_metadata = BTreeMap::new();
-        invocation_metadata.insert(
-            "profile".to_owned(),
-            Value::String(self.config.profile.clone()),
-        );
+        invocation_metadata.insert("profile".to_owned(), Value::String(profile));
         ProviderEvidence {
             plugin_id: self.manifest.id.clone(),
             plugin_kind: self.manifest.kind,
             plugin_version: self.manifest.version.clone(),
-            config_digest: self.config_digest.clone(),
+            config_digest: cfg_digest,
             source_commit: source_commit.to_owned(),
             invocation_metadata,
             outcome: outcome.to_owned(),
@@ -312,6 +565,24 @@ impl<B: LocalVmExecBackend> LocalVmPlugin<B> {
                 "localvm operation timed out",
             )),
         }
+    }
+
+    fn require_approved(&self, revision: u64) -> Result<ApprovedState, PluginError> {
+        let approved = self.approved.borrow().clone().ok_or_else(|| {
+            PluginError::new(
+                PluginErrorKind::PreflightFailed,
+                "preflight_required",
+                "localvm plugin requires preflight before lifecycle operations",
+            )
+        })?;
+        if revision != approved.revision {
+            return Err(PluginError::new(
+                PluginErrorKind::StaleRevision,
+                "stale_revision",
+                "request revision does not match approved preflight revision",
+            ));
+        }
+        Ok(approved)
     }
 }
 
@@ -359,6 +630,25 @@ impl<B: LocalVmExecBackend> TixPlugin for LocalVmPlugin<B> {
             ));
         }
         self.validate_config(&perm_cfg)?;
+
+        let approved_profile = ctx
+            .config
+            .values
+            .get("profile")
+            .and_then(Value::as_str)
+            .unwrap_or(&self.config.profile)
+            .to_owned();
+        let config_digest = hex::encode(Sha256::digest(
+            serde_json::to_vec(&ctx.config.values).unwrap_or_default(),
+        ));
+        *self.approved.borrow_mut() = Some(ApprovedState {
+            revision: ctx.expected_revision,
+            profile: approved_profile,
+            config_digest,
+            available_secrets: ctx.available_secrets.clone(),
+            granted_permissions: ctx.granted_permissions.clone(),
+        });
+
         Ok(PreflightReport {
             plugin_id: self.manifest.id.clone(),
             ready: true,
@@ -372,6 +662,12 @@ impl<B: LocalVmExecBackend> TixPlugin for LocalVmPlugin<B> {
     }
 
     fn health(&self) -> HealthStatus {
+        let revision = self
+            .approved
+            .borrow()
+            .as_ref()
+            .map(|a| a.revision)
+            .unwrap_or(0);
         HealthStatus {
             state: self.health,
             message: match self.health {
@@ -381,20 +677,46 @@ impl<B: LocalVmExecBackend> TixPlugin for LocalVmPlugin<B> {
                 HealthState::Stopped => "stopped".to_owned(),
             },
             active_handles: self.handles.len(),
-            revision: self.revision,
+            revision,
         }
     }
 
     fn shutdown(&mut self) -> Result<(), PluginError> {
-        let gids: Vec<String> = self.handles.values().map(|(_, gid)| gid.clone()).collect();
-        for gid in gids {
-            self.backend.dispose_guest(&gid)?;
+        let entries: Vec<(String, String, String)> = self
+            .handles
+            .iter()
+            .map(|(op_id, (h, gid))| (op_id.clone(), h.handle_id.clone(), gid.clone()))
+            .collect();
+        let mut errors = Vec::new();
+        for (op_id, handle_id, gid) in entries {
+            match self.backend.dispose_guest(&gid) {
+                Ok(()) => {
+                    self.handles.remove(&op_id);
+                    self.exec_cache.retain(|(hid, _), _| hid != &handle_id);
+                }
+                Err(err) => {
+                    errors.push(format!("{op_id}: {}", err.code));
+                }
+            }
         }
-        self.handles.clear();
-        self.exec_cache.clear();
         self.pending_fault = ConformanceFault::None;
+        if let Some(approved) = self.approved.get_mut() {
+            approved.available_secrets.clear();
+        }
         self.health = HealthState::Stopped;
-        Ok(())
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "shutdown_incomplete",
+                format!(
+                    "failed to dispose {} guest(s): {}",
+                    errors.len(),
+                    errors.join("; ")
+                ),
+            ))
+        }
     }
 }
 
@@ -405,6 +727,38 @@ impl<B: LocalVmExecBackend> SandboxPlugin for LocalVmPlugin<B> {
                 PluginErrorKind::Lifecycle,
                 "plugin_stopped",
                 "localvm plugin is stopped",
+            ));
+        }
+        let approved = self.require_approved(spec.revision)?;
+
+        if !is_valid_profile_id(&spec.profile) {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_localvm_profile",
+                "localvm profile name is invalid",
+            ));
+        }
+        if spec.profile != approved.profile {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "profile_mismatch",
+                "localvm profile does not match centrally configured profile",
+            ));
+        }
+        if !is_valid_pinned_image_digest(&spec.image_digest) {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_image_digest",
+                "localvm image_digest must be a valid sha256:<64-hex> digest",
+            ));
+        }
+        if !permissions_within(&spec.requested_permissions, &self.manifest.permissions)
+            || !permissions_within(&spec.requested_permissions, &approved.granted_permissions)
+        {
+            return Err(PluginError::new(
+                PluginErrorKind::PermissionDenied,
+                "permission_denied",
+                "requested localvm permissions exceed manifest or granted permissions",
             ));
         }
         for sr in &spec.secret_refs {
@@ -428,6 +782,13 @@ impl<B: LocalVmExecBackend> SandboxPlugin for LocalVmPlugin<B> {
                     "localvm secret reference is outside declared scopes",
                 ));
             }
+            if !approved.available_secrets.contains(sr.as_str()) {
+                return Err(PluginError::new(
+                    PluginErrorKind::MissingSecretRef,
+                    "missing_secret_ref",
+                    "requested localvm secret reference is unavailable",
+                ));
+            }
         }
 
         self.take_fault()?;
@@ -440,15 +801,22 @@ impl<B: LocalVmExecBackend> SandboxPlugin for LocalVmPlugin<B> {
 
         let guest_id =
             self.backend
-                .boot_guest(&spec.operation_id, &spec.profile, &spec.image_digest)?;
+                .boot_guest(&spec.operation_id, &approved.profile, &spec.image_digest)?;
+        if !is_valid_backend_id(&guest_id) {
+            let _ = self.backend.dispose_guest(&guest_id);
+            return Err(PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "invalid_guest_id",
+                "backend returned a malformed or too-short guest ID",
+            ));
+        }
         let handle = SandboxHandle {
-            handle_id: format!("vm-{}", &guest_id[..16]),
+            handle_id: format!("vm-{guest_id}"),
             operation_id: spec.operation_id.clone(),
             plugin_id: self.manifest.id.clone(),
             revision: spec.revision,
             replayed: false,
         };
-        self.revision = spec.revision;
         self.handles
             .insert(spec.operation_id.clone(), (handle.clone(), guest_id));
         self.effects += 1;
@@ -460,6 +828,21 @@ impl<B: LocalVmExecBackend> SandboxPlugin for LocalVmPlugin<B> {
         handle: &SandboxHandle,
         cmd: &CommandSpec,
     ) -> Result<ExecReceipt, PluginError> {
+        let _approved = self.require_approved(handle.revision)?;
+        if cmd.revision != handle.revision {
+            return Err(PluginError::new(
+                PluginErrorKind::StaleRevision,
+                "stale_revision",
+                "command revision does not match approved localvm revision",
+            ));
+        }
+        if cmd.timeout_seconds == 0 {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_timeout",
+                "command timeout_seconds must be greater than zero",
+            ));
+        }
         let (_, guest_id) = self
             .handles
             .get(&handle.operation_id)
@@ -472,14 +855,23 @@ impl<B: LocalVmExecBackend> SandboxPlugin for LocalVmPlugin<B> {
                 )
             })?
             .clone();
-        if let Some(existing) = self.exec_cache.get(&cmd.command_id) {
+
+        let cache_key = (handle.handle_id.clone(), cmd.command_id.clone());
+        if let Some((cached_argv, existing)) = self.exec_cache.get(&cache_key) {
+            if cached_argv != &cmd.argv {
+                return Err(PluginError::new(
+                    PluginErrorKind::InvalidConfig,
+                    "exec_idempotency_conflict",
+                    "command_id was already executed in this guest with different argv",
+                ));
+            }
             let mut replayed = existing.clone();
             replayed.replayed = true;
             return Ok(replayed);
         }
-        let output = self
-            .backend
-            .exec_guest(&guest_id, &cmd.command_id, &cmd.argv)?;
+        let output =
+            self.backend
+                .exec_guest(&guest_id, &cmd.command_id, &cmd.argv, cmd.timeout_seconds)?;
         let receipt = ExecReceipt {
             command_id: cmd.command_id.clone(),
             exit_code: output.exit_code,
@@ -488,28 +880,34 @@ impl<B: LocalVmExecBackend> SandboxPlugin for LocalVmPlugin<B> {
             replayed: false,
         };
         self.exec_cache
-            .insert(cmd.command_id.clone(), receipt.clone());
+            .insert(cache_key, (cmd.argv.clone(), receipt.clone()));
         Ok(receipt)
     }
 
     fn teardown(&mut self, handle: &SandboxHandle) -> Result<(), PluginError> {
-        let Some((existing, guest_id)) = self.handles.remove(&handle.operation_id) else {
-            return Err(PluginError::new(
-                PluginErrorKind::NotFound,
-                "invalid_sandbox_handle",
-                "localvm handle is unknown or already disposed",
-            ));
+        let _approved = self.require_approved(handle.revision)?;
+        let (existing_id, guest_id) = match self.handles.get(&handle.operation_id) {
+            Some((existing, gid)) => (existing.handle_id.clone(), gid.clone()),
+            None => {
+                return Err(PluginError::new(
+                    PluginErrorKind::NotFound,
+                    "invalid_sandbox_handle",
+                    "localvm handle is unknown or already disposed",
+                ));
+            }
         };
-        if existing.handle_id != handle.handle_id {
-            self.handles
-                .insert(handle.operation_id.clone(), (existing, guest_id));
+        if existing_id != handle.handle_id {
             return Err(PluginError::new(
                 PluginErrorKind::InvalidConfig,
                 "sandbox_handle_mismatch",
                 "localvm handle ID does not match active operation",
             ));
         }
-        self.backend.dispose_guest(&guest_id)
+        self.backend.dispose_guest(&guest_id)?;
+        self.handles.remove(&handle.operation_id);
+        self.exec_cache
+            .retain(|(hid, _), _| hid != &handle.handle_id);
+        Ok(())
     }
 }
 
@@ -523,10 +921,6 @@ impl<B: LocalVmExecBackend> ConformanceHooks for LocalVmPlugin<B> {
     }
 
     fn leaked_resources(&self) -> usize {
-        if self.health == HealthState::Stopped {
-            self.handles.len() + self.exec_cache.len()
-        } else {
-            0
-        }
+        self.handles.len()
     }
 }

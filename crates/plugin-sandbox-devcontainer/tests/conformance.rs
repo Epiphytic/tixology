@@ -123,7 +123,7 @@ network = "bridge"
     assert!(large_argv.contains(&"--pids-limit=1024".to_owned()));
     assert!(large_argv.contains(&"--network=bridge".to_owned()));
 
-    // Missing optional fields emit no hardcoded flags.
+    // Missing resource limits must fail closed (never emit an unlimited container).
     let minimal = DevcontainerResolvedConfig {
         image_digest: format!("sha256:{TEST_IMAGE}"),
         network: None,
@@ -132,10 +132,49 @@ network = "bridge"
         pids_limit: None,
         profile: None,
     };
-    let min_argv = build_container_run_argv(TEST_IMAGE, &minimal, false).unwrap();
-    assert!(!min_argv.iter().any(|a| a.starts_with("--memory=")));
-    assert!(!min_argv.iter().any(|a| a.starts_with("--cpus=")));
-    assert!(!min_argv.iter().any(|a| a.starts_with("--pids-limit=")));
+    assert_eq!(
+        build_container_run_argv(TEST_IMAGE, &minimal, false)
+            .unwrap_err()
+            .code,
+        "missing_resource_limit"
+    );
+
+    // Unset network defaults fail-closed to --network=none.
+    let no_net = DevcontainerResolvedConfig {
+        image_digest: format!("sha256:{TEST_IMAGE}"),
+        network: None,
+        memory: Some("4g".to_owned()),
+        cpus: Some(2.0),
+        pids_limit: Some(256),
+        profile: None,
+    };
+    let no_net_argv = build_container_run_argv(TEST_IMAGE, &no_net, false).unwrap();
+    assert!(no_net_argv.contains(&"--network=none".to_owned()));
+
+    // Unsafe memory and network values must fail closed.
+    let zero_mem = DevcontainerResolvedConfig {
+        memory: Some("0".to_owned()),
+        ..no_net.clone()
+    };
+    assert_eq!(
+        build_container_run_argv(TEST_IMAGE, &zero_mem, false)
+            .unwrap_err()
+            .code,
+        "invalid_memory"
+    );
+    for bad_net in ["host", "container:abc", "ns:/proc/1/ns/net", "--privileged"] {
+        let cfg = DevcontainerResolvedConfig {
+            network: Some(bad_net.to_owned()),
+            ..no_net.clone()
+        };
+        assert_eq!(
+            build_container_run_argv(TEST_IMAGE, &cfg, false)
+                .unwrap_err()
+                .code,
+            "invalid_network",
+            "expected network '{bad_net}' to be rejected"
+        );
+    }
 }
 
 #[test]
@@ -193,20 +232,77 @@ fn launch_receipt_subscription_and_prebuild_helpers() {
     assert_eq!(dec.placement, "local");
     assert!(admit_subscription_placement(&policy, &claim, 200, 0).is_err());
 
+    // Python parity for subscription runner (--timeout=120) and receipt argv_sha256.
+    let py_parity_cfg = DevcontainerResolvedConfig {
+        image_digest: format!("sha256:{TEST_IMAGE}"),
+        network: Some("none".to_owned()),
+        memory: Some("2g".to_owned()),
+        cpus: Some(2.0),
+        pids_limit: Some(128),
+        profile: None,
+    };
+    let rust_stmt = build_receipt_statement(
+        ReceiptMode::Rust,
+        TEST_IMAGE,
+        TEST_IMAGE,
+        TEST_IMAGE,
+        b"archive-bytes",
+        &py_parity_cfg,
+    )
+    .unwrap();
+    assert_eq!(
+        rust_stmt.argv_sha256,
+        "3e675d0553587a7f8e05c04d9fae722ecb4e4a1cebbfb97e15726b98e4f69825"
+    );
+    let py_stmt = build_receipt_statement(
+        ReceiptMode::Python,
+        TEST_IMAGE,
+        TEST_IMAGE,
+        TEST_IMAGE,
+        b"archive-bytes",
+        &py_parity_cfg,
+    )
+    .unwrap();
+    assert_eq!(
+        py_stmt.argv_sha256,
+        "3b3d53d3c6663cf31c939a0b3e0c158830586f7393900a483367e17df28a9979"
+    );
+
     let runner = build_isolated_runner_argv(TEST_IMAGE, &cfg, true).unwrap();
     assert!(runner.contains(&"--network=none".to_owned()));
+    assert!(runner.contains(&"--timeout=120".to_owned()));
     assert_eq!(
         classify_provider_error("error: rate_limit_exceeded"),
         "rate_limit"
     );
     assert_eq!(public_reason("secret leak"), "admission_failed");
     assert!(validate_native_policy(&serde_json::Map::new()).is_ok());
+    // Non-string mode must fail closed (Python parity).
+    let mut bad_mode = serde_json::Map::new();
+    bad_mode.insert("mode".to_owned(), serde_json::json!(5));
+    assert_eq!(
+        validate_native_policy(&bad_mode).unwrap_err().code,
+        "unsupported_mode"
+    );
     assert!(validate_rust_module_path("crates/plugin-sdk/src/lib.rs").is_ok());
     assert!(validate_rust_module_path("crates/../etc/passwd").is_err());
-    let _offset = compute_task_slot_offset("tixology", "task-1");
+    // Exact Python parity for json.dumps(["tixology", "task-1"]).
+    assert_eq!(
+        compute_task_slot_offset("tixology", "task-1"),
+        16779046119550337
+    );
 
-    let profile = render_devcontainer_profile(TEST_IMAGE, "arm64", &cfg, 1800).unwrap();
+    // CI profile forces --network=none even if config sets bridge.
+    let bridge_cfg = DevcontainerResolvedConfig {
+        network: Some("bridge".to_owned()),
+        ..cfg.clone()
+    };
+    let profile = render_devcontainer_profile(TEST_IMAGE, "arm64", &bridge_cfg, 1800).unwrap();
     assert_eq!(profile["image"], format!("sha256:{TEST_IMAGE}"));
+    let run_args = profile["runArgs"].as_array().unwrap();
+    assert!(run_args.iter().any(|v| v == "--network=none"));
+    assert!(!run_args.iter().any(|v| v == "--network=bridge"));
+
     let receipt = PrebuildReceipt {
         version: "1.0.0".to_owned(),
         commit: "4b891018c34908bf53bef7d92e71c664ab39b503".to_owned(),
@@ -231,6 +327,54 @@ fn launch_receipt_subscription_and_prebuild_helpers() {
         .unwrap(),
         TEST_IMAGE
     );
+    // Mismatched inspected image ID must fail closed.
+    let wrong_inspected = ImageIdentity {
+        id: "a".repeat(64),
+        ..inspected.clone()
+    };
+    assert_eq!(
+        verify_approved_receipt(
+            &receipt,
+            "1.0.0",
+            "arm64",
+            "4b891018c34908bf53bef7d92e71c664ab39b503",
+            &wrong_inspected,
+        )
+        .unwrap_err()
+        .code,
+        "image_identity_mismatch"
+    );
+    // Receipt byte hash check must fail on tampered bytes.
+    let raw_receipt = serde_json::to_vec(&receipt).unwrap();
+    let receipt_sha = {
+        use sha2::{Digest, Sha256};
+        hex::encode(Sha256::digest(&raw_receipt))
+    };
+    assert_eq!(
+        tixology_plugin_sandbox_devcontainer::prebuild::verify_approved_receipt_bytes(
+            &raw_receipt,
+            &receipt_sha,
+            "1.0.0",
+            "arm64",
+            "4b891018c34908bf53bef7d92e71c664ab39b503",
+            &inspected,
+        )
+        .unwrap(),
+        TEST_IMAGE
+    );
+    assert_eq!(
+        tixology_plugin_sandbox_devcontainer::prebuild::verify_approved_receipt_bytes(
+            &raw_receipt,
+            &"0".repeat(64),
+            "1.0.0",
+            "arm64",
+            "4b891018c34908bf53bef7d92e71c664ab39b503",
+            &inspected,
+        )
+        .unwrap_err()
+        .code,
+        "prebuild_receipt_mismatch"
+    );
 }
 
 #[test]
@@ -253,4 +397,239 @@ fn registry_validates_devcontainer_plugin_against_repository_central_config() {
             .validated_plugins
             .contains(&"devcontainer".to_owned())
     );
+}
+
+#[derive(Default)]
+struct FlakyPodmanBackend {
+    containers: BTreeSet<String>,
+    fail_remove_ids: BTreeSet<String>,
+    short_id: Option<String>,
+    remove_attempts: Vec<String>,
+    exec_timeouts: Vec<u32>,
+}
+
+impl tixology_plugin_sandbox_devcontainer::PodmanBackend for FlakyPodmanBackend {
+    fn start_container(
+        &mut self,
+        operation_id: &str,
+        _image_id: &str,
+        _argv: &[String],
+    ) -> Result<String, tixology_plugin_sdk::PluginError> {
+        let cid = self
+            .short_id
+            .take()
+            .unwrap_or_else(|| format!("{operation_id:0>32}"));
+        self.containers.insert(cid.clone());
+        Ok(cid)
+    }
+
+    fn exec_in_container(
+        &mut self,
+        container_id: &str,
+        _command_id: &str,
+        argv: &[String],
+        timeout_seconds: u32,
+    ) -> Result<
+        tixology_plugin_sandbox_devcontainer::launch::BackendExecOutput,
+        tixology_plugin_sdk::PluginError,
+    > {
+        self.exec_timeouts.push(timeout_seconds);
+        if !self.containers.contains(container_id) {
+            return Err(tixology_plugin_sdk::PluginError::new(
+                tixology_plugin_sdk::PluginErrorKind::NotFound,
+                "container_not_found",
+                "missing",
+            ));
+        }
+        Ok(
+            tixology_plugin_sandbox_devcontainer::launch::BackendExecOutput {
+                exit_code: if argv.first().map(String::as_str) == Some("false") {
+                    1
+                } else {
+                    0
+                },
+                stdout: Vec::new(),
+                stderr: Vec::new(),
+            },
+        )
+    }
+
+    fn remove_container(
+        &mut self,
+        container_id: &str,
+    ) -> Result<(), tixology_plugin_sdk::PluginError> {
+        self.remove_attempts.push(container_id.to_owned());
+        if self.fail_remove_ids.remove(container_id) {
+            return Err(tixology_plugin_sdk::PluginError::retryable(
+                tixology_plugin_sdk::PluginErrorKind::Timeout,
+                "remove_timeout",
+                "transient timeout",
+            ));
+        }
+        self.containers.remove(container_id);
+        Ok(())
+    }
+}
+
+#[test]
+fn negative_conformance_revision_pinning_cleanup_isolation_timeout_and_secrets() {
+    use tixology_plugin_sdk::{
+        ConformanceHooks, PluginPermissions, SandboxPlugin, SecretRef, TixPlugin,
+    };
+
+    let m = manifest();
+    let resolved = sample_resolved();
+    let mut plugin =
+        DevcontainerPlugin::new(resolved.clone(), FlakyPodmanBackend::default()).unwrap();
+    let base_spec = SandboxSpec {
+        operation_id: "op1".to_owned(),
+        revision: 9,
+        profile: "default".to_owned(),
+        image_digest: resolved.image_digest.clone(),
+        workspace_path: "/tmp/work".to_owned(),
+        requested_permissions: m.permissions.clone(),
+        secret_refs: Vec::new(),
+    };
+
+    // Un-preflighted prepare must fail closed.
+    assert_eq!(
+        plugin.prepare(&base_spec).unwrap_err().code,
+        "preflight_required"
+    );
+
+    // Preflight at revision 9.
+    let cfg = resolved.to_plugin_config(9, m.permissions.clone());
+    let ctx = PreflightContext {
+        plugin_id: m.id.clone(),
+        platform: PluginPlatform::Macos,
+        expected_revision: 9,
+        available_secrets: BTreeSet::new(),
+        granted_permissions: m.permissions.clone(),
+        config: cfg,
+    };
+    plugin.preflight(&ctx).unwrap();
+
+    // Stale prepare revision must fail closed.
+    let mut stale = base_spec.clone();
+    stale.revision = 1;
+    assert_eq!(plugin.prepare(&stale).unwrap_err().code, "stale_revision");
+
+    // Pinned image bypass must fail closed.
+    let mut wrong_img = base_spec.clone();
+    wrong_img.image_digest = format!("sha256:{}", "b".repeat(64));
+    assert_eq!(
+        plugin.prepare(&wrong_img).unwrap_err().code,
+        "image_digest_mismatch"
+    );
+
+    // Profile bypass must fail closed.
+    let mut wrong_prof = base_spec.clone();
+    wrong_prof.profile = "unapproved".to_owned();
+    assert_eq!(
+        plugin.prepare(&wrong_prof).unwrap_err().code,
+        "profile_mismatch"
+    );
+
+    // Permission escalation must fail closed.
+    let mut escalated = base_spec.clone();
+    escalated.requested_permissions = PluginPermissions {
+        filesystem: tixology_plugin_sdk::manifest::FilesystemPermission::HostScoped,
+        ..m.permissions.clone()
+    };
+    assert_eq!(
+        plugin.prepare(&escalated).unwrap_err().code,
+        "permission_denied"
+    );
+
+    // Missing required secret ref must fail closed.
+    let mut with_secret = base_spec.clone();
+    with_secret.secret_refs =
+        vec![SecretRef::parse("secret://sandboxes/devcontainer/tok").unwrap()];
+    assert_eq!(
+        plugin.prepare(&with_secret).unwrap_err().code,
+        "missing_secret_ref"
+    );
+
+    // Short backend ID must NOT panic and must clean up started container.
+    plugin.backend_mut().short_id = Some("abc123".to_owned());
+    let mut short_spec = base_spec.clone();
+    short_spec.operation_id = "opshort".to_owned();
+    assert_eq!(
+        plugin.prepare(&short_spec).unwrap_err().code,
+        "invalid_container_id"
+    );
+    assert!(plugin.backend().containers.is_empty());
+
+    // Prepare two sandboxes and verify cross-sandbox command_id isolation, changed argv rejection, and timeout forwarding.
+    let h1 = plugin.prepare(&base_spec).unwrap();
+    let mut spec2 = base_spec.clone();
+    spec2.operation_id = "op2".to_owned();
+    let h2 = plugin.prepare(&spec2).unwrap();
+
+    let cmd_true = CommandSpec {
+        command_id: "shared-cmd".to_owned(),
+        revision: 9,
+        argv: vec!["true".to_owned()],
+        timeout_seconds: 17,
+    };
+    let r1 = plugin.exec(&h1, &cmd_true).unwrap();
+    assert_eq!(r1.exit_code, 0);
+    assert_eq!(plugin.backend().exec_timeouts, vec![17]);
+
+    // Changed argv with same command_id in SAME sandbox must fail closed.
+    let cmd_false = CommandSpec {
+        argv: vec!["false".to_owned()],
+        timeout_seconds: 23,
+        ..cmd_true.clone()
+    };
+    assert_eq!(
+        plugin.exec(&h1, &cmd_false).unwrap_err().code,
+        "exec_idempotency_conflict"
+    );
+
+    // Same command_id in SECOND sandbox executes independently.
+    let r2 = plugin.exec(&h2, &cmd_false).unwrap();
+    assert_eq!(r2.exit_code, 1);
+    assert_eq!(plugin.backend().exec_timeouts, vec![17, 23]);
+
+    // Zero timeout must fail closed.
+    let zero_to = CommandSpec {
+        command_id: "zero-to".to_owned(),
+        timeout_seconds: 0,
+        ..cmd_true.clone()
+    };
+    assert_eq!(
+        plugin.exec(&h1, &zero_to).unwrap_err().code,
+        "invalid_timeout"
+    );
+
+    // Mismatched revision on exec/teardown must fail closed.
+    let mut stale_h = h1.clone();
+    stale_h.revision = 777;
+    assert_eq!(
+        plugin.exec(&stale_h, &cmd_true).unwrap_err().code,
+        "stale_revision"
+    );
+    assert_eq!(
+        plugin.teardown(&stale_h).unwrap_err().code,
+        "stale_revision"
+    );
+
+    // Failed teardown keeps handle for retry; shutdown attempts ALL handles and reports remaining leaks.
+    let cid1 = format!("{}:", h1.operation_id);
+    let _ = cid1;
+    let id1 = format!("{:0>32}", h1.operation_id);
+    let id2 = format!("{:0>32}", h2.operation_id);
+    plugin.backend_mut().fail_remove_ids.insert(id1.clone());
+    assert_eq!(plugin.teardown(&h1).unwrap_err().code, "remove_timeout");
+    assert_eq!(plugin.leaked_resources(), 2);
+
+    // Shutdown continues past failure on id1 (now succeeds on retry) and removes id2 too; test permanent fail:
+    plugin.backend_mut().fail_remove_ids.insert(id1.clone());
+    let err = plugin.shutdown().unwrap_err();
+    assert_eq!(err.code, "shutdown_incomplete");
+    assert!(plugin.backend().remove_attempts.contains(&id2));
+    assert_eq!(plugin.leaked_resources(), 1);
+    assert_eq!(plugin.backend().containers.len(), 1);
+    let _ = id1;
 }

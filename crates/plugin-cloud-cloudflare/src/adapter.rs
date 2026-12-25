@@ -20,11 +20,13 @@ use crate::config::{CloudflareResolvedConfig, validate_cloudflare_fields};
 
 struct CloudflareState {
     health: HealthState,
+    preflight_done: bool,
+    enabled: bool,
     revision: u64,
     available_secrets: BTreeSet<String>,
     pending_fault: ConformanceFault,
     effects: usize,
-    placements: BTreeMap<String, PlacementSpec>,
+    placements: BTreeMap<(u64, String), PlacementSpec>,
     config_digest: String,
     worker_name: Option<String>,
 }
@@ -53,6 +55,8 @@ impl CloudflarePlugin {
             manifest,
             state: RefCell::new(CloudflareState {
                 health: HealthState::Healthy,
+                preflight_done: false,
+                enabled: resolved.enabled,
                 revision: 0,
                 available_secrets: BTreeSet::new(),
                 pending_fault: ConformanceFault::None,
@@ -200,10 +204,22 @@ impl TixPlugin for CloudflarePlugin {
             }
         }
 
+        let new_digest = compute_config_digest(&ctx.config);
+        let new_enabled = ctx
+            .config
+            .values
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let mut st = self.state.borrow_mut();
+        if st.revision != ctx.expected_revision || st.config_digest != new_digest {
+            st.placements.clear();
+        }
+        st.preflight_done = true;
+        st.enabled = new_enabled;
         st.revision = ctx.expected_revision;
         st.available_secrets = ctx.available_secrets.clone();
-        st.config_digest = compute_config_digest(&ctx.config);
+        st.config_digest = new_digest;
         st.worker_name = ctx
             .config
             .values
@@ -261,6 +277,20 @@ impl CloudPlugin for CloudflarePlugin {
                 "Cloudflare plugin is stopped",
             ));
         }
+        if !st.preflight_done {
+            return Err(PluginError::new(
+                PluginErrorKind::PreflightFailed,
+                "preflight_required",
+                "Cloudflare plugin requires preflight before resolving placement",
+            ));
+        }
+        if !st.enabled {
+            return Err(PluginError::new(
+                PluginErrorKind::PermissionDenied,
+                "plugin_disabled",
+                "Cloudflare plugin is disabled in central configuration",
+            ));
+        }
         if req.revision != st.revision {
             return Err(PluginError::new(
                 PluginErrorKind::StaleRevision,
@@ -274,6 +304,15 @@ impl CloudPlugin for CloudflarePlugin {
                 "placement_target_mismatch",
                 "Cloudflare plugin only resolves placement target 'cloudflare'",
             ));
+        }
+        for cap in &req.required_capabilities {
+            if !self.manifest.capabilities.contains(cap) {
+                return Err(PluginError::new(
+                    PluginErrorKind::PermissionDenied,
+                    "unsupported_capability",
+                    "requested capability is not provided by Cloudflare plugin",
+                ));
+            }
         }
         for sr in &req.secret_refs {
             if !self
@@ -300,17 +339,26 @@ impl CloudPlugin for CloudflarePlugin {
 
         Self::take_fault(&mut st)?;
 
-        if let Some(existing) = st.placements.get(&req.request_id) {
+        let cache_key = (req.revision, req.request_id.clone());
+        if let Some(existing) = st.placements.get(&cache_key) {
             let mut replayed = existing.clone();
             replayed.replayed = true;
             return Ok(replayed);
         }
 
-        let endpoint = st
-            .worker_name
-            .as_ref()
-            .map(|w| format!("https://api.cloudflare.com/client/v4/workers/scripts/{w}"))
-            .unwrap_or_else(|| "https://api.cloudflare.com/client/v4".to_owned());
+        let endpoint = match &st.worker_name {
+            Some(w) => {
+                if !crate::config::is_valid_worker_name(w) {
+                    return Err(PluginError::new(
+                        PluginErrorKind::InvalidConfig,
+                        "invalid_cloudflare_worker_name",
+                        "clouds.cloudflare.worker_name is not DNS-label safe",
+                    ));
+                }
+                format!("https://api.cloudflare.com/client/v4/workers/scripts/{w}")
+            }
+            None => "https://api.cloudflare.com/client/v4".to_owned(),
+        };
 
         let spec = PlacementSpec {
             request_id: req.request_id.clone(),
@@ -321,7 +369,7 @@ impl CloudPlugin for CloudflarePlugin {
             config_digest: st.config_digest.clone(),
             replayed: false,
         };
-        st.placements.insert(req.request_id.clone(), spec.clone());
+        st.placements.insert(cache_key, spec.clone());
         st.effects += 1;
         Ok(spec)
     }

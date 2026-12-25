@@ -18,12 +18,19 @@ use tixology_plugin_sdk::{
     CloudPlugin, ConformanceFault, ConformanceHooks, HealthState, HealthStatus, PlacementRequest,
     PlacementSpec, PluginConfig, PluginError, PluginErrorKind, PluginManifest, PreflightCheck,
     PreflightContext, PreflightReport, ProviderEvidence, SecretReadiness, SecretRef, TixPlugin,
-    manifest::manifest_digest_sha256,
     validate::{secret_ref_within_scope, validate_plugin_config},
 };
 
-use crate::config::{GcpResolvedConfig, validate_gcp_fields};
+use crate::config::{GcpResolvedConfig, PLACEHOLDER_PROJECT_ID, validate_gcp_fields};
 
+/// Per-workload runtime parameters validated through `tixology-agent-cloud`
+/// `Definition::digest()`.
+///
+/// Central configuration (`schemas/central-config/v1/schema.json`) pins provider
+/// identity, region, zone, SSH connection, and secret reference; these ephemeral
+/// workload parameters (machine table, image ID, cost bounds, concurrency, and
+/// lifetime windows) are supplied per workload by the caller and validated
+/// against the resolved central config before creating a `GcpComputeSession`.
 #[derive(Debug, Clone)]
 pub struct GcpWorkloadParams {
     pub image_id: String,
@@ -117,7 +124,8 @@ impl<T: ComputeTransport> GcpComputeSession<T> {
                 "failed to initialize agent-cloud wrapper",
             )
         })?;
-        let config_digest = manifest_digest_sha256(&crate::manifest());
+        let resolved_cfg = cfg.to_plugin_config(0, crate::manifest().permissions);
+        let config_digest = compute_config_digest(&resolved_cfg);
         Ok(Self {
             inner,
             config_digest,
@@ -171,17 +179,82 @@ impl<T: ComputeTransport> GcpComputeSession<T> {
     }
 }
 
+/// Type-erased bridge allowing `GcpPlugin` to delegate placement validation and
+/// lifecycle queries directly through a live `GcpComputeSession<T>` wrapping
+/// `tixology-agent-cloud::Cloud<Compute<T>>` and `tixology-agent-provider::Adapter`.
+trait GcpSessionBridge {
+    fn provider_name(&self) -> &str;
+    fn definition_digest(&self) -> [u8; 32];
+    fn project_id(&self) -> &str;
+    fn region(&self) -> &str;
+    fn zone(&self) -> &str;
+    fn capabilities(&self) -> &BTreeSet<String>;
+    fn accepts(&self, request: &EffectRequest) -> bool;
+    fn apply(&mut self, request: &EffectRequest) -> Option<Observation>;
+    fn observe(&mut self, request: &EffectRequest) -> Option<Observation>;
+}
+
+struct BoundGcpSession<T: ComputeTransport> {
+    session: GcpComputeSession<T>,
+    project_id: String,
+    region: String,
+    zone: String,
+    capabilities: BTreeSet<String>,
+}
+
+impl<T: ComputeTransport> GcpSessionBridge for BoundGcpSession<T> {
+    fn provider_name(&self) -> &str {
+        self.session.provider_name()
+    }
+
+    fn definition_digest(&self) -> [u8; 32] {
+        self.session.definition_digest()
+    }
+
+    fn project_id(&self) -> &str {
+        &self.project_id
+    }
+
+    fn region(&self) -> &str {
+        &self.region
+    }
+
+    fn zone(&self) -> &str {
+        &self.zone
+    }
+
+    fn capabilities(&self) -> &BTreeSet<String> {
+        &self.capabilities
+    }
+
+    fn accepts(&self, request: &EffectRequest) -> bool {
+        self.session.accepts(request)
+    }
+
+    fn apply(&mut self, request: &EffectRequest) -> Option<Observation> {
+        self.session.apply(request)
+    }
+
+    fn observe(&mut self, request: &EffectRequest) -> Option<Observation> {
+        self.session.observe(request)
+    }
+}
+
 struct GcpState {
     health: HealthState,
+    preflight_done: bool,
+    enabled: bool,
     revision: u64,
     available_secrets: BTreeSet<String>,
     pending_fault: ConformanceFault,
     effects: usize,
-    placements: BTreeMap<String, PlacementSpec>,
+    placements: BTreeMap<(u64, String), PlacementSpec>,
     config_digest: String,
     region: String,
+    zone: Option<String>,
     project_id: String,
     connection: Option<String>,
+    session: Option<Box<dyn GcpSessionBridge>>,
 }
 
 pub struct GcpPlugin {
@@ -191,6 +264,39 @@ pub struct GcpPlugin {
 
 impl GcpPlugin {
     pub fn new(resolved: GcpResolvedConfig) -> Result<Self, PluginError> {
+        Self::new_inner(resolved, None)
+    }
+
+    /// Construct a `GcpPlugin` wired directly to a `GcpComputeSession<T>`
+    /// (`tixology-agent-cloud::Cloud<Compute<T>>`).
+    pub fn with_session<T: ComputeTransport + 'static>(
+        resolved: GcpResolvedConfig,
+        params: GcpWorkloadParams,
+        transport: T,
+    ) -> Result<Self, PluginError> {
+        let def = build_cloud_definition(&resolved, &params)?;
+        let zone = resolved.zone.clone().ok_or_else(|| {
+            PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "missing_gcp_zone",
+                "clouds.gcp.zone is required for GcpPlugin::with_session",
+            )
+        })?;
+        let session = GcpComputeSession::new(&resolved, &params, transport)?;
+        let bound = BoundGcpSession {
+            session,
+            project_id: resolved.project_id.clone(),
+            region: resolved.region.clone(),
+            zone,
+            capabilities: def.capabilities,
+        };
+        Self::new_inner(resolved, Some(Box::new(bound)))
+    }
+
+    fn new_inner(
+        resolved: GcpResolvedConfig,
+        session: Option<Box<dyn GcpSessionBridge>>,
+    ) -> Result<Self, PluginError> {
         let manifest = crate::manifest();
         let cfg = resolved.to_plugin_config(0, manifest.permissions.clone());
         let diags = validate_plugin_config(&manifest, &cfg);
@@ -208,6 +314,8 @@ impl GcpPlugin {
             manifest,
             state: RefCell::new(GcpState {
                 health: HealthState::Healthy,
+                preflight_done: false,
+                enabled: resolved.enabled,
                 revision: 0,
                 available_secrets: BTreeSet::new(),
                 pending_fault: ConformanceFault::None,
@@ -215,10 +323,74 @@ impl GcpPlugin {
                 placements: BTreeMap::new(),
                 config_digest,
                 region: resolved.region,
+                zone: resolved.zone,
                 project_id: resolved.project_id,
                 connection: resolved.connection,
+                session,
             }),
         })
+    }
+
+    /// Delegate a fenced `EffectRequest` check directly to the bound
+    /// `tixology-agent-cloud` session.
+    pub fn accepts_effect(&self, request: &EffectRequest) -> Result<bool, PluginError> {
+        let st = self.state.borrow();
+        let session = st.session.as_ref().ok_or_else(|| {
+            PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "gcp_session_not_configured",
+                "no GcpComputeSession is bound to this GcpPlugin instance",
+            )
+        })?;
+        Ok(session.accepts(request))
+    }
+
+    /// Delegate a fenced `EffectRequest` apply directly to the bound
+    /// `tixology-agent-cloud` session.
+    pub fn apply_effect(
+        &self,
+        request: &EffectRequest,
+    ) -> Result<Option<Observation>, PluginError> {
+        let mut st = self.state.borrow_mut();
+        if !st.preflight_done {
+            return Err(PluginError::new(
+                PluginErrorKind::PreflightFailed,
+                "preflight_required",
+                "GCP plugin requires preflight before applying effects",
+            ));
+        }
+        if !st.enabled {
+            return Err(PluginError::new(
+                PluginErrorKind::PermissionDenied,
+                "plugin_disabled",
+                "GCP plugin is disabled in central configuration",
+            ));
+        }
+        let session = st.session.as_mut().ok_or_else(|| {
+            PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "gcp_session_not_configured",
+                "no GcpComputeSession is bound to this GcpPlugin instance",
+            )
+        })?;
+        Ok(session.apply(request))
+    }
+
+    /// Delegate a fenced `EffectRequest` observe directly to the bound
+    /// `tixology-agent-cloud` session.
+    pub fn observe_effect(
+        &self,
+        request: &EffectRequest,
+    ) -> Result<Option<Observation>, PluginError> {
+        let mut st = self.state.borrow_mut();
+        let session = st.session.as_mut().ok_or_else(|| {
+            PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "gcp_session_not_configured",
+                "no GcpComputeSession is bound to this GcpPlugin instance",
+            )
+        })?;
+        Ok(session.observe(request))
     }
 
     pub fn from_central_config(
@@ -239,6 +411,16 @@ impl GcpPlugin {
         );
         if let Some(conn) = &st.connection {
             invocation_metadata.insert("connection".to_owned(), Value::String(conn.clone()));
+        }
+        if let Some(session) = &st.session {
+            invocation_metadata.insert(
+                "provider".to_owned(),
+                Value::String(session.provider_name().to_owned()),
+            );
+            invocation_metadata.insert(
+                "definition_digest".to_owned(),
+                Value::String(hex::encode(session.definition_digest())),
+            );
         }
         ProviderEvidence {
             plugin_id: self.manifest.id.clone(),
@@ -362,13 +544,31 @@ impl TixPlugin for GcpPlugin {
             }
         }
 
+        let new_digest = compute_config_digest(&ctx.config);
+        let new_enabled = ctx
+            .config
+            .values
+            .get("enabled")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let mut st = self.state.borrow_mut();
+        if st.revision != ctx.expected_revision || st.config_digest != new_digest {
+            st.placements.clear();
+        }
+        st.preflight_done = true;
+        st.enabled = new_enabled;
         st.revision = ctx.expected_revision;
         st.available_secrets = ctx.available_secrets.clone();
-        st.config_digest = compute_config_digest(&ctx.config);
+        st.config_digest = new_digest;
         if let Some(region) = ctx.config.values.get("region").and_then(Value::as_str) {
             st.region = region.to_owned();
         }
+        st.zone = ctx
+            .config
+            .values
+            .get("zone")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         if let Some(project) = ctx.config.values.get("project_id").and_then(Value::as_str) {
             st.project_id = project.to_owned();
         }
@@ -429,6 +629,27 @@ impl CloudPlugin for GcpPlugin {
                 "GCP plugin is stopped",
             ));
         }
+        if !st.preflight_done {
+            return Err(PluginError::new(
+                PluginErrorKind::PreflightFailed,
+                "preflight_required",
+                "GCP plugin requires preflight before resolving placement",
+            ));
+        }
+        if !st.enabled {
+            return Err(PluginError::new(
+                PluginErrorKind::PermissionDenied,
+                "plugin_disabled",
+                "GCP plugin is disabled in central configuration",
+            ));
+        }
+        if st.project_id == PLACEHOLDER_PROJECT_ID {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "placeholder_gcp_project_id",
+                "clouds.gcp.project_id must not be the placeholder value when resolving placement",
+            ));
+        }
         if req.revision != st.revision {
             return Err(PluginError::new(
                 PluginErrorKind::StaleRevision,
@@ -441,6 +662,31 @@ impl CloudPlugin for GcpPlugin {
                 PluginErrorKind::InvalidConfig,
                 "placement_target_mismatch",
                 "GCP plugin only resolves placement target 'gcp'",
+            ));
+        }
+        for cap in &req.required_capabilities {
+            let in_manifest = self.manifest.capabilities.contains(cap);
+            let in_session = st
+                .session
+                .as_ref()
+                .is_some_and(|s| s.capabilities().contains(cap));
+            if !in_manifest && !in_session {
+                return Err(PluginError::new(
+                    PluginErrorKind::PermissionDenied,
+                    "unsupported_capability",
+                    "requested capability is not provided by GCP plugin or bound session",
+                ));
+            }
+        }
+        if let Some(session) = &st.session
+            && (session.project_id() != st.project_id
+                || session.region() != st.region
+                || st.zone.as_deref() != Some(session.zone()))
+        {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "gcp_session_config_mismatch",
+                "bound GcpComputeSession does not match active central configuration",
             ));
         }
         for sr in &req.secret_refs {
@@ -468,22 +714,37 @@ impl CloudPlugin for GcpPlugin {
 
         Self::take_fault(&mut st)?;
 
-        if let Some(existing) = st.placements.get(&req.request_id) {
+        let cache_key = (req.revision, req.request_id.clone());
+        if let Some(existing) = st.placements.get(&cache_key) {
             let mut replayed = existing.clone();
             replayed.replayed = true;
             return Ok(replayed);
         }
 
-        let endpoint = st
-            .connection
-            .as_ref()
-            .map(|conn| format!("ssh://{conn}"))
-            .unwrap_or_else(|| {
-                format!(
-                    "https://compute.googleapis.com/compute/v1/projects/{}",
-                    st.project_id
-                )
-            });
+        let endpoint = if let Some(conn) = &st.connection {
+            format!("ssh://{conn}")
+        } else if let Some(session) = &st.session {
+            format!(
+                "https://compute.googleapis.com/compute/v1/projects/{}/zones/{}",
+                session.project_id(),
+                session.zone()
+            )
+        } else {
+            format!(
+                "https://compute.googleapis.com/compute/v1/projects/{}",
+                st.project_id
+            )
+        };
+
+        let config_digest = if let Some(session) = &st.session {
+            let mut hasher = Sha256::new();
+            hasher.update(st.config_digest.as_bytes());
+            hasher.update(b":");
+            hasher.update(session.definition_digest());
+            hex::encode(hasher.finalize())
+        } else {
+            st.config_digest.clone()
+        };
 
         let spec = PlacementSpec {
             request_id: req.request_id.clone(),
@@ -491,10 +752,10 @@ impl CloudPlugin for GcpPlugin {
             placement: "gcp".to_owned(),
             region: st.region.clone(),
             endpoint,
-            config_digest: st.config_digest.clone(),
+            config_digest,
             replayed: false,
         };
-        st.placements.insert(req.request_id.clone(), spec.clone());
+        st.placements.insert(cache_key, spec.clone());
         st.effects += 1;
         Ok(spec)
     }

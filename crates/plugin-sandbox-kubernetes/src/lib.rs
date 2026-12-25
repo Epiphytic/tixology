@@ -11,7 +11,8 @@ use tixology_plugin_sdk::{
 };
 
 pub use adapter::{
-    KubernetesPlugin, KubernetesSandboxBackend, KubernetesSession, KubernetesWorkloadParams,
+    KubernetesExecOutput, KubernetesPlugin, KubernetesPodExec, KubernetesSandboxBackend,
+    KubernetesSession, KubernetesSessionBackend, KubernetesWorkloadParams,
     MockKubernetesSandboxBackend, build_kubernetes_definition,
 };
 pub use config::{KubernetesResolvedConfig, resolve_kubernetes_config};

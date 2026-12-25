@@ -2,7 +2,7 @@
 //! scrubbing, and token issuance with fail-closed rollback.
 //! Mirrors `deploy/cloudflare/credentials.py`.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, fmt};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -38,16 +38,34 @@ pub enum CredentialPurpose {
     R2,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct IssuedToken {
     pub id: String,
     pub value: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl fmt::Debug for IssuedToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IssuedToken")
+            .field("id", &self.id)
+            .field("value", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct R2Credentials {
     pub access_key_id: String,
     pub secret_access_key: String,
+}
+
+impl fmt::Debug for R2Credentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("R2Credentials")
+            .field("access_key_id", &self.access_key_id)
+            .field("secret_access_key", &"[REDACTED]")
+            .finish()
+    }
 }
 
 pub fn validate_hex_id(value: &str) -> Result<&str, PluginError> {
@@ -250,7 +268,15 @@ where
 {
     let acct = validate_hex_id(account)?;
     let token = api.create_token(acct, name, grants)?;
-    let token_id = validate_hex_id(&token.id)?.to_owned();
+    let token_id = validate_hex_id(&token.id)
+        .map_err(|_| {
+            PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "malformed_token_id_unrevoked",
+                "Cloudflare returned a malformed token ID; newly created token could not be revoked automatically",
+            )
+        })?
+        .to_owned();
     let valid_value = !token.value.is_empty()
         && token
             .value

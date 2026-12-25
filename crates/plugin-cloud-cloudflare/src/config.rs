@@ -47,6 +47,17 @@ impl CloudflareResolvedConfig {
     }
 }
 
+pub fn is_valid_worker_name(worker: &str) -> bool {
+    let bytes = worker.as_bytes();
+    let is_edge = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    (1..=63).contains(&bytes.len())
+        && is_edge(bytes[0])
+        && is_edge(bytes[bytes.len() - 1])
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
 pub fn validate_cloudflare_fields(values: &Map<String, Value>) -> Result<(), PluginError> {
     if values.get("enabled").and_then(Value::as_bool).is_none() {
         return Err(PluginError::new(
@@ -73,11 +84,11 @@ pub fn validate_cloudflare_fields(values: &Map<String, Value>) -> Result<(), Plu
                 "clouds.cloudflare.worker_name must be a string",
             )
         })?;
-        if worker.trim().is_empty() || worker.len() > 64 {
+        if !is_valid_worker_name(worker) {
             return Err(PluginError::new(
                 PluginErrorKind::InvalidConfig,
                 "invalid_cloudflare_worker_name",
-                "clouds.cloudflare.worker_name must be 1..=64 characters",
+                "clouds.cloudflare.worker_name must match ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$",
             ));
         }
     }

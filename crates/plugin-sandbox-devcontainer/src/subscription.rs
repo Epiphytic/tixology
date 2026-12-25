@@ -10,7 +10,10 @@ use tixology_config_core::placement::{
 };
 use tixology_plugin_sdk::{PluginError, PluginErrorKind};
 
-use crate::{config::DevcontainerResolvedConfig, launch::validate_image_id};
+use crate::{
+    config::{DevcontainerResolvedConfig, validate_resource_limits},
+    launch::validate_image_id,
+};
 
 pub const ALLOWED_PUBLIC_REASONS: &[&str] = &[
     "claim_recheck_failed",
@@ -53,6 +56,15 @@ pub fn build_isolated_runner_argv(
     rust_mode: bool,
 ) -> Result<Vec<String>, PluginError> {
     validate_image_id(image_id)?;
+    validate_resource_limits(cfg)?;
+    let mem = cfg.memory.as_deref().expect("validated above");
+    let cpus = cfg.cpus.expect("validated above");
+    let pids = cfg.pids_limit.expect("validated above");
+    let formatted_cpus = if cpus.fract() == 0.0 {
+        format!("{}", cpus as u64)
+    } else {
+        format!("{cpus}")
+    };
     let mut flags = vec![
         "podman".to_owned(),
         "run".to_owned(),
@@ -63,23 +75,13 @@ pub fn build_isolated_runner_argv(
         "--user=ubuntu".to_owned(),
         "--cap-drop=all".to_owned(),
         "--security-opt=no-new-privileges".to_owned(),
+        format!("--memory={mem}"),
+        format!("--cpus={formatted_cpus}"),
+        format!("--pids-limit={pids}"),
+        "--timeout=120".to_owned(),
+        "--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=256m".to_owned(),
+        "--workdir=/tmp".to_owned(),
     ];
-    if let Some(mem) = &cfg.memory {
-        flags.push(format!("--memory={mem}"));
-    }
-    if let Some(cpus) = cfg.cpus {
-        let formatted = if cpus.fract() == 0.0 {
-            format!("{}", cpus as u64)
-        } else {
-            format!("{cpus}")
-        };
-        flags.push(format!("--cpus={formatted}"));
-    }
-    if let Some(pids) = cfg.pids_limit {
-        flags.push(format!("--pids-limit={pids}"));
-    }
-    flags.push("--tmpfs=/tmp:rw,nosuid,nodev,noexec,size=256m".to_owned());
-    flags.push("--workdir=/tmp".to_owned());
     if rust_mode {
         flags.extend([
             "--tmpfs=/work:rw,nosuid,nodev,exec,size=128m,mode=1777".to_owned(),
@@ -102,10 +104,17 @@ pub fn build_isolated_runner_argv(
 }
 
 pub fn validate_native_policy(policy: &serde_json::Map<String, Value>) -> Result<(), PluginError> {
-    let mode = policy
-        .get("mode")
-        .and_then(Value::as_str)
-        .unwrap_or("native");
+    let mode = match policy.get("mode") {
+        None => "native",
+        Some(Value::String(s)) => s.as_str(),
+        Some(_) => {
+            return Err(PluginError::new(
+                PluginErrorKind::PermissionDenied,
+                "unsupported_mode",
+                "execution mode in operator policy must be a string",
+            ));
+        }
+    };
     if mode != "native" || policy.contains_key("dangerously_skip_permissions") {
         return Err(PluginError::new(
             PluginErrorKind::PermissionDenied,
@@ -172,8 +181,11 @@ pub fn public_reason(raw: &str) -> &str {
 }
 
 pub fn compute_task_slot_offset(tenant: &str, task: &str) -> u64 {
-    let encoded = serde_json::to_vec(&(tenant, task)).unwrap_or_default();
-    let digest = Sha256::digest(&encoded);
+    // Match Python's default json.dumps([tenant, task]) separators (", ", ": ").
+    let tenant_json = serde_json::to_string(tenant).unwrap_or_default();
+    let task_json = serde_json::to_string(task).unwrap_or_default();
+    let encoded = format!("[{tenant_json}, {task_json}]");
+    let digest = Sha256::digest(encoded.as_bytes());
     let mut bytes = [0u8; 8];
     bytes[1..8].copy_from_slice(&digest[..7]);
     u64::from_be_bytes(bytes)

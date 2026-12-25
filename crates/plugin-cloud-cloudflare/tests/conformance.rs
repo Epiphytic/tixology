@@ -200,6 +200,14 @@ fn credentials_policies_rollback_scrubbing_and_r2_checks() {
     assert_eq!(derived.access_key_id, g2);
     assert_eq!(derived.secret_access_key.len(), 64);
 
+    // Debug output must redact raw token values and R2 secrets.
+    let tok_dbg = format!("{:?}", api.created);
+    assert!(!tok_dbg.contains("tok_value_abc-123"));
+    assert!(tok_dbg.contains("[REDACTED]"));
+    let r2_dbg = format!("{:?}", derived);
+    assert!(!r2_dbg.contains(&derived.secret_access_key));
+    assert!(r2_dbg.contains("[REDACTED]"));
+
     let err = issue_token_with_rollback(&mut api, acct, "test", &r2, |_| {
         Err(PluginError::new(
             PluginErrorKind::Io,
@@ -210,6 +218,19 @@ fn credentials_policies_rollback_scrubbing_and_r2_checks() {
     .unwrap_err();
     assert_eq!(err.code, "deliver_failed");
     assert_eq!(api.deleted, vec![g2.to_owned()]);
+
+    // Malformed token ID must fail loudly instead of silently skipping revocation.
+    let mut bad_id_api = MockTokenApi {
+        created: IssuedToken {
+            id: "not-a-hex-id".to_owned(),
+            value: "tok_value_xyz".to_owned(),
+        },
+        deleted: Vec::new(),
+        bucket: None,
+    };
+    let bad_err =
+        issue_token_with_rollback(&mut bad_id_api, acct, "test", &r2, |_| Ok(())).unwrap_err();
+    assert_eq!(bad_err.code, "malformed_token_id_unrevoked");
 
     assert_eq!(
         ensure_private_r2_bucket(&mut api, acct, "tix-state-bucket")
@@ -284,6 +305,24 @@ fn discovery_requires_explicit_bucket_and_rejects_duplicates() {
         Some("tix-tf-state")
     );
 
+    // Blank existing .env values must be treated as unset (Python parity).
+    let blank_env = BTreeMap::from([
+        ("CLOUDFLARE_ACCOUNT_ID".to_owned(), "".to_owned()),
+        ("DEV_HOSTNAME".to_owned(), "   ".to_owned()),
+        ("R2_STATE_BUCKET".to_owned(), "".to_owned()),
+    ]);
+    let blank_changes = discover_deployment_settings(&full, &blank_env, &accounts, &zones).unwrap();
+    assert_eq!(
+        blank_changes
+            .get("CLOUDFLARE_ACCOUNT_ID")
+            .map(String::as_str),
+        Some(acct)
+    );
+    assert_eq!(
+        blank_changes.get("R2_STATE_BUCKET").map(String::as_str),
+        Some("tix-tf-state")
+    );
+
     let dup_pages = [vec!["a", "b"], vec!["b"]];
     assert!(collect_unique_pages(dup_pages.iter().map(Vec::as_slice), |s| s).is_err());
 }
@@ -300,6 +339,20 @@ fn write_budget_alerts_suppression_and_dashboard_bundling() {
     )
     .unwrap();
     assert!(q.contains("durableObjectsPeriodicGroups"));
+
+    // Crafted timestamps must fail closed (prevent GraphQL injection).
+    assert_eq!(
+        build_graphql_query(
+            "2026-12-01T00:00:00Z\"}},evil:1{a:\"",
+            "2026-12-10T00:00:00Z",
+            "2026-12-09T23:00:00Z",
+            ns,
+            "tixology-dev",
+        )
+        .unwrap_err()
+        .code,
+        "invalid_timestamp"
+    );
 
     let usage = WriteBudgetUsage {
         start: 0,
@@ -336,6 +389,107 @@ fn write_budget_alerts_suppression_and_dashboard_bundling() {
     let bundled = bundle_dashboard_files(tmp.path(), "function serve() { return null; }").unwrap();
     assert!(bundled.contains("\"/dashboard/\""));
     assert!(bundled.contains("\"/dashboard/auth_bg.wasm\""));
+}
+
+#[test]
+fn worker_name_validation_and_placement_revision_enablement_checks() {
+    use tixology_plugin_sdk::{CloudPlugin, TixPlugin};
+
+    // Traversal/query injection worker names must fail closed.
+    let bad = CloudflareResolvedConfig {
+        enabled: true,
+        account_ref: "secret://clouds/cloudflare/account".to_owned(),
+        worker_name: Some("../../../../user/tokens?x=".to_owned()),
+        profile: None,
+    };
+    assert_eq!(
+        CloudflarePlugin::new(bad).err().expect("must fail").code,
+        "invalid_cloudflare_worker_name"
+    );
+
+    // Placement requires preflight and enabled=true, and invalidates cache across revisions.
+    let m = manifest();
+    let rev1_cfg = sample_resolved();
+    let plugin = CloudflarePlugin::new(rev1_cfg.clone()).unwrap();
+    let req1 = PlacementRequest {
+        request_id: "req-same".to_owned(),
+        revision: 1,
+        target_placement: "cloudflare".to_owned(),
+        required_capabilities: ["cloud.provision".to_owned()].into_iter().collect(),
+        secret_refs: vec![SecretRef::parse(&rev1_cfg.account_ref).unwrap()],
+        requested_permissions: m.permissions.clone(),
+    };
+    assert_eq!(
+        plugin.resolve_placement(&req1).unwrap_err().code,
+        "preflight_required"
+    );
+
+    let available: BTreeSet<String> = [rev1_cfg.account_ref.clone()].into_iter().collect();
+    plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 1,
+            available_secrets: available.clone(),
+            granted_permissions: m.permissions.clone(),
+            config: rev1_cfg.to_plugin_config(1, m.permissions.clone()),
+        })
+        .unwrap();
+    let p1 = plugin.resolve_placement(&req1).unwrap();
+    assert!(p1.endpoint.ends_with("/tixology-dev"));
+
+    // Unknown required capability must fail closed.
+    let mut bad_cap = req1.clone();
+    bad_cap.required_capabilities = ["cloud.nonexistent".to_owned()].into_iter().collect();
+    assert_eq!(
+        plugin.resolve_placement(&bad_cap).unwrap_err().code,
+        "unsupported_capability"
+    );
+
+    // Moving to revision 2 with a new worker must NOT replay revision 1's endpoint/digest.
+    let rev2_cfg = CloudflareResolvedConfig {
+        worker_name: Some("tixology-prod".to_owned()),
+        ..rev1_cfg.clone()
+    };
+    plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 2,
+            available_secrets: available.clone(),
+            granted_permissions: m.permissions.clone(),
+            config: rev2_cfg.to_plugin_config(2, m.permissions.clone()),
+        })
+        .unwrap();
+    let req2 = PlacementRequest {
+        revision: 2,
+        ..req1.clone()
+    };
+    let p2 = plugin.resolve_placement(&req2).unwrap();
+    assert!(!p2.replayed);
+    assert!(p2.endpoint.ends_with("/tixology-prod"));
+    assert_ne!(p1.config_digest, p2.config_digest);
+
+    // Disabled plugin refuses placement.
+    let disabled = CloudflareResolvedConfig {
+        enabled: false,
+        ..rev2_cfg
+    };
+    let dis_plugin = CloudflarePlugin::new(disabled.clone()).unwrap();
+    dis_plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 1,
+            available_secrets: available,
+            granted_permissions: m.permissions.clone(),
+            config: disabled.to_plugin_config(1, m.permissions.clone()),
+        })
+        .unwrap();
+    assert_eq!(
+        dis_plugin.resolve_placement(&req1).unwrap_err().code,
+        "plugin_disabled"
+    );
 }
 
 #[test]

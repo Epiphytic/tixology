@@ -1,35 +1,82 @@
 //! DevContainer/Podman `SandboxPlugin` adapter composing `PodmanBackend`,
 //! `tixology-plugin-sdk`, and `tixology-config-core`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tixology_config_core::validate::{has_errors, validate_secret_ref};
 use tixology_plugin_sdk::{
     CommandSpec, ConformanceFault, ConformanceHooks, ExecReceipt, HealthState, HealthStatus,
-    PluginConfig, PluginError, PluginErrorKind, PluginManifest, PreflightCheck, PreflightContext,
-    PreflightReport, ProviderEvidence, SandboxHandle, SandboxPlugin, SandboxSpec, TixPlugin,
+    PluginConfig, PluginError, PluginErrorKind, PluginManifest, PluginPermissions, PreflightCheck,
+    PreflightContext, PreflightReport, ProviderEvidence, SandboxHandle, SandboxPlugin, SandboxSpec,
+    TixPlugin,
     validate::{secret_ref_within_scope, validate_plugin_config},
 };
 
 use crate::{
     config::{DevcontainerResolvedConfig, validate_devcontainer_fields},
-    launch::{MockPodmanBackend, PodmanBackend, build_container_run_argv},
+    launch::{MockPodmanBackend, PodmanBackend, SystemPodmanBackend, build_container_run_argv},
 };
+
+#[derive(Clone)]
+struct ApprovedState {
+    revision: u64,
+    config: DevcontainerResolvedConfig,
+    config_digest: String,
+    available_secrets: BTreeSet<String>,
+    granted_permissions: PluginPermissions,
+}
+
+fn permissions_within(requested: &PluginPermissions, allowed: &PluginPermissions) -> bool {
+    requested.filesystem <= allowed.filesystem
+        && requested.network <= allowed.network
+        && (!requested.process_exec || allowed.process_exec)
+        && requested
+            .env_read
+            .iter()
+            .all(|k| allowed.env_read.contains(k))
+        && requested.secret_scopes.iter().all(|req_scope| {
+            allowed
+                .secret_scopes
+                .iter()
+                .any(|allow_scope| secret_ref_within_scope(req_scope, allow_scope))
+        })
+}
+
+fn is_valid_profile_name(profile: &str) -> bool {
+    let bytes = profile.as_bytes();
+    (1..=63).contains(&bytes.len())
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'.' | b'_' | b'-'))
+}
+
+fn is_valid_backend_id(id: &str) -> bool {
+    id.len() >= 16 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+}
 
 pub struct DevcontainerPlugin<B: PodmanBackend> {
     manifest: PluginManifest,
     config: DevcontainerResolvedConfig,
     backend: B,
     health: HealthState,
-    revision: u64,
-    available_secrets: BTreeSet<String>,
+    approved: RefCell<Option<ApprovedState>>,
     pending_fault: ConformanceFault,
     effects: usize,
     handles: BTreeMap<String, (SandboxHandle, String)>,
-    exec_cache: BTreeMap<String, ExecReceipt>,
+    exec_cache: BTreeMap<(String, String), (Vec<String>, ExecReceipt)>,
     config_digest: String,
+}
+
+impl DevcontainerPlugin<SystemPodmanBackend> {
+    pub fn with_system_podman(resolved: DevcontainerResolvedConfig) -> Result<Self, PluginError> {
+        Self::new(resolved, SystemPodmanBackend::default())
+    }
 }
 
 impl DevcontainerPlugin<MockPodmanBackend> {
@@ -58,8 +105,7 @@ impl<B: PodmanBackend> DevcontainerPlugin<B> {
             config: resolved,
             backend,
             health: HealthState::Healthy,
-            revision: 0,
-            available_secrets: BTreeSet::new(),
+            approved: RefCell::new(None),
             pending_fault: ConformanceFault::None,
             effects: 0,
             handles: BTreeMap::new(),
@@ -72,23 +118,38 @@ impl<B: PodmanBackend> DevcontainerPlugin<B> {
         &self.backend
     }
 
+    pub fn backend_mut(&mut self) -> &mut B {
+        &mut self.backend
+    }
+
     pub fn provider_evidence(&self, source_commit: &str, outcome: &str) -> ProviderEvidence {
+        let (cfg_digest, image_digest, mem, pids) = match self.approved.borrow().as_ref() {
+            Some(ap) => (
+                ap.config_digest.clone(),
+                ap.config.image_digest.clone(),
+                ap.config.memory.clone(),
+                ap.config.pids_limit,
+            ),
+            None => (
+                self.config_digest.clone(),
+                self.config.image_digest.clone(),
+                self.config.memory.clone(),
+                self.config.pids_limit,
+            ),
+        };
         let mut invocation_metadata = BTreeMap::new();
-        invocation_metadata.insert(
-            "image_digest".to_owned(),
-            Value::String(self.config.image_digest.clone()),
-        );
-        if let Some(mem) = &self.config.memory {
-            invocation_metadata.insert("memory".to_owned(), Value::String(mem.clone()));
+        invocation_metadata.insert("image_digest".to_owned(), Value::String(image_digest));
+        if let Some(mem) = mem {
+            invocation_metadata.insert("memory".to_owned(), Value::String(mem));
         }
-        if let Some(pids) = self.config.pids_limit {
+        if let Some(pids) = pids {
             invocation_metadata.insert("pids_limit".to_owned(), Value::Number(pids.into()));
         }
         ProviderEvidence {
             plugin_id: self.manifest.id.clone(),
             plugin_kind: self.manifest.kind,
             plugin_version: self.manifest.version.clone(),
-            config_digest: self.config_digest.clone(),
+            config_digest: cfg_digest,
             source_commit: source_commit.to_owned(),
             invocation_metadata,
             outcome: outcome.to_owned(),
@@ -110,6 +171,24 @@ impl<B: PodmanBackend> DevcontainerPlugin<B> {
                 "Podman operation timed out",
             )),
         }
+    }
+
+    fn require_approved(&self, revision: u64) -> Result<ApprovedState, PluginError> {
+        let approved = self.approved.borrow().clone().ok_or_else(|| {
+            PluginError::new(
+                PluginErrorKind::PreflightFailed,
+                "preflight_required",
+                "devcontainer plugin requires preflight before lifecycle operations",
+            )
+        })?;
+        if revision != approved.revision {
+            return Err(PluginError::new(
+                PluginErrorKind::StaleRevision,
+                "stale_revision",
+                "request revision does not match approved preflight revision",
+            ));
+        }
+        Ok(approved)
     }
 }
 
@@ -163,6 +242,44 @@ impl<B: PodmanBackend> TixPlugin for DevcontainerPlugin<B> {
         }
         self.validate_config(&perm_cfg)?;
 
+        let approved_cfg = DevcontainerResolvedConfig {
+            image_digest: ctx
+                .config
+                .values
+                .get("image_digest")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| self.config.image_digest.clone()),
+            network: ctx
+                .config
+                .values
+                .get("network")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            memory: ctx
+                .config
+                .values
+                .get("memory")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            cpus: ctx.config.values.get("cpus").and_then(Value::as_f64),
+            pids_limit: ctx
+                .config
+                .values
+                .get("pids_limit")
+                .and_then(Value::as_u64)
+                .and_then(|v| u32::try_from(v).ok()),
+            profile: self.config.profile.clone(),
+        };
+        let digest = compute_config_digest(&ctx.config);
+        *self.approved.borrow_mut() = Some(ApprovedState {
+            revision: ctx.expected_revision,
+            config: approved_cfg,
+            config_digest: digest,
+            available_secrets: ctx.available_secrets.clone(),
+            granted_permissions: ctx.granted_permissions.clone(),
+        });
+
         Ok(PreflightReport {
             plugin_id: self.manifest.id.clone(),
             ready: true,
@@ -176,6 +293,12 @@ impl<B: PodmanBackend> TixPlugin for DevcontainerPlugin<B> {
     }
 
     fn health(&self) -> HealthStatus {
+        let revision = self
+            .approved
+            .borrow()
+            .as_ref()
+            .map(|a| a.revision)
+            .unwrap_or(0);
         HealthStatus {
             state: self.health,
             message: match self.health {
@@ -185,21 +308,46 @@ impl<B: PodmanBackend> TixPlugin for DevcontainerPlugin<B> {
                 HealthState::Stopped => "stopped".to_owned(),
             },
             active_handles: self.handles.len(),
-            revision: self.revision,
+            revision,
         }
     }
 
     fn shutdown(&mut self) -> Result<(), PluginError> {
-        let cids: Vec<String> = self.handles.values().map(|(_, cid)| cid.clone()).collect();
-        for cid in cids {
-            self.backend.remove_container(&cid)?;
+        let entries: Vec<(String, String, String)> = self
+            .handles
+            .iter()
+            .map(|(op_id, (h, cid))| (op_id.clone(), h.handle_id.clone(), cid.clone()))
+            .collect();
+        let mut errors = Vec::new();
+        for (op_id, handle_id, cid) in entries {
+            match self.backend.remove_container(&cid) {
+                Ok(()) => {
+                    self.handles.remove(&op_id);
+                    self.exec_cache.retain(|(hid, _), _| hid != &handle_id);
+                }
+                Err(err) => {
+                    errors.push(format!("{op_id}: {}", err.code));
+                }
+            }
         }
-        self.handles.clear();
-        self.exec_cache.clear();
-        self.available_secrets.clear();
         self.pending_fault = ConformanceFault::None;
+        if let Some(approved) = self.approved.get_mut() {
+            approved.available_secrets.clear();
+        }
         self.health = HealthState::Stopped;
-        Ok(())
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "shutdown_incomplete",
+                format!(
+                    "failed to remove {} container(s): {}",
+                    errors.len(),
+                    errors.join("; ")
+                ),
+            ))
+        }
     }
 }
 
@@ -210,6 +358,46 @@ impl<B: PodmanBackend> SandboxPlugin for DevcontainerPlugin<B> {
                 PluginErrorKind::Lifecycle,
                 "plugin_stopped",
                 "devcontainer plugin is stopped",
+            ));
+        }
+        let approved = self.require_approved(spec.revision)?;
+
+        if !is_valid_profile_name(&spec.profile) {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_profile",
+                "sandbox profile name is invalid",
+            ));
+        }
+        let expected_profile = approved.config.profile.as_deref().unwrap_or("default");
+        if spec.profile != expected_profile {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "profile_mismatch",
+                "sandbox profile does not match centrally configured profile",
+            ));
+        }
+        if spec.image_digest == "sha256:placeholder" {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "placeholder_image_digest",
+                "devcontainer image_digest must not be sha256:placeholder at launch",
+            ));
+        }
+        if spec.image_digest != approved.config.image_digest {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "image_digest_mismatch",
+                "sandbox image_digest does not match centrally pinned image_digest",
+            ));
+        }
+        if !permissions_within(&spec.requested_permissions, &self.manifest.permissions)
+            || !permissions_within(&spec.requested_permissions, &approved.granted_permissions)
+        {
+            return Err(PluginError::new(
+                PluginErrorKind::PermissionDenied,
+                "permission_denied",
+                "requested sandbox permissions exceed manifest or granted permissions",
             ));
         }
         for sr in &spec.secret_refs {
@@ -233,6 +421,13 @@ impl<B: PodmanBackend> SandboxPlugin for DevcontainerPlugin<B> {
                     "sandbox secret reference is outside declared scopes",
                 ));
             }
+            if !approved.available_secrets.contains(sr.as_str()) {
+                return Err(PluginError::new(
+                    PluginErrorKind::MissingSecretRef,
+                    "missing_secret_ref",
+                    "requested sandbox secret reference is unavailable",
+                ));
+            }
         }
 
         self.take_fault()?;
@@ -243,24 +438,32 @@ impl<B: PodmanBackend> SandboxPlugin for DevcontainerPlugin<B> {
             return Ok(replayed);
         }
 
-        let image_hex = spec
+        let image_hex = approved
+            .config
             .image_digest
             .strip_prefix("sha256:")
-            .unwrap_or(&spec.image_digest);
-        let offline = self.config.network.as_deref() == Some("none");
-        let argv = build_container_run_argv(image_hex, &self.config, offline)?;
+            .unwrap_or(&approved.config.image_digest);
+        let offline = approved.config.network.as_deref() == Some("none");
+        let argv = build_container_run_argv(image_hex, &approved.config, offline)?;
         let container_id = self
             .backend
             .start_container(&spec.operation_id, image_hex, &argv)?;
 
+        if !is_valid_backend_id(&container_id) {
+            let _ = self.backend.remove_container(&container_id);
+            return Err(PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "invalid_container_id",
+                "backend returned a malformed or too-short container ID",
+            ));
+        }
         let handle = SandboxHandle {
-            handle_id: format!("dc-{}", &container_id[..16]),
+            handle_id: format!("dc-{container_id}"),
             operation_id: spec.operation_id.clone(),
             plugin_id: self.manifest.id.clone(),
             revision: spec.revision,
             replayed: false,
         };
-        self.revision = spec.revision;
         self.handles
             .insert(spec.operation_id.clone(), (handle.clone(), container_id));
         self.effects += 1;
@@ -272,6 +475,21 @@ impl<B: PodmanBackend> SandboxPlugin for DevcontainerPlugin<B> {
         handle: &SandboxHandle,
         cmd: &CommandSpec,
     ) -> Result<ExecReceipt, PluginError> {
+        let _approved = self.require_approved(handle.revision)?;
+        if cmd.revision != handle.revision {
+            return Err(PluginError::new(
+                PluginErrorKind::StaleRevision,
+                "stale_revision",
+                "command revision does not match approved sandbox revision",
+            ));
+        }
+        if cmd.timeout_seconds == 0 {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_timeout",
+                "command timeout_seconds must be greater than zero",
+            ));
+        }
         let (_, container_id) = self
             .handles
             .get(&handle.operation_id)
@@ -285,15 +503,26 @@ impl<B: PodmanBackend> SandboxPlugin for DevcontainerPlugin<B> {
             })?
             .clone();
 
-        if let Some(existing) = self.exec_cache.get(&cmd.command_id) {
+        let cache_key = (handle.handle_id.clone(), cmd.command_id.clone());
+        if let Some((cached_argv, existing)) = self.exec_cache.get(&cache_key) {
+            if cached_argv != &cmd.argv {
+                return Err(PluginError::new(
+                    PluginErrorKind::InvalidConfig,
+                    "exec_idempotency_conflict",
+                    "command_id was already executed in this sandbox with different argv",
+                ));
+            }
             let mut replayed = existing.clone();
             replayed.replayed = true;
             return Ok(replayed);
         }
 
-        let output = self
-            .backend
-            .exec_in_container(&container_id, &cmd.command_id, &cmd.argv)?;
+        let output = self.backend.exec_in_container(
+            &container_id,
+            &cmd.command_id,
+            &cmd.argv,
+            cmd.timeout_seconds,
+        )?;
         let receipt = ExecReceipt {
             command_id: cmd.command_id.clone(),
             exit_code: output.exit_code,
@@ -302,28 +531,34 @@ impl<B: PodmanBackend> SandboxPlugin for DevcontainerPlugin<B> {
             replayed: false,
         };
         self.exec_cache
-            .insert(cmd.command_id.clone(), receipt.clone());
+            .insert(cache_key, (cmd.argv.clone(), receipt.clone()));
         Ok(receipt)
     }
 
     fn teardown(&mut self, handle: &SandboxHandle) -> Result<(), PluginError> {
-        let Some((existing, container_id)) = self.handles.remove(&handle.operation_id) else {
-            return Err(PluginError::new(
-                PluginErrorKind::NotFound,
-                "invalid_sandbox_handle",
-                "sandbox handle is unknown or already torn down",
-            ));
+        let _approved = self.require_approved(handle.revision)?;
+        let (existing_id, container_id) = match self.handles.get(&handle.operation_id) {
+            Some((existing, cid)) => (existing.handle_id.clone(), cid.clone()),
+            None => {
+                return Err(PluginError::new(
+                    PluginErrorKind::NotFound,
+                    "invalid_sandbox_handle",
+                    "sandbox handle is unknown or already torn down",
+                ));
+            }
         };
-        if existing.handle_id != handle.handle_id {
-            self.handles
-                .insert(handle.operation_id.clone(), (existing, container_id));
+        if existing_id != handle.handle_id {
             return Err(PluginError::new(
                 PluginErrorKind::InvalidConfig,
                 "sandbox_handle_mismatch",
                 "sandbox handle ID does not match active operation",
             ));
         }
-        self.backend.remove_container(&container_id)
+        self.backend.remove_container(&container_id)?;
+        self.handles.remove(&handle.operation_id);
+        self.exec_cache
+            .retain(|(hid, _), _| hid != &handle.handle_id);
+        Ok(())
     }
 }
 
@@ -337,10 +572,6 @@ impl<B: PodmanBackend> ConformanceHooks for DevcontainerPlugin<B> {
     }
 
     fn leaked_resources(&self) -> usize {
-        if self.health == HealthState::Stopped {
-            self.handles.len() + self.exec_cache.len()
-        } else {
-            0
-        }
+        self.handles.len()
     }
 }

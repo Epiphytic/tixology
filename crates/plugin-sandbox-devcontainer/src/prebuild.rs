@@ -3,9 +3,13 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tixology_plugin_sdk::{PluginError, PluginErrorKind};
 
-use crate::{config::DevcontainerResolvedConfig, launch::validate_image_id};
+use crate::{
+    config::{DevcontainerResolvedConfig, validate_resource_limits},
+    launch::validate_image_id,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrebuildPin {
@@ -61,29 +65,27 @@ pub fn render_devcontainer_profile(
     timeout_seconds: u32,
 ) -> Result<Value, PluginError> {
     validate_image_id(image_id)?;
-    let mut run_args = vec![
+    validate_resource_limits(cfg)?;
+    let mem = cfg.memory.as_deref().expect("validated above");
+    let cpus = cfg.cpus.expect("validated above");
+    let pids = cfg.pids_limit.expect("validated above");
+    let formatted_cpus = if cpus.fract() == 0.0 {
+        format!("{}", cpus as u64)
+    } else {
+        format!("{cpus}")
+    };
+    let run_args = vec![
         format!("--platform=linux/{arch}"),
         "--pull=never".to_owned(),
-        format!("--network={}", cfg.network.as_deref().unwrap_or("none")),
+        "--network=none".to_owned(),
         "--read-only".to_owned(),
         "--cap-drop=ALL".to_owned(),
         "--security-opt=no-new-privileges".to_owned(),
+        format!("--pids-limit={pids}"),
+        format!("--timeout={timeout_seconds}"),
+        format!("--memory={mem}"),
+        format!("--cpus={formatted_cpus}"),
     ];
-    if let Some(pids) = cfg.pids_limit {
-        run_args.push(format!("--pids-limit={pids}"));
-    }
-    run_args.push(format!("--timeout={timeout_seconds}"));
-    if let Some(mem) = &cfg.memory {
-        run_args.push(format!("--memory={mem}"));
-    }
-    if let Some(cpus) = cfg.cpus {
-        let formatted = if cpus.fract() == 0.0 {
-            format!("{}", cpus as u64)
-        } else {
-            format!("{cpus}")
-        };
-        run_args.push(format!("--cpus={formatted}"));
-    }
     Ok(json!({
         "name": "Tix CI",
         "image": format!("sha256:{image_id}"),
@@ -102,7 +104,16 @@ pub fn build_ci_run_argv(
     timeout_seconds: u32,
 ) -> Result<Vec<String>, PluginError> {
     validate_image_id(image_id)?;
-    let mut argv = vec![
+    validate_resource_limits(cfg)?;
+    let mem = cfg.memory.as_deref().expect("validated above");
+    let cpus = cfg.cpus.expect("validated above");
+    let pids = cfg.pids_limit.expect("validated above");
+    let formatted_cpus = if cpus.fract() == 0.0 {
+        format!("{}", cpus as u64)
+    } else {
+        format!("{cpus}")
+    };
+    Ok(vec![
         "podman".to_owned(),
         "run".to_owned(),
         "--rm".to_owned(),
@@ -114,29 +125,15 @@ pub fn build_ci_run_argv(
         "--security-opt=no-new-privileges".to_owned(),
         "--user=1001:1001".to_owned(),
         "--volume=/workspace".to_owned(),
-    ];
-    if let Some(pids) = cfg.pids_limit {
-        argv.push(format!("--pids-limit={pids}"));
-    }
-    argv.push(format!("--timeout={timeout_seconds}"));
-    if let Some(mem) = &cfg.memory {
-        argv.push(format!("--memory={mem}"));
-    }
-    if let Some(cpus) = cfg.cpus {
-        let formatted = if cpus.fract() == 0.0 {
-            format!("{}", cpus as u64)
-        } else {
-            format!("{cpus}")
-        };
-        argv.push(format!("--cpus={formatted}"));
-    }
-    argv.extend([
+        format!("--pids-limit={pids}"),
+        format!("--timeout={timeout_seconds}"),
+        format!("--memory={mem}"),
+        format!("--cpus={formatted_cpus}"),
         image_id.to_owned(),
         "sh".to_owned(),
         "-ec".to_owned(),
         "tar -xf - && CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo build --frozen -j1 --profile dev --manifest-path crates/cli/Cargo.toml --bin tix".to_owned(),
-    ]);
-    Ok(argv)
+    ])
 }
 
 pub fn verify_approved_receipt(
@@ -156,5 +153,46 @@ pub fn verify_approved_receipt(
             "prebuild receipt does not match checkout commit, platform, or version",
         ));
     }
-    verify_image_identity(inspected, &receipt.image, expected_arch)
+    validate_image_id(&receipt.image_id)?;
+    let verified_id = verify_image_identity(inspected, &receipt.image, expected_arch)?;
+    if verified_id != receipt.image_id {
+        return Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "image_identity_mismatch",
+            "inspected image ID does not match the prebuild receipt image_id",
+        ));
+    }
+    Ok(verified_id)
+}
+
+pub fn verify_approved_receipt_bytes(
+    raw_receipt: &[u8],
+    expected_receipt_sha256: &str,
+    expected_version: &str,
+    expected_arch: &str,
+    expected_commit: &str,
+    inspected: &ImageIdentity,
+) -> Result<String, PluginError> {
+    let actual_sha = hex::encode(Sha256::digest(raw_receipt));
+    if actual_sha != expected_receipt_sha256 {
+        return Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "prebuild_receipt_mismatch",
+            "prebuild receipt bytes do not match approved SHA-256 digest",
+        ));
+    }
+    let receipt: PrebuildReceipt = serde_json::from_slice(raw_receipt).map_err(|_| {
+        PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_prebuild_receipt",
+            "prebuild receipt is not valid JSON",
+        )
+    })?;
+    verify_approved_receipt(
+        &receipt,
+        expected_version,
+        expected_arch,
+        expected_commit,
+        inspected,
+    )
 }

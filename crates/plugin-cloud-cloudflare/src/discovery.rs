@@ -162,7 +162,10 @@ pub fn discover_deployment_settings(
 ) -> Result<BTreeMap<String, String>, PluginError> {
     let mut changes = BTreeMap::new();
     let mut select = |key: &str, supplied: Option<&str>| -> Result<Option<String>, PluginError> {
-        let current = existing.get(key).map(String::as_str);
+        let current = existing
+            .get(key)
+            .map(String::as_str)
+            .filter(|s| !s.trim().is_empty());
         if let (Some(curr), Some(sup)) = (current, supplied)
             && curr != sup
         {

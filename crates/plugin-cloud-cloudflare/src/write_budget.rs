@@ -41,6 +41,74 @@ pub struct AlertSuppressionState {
     pub seen: Vec<String>,
 }
 
+pub fn validate_iso8601_timestamp(ts: &str) -> Result<&str, PluginError> {
+    let invalid = || {
+        PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_timestamp",
+            "expected a strict RFC3339/ISO-8601 UTC timestamp (YYYY-MM-DDTHH:MM:SSZ)",
+        )
+    };
+    let bytes = ts.as_bytes();
+    if bytes.len() < 20 || bytes.len() > 35 {
+        return Err(invalid());
+    }
+    let is_digits = |s: &[u8]| s.iter().all(|b| b.is_ascii_digit());
+    if !is_digits(&bytes[0..4])
+        || bytes[4] != b'-'
+        || !is_digits(&bytes[5..7])
+        || bytes[7] != b'-'
+        || !is_digits(&bytes[8..10])
+        || bytes[10] != b'T'
+        || !is_digits(&bytes[11..13])
+        || bytes[13] != b':'
+        || !is_digits(&bytes[14..16])
+        || bytes[16] != b':'
+        || !is_digits(&bytes[17..19])
+    {
+        return Err(invalid());
+    }
+    let parse2 = |slice: &[u8]| -> u32 { (slice[0] - b'0') as u32 * 10 + (slice[1] - b'0') as u32 };
+    let month = parse2(&bytes[5..7]);
+    let day = parse2(&bytes[8..10]);
+    let hour = parse2(&bytes[11..13]);
+    let minute = parse2(&bytes[14..16]);
+    let second = parse2(&bytes[17..19]);
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return Err(invalid());
+    }
+    let mut rest = &bytes[19..];
+    if rest.starts_with(b".") {
+        rest = &rest[1..];
+        let frac_len = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+        if frac_len == 0 || frac_len > 9 {
+            return Err(invalid());
+        }
+        rest = &rest[frac_len..];
+    }
+    match rest {
+        b"Z" => Ok(ts),
+        [sign @ (b'+' | b'-'), h1, h2, b':', m1, m2]
+            if [*h1, *h2, *m1, *m2].iter().all(|b| b.is_ascii_digit()) =>
+        {
+            let _ = sign;
+            let oh = parse2(&[*h1, *h2]);
+            let om = parse2(&[*m1, *m2]);
+            if oh <= 23 && om <= 59 {
+                Ok(ts)
+            } else {
+                Err(invalid())
+            }
+        }
+        _ => Err(invalid()),
+    }
+}
+
 pub fn build_graphql_query(
     start_iso: &str,
     asof_iso: &str,
@@ -48,6 +116,9 @@ pub fn build_graphql_query(
     namespace: &str,
     name: &str,
 ) -> Result<String, PluginError> {
+    validate_iso8601_timestamp(start_iso)?;
+    validate_iso8601_timestamp(asof_iso)?;
+    validate_iso8601_timestamp(recent_iso)?;
     validate_hex_id(namespace)?;
     let ns_json = serde_json::to_string(namespace).map_err(|_| {
         PluginError::new(

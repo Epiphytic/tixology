@@ -139,6 +139,20 @@ fn resolve_plugins_dir(explicit: Option<&Path>) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("plugins"))
 }
 
+fn load_or_builtin_registry(explicit: Option<&Path>) -> Result<PluginRegistry, PluginError> {
+    if let Some(dir) = explicit {
+        return load_registry_from_dir(dir);
+    }
+    let default_dir = Path::new("plugins");
+    if default_dir.is_dir() {
+        load_registry_from_dir(default_dir)
+    } else {
+        let mut registry = PluginRegistry::new();
+        register_builtin_cloud_and_sandbox_plugins(&mut registry)?;
+        Ok(registry)
+    }
+}
+
 fn exit_code_for_error(error: &PluginError) -> u8 {
     if error.is_validation_or_input() { 2 } else { 1 }
 }
@@ -163,8 +177,7 @@ impl PluginCommand {
                         (exit_code_for_error(&err), err.to_string())
                     }
                 })?;
-                let dir = resolve_plugins_dir(plugins_dir.as_deref());
-                let registry = load_registry_from_dir(&dir).map_err(|err| {
+                let registry = load_or_builtin_registry(plugins_dir.as_deref()).map_err(|err| {
                     if *json {
                         println!("{}", err_envelope(&err));
                         (exit_code_for_error(&err), String::new())
@@ -219,8 +232,7 @@ impl PluginCommand {
                 }
             }
             Self::List { plugins_dir, json } => {
-                let dir = resolve_plugins_dir(plugins_dir.as_deref());
-                let registry = load_registry_from_dir(&dir).map_err(|err| {
+                let registry = load_or_builtin_registry(plugins_dir.as_deref()).map_err(|err| {
                     if *json {
                         println!("{}", err_envelope(&err));
                         (exit_code_for_error(&err), String::new())
@@ -232,6 +244,7 @@ impl PluginCommand {
                 if *json {
                     println!("{}", ok_envelope(&projection));
                 } else if projection.plugins.is_empty() {
+                    let dir = resolve_plugins_dir(plugins_dir.as_deref());
                     println!("no plugins registered under '{}'", dir.display());
                 } else {
                     for plugin in &projection.plugins {
@@ -306,6 +319,13 @@ impl PluginCommand {
                         profile.as_deref(),
                     )
                     .and_then(|c| {
+                        if c.project_id == "placeholder-project" {
+                            return Err(PluginError::new(
+                                PluginErrorKind::InvalidConfig,
+                                "placeholder_config_value",
+                                "clouds.gcp.project_id is still set to unusable placeholder 'placeholder-project'",
+                            ));
+                        }
                         serde_json::to_value(c).map_err(|_| {
                             PluginError::new(
                                 PluginErrorKind::InvalidConfig,
@@ -333,6 +353,13 @@ impl PluginCommand {
                             profile.as_deref(),
                         )
                         .and_then(|c| {
+                            if c.image_digest == "sha256:placeholder" {
+                                return Err(PluginError::new(
+                                    PluginErrorKind::InvalidConfig,
+                                    "placeholder_config_value",
+                                    "sandboxes.devcontainer.image_digest is still set to unusable placeholder 'sha256:placeholder'",
+                                ));
+                            }
                             serde_json::to_value(c).map_err(|_| {
                                 PluginError::new(
                                     PluginErrorKind::InvalidConfig,
@@ -480,7 +507,7 @@ mod tests {
             .execute()
             .expect("CLI validate must succeed on repository plugins/");
 
-        for target in ["gcp", "cloudflare", "devcontainer", "localvm", "kubernetes"] {
+        for target in ["cloudflare", "localvm", "kubernetes"] {
             let cmd = PluginCommand::Resolve {
                 target: target.to_owned(),
                 profile: None,
@@ -491,6 +518,59 @@ mod tests {
             };
             cmd.execute()
                 .unwrap_or_else(|(_, msg)| panic!("resolve {target} failed: {msg}"));
+        }
+
+        // Unusable placeholder defaults in repo config must fail closed with exit code 2.
+        for placeholder_target in ["gcp", "devcontainer"] {
+            let cmd = PluginCommand::Resolve {
+                target: placeholder_target.to_owned(),
+                profile: None,
+                config: Some(config_path.clone()),
+                overlay: None,
+                no_overlay: true,
+                json: true,
+            };
+            let (code, _) = cmd
+                .execute()
+                .expect_err("placeholder config must fail closed in resolve");
+            assert_eq!(code, 2);
+        }
+
+        // Real non-placeholder values must resolve cleanly.
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let real_cfg = tmp.path().join("config.toml");
+        std::fs::write(
+            &real_cfg,
+            r#"
+schema_version = 1
+
+[clouds.gcp]
+enabled = true
+project_id = "tix-real-project"
+region = "us-central1"
+zone = "us-central1-a"
+secret_ref = "secret://clouds/gcp/default"
+
+[sandboxes.devcontainer]
+image_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+memory = "4g"
+cpus = 3
+pids_limit = 512
+network = "none"
+"#,
+        )
+        .expect("write real config");
+        for target in ["gcp", "devcontainer"] {
+            let cmd = PluginCommand::Resolve {
+                target: target.to_owned(),
+                profile: None,
+                config: Some(real_cfg.clone()),
+                overlay: None,
+                no_overlay: true,
+                json: true,
+            };
+            cmd.execute()
+                .unwrap_or_else(|(_, msg)| panic!("resolve real {target} failed: {msg}"));
         }
     }
 }

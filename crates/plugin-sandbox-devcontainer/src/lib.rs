@@ -16,7 +16,7 @@ use tixology_plugin_sdk::{
 
 pub use adapter::DevcontainerPlugin;
 pub use config::{DevcontainerResolvedConfig, resolve_devcontainer_config};
-pub use launch::{MockPodmanBackend, PodmanBackend};
+pub use launch::{MockPodmanBackend, PodmanBackend, SystemPodmanBackend};
 
 pub const MANIFEST_TOML: &str = include_str!("../../../plugins/sandbox/devcontainer/plugin.toml");
 pub const SCHEMA_JSON: &str = include_str!("../../../plugins/sandbox/devcontainer/schema.json");
