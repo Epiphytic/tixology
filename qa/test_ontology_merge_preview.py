@@ -3,8 +3,8 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -16,32 +16,40 @@ SPECIFICATION = "docs/ontology/specification.ttl"
 PREFIX = "@prefix : <urn:tixology:repo:> .\n"
 ENV = dict(os.environ, GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
            GIT_AUTHOR_EMAIL="fixture@example.invalid", GIT_COMMITTER_EMAIL="fixture@example.invalid")
+_REPORTED_TIX_BIN = None
 
 
 def resolve_tix_bin():
+    global _REPORTED_TIX_BIN
     explicit = os.getenv("TIXOLOGY_TEST_TIX_BIN")
     if explicit:
-        return explicit
-    candidates = []
-    target_dir = os.getenv("CARGO_TARGET_DIR")
-    if target_dir:
+        resolved = str(Path(explicit).resolve())
+    else:
+        candidates = []
+        target_dir = os.getenv("CARGO_TARGET_DIR")
+        if target_dir:
+            candidates.extend([
+                Path(target_dir) / "release/tix",
+                Path(target_dir) / "debug/tix",
+            ])
         candidates.extend([
-            Path(target_dir) / "release/tix",
-            Path(target_dir) / "debug/tix",
+            ROOT / "crates/cli/target/release/tix",
+            ROOT / "crates/cli/target/debug/tix",
         ])
-    candidates.extend([
-        ROOT / "crates/cli/target/release/tix",
-        ROOT / "crates/cli/target/debug/tix",
-    ])
-    for candidate in candidates:
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
-    found = shutil.which("tix")
-    if found:
-        return found
-    raise RuntimeError(
-        "could not locate built tix binary; build crates/cli or set TIXOLOGY_TEST_TIX_BIN"
-    )
+        resolved = None
+        for candidate in candidates:
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                resolved = str(candidate.resolve())
+                break
+        if resolved is None:
+            raise RuntimeError(
+                "could not locate built tix binary under CARGO_TARGET_DIR or crates/cli/target; "
+                "build crates/cli or set TIXOLOGY_TEST_TIX_BIN (PATH fallback disabled to avoid stale binaries)"
+            )
+    if _REPORTED_TIX_BIN != resolved:
+        print(f"[test_ontology_merge_preview] using tix: {resolved}", file=sys.stderr)
+        _REPORTED_TIX_BIN = resolved
+    return resolved
 
 
 class IntegrationPreview(unittest.TestCase):

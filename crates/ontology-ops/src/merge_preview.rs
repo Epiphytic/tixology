@@ -100,12 +100,10 @@ fn git_cmd(
         Duration::from_secs(30),
     )?;
     if out.timed_out || !allowed.contains(&out.status) {
-        return Err(OntologyOpsError::new(
+        return Err(OntologyOpsError::with_details(
             "rework_required",
-            format!(
-                "git_operation_failed: {}",
-                args.first().copied().unwrap_or("")
-            ),
+            "git_operation_failed",
+            json!({ "operation": args.first().copied().unwrap_or("") }),
         ));
     }
     Ok((out.stdout, out.status))
@@ -139,7 +137,11 @@ fn read_graph_triples(repo: &Path, rev: &str, path: &str) -> OntologyResult<BTre
         let mut imports: BTreeSet<String> = BTreeSet::new();
         for res in TurtleParser::new().for_slice(&raw) {
             let t = res.map_err(|_| {
-                OntologyOpsError::new("rework_required", format!("invalid_turtle: {mod_path}"))
+                OntologyOpsError::with_details(
+                    "rework_required",
+                    "invalid_turtle",
+                    json!({ "path": mod_path }),
+                )
             })?;
             if matches!(t.subject.as_ref(), NamedOrBlankNodeRef::BlankNode(_))
                 || matches!(t.object.as_ref(), TermRef::BlankNode(_))
@@ -155,7 +157,10 @@ fn read_graph_triples(repo: &Path, rev: &str, path: &str) -> OntologyResult<BTre
                     return Err(OntologyOpsError::with_details(
                         "rework_required",
                         "invalid_ontology_import",
-                        json!({ "path": mod_path }),
+                        json!({
+                            "path": mod_path,
+                            "target": display_rdf_term(&t.object.to_string()),
+                        }),
                     ));
                 };
                 let target_str = target.as_str();

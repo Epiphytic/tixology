@@ -163,7 +163,7 @@ def render_markdown(payload):
         "",
         "## Python footprint (before vs. after RCP-11)",
         "",
-        "| Metric | Baseline (`08902622`) | After RCP-11 | Delta | Reduction |",
+        f"| Metric | Baseline (`{pf['baseline_commit'][:8]}`) | After RCP-11 | Delta | Reduction |",
         "| --- | ---: | ---: | ---: | ---: |",
         f"| Tracked non-QA `.py` files | {pf['baseline_files']} | {pf['remaining_files']} | -{pf['retired_files']} | {pf['file_reduction_pct']:.1f}% |",
         f"| Tracked non-QA `.py` lines | {pf['baseline_lines']:,} | {pf['remaining_lines']:,} | -{pf['retired_lines']:,} | {pf['line_reduction_pct']:.1f}% |",
@@ -237,8 +237,9 @@ def main():
     commit = subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
     inv = json.loads(INVENTORY_JSON.read_text())
     ret = inv["retired"]
-    baseline_files = ret["original_total_files"]
-    baseline_lines = ret["original_total_lines"]
+    baseline_commit = ret["pr_base_commit"]
+    baseline_files = ret["pr_base_total_files"]
+    baseline_lines = ret["pr_base_total_lines"]
     remaining_files = inv["summary"]["total_files"]
     remaining_lines = inv["summary"]["total_lines"]
     retired_files = ret["retired_files"]
@@ -280,7 +281,7 @@ def main():
         "generated_at": generated,
         "warm_rounds": args.rounds,
         "python_footprint": {
-            "baseline_commit": ret["original_baseline_commit"],
+            "baseline_commit": baseline_commit,
             "baseline_files": baseline_files,
             "baseline_lines": baseline_lines,
             "retired_files": retired_files,

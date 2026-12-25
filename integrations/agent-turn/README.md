@@ -405,8 +405,11 @@ graphs with the expected result of the three-way merge. Two new history
 records can add separate values to the history inclusion list. A conflict
 in a module file requires manual review.
 The preview returns `rework_required` if branches change the same predicate
-to different values or if the script cannot verify the result. The JSON
-response identifies the graph and predicate when they are known.
+to different values or if the command cannot verify the result. The JSON
+response identifies the graph and predicate (or `operation`/`path`/`target`)
+when they are known. On timeout or I/O failures, `tix ontology merge-preview`
+emits `git_operation_failed` or an I/O error reason rather than the retired
+script's generic `cannot_verify_exact_tree`.
 
 For `review_required`, prepare a replacement candidate from the reported tree.
 Compare the candidate commit's tree ID with the reported tree ID. Run the
@@ -416,8 +419,10 @@ authorization for the exact reviewed candidate. Check the target commit,
 pull request metadata and active lease generation before integration.
 If any of these values change, stop and ask for a new review.
 
-Run `python3 qa/test_ontology_merge_preview.py` with the same interpreter and
-dependency to test the preview on local Git commits.
+Run `uv run --offline --with rdflib==7.4.0 python3 -B qa/test_ontology_merge_preview.py`
+(with `TIXOLOGY_TEST_TIX_BIN` pointing at the built `tix` binary if not under
+`CARGO_TARGET_DIR` or `crates/cli/target/`) to test the preview on local Git
+commits. The test imports `rdflib` to verify the merged Turtle graphs.
 
 ## Preserve each worker’s signer
 

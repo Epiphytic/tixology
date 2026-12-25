@@ -535,6 +535,78 @@ fn ontology_ops_regression_tests_for_imports_blanks_shards_safety_and_deadlines(
         "duplicate PR number detail must emit bare lexical value matching Python str(term)"
     );
 
+    // 4b. Structured error parity for git_operation_failed, invalid_turtle, and non-IRI owl:imports.
+    let missing_sha = "f".repeat(40);
+    let git_err = merge_preview::preview(&repo, &missing_sha, &right_sha)
+        .expect_err("missing commit object must fail with git_operation_failed");
+    assert_eq!(git_err.message, "git_operation_failed");
+    assert_eq!(
+        git_err
+            .details
+            .as_ref()
+            .and_then(|d| d.get("operation"))
+            .and_then(|v| v.as_str()),
+        Some("cat-file")
+    );
+
+    git_run(&repo, &["checkout", "-qb", "bad-turtle", &base_sha]);
+    fs::write(repo.join("docs/ontology/history.ttl"), "not valid turtle").unwrap();
+    git_run(&repo, &["add", "."]);
+    git_run(
+        &repo,
+        &["-c", "commit.gpgsign=false", "commit", "-qm", "bad turtle"],
+    );
+    let bad_turtle_sha = git_run(&repo, &["rev-parse", "HEAD"]);
+    let turtle_err = merge_preview::preview(&repo, &base_sha, &bad_turtle_sha)
+        .expect_err("invalid turtle must fail with invalid_turtle");
+    assert_eq!(turtle_err.message, "invalid_turtle");
+    assert_eq!(
+        turtle_err
+            .details
+            .as_ref()
+            .and_then(|d| d.get("path"))
+            .and_then(|v| v.as_str()),
+        Some("docs/ontology/history.ttl")
+    );
+
+    git_run(&repo, &["checkout", "-qb", "literal-import", &base_sha]);
+    fs::write(
+        repo.join("docs/ontology/history.ttl"),
+        "<urn:h> <http://www.w3.org/2002/07/owl#imports> \"https://example.invalid/x.ttl\" .\n",
+    )
+    .unwrap();
+    git_run(&repo, &["add", "."]);
+    git_run(
+        &repo,
+        &[
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "literal import",
+        ],
+    );
+    let lit_import_sha = git_run(&repo, &["rev-parse", "HEAD"]);
+    let import_err = merge_preview::preview(&repo, &base_sha, &lit_import_sha)
+        .expect_err("non-IRI owl:imports object must fail with invalid_ontology_import");
+    assert_eq!(import_err.message, "invalid_ontology_import");
+    assert_eq!(
+        import_err
+            .details
+            .as_ref()
+            .and_then(|d| d.get("path"))
+            .and_then(|v| v.as_str()),
+        Some("docs/ontology/history.ttl")
+    );
+    assert_eq!(
+        import_err
+            .details
+            .as_ref()
+            .and_then(|d| d.get("target"))
+            .and_then(|v| v.as_str()),
+        Some("https://example.invalid/x.ttl")
+    );
+
     // 5. Process-group deadline returns promptly when grandchild holds stdout.
     let t0 = Instant::now();
     let out = run_with_deadline(
