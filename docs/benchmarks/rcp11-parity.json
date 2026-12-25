@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
-  "commit": "462b77b00206fb68d77f970ac4da6c1953b3de1b",
+  "commit": "d222f60c7e275ef2395547d13841dea0097de5ee",
   "dirty": false,
   "host": "macOS-26.6-arm64-arm-64bit-Mach-O (arm64)",
-  "load_average": "6.84 / 4.83 / 4.55",
+  "load_average": "3.09 / 3.29 / 3.67",
   "build_mode": "release",
-  "generated_at": "2026-12-25T10:06:53Z",
+  "generated_at": "2026-12-25T10:18:25Z",
   "warm_rounds": 30,
   "python_footprint": {
-    "baseline_commit": "0890262254ee75326bd3cd847255fb1b216b4a2e",
+    "baseline_commit": "641a2bb01249ed08c7d2b79ce225f72f00a9109d",
     "baseline_files": 210,
     "baseline_lines": 63604,
     "retired_files": 1,
@@ -21,8 +21,8 @@
   "baseline_cli_binary": null,
   "cli_binary": {
     "path": "/private/tmp/tixqueue.ZvetTdPk/target-rcp11/release/tix",
-    "raw_bytes": 30419600,
-    "gzip_bytes": 12612915
+    "raw_bytes": 30419648,
+    "gzip_bytes": 12614081
   },
   "dashboard_web_wasm": {
     "source_commit": "04dbcd50559e68dd86984b4ca1cb142aa00676d8",
@@ -42,149 +42,149 @@
         "parity": "ok",
         "exit_code": 0,
         "python": {
-          "cold_ms": 80.85,
-          "min_ms": 77.95,
-          "p50_ms": 80.17,
-          "mean_ms": 80.42,
-          "p95_ms": 83.09,
-          "max_ms": 84.06,
+          "cold_ms": 81.03,
+          "min_ms": 77.31,
+          "p50_ms": 79.17,
+          "mean_ms": 79.32,
+          "p95_ms": 81.63,
+          "max_ms": 81.95,
           "samples": 30
         },
         "rust": {
-          "cold_ms": 86.56,
-          "min_ms": 54.69,
-          "p50_ms": 57.57,
-          "mean_ms": 58.22,
-          "p95_ms": 62.68,
-          "max_ms": 64.13,
+          "cold_ms": 67.15,
+          "min_ms": 49.75,
+          "p50_ms": 57.32,
+          "mean_ms": 57.91,
+          "p95_ms": 63.92,
+          "max_ms": 63.95,
           "samples": 30
         },
-        "speedup_p50": 1.39,
-        "speedup_p95": 1.33
+        "speedup_p50": 1.38,
+        "speedup_p95": 1.28
       },
       {
         "scenario": "PreToolUse allow (claude)",
         "parity": "ok",
         "exit_code": 0,
         "python": {
-          "cold_ms": 67.69,
-          "min_ms": 65.05,
-          "p50_ms": 66.59,
-          "mean_ms": 66.72,
-          "p95_ms": 69.69,
-          "max_ms": 70.3,
+          "cold_ms": 66.5,
+          "min_ms": 63.21,
+          "p50_ms": 64.92,
+          "mean_ms": 65.03,
+          "p95_ms": 68.58,
+          "max_ms": 69.67,
           "samples": 30
         },
         "rust": {
-          "cold_ms": 44.34,
-          "min_ms": 26.91,
-          "p50_ms": 29.28,
-          "mean_ms": 30.05,
-          "p95_ms": 35.01,
-          "max_ms": 36.72,
+          "cold_ms": 29.8,
+          "min_ms": 27.22,
+          "p50_ms": 29.18,
+          "mean_ms": 30.59,
+          "p95_ms": 35.91,
+          "max_ms": 36.06,
           "samples": 30
         },
-        "speedup_p50": 2.27,
-        "speedup_p95": 1.99
+        "speedup_p50": 2.22,
+        "speedup_p95": 1.91
       },
       {
         "scenario": "PreToolUse deny obligation (claude)",
         "parity": "ok",
         "exit_code": 0,
         "python": {
-          "cold_ms": 70.34,
-          "min_ms": 65.24,
-          "p50_ms": 66.71,
-          "mean_ms": 67.04,
-          "p95_ms": 69.65,
-          "max_ms": 69.84,
+          "cold_ms": 65.0,
+          "min_ms": 64.28,
+          "p50_ms": 65.93,
+          "mean_ms": 66.25,
+          "p95_ms": 68.78,
+          "max_ms": 69.46,
           "samples": 30
         },
         "rust": {
-          "cold_ms": 39.64,
-          "min_ms": 35.53,
-          "p50_ms": 37.48,
-          "mean_ms": 38.18,
-          "p95_ms": 43.24,
-          "max_ms": 44.4,
+          "cold_ms": 45.2,
+          "min_ms": 35.13,
+          "p50_ms": 37.78,
+          "mean_ms": 38.3,
+          "p95_ms": 43.28,
+          "max_ms": 43.44,
           "samples": 30
         },
-        "speedup_p50": 1.78,
-        "speedup_p95": 1.61
+        "speedup_p50": 1.75,
+        "speedup_p95": 1.59
       },
       {
         "scenario": "PreToolUse allow (codex)",
         "parity": "ok",
         "exit_code": 0,
         "python": {
-          "cold_ms": 65.3,
-          "min_ms": 64.45,
-          "p50_ms": 66.0,
-          "mean_ms": 66.23,
-          "p95_ms": 68.46,
-          "max_ms": 69.23,
+          "cold_ms": 66.78,
+          "min_ms": 63.12,
+          "p50_ms": 64.94,
+          "mean_ms": 65.17,
+          "p95_ms": 67.49,
+          "max_ms": 67.97,
           "samples": 30
         },
         "rust": {
-          "cold_ms": 29.79,
-          "min_ms": 27.72,
-          "p50_ms": 29.63,
-          "mean_ms": 30.76,
-          "p95_ms": 35.73,
-          "max_ms": 35.79,
+          "cold_ms": 29.73,
+          "min_ms": 27.89,
+          "p50_ms": 29.5,
+          "mean_ms": 30.84,
+          "p95_ms": 35.81,
+          "max_ms": 36.26,
           "samples": 30
         },
-        "speedup_p50": 2.23,
-        "speedup_p95": 1.92
+        "speedup_p50": 2.2,
+        "speedup_p95": 1.88
       },
       {
         "scenario": "PreToolUse allow (agy)",
         "parity": "ok",
         "exit_code": 0,
         "python": {
-          "cold_ms": 66.46,
-          "min_ms": 64.18,
-          "p50_ms": 65.71,
-          "mean_ms": 66.02,
-          "p95_ms": 67.87,
-          "max_ms": 69.61,
+          "cold_ms": 65.9,
+          "min_ms": 63.27,
+          "p50_ms": 64.81,
+          "mean_ms": 65.38,
+          "p95_ms": 71.05,
+          "max_ms": 71.33,
           "samples": 30
         },
         "rust": {
-          "cold_ms": 28.35,
-          "min_ms": 27.62,
-          "p50_ms": 29.23,
-          "mean_ms": 30.5,
-          "p95_ms": 36.08,
-          "max_ms": 41.0,
+          "cold_ms": 28.74,
+          "min_ms": 27.25,
+          "p50_ms": 29.17,
+          "mean_ms": 30.55,
+          "p95_ms": 40.0,
+          "max_ms": 42.04,
           "samples": 30
         },
-        "speedup_p50": 2.25,
-        "speedup_p95": 1.88
+        "speedup_p50": 2.22,
+        "speedup_p95": 1.78
       },
       {
         "scenario": "Stop (claude)",
         "parity": "ok",
         "exit_code": 0,
         "python": {
-          "cold_ms": 99.26,
-          "min_ms": 97.45,
-          "p50_ms": 99.58,
-          "mean_ms": 99.9,
-          "p95_ms": 102.64,
-          "max_ms": 103.19,
+          "cold_ms": 97.66,
+          "min_ms": 96.39,
+          "p50_ms": 98.05,
+          "mean_ms": 98.41,
+          "p95_ms": 101.09,
+          "max_ms": 101.57,
           "samples": 30
         },
         "rust": {
-          "cold_ms": 60.8,
-          "min_ms": 49.04,
-          "p50_ms": 54.06,
-          "mean_ms": 54.12,
-          "p95_ms": 60.22,
-          "max_ms": 60.36,
+          "cold_ms": 61.32,
+          "min_ms": 51.4,
+          "p50_ms": 54.16,
+          "mean_ms": 54.98,
+          "p95_ms": 59.61,
+          "max_ms": 60.0,
           "samples": 30
         },
-        "speedup_p50": 1.84,
+        "speedup_p50": 1.81,
         "speedup_p95": 1.7
       }
     ],
@@ -193,97 +193,97 @@
         "scenario": "ci release bump",
         "parity": "ok",
         "python": {
-          "cold_ms": 20.8,
-          "p50_ms": 19.62,
-          "p95_ms": 20.46
+          "cold_ms": 20.51,
+          "p50_ms": 19.29,
+          "p95_ms": 20.16
         },
         "rust": {
-          "cold_ms": 5.59,
-          "p50_ms": 4.09,
-          "p95_ms": 4.63
+          "cold_ms": 5.38,
+          "p50_ms": 4.03,
+          "p95_ms": 4.53
         },
         "speedup_p50": 4.79,
-        "speedup_p95": 4.42
+        "speedup_p95": 4.45
       },
       {
         "scenario": "ci bridge beads-digest",
         "parity": "ok",
         "python": {
-          "cold_ms": 24.21,
-          "p50_ms": 24.34,
-          "p95_ms": 25.37
+          "cold_ms": 23.74,
+          "p50_ms": 23.86,
+          "p95_ms": 26.09
         },
         "rust": {
-          "cold_ms": 4.83,
-          "p50_ms": 4.18,
-          "p95_ms": 4.68
+          "cold_ms": 9.16,
+          "p50_ms": 4.05,
+          "p95_ms": 4.64
         },
-        "speedup_p50": 5.82,
-        "speedup_p95": 5.41
+        "speedup_p50": 5.89,
+        "speedup_p95": 5.63
       },
       {
         "scenario": "ci bridge queue-watcher-poll",
         "parity": "ok",
         "python": {
-          "cold_ms": 41.11,
-          "p50_ms": 35.94,
-          "p95_ms": 37.29
+          "cold_ms": 36.03,
+          "p50_ms": 35.56,
+          "p95_ms": 36.85
         },
         "rust": {
-          "cold_ms": 17.72,
-          "p50_ms": 13.05,
-          "p95_ms": 14.0
+          "cold_ms": 17.51,
+          "p50_ms": 13.01,
+          "p95_ms": 14.18
         },
-        "speedup_p50": 2.75,
-        "speedup_p95": 2.66
+        "speedup_p50": 2.73,
+        "speedup_p95": 2.6
       },
       {
         "scenario": "pool roster slots",
         "parity": "ok",
         "python": {
-          "cold_ms": 21.0,
-          "p50_ms": 16.73,
-          "p95_ms": 17.68
+          "cold_ms": 20.15,
+          "p50_ms": 16.65,
+          "p95_ms": 17.84
         },
         "rust": {
-          "cold_ms": 5.27,
-          "p50_ms": 4.15,
-          "p95_ms": 4.71
+          "cold_ms": 5.14,
+          "p50_ms": 4.06,
+          "p95_ms": 4.38
         },
-        "speedup_p50": 4.04,
-        "speedup_p95": 3.75
+        "speedup_p50": 4.1,
+        "speedup_p95": 4.08
       },
       {
         "scenario": "pool scheduler-guard owns",
         "parity": "ok",
         "python": {
-          "cold_ms": 19.24,
-          "p50_ms": 18.96,
-          "p95_ms": 21.6
+          "cold_ms": 18.66,
+          "p50_ms": 18.64,
+          "p95_ms": 19.31
         },
         "rust": {
-          "cold_ms": 5.28,
-          "p50_ms": 4.09,
-          "p95_ms": 4.69
+          "cold_ms": 5.31,
+          "p50_ms": 4.04,
+          "p95_ms": 4.43
         },
-        "speedup_p50": 4.64,
-        "speedup_p95": 4.61
+        "speedup_p50": 4.61,
+        "speedup_p95": 4.36
       },
       {
         "scenario": "ontology batch status",
         "parity": "ok",
         "python": {
-          "cold_ms": 28.16,
-          "p50_ms": 28.18,
-          "p95_ms": 31.97
+          "cold_ms": 28.46,
+          "p50_ms": 27.42,
+          "p95_ms": 29.22
         },
         "rust": {
-          "cold_ms": 4.47,
-          "p50_ms": 4.11,
-          "p95_ms": 4.44
+          "cold_ms": 4.5,
+          "p50_ms": 4.02,
+          "p95_ms": 4.39
         },
-        "speedup_p50": 6.85,
-        "speedup_p95": 7.2
+        "speedup_p50": 6.82,
+        "speedup_p95": 6.65
       }
     ]
   }
