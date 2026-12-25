@@ -1833,7 +1833,11 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
         );
         assert!(attempt_path.exists());
 
-        // Failing teardown_by_id keeps guest journal intact.
+        // Failing teardown_by_id keeps guest journal intact (separate dir avoids parallel fork/flock race).
+        let sdir_fail = private_dir(&tmp, "b5-recovery-fail");
+        let attempt_fail = sdir_fail.join("attempt.json");
+        fs::write(&attempt_fail, ci_lock::encode(&guest_entry).unwrap()).unwrap();
+        fs::set_permissions(&attempt_fail, fs::Permissions::from_mode(0o600)).unwrap();
         let mut failing_sb = StubSandbox::new("devcontainer");
         failing_sb.fail_teardown_by_id = true;
         let mut fail_host = PluginReviewDriverHost::new(PluginReviewDriverParams {
@@ -1860,10 +1864,12 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
         })
         .unwrap();
         assert_eq!(
-            driver::tick(&sdir, &mut fail_host, false).unwrap_err().code,
+            driver::tick(&sdir_fail, &mut fail_host, false)
+                .unwrap_err()
+                .code,
             "sandbox_teardown_failed"
         );
-        assert!(attempt_path.exists());
+        assert!(attempt_fail.exists());
         assert_eq!(failing_sb.teardown_by_id_calls, 1);
 
         // Normal-path teardown failure also propagates and preserves guest in attempt.json.
@@ -2318,8 +2324,9 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             Some("claude-opus-5-6")
         );
 
-        // Wrong model family (claude-haiku-4-5 for pinned opus) must fail closed without archiving.
+        // Wrong model family (and uppercased issuer key in model) must fail closed without echoing secret material.
         let sdir_bad = private_dir(&tmp, "v2-model-wrong");
+        let upper_issuer = issuer_secret().to_ascii_uppercase();
         let runner_bad = CannedRunner::new(
             ProcessOutput {
                 status: 0,
@@ -2338,9 +2345,9 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             Some("claude"),
             "2.1.356",
         );
-        let mut srv_bad = MemoryServer::new(offer);
+        let mut srv_bad = MemoryServer::new(offer.clone());
         let mut host_bad = PluginReviewDriverHost::new(PluginReviewDriverParams {
-            ctx,
+            ctx: ctx.clone(),
             resolved: local_resolved.clone(),
             harness: &harness,
             harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "0.1.0"),
@@ -2359,14 +2366,215 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             fixed_timestamps: Some(fixed_ts),
         })
         .unwrap();
+        let err_bad = driver::tick(&sdir_bad, &mut host_bad, false).unwrap_err();
+        assert_eq!(err_bad.code, "refused");
+        assert!(
+            !err_bad.message.contains("claude-haiku-4-5"),
+            "model mismatch error echoed raw reported model"
+        );
+        assert!(srv_bad.receipts.is_empty());
+        assert!(!srv_bad.decoded_logs().contains("payloadType"));
+
+        // V3-2: uppercased issuer key in model field must never be echoed in error or logs.
+        let sdir_key = private_dir(&tmp, "v3-model-key");
+        let runner_key = CannedRunner::new(
+            ProcessOutput {
+                status: 0,
+                stdout: serde_json::to_vec(&json!({
+                    "verdict": "approved",
+                    "summary": "Key in model",
+                    "model": upper_issuer,
+                    "findings": []
+                }))
+                .unwrap(),
+                stderr: Vec::new(),
+                timed_out: false,
+                cancelled: false,
+                truncated: false,
+            },
+            Some("claude"),
+            "2.1.356",
+        );
+        let mut srv_key = MemoryServer::new(offer);
+        let mut host_key = PluginReviewDriverHost::new(PluginReviewDriverParams {
+            ctx,
+            resolved: local_resolved.clone(),
+            harness: &harness,
+            harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "0.1.0"),
+            cloud: None,
+            sandbox: None,
+            server: &mut srv_key,
+            runner: &runner_key,
+            workspace_path: ws.clone(),
+            diff_bytes: diff.to_vec(),
+            instructions: instructions.into(),
+            prompt_metadata: meta.clone(),
+            redaction_literals: Vec::new(),
+            timeout: Duration::from_secs(5),
+            issuer_secret_hex: issuer_secret(),
+            listener_secret_hex: reviewer_secret(),
+            fixed_timestamps: Some(fixed_ts),
+        })
+        .unwrap();
+        let err_key = driver::tick(&sdir_key, &mut host_key, false).unwrap_err();
+        assert_eq!(err_key.code, "secret_leak");
+        assert!(
+            !err_key.message.contains(&upper_issuer),
+            "error echoed uppercased issuer key"
+        );
+        assert!(
+            !srv_key.decoded_logs().contains(&upper_issuer),
+            "archived logs echoed uppercased issuer key"
+        );
+        assert!(srv_key.receipts.is_empty());
+    }
+
+    // V3-1: git ls-files -z -v handles large repos (>100 KiB index output) and rejects assume-unchanged.
+    {
+        let large_ws = private_dir(&tmp, "v3-large-git");
+        let run_git = |args: &[&str]| -> String {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(&large_ws)
+                .env("GIT_AUTHOR_NAME", "Test Reviewer")
+                .env("GIT_AUTHOR_EMAIL", "reviewer@example.invalid")
+                .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
+                .env("GIT_COMMITTER_NAME", "Test Reviewer")
+                .env("GIT_COMMITTER_EMAIL", "reviewer@example.invalid")
+                .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
+                .output()
+                .expect("git must run");
+            assert!(out.status.success(), "git {:?} failed", args);
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        run_git(&["init", "-q"]);
+        let long_dir = large_ws.join("very/deeply/nested/repository/directory/path/segment");
+        fs::create_dir_all(&long_dir).unwrap();
+        for i in 0..1600 {
+            fs::write(long_dir.join(format!("module_file_{i:04}.rs")), "").unwrap();
+        }
+        run_git(&["add", "."]);
+        run_git(&["commit", "-q", "-m", "large index"]);
+        let lhead = run_git(&["rev-parse", "HEAD"]);
+        let ltree = run_git(&["rev-parse", "HEAD^{tree}"]);
+        let raw_ls = std::process::Command::new("git")
+            .args(["ls-files", "-z", "-v"])
+            .current_dir(&large_ws)
+            .output()
+            .unwrap()
+            .stdout;
+        assert!(raw_ls.len() > 100_000, "expected >100 KiB ls-files output");
         assert_eq!(
-            driver::tick(&sdir_bad, &mut host_bad, false)
+            tixology_ci_ops::review::verify_git_workspace(&large_ws, &lhead, &ltree).unwrap(),
+            lhead
+        );
+
+        let target = "very/deeply/nested/repository/directory/path/segment/module_file_0000.rs";
+        run_git(&["update-index", "--assume-unchanged", target]);
+        assert_eq!(
+            tixology_ci_ops::review::verify_git_workspace(&large_ws, &lhead, &ltree)
                 .unwrap_err()
                 .code,
             "refused"
         );
-        assert!(srv_bad.receipts.is_empty());
-        assert!(!srv_bad.decoded_logs().contains("payloadType"));
+        run_git(&["update-index", "--no-assume-unchanged", target]);
+        run_git(&["update-index", "--skip-worktree", target]);
+        assert_eq!(
+            tixology_ci_ops::review::verify_git_workspace(&large_ws, &lhead, &ltree)
+                .unwrap_err()
+                .code,
+            "refused"
+        );
+    }
+
+    // R1: record_guest failure combined with fallback teardown failure preserves container ID and both errors.
+    {
+        use tixology_ci_ops::driver::{Archive, DriverHost};
+        let mut scfg = cfg.clone();
+        scfg.listeners.review.placement = "devcontainer".into();
+        let sres =
+            resolve_review_listener_config(&scfg, &ReviewConfigOverrides::default()).unwrap();
+        let (ctx, offer) = build_offer(
+            "claude",
+            "opus",
+            "2.1.356",
+            &head,
+            &tree,
+            diff,
+            instructions,
+            &meta,
+            now_ms - 5_000,
+        );
+        let mut bad_td_sb = StubSandbox::new("devcontainer");
+        bad_td_sb.fail_teardown = true;
+        let runner = CannedRunner::new(
+            ProcessOutput {
+                status: 0,
+                stdout: b"{}".to_vec(),
+                stderr: Vec::new(),
+                timed_out: false,
+                cancelled: false,
+                truncated: false,
+            },
+            Some("claude"),
+            "2.1.356",
+        );
+        let mut srv = MemoryServer::new(offer.clone());
+        let host = PluginReviewDriverHost::new(PluginReviewDriverParams {
+            ctx,
+            resolved: sres,
+            harness: &harness,
+            harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "0.1.0"),
+            cloud: None,
+            sandbox: Some((
+                &mut bad_td_sb,
+                preflight_ctx("devcontainer", PluginKind::Sandbox, "1.0.0"),
+            )),
+            server: &mut srv,
+            runner: &runner,
+            workspace_path: ws.clone(),
+            diff_bytes: diff.to_vec(),
+            instructions: instructions.into(),
+            prompt_metadata: meta.clone(),
+            redaction_literals: Vec::new(),
+            timeout: Duration::from_secs(5),
+            issuer_secret_hex: issuer_secret(),
+            listener_secret_hex: reviewer_secret(),
+            fixed_timestamps: Some(fixed_ts),
+        })
+        .unwrap();
+        host.preflight().unwrap();
+        let mut post = |_: &Value| Ok(json!({"next_position": 1}));
+        let mut archive = Archive::new(&offer["assignment"], Vec::new(), &mut post).unwrap();
+        let mut never = || false;
+        let mut fail_record = |_: &str, _: &str, _: &str| {
+            Err(CiOpsError::new("io_error", "simulated journal write error"))
+        };
+        let err = host
+            .run_check(
+                &offer,
+                &offer["assignment"]["binding"],
+                &mut archive,
+                &mut never,
+                &mut fail_record,
+            )
+            .unwrap_err();
+        assert_eq!(err.code, "io_error");
+        assert!(
+            err.message.contains("sb-handle-1"),
+            "missing container ID: {}",
+            err.message
+        );
+        assert!(
+            err.message.contains("simulated journal write error"),
+            "missing journal error: {}",
+            err.message
+        );
+        assert!(
+            err.message.contains("simulated teardown failure"),
+            "missing teardown error: {}",
+            err.message
+        );
     }
 
     // R2: modified file hidden via skip-worktree index flag is refused before claim().

@@ -457,7 +457,10 @@ fn minimal_env() -> BTreeMap<String, String> {
     env
 }
 
-fn run_git_query(workspace: &Path, args: &[&str]) -> CiResult<String> {
+const MAX_GIT_QUERY_BYTES: usize = 64 * 1024;
+const MAX_GIT_LS_FILES_BYTES: usize = 16 * 1024 * 1024;
+
+fn run_git_query_bounded(workspace: &Path, args: &[&str], limit: usize) -> CiResult<String> {
     let mut env = minimal_env();
     env.insert("GIT_DISCOVERY_ACROSS_FILESYSTEM".to_owned(), "0".to_owned());
     let arg_strings: Vec<String> = args.iter().map(|s| (*s).to_owned()).collect();
@@ -467,7 +470,7 @@ fn run_git_query(workspace: &Path, args: &[&str]) -> CiResult<String> {
         clear_env: true,
         stdin: None,
         timeout: Duration::from_secs(10),
-        max_output_bytes: 64 * 1024,
+        max_output_bytes: limit,
     };
     let out = run_with_deadline("git", &arg_strings, &opts, None)?;
     if out.timed_out || out.cancelled || out.truncated || out.status != 0 {
@@ -481,7 +484,13 @@ fn run_git_query(workspace: &Path, args: &[&str]) -> CiResult<String> {
     }
     let text = std::str::from_utf8(&out.stdout)
         .map_err(|_| CiOpsError::new("refused", "git output is not valid UTF-8"))?;
-    Ok(text.trim().to_owned())
+    Ok(text.to_owned())
+}
+
+fn run_git_query(workspace: &Path, args: &[&str]) -> CiResult<String> {
+    Ok(run_git_query_bounded(workspace, args, MAX_GIT_QUERY_BYTES)?
+        .trim()
+        .to_owned())
 }
 
 /// Verify that `workspace` is the root of a clean Git checkout whose `HEAD`
@@ -528,9 +537,10 @@ pub fn verify_git_workspace(
             "workspace git checkout is dirty; clean tree matching request.tree is required",
         ));
     }
-    let index_flags = run_git_query(&ws_canon, &["ls-files", "-v"])?;
-    for line in index_flags.lines() {
-        if let Some(&tag) = line.as_bytes().first()
+    let index_flags =
+        run_git_query_bounded(&ws_canon, &["ls-files", "-z", "-v"], MAX_GIT_LS_FILES_BYTES)?;
+    for entry in index_flags.split('\0') {
+        if let Some(&tag) = entry.as_bytes().first()
             && (tag == b'S' || tag.is_ascii_lowercase())
         {
             return Err(CiOpsError::new(
@@ -1900,7 +1910,7 @@ impl DriverHost for PluginReviewDriverHost<'_> {
                 let err = CiOpsError::new(
                     "refused",
                     format!(
-                        "reported model '{m}' does not match pinned model '{}'",
+                        "reported model does not match pinned model '{}'",
                         self.resolved.model
                     ),
                 );
