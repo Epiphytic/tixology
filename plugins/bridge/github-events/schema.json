@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tixology.dev/plugins/bridge/github-events/schema.json",
+  "title": "GitHub Events Bridge Plugin Configuration v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "repository": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*$"
+    },
+    "origin": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "project": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "profile": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "state_dir": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "webhook_secret_ref": {
+      "type": "string",
+      "pattern": "^secret://[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
+    },
+    "github_token_ref": {
+      "type": "string",
+      "pattern": "^secret://[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
+    }
+  }
+}

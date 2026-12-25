@@ -43,6 +43,9 @@ pub(crate) enum Action {
         #[arg(long)]
         enrollment: PathBuf,
     },
+    /// Local CI driver, event admission, shadow gate, release, conversion, image, and bridge operations
+    #[command(flatten)]
+    Ops(tixology_cli::ci_ops_cmd::CiOpsCommand),
 }
 
 #[derive(Deserialize)]
@@ -260,7 +263,7 @@ impl Action {
         }
         let profile = explicit_profile.ok_or_else(rejected)?;
         let enrollment = match self {
-            Self::Project(_) => return Err(rejected()),
+            Self::Project(_) | Self::Ops(_) => return Err(rejected()),
             Self::SignAssignment { enrollment, .. } | Self::SignReceipt { enrollment } => {
                 enrollment
             }
@@ -268,7 +271,7 @@ impl Action {
         let config: Enrollment = parse(private_operator_file(enrollment)?)?;
         let input = io::stdin().lock();
         let bytes = match self {
-            Self::Project(_) => return Err(rejected()),
+            Self::Project(_) | Self::Ops(_) => return Err(rejected()),
             Self::SignAssignment { role, .. } => {
                 let assignment = parse(input)?;
                 let key = crate::keystore::load(profile)?;

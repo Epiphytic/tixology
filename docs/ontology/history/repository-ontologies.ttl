@@ -1342,3 +1342,54 @@ tx:unifyCodingHarnessPluginsBehindSdk a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/adapter.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/codex_release.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/schemas/plugins/codex-releases.v1.json> .
+tx:history tx:includes tx:rcp08CiOntologyPoolOpsRustChange .
+
+tx:rcp08CiOntologyPoolOpsRustChange a tx:Change ;
+    rdfs:label "feat(ops): migrate CI driver, event bridges, ontology sync, and pool supervision to Rust (RCP-08)" ;
+    tx:workItem "plan-c633504d3d44e4d7273e958474df648244b1acf55e57772e7e4704e7d83bfed8" ;
+    tx:phase "rust-cli-platform-v2" ;
+    tx:follows tx:rcp05AgentTurnHooksRustChange ;
+    tx:affects tx:ciOpsAndEventBridges,
+        tx:ontologyOpsRuntime,
+        tx:poolOpsSupervision,
+        tx:rustCliPlatformArchitecture,
+        tx:unifiedPluginArchitectureSdk,
+        tx:cli,
+        tx:repositoryOntologies ;
+    rdfs:comment "Confirm PR #795 (RCP-05) merged at commit 61338a088de8e7f9752a525d26d15e2908607b8b (2026-12-25T05:10:22Z). Add Layer 2 crates crates/ci-ops (CI driver, in-toto statements, GitHub PR event admission/supersession/cancellation, shadow gates, release versioning and self-checks, actions-to-tix conversion preview, image digest pins and concurrency control, and BridgePlugin adapters for github-events, beads-sync, and queue-watcher), crates/ontology-ops (batch Dev coordinator, signed RDF transport, sharded history reconstruction, Git/worktree sync, 3-way merge preview, and staged ontology reader), and crates/pool-ops (builder roster, held alias policy, CAS scheduler guard, Slot 2 fence qualification, hourly supervision, Python-compatible SQLite workflow reconciliation, and custody preflight). Externalize CI migration contracts under schemas/ci-migration/v1/*.json and bridge plugin manifests/schemas/conformance fixtures under plugins/bridge/{github-events,beads-sync,queue-watcher}/ without skill_path (deferred to RCP-10). Wire thin CLI subcommands under tix ci, tix ontology, and tix pool, register all 8 built-in plugins in crates/cli/src/plugin_cmd.rs, and update Makefile, qa/ci_qualification.py, .github/scripts/release.py, and .github/scripts/test_release_inputs.py (preserving exact Python line counts for python_migration_inventory). Retain existing Python scripts until RCP-11 deprecation and keep strictly disjoint from RCP-06 (crates/plugin-harness, plugins/harness, schemas/plugins). This entry also covers the ontology maintenance edits reconciling specification/repository-ontologies.ttl and history/repository-ontologies.ttl for RCP-08." ;
+    tx:verification "Verified on branch build/shared-pool-1510-agy-slot-1 (base 61338a088de8e7f9752a525d26d15e2908607b8b): crates/ci-ops fmt/clippy/test 6/6 (incl. all three 8-scenario SDK bridge conformance suites, lost-reply supersession, cross-chunk redaction, cancelled restart recovery); crates/ontology-ops fmt/clippy/test 3/3; crates/pool-ops fmt/clippy/test 4/4; crates/cli fmt/clippy -D warnings clean and plugin_cmd 3/3 (8 built-in plugins); crates/cli/Cargo.lock adds only local crates tixology-ci-ops, tixology-ontology-ops, and tixology-pool-ops (zero third-party bumps); crates/workflow-lean 12/12; python_migration_inventory 3/3; repository_ontology 8/8 (1 ignored); .github/scripts 93/93 (Python 3.14.5); qa/test_rcp08_parity.py 7/7 (incl. Python/Rust shared SQLite ledger and queue-watcher state interop); qa/test_rcp08_hosts.py native (SQLite) ok and workerd ok. Clean release benchmark docs/benchmarks/rcp08-ops.md (release mode, 30 warm rounds, all 6 scenarios parity ok): ci release bump 4.62x p50 (4.84x p95), ci bridge beads-digest 5.23x p50 (4.89x p95), ci bridge queue-watcher-poll 3.30x p50 (3.19x p95), pool roster slots 3.71x p50 (3.63x p95), pool scheduler-guard owns 4.12x p50 (4.10x p95), ontology batch status 6.23x p50 (5.76x p95)." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/ci-migration/v1/source-contract.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/bridge/github-events/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/bridge/beads-sync/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/bridge/queue-watcher/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_ops_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ontology_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/pool_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_rcp08_parity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_rcp08_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/benchmark_rcp08_ops.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/rcp08-ops.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:migrateCiOntologyPoolOpsToRust a tx:Decision ;
+    rdfs:label "Separate CI/bridge, ontology, and pool operations into three Layer 2 Rust crates with zero third-party lockfile bumps" ;
+    tx:recordedIn tx:rcp08CiOntologyPoolOpsRustChange ;
+    tx:affects tx:ciOpsAndEventBridges,
+        tx:ontologyOpsRuntime,
+        tx:poolOpsSupervision,
+        tx:rustCliPlatformArchitecture,
+        tx:cli ;
+    rdfs:comment "Implement RFC 2104 HMAC-SHA256 directly over sha2 and subtle, UTC formatting directly via civil-from-days, and a bounded YAML subset parser in crates/ci-ops so crates/cli/Cargo.lock adds only the three local workspace crates. Use tixology-turn-policy canonical/ensure_ascii_json serializers so Python interop digests and SQLite ledgers match identically even with serde_json/preserve_order enabled. Enforce process-group deadlines with concurrent bounded pipe draining, private 0600/0700 O_NOFOLLOW filesystem checks, stored preflight revision/config guards, and zero secret echoing in Debug/Serialize/errors across all three crates." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/process.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/bridges/mod.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/src/batch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/workflow_reconcile.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/scheduler_guard.rs> .

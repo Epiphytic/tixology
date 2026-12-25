@@ -1,6 +1,6 @@
 .PHONY: check unit unit-tests lint runtime conformance-native conformance-worker preview-native preview-worker parity profile ratchet registry registry-sync registry-rehearsal finding-exchange registry-mirror registry-checkpoint
 
-UNIT_CRATES := . crates/code-search crates/config-core crates/plugin-sdk crates/plugin-harness crates/plugin-cloud-gcp crates/plugin-cloud-cloudflare crates/plugin-sandbox-devcontainer crates/plugin-sandbox-localvm crates/plugin-sandbox-kubernetes crates/turn-policy crates/turn-runtime crates/ticket-archive crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli
+UNIT_CRATES := . crates/code-search crates/config-core crates/plugin-sdk crates/plugin-harness crates/plugin-cloud-gcp crates/plugin-cloud-cloudflare crates/plugin-sandbox-devcontainer crates/plugin-sandbox-localvm crates/plugin-sandbox-kubernetes crates/turn-policy crates/turn-runtime crates/ci-ops crates/ontology-ops crates/pool-ops crates/ticket-archive crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli
 
 check: unit runtime
 
@@ -198,7 +198,9 @@ conformance-native:
 	out=$$(cd "$$out/debug" && pwd); \
 	PATH="$$out:$$PATH" TIX_GUIDE_NATIVE="$$out/tixology-native" python3 -B -m unittest discover -s qa -p test_supervisor_guide.py; \
 	python3 -B qa/test_turn_parity.py --tix-bin "$$out/tix"; \
-	PYTHONPATH=crates/native/scripts python3 -B qa/test_turn_runtime_hosts.py --host native --tix-bin "$$out/tix" --native "$$out/tixology-native"
+	python3 -B qa/test_rcp08_parity.py --tix-bin "$$out/tix"; \
+	PYTHONPATH=crates/native/scripts python3 -B qa/test_turn_runtime_hosts.py --host native --tix-bin "$$out/tix" --native "$$out/tixology-native"; \
+	PYTHONPATH=crates/native/scripts python3 -B qa/test_rcp08_hosts.py --host native --tix-bin "$$out/tix" --native "$$out/tixology-native"
 	python3 qa/deployment.py native
 	PYTHONPATH=crates/native/scripts python3 -B qa/iam_requests.py --host sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/iam_devices.py --host sqlite
@@ -256,7 +258,8 @@ conformance-worker:
 	@set -e; out="$${CARGO_TARGET_DIR:-$$PWD/qa/target}"; \
 	cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix --target-dir "$$out"; \
 	out=$$(cd "$$out/debug" && pwd); \
-	PYTHONPATH=crates/native/scripts python3 -B qa/test_turn_runtime_hosts.py --host workerd --tix-bin "$$out/tix"
+	PYTHONPATH=crates/native/scripts python3 -B qa/test_turn_runtime_hosts.py --host workerd --tix-bin "$$out/tix"; \
+	PYTHONPATH=crates/native/scripts python3 -B qa/test_rcp08_hosts.py --host workerd --tix-bin "$$out/tix"
 
 preview-native:
 	python3 qa/run.py --host native --workflow-role-preview

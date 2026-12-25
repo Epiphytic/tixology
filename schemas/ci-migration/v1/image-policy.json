@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "default_shadow_repo": "ghcr.io/epiphytic/tixology-ci-shadow",
+  "image_amd64": "ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8",
+  "image_ubuntu_2204": "ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb",
+  "supported_architectures": ["amd64", "arm64"],
+  "cancel_grace_seconds": 10,
+  "buildx_download_timeout_seconds": 120,
+  "command_timeout_seconds": 900,
+  "allowed_registry_hosts": ["ghcr.io"],
+  "macos_qualification": {
+    "platform": "darwin/arm64",
+    "require_clean_head": true,
+    "timeout_seconds": 900
+  }
+}

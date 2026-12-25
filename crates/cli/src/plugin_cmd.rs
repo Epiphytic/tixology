@@ -27,10 +27,11 @@ pub fn register_builtin_cloud_and_sandbox_plugins(
     Ok(())
 }
 
-/// Register all nine built-in Layer 3 harness, cloud, and sandbox plugins.
+/// Register all twelve built-in Layer 3 harness, cloud, sandbox, and bridge plugins.
 pub fn register_builtin_plugins(registry: &mut PluginRegistry) -> Result<(), PluginError> {
     register_builtin_harness_plugins(registry)?;
     register_builtin_cloud_and_sandbox_plugins(registry)?;
+    tixology_ci_ops::register_all_bridge_plugins(registry)?;
     Ok(())
 }
 
@@ -429,10 +430,26 @@ impl PluginCommand {
                             )
                         })
                     }),
+                    "github-events" | "beads-sync" | "queue-watcher" => {
+                        let settings = resolved
+                            .config
+                            .plugins
+                            .settings
+                            .get(target.as_str())
+                            .cloned()
+                            .unwrap_or_default();
+                        serde_json::to_value(settings).map_err(|_| {
+                            PluginError::new(
+                                PluginErrorKind::InvalidConfig,
+                                "serialize_error",
+                                "failed to serialize resolved bridge plugin settings",
+                            )
+                        })
+                    }
                     _ => Err(PluginError::new(
                         PluginErrorKind::InvalidConfig,
                         "unknown_plugin_target",
-                        "expected target agy, claude, codex, opencode, gcp, cloudflare, devcontainer, localvm, or kubernetes",
+                        "expected target agy, claude, codex, opencode, gcp, cloudflare, devcontainer, localvm, kubernetes, github-events, beads-sync, or queue-watcher",
                     )),
                 };
                 match value_res {
@@ -497,8 +514,8 @@ mod tests {
     fn builtin_cloud_and_sandbox_plugins_validate_and_resolve() {
         let mut registry = PluginRegistry::new();
         register_builtin_plugins(&mut registry)
-            .expect("all nine built-in harness, cloud, and sandbox plugins must register");
-        assert_eq!(registry.len(), 9);
+            .expect("all twelve built-in harness, cloud, sandbox, and bridge plugins must register");
+        assert_eq!(registry.len(), 12);
 
         let config_path = repo_root().join(".tixology/config.toml");
         let resolved = load_workspace_config(
@@ -517,6 +534,9 @@ mod tests {
                 [
                     "secret://clouds/gcp/default".to_owned(),
                     "secret://clouds/cloudflare/account".to_owned(),
+                    "secret://bridges/github-events/webhook".to_owned(),
+                    "secret://bridges/beads-sync/signer".to_owned(),
+                    "secret://bridges/queue-watcher/signer".to_owned(),
                 ]
                 .into_iter()
                 .collect(),
@@ -524,9 +544,9 @@ mod tests {
         };
         let report = registry
             .validate_startup(&resolved.config, &policy)
-            .expect("all nine built-in plugins must pass startup validation");
+            .expect("all twelve built-in plugins must pass startup validation");
         assert!(report.valid);
-        assert_eq!(report.validated_plugins.len(), 9);
+        assert_eq!(report.validated_plugins.len(), 12);
 
         let validate_cmd = PluginCommand::Validate {
             plugins_dir: Some(repo_root().join("plugins")),

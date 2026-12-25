@@ -1,0 +1,345 @@
+//! Unit and integration tests for `ci-ops` driver, redaction, schemas,
+//! release bump, workflow conversion, and image policy controls.
+
+use std::{collections::BTreeMap, fs, time::Duration};
+
+use serde_json::{Value, json};
+use tixology_ci_ops::{
+    CiResult, ci_lock, convert,
+    driver::{self, Archive, DriverHost, HostContext, RunOutcome},
+    images::{self, ConcurrencyController},
+    process::{ProcessOptions, now_unix_ms, run_with_deadline, sha256_hex},
+    release::{self, SemVer},
+    schemas, statement,
+};
+
+struct MockHost {
+    ctx: HostContext,
+    offer: Value,
+    logs: Vec<Value>,
+    finished: bool,
+    submitted: Vec<Value>,
+    recovered: Vec<String>,
+    fail_submit_once: bool,
+    is_cancelled: bool,
+    updated_cancelled: bool,
+}
+
+impl DriverHost for MockHost {
+    fn context(&self) -> &HostContext {
+        &self.ctx
+    }
+    fn ready(&mut self) -> CiResult<Value> {
+        Ok(self.offer.clone())
+    }
+    fn sign_assignment(&mut self, offer: &Value) -> CiResult<Value> {
+        Ok(json!({ "assignment": offer["assignment"], "issuer": "i", "listener": "l" }))
+    }
+    fn claim(&mut self, signed: &Value) -> CiResult<Value> {
+        Ok(json!({ "assignment": signed["assignment"] }))
+    }
+    fn reserve(&mut self, _signed: &Value) -> CiResult<()> {
+        Ok(())
+    }
+    fn running(&mut self, _assignment: &Value) -> CiResult<()> {
+        Ok(())
+    }
+    fn fail(&mut self, _assignment: &Value) -> CiResult<()> {
+        Ok(())
+    }
+    fn finish(&mut self, _assignment: &Value) -> CiResult<()> {
+        self.finished = true;
+        Ok(())
+    }
+    fn current(&mut self, _offer: &Value) -> CiResult<bool> {
+        Ok(!self.is_cancelled)
+    }
+    fn terminal(&mut self, _assignment: &Value, _request: &Value) -> CiResult<bool> {
+        if self.is_cancelled {
+            self.updated_cancelled = true;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+    fn post_log(&mut self, body: &Value) -> CiResult<Value> {
+        self.logs.push(body.clone());
+        if body["action"] == "finish" {
+            Ok(json!({
+                "archive": { "complete": true, "manifest": "m.json", "sha256": "a".repeat(64) },
+                "archive_key_version": 1,
+                "error_tail": [],
+                "truncated": false
+            }))
+        } else {
+            let next = body["position"].as_u64().unwrap_or(0) + 1;
+            Ok(json!({ "next_position": next }))
+        }
+    }
+    fn seal(&mut self, offer: &Value, result: &Value, proof: &Value) -> CiResult<Value> {
+        let doc = statement::build_statement(offer, result, proof, 1700000000, 1700000005)?;
+        Ok(json!({
+            "run_id": offer["assignment"]["run"],
+            "archive_key_version": 1,
+            "envelope": String::from_utf8(ci_lock::encode(&doc)?).unwrap(),
+        }))
+    }
+    fn submit(&mut self, receipt: &Value) -> CiResult<Value> {
+        if self.fail_submit_once {
+            self.fail_submit_once = false;
+            return Err(tixology_ci_ops::CiOpsError::retryable(
+                "disconnected",
+                "simulated submit disconnect",
+            ));
+        }
+        self.submitted.push(receipt.clone());
+        Ok(json!({ "run_id": receipt["run_id"], "outcome": "passed" }))
+    }
+    fn recover_guest(&mut self, _run: &str, _image: &str, cid: &str) -> CiResult<()> {
+        self.recovered.push(cid.to_owned());
+        Ok(())
+    }
+    fn run_check(
+        &mut self,
+        _offer: &Value,
+        _binding: &Value,
+        archive: &mut Archive<'_>,
+        _cancelled: &mut dyn FnMut() -> bool,
+        record_guest: &mut dyn FnMut(&str, &str, &str) -> CiResult<()>,
+    ) -> CiResult<RunOutcome> {
+        let run = self.offer["assignment"]["run"].as_str().unwrap();
+        let img = self.offer["assignment"]["binding"]["image"]
+            .as_str()
+            .unwrap();
+        record_guest(run, img, "cid-123")?;
+        archive.emit("stdout", b"hello ")?;
+        archive.emit("stdout", b"SECRET_12345")?;
+        archive.emit("stdout", b" world\n")?;
+        Ok(RunOutcome {
+            container: "cid-123".into(),
+            exit_code: 0,
+            signal: None,
+            result: "passed".into(),
+            summary: None,
+            review: None,
+        })
+    }
+    fn redaction_literals(&self, _offer: &Value) -> Vec<Vec<u8>> {
+        vec![b"SECRET_12345".to_vec()]
+    }
+}
+
+fn sample_offer() -> (HostContext, Value) {
+    let request = json!({
+        "project": "tixology",
+        "policy_sha256": "p".repeat(64),
+        "checks": [{ "check_id": "unit", "kind": "command" }],
+    });
+    let req_sha = ci_lock::digest(&request).unwrap();
+    let img = "ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8";
+    let offer = json!({
+        "attempt": 1,
+        "request": request,
+        "execution_sha256": "e".repeat(64),
+        "execution": {
+            "approval": "ok",
+            "devcontainer": { "platform": "linux/amd64" },
+            "image": img,
+        },
+        "assignment": {
+            "actor": "npub1listener",
+            "listener": "slot-1",
+            "audience": "aud",
+            "generation": 1,
+            "run": "1".repeat(64),
+            "request_sha256": req_sha,
+            "expires_at": now_unix_ms() + 120_000,
+            "binding": {
+                "project": "tixology",
+                "policy_sha256": "p".repeat(64),
+                "platform": "linux/amd64",
+                "image": img,
+                "check": "unit",
+            }
+        }
+    });
+    let ctx = HostContext {
+        listener: "slot-1".into(),
+        generation: 1,
+        actor: "npub1listener".into(),
+        audience: "aud".into(),
+        project: "tixology".into(),
+        review_enabled: false,
+    };
+    (ctx, offer)
+}
+
+#[test]
+fn driver_tick_redacts_secrets_and_recovers_after_cancelled_restart() {
+    let tmp = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let (ctx, offer) = sample_offer();
+    let mut host = MockHost {
+        ctx,
+        offer: offer.clone(),
+        logs: Vec::new(),
+        finished: false,
+        submitted: Vec::new(),
+        recovered: Vec::new(),
+        fail_submit_once: false,
+        is_cancelled: false,
+        updated_cancelled: false,
+    };
+    let res = driver::tick(tmp.path(), &mut host, true)
+        .expect("tick")
+        .expect("result");
+    assert_eq!(res["outcome"], "passed");
+    assert!(host.finished);
+    assert!(!tmp.path().join("attempt.json").exists());
+    assert!(tmp.path().join("shadow-events.jsonl").exists());
+
+    // Confirm secret was redacted across chunk emissions.
+    let first_b64 = host.logs[0]["data"].as_str().unwrap();
+    let decoded =
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, first_b64).unwrap();
+    let text = String::from_utf8(decoded).unwrap();
+    assert!(text.contains("[REDACTED]"));
+    assert!(!text.contains("SECRET_12345"));
+
+    // Crash-restart recovery with cancelled check acknowledges cancellation and finishes slot.
+    let attempt = json!({
+        "assignment": offer["assignment"],
+        "phase": "running",
+        "request": offer["request"],
+        "guest": [offer["assignment"]["run"], offer["assignment"]["binding"]["image"], "cid-old"],
+        "receipt": { "run_id": offer["assignment"]["run"], "archive_key_version": 1, "envelope": "{}" },
+        "result": "passed",
+    });
+    fs::write(
+        tmp.path().join("attempt.json"),
+        ci_lock::encode(&attempt).unwrap(),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            tmp.path().join("attempt.json"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+    }
+    host.finished = false;
+    host.fail_submit_once = true;
+    host.is_cancelled = true;
+    let out = driver::tick(tmp.path(), &mut host, false).expect("restart recovery");
+    assert!(out.is_none());
+    assert_eq!(host.recovered, vec!["cid-old"]);
+    assert!(host.updated_cancelled);
+    assert!(host.finished);
+    assert!(!tmp.path().join("attempt.json").exists());
+}
+
+#[test]
+fn schemas_release_bump_convert_and_image_policy_work() {
+    assert_eq!(schemas::load_source_contract().unwrap().targets.len(), 17);
+    assert_eq!(schemas::load_image_policy().unwrap().schema_version, 1);
+    assert_eq!(schemas::load_prepare_profile().unwrap().checks.len(), 2);
+    assert_eq!(
+        schemas::load_publish_profile().unwrap().build_targets.len(),
+        4
+    );
+    assert!(
+        schemas::load_checks_catalog()
+            .unwrap()
+            .max_checkpoint_seconds
+            == 900
+    );
+
+    let v = SemVer {
+        major: 1,
+        minor: 2,
+        patch: 3,
+    };
+    assert_eq!(
+        release::bump(v, &["fix: patch".into()]),
+        SemVer {
+            major: 1,
+            minor: 2,
+            patch: 4
+        }
+    );
+    assert_eq!(
+        release::bump(v, &["feat(cli): add ops".into()]),
+        SemVer {
+            major: 1,
+            minor: 3,
+            patch: 0
+        }
+    );
+    assert_eq!(
+        release::bump(v, &["feat!: break".into()]),
+        SemVer {
+            major: 2,
+            minor: 0,
+            patch: 0
+        }
+    );
+    assert_eq!(
+        release::bump(v, &["chore: x\n\nBREAKING CHANGE: y".into()]),
+        SemVer {
+            major: 2,
+            minor: 0,
+            patch: 0
+        }
+    );
+
+    let mut cc = ConcurrencyController::new();
+    let d1 = cc.submit("g", "r1", false);
+    assert_eq!(d1.active.as_deref(), Some("r1"));
+    let d2 = cc.submit("g", "r2", true);
+    assert_eq!(d2.cancelled, vec!["r1"]);
+    assert_eq!(d2.active.as_deref(), Some("r2"));
+    assert!(cc.complete("g", "r2").is_none());
+
+    let tmp = tempfile::tempdir().unwrap();
+    let df_good = tmp.path().join("Containerfile");
+    fs::write(
+        &df_good,
+        format!("FROM ubuntu:22.04@sha256:{}\n", "a".repeat(64)),
+    )
+    .unwrap();
+    assert_eq!(images::validate_dockerfile_pins(&df_good).unwrap().len(), 1);
+    let df_bad = tmp.path().join("Containerfile.bad");
+    fs::write(&df_bad, "FROM ubuntu:latest\n").unwrap();
+    assert!(images::validate_dockerfile_pins(&df_bad).is_err());
+
+    let wf_dir = tmp.path().join(".github/workflows");
+    fs::create_dir_all(&wf_dir).unwrap();
+    fs::write(
+        wf_dir.join("ci.yml"),
+        "name: CI\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n",
+    )
+    .unwrap();
+    let preview = convert::preview_workflows(tmp.path(), None).unwrap();
+    assert_eq!(preview["active"], false);
+    assert_eq!(preview["jobs"].as_array().unwrap().len(), 1);
+
+    // Process-group deadline terminates runaway child cleanly.
+    let out = run_with_deadline(
+        "sh",
+        &["-c".into(), "sleep 5".into()],
+        &ProcessOptions {
+            timeout: Duration::from_millis(80),
+            env: Some(&BTreeMap::new()),
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+    assert!(out.timed_out);
+    assert_eq!(sha256_hex(b"").len(), 64);
+}

@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "workflow_paths": {
+    "prepare-release": ".github/workflows/prepare-release.yml",
+    "release-preview": ".github/workflows/release-preview.yml"
+  },
+  "image": "ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8",
+  "platform": "linux/amd64",
+  "tools": {
+    "python3": "3.12.3",
+    "git": "2.43.0"
+  },
+  "inputs": [
+    ".github/scripts/tix_release_prepare.py",
+    ".github/scripts/release.py",
+    ".github/scripts/phase.py",
+    ".github/scripts/tix_shadow.py",
+    ".github/scripts/tix_event.py",
+    ".github/scripts/fixtures/phase-v1.36.0.json",
+    ".github/scripts/fixtures/phase-v1.36.0-head.txt"
+  ],
+  "fixtures": [
+    ".github/scripts/fixtures/phase-v1.36.0.bundle"
+  ],
+  "checks": {
+    "prepare-release": {
+      "check_id": "prepare-notes-offline",
+      "version": "1",
+      "argv": [
+        "python3",
+        "-B",
+        ".github/scripts/tix_release_prepare.py",
+        "self-check",
+        "--mode",
+        "prepare"
+      ],
+      "cwd": ".",
+      "timeout": 600
+    },
+    "release-preview": {
+      "check_id": "preview-notes-offline",
+      "version": "1",
+      "argv": [
+        "python3",
+        "-B",
+        ".github/scripts/tix_release_prepare.py",
+        "self-check",
+        "--mode",
+        "preview",
+        "--phase-release-label",
+        "true"
+      ],
+      "cwd": ".",
+      "timeout": 600
+    }
+  },
+  "obligations": {
+    "prepare-release": {
+      "container": "Replaced mutable ubuntu:24.04 tag with digest-pinned tixology-ci image.",
+      "defaults": "No shell in locked guest; direct argv execution only.",
+      "env": "GH_TOKEN stays in host-side prepare adapter; never enters guest env.",
+      "external-action": "actions/checkout replaced by frozen read-only workspace snapshot.",
+      "id": "Step output tag is returned as structured JSON from compute-notes/prepare.",
+      "if": "Host adapter enforces pin['ref'] == 'refs/heads/main' and live main == base.",
+      "lease-limit": "Split from 20m workflow timeout to 600s offline check timeout (<= 900s).",
+      "name": "Mapped to check_id 'prepare-notes-offline'.",
+      "permissions": "contents: write isolated to host-side prepare adapter; tags/releases refused.",
+      "resolve-platform": "Mapped epiphytic-ci linux/x64 runner label to linux/amd64 profile.",
+      "run": "Shell steps translated to direct python3 argv offline self-check.",
+      "runs-on": "Bound to linux/amd64 offline profile; host adapter handles GitHub API.",
+      "self-hosted-runner": "Replaced epiphytic-ci self-hosted runner binding with digest-pinned linux/amd64 offline profile and host adapter.",
+      "steps": "Ordered offline verification steps plus host-side idempotent branch push.",
+      "timeout-minutes": "Enforced as 600s check timeout inside ci.lock.json.",
+      "unsupported-command": "apt-get, runner-gh.sh, git push replaced by digest image and REST adapter.",
+      "uses": "No runtime third-party actions inside locked guest.",
+      "with": "fetch-depth: 0 and persist-credentials: false preserved in declared phase-v1.36.0.bundle fixture."
+    },
+    "release-preview": {
+      "container": "Replaced mutable ubuntu:24.04 tag with digest-pinned tixology-ci image.",
+      "env": "GH_TOKEN stays in host-side admit-preview/report-preview adapters only.",
+      "external-action": "actions/checkout replaced by frozen PR head snapshot.",
+      "if": "Host adapter verifies same-repository open PR against main.",
+      "lease-limit": "Split from 20m workflow timeout to 600s offline check timeout (<= 900s).",
+      "resolve-platform": "Mapped epiphytic-ci linux/x64 runner label to linux/amd64 profile.",
+      "run": "Shell validation replaced by direct python3 argv offline self-check.",
+      "runs-on": "Bound to linux/amd64 offline profile; host adapter handles webhooks and checks.",
+      "self-hosted-runner": "Replaced epiphytic-ci self-hosted runner binding with digest-pinned linux/amd64 offline profile and host adapter.",
+      "steps": "Ordered offline preview validation plus neutral shadow check reporter.",
+      "timeout-minutes": "Enforced as 600s check timeout inside ci.lock.json.",
+      "unsupported-command": "apt-get and runner-gh.sh replaced by digest image and REST adapter.",
+      "uses": "No runtime third-party actions inside locked guest.",
+      "with": "PR head ref, fetch-depth: 0 and persist-credentials: false preserved via declared phase-v1.36.0.bundle fixture."
+    }
+  }
+}

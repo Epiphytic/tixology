@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "max_checkpoint_seconds": 900,
+  "gate_families": {
+    "smoke": "smoke",
+    "unit": "unit",
+    "lint": "lint",
+    "conformance-native": "conformance",
+    "conformance-worker": "conformance",
+    "preview-native": "preview",
+    "preview-worker": "preview",
+    "parity": "parity",
+    "profile": "profile",
+    "ratchet": "ratchet",
+    "registry": "registry",
+    "install": "installer",
+    "rdf-preflight": "rdf",
+    "codex-native": "terminal",
+    "handoffs": "handoffs"
+  },
+  "workflows": [
+    ".github/workflows/phase-checks.yml",
+    ".github/workflows/release-checks.yml",
+    ".github/workflows/workflow-handoffs.yml",
+    ".github/workflows/prepare-release.yml",
+    ".github/workflows/release-preview.yml",
+    ".github/workflows/release.yml"
+  ],
+  "default_image": "ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8",
+  "pr_smoke_paths": [
+    "crates/**",
+    "src/**",
+    "schemas/**",
+    "plugins/**",
+    "docs/ontology/**",
+    ".github/scripts/**",
+    ".devcontainer/tix-ci/**"
+  ],
+  "rust_cache_mounts": [
+    "~/.cargo/registry",
+    "~/.cargo/git"
+  ]
+}
