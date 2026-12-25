@@ -78,6 +78,7 @@ struct MemStore {
     steps: BTreeMap<String, IntegratorStepState>,
     completed: BTreeMap<String, (u32, String, Option<String>)>,
     attempts: BTreeMap<String, u32>,
+    failures: Vec<String>,
 }
 
 impl IntegratorStateStore for MemStore {
@@ -131,7 +132,8 @@ impl IntegratorStateStore for MemStore {
         Ok(())
     }
 
-    fn record_failure(&mut self, _key: &IntegratorKey, _code: &str, _now: u64) -> CiResult<()> {
+    fn record_failure(&mut self, _key: &IntegratorKey, code: &str, _now: u64) -> CiResult<()> {
+        self.failures.push(code.to_owned());
         Ok(())
     }
 }
@@ -254,13 +256,28 @@ impl IntegratorServerClient for MockServer {
 
 struct MockMerger {
     pr_status: CiStatusReport,
+    changed_files: Vec<String>,
     merge_commit: String,
+    fetch_calls: usize,
     merge_calls: usize,
 }
 
 impl IntegratorMergeClient for MockMerger {
+    fn fetch_base(&mut self, _base: &str) -> CiResult<()> {
+        self.fetch_calls += 1;
+        Ok(())
+    }
+
     fn inspect_pr_head_and_checks(&self, _pr: u32) -> CiResult<CiStatusReport> {
         Ok(self.pr_status.clone())
+    }
+
+    fn inspect_pr_changed_files(&self, _pr: u32) -> CiResult<Vec<String>> {
+        if self.changed_files.is_empty() {
+            Ok(vec!["releases/v1.2.3.md".into()])
+        } else {
+            Ok(self.changed_files.clone())
+        }
     }
 
     fn merge_head_conditional(
@@ -405,7 +422,15 @@ fn happy_path_closeout_verifies_three_party_merges_publishes_unlocks_revokes_and
             "supported": true,
         }),
         receipts: BTreeMap::new(),
-        dependents: vec![json!({ "id": "t-2", "status": "ready", "blocked": false })],
+        dependents: vec![json!({
+            "depth": 1,
+            "kind": "depends_on",
+            "consumer": { "kind": "task", "id": "t-2", "completed": false },
+            "producer": { "kind": "task", "id": "t-1", "completed": true },
+            "via": null,
+            "blocking": false,
+            "milestone": null
+        })],
         closeout_calls: 0,
         invalidate_calls: 0,
         retire_calls: 0,
@@ -418,7 +443,9 @@ fn happy_path_closeout_verifies_three_party_merges_publishes_unlocks_revokes_and
             required_checks: vec!["ci".into()],
             failed_checks: vec![],
         },
+        changed_files: vec![],
         merge_commit: merge.clone(),
+        fetch_calls: 0,
         merge_calls: 0,
     };
     let mut ont = MockOntology { calls: 0 };
@@ -427,6 +454,7 @@ fn happy_path_closeout_verifies_three_party_merges_publishes_unlocks_revokes_and
         cleaned: 0,
     };
 
+    // B1 Option A: Default tick emits RevocationHandoff WITHOUT calling revoke_builder_signer.
     let out = run_detached_integrator_tick(IntegratorTickParams {
         config: &cfg,
         grants: &grants,
@@ -438,6 +466,10 @@ fn happy_path_closeout_verifies_three_party_merges_publishes_unlocks_revokes_and
         ontology: &mut ont,
         cleanup: &mut cleanup,
         now_secs: 1000,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: None,
+        trusted_release_agent_pubkey: None,
+        cancelled: None,
     })
     .unwrap();
     match out {
@@ -446,22 +478,39 @@ fn happy_path_closeout_verifies_three_party_merges_publishes_unlocks_revokes_and
             ontology_published,
             unlocked_dependents,
             builder_revoked,
+            revocation_handoff,
             worktree_cleaned,
             ..
         } => {
             assert_eq!(merge_commit, merge);
             assert!(ontology_published);
             assert_eq!(unlocked_dependents, vec!["t-2"]);
-            assert!(builder_revoked);
+            assert!(!builder_revoked);
+            let h = revocation_handoff.expect("default must emit RevocationHandoff");
+            assert_eq!(h.builder_pubkey, b_pk);
+            assert_eq!(h.task_id, "t-1");
+            assert_eq!(h.closeout_merge_commit.as_deref(), Some(merge.as_str()));
             assert!(worktree_cleaned);
         }
         other => panic!("unexpected: {other:?}"),
     }
+    assert_eq!(
+        merger.fetch_calls, 2,
+        "must fetch before merge and before verify_landing"
+    );
     assert_eq!(merger.merge_calls, 1);
     assert_eq!(ont.calls, 1);
     assert_eq!(server.closeout_calls, 1);
-    assert_eq!(cleanup.revoked, vec![b_pk.clone()]);
+    assert!(
+        cleanup.revoked.is_empty(),
+        "default must not directly revoke builder"
+    );
     assert_eq!(cleanup.cleaned, 1);
+    let saved = store.steps.get("t-1:h-1").unwrap();
+    assert!(saved.merge_recorded);
+    assert!(saved.closed_out);
+    assert!(saved.revocation_requested);
+    assert!(saved.cleaned_up);
 
     // Replay returns Replayed with zero duplicate side effects.
     let out2 = run_detached_integrator_tick(IntegratorTickParams {
@@ -475,6 +524,10 @@ fn happy_path_closeout_verifies_three_party_merges_publishes_unlocks_revokes_and
         ontology: &mut ont,
         cleanup: &mut cleanup,
         now_secs: 1010,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: None,
+        trusted_release_agent_pubkey: None,
+        cancelled: None,
     })
     .unwrap();
     assert!(matches!(out2, IntegratorOutcome::Replayed { .. }));
@@ -553,7 +606,9 @@ fn post_accepted_head_change_invalidates_acceptance_instead_of_merging_or_retiri
             required_checks: vec!["ci".into()],
             failed_checks: vec![],
         },
+        changed_files: vec![],
         merge_commit: "d".repeat(40),
+        fetch_calls: 0,
         merge_calls: 0,
     };
     let mut ont = MockOntology { calls: 0 };
@@ -573,6 +628,10 @@ fn post_accepted_head_change_invalidates_acceptance_instead_of_merging_or_retiri
         ontology: &mut ont,
         cleanup: &mut cleanup,
         now_secs: 1000,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: None,
+        trusted_release_agent_pubkey: None,
+        cancelled: None,
     })
     .unwrap();
     match out {
@@ -631,7 +690,9 @@ fn resume_retire_and_release_notes_flows_execute_cleanly() {
             required_checks: vec!["ci".into()],
             failed_checks: vec![],
         },
+        changed_files: vec![],
         merge_commit: "b".repeat(40),
+        fetch_calls: 0,
         merge_calls: 0,
     };
     let mut ont = MockOntology { calls: 0 };
@@ -667,12 +728,16 @@ fn resume_retire_and_release_notes_flows_execute_cleanly() {
         ontology: &mut ont,
         cleanup: &mut cleanup,
         now_secs: 1000,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: None,
+        trusted_release_agent_pubkey: None,
+        cancelled: None,
     })
     .unwrap();
     assert!(matches!(out, IntegratorOutcome::Resumed { .. }));
     assert_eq!(server.resume_calls, 1);
 
-    // 2. Release-notes PR merge.
+    // 2. Release-notes PR merge (B5: requires trusted enrollment reviewer pubkey).
     let rel_rec = make_record(
         "tixology",
         "epiphytic/tixology",
@@ -696,8 +761,8 @@ fn resume_retire_and_release_notes_flows_execute_cleanly() {
         slot_worktree: None,
         credential_dir: None,
         release_notes_path: Some("releases/v1.2.3.md".into()),
-        release_agent_pubkey: Some(b_pk),
-        reviewer_pubkey: Some(r_pk),
+        release_agent_pubkey: Some(b_pk.clone()),
+        reviewer_pubkey: Some(r_pk.clone()),
         retire_binding: None,
         retire_authorization_operation_id: None,
     };
@@ -712,12 +777,757 @@ fn resume_retire_and_release_notes_flows_execute_cleanly() {
         ontology: &mut ont,
         cleanup: &mut cleanup,
         now_secs: 1000,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: Some(&r_pk),
+        trusted_release_agent_pubkey: Some(&b_pk),
+        cancelled: None,
     })
     .unwrap();
     assert!(matches!(
         rel_out,
-        IntegratorOutcome::ReleaseNotesMerged { .. }
+        IntegratorOutcome::ReleaseNotesMerged {
+            ontology_published: true,
+            ..
+        }
     ));
     assert_eq!(merger.merge_calls, 1);
     assert_eq!(ont.calls, 1);
+}
+
+#[test]
+fn b1_execute_direct_revoke_opt_in_and_b8_retire_resume_after_partial_failure() {
+    let b_pk = tixology_identity::public_key(&format!("{:064x}", 1u8)).unwrap();
+    let r_pk = tixology_identity::public_key(&format!("{:064x}", 2u8)).unwrap();
+    let i_pk = tixology_identity::public_key(&format!("{:064x}", 3u8)).unwrap();
+    let head = "a".repeat(40);
+    let cfg = default_cfg();
+    let grants = default_grants();
+    let mut store = MemStore::default();
+    let mut server = MockServer {
+        review: json!({
+            "task_id": "t-ret",
+            "handoff_operation_id": "h-ret",
+            "owner": b_pk,
+            "reviewer": r_pk,
+            "revision": 1,
+            "artifact_head": head,
+            "state": "accepted",
+            "protocol": "detached-review-v1",
+            "supported": true,
+        }),
+        receipts: BTreeMap::new(),
+        dependents: vec![],
+        closeout_calls: 0,
+        invalidate_calls: 0,
+        retire_calls: 0,
+        resume_calls: 0,
+    };
+    let mut merger = MockMerger {
+        pr_status: CiStatusReport {
+            head: head.clone(),
+            state: CiCheckState::Passed,
+            required_checks: vec!["ci".into()],
+            failed_checks: vec![],
+        },
+        changed_files: vec![],
+        merge_commit: "b".repeat(40),
+        fetch_calls: 0,
+        merge_calls: 0,
+    };
+    let mut ont = MockOntology { calls: 0 };
+
+    struct FlakyCleanup {
+        fail_cleanup: bool,
+        revoked: Vec<String>,
+        cleaned: usize,
+    }
+    impl IntegratorCleanupClient for FlakyCleanup {
+        fn revoke_builder_signer(&mut self, pk: &str) -> CiResult<Value> {
+            self.revoked.push(pk.to_owned());
+            Ok(json!({ "revoked": true }))
+        }
+        fn cleanup_slot_worktree_and_credentials(
+            &mut self,
+            _wt: Option<&Path>,
+            _cd: Option<&Path>,
+        ) -> CiResult<CleanupReceipt> {
+            if self.fail_cleanup {
+                return Err(CiOpsError::new("cleanup_failed", "simulated transient"));
+            }
+            self.cleaned += 1;
+            Ok(CleanupReceipt {
+                builder_pubkey: String::new(),
+                revoked: true,
+                worktree_removed: true,
+                credentials_wiped: true,
+                detail: "ok".into(),
+            })
+        }
+    }
+
+    let item = CloseoutWorkItem {
+        task_id: "t-ret".into(),
+        handoff_operation_id: "h-ret".into(),
+        project: "tixology".into(),
+        repository: "epiphytic/tixology".into(),
+        pr_number: 814,
+        revision: 1,
+        artifact_head: head,
+        signed_review_envelope: vec![],
+        slot_worktree: None,
+        credential_dir: None,
+        release_notes_path: None,
+        release_agent_pubkey: None,
+        reviewer_pubkey: None,
+        retire_binding: Some(json!({ "handoff_operation_id": "h-ret", "reason": "superseded" })),
+        retire_authorization_operation_id: Some("auth-1".into()),
+    };
+
+    // Attempt 1: retire succeeds on server, opt-in direct revoke succeeds, cleanup fails.
+    let mut cleanup = FlakyCleanup {
+        fail_cleanup: true,
+        revoked: vec![],
+        cleaned: 0,
+    };
+    let err = run_detached_integrator_tick(IntegratorTickParams {
+        config: &cfg,
+        grants: &grants,
+        integrator_pubkey: &i_pk,
+        item: &item,
+        store: &mut store,
+        server: &mut server,
+        merger: &mut merger,
+        ontology: &mut ont,
+        cleanup: &mut cleanup,
+        now_secs: 1000,
+        execute_direct_revoke: true,
+        trusted_reviewer_pubkey: None,
+        trusted_release_agent_pubkey: None,
+        cancelled: None,
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "cleanup_failed");
+    assert_eq!(server.retire_calls, 1);
+    assert_eq!(server.review["state"], "retired");
+    assert_eq!(cleanup.revoked, vec![b_pk.clone()]);
+    assert_eq!(store.failures, vec!["cleanup_failed"]); // S4!
+
+    // Attempt 2: server is ALREADY `retired`; retry resumes cleanly from cleanup!
+    cleanup.fail_cleanup = false;
+    let out = run_detached_integrator_tick(IntegratorTickParams {
+        config: &cfg,
+        grants: &grants,
+        integrator_pubkey: &i_pk,
+        item: &item,
+        store: &mut store,
+        server: &mut server,
+        merger: &mut merger,
+        ontology: &mut ont,
+        cleanup: &mut cleanup,
+        now_secs: 1010,
+        execute_direct_revoke: true,
+        trusted_reviewer_pubkey: None,
+        trusted_release_agent_pubkey: None,
+        cancelled: None,
+    })
+    .unwrap();
+    assert!(matches!(
+        out,
+        IntegratorOutcome::Retired {
+            builder_revoked: true,
+            worktree_cleaned: true,
+            revocation_handoff: None,
+            ..
+        }
+    ));
+    assert_eq!(server.retire_calls, 1, "must not replay retire mutation");
+    assert_eq!(cleanup.revoked.len(), 1, "must not double-revoke");
+    assert_eq!(cleanup.cleaned, 1);
+}
+
+#[test]
+fn b2_b3_squash_merge_onto_moved_base_requires_broker_confirmation_and_ancestry() {
+    use std::fs;
+    use std::process::Command;
+    use tixology_ci_ops::detached_integrator::{LocalReadOnlyGitVerifier, MergeBrokerStatus};
+
+    let git = |dir: &Path, args: &[&str]| -> String {
+        let out = Command::new("git")
+            .current_dir(dir)
+            .args([
+                "-c",
+                "user.name=T",
+                "-c",
+                "user.email=t@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let origin = tmp.path().join("origin.git");
+    let work = tmp.path().join("work");
+    let local = tmp.path().join("local");
+    fs::create_dir(&origin).unwrap();
+    git(&origin, &["init", "--bare", "-q", "-b", "main"]);
+    git(
+        tmp.path(),
+        &[
+            "clone",
+            "-q",
+            origin.to_str().unwrap(),
+            work.to_str().unwrap(),
+        ],
+    );
+    fs::write(work.join("base.txt"), "base\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-q", "-m", "base"]);
+    git(&work, &["push", "-q", "origin", "main"]);
+
+    // Clone local verifier repo BEFORE remote advances.
+    git(
+        tmp.path(),
+        &[
+            "clone",
+            "-q",
+            origin.to_str().unwrap(),
+            local.to_str().unwrap(),
+        ],
+    );
+
+    // Create feature branch with artifact_head.
+    git(&work, &["checkout", "-q", "-b", "feat"]);
+    fs::write(work.join("feat.txt"), "feature\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-q", "-m", "feat"]);
+    let artifact_head = git(&work, &["rev-parse", "HEAD"]);
+
+    // Advance main with an unrelated commit AND squash-merge feat onto moved main.
+    git(&work, &["checkout", "-q", "main"]);
+    fs::write(work.join("other.txt"), "other PR landed\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-q", "-m", "other PR"]);
+    fs::write(work.join("feat.txt"), "feature\n").unwrap();
+    git(&work, &["add", "."]);
+    git(&work, &["commit", "-q", "-m", "squash feat"]);
+    let squash_commit = git(&work, &["rev-parse", "HEAD"]);
+    git(&work, &["push", "-q", "origin", "main"]);
+
+    let verifier = LocalReadOnlyGitVerifier { repo_path: local };
+    // Before fetch, local does not know squash_commit.
+    assert!(
+        verifier
+            .verify_landing_with_broker(&artifact_head, &squash_commit, "origin/main", None)
+            .is_err()
+    );
+
+    // After fetch, WITHOUT broker confirmation, moved-base squash fails (different tree, not ancestor).
+    verifier.fetch_base("origin/main").unwrap();
+    assert!(
+        verifier
+            .verify_landing_with_broker(&artifact_head, &squash_commit, "origin/main", None)
+            .is_err()
+    );
+
+    // WITH broker confirmation matching exact head & merge commit, succeeds!
+    let status = MergeBrokerStatus {
+        merged: true,
+        head_sha: artifact_head.clone(),
+        merge_commit: Some(squash_commit.clone()),
+    };
+    let rel = verifier
+        .verify_landing_with_broker(&artifact_head, &squash_commit, "origin/main", Some(&status))
+        .unwrap();
+    assert_eq!(rel, "verified squash merge");
+
+    // Wrong head_sha in broker status must be rejected.
+    let bad = MergeBrokerStatus {
+        merged: true,
+        head_sha: "f".repeat(40),
+        merge_commit: Some(squash_commit.clone()),
+    };
+    assert!(
+        verifier
+            .verify_landing_with_broker(&artifact_head, &squash_commit, "origin/main", Some(&bad))
+            .is_err()
+    );
+}
+
+#[test]
+fn b5_release_notes_rejects_traversal_untrusted_reviewer_and_non_release_files() {
+    use tixology_ci_ops::detached_integrator::is_valid_release_notes_path;
+
+    assert!(is_valid_release_notes_path("releases/v1.2.3.md"));
+    assert!(is_valid_release_notes_path("releases/v0.1.0-rc.1.md"));
+    assert!(!is_valid_release_notes_path(
+        "releases/v/../../src/main.rs.md"
+    ));
+    assert!(!is_valid_release_notes_path("/releases/v1.2.3.md"));
+    assert!(!is_valid_release_notes_path("releases/v1.2.md"));
+    assert!(!is_valid_release_notes_path("releases/v1.2.3/extra.md"));
+    assert!(!is_valid_release_notes_path("src/main.rs"));
+
+    let b_pk = tixology_identity::public_key(&format!("{:064x}", 1u8)).unwrap();
+    let attacker_sec = format!("{:064x}", 9u8);
+    let attacker_pk = tixology_identity::public_key(&attacker_sec).unwrap();
+    let trusted_rev_pk = tixology_identity::public_key(&format!("{:064x}", 2u8)).unwrap();
+    let i_pk = tixology_identity::public_key(&format!("{:064x}", 3u8)).unwrap();
+    let head = "a".repeat(40);
+    let rec = make_record(
+        "tixology",
+        "epiphytic/tixology",
+        815,
+        1,
+        "rel-bad",
+        "t-rel",
+        &head,
+        Verdict::Approved,
+    );
+    let env = sign_review_record_deterministic(&attacker_sec, &rec).unwrap();
+
+    let cfg = default_cfg();
+    let grants = default_grants();
+    let mut store = MemStore::default();
+    let mut server = MockServer {
+        review: json!({}),
+        receipts: BTreeMap::new(),
+        dependents: vec![],
+        closeout_calls: 0,
+        invalidate_calls: 0,
+        retire_calls: 0,
+        resume_calls: 0,
+    };
+    let mut merger = MockMerger {
+        pr_status: CiStatusReport {
+            head: head.clone(),
+            state: CiCheckState::Passed,
+            required_checks: vec!["ci".into()],
+            failed_checks: vec![],
+        },
+        changed_files: vec!["releases/v1.2.3.md".into(), "src/main.rs".into()],
+        merge_commit: "b".repeat(40),
+        fetch_calls: 0,
+        merge_calls: 0,
+    };
+    let mut ont = MockOntology { calls: 0 };
+    let mut cleanup = MockCleanup {
+        revoked: vec![],
+        cleaned: 0,
+    };
+
+    // Traversal path rejected.
+    let bad_path_item = CloseoutWorkItem {
+        task_id: "t-rel".into(),
+        handoff_operation_id: "rel-bad".into(),
+        project: "tixology".into(),
+        repository: "epiphytic/tixology".into(),
+        pr_number: 815,
+        revision: 1,
+        artifact_head: head.clone(),
+        signed_review_envelope: env.clone(),
+        slot_worktree: None,
+        credential_dir: None,
+        release_notes_path: Some("releases/v/../../src/main.rs.md".into()),
+        release_agent_pubkey: Some(b_pk.clone()),
+        reviewer_pubkey: Some(attacker_pk.clone()),
+        retire_binding: None,
+        retire_authorization_operation_id: None,
+    };
+    let err = run_detached_integrator_tick(IntegratorTickParams {
+        config: &cfg,
+        grants: &grants,
+        integrator_pubkey: &i_pk,
+        item: &bad_path_item,
+        store: &mut store,
+        server: &mut server,
+        merger: &mut merger,
+        ontology: &mut ont,
+        cleanup: &mut cleanup,
+        now_secs: 1000,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: Some(&trusted_rev_pk),
+        trusted_release_agent_pubkey: Some(&b_pk),
+        cancelled: None,
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "invalid_release_notes_path");
+
+    // Missing trusted enrollment reviewer rejected.
+    let mut item = bad_path_item.clone();
+    item.release_notes_path = Some("releases/v1.2.3.md".into());
+    let err = run_detached_integrator_tick(IntegratorTickParams {
+        config: &cfg,
+        grants: &grants,
+        integrator_pubkey: &i_pk,
+        item: &item,
+        store: &mut store,
+        server: &mut server,
+        merger: &mut merger,
+        ontology: &mut ont,
+        cleanup: &mut cleanup,
+        now_secs: 1000,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: None,
+        trusted_release_agent_pubkey: None,
+        cancelled: None,
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "missing_enrollment_reviewer");
+
+    // Attacker reviewer mismatched against enrollment rejected.
+    let err = run_detached_integrator_tick(IntegratorTickParams {
+        config: &cfg,
+        grants: &grants,
+        integrator_pubkey: &i_pk,
+        item: &item,
+        store: &mut store,
+        server: &mut server,
+        merger: &mut merger,
+        ontology: &mut ont,
+        cleanup: &mut cleanup,
+        now_secs: 1000,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: Some(&trusted_rev_pk),
+        trusted_release_agent_pubkey: Some(&b_pk),
+        cancelled: None,
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "reviewer_enrollment_mismatch");
+
+    // Non-release file in PR changed files rejected.
+    let rev_sec = format!("{:064x}", 2u8);
+    item.reviewer_pubkey = Some(trusted_rev_pk.clone());
+    item.signed_review_envelope = sign_review_record_deterministic(&rev_sec, &rec).unwrap();
+    let err = run_detached_integrator_tick(IntegratorTickParams {
+        config: &cfg,
+        grants: &grants,
+        integrator_pubkey: &i_pk,
+        item: &item,
+        store: &mut store,
+        server: &mut server,
+        merger: &mut merger,
+        ontology: &mut ont,
+        cleanup: &mut cleanup,
+        now_secs: 1000,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: Some(&trusted_rev_pk),
+        trusted_release_agent_pubkey: Some(&b_pk),
+        cancelled: None,
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "invalid_release_notes_pr");
+    assert_eq!(merger.merge_calls, 0);
+}
+
+#[test]
+fn b7_dependents_check_and_s1_s2_closeout_before_ontology_and_s3_cancel() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let b_pk = tixology_identity::public_key(&format!("{:064x}", 1u8)).unwrap();
+    let r_sec = format!("{:064x}", 2u8);
+    let r_pk = tixology_identity::public_key(&r_sec).unwrap();
+    let i_pk = tixology_identity::public_key(&format!("{:064x}", 3u8)).unwrap();
+    let head = "a".repeat(40);
+    let merge = "b".repeat(40);
+    let rec = make_record(
+        "tixology",
+        "epiphytic/tixology",
+        816,
+        1,
+        "h-ord",
+        "t-ord",
+        &head,
+        Verdict::Approved,
+    );
+    let env = sign_review_record_deterministic(&r_sec, &rec).unwrap();
+    let cfg = default_cfg();
+    let grants = default_grants();
+    let item = CloseoutWorkItem {
+        task_id: "t-ord".into(),
+        handoff_operation_id: "h-ord".into(),
+        project: "tixology".into(),
+        repository: "epiphytic/tixology".into(),
+        pr_number: 816,
+        revision: 1,
+        artifact_head: head.clone(),
+        signed_review_envelope: env,
+        slot_worktree: None,
+        credential_dir: None,
+        release_notes_path: None,
+        release_agent_pubkey: None,
+        reviewer_pubkey: None,
+        retire_binding: None,
+        retire_authorization_operation_id: None,
+    };
+
+    // Order-recording wrappers for S2 (closeout BEFORE ontology) and S1 (waiting -> false).
+    let log = Rc::new(RefCell::new(Vec::<String>::new()));
+    struct OrderedServer {
+        inner: MockServer,
+        log: Rc<RefCell<Vec<String>>>,
+    }
+    impl IntegratorServerClient for OrderedServer {
+        fn poll_queue(&mut self, a: Option<&str>) -> CiResult<Value> {
+            self.inner.poll_queue(a)
+        }
+        fn inspect_detached_review(&self, t: &str) -> CiResult<Value> {
+            self.inner.inspect_detached_review(t)
+        }
+        fn inspect_effective_revision(&self, t: &str) -> CiResult<Value> {
+            self.inner.inspect_effective_revision(t)
+        }
+        fn inspect_task_status(&self, t: &str) -> CiResult<Value> {
+            self.inner.inspect_task_status(t)
+        }
+        fn closeout(&mut self, t: &str, b: &Value) -> CiResult<Value> {
+            self.log.borrow_mut().push("closeout".into());
+            self.inner.closeout(t, b)
+        }
+        fn invalidate_acceptance(&mut self, t: &str, b: &Value) -> CiResult<Value> {
+            self.inner.invalidate_acceptance(t, b)
+        }
+        fn resume(&mut self, t: &str, b: &Value) -> CiResult<Value> {
+            self.inner.resume(t, b)
+        }
+        fn retire(&mut self, t: &str, b: &Value) -> CiResult<Value> {
+            self.inner.retire(t, b)
+        }
+        fn inspect_receipt(&self, t: &str, op: &str) -> CiResult<Value> {
+            self.inner.inspect_receipt(t, op)
+        }
+        fn inspect_dependents(&self, t: &str) -> CiResult<Vec<Value>> {
+            self.inner.inspect_dependents(t)
+        }
+    }
+    struct WaitingOntology {
+        log: Rc<RefCell<Vec<String>>>,
+    }
+    impl IntegratorOntologyClient for WaitingOntology {
+        fn publish_post_merge(&mut self, _mc: &str) -> CiResult<Value> {
+            self.log.borrow_mut().push("ontology".into());
+            Ok(json!({ "reason": "waiting" }))
+        }
+    }
+
+    // B7: Dependent blocked by an UNRELATED open blocker (`producer.id != "t-ord"`) MUST pass!
+    let mut store = MemStore::default();
+    let mut server = OrderedServer {
+        inner: MockServer {
+            review: json!({
+                "task_id": "t-ord",
+                "handoff_operation_id": "h-ord",
+                "owner": b_pk,
+                "reviewer": r_pk,
+                "revision": 1,
+                "artifact_head": head,
+                "state": "accepted",
+                "protocol": "detached-review-v1",
+                "supported": true,
+            }),
+            receipts: BTreeMap::new(),
+            dependents: vec![
+                json!({
+                    "depth": 1,
+                    "kind": "depends_on",
+                    "consumer": { "kind": "task", "id": "t-next", "completed": false },
+                    "producer": { "kind": "task", "id": "t-ord", "completed": true },
+                    "via": null,
+                    "blocking": false,
+                    "milestone": null
+                }),
+                json!({
+                    "depth": 2,
+                    "kind": "depends_on",
+                    "consumer": { "kind": "task", "id": "t-next", "completed": false },
+                    "producer": { "kind": "task", "id": "t-other-open", "completed": false },
+                    "via": null,
+                    "blocking": true,
+                    "milestone": null
+                }),
+            ],
+            closeout_calls: 0,
+            invalidate_calls: 0,
+            retire_calls: 0,
+            resume_calls: 0,
+        },
+        log: log.clone(),
+    };
+    let mut merger = MockMerger {
+        pr_status: CiStatusReport {
+            head: head.clone(),
+            state: CiCheckState::Passed,
+            required_checks: vec!["ci".into()],
+            failed_checks: vec![],
+        },
+        changed_files: vec![],
+        merge_commit: merge,
+        fetch_calls: 0,
+        merge_calls: 0,
+    };
+    let mut ont = WaitingOntology { log: log.clone() };
+    let mut cleanup = MockCleanup {
+        revoked: vec![],
+        cleaned: 0,
+    };
+
+    let out = run_detached_integrator_tick(IntegratorTickParams {
+        config: &cfg,
+        grants: &grants,
+        integrator_pubkey: &i_pk,
+        item: &item,
+        store: &mut store,
+        server: &mut server,
+        merger: &mut merger,
+        ontology: &mut ont,
+        cleanup: &mut cleanup,
+        now_secs: 1000,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: None,
+        trusted_release_agent_pubkey: None,
+        cancelled: None,
+    })
+    .unwrap();
+    match out {
+        IntegratorOutcome::ClosedOut {
+            ontology_published,
+            unlocked_dependents,
+            ..
+        } => {
+            assert!(
+                !ontology_published,
+                "S1: waiting must not report ontology_published=true"
+            );
+            assert_eq!(unlocked_dependents, vec!["t-next"]);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    assert_eq!(
+        *log.borrow(),
+        vec!["closeout", "ontology"],
+        "S2: closeout must run before ontology"
+    );
+
+    // B7: Dependent STILL blocked by THIS completed task MUST fail closeout.
+    let mut store2 = MemStore::default();
+    server.inner.review["state"] = json!("accepted");
+    server.inner.dependents = vec![json!({
+        "depth": 1,
+        "kind": "depends_on",
+        "consumer": { "kind": "task", "id": "t-next", "completed": false },
+        "producer": { "kind": "task", "id": "t-ord", "completed": true },
+        "via": null,
+        "blocking": true,
+        "milestone": null
+    })];
+    let err = run_detached_integrator_tick(IntegratorTickParams {
+        config: &cfg,
+        grants: &grants,
+        integrator_pubkey: &i_pk,
+        item: &item,
+        store: &mut store2,
+        server: &mut server,
+        merger: &mut merger,
+        ontology: &mut ont,
+        cleanup: &mut cleanup,
+        now_secs: 1010,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: None,
+        trusted_release_agent_pubkey: None,
+        cancelled: None,
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "downstream_still_blocked");
+    assert_eq!(store2.failures, vec!["downstream_still_blocked"]);
+
+    // S3: Cancellation before merge aborts cleanly and records failure.
+    let mut store3 = MemStore::default();
+    server.inner.review["state"] = json!("accepted");
+    server.inner.dependents = vec![];
+    let mut cancel_now = || true;
+    let err = run_detached_integrator_tick(IntegratorTickParams {
+        config: &cfg,
+        grants: &grants,
+        integrator_pubkey: &i_pk,
+        item: &item,
+        store: &mut store3,
+        server: &mut server,
+        merger: &mut merger,
+        ontology: &mut ont,
+        cleanup: &mut cleanup,
+        now_secs: 1020,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: None,
+        trusted_release_agent_pubkey: None,
+        cancelled: Some(&mut cancel_now),
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "cancelled");
+    assert_eq!(store3.failures, vec!["cancelled"]);
+}
+
+#[test]
+fn b9_cleanup_refuses_uncontained_symlink_wrong_mode_and_unmarked_dirs() {
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    use tixology_ci_ops::detached_integrator::remove_ephemeral_credential_dir;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let repo_root = tmp.path().join("repo");
+    let cleanup_root = tmp.path().join("slots");
+    let unrelated = tmp.path().join("unrelated");
+    fs::create_dir(&repo_root).unwrap();
+    fs::create_dir(&cleanup_root).unwrap();
+    fs::create_dir(&unrelated).unwrap();
+    fs::set_permissions(&unrelated, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(unrelated.join("identity.json"), "{}").unwrap();
+
+    // Missing cleanup_root refused.
+    assert!(remove_ephemeral_credential_dir(&unrelated, None, &repo_root).is_err());
+    // cleanup_root == "/" refused.
+    assert!(remove_ephemeral_credential_dir(&unrelated, Some(Path::new("/")), &repo_root).is_err());
+    // cleanup_root == repo_root refused.
+    assert!(remove_ephemeral_credential_dir(&unrelated, Some(&repo_root), &repo_root).is_err());
+    // Outside cleanup_root refused.
+    assert!(remove_ephemeral_credential_dir(&unrelated, Some(&cleanup_root), &repo_root).is_err());
+    assert!(unrelated.exists(), "unrelated dir must never be deleted");
+
+    // Wrong mode (0755) refused.
+    let bad_mode = cleanup_root.join("slot-bad-mode");
+    fs::create_dir(&bad_mode).unwrap();
+    fs::set_permissions(&bad_mode, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(bad_mode.join("identity.json"), "{}").unwrap();
+    assert!(remove_ephemeral_credential_dir(&bad_mode, Some(&cleanup_root), &repo_root).is_err());
+    assert!(bad_mode.exists());
+
+    // Missing slot marker refused.
+    let no_marker = cleanup_root.join("slot-no-marker");
+    fs::create_dir(&no_marker).unwrap();
+    fs::set_permissions(&no_marker, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(no_marker.join("other.txt"), "keep").unwrap();
+    assert!(remove_ephemeral_credential_dir(&no_marker, Some(&cleanup_root), &repo_root).is_err());
+    assert!(no_marker.exists());
+
+    // Symlink refused.
+    let link = cleanup_root.join("slot-link");
+    symlink(&unrelated, &link).unwrap();
+    assert!(remove_ephemeral_credential_dir(&link, Some(&cleanup_root), &repo_root).is_err());
+    assert!(unrelated.exists());
+
+    // Valid owned 0700 dir with identity.json strictly inside cleanup_root succeeds.
+    let valid = cleanup_root.join("slot-valid");
+    fs::create_dir(&valid).unwrap();
+    fs::set_permissions(&valid, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(valid.join("identity.json"), "{}").unwrap();
+    assert!(remove_ephemeral_credential_dir(&valid, Some(&cleanup_root), &repo_root).unwrap());
+    assert!(!valid.exists());
 }

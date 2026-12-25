@@ -1,9 +1,8 @@
-//! End-to-end AAF-03 boundary & live-server integration test verifying:
+//! Live-server AAF-03 boundary integration test verifying:
 //! - Strict 3-party cryptographic separation (builder != reviewer != integrator)
 //! - Detached-review queue filtering for integrator (`WRITE`, `owner != self && reviewer != self`)
 //! - `invalidate-acceptance` server transition keeping `task_open = 1` and `reviewer` populated
-//! - Live Rust `tix` ontology batch coordinator checks (no Python invoked)
-//! - Closeout receipt verification and downstream dependent unlock
+//! - Closeout receipt verification and `POST /graph/dependencies` downstream dependent unlock
 
 mod common;
 

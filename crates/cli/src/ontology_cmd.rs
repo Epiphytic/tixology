@@ -176,9 +176,6 @@ impl OntologyCommand {
                     |last, cur_tip| {
                         if let Some(ref precomputed) = pending_override {
                             Ok((precomputed.clone(), *phase_boundary))
-                        } else if batch_mode == BatchMode::Status {
-                            publish::git_pending_ontology_changes(repo, last, cur_tip)
-                                .or_else(|_| Ok((Vec::new(), *phase_boundary)))
                         } else {
                             let (changes, git_boundary) =
                                 publish::git_pending_ontology_changes(repo, last, cur_tip)?;

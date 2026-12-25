@@ -245,3 +245,43 @@ fn assemble_pending_and_publish_revision_sources_idempotently() {
             .unwrap_err();
     assert_eq!(err2.code, "readback_mismatch");
 }
+
+#[test]
+fn s8_is_pack_limit_overflow_requires_exit_2_and_exact_pattern() {
+    use tixology_ontology_ops::publish::is_pack_limit_overflow;
+
+    // Exact exit 2 + PACK_LIMIT lines must match.
+    assert!(is_pack_limit_overflow(
+        2,
+        b"tix: Turtle document exceeds 1024 distinct blank nodes\n"
+    ));
+    assert!(is_pack_limit_overflow(
+        2,
+        b"tix: RDF packing v1 exceeds 1280 parts\n"
+    ));
+    assert!(is_pack_limit_overflow(
+        2,
+        b"tix: RDF emitted statement 42 exceeds 8192 encoded bytes\n"
+    ));
+
+    // Wrong exit code must NEVER match.
+    assert!(!is_pack_limit_overflow(
+        1,
+        b"tix: RDF packing v1 exceeds 1280 parts\n"
+    ));
+    assert!(!is_pack_limit_overflow(
+        0,
+        b"tix: RDF packing v1 exceeds 1280 parts\n"
+    ));
+
+    // Generic rate-limit / exceeded stderr must NEVER match.
+    assert!(!is_pack_limit_overflow(
+        2,
+        b"tix: HTTP 429 rate limit exceeded\n"
+    ));
+    assert!(!is_pack_limit_overflow(2, b"request limit reached\n"));
+    assert!(!is_pack_limit_overflow(
+        2,
+        b"prefix tix: RDF packing v1 exceeds 1280 parts\n"
+    ));
+}

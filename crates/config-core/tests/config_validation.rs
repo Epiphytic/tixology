@@ -1329,3 +1329,18 @@ merge_strategy = "fast-forward"
             .any(|d| d.code == "invalid_merge_strategy")
     );
 }
+
+#[test]
+fn schema_json_defaults_listener_enabled_to_false_for_review_fix_and_detached_integrator() {
+    let raw = include_str!("../../../schemas/central-config/v1/schema.json");
+    let schema: serde_json::Value = serde_json::from_str(raw).expect("valid schema.json");
+    for listener in ["review_fix", "detached_integrator"] {
+        let default = &schema["properties"]["listeners"]["properties"][listener]["properties"]["enabled"]
+            ["default"];
+        assert_eq!(
+            default,
+            &serde_json::Value::Bool(false),
+            "listeners.{listener}.enabled schema default must be false to match Rust defaults"
+        );
+    }
+}

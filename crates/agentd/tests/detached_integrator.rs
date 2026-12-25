@@ -99,9 +99,16 @@ fn integrator_ledger_persists_step_checkpoints_and_replays_idempotently() {
     // Save merge checkpoint, simulate failure before closeout, then re-reserve.
     let cp = StepCheckpoints {
         merged_commit: Some("b".repeat(40)),
+        merge_recorded: true,
         ontology_published: true,
         closeout_operation_id: Some("cls-1".into()),
+        closed_out: false,
+        disposition_applied: false,
+        disposition_operation_id: None,
+        revocation_requested: true,
+        revocation_handoff_operation_id: Some("rev-hnd-1".into()),
         revocation_recorded: false,
+        cleaned_up: false,
         cleanup_recorded: false,
     };
     ledger.update_checkpoints(&key, cp.clone(), 105).unwrap();

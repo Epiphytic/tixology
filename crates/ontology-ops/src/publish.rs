@@ -1229,6 +1229,39 @@ impl SubprocessStageImporter {
     }
 }
 
+/// Match Python `PACK_LIMIT` verbatim for `tix import turtle --preflight` exit code 2.
+pub fn is_pack_limit_overflow(status: i32, stderr: &[u8]) -> bool {
+    if status != 2 {
+        return false;
+    }
+    let text = String::from_utf8_lossy(stderr);
+    text.lines().any(|line| {
+        let Some(rest) = line.strip_prefix("tix: ") else {
+            return false;
+        };
+        if let Some(mid) = rest.strip_prefix("Turtle document exceeds ")
+            && let Some(digits) = mid.strip_suffix(" distinct blank nodes")
+        {
+            return !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+        }
+        if let Some(mid) = rest.strip_prefix("RDF packing v1 exceeds ")
+            && let Some(digits) = mid.strip_suffix(" parts")
+        {
+            return !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+        }
+        if let Some(mid) = rest.strip_prefix("RDF emitted statement ")
+            && let Some((stmt_idx, tail)) = mid.split_once(" exceeds ")
+            && let Some(encoded_bytes) = tail.strip_suffix(" encoded bytes")
+        {
+            return !stmt_idx.is_empty()
+                && stmt_idx.bytes().all(|b| b.is_ascii_digit())
+                && !encoded_bytes.is_empty()
+                && encoded_bytes.bytes().all(|b| b.is_ascii_digit());
+        }
+        false
+    })
+}
+
 impl StageImportDriver for SubprocessStageImporter {
     fn preflight(
         &mut self,
@@ -1261,11 +1294,8 @@ impl StageImportDriver for SubprocessStageImporter {
             ));
         }
         if out.status != 0 {
-            if allow_overflow {
-                let stderr = String::from_utf8_lossy(&out.stderr);
-                if stderr.contains("limit") || stderr.contains("exceed") {
-                    return Ok(None);
-                }
+            if allow_overflow && is_pack_limit_overflow(out.status, &out.stderr) {
+                return Ok(None);
             }
             return Err(OntologyOpsError::new(
                 "subprocess_failed",

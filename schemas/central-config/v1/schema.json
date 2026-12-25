@@ -315,7 +315,7 @@
           "additionalProperties": false,
           "required": ["enabled", "harness", "placement", "signer_ref"],
           "properties": {
-            "enabled": { "type": "boolean", "default": true },
+            "enabled": { "type": "boolean", "default": false },
             "harness": { "$ref": "#/$defs/harnessId", "default": "codex" },
             "placement": { "$ref": "#/$defs/placementTarget", "default": "local" },
             "signer_ref": { "$ref": "#/$defs/secretRef", "default": "secret://roles/review-fixer" },
@@ -347,7 +347,7 @@
           "additionalProperties": false,
           "required": ["enabled", "placement", "signer_ref"],
           "properties": {
-            "enabled": { "type": "boolean", "default": true },
+            "enabled": { "type": "boolean", "default": false },
             "placement": { "$ref": "#/$defs/placementTarget", "default": "local" },
             "signer_ref": { "$ref": "#/$defs/secretRef", "default": "secret://roles/detached-integrator" },
             "max_slots": { "type": "integer", "minimum": 1, "maximum": 64 },

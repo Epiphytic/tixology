@@ -569,10 +569,10 @@ pub fn verify_disposable_git_workspace(
     let src_canon = source_repo
         .canonicalize()
         .map_err(|_| CiOpsError::new("refused", "source repo path cannot be canonicalized"))?;
-    if ws_canon == src_canon {
+    if ws_canon == src_canon || ws_canon.starts_with(&src_canon) {
         return Err(CiOpsError::new(
             "non_disposable_checkout",
-            "reviewer must run in a disposable checkout distinct from the source/builder repository",
+            "reviewer must run in a disposable checkout distinct from and outside the source/builder repository",
         ));
     }
     let sym = run_git_query(&ws_canon, &["symbolic-ref", "-q", "HEAD"]);
@@ -605,12 +605,34 @@ impl DisposableReviewCheckout {
         let src_canon = source_repo
             .canonicalize()
             .map_err(|_| CiOpsError::new("refused", "source repo path cannot be canonicalized"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+            if !scratch_root.exists() {
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(scratch_root)
+                    .map_err(|_| {
+                        CiOpsError::new("io_error", "cannot create disposable review scratch root")
+                    })?;
+                let _ =
+                    std::fs::set_permissions(scratch_root, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+        #[cfg(not(unix))]
         std::fs::create_dir_all(scratch_root).map_err(|_| {
             CiOpsError::new("io_error", "cannot create disposable review scratch root")
         })?;
         let root_canon = scratch_root
             .canonicalize()
             .map_err(|_| CiOpsError::new("io_error", "cannot canonicalize scratch root"))?;
+        if root_canon == src_canon || root_canon.starts_with(&src_canon) {
+            return Err(CiOpsError::new(
+                "non_disposable_checkout",
+                "disposable review scratch root must not be inside the source/builder repository",
+            ));
+        }
         let unique = format!("tix-disposable-review-{}", uuid::Uuid::new_v4().simple());
         let wt_path = root_canon.join(unique);
         let mut env = minimal_env();
@@ -2227,7 +2249,7 @@ fn compute_git_diff_bytes(repo: &Path, base: &str, head: &str) -> CiResult<Vec<u
     let mut env = minimal_env();
     env.insert("GIT_NO_REPLACE_OBJECTS".to_owned(), "1".to_owned());
     env.insert("GIT_GRAFT_FILE".to_owned(), "/dev/null".to_owned());
-    let range = format!("{base}..{head}");
+    let range = format!("{base}...{head}");
     let args = vec!["diff".to_owned(), "--no-color".to_owned(), range];
     let opts = ProcessOptions {
         cwd: Some(repo),
@@ -2372,9 +2394,13 @@ pub fn run_detached_review_tick(
         ));
     }
 
+    // B6: Fresh per-attempt operation_id so post-expiry re-acquisition receives a
+    // fresh review_generation instead of replaying an expired lease receipt.
+    let attempt_nonce = uuid::Uuid::new_v4().simple().to_string();
     let acq_op = format!(
-        "dr-acq-{}",
-        &sha256_hex(format!("{task_id}:{handoff_op}:{reviewer_hex}").as_bytes())[..24]
+        "dr-acq-{}-{}",
+        &sha256_hex(format!("{task_id}:{handoff_op}:{reviewer_hex}").as_bytes())[..16],
+        &attempt_nonce[..16]
     );
     let acquired = params.server.acquire(
         &task_id,

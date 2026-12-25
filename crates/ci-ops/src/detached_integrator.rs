@@ -16,6 +16,8 @@
 //!   4. Governed terminal `retire` (requiring independent `retire-authorization` and verified
 //!      replacement) and accepted `releases/vX.Y.Z.md` PR merges (`Check::PrReview`).
 
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::{
     collections::BTreeMap,
     fs,
@@ -243,13 +245,47 @@ pub struct IntegratorStepState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_commit: Option<String>,
     #[serde(default)]
+    pub merge_recorded: bool,
+    #[serde(default)]
     pub ontology_published: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closeout_operation_id: Option<String>,
     #[serde(default)]
+    pub closed_out: bool,
+    #[serde(default)]
+    pub disposition_applied: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disposition_operation_id: Option<String>,
+    #[serde(default)]
+    pub revocation_requested: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocation_handoff_operation_id: Option<String>,
+    #[serde(default)]
     pub revocation_recorded: bool,
     #[serde(default)]
+    pub cleaned_up: bool,
+    #[serde(default)]
     pub cleanup_recorded: bool,
+}
+
+/// Structured revocation handoff emitted for the builder's original issuer
+/// (`AAF-05` Fleet Orchestrator) under strict issuer-custody (`B1` Option A).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RevocationHandoff {
+    pub builder_pubkey: String,
+    pub task_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closeout_merge_commit: Option<String>,
+    pub handoff_operation_id: String,
+}
+
+/// Merge broker confirmation used to verify squash merges onto a moved base (`B3`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MergeBrokerStatus {
+    pub merged: bool,
+    pub head_sha: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_commit: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -314,19 +350,49 @@ pub trait IntegratorServerClient {
 }
 
 pub trait IntegratorMergeClient {
+    fn fetch_base(&mut self, _base_branch: &str) -> CiResult<()> {
+        Ok(())
+    }
     fn inspect_pr_head_and_checks(&self, pr_number: u32) -> CiResult<CiStatusReport>;
+    fn inspect_pr_changed_files(&self, _pr_number: u32) -> CiResult<Vec<String>> {
+        Err(CiOpsError::new(
+            "changed_files_unavailable",
+            "merge client does not implement PR changed-file inspection",
+        ))
+    }
+    fn inspect_merge_status(&self, _pr_number: u32) -> CiResult<Option<MergeBrokerStatus>> {
+        Ok(None)
+    }
     fn merge_head_conditional(
         &mut self,
         pr_number: u32,
         match_head_commit: &str,
         strategy: &str,
     ) -> CiResult<String>;
+    fn merge_head_conditional_with_status(
+        &mut self,
+        pr_number: u32,
+        match_head_commit: &str,
+        strategy: &str,
+    ) -> CiResult<(String, Option<MergeBrokerStatus>)> {
+        let mc = self.merge_head_conditional(pr_number, match_head_commit, strategy)?;
+        Ok((mc, None))
+    }
     fn verify_merge_on_base(
         &self,
         artifact_head: &str,
         merge_commit: &str,
         base_branch: &str,
     ) -> CiResult<String>;
+    fn verify_merge_on_base_with_broker(
+        &self,
+        artifact_head: &str,
+        merge_commit: &str,
+        base_branch: &str,
+        _broker: Option<&MergeBrokerStatus>,
+    ) -> CiResult<String> {
+        self.verify_merge_on_base(artifact_head, merge_commit, base_branch)
+    }
 }
 
 pub trait IntegratorOntologyClient {
@@ -387,11 +453,45 @@ impl LocalReadOnlyGitVerifier {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
     }
 
+    pub fn fetch_base(&self, base_branch: &str) -> CiResult<()> {
+        if is_sha1_hex(base_branch) {
+            return Ok(());
+        }
+        if !is_valid_git_ref(base_branch) {
+            return Err(CiOpsError::new(
+                "invalid_config",
+                "base_branch must be a safe git ref",
+            ));
+        }
+        let (remote, branch) = if let Some(rest) = base_branch.strip_prefix("refs/remotes/") {
+            rest.split_once('/').ok_or_else(|| {
+                CiOpsError::new("invalid_config", "invalid refs/remotes/ base_branch")
+            })?
+        } else if let Some((r, b)) = base_branch.split_once('/') {
+            (r, b)
+        } else {
+            return Ok(());
+        };
+        let refspec = format!("refs/heads/{branch}:refs/remotes/{remote}/{branch}");
+        self.git(&["fetch", "--no-tags", "--", remote, &refspec])?;
+        Ok(())
+    }
+
     pub fn verify_landing(
         &self,
         artifact_head: &str,
         merge_commit: &str,
         base_branch: &str,
+    ) -> CiResult<String> {
+        self.verify_landing_with_broker(artifact_head, merge_commit, base_branch, None)
+    }
+
+    pub fn verify_landing_with_broker(
+        &self,
+        artifact_head: &str,
+        merge_commit: &str,
+        base_branch: &str,
+        broker: Option<&MergeBrokerStatus>,
     ) -> CiResult<String> {
         if !is_sha1_hex(artifact_head) || !is_sha1_hex(merge_commit) {
             return Err(CiOpsError::new(
@@ -425,14 +525,18 @@ impl LocalReadOnlyGitVerifier {
                 "merge_commit is not contained in base_branch",
             ));
         }
-        // artifact_head must match merge_commit by exact tree equality (squash merge) or ancestry.
-        let art_tree = self.git(&[
+        // artifact_head must match merge_commit by exact tree equality (squash merge),
+        // ancestry (merge/fast-forward), OR verified broker confirmation for squash onto moved base (B3).
+        let art_tree_res = self.git(&[
             "rev-parse",
             "--verify",
             &format!("{artifact_head}^{{tree}}"),
-        ])?;
-        let mrg_tree = self.git(&["rev-parse", "--verify", &format!("{merge_commit}^{{tree}}")])?;
-        if art_tree == mrg_tree {
+        ]);
+        let mrg_tree_res =
+            self.git(&["rev-parse", "--verify", &format!("{merge_commit}^{{tree}}")]);
+        if let (Ok(art_tree), Ok(mrg_tree)) = (art_tree_res, mrg_tree_res)
+            && art_tree == mrg_tree
+        {
             return Ok("identical tree".to_owned());
         }
         if self
@@ -441,19 +545,151 @@ impl LocalReadOnlyGitVerifier {
         {
             return Ok("ancestor".to_owned());
         }
+        if let Some(status) = broker
+            && status.merged
+            && status.head_sha == artifact_head
+            && status.merge_commit.as_deref() == Some(merge_commit)
+        {
+            return Ok("verified squash merge".to_owned());
+        }
         Err(CiOpsError::new(
             "landing_verification_failed",
-            "artifact_head is neither an ancestor of nor tree-identical to merge_commit",
+            "artifact_head is neither an ancestor of, tree-identical to, nor broker-confirmed squash merge at merge_commit",
         ))
     }
 }
 
 pub type RevokeFn = Box<dyn FnMut(&str) -> CiResult<Value>>;
 
+const SLOT_MARKER_FILES: &[&str] = &["identity.json", "receipt.json", ".tix-slot-marker"];
+
+/// Strictly validate and remove an ephemeral slot credential directory (`B9`).
+/// Requires an explicit `cleanup_root` (not `/`, not `repo_root`, not `$HOME`),
+/// rejects symlinks, verifies current-user ownership and `0700` mode, enforces
+/// strict canonical containment inside `cleanup_root`, and requires a known slot
+/// marker file directly inside the directory before calling `remove_dir_all`.
+pub fn remove_ephemeral_credential_dir(
+    cd: &Path,
+    cleanup_root: Option<&Path>,
+    repo_root: &Path,
+) -> CiResult<bool> {
+    let cd_meta = match fs::symlink_metadata(cd) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => {
+            return Err(CiOpsError::new(
+                "cleanup_refused",
+                "cannot inspect credential_dir metadata",
+            ));
+        }
+    };
+    if cd_meta.file_type().is_symlink() || !cd_meta.is_dir() {
+        return Err(CiOpsError::new(
+            "cleanup_refused",
+            "credential_dir must be a real directory, not a symlink",
+        ));
+    }
+    let root = cleanup_root.ok_or_else(|| {
+        CiOpsError::new(
+            "cleanup_refused",
+            "explicit --cleanup-root is required before removing credential_dir",
+        )
+    })?;
+    if root.as_os_str().is_empty() {
+        return Err(CiOpsError::new(
+            "cleanup_refused",
+            "cleanup_root must not be empty",
+        ));
+    }
+    let root_meta = fs::symlink_metadata(root).map_err(|_| {
+        CiOpsError::new(
+            "cleanup_refused",
+            "cleanup_root does not exist or cannot be inspected",
+        )
+    })?;
+    if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
+        return Err(CiOpsError::new(
+            "cleanup_refused",
+            "cleanup_root must be a real directory, not a symlink",
+        ));
+    }
+    let root_canon = root
+        .canonicalize()
+        .map_err(|_| CiOpsError::new("cleanup_refused", "cannot canonicalize cleanup_root"))?;
+    if root_canon == Path::new("/") {
+        return Err(CiOpsError::new(
+            "cleanup_refused",
+            "cleanup_root must not be '/'",
+        ));
+    }
+    if let Ok(repo_canon) = repo_root.canonicalize()
+        && root_canon == repo_canon
+    {
+        return Err(CiOpsError::new(
+            "cleanup_refused",
+            "cleanup_root must not equal repo_root",
+        ));
+    }
+    if let Ok(home_str) = std::env::var("HOME")
+        && !home_str.is_empty()
+        && let Ok(home_canon) = PathBuf::from(home_str).canonicalize()
+        && root_canon == home_canon
+    {
+        return Err(CiOpsError::new(
+            "cleanup_refused",
+            "cleanup_root must not equal $HOME",
+        ));
+    }
+    let cd_canon = cd
+        .canonicalize()
+        .map_err(|_| CiOpsError::new("cleanup_refused", "cannot canonicalize credential_dir"))?;
+    if cd_canon == root_canon || !cd_canon.starts_with(&root_canon) {
+        return Err(CiOpsError::new(
+            "cleanup_refused",
+            "credential_dir must be strictly contained inside cleanup_root",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        let current_uid = unsafe { libc::geteuid() };
+        if cd_meta.uid() != current_uid {
+            return Err(CiOpsError::new(
+                "cleanup_refused",
+                "credential_dir must be owned by the current user",
+            ));
+        }
+        if cd_meta.mode() & 0o7777 != 0o700 {
+            return Err(CiOpsError::new(
+                "cleanup_refused",
+                "credential_dir must have mode 0700",
+            ));
+        }
+    }
+    let has_marker = SLOT_MARKER_FILES.iter().any(|name| {
+        let p = cd_canon.join(name);
+        fs::symlink_metadata(&p).is_ok_and(|m| m.is_file() && !m.file_type().is_symlink())
+    });
+    if !has_marker {
+        return Err(CiOpsError::new(
+            "cleanup_refused",
+            "credential_dir is missing required slot marker file (identity.json, receipt.json, or .tix-slot-marker)",
+        ));
+    }
+    fs::remove_dir_all(&cd_canon).map_err(|_| {
+        CiOpsError::new(
+            "cleanup_failed",
+            "failed to remove ephemeral credential dir",
+        )
+    })?;
+    Ok(true)
+}
+
 /// Real local slot worktree & ephemeral credential directory cleanup helper.
-/// Refuses to remove dirty worktrees (preserving uncommitted changes).
+/// Refuses to remove dirty worktrees (preserving uncommitted changes) and
+/// enforces strict containment on `credential_dir` cleanup (`B9`).
 pub struct LocalSlotCleanupClient {
     pub repo_root: PathBuf,
+    pub cleanup_root: Option<PathBuf>,
     pub revoke_fn: RevokeFn,
 }
 
@@ -529,14 +765,8 @@ impl IntegratorCleanupClient for LocalSlotCleanupClient {
         }
 
         if let Some(cd) = credential_dir
-            && cd.exists()
+            && remove_ephemeral_credential_dir(cd, self.cleanup_root.as_deref(), &self.repo_root)?
         {
-            fs::remove_dir_all(cd).map_err(|_| {
-                CiOpsError::new(
-                    "cleanup_failed",
-                    "failed to remove ephemeral credential dir",
-                )
-            })?;
             creds_wiped = true;
             notes.push("credentials_wiped");
         }
@@ -595,6 +825,8 @@ pub enum IntegratorOutcome {
         ontology_published: bool,
         unlocked_dependents: Vec<String>,
         builder_revoked: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revocation_handoff: Option<RevocationHandoff>,
         worktree_cleaned: bool,
     },
     AcceptanceInvalidated {
@@ -616,6 +848,8 @@ pub enum IntegratorOutcome {
         handoff_operation_id: String,
         retire_operation_id: String,
         builder_revoked: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revocation_handoff: Option<RevocationHandoff>,
         worktree_cleaned: bool,
     },
     ReleaseNotesMerged {
@@ -642,6 +876,107 @@ pub struct IntegratorTickParams<'a> {
     pub ontology: &'a mut dyn IntegratorOntologyClient,
     pub cleanup: &'a mut dyn IntegratorCleanupClient,
     pub now_secs: u64,
+    /// When `false` (default, B1 Option A), emit a durable `RevocationHandoff`
+    /// for the builder's original issuer instead of calling `tix subagent revoke`.
+    /// When `true` (`--execute-revoke`), invoke direct revocation under the issuer identity.
+    pub execute_direct_revoke: bool,
+    /// Trusted reviewer pubkey sourced from `--enrollment` (mandatory for release-notes flow, B5).
+    pub trusted_reviewer_pubkey: Option<&'a str>,
+    /// Optional trusted release-agent pubkey sourced from `--enrollment` (B5).
+    pub trusted_release_agent_pubkey: Option<&'a str>,
+    /// Optional cancellation callback wired to `SignalCancelGuard` (S3).
+    pub cancelled: Option<&'a mut dyn FnMut() -> bool>,
+}
+
+/// Strict validator matching `^releases/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\.md$` (`B5`).
+/// Rejects path traversal (`..`), empty segments, absolute paths, and extra directories.
+pub fn is_valid_release_notes_path(path: &str) -> bool {
+    if path.contains("..") || path.contains('\\') {
+        return false;
+    }
+    let Some(rest) = path.strip_prefix("releases/v") else {
+        return false;
+    };
+    let Some(ver) = rest.strip_suffix(".md") else {
+        return false;
+    };
+    if ver.contains('/') {
+        return false;
+    }
+    let (core, pre) = match ver.split_once('-') {
+        Some((c, p)) => (c, Some(p)),
+        None => (ver, None),
+    };
+    let mut parts = core.split('.');
+    let Some(maj) = parts.next() else {
+        return false;
+    };
+    let Some(min) = parts.next() else {
+        return false;
+    };
+    let Some(pat) = parts.next() else {
+        return false;
+    };
+    if parts.next().is_some() {
+        return false;
+    }
+    let is_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !is_digits(maj) || !is_digits(min) || !is_digits(pat) {
+        return false;
+    }
+    if let Some(p) = pre
+        && (p.is_empty()
+            || !p
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-'))
+    {
+        return false;
+    }
+    true
+}
+
+fn check_cancelled(cancelled: &mut Option<&mut dyn FnMut() -> bool>, stage: &str) -> CiResult<()> {
+    if let Some(cb) = cancelled.as_mut()
+        && cb()
+    {
+        return Err(CiOpsError::new(
+            "cancelled",
+            format!("integrator tick cancelled before {stage}"),
+        ));
+    }
+    Ok(())
+}
+
+/// Reusable delivery-prep bridge invoking AAF-02's `run_approved_delivery_prep` (`S5`).
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_approved_delivery_for_integrator(
+    ctx: &crate::review_fix::ReviewFixContext,
+    item: &crate::review_fix::ReviewFixWorkItem,
+    verdict_sha: &str,
+    attempt: u32,
+    key: &crate::review_fix::RetryAttemptKey,
+    wt_mgr: &dyn crate::review_fix::WorktreeManager,
+    ontology: &dyn crate::review_fix::OntologyReconciler,
+    verifier: &dyn crate::review_fix::VerificationRunner,
+    broker: &dyn crate::review_fix::PrBrokerClient,
+    handoff: &dyn crate::review_fix::ReviewHandoffClient,
+    retries: &dyn crate::review_fix::RetryStateStore,
+    cancelled: &mut dyn FnMut() -> bool,
+) -> CiResult<crate::review_fix::ReviewFixOutcome> {
+    crate::review_fix::run_approved_delivery_prep(
+        ctx,
+        item,
+        verdict_sha,
+        attempt,
+        key,
+        wt_mgr,
+        ontology,
+        verifier,
+        broker,
+        handoff,
+        retries,
+        cancelled,
+    )
 }
 
 fn verify_approved_review_envelope(
@@ -687,33 +1022,117 @@ fn verify_dependents_unlocked(
     server: &dyn IntegratorServerClient,
     task_id: &str,
 ) -> CiResult<Vec<String>> {
-    let deps = server.inspect_dependents(task_id)?;
+    let rows = server.inspect_dependents(task_id)?;
     let mut unlocked = Vec::new();
-    for dep in deps {
-        let id = dep["id"]
-            .as_str()
-            .or_else(|| dep["task_id"].as_str())
-            .unwrap_or("")
-            .to_owned();
-        if id.is_empty() {
-            continue;
-        }
-        let blocked = dep["blocked"].as_bool().unwrap_or(false);
-        let status = dep["status"].as_str().unwrap_or("");
-        if blocked || status == "blocked" {
+    for row in rows {
+        // Real `POST /graph/dependencies` row schema (`B7`):
+        // only flag unlock failure when a `depends_on` edge whose `producer.id == task_id`
+        // remains `blocking == true` (ignoring dependents blocked by unrelated open tasks).
+        if let Some(kind) = row.get("kind").and_then(Value::as_str) {
+            if kind != "depends_on" {
+                continue;
+            }
+            let producer_id = row
+                .get("producer")
+                .and_then(|p| p.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if producer_id != task_id {
+                continue;
+            }
+            let consumer_id = row
+                .get("consumer")
+                .and_then(|c| c.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            if consumer_id.is_empty() {
+                continue;
+            }
+            if row
+                .get("blocking")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+            {
+                return Err(CiOpsError::new(
+                    "downstream_still_blocked",
+                    format!(
+                        "dependent ticket '{consumer_id}' remains blocked by completed task '{task_id}'"
+                    ),
+                ));
+            }
+            unlocked.push(consumer_id);
+        } else {
             return Err(CiOpsError::new(
-                "downstream_still_blocked",
-                format!("dependent ticket '{id}' remains blocked after closeout"),
+                "invalid_graph_response",
+                "dependency row missing POST /graph/dependencies 'kind' field",
             ));
         }
-        unlocked.push(id);
     }
     Ok(unlocked)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn handle_builder_revocation(
+    config: &ResolvedDetachedIntegratorConfig,
+    execute_direct_revoke: bool,
+    owner_hex: &str,
+    task_id: &str,
+    handoff_op: &str,
+    merge_commit: Option<&str>,
+    key: &IntegratorKey,
+    steps: &mut IntegratorStepState,
+    store: &mut dyn IntegratorStateStore,
+    cleanup: &mut dyn IntegratorCleanupClient,
+    now_secs: u64,
+) -> CiResult<(bool, Option<RevocationHandoff>)> {
+    if !config.revoke_builder_on_closeout {
+        return Ok((false, None));
+    }
+    if execute_direct_revoke {
+        let mut revoked = steps.revocation_recorded;
+        if !revoked {
+            let _ = cleanup.revoke_builder_signer(owner_hex)?;
+            revoked = true;
+            steps.revocation_recorded = true;
+            store.save_steps(key, steps, now_secs)?;
+        }
+        return Ok((revoked, None));
+    }
+    // B1 Option A: keep strict issuer custody; record durable revocation_requested
+    // checkpoint and emit structured RevocationHandoff for AAF-05 original issuer.
+    let handoff_id = steps
+        .revocation_handoff_operation_id
+        .clone()
+        .unwrap_or_else(|| {
+            format!(
+                "rev-hnd-{}",
+                &sha256_hex(format!("{task_id}:{handoff_op}:{owner_hex}").as_bytes())[..24]
+            )
+        });
+    if !steps.revocation_requested || steps.revocation_handoff_operation_id.is_none() {
+        steps.revocation_requested = true;
+        steps.revocation_handoff_operation_id = Some(handoff_id.clone());
+        store.save_steps(key, steps, now_secs)?;
+    }
+    Ok((
+        false,
+        Some(RevocationHandoff {
+            builder_pubkey: owner_hex.to_owned(),
+            task_id: task_id.to_owned(),
+            closeout_merge_commit: merge_commit.map(str::to_owned),
+            handoff_operation_id: handoff_id,
+        }),
+    ))
+}
+
+fn check_ontology_published(ont_val: &Value) -> bool {
+    ont_val.get("reason").and_then(Value::as_str) == Some("published")
+}
+
 /// Execute one deterministic, crash-safe Detached-Review Integrator tick.
 pub fn run_detached_integrator_tick(
-    params: IntegratorTickParams<'_>,
+    mut params: IntegratorTickParams<'_>,
 ) -> CiResult<IntegratorOutcome> {
     validate_integrator_grant_boundary(params.grants)?;
     let integrator_bytes =
@@ -732,75 +1151,212 @@ pub fn run_detached_integrator_tick(
         ));
     }
 
-    // Flow 4: Accepted releases/vX.Y.Z.md PR integration item (Check::PrReview).
-    if let Some(ref rel_path) = item.release_notes_path {
-        if !rel_path.starts_with("releases/v") || !rel_path.ends_with(".md") {
-            return Err(CiOpsError::new(
-                "invalid_input",
-                "release_notes_path must match releases/v*.md",
-            ));
-        }
-        let release_agent = item
-            .release_agent_pubkey
-            .as_deref()
-            .ok_or_else(|| CiOpsError::new("missing_pubkey", "release_agent_pubkey required"))?;
-        let reviewer = item
-            .reviewer_pubkey
-            .as_deref()
-            .ok_or_else(|| CiOpsError::new("missing_pubkey", "reviewer_pubkey required"))?;
-        let (_ra, rev_bytes, _int) =
-            verify_three_party_separation(release_agent, reviewer, params.integrator_pubkey)?;
-        let rev_hex = hex::encode(rev_bytes);
-        verify_approved_review_envelope(
-            &item.signed_review_envelope,
-            &rev_hex,
-            item,
-            &item.task_id,
-        )?;
-        let pr_status = params.merger.inspect_pr_head_and_checks(item.pr_number)?;
-        if pr_status.head != item.artifact_head {
-            return Err(CiOpsError::new(
-                "stale_pr_head",
-                "release-notes PR head does not match reviewed artifact_head",
-            ));
-        }
-        if pr_status.required_checks.is_empty() || pr_status.state != CiCheckState::Passed {
-            return Ok(IntegratorOutcome::BlockedOnCi {
-                pr_number: item.pr_number,
-                head: pr_status.head,
-                state: pr_status.state,
-                failed_checks: pr_status.failed_checks,
-            });
-        }
-        let merge_commit = params.merger.merge_head_conditional(
-            item.pr_number,
-            &item.artifact_head,
-            &params.config.merge_strategy,
-        )?;
-        let _rel = params.merger.verify_merge_on_base(
-            &item.artifact_head,
-            &merge_commit,
-            &params.config.base_branch,
-        )?;
-        let ont_published = if params.config.publish_ontology_on_merge {
-            let _ = params.ontology.publish_post_merge(&merge_commit)?;
-            true
-        } else {
-            false
-        };
-        return Ok(IntegratorOutcome::ReleaseNotesMerged {
-            pr_number: item.pr_number,
-            merge_commit,
-            ontology_published: ont_published,
-        });
-    }
-
     let key = IntegratorKey {
         task_id: item.task_id.clone(),
         handoff_operation_id: item.handoff_operation_id.clone(),
         artifact_head: item.artifact_head.clone(),
         revision: item.revision,
     };
+
+    // Flow 4: Hardened releases/vX.Y.Z.md PR integration item (Check::PrReview, B5).
+    if let Some(ref rel_path) = item.release_notes_path {
+        if !is_valid_release_notes_path(rel_path) {
+            return Err(CiOpsError::new(
+                "invalid_release_notes_path",
+                "release_notes_path must strictly match ^releases/v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?\\.md$",
+            ));
+        }
+        // B5: reviewer pubkey MUST come from trusted --enrollment, NEVER from the work item alone.
+        let trusted_reviewer = params.trusted_reviewer_pubkey.ok_or_else(|| {
+            CiOpsError::new(
+                "missing_enrollment_reviewer",
+                "release-notes merge requires trusted reviewer pubkey from --enrollment",
+            )
+        })?;
+        let trusted_rev_bytes = decode_canonical_bip340_pubkey(trusted_reviewer).map_err(|_| {
+            CiOpsError::new(
+                "invalid_pubkey",
+                "trusted enrollment reviewer pubkey invalid",
+            )
+        })?;
+        if let Some(ref item_rev) = item.reviewer_pubkey {
+            let item_rev_bytes = decode_canonical_bip340_pubkey(item_rev).map_err(|_| {
+                CiOpsError::new("invalid_pubkey", "work item reviewer_pubkey invalid")
+            })?;
+            if item_rev_bytes != trusted_rev_bytes {
+                return Err(CiOpsError::new(
+                    "reviewer_enrollment_mismatch",
+                    "work item reviewer_pubkey does not match trusted enrollment reviewer",
+                ));
+            }
+        }
+        let release_agent = item
+            .release_agent_pubkey
+            .as_deref()
+            .or(params.trusted_release_agent_pubkey)
+            .ok_or_else(|| CiOpsError::new("missing_pubkey", "release_agent_pubkey required"))?;
+        if let Some(trusted_ra) = params.trusted_release_agent_pubkey {
+            let ra_bytes = decode_canonical_bip340_pubkey(release_agent)
+                .map_err(|_| CiOpsError::new("invalid_pubkey", "release_agent_pubkey invalid"))?;
+            let trusted_ra_bytes = decode_canonical_bip340_pubkey(trusted_ra).map_err(|_| {
+                CiOpsError::new("invalid_pubkey", "trusted release_agent pubkey invalid")
+            })?;
+            if ra_bytes != trusted_ra_bytes {
+                return Err(CiOpsError::new(
+                    "release_agent_enrollment_mismatch",
+                    "release_agent_pubkey does not match trusted enrollment",
+                ));
+            }
+        }
+        let (_ra, rev_bytes, _int) = verify_three_party_separation(
+            release_agent,
+            trusted_reviewer,
+            params.integrator_pubkey,
+        )?;
+        let rev_hex = hex::encode(rev_bytes);
+
+        let (attempt, mut steps) = match params.store.reserve(&key, params.now_secs)? {
+            IntegratorReservation::AlreadyCompleted {
+                attempt,
+                action,
+                merge_commit,
+            } => {
+                return Ok(IntegratorOutcome::Replayed {
+                    attempt,
+                    previous_action: action,
+                    merge_commit,
+                });
+            }
+            IntegratorReservation::InFlight { attempt } => {
+                return Err(CiOpsError::new(
+                    "in_flight",
+                    format!("integration attempt {attempt} is already in flight"),
+                ));
+            }
+            IntegratorReservation::RetryCapExceeded {
+                attempts_used,
+                max_retries,
+            } => {
+                return Err(CiOpsError::new(
+                    "retry_cap_exceeded",
+                    format!(
+                        "task {} exceeded retry cap ({attempts_used}/{max_retries})",
+                        item.task_id
+                    ),
+                ));
+            }
+            IntegratorReservation::Reserved { attempt, steps } => (attempt, steps),
+        };
+        let _ = attempt;
+
+        let mut released = false;
+        let res: CiResult<IntegratorOutcome> = (|| {
+            verify_approved_review_envelope(
+                &item.signed_review_envelope,
+                &rev_hex,
+                item,
+                &item.task_id,
+            )?;
+            // B5: Verify EVERY changed file in the PR strictly matches the release-notes regex.
+            let changed_files = params.merger.inspect_pr_changed_files(item.pr_number)?;
+            if changed_files.is_empty() {
+                return Err(CiOpsError::new(
+                    "invalid_release_notes_pr",
+                    "release-notes PR reports no changed files",
+                ));
+            }
+            if !changed_files.iter().any(|f| f == rel_path) {
+                return Err(CiOpsError::new(
+                    "invalid_release_notes_pr",
+                    "release-notes PR changed files do not contain declared release_notes_path",
+                ));
+            }
+            for path in &changed_files {
+                if !is_valid_release_notes_path(path) {
+                    return Err(CiOpsError::new(
+                        "invalid_release_notes_pr",
+                        format!("release-notes PR contains non-release-notes file '{path}'"),
+                    ));
+                }
+            }
+            let merge_commit = if let Some(ref existing) = steps.merged_commit {
+                params.merger.fetch_base(&params.config.base_branch)?;
+                let broker_status = params.merger.inspect_merge_status(item.pr_number)?;
+                let _ = params.merger.verify_merge_on_base_with_broker(
+                    &item.artifact_head,
+                    existing,
+                    &params.config.base_branch,
+                    broker_status.as_ref(),
+                )?;
+                existing.clone()
+            } else {
+                params.merger.fetch_base(&params.config.base_branch)?;
+                let pr_status = params.merger.inspect_pr_head_and_checks(item.pr_number)?;
+                if pr_status.head != item.artifact_head {
+                    return Err(CiOpsError::new(
+                        "stale_pr_head",
+                        "release-notes PR head does not match reviewed artifact_head",
+                    ));
+                }
+                if pr_status.required_checks.is_empty() || pr_status.state != CiCheckState::Passed {
+                    let _ = params.store.release_in_flight(&key, params.now_secs);
+                    released = true;
+                    return Ok(IntegratorOutcome::BlockedOnCi {
+                        pr_number: item.pr_number,
+                        head: pr_status.head,
+                        state: pr_status.state,
+                        failed_checks: pr_status.failed_checks,
+                    });
+                }
+                check_cancelled(&mut params.cancelled, "release-notes merge")?;
+                let (merged, broker_status) = params.merger.merge_head_conditional_with_status(
+                    item.pr_number,
+                    &item.artifact_head,
+                    &params.config.merge_strategy,
+                )?;
+                steps.merged_commit = Some(merged.clone());
+                steps.merge_recorded = true;
+                params.store.save_steps(&key, &steps, params.now_secs)?;
+                params.merger.fetch_base(&params.config.base_branch)?;
+                let _ = params.merger.verify_merge_on_base_with_broker(
+                    &item.artifact_head,
+                    &merged,
+                    &params.config.base_branch,
+                    broker_status.as_ref(),
+                )?;
+                merged
+            };
+            let mut ont_published = steps.ontology_published;
+            if params.config.publish_ontology_on_merge && !ont_published {
+                let ont_val = params.ontology.publish_post_merge(&merge_commit)?;
+                if check_ontology_published(&ont_val) {
+                    ont_published = true;
+                    steps.ontology_published = true;
+                    params.store.save_steps(&key, &steps, params.now_secs)?;
+                }
+            }
+            params.store.complete(
+                &key,
+                "release_notes_merged",
+                Some(merge_commit.clone()),
+                &format!("Merged release notes PR #{} ({rel_path})", item.pr_number),
+                params.now_secs,
+            )?;
+            Ok(IntegratorOutcome::ReleaseNotesMerged {
+                pr_number: item.pr_number,
+                merge_commit,
+                ontology_published: ont_published,
+            })
+        })();
+        if let Err(ref err) = res
+            && !released
+        {
+            let _ = params
+                .store
+                .record_failure(&key, &err.code, params.now_secs);
+        }
+        return res;
+    }
 
     let (attempt, mut steps) = match params.store.reserve(&key, params.now_secs)? {
         IntegratorReservation::AlreadyCompleted {
@@ -836,278 +1392,223 @@ pub fn run_detached_integrator_tick(
     };
     let _ = attempt;
 
-    let current = match params.server.inspect_detached_review(&item.task_id) {
-        Ok(c) => c,
-        Err(err) => {
-            let _ = params
-                .store
-                .record_failure(&key, &err.code, params.now_secs);
-            return Err(err);
-        }
-    };
+    // S4: Wrap entire post-reserve execution so EVERY error calls `record_failure`
+    // and never leaves the ledger stranded `in_flight`.
+    let mut released_for_ci = false;
+    let body_res: CiResult<IntegratorOutcome> = (|| {
+        let current = params.server.inspect_detached_review(&item.task_id)?;
 
-    if current["protocol"] != "detached-review-v1" || current["supported"] != true {
-        let _ = params
-            .store
-            .record_failure(&key, "unsupported_protocol", params.now_secs);
-        return Err(CiOpsError::new(
-            "unsupported_protocol",
-            "expected supported detached-review-v1 handoff",
-        ));
-    }
-    if current["handoff_operation_id"] != item.handoff_operation_id
-        || current["revision"] != item.revision
-    {
-        let _ = params
-            .store
-            .record_failure(&key, "stale_handoff", params.now_secs);
-        return Err(CiOpsError::new(
-            "stale_handoff",
-            "detached review handoff_operation_id or revision no longer matches work item",
-        ));
-    }
-
-    let state = current["state"].as_str().unwrap_or("");
-
-    // Flow 3: Held detached-review resume (when next_owner == integrator).
-    if state == "held" {
-        let next_owner = current["next_owner"].as_str().unwrap_or("");
-        let next_bytes = decode_canonical_bip340_pubkey(next_owner).map_err(|_| {
-            let _ = params
-                .store
-                .record_failure(&key, "invalid_pubkey", params.now_secs);
-            CiOpsError::new("invalid_pubkey", "hold next_owner is not a valid pubkey")
-        })?;
-        if next_bytes != integrator_bytes {
-            let _ = params
-                .store
-                .record_failure(&key, "not_hold_owner", params.now_secs);
+        if current["protocol"] != "detached-review-v1" || current["supported"] != true {
             return Err(CiOpsError::new(
-                "not_hold_owner",
-                "integrator does not match held detached review next_owner",
+                "unsupported_protocol",
+                "expected supported detached-review-v1 handoff",
             ));
         }
-        let resume_op = format!(
-            "int-res-{}",
-            &sha256_hex(
-                format!(
-                    "{}:{}:{integrator_hex}",
-                    item.task_id, item.handoff_operation_id
-                )
-                .as_bytes()
-            )[..24]
-        );
-        let body = json!({
-            "handoff_operation_id": item.handoff_operation_id,
-            "operation_id": resume_op,
-            "evidence": format!("Detached-Review Integrator resumed hold {}", item.handoff_operation_id),
-        });
-        params.server.resume(&item.task_id, &body)?;
-        let receipt = params.server.inspect_receipt(&item.task_id, &resume_op)?;
-        if receipt["state"] != "requeued" || receipt["requeue_reason"] != "resumed" {
-            let _ = params
-                .store
-                .record_failure(&key, "receipt_mismatch", params.now_secs);
-            return Err(CiOpsError::new(
-                "receipt_mismatch",
-                "resume receipt did not confirm requeued/resumed state",
-            ));
-        }
-        params.store.complete(
-            &key,
-            "resumed",
-            None,
-            "Resumed held detached review",
-            params.now_secs,
-        )?;
-        return Ok(IntegratorOutcome::Resumed {
-            task_id: item.task_id.clone(),
-            handoff_operation_id: item.handoff_operation_id.clone(),
-            resume_operation_id: resume_op,
-            requeue_reason: "resumed".to_owned(),
-        });
-    }
-
-    // All remaining flows require accepted (or completed-for-resume) + strict 3-party separation.
-    let owner = current["owner"].as_str().unwrap_or("");
-    let reviewer = current["reviewer"].as_str().unwrap_or("");
-    let (owner_bytes, reviewer_bytes, _) =
-        verify_three_party_separation(owner, reviewer, params.integrator_pubkey).inspect_err(
-            |err| {
-                let _ = params
-                    .store
-                    .record_failure(&key, &err.code, params.now_secs);
-            },
-        )?;
-    let owner_hex = hex::encode(owner_bytes);
-    let reviewer_hex = hex::encode(reviewer_bytes);
-
-    if current["artifact_head"] != item.artifact_head {
-        let _ = params
-            .store
-            .record_failure(&key, "stale_artifact_head", params.now_secs);
-        return Err(CiOpsError::new(
-            "stale_artifact_head",
-            "detached review artifact_head does not match work item",
-        ));
-    }
-
-    // Flow 3b: Governed terminal retirement (retire).
-    if let (Some(binding), Some(auth_op)) = (
-        item.retire_binding.as_ref(),
-        item.retire_authorization_operation_id.as_deref(),
-    ) {
-        if state != "accepted" {
-            let _ = params
-                .store
-                .record_failure(&key, "invalid_state", params.now_secs);
-            return Err(CiOpsError::new(
-                "invalid_state",
-                "governed retire requires accepted detached review state",
-            ));
-        }
-        let retire_op = format!(
-            "int-ret-{}",
-            &sha256_hex(
-                format!("{}:{}:{auth_op}", item.task_id, item.handoff_operation_id).as_bytes()
-            )[..24]
-        );
-        let mut body = binding.clone();
-        body["operation_id"] = json!(retire_op);
-        body["authorization_operation_id"] = json!(auth_op);
-        params.server.retire(&item.task_id, &body)?;
-        let receipt = params.server.inspect_receipt(&item.task_id, &retire_op)?;
-        if receipt["state"] != "retired" || receipt["authorization"]["operation_id"] != auth_op {
-            let _ = params
-                .store
-                .record_failure(&key, "receipt_mismatch", params.now_secs);
-            return Err(CiOpsError::new(
-                "receipt_mismatch",
-                "retire receipt failed verification",
-            ));
-        }
-        let mut builder_revoked = steps.revocation_recorded;
-        if params.config.revoke_builder_on_closeout && !builder_revoked {
-            let _ = params.cleanup.revoke_builder_signer(&owner_hex)?;
-            builder_revoked = true;
-            steps.revocation_recorded = true;
-            params.store.save_steps(&key, &steps, params.now_secs)?;
-        }
-        let mut worktree_cleaned = steps.cleanup_recorded;
-        if !worktree_cleaned {
-            let _ = params.cleanup.cleanup_slot_worktree_and_credentials(
-                item.slot_worktree.as_deref(),
-                item.credential_dir.as_deref(),
-            )?;
-            worktree_cleaned = true;
-            steps.cleanup_recorded = true;
-            params.store.save_steps(&key, &steps, params.now_secs)?;
-        }
-        params.store.complete(
-            &key,
-            "retired",
-            None,
-            "Retired accepted detached handoff",
-            params.now_secs,
-        )?;
-        return Ok(IntegratorOutcome::Retired {
-            task_id: item.task_id.clone(),
-            handoff_operation_id: item.handoff_operation_id.clone(),
-            retire_operation_id: retire_op,
-            builder_revoked,
-            worktree_cleaned,
-        });
-    }
-
-    // Flow 1 & 2: Accepted detached-review closeout (or post-accepted head-change invalidation).
-    if !matches!(state, "accepted" | "completed") {
-        let _ = params
-            .store
-            .record_failure(&key, "invalid_state", params.now_secs);
-        return Err(CiOpsError::new(
-            "invalid_state",
-            format!("expected accepted detached review state, got '{state}'"),
-        ));
-    }
-
-    // Verify cryptographic signed independent ReviewRecord receipt.
-    verify_approved_review_envelope(
-        &item.signed_review_envelope,
-        &reviewer_hex,
-        item,
-        &item.task_id,
-    )
-    .inspect_err(|err| {
-        let _ = params
-            .store
-            .record_failure(&key, &err.code, params.now_secs);
-    })?;
-
-    if state == "accepted" {
-        let effective = params.server.inspect_effective_revision(&item.task_id)?;
-        if effective["revision"] != item.revision
-            || effective["task"]["id"] != item.task_id
-            || effective.get("completion").is_none_or(|c| !c.is_null())
+        if current["handoff_operation_id"] != item.handoff_operation_id
+            || current["revision"] != item.revision
         {
-            let _ = params
-                .store
-                .record_failure(&key, "stale_revision", params.now_secs);
             return Err(CiOpsError::new(
-                "stale_revision",
-                "effective work revision changed or task is already completed",
+                "stale_handoff",
+                "detached review handoff_operation_id or revision no longer matches work item",
             ));
         }
-    }
 
-    // Check PR head & required CI status (skip merge if durable ledger already recorded merge_commit).
-    let (merge_commit, landing_relation) = if let Some(ref existing_merge) = steps.merged_commit {
-        let rel = params.merger.verify_merge_on_base(
-            &item.artifact_head,
-            existing_merge,
-            &params.config.base_branch,
-        )?;
-        (existing_merge.clone(), rel)
-    } else {
-        let pr_status = params.merger.inspect_pr_head_and_checks(item.pr_number)?;
-        if pr_status.head != item.artifact_head {
-            // Post-accepted head change (e.g., rebase or ontology edit):
-            // NEVER call retire; call invalidate_acceptance_and_requeue keeping task_open = 1!
-            let inv_op = format!(
-                "int-inv-{}",
-                &sha256_hex(
-                    format!(
-                        "{}:{}:{}:{}",
-                        item.task_id, item.handoff_operation_id, item.artifact_head, pr_status.head
-                    )
-                    .as_bytes()
-                )[..24]
-            );
-            let inv_body = json!({
-                "handoff_operation_id": item.handoff_operation_id,
-                "operation_id": inv_op,
-                "artifact_head": item.artifact_head,
-                "observed_head": pr_status.head,
-                "evidence": format!(
-                    "PR #{} head moved from {} to {} after acceptance; requeuing for fresh review",
-                    item.pr_number, item.artifact_head, pr_status.head
-                ),
+        let state = current["state"].as_str().unwrap_or("");
+
+        // Flow 3: Held detached-review resume (when next_owner == integrator).
+        if state == "held"
+            || (steps
+                .disposition_operation_id
+                .as_deref()
+                .is_some_and(|op| op.starts_with("int-res-"))
+                && state == "requeued")
+        {
+            let resume_op = steps.disposition_operation_id.clone().unwrap_or_else(|| {
+                format!(
+                    "int-res-{}",
+                    &sha256_hex(
+                        format!(
+                            "{}:{}:{integrator_hex}",
+                            item.task_id, item.handoff_operation_id
+                        )
+                        .as_bytes()
+                    )[..24]
+                )
             });
-            params
-                .server
-                .invalidate_acceptance(&item.task_id, &inv_body)?;
+            if !steps.disposition_applied {
+                if state == "held" {
+                    let next_owner = current["next_owner"].as_str().unwrap_or("");
+                    let next_bytes = decode_canonical_bip340_pubkey(next_owner).map_err(|_| {
+                        CiOpsError::new("invalid_pubkey", "hold next_owner is not a valid pubkey")
+                    })?;
+                    if next_bytes != integrator_bytes {
+                        return Err(CiOpsError::new(
+                            "not_hold_owner",
+                            "integrator does not match held detached review next_owner",
+                        ));
+                    }
+                    check_cancelled(&mut params.cancelled, "resume")?;
+                    steps.disposition_operation_id = Some(resume_op.clone());
+                    params.store.save_steps(&key, &steps, params.now_secs)?;
+                    let body = json!({
+                        "handoff_operation_id": item.handoff_operation_id,
+                        "operation_id": resume_op,
+                        "evidence": format!("Detached-Review Integrator resumed hold {}", item.handoff_operation_id),
+                    });
+                    params.server.resume(&item.task_id, &body)?;
+                }
+                let receipt = params.server.inspect_receipt(&item.task_id, &resume_op)?;
+                if receipt["state"] != "requeued" || receipt["requeue_reason"] != "resumed" {
+                    return Err(CiOpsError::new(
+                        "receipt_mismatch",
+                        "resume receipt did not confirm requeued/resumed state",
+                    ));
+                }
+                steps.disposition_applied = true;
+                params.store.save_steps(&key, &steps, params.now_secs)?;
+            }
+            params.store.complete(
+                &key,
+                "resumed",
+                None,
+                "Resumed held detached review",
+                params.now_secs,
+            )?;
+            return Ok(IntegratorOutcome::Resumed {
+                task_id: item.task_id.clone(),
+                handoff_operation_id: item.handoff_operation_id.clone(),
+                resume_operation_id: resume_op,
+                requeue_reason: "resumed".to_owned(),
+            });
+        }
+
+        // All remaining flows require strict canonical 3-party separation.
+        let owner = current["owner"].as_str().unwrap_or("");
+        let reviewer = current["reviewer"].as_str().unwrap_or("");
+        let (owner_bytes, reviewer_bytes, _) =
+            verify_three_party_separation(owner, reviewer, params.integrator_pubkey)?;
+        let owner_hex = hex::encode(owner_bytes);
+        let reviewer_hex = hex::encode(reviewer_bytes);
+
+        if current["artifact_head"] != item.artifact_head {
+            return Err(CiOpsError::new(
+                "stale_artifact_head",
+                "detached review artifact_head does not match work item",
+            ));
+        }
+
+        // Flow 3b: Governed terminal retirement (retire) with granular checkpoints (B8).
+        if let (Some(binding), Some(auth_op)) = (
+            item.retire_binding.as_ref(),
+            item.retire_authorization_operation_id.as_deref(),
+        ) {
+            let retire_op = steps.disposition_operation_id.clone().unwrap_or_else(|| {
+                format!(
+                    "int-ret-{}",
+                    &sha256_hex(
+                        format!("{}:{}:{auth_op}", item.task_id, item.handoff_operation_id)
+                            .as_bytes()
+                    )[..24]
+                )
+            });
+            if !steps.disposition_applied {
+                if state != "retired" {
+                    if state != "accepted" {
+                        return Err(CiOpsError::new(
+                            "invalid_state",
+                            "governed retire requires accepted detached review state",
+                        ));
+                    }
+                    check_cancelled(&mut params.cancelled, "retire")?;
+                    steps.disposition_operation_id = Some(retire_op.clone());
+                    params.store.save_steps(&key, &steps, params.now_secs)?;
+                    let mut body = binding.clone();
+                    body["operation_id"] = json!(retire_op);
+                    body["authorization_operation_id"] = json!(auth_op);
+                    params.server.retire(&item.task_id, &body)?;
+                }
+                let receipt = params.server.inspect_receipt(&item.task_id, &retire_op)?;
+                if receipt["state"] != "retired"
+                    || receipt["authorization"]["operation_id"] != auth_op
+                {
+                    return Err(CiOpsError::new(
+                        "receipt_mismatch",
+                        "retire receipt failed verification",
+                    ));
+                }
+                steps.disposition_applied = true;
+                steps.disposition_operation_id = Some(retire_op.clone());
+                params.store.save_steps(&key, &steps, params.now_secs)?;
+            }
+            let (builder_revoked, revocation_handoff) = handle_builder_revocation(
+                params.config,
+                params.execute_direct_revoke,
+                &owner_hex,
+                &item.task_id,
+                &item.handoff_operation_id,
+                None,
+                &key,
+                &mut steps,
+                params.store,
+                params.cleanup,
+                params.now_secs,
+            )?;
+            let mut worktree_cleaned = steps.cleaned_up || steps.cleanup_recorded;
+            if !worktree_cleaned {
+                let _ = params.cleanup.cleanup_slot_worktree_and_credentials(
+                    item.slot_worktree.as_deref(),
+                    item.credential_dir.as_deref(),
+                )?;
+                worktree_cleaned = true;
+                steps.cleaned_up = true;
+                steps.cleanup_recorded = true;
+                params.store.save_steps(&key, &steps, params.now_secs)?;
+            }
+            params.store.complete(
+                &key,
+                "retired",
+                None,
+                "Retired accepted detached handoff",
+                params.now_secs,
+            )?;
+            return Ok(IntegratorOutcome::Retired {
+                task_id: item.task_id.clone(),
+                handoff_operation_id: item.handoff_operation_id.clone(),
+                retire_operation_id: retire_op,
+                builder_revoked,
+                revocation_handoff,
+                worktree_cleaned,
+            });
+        }
+
+        // B8 recovery for invalidate-acceptance if server already transitioned to `requeued`.
+        if state == "requeued"
+            && (steps.disposition_applied
+                || steps
+                    .disposition_operation_id
+                    .as_deref()
+                    .is_some_and(|op| op.starts_with("int-inv-")))
+        {
+            let inv_op = steps
+                .disposition_operation_id
+                .clone()
+                .ok_or_else(|| CiOpsError::new("receipt_mismatch", "missing invalidation op id"))?;
             let receipt = params.server.inspect_receipt(&item.task_id, &inv_op)?;
             if receipt["state"] != "requeued"
                 || receipt["requeue_reason"] != "acceptance_invalidated"
                 || !receipt["reviewer"].is_string()
             {
-                let _ = params
-                    .store
-                    .record_failure(&key, "receipt_mismatch", params.now_secs);
                 return Err(CiOpsError::new(
                     "receipt_mismatch",
                     "invalidate-acceptance receipt failed verification",
                 ));
             }
+            let observed_head = receipt["observed_head"]
+                .as_str()
+                .unwrap_or(&item.artifact_head)
+                .to_owned();
+            steps.disposition_applied = true;
+            params.store.save_steps(&key, &steps, params.now_secs)?;
             params.store.complete(
                 &key,
                 "acceptance_invalidated",
@@ -1120,137 +1621,277 @@ pub fn run_detached_integrator_tick(
                 handoff_operation_id: item.handoff_operation_id.clone(),
                 invalidation_operation_id: inv_op,
                 accepted_head: item.artifact_head.clone(),
-                observed_head: pr_status.head,
+                observed_head,
                 requeue_reason: "acceptance_invalidated".to_owned(),
             });
         }
-        if pr_status.required_checks.is_empty() || pr_status.state != CiCheckState::Passed {
-            // Release reservation without consuming a retry on transient CI wait.
-            let _ = params.store.release_in_flight(&key, params.now_secs);
-            return Ok(IntegratorOutcome::BlockedOnCi {
-                pr_number: item.pr_number,
-                head: pr_status.head,
-                state: pr_status.state,
-                failed_checks: pr_status.failed_checks,
-            });
+
+        // Flow 1 & 2: Accepted detached-review closeout (or post-accepted head-change invalidation).
+        if !matches!(state, "accepted" | "completed") {
+            return Err(CiOpsError::new(
+                "invalid_state",
+                format!("expected accepted detached review state, got '{state}'"),
+            ));
         }
-        let merged = params.merger.merge_head_conditional(
-            item.pr_number,
-            &item.artifact_head,
-            &params.config.merge_strategy,
-        )?;
-        // Persist merge_commit immediately so a crash after merge never re-merges.
-        steps.merged_commit = Some(merged.clone());
-        params.store.save_steps(&key, &steps, params.now_secs)?;
-        let rel = params.merger.verify_merge_on_base(
-            &item.artifact_head,
-            &merged,
-            &params.config.base_branch,
-        )?;
-        (merged, rel)
-    };
 
-    // Post-merge Dev ontology batch publication.
-    let mut ont_published = steps.ontology_published;
-    if params.config.publish_ontology_on_merge && !ont_published {
-        let _ = params.ontology.publish_post_merge(&merge_commit)?;
-        ont_published = true;
-        steps.ontology_published = true;
-        params.store.save_steps(&key, &steps, params.now_secs)?;
-    }
+        // Verify cryptographic signed independent ReviewRecord receipt.
+        verify_approved_review_envelope(
+            &item.signed_review_envelope,
+            &reviewer_hex,
+            item,
+            &item.task_id,
+        )?;
 
-    // Idempotent closeout with deterministic operation_id and signed receipt readback.
-    let closeout_op = steps.closeout_operation_id.clone().unwrap_or_else(|| {
-        format!(
-            "int-cls-{}",
-            &sha256_hex(
-                format!(
-                    "{}:{}:{}:{}:{}",
-                    item.task_id,
-                    item.handoff_operation_id,
-                    item.revision,
-                    item.artifact_head,
-                    merge_commit
-                )
-                .as_bytes()
-            )[..24]
-        )
-    });
-    if steps.closeout_operation_id.is_none() {
-        steps.closeout_operation_id = Some(closeout_op.clone());
-        params.store.save_steps(&key, &steps, params.now_secs)?;
-    }
-    let closeout_evidence = format!(
-        "Detached-Review Integrator verified {} at {} ({landing_relation}) on {}",
-        item.artifact_head, merge_commit, params.config.base_branch
-    );
-    if state != "completed" {
-        let closeout_body = json!({
-            "handoff_operation_id": item.handoff_operation_id,
-            "operation_id": closeout_op,
-            "artifact_head": item.artifact_head,
-            "merge_commit": merge_commit,
-            "evidence": closeout_evidence,
+        if state == "accepted" && !steps.closed_out {
+            let effective = params.server.inspect_effective_revision(&item.task_id)?;
+            if effective["revision"] != item.revision
+                || effective["task"]["id"] != item.task_id
+                || effective.get("completion").is_none_or(|c| !c.is_null())
+            {
+                return Err(CiOpsError::new(
+                    "stale_revision",
+                    "effective work revision changed or task is already completed",
+                ));
+            }
+        }
+
+        // Check PR head & required CI status; fetch before merge and before verify_landing (B2, B3).
+        let (merge_commit, landing_relation) = if let Some(ref existing_merge) = steps.merged_commit
+        {
+            params.merger.fetch_base(&params.config.base_branch)?;
+            let broker_status = params.merger.inspect_merge_status(item.pr_number)?;
+            let rel = params.merger.verify_merge_on_base_with_broker(
+                &item.artifact_head,
+                existing_merge,
+                &params.config.base_branch,
+                broker_status.as_ref(),
+            )?;
+            if !steps.merge_recorded {
+                steps.merge_recorded = true;
+                params.store.save_steps(&key, &steps, params.now_secs)?;
+            }
+            (existing_merge.clone(), rel)
+        } else {
+            params.merger.fetch_base(&params.config.base_branch)?;
+            let pr_status = params.merger.inspect_pr_head_and_checks(item.pr_number)?;
+            if pr_status.head != item.artifact_head {
+                // Post-accepted head change: NEVER call retire; call invalidate_acceptance_and_requeue.
+                let inv_op = format!(
+                    "int-inv-{}",
+                    &sha256_hex(
+                        format!(
+                            "{}:{}:{}:{}",
+                            item.task_id,
+                            item.handoff_operation_id,
+                            item.artifact_head,
+                            pr_status.head
+                        )
+                        .as_bytes()
+                    )[..24]
+                );
+                if !steps.disposition_applied {
+                    check_cancelled(&mut params.cancelled, "invalidate-acceptance")?;
+                    steps.disposition_operation_id = Some(inv_op.clone());
+                    params.store.save_steps(&key, &steps, params.now_secs)?;
+                    let inv_body = json!({
+                        "handoff_operation_id": item.handoff_operation_id,
+                        "operation_id": inv_op,
+                        "artifact_head": item.artifact_head,
+                        "observed_head": pr_status.head,
+                        "evidence": format!(
+                            "PR #{} head moved from {} to {} after acceptance; requeuing for fresh review",
+                            item.pr_number, item.artifact_head, pr_status.head
+                        ),
+                    });
+                    params
+                        .server
+                        .invalidate_acceptance(&item.task_id, &inv_body)?;
+                    let receipt = params.server.inspect_receipt(&item.task_id, &inv_op)?;
+                    if receipt["state"] != "requeued"
+                        || receipt["requeue_reason"] != "acceptance_invalidated"
+                        || !receipt["reviewer"].is_string()
+                    {
+                        return Err(CiOpsError::new(
+                            "receipt_mismatch",
+                            "invalidate-acceptance receipt failed verification",
+                        ));
+                    }
+                    steps.disposition_applied = true;
+                    params.store.save_steps(&key, &steps, params.now_secs)?;
+                }
+                params.store.complete(
+                    &key,
+                    "acceptance_invalidated",
+                    None,
+                    "Invalidated acceptance after PR head moved",
+                    params.now_secs,
+                )?;
+                return Ok(IntegratorOutcome::AcceptanceInvalidated {
+                    task_id: item.task_id.clone(),
+                    handoff_operation_id: item.handoff_operation_id.clone(),
+                    invalidation_operation_id: inv_op,
+                    accepted_head: item.artifact_head.clone(),
+                    observed_head: pr_status.head,
+                    requeue_reason: "acceptance_invalidated".to_owned(),
+                });
+            }
+            if pr_status.required_checks.is_empty() || pr_status.state != CiCheckState::Passed {
+                let _ = params.store.release_in_flight(&key, params.now_secs);
+                released_for_ci = true;
+                return Ok(IntegratorOutcome::BlockedOnCi {
+                    pr_number: item.pr_number,
+                    head: pr_status.head,
+                    state: pr_status.state,
+                    failed_checks: pr_status.failed_checks,
+                });
+            }
+            check_cancelled(&mut params.cancelled, "PR merge")?;
+            let (merged, broker_status) = params.merger.merge_head_conditional_with_status(
+                item.pr_number,
+                &item.artifact_head,
+                &params.config.merge_strategy,
+            )?;
+            // Persist merge_commit immediately so a crash after merge never re-merges (S3).
+            steps.merged_commit = Some(merged.clone());
+            steps.merge_recorded = true;
+            params.store.save_steps(&key, &steps, params.now_secs)?;
+            // B2: fetch updated origin/<base> before verify_landing!
+            params.merger.fetch_base(&params.config.base_branch)?;
+            let rel = params.merger.verify_merge_on_base_with_broker(
+                &item.artifact_head,
+                &merged,
+                &params.config.base_branch,
+                broker_status.as_ref(),
+            )?;
+            (merged, rel)
+        };
+
+        // S2: Run idempotent closeout + signed receipt readback BEFORE optional ontology
+        // publication so another PR landing on origin/main cannot block ticket closeout!
+        let closeout_op = steps.closeout_operation_id.clone().unwrap_or_else(|| {
+            format!(
+                "int-cls-{}",
+                &sha256_hex(
+                    format!(
+                        "{}:{}:{}:{}:{}",
+                        item.task_id,
+                        item.handoff_operation_id,
+                        item.revision,
+                        item.artifact_head,
+                        merge_commit
+                    )
+                    .as_bytes()
+                )[..24]
+            )
         });
-        params.server.closeout(&item.task_id, &closeout_body)?;
-    }
-    let receipt = params.server.inspect_receipt(&item.task_id, &closeout_op)?;
-    if receipt["task_id"] != item.task_id
-        || receipt["handoff_operation_id"] != item.handoff_operation_id
-        || receipt["revision"] != item.revision
-        || receipt["artifact_head"] != item.artifact_head
-        || receipt["merge_commit"] != merge_commit
-        || receipt["state"] != "completed"
+        if steps.closeout_operation_id.is_none() {
+            steps.closeout_operation_id = Some(closeout_op.clone());
+            params.store.save_steps(&key, &steps, params.now_secs)?;
+        }
+        let closeout_evidence = format!(
+            "Detached-Review Integrator verified {} at {} ({landing_relation}) on {}",
+            item.artifact_head, merge_commit, params.config.base_branch
+        );
+        if !steps.closed_out {
+            if state != "completed" {
+                let closeout_body = json!({
+                    "handoff_operation_id": item.handoff_operation_id,
+                    "operation_id": closeout_op,
+                    "artifact_head": item.artifact_head,
+                    "merge_commit": merge_commit,
+                    "evidence": closeout_evidence,
+                });
+                params.server.closeout(&item.task_id, &closeout_body)?;
+            }
+            let receipt = params.server.inspect_receipt(&item.task_id, &closeout_op)?;
+            if receipt["task_id"] != item.task_id
+                || receipt["handoff_operation_id"] != item.handoff_operation_id
+                || receipt["revision"] != item.revision
+                || receipt["artifact_head"] != item.artifact_head
+                || receipt["merge_commit"] != merge_commit
+                || receipt["state"] != "completed"
+            {
+                return Err(CiOpsError::new(
+                    "receipt_mismatch",
+                    "closeout receipt failed exact field verification",
+                ));
+            }
+            steps.closed_out = true;
+            params.store.save_steps(&key, &steps, params.now_secs)?;
+        }
+
+        // Verify downstream dependent ticket unlocks via POST /graph/dependencies (B7).
+        let unlocked = verify_dependents_unlocked(params.server, &item.task_id)?;
+
+        // S1 & S2: Optional post-merge ontology batch publication runs AFTER closeout,
+        // and records `ontology_published = true` ONLY when `reason == "published"`.
+        let mut ont_published = steps.ontology_published;
+        if params.config.publish_ontology_on_merge && !ont_published {
+            let ont_val = params.ontology.publish_post_merge(&merge_commit)?;
+            if check_ontology_published(&ont_val) {
+                ont_published = true;
+                steps.ontology_published = true;
+                params.store.save_steps(&key, &steps, params.now_secs)?;
+            }
+        }
+
+        // B1 Option A: emit RevocationHandoff by default; direct revoke only when opted in.
+        let (builder_revoked, revocation_handoff) = handle_builder_revocation(
+            params.config,
+            params.execute_direct_revoke,
+            &owner_hex,
+            &item.task_id,
+            &item.handoff_operation_id,
+            Some(&merge_commit),
+            &key,
+            &mut steps,
+            params.store,
+            params.cleanup,
+            params.now_secs,
+        )?;
+
+        // B9: Strictly contained slot worktree & credential cleanup.
+        let mut worktree_cleaned = steps.cleaned_up || steps.cleanup_recorded;
+        if !worktree_cleaned {
+            let _ = params.cleanup.cleanup_slot_worktree_and_credentials(
+                item.slot_worktree.as_deref(),
+                item.credential_dir.as_deref(),
+            )?;
+            worktree_cleaned = true;
+            steps.cleaned_up = true;
+            steps.cleanup_recorded = true;
+            params.store.save_steps(&key, &steps, params.now_secs)?;
+        }
+
+        params.store.complete(
+            &key,
+            "closed_out",
+            Some(merge_commit.clone()),
+            &closeout_evidence,
+            params.now_secs,
+        )?;
+
+        Ok(IntegratorOutcome::ClosedOut {
+            task_id: item.task_id.clone(),
+            handoff_operation_id: item.handoff_operation_id.clone(),
+            closeout_operation_id: closeout_op,
+            artifact_head: item.artifact_head.clone(),
+            merge_commit,
+            landing_relation,
+            ontology_published: ont_published,
+            unlocked_dependents: unlocked,
+            builder_revoked,
+            revocation_handoff,
+            worktree_cleaned,
+        })
+    })();
+
+    if let Err(ref err) = body_res
+        && !released_for_ci
     {
         let _ = params
             .store
-            .record_failure(&key, "receipt_mismatch", params.now_secs);
-        return Err(CiOpsError::new(
-            "receipt_mismatch",
-            "closeout receipt failed exact field verification",
-        ));
+            .record_failure(&key, &err.code, params.now_secs);
     }
-
-    // Verify downstream dependent ticket unlocks.
-    let unlocked = verify_dependents_unlocked(params.server, &item.task_id)?;
-
-    // Revoke builder signer and clean up slot worktree/credentials.
-    let mut builder_revoked = steps.revocation_recorded;
-    if params.config.revoke_builder_on_closeout && !builder_revoked {
-        let _ = params.cleanup.revoke_builder_signer(&owner_hex)?;
-        builder_revoked = true;
-        steps.revocation_recorded = true;
-        params.store.save_steps(&key, &steps, params.now_secs)?;
-    }
-    let mut worktree_cleaned = steps.cleanup_recorded;
-    if !worktree_cleaned {
-        let _ = params.cleanup.cleanup_slot_worktree_and_credentials(
-            item.slot_worktree.as_deref(),
-            item.credential_dir.as_deref(),
-        )?;
-        worktree_cleaned = true;
-        steps.cleanup_recorded = true;
-        params.store.save_steps(&key, &steps, params.now_secs)?;
-    }
-
-    params.store.complete(
-        &key,
-        "closed_out",
-        Some(merge_commit.clone()),
-        &closeout_evidence,
-        params.now_secs,
-    )?;
-
-    Ok(IntegratorOutcome::ClosedOut {
-        task_id: item.task_id.clone(),
-        handoff_operation_id: item.handoff_operation_id.clone(),
-        closeout_operation_id: closeout_op,
-        artifact_head: item.artifact_head.clone(),
-        merge_commit,
-        landing_relation,
-        ontology_published: ont_published,
-        unlocked_dependents: unlocked,
-        builder_revoked,
-        worktree_cleaned,
-    })
+    body_res
 }

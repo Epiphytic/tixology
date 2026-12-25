@@ -505,3 +505,240 @@ fn detached_review_adapter_accepts_signs_dsse_and_tears_down_disposable_checkout
     assert_eq!(err.code, "refused");
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
 }
+
+#[test]
+fn b6_s6_n2_replay_after_expiry_fresh_op_id_three_dot_diff_and_nested_checkout_rejected() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::{Arc, Mutex};
+
+    let repo = tempfile::tempdir().unwrap();
+    let (_base, head, tree) = seed_repo(repo.path());
+
+    // Advance `main` with an unrelated file `later.txt` AFTER branch point `base`.
+    git(repo.path(), &["checkout", "-q", "main"]);
+    fs::write(repo.path().join("later.txt"), "landed on main later\n").unwrap();
+    git(repo.path(), &["add", "later.txt"]);
+    git(
+        repo.path(),
+        &["commit", "-q", "-m", "unrelated main commit"],
+    );
+    let moved_main = git(repo.path(), &["rev-parse", "HEAD"]);
+
+    // N2: Nested checkout inside source_repo must be rejected.
+    let nested_dir = repo.path().join("nested-review-wt");
+    git(
+        repo.path(),
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            nested_dir.to_str().unwrap(),
+            &head,
+        ],
+    );
+    let err = verify_disposable_git_workspace(&nested_dir, repo.path(), &head, &tree).unwrap_err();
+    assert_eq!(err.code, "non_disposable_checkout");
+    git(
+        repo.path(),
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            nested_dir.to_str().unwrap(),
+        ],
+    );
+
+    // N2: Scratch root created by DisposableReviewCheckout::create must be 0700.
+    let scratch_parent = tempfile::tempdir().unwrap();
+    let fresh_scratch = scratch_parent.path().join("scratch-0700");
+    let co = DisposableReviewCheckout::create(repo.path(), &fresh_scratch, &head, &tree).unwrap();
+    let mode = fs::metadata(&fresh_scratch).unwrap().permissions().mode() & 0o7777;
+    assert_eq!(mode, 0o700, "scratch root must be mode 0700");
+    co.cleanup().unwrap();
+
+    // B6 + S6: Capture acquire operation_ids and stdin prompt diff.
+    struct CapturingServer {
+        inner: FakeDetachedServer,
+        acquire_ops: Vec<String>,
+        generations: Vec<String>,
+    }
+    impl DetachedReviewServerClient for CapturingServer {
+        fn queue(&mut self, after: Option<&str>) -> CiResult<Value> {
+            self.inner.queue(after)
+        }
+        fn inspect(&self, task_id: &str) -> CiResult<Value> {
+            self.inner.inspect(task_id)
+        }
+        fn acquire(&mut self, _task_id: &str, body: &Value) -> CiResult<Value> {
+            let op = body["operation_id"].as_str().unwrap().to_owned();
+            // Simulate real server replay semantics: same op_id returns old dead generation!
+            if let Some(pos) = self.acquire_ops.iter().position(|x| x == &op) {
+                return Ok(json!({
+                    "task_id": "t1",
+                    "handoff_operation_id": body["handoff_operation_id"],
+                    "review_generation": self.generations[pos],
+                    "state": "reviewing",
+                    "reviewer": self.inner.reviewer_hex,
+                }));
+            }
+            let generation = format!("{:064x}", self.generations.len() + 1);
+            self.acquire_ops.push(op);
+            self.generations.push(generation.clone());
+            Ok(json!({
+                "task_id": "t1",
+                "handoff_operation_id": body["handoff_operation_id"],
+                "review_generation": generation,
+                "state": "reviewing",
+                "reviewer": self.inner.reviewer_hex,
+            }))
+        }
+        fn decide(&mut self, task_id: &str, body: &Value) -> CiResult<Value> {
+            self.inner.decide(task_id, body)
+        }
+        fn inspect_receipt(&self, task_id: &str, op: &str) -> CiResult<Value> {
+            self.inner.inspect_receipt(task_id, op)
+        }
+    }
+
+    struct PromptCaptureRunner {
+        prompts: Arc<Mutex<Vec<String>>>,
+        exit_code: i32,
+    }
+    impl ReviewCommandRunner for PromptCaptureRunner {
+        fn probe_version(&self, _exe: &str, _t: Duration) -> CiResult<(Option<String>, String)> {
+            Ok((Some("claude".into()), "2.1.356".into()))
+        }
+        fn run(
+            &self,
+            _plan: &LaunchPlan,
+            _ws: &Path,
+            stdin: &[u8],
+            _t: Duration,
+            _c: &mut dyn FnMut() -> bool,
+        ) -> CiResult<ProcessOutput> {
+            self.prompts
+                .lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(stdin).into_owned());
+            Ok(ProcessOutput {
+                status: self.exit_code,
+                stdout: serde_json::to_vec(&json!({
+                    "verdict": "approved",
+                    "summary": "Looks good",
+                    "model": "claude-opus-4-6",
+                    "findings": []
+                }))
+                .unwrap(),
+                stderr: vec![],
+                timed_out: false,
+                cancelled: false,
+                truncated: false,
+            })
+        }
+    }
+
+    let owner_sec = format!("{:064x}", 1u64);
+    let rev_sec = format!("{:064x}", 2u64);
+    let owner_pk = tixology_identity::public_key(&owner_sec).unwrap();
+    let rev_pk = tixology_identity::public_key(&rev_sec).unwrap();
+    let mut server = CapturingServer {
+        inner: FakeDetachedServer {
+            queue_rows: vec![json!({
+                "task_id": "t1",
+                "handoff_operation_id": "h-1",
+                "owner": owner_pk,
+                "artifact_head": head,
+                "revision": 1,
+                "state": "awaiting_review",
+                "protocol": "detached-review-v1",
+                "supported": true,
+            })],
+            receipts: BTreeMap::new(),
+            reviewer_hex: rev_pk.clone(),
+            owner_hex: owner_pk,
+            last_decision: None,
+        },
+        acquire_ops: vec![],
+        generations: vec![],
+    };
+    let prompts = Arc::new(Mutex::new(Vec::new()));
+    let harness = FakeHarness::new();
+
+    // Attempt 1: times out / fails inconclusive after acquire.
+    let fail_runner = PromptCaptureRunner {
+        prompts: prompts.clone(),
+        exit_code: 1,
+    };
+    let out1 = run_detached_review_tick(DetachedReviewTickParams {
+        project: "tixology".into(),
+        repository: "epiphytic/tixology".into(),
+        base_branch: moved_main.clone(),
+        pr_number: 811,
+        resolved: resolved_cfg(),
+        reviewer_pubkey: rev_pk.clone(),
+        listener_secret_hex: rev_sec.clone(),
+        harness: &harness,
+        harness_preflight_ctx: preflight_ctx(),
+        runner: &fail_runner,
+        server: &mut server,
+        source_repo: repo.path().to_path_buf(),
+        scratch_root: fresh_scratch.clone(),
+        instructions: "Review diff carefully".into(),
+        lease_seconds: 900,
+        timeout: Duration::from_secs(30),
+        redaction_literals: vec![],
+        now_secs: 1000,
+    })
+    .unwrap();
+    assert!(matches!(
+        out1,
+        DetachedReviewTickOutcome::Inconclusive { .. }
+    ));
+
+    // Simulate lease expiry so row is re-acquired on attempt 2.
+    server.inner.queue_rows[0]["state"] = json!("reviewing");
+    server.inner.queue_rows[0]["review_expires_at"] = json!(900);
+
+    // Attempt 2: succeeds with fresh operation_id and fresh review_generation!
+    let ok_runner = PromptCaptureRunner {
+        prompts: prompts.clone(),
+        exit_code: 0,
+    };
+    let out2 = run_detached_review_tick(DetachedReviewTickParams {
+        project: "tixology".into(),
+        repository: "epiphytic/tixology".into(),
+        base_branch: moved_main,
+        pr_number: 811,
+        resolved: resolved_cfg(),
+        reviewer_pubkey: rev_pk,
+        listener_secret_hex: rev_sec,
+        harness: &harness,
+        harness_preflight_ctx: preflight_ctx(),
+        runner: &ok_runner,
+        server: &mut server,
+        source_repo: repo.path().to_path_buf(),
+        scratch_root: fresh_scratch,
+        instructions: "Review diff carefully".into(),
+        lease_seconds: 900,
+        timeout: Duration::from_secs(30),
+        redaction_literals: vec![],
+        now_secs: 1000,
+    })
+    .unwrap();
+    assert!(matches!(out2, DetachedReviewTickOutcome::Decided { .. }));
+
+    assert_eq!(
+        server.acquire_ops.len(),
+        2,
+        "must issue two distinct acquire operation_ids"
+    );
+    assert_ne!(
+        server.acquire_ops[0], server.acquire_ops[1],
+        "B6: post-expiry re-acquisition must use a fresh operation_id"
+    );
+    let captured_prompt = &prompts.lock().unwrap()[1];
+    assert!(
+        !captured_prompt.contains("later.txt"),
+        "S6: 3-dot diff base...head must not include unrelated commits landed on main: {captured_prompt}"
+    );
+}

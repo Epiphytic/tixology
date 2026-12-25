@@ -23,8 +23,8 @@ use tixology_ci_ops::{
         CloseoutWorkItem, DetachedIntegratorConfigOverrides, IntegratorKey, IntegratorMergeClient,
         IntegratorOntologyClient, IntegratorReservation, IntegratorServerClient,
         IntegratorStateStore, IntegratorStepState, LocalReadOnlyGitVerifier,
-        LocalSlotCleanupClient, resolve_detached_integrator_config, run_detached_integrator_tick,
-        verify_three_party_separation,
+        LocalSlotCleanupClient, MergeBrokerStatus, resolve_detached_integrator_config,
+        run_detached_integrator_tick, verify_three_party_separation,
     },
     driver, event, images, migration,
     process::{
@@ -113,11 +113,21 @@ pub struct IntegratorTickArgs {
     #[arg(long)]
     repo_root: PathBuf,
     #[arg(long)]
-    work_item: PathBuf,
+    work_item: Option<PathBuf>,
+    #[arg(long)]
+    from_queue: bool,
     #[arg(long)]
     grants: PathBuf,
     #[arg(long)]
     integrator_pubkey: String,
+    #[arg(long)]
+    key_file: PathBuf,
+    #[arg(long)]
+    enrollment: Option<PathBuf>,
+    #[arg(long)]
+    cleanup_root: Option<PathBuf>,
+    #[arg(long)]
+    execute_revoke: bool,
     #[arg(long)]
     merge_endpoint: Option<String>,
     #[arg(long)]
@@ -364,6 +374,8 @@ pub struct DetachedTickArgs {
     reviewer_pubkey: String,
     #[arg(long)]
     key_file: PathBuf,
+    #[arg(long)]
+    enrollment: Option<PathBuf>,
     #[arg(long)]
     instructions: PathBuf,
     #[arg(long)]
@@ -2261,6 +2273,7 @@ fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
             }
         }
         ReviewCmd::DetachedTick(boxed) => {
+            let _signal_guard = SignalCancelGuard::install();
             let DetachedTickArgs {
                 config,
                 overlay,
@@ -2273,6 +2286,7 @@ fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
                 project,
                 reviewer_pubkey,
                 key_file,
+                enrollment,
                 instructions,
                 origin,
                 tix_bin,
@@ -2310,6 +2324,61 @@ fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
             let resolved =
                 resolve_review_listener_config(&loaded.config, &overrides).map_err(map_err)?;
             let listener_secret = read_private_key_hex(key_file)?;
+            // S7: Verify --key-file derived pubkey matches --reviewer-pubkey and enrollment
+            // BEFORE calling any server endpoint or acquiring a review lease!
+            let derived_rev_hex =
+                tixology_identity::public_key(&listener_secret).map_err(|_| {
+                    (
+                        2,
+                        "invalid_pubkey: failed to derive pubkey from --key-file".to_owned(),
+                    )
+                })?;
+            let derived_rev_bytes =
+                tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                    &derived_rev_hex,
+                )
+                .map_err(|_| {
+                    (
+                        2,
+                        "invalid_pubkey: derived reviewer pubkey is invalid".to_owned(),
+                    )
+                })?;
+            let arg_rev_bytes =
+                tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                    reviewer_pubkey,
+                )
+                .map_err(|_| (2, "invalid_pubkey: --reviewer-pubkey is invalid".to_owned()))?;
+            if derived_rev_bytes != arg_rev_bytes {
+                return Err((
+                    2,
+                    "signer_key_mismatch: --key-file public key does not match --reviewer-pubkey"
+                        .to_owned(),
+                ));
+            }
+            if let Some(enroll_path) = enrollment {
+                let raw = read_bounded_file(enroll_path, 64 * 1024, "enrollment JSON")?;
+                let enr: tixology_agentd::detached_integrator::DetachedIntegratorEnrollment =
+                    serde_json::from_slice(&raw)
+                        .map_err(|_| (2, "invalid DetachedIntegratorEnrollment JSON".to_owned()))?;
+                enr.validate().map_err(|e| (2, e.to_string()))?;
+                let enr_rev_bytes =
+                    tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                        &enr.reviewer_npub,
+                    )
+                    .map_err(|_| {
+                        (
+                            2,
+                            "enrollment_mismatch: invalid enrollment reviewer_npub".to_owned(),
+                        )
+                    })?;
+                if derived_rev_bytes != enr_rev_bytes {
+                    return Err((
+                        2,
+                        "enrollment_mismatch: --key-file public key does not match enrollment reviewer_npub"
+                            .to_owned(),
+                    ));
+                }
+            }
             let instr_text = fs::read_to_string(instructions).map_err(|_| {
                 (
                     2,
@@ -3779,9 +3848,16 @@ impl AgentdIntegratorStore {
     ) -> tixology_agentd::detached_integrator::StepCheckpoints {
         tixology_agentd::detached_integrator::StepCheckpoints {
             merged_commit: s.merged_commit.clone(),
+            merge_recorded: s.merge_recorded,
             ontology_published: s.ontology_published,
             closeout_operation_id: s.closeout_operation_id.clone(),
+            closed_out: s.closed_out,
+            disposition_applied: s.disposition_applied,
+            disposition_operation_id: s.disposition_operation_id.clone(),
+            revocation_requested: s.revocation_requested,
+            revocation_handoff_operation_id: s.revocation_handoff_operation_id.clone(),
             revocation_recorded: s.revocation_recorded,
+            cleaned_up: s.cleaned_up,
             cleanup_recorded: s.cleanup_recorded,
         }
     }
@@ -3791,9 +3867,16 @@ impl AgentdIntegratorStore {
     ) -> IntegratorStepState {
         IntegratorStepState {
             merged_commit: s.merged_commit,
+            merge_recorded: s.merge_recorded,
             ontology_published: s.ontology_published,
             closeout_operation_id: s.closeout_operation_id,
+            closed_out: s.closed_out,
+            disposition_applied: s.disposition_applied,
+            disposition_operation_id: s.disposition_operation_id,
+            revocation_requested: s.revocation_requested,
+            revocation_handoff_operation_id: s.revocation_handoff_operation_id,
             revocation_recorded: s.revocation_recorded,
+            cleaned_up: s.cleaned_up,
             cleanup_recorded: s.cleanup_recorded,
         }
     }
@@ -3981,38 +4064,266 @@ impl IntegratorServerClient for SubprocessIntegratorServerClient {
     }
 
     fn inspect_dependents(&self, task_id: &str) -> CiResult<Vec<Value>> {
-        let resp = self.call("GET", &format!("/tasks/{task_id}/graph"), None);
-        match resp {
-            Ok(val) => Ok(val
-                .get("dependents")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()),
-            Err(_) => Ok(Vec::new()),
-        }
+        // B7: Call the real `POST /graph/dependencies` route with `include_completed: true`
+        // and propagate all HTTP/server errors (never swallow 404/5xx into an empty list).
+        let body = json!({
+            "task": task_id,
+            "direction": "downstream",
+            "depth": 1,
+            "limit": 100,
+            "include_completed": true,
+        });
+        let val = self.call("POST", "/graph/dependencies", Some(&body))?;
+        let rows = val
+            .get("rows")
+            .and_then(Value::as_array)
+            .cloned()
+            .ok_or_else(|| {
+                CiOpsError::new(
+                    "invalid_graph_response",
+                    "POST /graph/dependencies response missing 'rows' array",
+                )
+            })?;
+        Ok(rows)
+    }
+}
+
+/// Authenticated HTTP client for Tix server calls using NIP-98 `Authorization`,
+/// `.max_redirects(0)`, and bounded 30s timeouts (`B4`, `B7`).
+struct HttpIntegratorServerClient {
+    agent: ureq::Agent,
+    base_url: String,
+    signer_secret: Zeroizing<String>,
+}
+
+impl HttpIntegratorServerClient {
+    fn new(origin: &str, project: &str, signer_secret: Zeroizing<String>) -> CiResult<Self> {
+        // Validate origin/project strictly with canonical identity helper.
+        let sample = tixology_identity::client::project_url(origin, project, "/tasks")
+            .map_err(|e| CiOpsError::new("invalid_config", e))?;
+        let base_url = sample
+            .as_str()
+            .strip_suffix("/tasks")
+            .ok_or_else(|| CiOpsError::new("invalid_config", "unexpected project URL shape"))?
+            .to_owned();
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(30)))
+                .max_redirects(0)
+                .http_status_as_error(false)
+                .build(),
+        );
+        Ok(Self {
+            agent,
+            base_url,
+            signer_secret,
+        })
+    }
+
+    fn call(&self, method: &str, route: &str, body: Option<&Value>) -> CiResult<Value> {
+        signed_json_http_call(
+            &self.agent,
+            &self.base_url,
+            method,
+            route,
+            body,
+            Some(&self.signer_secret),
+        )
+    }
+}
+
+impl IntegratorServerClient for HttpIntegratorServerClient {
+    fn poll_queue(&mut self, after: Option<&str>) -> CiResult<Value> {
+        let route = match after {
+            Some(cursor) => format!("/tasks/detached-review/queue?after={cursor}"),
+            None => "/tasks/detached-review/queue".to_owned(),
+        };
+        self.call("GET", &route, None)
+    }
+
+    fn inspect_detached_review(&self, task_id: &str) -> CiResult<Value> {
+        self.call("GET", &format!("/tasks/{task_id}/detached-review"), None)
+    }
+
+    fn inspect_effective_revision(&self, task_id: &str) -> CiResult<Value> {
+        self.call("GET", &format!("/tasks/{task_id}/revision/effective"), None)
+    }
+
+    fn inspect_task_status(&self, task_id: &str) -> CiResult<Value> {
+        self.call("GET", &format!("/tasks/{task_id}/status"), None)
+    }
+
+    fn closeout(&mut self, task_id: &str, body: &Value) -> CiResult<Value> {
+        self.call(
+            "POST",
+            &format!("/tasks/{task_id}/detached-review/closeout"),
+            Some(body),
+        )
+    }
+
+    fn invalidate_acceptance(&mut self, task_id: &str, body: &Value) -> CiResult<Value> {
+        self.call(
+            "POST",
+            &format!("/tasks/{task_id}/detached-review/invalidate-acceptance"),
+            Some(body),
+        )
+    }
+
+    fn resume(&mut self, task_id: &str, body: &Value) -> CiResult<Value> {
+        self.call(
+            "POST",
+            &format!("/tasks/{task_id}/detached-review/resume"),
+            Some(body),
+        )
+    }
+
+    fn retire(&mut self, task_id: &str, body: &Value) -> CiResult<Value> {
+        self.call(
+            "POST",
+            &format!("/tasks/{task_id}/detached-review/retire"),
+            Some(body),
+        )
+    }
+
+    fn inspect_receipt(&self, task_id: &str, operation_id: &str) -> CiResult<Value> {
+        self.call(
+            "GET",
+            &format!("/tasks/{task_id}/detached-review/receipts/{operation_id}"),
+            None,
+        )
+    }
+
+    fn inspect_dependents(&self, task_id: &str) -> CiResult<Vec<Value>> {
+        let body = json!({
+            "task": task_id,
+            "direction": "downstream",
+            "depth": 1,
+            "limit": 100,
+            "include_completed": true,
+        });
+        let val = self.call("POST", "/graph/dependencies", Some(&body))?;
+        let rows = val
+            .get("rows")
+            .and_then(Value::as_array)
+            .cloned()
+            .ok_or_else(|| {
+                CiOpsError::new(
+                    "invalid_graph_response",
+                    "POST /graph/dependencies response missing 'rows' array",
+                )
+            })?;
+        Ok(rows)
     }
 }
 
 struct HttpIntegratorMergeClient {
-    endpoint: Url,
+    agent: ureq::Agent,
+    endpoint: String,
+    signer_secret: Zeroizing<String>,
     verifier: LocalReadOnlyGitVerifier,
 }
 
-impl IntegratorMergeClient for HttpIntegratorMergeClient {
-    fn inspect_pr_head_and_checks(&self, pr_number: u32) -> CiResult<CiStatusReport> {
-        let url = format!(
-            "{}/prs/{pr_number}/status",
-            self.endpoint.as_str().trim_end_matches('/')
+impl HttpIntegratorMergeClient {
+    fn new(
+        endpoint: Url,
+        signer_secret: Zeroizing<String>,
+        verifier: LocalReadOnlyGitVerifier,
+    ) -> Self {
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(30)))
+                .max_redirects(0)
+                .http_status_as_error(false)
+                .build(),
         );
-        let resp = ureq::get(&url)
-            .call()
-            .map_err(|_| CiOpsError::new("merge_endpoint_error", "PR status request failed"))?;
-        let text = resp
-            .into_body()
-            .read_to_string()
-            .map_err(|_| CiOpsError::new("merge_endpoint_error", "cannot read PR status body"))?;
-        serde_json::from_str(&text)
+        Self {
+            agent,
+            endpoint: endpoint.as_str().trim_end_matches('/').to_owned(),
+            signer_secret,
+            verifier,
+        }
+    }
+}
+
+impl IntegratorMergeClient for HttpIntegratorMergeClient {
+    fn fetch_base(&mut self, base_branch: &str) -> CiResult<()> {
+        self.verifier.fetch_base(base_branch)
+    }
+
+    fn inspect_pr_head_and_checks(&self, pr_number: u32) -> CiResult<CiStatusReport> {
+        let route = format!("/prs/{pr_number}/status");
+        let val = signed_json_http_call(
+            &self.agent,
+            &self.endpoint,
+            "GET",
+            &route,
+            None,
+            Some(&self.signer_secret),
+        )?;
+        serde_json::from_value(val)
             .map_err(|_| CiOpsError::new("invalid_json", "invalid PR status JSON"))
+    }
+
+    fn inspect_pr_changed_files(&self, pr_number: u32) -> CiResult<Vec<String>> {
+        let route = format!("/prs/{pr_number}/files");
+        let val = signed_json_http_call(
+            &self.agent,
+            &self.endpoint,
+            "GET",
+            &route,
+            None,
+            Some(&self.signer_secret),
+        )?;
+        let arr = if let Some(a) = val.as_array() {
+            a
+        } else if let Some(a) = val.get("files").and_then(Value::as_array) {
+            a
+        } else {
+            return Err(CiOpsError::new(
+                "invalid_json",
+                "PR changed files response must be a JSON array or { files: [...] }",
+            ));
+        };
+        let mut out = Vec::with_capacity(arr.len());
+        for entry in arr {
+            let s = entry.as_str().ok_or_else(|| {
+                CiOpsError::new("invalid_json", "PR changed file entry must be a string")
+            })?;
+            out.push(s.to_owned());
+        }
+        Ok(out)
+    }
+
+    fn inspect_merge_status(&self, pr_number: u32) -> CiResult<Option<MergeBrokerStatus>> {
+        let route = format!("/prs/{pr_number}/merge");
+        match signed_json_http_call(
+            &self.agent,
+            &self.endpoint,
+            "GET",
+            &route,
+            None,
+            Some(&self.signer_secret),
+        ) {
+            Ok(val) => {
+                let merged = val.get("merged").and_then(Value::as_bool).unwrap_or(false);
+                let head_sha = val
+                    .get("head_sha")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_owned();
+                let merge_commit = val
+                    .get("merge_commit")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                Ok(Some(MergeBrokerStatus {
+                    merged,
+                    head_sha,
+                    merge_commit,
+                }))
+            }
+            Err(e) if e.message.contains("HTTP 404") => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     fn merge_head_conditional(
@@ -4021,31 +4332,62 @@ impl IntegratorMergeClient for HttpIntegratorMergeClient {
         match_head_commit: &str,
         strategy: &str,
     ) -> CiResult<String> {
-        let url = format!(
-            "{}/prs/{pr_number}/merge",
-            self.endpoint.as_str().trim_end_matches('/')
-        );
+        let (mc, _) =
+            self.merge_head_conditional_with_status(pr_number, match_head_commit, strategy)?;
+        Ok(mc)
+    }
+
+    fn merge_head_conditional_with_status(
+        &mut self,
+        pr_number: u32,
+        match_head_commit: &str,
+        strategy: &str,
+    ) -> CiResult<(String, Option<MergeBrokerStatus>)> {
+        let route = format!("/prs/{pr_number}/merge");
         let body = json!({
             "match_head_commit": match_head_commit,
             "strategy": strategy,
         });
-        let body_bytes = serde_json::to_vec(&body)?;
-        let resp = ureq::post(&url)
-            .content_type("application/json")
-            .send(&body_bytes)
-            .map_err(|_| {
-                CiOpsError::new("merge_failed", "head-conditional merge request failed")
-            })?;
-        let text = resp
-            .into_body()
-            .read_to_string()
-            .map_err(|_| CiOpsError::new("merge_failed", "cannot read merge response body"))?;
-        let val: Value = serde_json::from_str(&text)
-            .map_err(|_| CiOpsError::new("invalid_json", "invalid merge response JSON"))?;
-        val.get("merge_commit")
+        let val = signed_json_http_call(
+            &self.agent,
+            &self.endpoint,
+            "POST",
+            &route,
+            Some(&body),
+            Some(&self.signer_secret),
+        )?;
+        let merge_commit = val
+            .get("merge_commit")
             .and_then(Value::as_str)
             .map(str::to_owned)
-            .ok_or_else(|| CiOpsError::new("invalid_json", "merge response missing merge_commit"))
+            .ok_or_else(|| {
+                CiOpsError::new("invalid_json", "merge response missing merge_commit")
+            })?;
+        let merged_flag = val.get("merged").and_then(Value::as_bool);
+        let head_sha = val.get("head_sha").and_then(Value::as_str);
+        if merged_flag == Some(false) {
+            return Err(CiOpsError::new(
+                "merge_failed",
+                "merge broker reported merged=false",
+            ));
+        }
+        if let Some(h) = head_sha
+            && h != match_head_commit
+        {
+            return Err(CiOpsError::new(
+                "merge_head_mismatch",
+                "merge broker returned head_sha different from match_head_commit",
+            ));
+        }
+        let status = match (merged_flag, head_sha) {
+            (Some(merged), Some(h)) => Some(MergeBrokerStatus {
+                merged,
+                head_sha: h.to_owned(),
+                merge_commit: Some(merge_commit.clone()),
+            }),
+            _ => None,
+        };
+        Ok((merge_commit, status))
     }
 
     fn verify_merge_on_base(
@@ -4056,6 +4398,17 @@ impl IntegratorMergeClient for HttpIntegratorMergeClient {
     ) -> CiResult<String> {
         self.verifier
             .verify_landing(artifact_head, merge_commit, base_branch)
+    }
+
+    fn verify_merge_on_base_with_broker(
+        &self,
+        artifact_head: &str,
+        merge_commit: &str,
+        base_branch: &str,
+        broker: Option<&MergeBrokerStatus>,
+    ) -> CiResult<String> {
+        self.verifier
+            .verify_landing_with_broker(artifact_head, merge_commit, base_branch, broker)
     }
 }
 
@@ -4184,6 +4537,7 @@ fn execute_integrator_cmd(cmd: &IntegratorCmd) -> Result<(), (u8, String)> {
             print_json(&val)
         }
         IntegratorCmd::Tick(boxed) => {
+            let _signal_guard = SignalCancelGuard::install();
             let IntegratorTickArgs {
                 config,
                 overlay,
@@ -4191,8 +4545,13 @@ fn execute_integrator_cmd(cmd: &IntegratorCmd) -> Result<(), (u8, String)> {
                 state_dir,
                 repo_root,
                 work_item,
+                from_queue,
                 grants,
                 integrator_pubkey,
+                key_file,
+                enrollment,
+                cleanup_root,
+                execute_revoke,
                 merge_endpoint,
                 allow_loopback_http,
                 origin,
@@ -4217,10 +4576,169 @@ fn execute_integrator_cmd(cmd: &IntegratorCmd) -> Result<(), (u8, String)> {
             )
             .map_err(map_err)?;
             let grant_tuples = load_and_validate_integrator_grants(grants)?;
-            let item_raw = fs::read_to_string(work_item)
-                .map_err(|_| (2, "cannot read integrator work item file".to_owned()))?;
-            let item: CloseoutWorkItem = serde_json::from_str(&item_raw)
-                .map_err(|_| (2, "invalid integrator work item JSON".to_owned()))?;
+
+            // B4: Require --key-file and derive canonical BIP-340 pubkey matching
+            // --integrator-pubkey and optional --enrollment BEFORE any broker or server call.
+            let signer_secret = read_private_key_hex(key_file)?;
+            let derived_int_hex = tixology_identity::public_key(&signer_secret).map_err(|_| {
+                (
+                    2,
+                    "invalid_pubkey: failed to derive pubkey from --key-file".to_owned(),
+                )
+            })?;
+            let derived_int_bytes =
+                tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                    &derived_int_hex,
+                )
+                .map_err(|_| {
+                    (
+                        2,
+                        "invalid_pubkey: derived integrator pubkey is invalid".to_owned(),
+                    )
+                })?;
+            let arg_int_bytes =
+                tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                    integrator_pubkey,
+                )
+                .map_err(|_| {
+                    (
+                        2,
+                        "invalid_pubkey: --integrator-pubkey is invalid".to_owned(),
+                    )
+                })?;
+            if derived_int_bytes != arg_int_bytes {
+                return Err((
+                    2,
+                    "signer_key_mismatch: --key-file public key does not match --integrator-pubkey"
+                        .to_owned(),
+                ));
+            }
+            let mut trusted_reviewer_pubkey: Option<String> = None;
+            let mut trusted_release_agent_pubkey: Option<String> = None;
+            if let Some(enroll_path) = enrollment {
+                let raw = read_bounded_file(enroll_path, 64 * 1024, "enrollment JSON")?;
+                let enr: tixology_agentd::detached_integrator::DetachedIntegratorEnrollment =
+                    serde_json::from_slice(&raw)
+                        .map_err(|_| (2, "invalid DetachedIntegratorEnrollment JSON".to_owned()))?;
+                enr.validate().map_err(|e| (2, e.to_string()))?;
+                let enr_int_bytes =
+                    tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                        &enr.integrator_npub,
+                    )
+                    .map_err(|_| {
+                        (
+                            2,
+                            "enrollment_mismatch: invalid enrollment integrator_npub".to_owned(),
+                        )
+                    })?;
+                if derived_int_bytes != enr_int_bytes {
+                    return Err((
+                        2,
+                        "enrollment_mismatch: --key-file public key does not match enrollment integrator_npub"
+                            .to_owned(),
+                    ));
+                }
+                trusted_reviewer_pubkey = Some(enr.reviewer_npub);
+                trusted_release_agent_pubkey = Some(enr.builder_npub);
+            }
+
+            let bin = match tix_bin {
+                Some(p) => p.to_string_lossy().into_owned(),
+                None => std::env::current_exe()
+                    .map_err(|_| (2, "cannot resolve current tix binary path".to_owned()))?
+                    .to_string_lossy()
+                    .into_owned(),
+            };
+            let mut cli_prefix = vec![bin];
+            if let Some(orig) = origin {
+                cli_prefix.push("--origin".to_owned());
+                cli_prefix.push(orig.clone());
+            }
+            if let Some(proj) = project {
+                cli_prefix.push("--project".to_owned());
+                cli_prefix.push(proj.clone());
+            }
+
+            // B4: When --origin and --project are provided without a --tix-bin override,
+            // send NIP-98 signed HTTP requests directly with --key-file, max_redirects(0),
+            // and bounded timeouts.
+            let mut server: Box<dyn IntegratorServerClient> =
+                if let (Some(orig), Some(proj), None) =
+                    (origin.as_deref(), project.as_deref(), tix_bin.as_ref())
+                {
+                    Box::new(
+                        HttpIntegratorServerClient::new(orig, proj, signer_secret.clone())
+                            .map_err(map_err)?,
+                    )
+                } else {
+                    Box::new(SubprocessIntegratorServerClient {
+                        cli: cli_prefix.clone(),
+                    })
+                };
+
+            // S5: Wire --from-queue using `poll_queue` + `inspect_task_status`.
+            let item: CloseoutWorkItem = if let Some(wi_path) = work_item {
+                let item_raw = fs::read_to_string(wi_path)
+                    .map_err(|_| (2, "cannot read integrator work item file".to_owned()))?;
+                let parsed: CloseoutWorkItem = serde_json::from_str(&item_raw)
+                    .map_err(|_| (2, "invalid integrator work item JSON".to_owned()))?;
+                if *from_queue {
+                    let q = server.poll_queue(None).map_err(map_err)?;
+                    let reviews = q
+                        .get("reviews")
+                        .and_then(Value::as_array)
+                        .ok_or_else(|| (2, "queue response missing reviews array".to_owned()))?;
+                    let present = reviews.iter().any(|row| {
+                        row["task_id"] == parsed.task_id
+                            && row["handoff_operation_id"] == parsed.handoff_operation_id
+                    });
+                    if !present {
+                        return print_json(&json!({
+                            "outcome": "idle",
+                            "reason": "work_item_not_in_queue",
+                        }));
+                    }
+                    let _status = server
+                        .inspect_task_status(&parsed.task_id)
+                        .map_err(map_err)?;
+                }
+                parsed
+            } else if *from_queue {
+                let q = server.poll_queue(None).map_err(map_err)?;
+                let reviews = q
+                    .get("reviews")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| (2, "queue response missing reviews array".to_owned()))?;
+                let next_row = reviews.iter().find(|row| {
+                    let st = row["state"].as_str().unwrap_or("");
+                    if st != "accepted" && st != "held" {
+                        return false;
+                    }
+                    let owner = row["owner"].as_str().unwrap_or("");
+                    let reviewer = row["reviewer"].as_str().unwrap_or("");
+                    verify_three_party_separation(owner, reviewer, integrator_pubkey).is_ok()
+                });
+                let Some(row) = next_row else {
+                    return print_json(&json!({ "outcome": "idle" }));
+                };
+                let tid = row["task_id"].as_str().unwrap_or("");
+                let task_status = server.inspect_task_status(tid).map_err(map_err)?;
+                return print_json(&json!({
+                    "outcome": "queued",
+                    "task_id": tid,
+                    "handoff_operation_id": row["handoff_operation_id"],
+                    "state": row["state"],
+                    "revision": row["revision"],
+                    "artifact_head": row["artifact_head"],
+                    "task_status": task_status,
+                }));
+            } else {
+                return Err((
+                    2,
+                    "either --work-item or --from-queue is required for integrator tick".to_owned(),
+                ));
+            };
+
             let endpoint_str = merge_endpoint
                 .as_deref()
                 .or(resolved.merge_endpoint.as_deref())
@@ -4244,31 +4762,13 @@ fn execute_integrator_cmd(cmd: &IntegratorCmd) -> Result<(), (u8, String)> {
                     .map_err(|e| (2, e.to_string()))?;
             }
             let mut store = AgentdIntegratorStore { ledger };
-            let bin = match tix_bin {
-                Some(p) => p.to_string_lossy().into_owned(),
-                None => std::env::current_exe()
-                    .map_err(|_| (2, "cannot resolve current tix binary path".to_owned()))?
-                    .to_string_lossy()
-                    .into_owned(),
-            };
-            let mut cli_prefix = vec![bin];
-            if let Some(orig) = origin {
-                cli_prefix.push("--origin".to_owned());
-                cli_prefix.push(orig.clone());
-            }
-            if let Some(proj) = project {
-                cli_prefix.push("--project".to_owned());
-                cli_prefix.push(proj.clone());
-            }
-            let mut server = SubprocessIntegratorServerClient {
-                cli: cli_prefix.clone(),
-            };
-            let mut merger = HttpIntegratorMergeClient {
-                endpoint: parsed_ep,
-                verifier: LocalReadOnlyGitVerifier {
+            let mut merger = HttpIntegratorMergeClient::new(
+                parsed_ep,
+                signer_secret,
+                LocalReadOnlyGitVerifier {
                     repo_path: repo_root.clone(),
                 },
-            };
+            );
             let ont_dir = ontology_state_dir
                 .clone()
                 .unwrap_or_else(|| state_dir.join("ontology"));
@@ -4281,6 +4781,7 @@ fn execute_integrator_cmd(cmd: &IntegratorCmd) -> Result<(), (u8, String)> {
             let revoke_cli = cli_prefix.clone();
             let mut cleanup = LocalSlotCleanupClient {
                 repo_root: repo_root.clone(),
+                cleanup_root: cleanup_root.clone(),
                 revoke_fn: Box::new(move |builder_pubkey: &str| {
                     let mut args: Vec<String> = revoke_cli[1..].to_vec();
                     args.extend([
@@ -4310,6 +4811,7 @@ fn execute_integrator_cmd(cmd: &IntegratorCmd) -> Result<(), (u8, String)> {
                     Ok(json!({ "revoked": true, "builder_pubkey": builder_pubkey }))
                 }),
             };
+            let mut is_cancelled = || SignalCancelGuard::is_cancelled();
             let outcome = run_detached_integrator_tick(
                 tixology_ci_ops::detached_integrator::IntegratorTickParams {
                     config: &resolved,
@@ -4317,11 +4819,15 @@ fn execute_integrator_cmd(cmd: &IntegratorCmd) -> Result<(), (u8, String)> {
                     integrator_pubkey,
                     item: &item,
                     store: &mut store,
-                    server: &mut server,
+                    server: server.as_mut(),
                     merger: &mut merger,
                     ontology: &mut ontology,
                     cleanup: &mut cleanup,
                     now_secs: now_unix_secs().max(0) as u64,
+                    execute_direct_revoke: *execute_revoke,
+                    trusted_reviewer_pubkey: trusted_reviewer_pubkey.as_deref(),
+                    trusted_release_agent_pubkey: trusted_release_agent_pubkey.as_deref(),
+                    cancelled: Some(&mut is_cancelled),
                 },
             )
             .map_err(map_err)?;

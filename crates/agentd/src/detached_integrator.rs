@@ -191,11 +191,25 @@ pub struct StepCheckpoints {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_commit: Option<String>,
     #[serde(default)]
+    pub merge_recorded: bool,
+    #[serde(default)]
     pub ontology_published: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closeout_operation_id: Option<String>,
     #[serde(default)]
+    pub closed_out: bool,
+    #[serde(default)]
+    pub disposition_applied: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disposition_operation_id: Option<String>,
+    #[serde(default)]
+    pub revocation_requested: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocation_handoff_operation_id: Option<String>,
+    #[serde(default)]
     pub revocation_recorded: bool,
+    #[serde(default)]
+    pub cleaned_up: bool,
     #[serde(default)]
     pub cleanup_recorded: bool,
 }
