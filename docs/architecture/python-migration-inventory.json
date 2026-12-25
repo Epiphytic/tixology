@@ -1186,7 +1186,7 @@
       "classification": "test-only-harness",
       "target": "docs/ci-migration/ (retained pending pcr-01 parity)",
       "owner_task": "RCP-11",
-      "rationale": "Test-only shadow-trial claim snapshot helper; retired after MCI-12 in RCP-11 and not production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df).",
+      "rationale": "Test-only shadow-trial claim snapshot helper; not production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df).",
       "follow_up_task": "pcr-01-release-shadow-ci-cli",
       "follow_up_ticket": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df"
     },

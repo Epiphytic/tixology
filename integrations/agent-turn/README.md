@@ -407,9 +407,14 @@ in a module file requires manual review.
 The preview returns `rework_required` if branches change the same predicate
 to different values or if the command cannot verify the result. The JSON
 response identifies the graph and predicate (or `operation`/`path`/`target`)
-when they are known. On timeout or I/O failures, `tix ontology merge-preview`
-emits `git_operation_failed` or an I/O error reason rather than the retired
-script's generic `cannot_verify_exact_tree`.
+when they are known. When a Turtle file contains multiple defects (for example,
+a blank node or an invalid import before a later syntax error), the streaming
+Rust `oxttl` parser can report a different real defect first than the retired
+two-pass Python `rdflib` parser. On timeout or I/O failures,
+`tix ontology merge-preview` emits `git_operation_failed` or an I/O error
+reason, and an unreachable `git hash-object` failure during history-conflict
+repair emits `git_hash_object_failed`, rather than the retired script's generic
+`cannot_verify_exact_tree`.
 
 For `review_required`, prepare a replacement candidate from the reported tree.
 Compare the candidate commit's tree ID with the reported tree ID. Run the
