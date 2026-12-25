@@ -13,6 +13,12 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use super::{Error, MAX_ENVELOPE_BYTES, MAX_PAYLOAD_BYTES, PAYLOAD_TYPE, STATEMENT_TYPE, Subject};
 
 pub const PREDICATE_TYPE: &str = "https://tixology.org/check/v1";
+pub const REVIEW_RECORD_PREDICATE_TYPE: &str = "https://tixology.org/review-record/v1";
+pub const MAX_REVIEW_SUMMARY_BYTES: usize = 1024;
+pub const MAX_REVIEW_FINDINGS: usize = 64;
+pub const MAX_REVIEW_RECORD_FINDINGS_BYTES: usize = 32 * 1024;
+pub const MAX_REVIEW_RECORD_PAYLOAD_BYTES: usize = 64 * 1024;
+pub const MAX_REVIEW_RECORD_ENVELOPE_BYTES: usize = 96 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -222,6 +228,10 @@ fn bounded_text(value: &str, max: usize) -> bool {
     (1..=max).contains(&value.chars().count())
 }
 
+fn bounded_utf8_bytes(value: &str, max: usize) -> bool {
+    (1..=max).contains(&value.len())
+}
+
 fn npub(value: &str) -> Result<VerifyingKey, Error> {
     if value.len() != 63
         || !value.starts_with("npub1")
@@ -387,7 +397,7 @@ impl Statement {
             || !super::sha256_hex(&run.archive.sha256)
             || run.error_tail.len() > 20
             || !run.error_tail.iter().all(|line| bounded_text(line, 256))
-            || !bounded_text(&run.summary, 1024)
+            || !bounded_utf8_bytes(&run.summary, MAX_REVIEW_SUMMARY_BYTES)
             || run
                 .signal
                 .as_deref()
@@ -563,6 +573,22 @@ pub fn sign_run(
     sign_with_aux(secret_hex, request, statement, &auxiliary)
 }
 
+/// Sign an exact typed check statement deterministically by deriving the BIP-340
+/// auxiliary randomness from a domain-separated digest of the canonical payload.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sign_run_deterministic(
+    secret_hex: &str,
+    request: &Request,
+    statement: &Statement,
+) -> Result<Vec<u8>, Error> {
+    let payload = canonical(statement)?;
+    let mut hash = Sha256::new();
+    hash.update(b"tixology/check/v1/deterministic-aux\0");
+    hash.update(&payload);
+    let aux: [u8; 32] = hash.finalize().into();
+    sign_with_aux(secret_hex, request, statement, &aux)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn sign_with_aux(
     secret_hex: &str,
@@ -581,6 +607,354 @@ fn sign_with_aux(
         Some(hex::encode(listener.to_bytes())),
         auxiliary,
     )
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewFindingSeverity {
+    Blocking,
+    Advisory,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewFinding {
+    pub severity: ReviewFindingSeverity,
+    pub file: String,
+    pub line: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    pub message: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewInvocationMetadata {
+    pub plugin_id: String,
+    pub plugin_kind: String,
+    pub plugin_version: String,
+    pub config_digest: String,
+    pub harness: String,
+    pub harness_version: String,
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_model: Option<String>,
+    pub mode: String,
+    pub placement: String,
+    pub executable: String,
+    pub args: Vec<String>,
+    pub launch_plan_digest: String,
+    pub source_commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement_plugin_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement_plugin_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement_config_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement_endpoint: Option<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewRecord {
+    pub schema_version: u8,
+    pub project: String,
+    pub ticket: String,
+    pub revision: i32,
+    pub request_id: String,
+    pub request_sha256: String,
+    pub check_id: String,
+    pub run_id: String,
+    pub attempt: i32,
+    pub repository: String,
+    pub pr: i32,
+    pub base: String,
+    pub head: String,
+    pub diff_sha256: String,
+    pub prompt_sha256: String,
+    pub verdict: Verdict,
+    pub summary: String,
+    pub blocking: u64,
+    pub advisory: u64,
+    pub findings: Vec<ReviewFinding>,
+    pub invocation: ReviewInvocationMetadata,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewRecordStatement {
+    #[serde(rename = "_type")]
+    pub statement_type: String,
+    #[serde(rename = "predicateType")]
+    pub predicate_type: String,
+    pub subject: [Subject; 1],
+    pub predicate: ReviewRecord,
+}
+
+#[derive(Debug)]
+pub struct VerifiedReviewRecord<'a> {
+    envelope: &'a [u8],
+    payload: Vec<u8>,
+    statement: ReviewRecordStatement,
+    record_sha256: String,
+    signer_key: String,
+}
+
+impl<'a> VerifiedReviewRecord<'a> {
+    pub fn envelope_bytes(&self) -> &'a [u8] {
+        self.envelope
+    }
+
+    pub fn payload_bytes(&self) -> &[u8] {
+        &self.payload
+    }
+
+    pub fn record(&self) -> &ReviewRecord {
+        &self.statement.predicate
+    }
+
+    pub fn record_sha256(&self) -> &str {
+        &self.record_sha256
+    }
+
+    pub fn signer_key(&self) -> &str {
+        &self.signer_key
+    }
+}
+
+pub fn is_safe_relative_finding_path(path: &str) -> bool {
+    if path.is_empty()
+        || path.chars().count() > 256
+        || path.starts_with('/')
+        || path.ends_with('/')
+        || path.contains('\\')
+        || path.chars().any(char::is_control)
+    {
+        return false;
+    }
+    path.split('/')
+        .all(|seg| !seg.is_empty() && seg != "." && seg != "..")
+}
+
+impl ReviewRecord {
+    pub fn canonicalize(&mut self) {
+        self.findings.sort();
+    }
+
+    pub fn validate(&self) -> Result<(), Error> {
+        if self.schema_version != 1
+            || self.revision <= 0
+            || self.attempt <= 0
+            || self.pr <= 0
+            || ![
+                &self.project,
+                &self.ticket,
+                &self.request_id,
+                &self.check_id,
+                &self.run_id,
+                &self.repository,
+            ]
+            .into_iter()
+            .all(|v| identifier(v))
+            || ![&self.request_sha256, &self.diff_sha256, &self.prompt_sha256]
+                .into_iter()
+                .all(|v| super::sha256_hex(v))
+            || ![&self.base, &self.head]
+                .into_iter()
+                .all(|v| super::event_hex::<20>(v).is_ok())
+            || !bounded_utf8_bytes(&self.summary, MAX_REVIEW_SUMMARY_BYTES)
+            || self.summary.chars().any(char::is_control)
+            || self.findings.len() > MAX_REVIEW_FINDINGS
+        {
+            return Err(Error::Statement);
+        }
+        if canonical(&self.findings)?.len() > MAX_REVIEW_RECORD_FINDINGS_BYTES {
+            return Err(Error::Statement);
+        }
+
+        let mut blocking_count = 0u64;
+        let mut advisory_count = 0u64;
+        for finding in &self.findings {
+            if !is_safe_relative_finding_path(&finding.file)
+                || finding.line == 0
+                || finding.end_line.is_some_and(|e| e < finding.line)
+                || !bounded_text(&finding.message, 512)
+                || finding.message.chars().any(char::is_control)
+                || finding.code.as_deref().is_some_and(|c| !identifier(c))
+            {
+                return Err(Error::Statement);
+            }
+            match finding.severity {
+                ReviewFindingSeverity::Blocking => blocking_count += 1,
+                ReviewFindingSeverity::Advisory => advisory_count += 1,
+            }
+        }
+        if !self.findings.windows(2).all(|w| w[0] <= w[1])
+            || self.blocking != blocking_count
+            || self.advisory != advisory_count
+            || (self.verdict == Verdict::Approved && self.blocking > 0)
+        {
+            return Err(Error::Statement);
+        }
+
+        let inv = &self.invocation;
+        if inv.plugin_kind != "harness"
+            || inv.harness != inv.plugin_id
+            || ![
+                &inv.plugin_id,
+                &inv.plugin_version,
+                &inv.harness,
+                &inv.harness_version,
+                &inv.model,
+            ]
+            .into_iter()
+            .all(|v| identifier(v))
+            || !super::sha256_hex(&inv.config_digest)
+            || !super::sha256_hex(&inv.launch_plan_digest)
+            || super::event_hex::<20>(&inv.source_commit).is_err()
+            || inv.source_commit != self.head
+            || !matches!(inv.mode.as_str(), "auto" | "manual" | "dry-run")
+            || !matches!(
+                inv.placement.as_str(),
+                "local" | "devcontainer" | "localvm" | "kubernetes" | "gcp"
+            )
+            || !bounded_text(&inv.executable, 512)
+            || inv.executable.contains('\0')
+            || inv.executable.chars().any(char::is_control)
+            || inv.args.len() > 64
+            || inv.args.iter().any(|a| {
+                a.chars().count() > 512 || a.contains('\0') || a.chars().any(char::is_control)
+            })
+            || inv
+                .reported_model
+                .as_deref()
+                .is_some_and(|v| !identifier(v))
+            || inv
+                .placement_plugin_id
+                .as_deref()
+                .is_some_and(|v| !identifier(v))
+            || inv
+                .placement_plugin_version
+                .as_deref()
+                .is_some_and(|v| !identifier(v))
+            || inv
+                .placement_config_digest
+                .as_deref()
+                .is_some_and(|v| !super::sha256_hex(v))
+            || inv
+                .placement_endpoint
+                .as_deref()
+                .is_some_and(|v| !bounded_text(v, 512) || v.chars().any(char::is_control))
+        {
+            return Err(Error::Statement);
+        }
+
+        Ok(())
+    }
+
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>, Error> {
+        self.validate()?;
+        canonical(self)
+    }
+
+    pub fn digest(&self) -> Result<String, Error> {
+        Ok(hex::encode(Sha256::digest(self.canonical_bytes()?)))
+    }
+
+    pub fn subject_name(&self) -> String {
+        format!("review/{}/{}", self.ticket, self.run_id)
+    }
+}
+
+/// Sign a canonical, already-sorted `ReviewRecord` deterministically using
+/// BIP-340 auxiliary randomness derived from the canonical statement payload.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sign_review_record_deterministic(
+    secret_hex: &str,
+    record: &ReviewRecord,
+) -> Result<Vec<u8>, Error> {
+    let record_sha256 = record.digest()?;
+    let statement = ReviewRecordStatement {
+        statement_type: STATEMENT_TYPE.into(),
+        predicate_type: REVIEW_RECORD_PREDICATE_TYPE.into(),
+        subject: [Subject {
+            name: record.subject_name(),
+            digest: super::SubjectDigest {
+                sha256: record_sha256,
+            },
+        }],
+        predicate: record.clone(),
+    };
+    let payload = canonical(&statement)?;
+    let mut hash = Sha256::new();
+    hash.update(b"tixology/review-record/v1/deterministic-aux\0");
+    hash.update(&payload);
+    let aux: [u8; 32] = hash.finalize().into();
+    let key = crate::signing_key(secret_hex).map_err(|_| Error::SecretKey)?;
+    let keyid = hex::encode(key.verifying_key().to_bytes());
+    super::seal_payload_with_limit(
+        &payload,
+        &key,
+        Some(keyid),
+        &aux,
+        MAX_REVIEW_RECORD_PAYLOAD_BYTES,
+        MAX_REVIEW_RECORD_ENVELOPE_BYTES,
+    )
+}
+
+/// Verify a signed DSSE `ReviewRecordStatement` against an expected signer
+/// x-only public key hex string (works on both native and wasm32).
+pub fn verify_review_record<'a>(
+    bytes: &'a [u8],
+    expected_signer_key: &str,
+) -> Result<VerifiedReviewRecord<'a>, Error> {
+    if bytes.len() > MAX_REVIEW_RECORD_ENVELOPE_BYTES {
+        return Err(Error::Envelope);
+    }
+    let envelope: super::Envelope = serde_json::from_slice(bytes).map_err(|_| Error::Envelope)?;
+    let trusted = super::event_hex::<32>(expected_signer_key).map_err(|_| Error::Scope)?;
+    let signature = &envelope.signatures[0];
+    let signature_bytes = STANDARD
+        .decode(&signature.sig)
+        .map_err(|_| Error::Envelope)?;
+    if envelope.payload_type != PAYLOAD_TYPE
+        || signature.keyid.as_deref() != Some(expected_signer_key)
+        || signature_bytes.len() != 64
+    {
+        return Err(Error::Envelope);
+    }
+    let payload = STANDARD
+        .decode(&envelope.payload)
+        .map_err(|_| Error::Envelope)?;
+    if payload.len() > MAX_REVIEW_RECORD_PAYLOAD_BYTES {
+        return Err(Error::Envelope);
+    }
+    let key = VerifyingKey::from_bytes(&trusted).map_err(|_| Error::Scope)?;
+    super::verify_payload_signature(&payload, &key, &signature_bytes)?;
+    let statement: ReviewRecordStatement =
+        serde_json::from_slice(&payload).map_err(|_| Error::Statement)?;
+    if canonical(&statement)? != payload
+        || statement.statement_type != STATEMENT_TYPE
+        || statement.predicate_type != REVIEW_RECORD_PREDICATE_TYPE
+    {
+        return Err(Error::Statement);
+    }
+    let record_sha256 = statement.predicate.digest()?;
+    if statement.subject[0].name != statement.predicate.subject_name()
+        || statement.subject[0].digest.sha256 != record_sha256
+    {
+        return Err(Error::Scope);
+    }
+    Ok(VerifiedReviewRecord {
+        envelope: bytes,
+        payload,
+        statement,
+        record_sha256,
+        signer_key: expected_signer_key.to_owned(),
+    })
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

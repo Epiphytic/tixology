@@ -17,7 +17,7 @@ preset = "builder-default"
 [agents.profiles.reviewer]
 harness = "claude"
 model = "opus"
-args = ["--permission-mode", "auto"]
+args = ["--permission-mode", "auto", "-p"]
 orchestrator = "local"
 placement = "local"
 preset = "reviewer-claude-auto"
@@ -31,7 +31,7 @@ description = "Default builder preset for native pool execution."
 [agents.presets.reviewer-claude-auto]
 harness = "claude"
 model = "opus"
-args = ["--permission-mode", "auto"]
+args = ["--permission-mode", "auto", "-p"]
 description = "Independent reviewer preset using Claude Code in auto mode."
 
 [agents.presets.reviewer-agy-neon]

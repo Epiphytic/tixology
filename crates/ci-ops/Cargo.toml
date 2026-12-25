@@ -18,7 +18,9 @@ tempfile = "3"
 unsafe-libyaml = "0.2.11"
 url = "2.5"
 uuid = { version = "1", features = ["v4"] }
+zeroize = "1"
 tixology-config-core = { path = "../config-core", default-features = false }
+tixology-identity = { path = "../identity", features = ["checks"] }
 tixology-plugin-sdk = { path = "../plugin-sdk", default-features = false }
 tixology-turn-policy = { path = "../turn-policy" }
 

@@ -283,7 +283,7 @@ Do not create a separate review-only runner architecture.
 - Central configuration (`[listeners.review]`) selects the reviewer `harness` plugin, model, arguments (for example, local Claude Code in auto mode is purely a config selection), and placement (`local`, `devcontainer`, `localvm`, `kubernetes`, or `gcp`). Layer 4 (`crates/cli`) injects Layer 3 `HarnessPlugin` implementations into Layer 2 `crates/ci-ops` via `crates/plugin-sdk` traits so Layer 2 never depends on Layer 3.
 - The listener claims or leases review work using the exact same receipt and replay protocol as CI jobs.
 - Every review produces a canonical JSON record containing:
-  - Structured verdict (`approve`, `changes_requested`, `hold`, or `refused`).
+  - Structured verdict (`approved`, `changes_requested`, `inconclusive`, or `execution_failure`).
   - Blocking and advisory findings with exact file/line references.
   - Exact CLI/plugin invocation metadata (plugin ID, plugin version, config digest, harness command shape, model, and source commit SHA; secrets redacted).
 - The listener signs the canonical digest deterministically so local and cloud executions produce verifiable, replay-safe signed results.
@@ -373,7 +373,7 @@ qa/
 | `RCP-10` | Plugin docs and skills | Authoring guide, `plugins/_template/`, `SKILL.md` for every harness, cloud, sandbox, and bridge plugin | Planned |
 | `RCP-11` | Retirement and benchmarks | Remove migrated Python scripts (and track embedded inline Python in `setup.sh` and `deploy/cloudflare/deploy.sh`), consolidate overlaps, record before/after benchmarks | Planned |
 | `RCP-12` | Final ontology and Lean audit | Full reconciliation across ontology, crates, schemas, plugins, skills, and Lean proofs | Planned |
-| `RCP-13` | Unified reviewer listener | Configurable review listener in `crates/ci-ops` (`plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33`), deterministic signed verdicts and metadata | Planned |
+| `RCP-13` | Unified reviewer listener | Configurable review listener in `crates/ci-ops` (`plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33`), deterministic signed verdicts and metadata | Implemented (in review) |
 
 ## 10. Verification
 

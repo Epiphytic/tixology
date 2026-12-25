@@ -4,26 +4,41 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
-    path::PathBuf,
+    fs::{self, File},
+    io::Read,
+    path::{Path, PathBuf},
+    time::Duration,
 };
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tixology_ci_ops::{
-    BeadsSyncBridge, GithubEventsBridge, QueueWatcherBridge,
+    BeadsSyncBridge, CiOpsError, CiResult, GithubEventsBridge, QueueWatcherBridge,
     bridges::{
         beads_sync,
         queue_watcher::{self, Rules},
     },
     convert, driver, event, images,
-    process::{now_unix_secs, sha256_hex},
+    process::{now_unix_secs, open_private_read, sha256_hex},
     release::{self, SemVer},
+    review::{
+        CiServerClient, LocalProcessReviewRunner, MAX_REVIEW_DIFF_BYTES,
+        MAX_REVIEW_INSTRUCTIONS_BYTES, MAX_REVIEW_METADATA_BYTES, PluginReviewDriverHost,
+        PluginReviewDriverParams, ReviewConfigOverrides, resolve_review_listener_config,
+    },
     schemas,
 };
+use tixology_config_core::{CliOverrides, native::load_workspace_config};
+use tixology_identity::evidence::checks::{
+    ReviewRecord, sign_review_record_deterministic, verify_review_record,
+};
+use tixology_plugin_harness::{HarnessAdapter, HarnessKind, SystemHarnessBackend};
 use tixology_plugin_sdk::{
     BridgeConformanceFixture, BridgeEnvelope, PluginConfig, PluginPlatform, PreflightContext,
-    TixPlugin, assert_conformance_passed, run_bridge_conformance,
+    SandboxPlugin, TixPlugin, assert_conformance_passed, run_bridge_conformance,
 };
+use url::Url;
+use zeroize::Zeroizing;
 
 #[derive(clap::Subcommand)]
 pub enum CiOpsCommand {
@@ -48,6 +63,91 @@ pub enum CiOpsCommand {
     /// Unified bridge plugin operations (github-events, beads-sync, queue-watcher)
     #[command(subcommand)]
     Bridge(BridgeCmd),
+    /// Unified configurable plugin-backed ticket review listener
+    #[command(subcommand)]
+    Review(Box<ReviewCmd>),
+}
+
+#[derive(clap::Subcommand)]
+pub enum ReviewCmd {
+    /// Resolve effective review listener configuration from central config and overrides
+    Resolve {
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
+        harness: Option<String>,
+        #[arg(long)]
+        mode: Option<String>,
+        #[arg(long)]
+        placement: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long = "arg")]
+        args: Vec<String>,
+        #[arg(long)]
+        profile: Option<String>,
+        #[arg(long)]
+        preset: Option<String>,
+    },
+    /// Execute one unified review listener tick using injected Layer 3 plugins on driver::tick
+    Tick {
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
+        listener_config: PathBuf,
+        #[arg(long)]
+        workspace: PathBuf,
+        #[arg(long)]
+        diff: PathBuf,
+        #[arg(long)]
+        instructions: PathBuf,
+        #[arg(long)]
+        prompt_metadata: Option<PathBuf>,
+        #[arg(long)]
+        harness: Option<String>,
+        #[arg(long)]
+        mode: Option<String>,
+        #[arg(long)]
+        placement: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long = "arg")]
+        args: Vec<String>,
+        #[arg(long)]
+        profile: Option<String>,
+        #[arg(long)]
+        preset: Option<String>,
+        #[arg(long = "redact-env")]
+        redact_envs: Vec<String>,
+        #[arg(long, default_value_t = 120)]
+        timeout_seconds: u64,
+        #[arg(long)]
+        shadow_timing: bool,
+    },
+    /// Deterministically sign a canonical ReviewRecord JSON file with a private 0600 key file
+    Sign {
+        #[arg(long)]
+        record: PathBuf,
+        #[arg(long)]
+        key_file: PathBuf,
+    },
+    /// Verify a signed DSSE ReviewRecord envelope against an expected signer pubkey
+    Verify {
+        #[arg(long)]
+        envelope: PathBuf,
+        #[arg(long)]
+        pubkey: String,
+        #[arg(long)]
+        expected_record_sha256: Option<String>,
+    },
 }
 
 #[derive(clap::Subcommand)]
@@ -650,6 +750,631 @@ impl CiOpsCommand {
                     print_json(&out)
                 }
             },
+            Self::Review(cmd) => execute_review_cmd(cmd),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewListenerRuntimeConfig {
+    origin: String,
+    project: String,
+    listener: String,
+    generation: i64,
+    actor: String,
+    audience: String,
+    state: PathBuf,
+    listener_key_file: PathBuf,
+    issuer_key_file: PathBuf,
+}
+
+fn validate_review_origin(raw: &str) -> Result<String, (u8, String)> {
+    let parsed =
+        Url::parse(raw).map_err(|_| (2, "invalid review listener origin URL".to_owned()))?;
+    let is_loopback_http = parsed.scheme() == "http"
+        && matches!(
+            parsed.host_str(),
+            Some("127.0.0.1") | Some("::1") | Some("[::1]")
+        )
+        && parsed.port().is_some();
+    if (parsed.scheme() != "https" && !is_loopback_http)
+        || parsed.host_str().is_none()
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || (parsed.path() != "" && parsed.path() != "/")
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err((
+            2,
+            "review listener origin must be a bare https URL or loopback http://127.0.0.1:<port>"
+                .to_owned(),
+        ));
+    }
+    Ok(parsed.origin().ascii_serialization())
+}
+
+fn read_bounded_file(path: &Path, limit: usize, label: &str) -> Result<Vec<u8>, (u8, String)> {
+    let mut file = File::open(path).map_err(|_| (2, format!("cannot open {label} file")))?;
+    let meta = file
+        .metadata()
+        .map_err(|_| (2, format!("cannot inspect {label} file")))?;
+    if !meta.file_type().is_file() {
+        return Err((2, format!("{label} path must be a regular file")));
+    }
+    if meta.len() > limit as u64 {
+        return Err((2, format!("{label} file exceeds {limit} byte limit")));
+    }
+    let mut buf = Vec::new();
+    let mut limited = (&mut file).take((limit + 1) as u64);
+    limited
+        .read_to_end(&mut buf)
+        .map_err(|_| (2, format!("cannot read {label} file")))?;
+    if buf.len() > limit {
+        return Err((2, format!("{label} file exceeds {limit} byte limit")));
+    }
+    Ok(buf)
+}
+
+fn resolve_redaction_env_literals(names: &[String]) -> Result<Vec<Vec<u8>>, (u8, String)> {
+    let mut literals = Vec::with_capacity(names.len());
+    for env_name in names {
+        match std::env::var(env_name) {
+            Ok(val) if !val.is_empty() => literals.push(val.into_bytes()),
+            Ok(_) => {
+                return Err((2, format!("redaction env var '{env_name}' is empty")));
+            }
+            Err(std::env::VarError::NotPresent) => {
+                return Err((2, format!("redaction env var '{env_name}' is not set")));
+            }
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err((
+                    2,
+                    format!("redaction env var '{env_name}' is not valid UTF-8"),
+                ));
+            }
+        }
+    }
+    Ok(literals)
+}
+
+fn read_private_key_hex(path: &Path) -> Result<Zeroizing<String>, (u8, String)> {
+    let bytes = open_private_read(path, 4096).map_err(map_err)?;
+    let raw = std::str::from_utf8(&bytes)
+        .map_err(|_| (2, "private key file must be valid UTF-8".to_owned()))?;
+    let trimmed = raw.trim().to_owned();
+    if trimmed.len() != 64 || !trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err((
+            2,
+            "private key file must contain 64 hex characters".to_owned(),
+        ));
+    }
+    Ok(Zeroizing::new(trimmed.to_ascii_lowercase()))
+}
+
+struct LoadedReviewRuntime {
+    config: ReviewListenerRuntimeConfig,
+    issuer_key: Zeroizing<String>,
+    listener_key: Zeroizing<String>,
+}
+
+fn load_review_runtime_config(path: &Path) -> Result<LoadedReviewRuntime, (u8, String)> {
+    let raw = open_private_read(path, 65536).map_err(map_err)?;
+    let text = std::str::from_utf8(&raw).map_err(|_| {
+        (
+            2,
+            "review listener runtime config must be valid UTF-8".to_owned(),
+        )
+    })?;
+    let mut cfg: ReviewListenerRuntimeConfig = serde_json::from_str(text)
+        .map_err(|_| (2, "invalid review listener runtime config JSON".to_owned()))?;
+    cfg.origin = validate_review_origin(&cfg.origin)?;
+    for p in [&cfg.state, &cfg.listener_key_file, &cfg.issuer_key_file] {
+        if !p.is_absolute() {
+            return Err((
+                2,
+                "review listener state and key file paths must be absolute".to_owned(),
+            ));
+        }
+    }
+    if cfg.generation <= 0 {
+        return Err((2, "review listener generation must be positive".to_owned()));
+    }
+    let listener_key = read_private_key_hex(&cfg.listener_key_file)?;
+    let issuer_key = read_private_key_hex(&cfg.issuer_key_file)?;
+    let listener_pub = tixology_identity::public_key(&listener_key)
+        .map_err(|_| (2, "invalid listener signing key".to_owned()))?;
+    let issuer_pub = tixology_identity::public_key(&issuer_key)
+        .map_err(|_| (2, "invalid issuer signing key".to_owned()))?;
+    if listener_pub == issuer_pub {
+        return Err((
+            2,
+            "listener and issuer signing keys must belong to distinct principals".to_owned(),
+        ));
+    }
+    Ok(LoadedReviewRuntime {
+        config: cfg,
+        issuer_key,
+        listener_key,
+    })
+}
+
+struct HttpCiServerClient {
+    agent: ureq::Agent,
+    origin: String,
+    project: String,
+    listener_secret_hex: Zeroizing<String>,
+}
+
+impl HttpCiServerClient {
+    fn new(origin: String, project: String, listener_secret_hex: Zeroizing<String>) -> Self {
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(30)))
+                .http_status_as_error(false)
+                .build(),
+        );
+        Self {
+            agent,
+            origin,
+            project,
+            listener_secret_hex,
+        }
+    }
+
+    fn call(&self, method: &str, route: &str, body: Option<&Value>) -> CiResult<Value> {
+        let url = format!("{}/projects/{}{}", self.origin, self.project, route);
+        let body_bytes = match body {
+            Some(v) => serde_json::to_vec(v)?,
+            None => Vec::new(),
+        };
+        let mut nonce_raw = [0u8; 16];
+        getrandom::fill(&mut nonce_raw)
+            .map_err(|_| CiOpsError::new("io_error", "failed to generate request nonce"))?;
+        let nonce = hex::encode(nonce_raw);
+        let auth = tixology_identity::sign(
+            &self.listener_secret_hex,
+            &url,
+            method,
+            &body_bytes,
+            now_unix_secs(),
+            &nonce,
+        )
+        .map_err(|_| CiOpsError::new("refused", "failed to sign HTTP request"))?;
+
+        let mut resp = match method {
+            "GET" => self
+                .agent
+                .get(&url)
+                .header("Authorization", &auth)
+                .call()
+                .map_err(|_| CiOpsError::retryable("disconnected", "server GET request failed"))?,
+            "POST" => self
+                .agent
+                .post(&url)
+                .header("Authorization", &auth)
+                .header("Content-Type", "application/json")
+                .send(&body_bytes)
+                .map_err(|_| CiOpsError::retryable("disconnected", "server POST request failed"))?,
+            _ => {
+                return Err(CiOpsError::new(
+                    "invalid_input",
+                    "unsupported HTTP method for CI server client",
+                ));
+            }
+        };
+
+        let status = resp.status().as_u16();
+        let raw = resp
+            .body_mut()
+            .with_config()
+            .limit(4 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|_| CiOpsError::retryable("disconnected", "failed reading server response"))?;
+        if (200..300).contains(&status) {
+            return serde_json::from_slice(&raw)
+                .map_err(|_| CiOpsError::new("invalid_json", "server returned invalid JSON"));
+        }
+        let code = match status {
+            401 => "unauthorized",
+            403 => "forbidden",
+            404 => "not_found",
+            409 => "conflict",
+            500..=599 => "disconnected",
+            _ => "http_error",
+        };
+        let msg = format!("server {method} {route} returned HTTP {status}");
+        if (500..=599).contains(&status) {
+            Err(CiOpsError::retryable(code, msg))
+        } else {
+            Err(CiOpsError::new(code, msg))
+        }
+    }
+}
+
+impl CiServerClient for HttpCiServerClient {
+    fn ready(&mut self, listener: &str, generation: i64) -> CiResult<Value> {
+        self.call(
+            "POST",
+            "/ci/ready",
+            Some(&json!({ "listener": listener, "generation": generation })),
+        )
+    }
+
+    fn claim(&mut self, signed: &Value) -> CiResult<Value> {
+        self.call("POST", "/ci/claim", Some(signed))
+    }
+
+    fn update_state(&mut self, run_id: &str, generation: i64, state: &str) -> CiResult<()> {
+        let _ = self.call(
+            "POST",
+            "/ci/update",
+            Some(&json!({ "run_id": run_id, "generation": generation, "state": state })),
+        )?;
+        Ok(())
+    }
+
+    fn post_log(&self, body: &Value) -> CiResult<Value> {
+        self.call("POST", "/ci/log", Some(body))
+    }
+
+    fn submit_receipt(&mut self, receipt: &Value) -> CiResult<Value> {
+        self.call("POST", "/ci/receipts", Some(receipt))
+    }
+
+    fn dispatch_status(&self, ticket: &str, request_id: &str) -> CiResult<Value> {
+        self.call(
+            "GET",
+            &format!("/tasks/{ticket}/ci/requests/{request_id}/dispatch"),
+            None,
+        )
+    }
+}
+
+fn current_platform() -> PluginPlatform {
+    if cfg!(target_os = "macos") {
+        PluginPlatform::Macos
+    } else if cfg!(target_os = "windows") {
+        PluginPlatform::Windows
+    } else {
+        PluginPlatform::Linux
+    }
+}
+
+fn build_harness_for_review(
+    central: &tixology_config_core::model::CentralConfig,
+    resolved: &tixology_ci_ops::review::ResolvedReviewConfig,
+    profile: Option<&str>,
+    preset: Option<&str>,
+    timeout_seconds: u32,
+) -> Result<(HarnessAdapter<SystemHarnessBackend>, PreflightContext), (u8, String)> {
+    let kind = HarnessKind::parse(&resolved.harness).map_err(|e| (2, e.to_string()))?;
+    let mut harness_cfg = tixology_plugin_harness::resolve_harness_config(
+        central,
+        Some(kind.as_str()),
+        profile,
+        preset,
+        None,
+    )
+    .map_err(|e| (2, e.to_string()))?;
+    harness_cfg.model = resolved.model.clone();
+    harness_cfg.args = resolved.args.clone();
+    harness_cfg.placement = resolved.placement.clone();
+    harness_cfg.timeout_seconds = timeout_seconds.max(1);
+
+    let manifest = tixology_plugin_harness::manifest(kind);
+    let plugin_cfg = harness_cfg.to_plugin_config(1, manifest.permissions.clone());
+    let mut available_secrets = BTreeSet::new();
+    for v in plugin_cfg.secret_refs.values() {
+        available_secrets.insert(v.clone());
+    }
+    let preflight_ctx = PreflightContext {
+        plugin_id: manifest.id,
+        platform: current_platform(),
+        expected_revision: 1,
+        available_secrets,
+        granted_permissions: manifest.permissions,
+        config: plugin_cfg,
+    };
+    let adapter = HarnessAdapter::new(kind, harness_cfg, SystemHarnessBackend::default(), None)
+        .map_err(|e| (2, e.to_string()))?;
+    Ok((adapter, preflight_ctx))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
+    match cmd {
+        ReviewCmd::Resolve {
+            config,
+            overlay,
+            no_overlay,
+            harness,
+            mode,
+            placement,
+            model,
+            args,
+            profile,
+            preset,
+        } => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let loaded = load_workspace_config(
+                &cwd,
+                config.as_deref(),
+                overlay.as_deref(),
+                !*no_overlay,
+                &CliOverrides::default(),
+            )
+            .map_err(|e| (2, e.to_string()))?;
+            let overrides = ReviewConfigOverrides {
+                harness: harness.clone(),
+                mode: mode.clone(),
+                placement: placement.clone(),
+                model: model.clone(),
+                args: if args.is_empty() {
+                    None
+                } else {
+                    Some(args.clone())
+                },
+                profile: profile.clone(),
+                preset: preset.clone(),
+                max_slots: None,
+            };
+            let resolved =
+                resolve_review_listener_config(&loaded.config, &overrides).map_err(map_err)?;
+            let kind = HarnessKind::parse(&resolved.harness).map_err(|e| (2, e.to_string()))?;
+            let manifest = tixology_plugin_harness::manifest(kind);
+            print_json(&json!({
+                "ok": true,
+                "listener": resolved,
+                "plugin": {
+                    "id": manifest.id,
+                    "kind": manifest.kind,
+                    "version": manifest.version,
+                }
+            }))
+        }
+        ReviewCmd::Tick {
+            config,
+            overlay,
+            no_overlay,
+            listener_config,
+            workspace,
+            diff,
+            instructions,
+            prompt_metadata,
+            harness,
+            mode,
+            placement,
+            model,
+            args,
+            profile,
+            preset,
+            redact_envs,
+            timeout_seconds,
+            shadow_timing,
+        } => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let loaded = load_workspace_config(
+                &cwd,
+                config.as_deref(),
+                overlay.as_deref(),
+                !*no_overlay,
+                &CliOverrides::default(),
+            )
+            .map_err(|e| (2, e.to_string()))?;
+            let overrides = ReviewConfigOverrides {
+                harness: harness.clone(),
+                mode: mode.clone(),
+                placement: placement.clone(),
+                model: model.clone(),
+                args: if args.is_empty() {
+                    None
+                } else {
+                    Some(args.clone())
+                },
+                profile: profile.clone(),
+                preset: preset.clone(),
+                max_slots: None,
+            };
+            let resolved =
+                resolve_review_listener_config(&loaded.config, &overrides).map_err(map_err)?;
+            let LoadedReviewRuntime {
+                config: runtime,
+                issuer_key,
+                listener_key,
+            } = load_review_runtime_config(listener_config)?;
+            let diff_bytes = read_bounded_file(diff, MAX_REVIEW_DIFF_BYTES, "review diff")?;
+            let instr_bytes = read_bounded_file(
+                instructions,
+                MAX_REVIEW_INSTRUCTIONS_BYTES,
+                "review instructions",
+            )?;
+            let instr_text = String::from_utf8(instr_bytes)
+                .map_err(|_| (2, "review instructions file must be valid UTF-8".to_owned()))?;
+            let metadata = match prompt_metadata {
+                Some(p) => {
+                    let meta_bytes =
+                        read_bounded_file(p, MAX_REVIEW_METADATA_BYTES, "review metadata")?;
+                    serde_json::from_slice(&meta_bytes)
+                        .map_err(|_| (2, "invalid review metadata JSON".to_owned()))?
+                }
+                None => json!({}),
+            };
+            let redaction_literals = resolve_redaction_env_literals(redact_envs)?;
+
+            let timeout = Duration::from_secs((*timeout_seconds).max(1));
+            let (adapter, harness_pctx) = build_harness_for_review(
+                &loaded.config,
+                &resolved,
+                profile.as_deref(),
+                preset.as_deref(),
+                timeout.as_secs().min(u32::MAX as u64) as u32,
+            )?;
+
+            let mut devcontainer_holder = None;
+            let mut sandbox_ctx_holder = None;
+            let mut gcp_holder = None;
+            let mut cloud_ctx_holder = None;
+
+            match resolved.placement.as_str() {
+                "local" => {}
+                "devcontainer" => {
+                    let sb_cfg = tixology_plugin_sandbox_devcontainer::resolve_devcontainer_config(
+                        &loaded.config,
+                        None,
+                    )
+                    .map_err(|e| (2, e.to_string()))?;
+                    if sb_cfg.image_digest == "sha256:placeholder" {
+                        return Err((
+                            2,
+                            "sandboxes.devcontainer.image_digest is still set to unusable placeholder"
+                                .to_owned(),
+                        ));
+                    }
+                    let smanifest = tixology_plugin_sandbox_devcontainer::manifest();
+                    let pcfg = sb_cfg.to_plugin_config(1, smanifest.permissions.clone());
+                    sandbox_ctx_holder = Some(PreflightContext {
+                        plugin_id: smanifest.id,
+                        platform: current_platform(),
+                        expected_revision: 1,
+                        available_secrets: BTreeSet::new(),
+                        granted_permissions: smanifest.permissions,
+                        config: pcfg,
+                    });
+                    devcontainer_holder = Some(
+                        tixology_plugin_sandbox_devcontainer::DevcontainerPlugin::with_system_podman(
+                            sb_cfg,
+                        )
+                        .map_err(|e| (2, e.to_string()))?,
+                    );
+                }
+                "gcp" => {
+                    let gcp_cfg =
+                        tixology_plugin_cloud_gcp::resolve_gcp_config(&loaded.config, None)
+                            .map_err(|e| (2, e.to_string()))?;
+                    if gcp_cfg.project_id == "placeholder-project" {
+                        return Err((
+                            2,
+                            "clouds.gcp.project_id is still set to unusable placeholder".to_owned(),
+                        ));
+                    }
+                    let cmanifest = tixology_plugin_cloud_gcp::manifest();
+                    let pcfg = gcp_cfg.to_plugin_config(1, cmanifest.permissions.clone());
+                    let mut available = BTreeSet::new();
+                    for v in pcfg.secret_refs.values() {
+                        available.insert(v.clone());
+                    }
+                    cloud_ctx_holder = Some(PreflightContext {
+                        plugin_id: cmanifest.id,
+                        platform: current_platform(),
+                        expected_revision: 1,
+                        available_secrets: available,
+                        granted_permissions: cmanifest.permissions,
+                        config: pcfg,
+                    });
+                    gcp_holder = Some(
+                        tixology_plugin_cloud_gcp::GcpPlugin::new(gcp_cfg)
+                            .map_err(|e| (2, e.to_string()))?,
+                    );
+                }
+                other => {
+                    return Err((
+                        2,
+                        format!(
+                            "live remote backend is not configured for review placement '{other}'"
+                        ),
+                    ));
+                }
+            }
+
+            let cloud_opt = match (&gcp_holder, &cloud_ctx_holder) {
+                (Some(c), Some(ctx)) => {
+                    Some((c as &dyn tixology_plugin_sdk::CloudPlugin, ctx.clone()))
+                }
+                _ => None,
+            };
+            let sandbox_opt = match (&mut devcontainer_holder, &sandbox_ctx_holder) {
+                (Some(s), Some(ctx)) => Some((s as &mut dyn SandboxPlugin, ctx.clone())),
+                _ => None,
+            };
+
+            let state_dir = runtime.state.clone();
+            let mut server =
+                HttpCiServerClient::new(runtime.origin, runtime.project, listener_key.clone());
+            let ctx = driver::HostContext {
+                listener: runtime.listener,
+                generation: runtime.generation,
+                actor: runtime.actor,
+                audience: runtime.audience,
+                project: server.project.clone(),
+                review_enabled: true,
+            };
+            let runner = LocalProcessReviewRunner;
+            let mut host = PluginReviewDriverHost::new(PluginReviewDriverParams {
+                ctx,
+                resolved,
+                harness: &adapter,
+                harness_preflight_ctx: harness_pctx,
+                cloud: cloud_opt,
+                sandbox: sandbox_opt,
+                server: &mut server,
+                runner: &runner,
+                workspace_path: workspace.clone(),
+                diff_bytes,
+                instructions: instr_text,
+                prompt_metadata: metadata,
+                redaction_literals,
+                timeout,
+                issuer_secret_hex: (*issuer_key).clone(),
+                listener_secret_hex: (*listener_key).clone(),
+                fixed_timestamps: None,
+            })
+            .map_err(map_err)?;
+
+            let result = driver::tick(&state_dir, &mut host, *shadow_timing).map_err(map_err)?;
+            let artifacts = host.take_artifacts();
+            match result {
+                None => print_json(&Value::Null),
+                Some(res) => print_json(&json!({
+                    "result": res,
+                    "artifacts": artifacts,
+                })),
+            }
+        }
+        ReviewCmd::Sign { record, key_file } => {
+            let val = read_json(record)?;
+            let mut rec: ReviewRecord = serde_json::from_value(val)
+                .map_err(|_| (2, "invalid ReviewRecord JSON".to_owned()))?;
+            rec.canonicalize();
+            let secret = read_private_key_hex(key_file)?;
+            let env = sign_review_record_deterministic(&secret, &rec)
+                .map_err(|e| (2, format!("failed to sign ReviewRecord: {e}")))?;
+            let text = String::from_utf8(env)
+                .map_err(|_| (1, "signed envelope is not valid UTF-8".to_owned()))?;
+            println!("{text}");
+            Ok(())
+        }
+        ReviewCmd::Verify {
+            envelope,
+            pubkey,
+            expected_record_sha256,
+        } => {
+            let bytes = fs::read(envelope)
+                .map_err(|_| (2, "cannot read signed ReviewRecord envelope".to_owned()))?;
+            let verified = verify_review_record(&bytes, pubkey)
+                .map_err(|e| (2, format!("ReviewRecord verification failed: {e}")))?;
+            if let Some(expected) = expected_record_sha256
+                && verified.record_sha256() != expected
+            {
+                return Err((2, "ReviewRecord SHA-256 mismatch".to_owned()));
+            }
+            print_json(&json!({
+                "ok": true,
+                "record_sha256": verified.record_sha256(),
+                "signer": verified.signer_key(),
+                "record": verified.record(),
+            }))
         }
     }
 }
@@ -657,4 +1382,234 @@ impl CiOpsCommand {
 #[allow(dead_code)]
 fn _unused_semver_check(s: SemVer) -> String {
     s.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn repo_root() -> &'static Path {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap()
+    }
+
+    #[test]
+    fn review_resolve_is_purely_config_driven_for_multiple_harnesses() {
+        let cfg = repo_root().join(".tixology/config.toml");
+        // Default repo config selects claude auto locally.
+        execute_review_cmd(&ReviewCmd::Resolve {
+            config: Some(cfg.clone()),
+            overlay: None,
+            no_overlay: true,
+            harness: None,
+            mode: None,
+            placement: None,
+            model: None,
+            args: Vec::new(),
+            profile: None,
+            preset: None,
+        })
+        .expect("default review resolve must succeed");
+
+        // Swapping harness/model via CLI overrides switches to agy with zero hardcoded logic.
+        execute_review_cmd(&ReviewCmd::Resolve {
+            config: Some(cfg),
+            overlay: None,
+            no_overlay: true,
+            harness: Some("agy".into()),
+            mode: Some("auto".into()),
+            placement: Some("local".into()),
+            model: Some("neon".into()),
+            args: Vec::new(),
+            profile: None,
+            preset: None,
+        })
+        .expect("agy review resolve must succeed");
+    }
+
+    #[test]
+    fn review_sign_and_verify_are_deterministic_and_reject_tampering() {
+        let tmp = tempfile::tempdir().unwrap();
+        let key_path = tmp.path().join("reviewer.key");
+        let secret = format!("{:064x}", 1);
+        let pubkey = tixology_identity::public_key(&secret).unwrap();
+        fs::write(&key_path, &secret).unwrap();
+        fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let record = json!({
+            "schema_version": 1,
+            "project": "tixology",
+            "ticket": "task-13",
+            "revision": 1,
+            "request_id": "req-13",
+            "request_sha256": "a".repeat(64),
+            "check_id": "review",
+            "run_id": "b".repeat(64),
+            "attempt": 1,
+            "repository": "Epiphytic/tixology",
+            "pr": 13,
+            "base": "c".repeat(40),
+            "head": "d".repeat(40),
+            "diff_sha256": "e".repeat(64),
+            "prompt_sha256": "f".repeat(64),
+            "verdict": "approved",
+            "summary": "Verified clean",
+            "blocking": 0,
+            "advisory": 0,
+            "findings": [],
+            "invocation": {
+                "plugin_id": "claude",
+                "plugin_kind": "harness",
+                "plugin_version": "0.1.0",
+                "config_digest": "1".repeat(64),
+                "harness": "claude",
+                "harness_version": "0.1.0",
+                "model": "opus",
+                "mode": "auto",
+                "placement": "local",
+                "executable": "claude",
+                "args": ["--permission-mode", "auto"],
+                "launch_plan_digest": "2".repeat(64),
+                "source_commit": "d".repeat(40)
+            }
+        });
+        let rec_obj: ReviewRecord = serde_json::from_value(record).unwrap();
+        let e1 = sign_review_record_deterministic(&secret, &rec_obj).unwrap();
+        let e2 = sign_review_record_deterministic(&secret, &rec_obj).unwrap();
+        assert_eq!(e1, e2);
+
+        let env_path = tmp.path().join("review.dsse.json");
+        fs::write(&env_path, &e1).unwrap();
+        execute_review_cmd(&ReviewCmd::Verify {
+            envelope: env_path.clone(),
+            pubkey: pubkey.clone(),
+            expected_record_sha256: Some(rec_obj.digest().unwrap()),
+        })
+        .expect("verify must succeed");
+
+        let other_pub = tixology_identity::public_key(&format!("{:064x}", 2)).unwrap();
+        let (code, _) = execute_review_cmd(&ReviewCmd::Verify {
+            envelope: env_path,
+            pubkey: other_pub,
+            expected_record_sha256: None,
+        })
+        .expect_err("wrong pubkey must fail");
+        assert_eq!(code, 2);
+    }
+
+    #[test]
+    fn review_runtime_config_rejects_non_loopback_http() {
+        assert_eq!(
+            validate_review_origin("https://TIX.EXAMPLE/").unwrap(),
+            "https://tix.example"
+        );
+        assert_eq!(
+            validate_review_origin("http://127.0.0.1:8787/").unwrap(),
+            "http://127.0.0.1:8787"
+        );
+        assert!(validate_review_origin("http://example.com").is_err());
+        assert!(validate_review_origin("https://tix.example/subpath").is_err());
+    }
+
+    #[test]
+    fn review_redaction_env_and_bounded_reads_fail_closed() {
+        // Missing env var must be a hard error (never silently ignored).
+        let missing =
+            resolve_redaction_env_literals(&["RCP13_DEFINITELY_UNSET_VAR_999".into()]).unwrap_err();
+        assert_eq!(missing.0, 2);
+
+        // Oversized diff file rejected without unbounded read.
+        let tmp = tempfile::tempdir().unwrap();
+        let big = tmp.path().join("big.diff");
+        fs::write(&big, vec![b'a'; MAX_REVIEW_DIFF_BYTES + 1]).unwrap();
+        let err = read_bounded_file(&big, MAX_REVIEW_DIFF_BYTES, "review diff").unwrap_err();
+        assert_eq!(err.0, 2);
+    }
+
+    #[test]
+    fn devcontainer_teardown_by_id_recovers_on_fresh_unpreflighted_instance() {
+        use std::sync::{Arc, Mutex};
+        use tixology_plugin_sandbox_devcontainer::{
+            DevcontainerPlugin, DevcontainerResolvedConfig, launch::PodmanBackend,
+        };
+        use tixology_plugin_sdk::{PluginError, SandboxSpec};
+
+        #[derive(Clone, Default)]
+        struct SharedBackend(Arc<Mutex<(BTreeSet<String>, Vec<String>)>>);
+
+        impl PodmanBackend for SharedBackend {
+            fn start_container(
+                &mut self,
+                op: &str,
+                _img: &str,
+                _argv: &[String],
+            ) -> Result<String, PluginError> {
+                let cid = format!("{:064x}", op.len());
+                self.0.lock().unwrap().0.insert(cid.clone());
+                Ok(cid)
+            }
+            fn exec_in_container(
+                &mut self,
+                _cid: &str,
+                _cmd: &str,
+                _argv: &[String],
+                _timeout: u32,
+            ) -> Result<tixology_plugin_sandbox_devcontainer::launch::BackendExecOutput, PluginError>
+            {
+                unreachable!()
+            }
+            fn remove_container(&mut self, cid: &str) -> Result<(), PluginError> {
+                let mut g = self.0.lock().unwrap();
+                g.0.remove(cid);
+                g.1.push(cid.to_owned());
+                Ok(())
+            }
+        }
+
+        let image = format!("sha256:{}", "a".repeat(64));
+        let cfg = DevcontainerResolvedConfig {
+            image_digest: image.clone(),
+            network: Some("none".into()),
+            memory: Some("1g".into()),
+            cpus: Some(1.0),
+            pids_limit: Some(128),
+            profile: None,
+        };
+        let shared = SharedBackend::default();
+        let manifest = tixology_plugin_sandbox_devcontainer::manifest();
+        let pcfg = cfg.to_plugin_config(1, manifest.permissions.clone());
+        let pctx = PreflightContext {
+            plugin_id: manifest.id.clone(),
+            platform: current_platform(),
+            expected_revision: 1,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: manifest.permissions.clone(),
+            config: pcfg,
+        };
+        let mut p1 = DevcontainerPlugin::new(cfg.clone(), shared.clone()).unwrap();
+        p1.preflight(&pctx).unwrap();
+        let handle = p1
+            .prepare(&SandboxSpec {
+                operation_id: "op-restart-1".into(),
+                revision: 1,
+                profile: "default".into(),
+                image_digest: image,
+                workspace_path: "/tmp".into(),
+                requested_permissions: manifest.permissions,
+                secret_refs: Vec::new(),
+            })
+            .unwrap();
+        assert_eq!(shared.0.lock().unwrap().0.len(), 1);
+        drop(p1);
+
+        // Fresh un-preflighted instance simulates process restart after crash.
+        let mut p2 = DevcontainerPlugin::new(cfg, shared.clone()).unwrap();
+        p2.teardown_by_id(&handle.handle_id).unwrap();
+        assert_eq!(shared.0.lock().unwrap().0.len(), 0);
+        assert_eq!(shared.0.lock().unwrap().1.len(), 1);
+    }
 }

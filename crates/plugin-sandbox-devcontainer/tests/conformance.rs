@@ -1101,3 +1101,57 @@ esac
 
     unsafe { std::env::set_var("PATH", old_path) };
 }
+
+#[test]
+fn teardown_by_id_distinguishes_missing_container_from_generic_not_found() {
+    use tixology_plugin_sandbox_devcontainer::launch::{BackendExecOutput, PodmanBackend};
+    use tixology_plugin_sdk::{PluginError, PluginErrorKind, SandboxPlugin};
+
+    struct ErrorBackend(PluginErrorKind, &'static str);
+    impl PodmanBackend for ErrorBackend {
+        fn start_container(
+            &mut self,
+            _op: &str,
+            _img: &str,
+            _argv: &[String],
+        ) -> Result<String, PluginError> {
+            unreachable!()
+        }
+        fn exec_in_container(
+            &mut self,
+            _cid: &str,
+            _cmd: &str,
+            _argv: &[String],
+            _timeout: u32,
+        ) -> Result<BackendExecOutput, PluginError> {
+            unreachable!()
+        }
+        fn remove_container(&mut self, _cid: &str) -> Result<(), PluginError> {
+            Err(PluginError::new(self.0, "rm_err", self.1))
+        }
+    }
+
+    let resolved = sample_resolved();
+    // Generic "not found" error must fail closed so the journal entry is preserved.
+    let mut generic = DevcontainerPlugin::new(
+        resolved.clone(),
+        ErrorBackend(PluginErrorKind::Lifecycle, "config file not found"),
+    )
+    .unwrap();
+    assert!(generic.teardown_by_id("dc-abcdef0123456789").is_err());
+
+    // Specific container-missing messages and NotFound are treated as idempotent Ok.
+    let mut no_such = DevcontainerPlugin::new(
+        resolved.clone(),
+        ErrorBackend(
+            PluginErrorKind::Lifecycle,
+            "Error: no such container abcdef",
+        ),
+    )
+    .unwrap();
+    assert!(no_such.teardown_by_id("dc-abcdef0123456789").is_ok());
+
+    let mut not_found_kind =
+        DevcontainerPlugin::new(resolved, ErrorBackend(PluginErrorKind::NotFound, "gone")).unwrap();
+    assert!(not_found_kind.teardown_by_id("dc-abcdef0123456789").is_ok());
+}

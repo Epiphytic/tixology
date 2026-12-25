@@ -406,7 +406,26 @@ pub(super) fn seal_payload(
     keyid: Option<String>,
     auxiliary: &[u8; 32],
 ) -> Result<Vec<u8>, Error> {
-    if payload.len() > MAX_PAYLOAD_BYTES {
+    seal_payload_with_limit(
+        payload,
+        key,
+        keyid,
+        auxiliary,
+        MAX_PAYLOAD_BYTES,
+        MAX_ENVELOPE_BYTES,
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn seal_payload_with_limit(
+    payload: &[u8],
+    key: &SigningKey,
+    keyid: Option<String>,
+    auxiliary: &[u8; 32],
+    max_payload_bytes: usize,
+    max_envelope_bytes: usize,
+) -> Result<Vec<u8>, Error> {
+    if payload.len() > max_payload_bytes {
         return Err(Error::Envelope);
     }
     let signature = key
@@ -421,7 +440,7 @@ pub(super) fn seal_payload(
         }],
     };
     let bytes = serde_json::to_vec(&envelope).map_err(|_| Error::Envelope)?;
-    if bytes.len() > MAX_ENVELOPE_BYTES {
+    if bytes.len() > max_envelope_bytes {
         return Err(Error::Envelope);
     }
     Ok(bytes)

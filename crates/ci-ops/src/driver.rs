@@ -63,7 +63,12 @@ impl RunOutcome {
     pub fn to_json(&self) -> Value {
         let mut obj = serde_json::Map::new();
         obj.insert("container".into(), Value::String(self.container.clone()));
-        obj.insert("exit_code".into(), json!(self.exit_code));
+        let exit_code_val = if self.signal.is_some() || !(0..=255).contains(&self.exit_code) {
+            Value::Null
+        } else {
+            json!(self.exit_code)
+        };
+        obj.insert("exit_code".into(), exit_code_val);
         obj.insert(
             "signal".into(),
             self.signal
