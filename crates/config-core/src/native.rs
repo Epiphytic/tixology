@@ -145,13 +145,17 @@ pub fn read_bounded_file(path: &Path, require_private_mode: bool) -> Result<Stri
                 format!("failed to open '{}': {err}", path.display()),
             )
         })?;
-        read_bounded_handle(&mut file, path)
+        read_bounded_handle(&mut file, path, MAX_CONFIG_FILE_BYTES)
     }
 }
 
-fn read_bounded_handle(file: &mut fs::File, display_path: &Path) -> Result<String, ConfigError> {
+fn read_bounded_handle(
+    file: &mut fs::File,
+    display_path: &Path,
+    max_bytes: usize,
+) -> Result<String, ConfigError> {
     let mut buf = Vec::new();
-    let read_limit = (MAX_CONFIG_FILE_BYTES as u64) + 1;
+    let read_limit = (max_bytes as u64).saturating_add(1);
     file.by_ref()
         .take(read_limit)
         .read_to_end(&mut buf)
@@ -161,11 +165,11 @@ fn read_bounded_handle(file: &mut fs::File, display_path: &Path) -> Result<Strin
                 format!("failed to read '{}': {err}", display_path.display()),
             )
         })?;
-    if buf.len() > MAX_CONFIG_FILE_BYTES {
+    if buf.len() > max_bytes {
         return Err(ConfigError::new(
             "file_too_large",
             format!(
-                "'{}' exceeds {MAX_CONFIG_FILE_BYTES} byte limit",
+                "'{}' exceeds {max_bytes} byte limit",
                 display_path.display()
             ),
         ));
@@ -353,6 +357,21 @@ pub fn read_bounded_relative_file(
     rel_path: &str,
     require_private_mode: bool,
 ) -> Result<String, ConfigError> {
+    read_bounded_relative_file_with_limit(
+        base_dir,
+        rel_path,
+        require_private_mode,
+        MAX_CONFIG_FILE_BYTES,
+    )
+}
+
+/// Same as [`read_bounded_relative_file`] with an explicit caller-supplied byte limit.
+pub fn read_bounded_relative_file_with_limit(
+    base_dir: &Path,
+    rel_path: &str,
+    require_private_mode: bool,
+    max_bytes: usize,
+) -> Result<String, ConfigError> {
     let segments = validate_relative_segments(rel_path)?;
 
     #[cfg(unix)]
@@ -400,7 +419,7 @@ pub fn read_bounded_relative_file(
                 ));
             }
         }
-        read_bounded_handle(&mut file, &display_path)
+        read_bounded_handle(&mut file, &display_path, max_bytes)
     }
 
     #[cfg(not(unix))]
@@ -442,7 +461,13 @@ pub fn read_bounded_relative_file(
                 }
             }
         }
-        read_bounded_file(&cur, require_private_mode)
+        let mut file = fs::File::open(&cur).map_err(|err| {
+            ConfigError::new(
+                "io_error",
+                format!("failed to open '{}': {err}", cur.display()),
+            )
+        })?;
+        read_bounded_handle(&mut file, &cur, max_bytes)
     }
 }
 

@@ -18,7 +18,7 @@ use crate::{
     traits::PluginConfig,
 };
 
-const VALID_CONFIG_ROOTS: &[&str] = &[
+pub const VALID_CONFIG_ROOTS: &[&str] = &[
     "agents",
     "placement",
     "clouds",

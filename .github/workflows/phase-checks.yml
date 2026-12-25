@@ -6,13 +6,20 @@ on:
     branches: [main]
     paths:
       - '.github/**'
+      - '.agents/skills/**'
       - '.devcontainer/tix-ci/**'
+      - '.devcontainer/tix-worker/**'
+      - 'AGENTS.md'
+      - 'setup.sh'
       - 'docs/ontology/**/*.ttl'
-      - 'deploy/cloudflare/tests/test_publish_ontology.py'
-      - 'deploy/cloudflare/ontology_batch.py'
-      - 'deploy/cloudflare/tests/test_ontology_batch.py'
-      - 'deploy/cloudflare/publish_ontology.py'
-      - 'deploy/cloudflare/repository_ontology_transport.py'
+      - 'docs/ontology/code-links.json'
+      - '.tixology/config.toml'
+      - '.tixology/code-search.json'
+      - 'clients/human/**'
+      - 'plugins/**'
+      - 'deploy/cloudflare/**'
+      - 'integrations/beads-sync/**'
+      - 'integrations/native-pool/**'
       - '.cargo/**'
       - 'rust-toolchain*'
       - 'Makefile'
@@ -26,6 +33,7 @@ on:
       - 'crates/**/Cargo.lock'
       - 'crates/workflow/packages/**'
       - 'crates/workflow/operating-inventory.md'
+      - 'crates/workflow-lean/lean/**'
       - 'migrations/**/*.sql'
       - 'schemas/**'
       - 'integrations/agent-turn/**'
@@ -138,6 +146,11 @@ jobs:
           RUST_MANIFESTS: ${{ steps.changed.outputs.rust }}
           CARGO_TARGET_DIR: ${{ runner.temp }}/pr-smoke-target
         run: python3 -B .github/scripts/pr_smoke.py check-rust
+      - name: Check ontology-to-code drift IR without Lean
+        if: contains(steps.changed.outputs.rust, 'crates/workflow-lean/Cargo.toml')
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/pr-smoke-target
+        run: cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflow-lean
 
   quality:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

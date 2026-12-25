@@ -10,6 +10,7 @@ pub mod conformance;
 pub mod error;
 pub mod manifest;
 pub mod registry;
+pub mod schema_contract;
 pub mod schema_subset;
 pub mod traits;
 pub mod validate;

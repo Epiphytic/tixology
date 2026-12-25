@@ -131,11 +131,12 @@ esac
         representative_documents = [
             ".github/scripts/test_workflows.py", "Makefile", "qa/composable_trial.py",
             "qa/test_assignment_inventory.py", "crates/workflow/operating-inventory.md",
-            "docs/ontology/specification/workflows.ttl",
         ]
         self.assertEqual(select(representative_documents), {"rust": "", "release": "true", "plugin": "false"})
+        self.assertEqual(select(["docs/ontology/specification/workflows.ttl"]),
+                         {"rust": "crates/workflow-lean/Cargo.toml", "release": "false", "plugin": "false"})
         self.assertEqual(select(["integrations/agent-turn/hooks/hooks.json"]),
-                         {"rust": "", "release": "false", "plugin": "true"})
+                         {"rust": "crates/workflow-lean/Cargo.toml", "release": "false", "plugin": "true"})
         self.assertEqual(select(["crates/cli/src/main.rs", "qa/tests/cli.rs", "crates/worker/src/lib.rs",
                                  "crates/cli/Cargo.lock", "crates/workflow/packages/test.ttl"])["rust"],
                          "crates/cli/Cargo.toml crates/worker/Cargo.toml crates/workflow/Cargo.toml qa/Cargo.toml")
@@ -148,6 +149,53 @@ esac
         self.assertEqual(rust_command("Cargo.toml"),
                          ["cargo", "check", "--locked", "--manifest-path", "Cargo.toml",
                           "--all-targets", "--features", "rdf"])
+
+    def test_pr_smoke_selects_ontology_drift_gate_without_lean_binary(self):
+        for path in (
+            "crates/workflow-lean/lean/OntologyDrift.lean",
+            "plugins/_template/plugin.toml",
+            ".tixology/config.toml",
+            "docs/ontology/code-links.json",
+            "schemas/central-config/v1/schema.json",
+            "schemas/plugin-manifest/v1/schema.json",
+            "integrations/agent-turn/hooks.json",
+            "integrations/agent-turn/scripts/turn-update.py",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(triggers_pr(path))
+                self.assertIn("crates/workflow-lean/Cargo.toml", select([path])["rust"].split())
+        # Deleting an ontology-evidence file must trigger the drift gate even when
+        # modifying an existing representative doc does not.
+        import pr_smoke
+        evidence_sample = next(iter(sorted(p for p in pr_smoke._ontology_evidence_paths() if p.startswith("qa/") and p.endswith(".py"))))
+        orig_is_file = Path.is_file
+        def fake_is_file(self):
+            if self == pr_smoke.REPO_ROOT / evidence_sample:
+                return False
+            return orig_is_file(self)
+        from unittest.mock import patch
+        with patch.object(Path, "is_file", fake_is_file):
+            self.assertIn("crates/workflow-lean/Cargo.toml", select([evidence_sample])["rust"].split())
+        for crate in ("config-core", "plugin-sdk"):
+            with self.subTest(crate=crate):
+                self.assertEqual(
+                    select([f"crates/{crate}/src/lib.rs"])["rust"].split(),
+                    [f"crates/{crate}/Cargo.toml", "crates/workflow-lean/Cargo.toml"],
+                )
+        self.assertIn(
+            "crates/workflow-lean/Cargo.toml",
+            select(["crates/plugin-harness-demo/src/lib.rs"])["rust"].split(),
+        )
+        # Modifying (not only deleting) a plugin/hook-linked Rust evidence file selects the drift gate.
+        self.assertIn(
+            "crates/workflow-lean/Cargo.toml",
+            select(["crates/domain/src/tasks.rs"])["rust"].split(),
+        )
+        steps = workflow("phase-checks.yml")["jobs"]["smoke"]["steps"]
+        drift = next(step for step in steps if step.get("name") == "Check ontology-to-code drift IR without Lean")
+        self.assertEqual(drift["if"], "contains(steps.changed.outputs.rust, 'crates/workflow-lean/Cargo.toml')")
+        self.assertEqual(drift["env"].get("CARGO_TARGET_DIR"), "${{ runner.temp }}/pr-smoke-target")
+        self.assertIn("cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflow-lean", drift["run"])
 
     def test_conformance_runs_two_host_gate_recovery_on_each_runtime(self):
         for host in ("native", "worker"):

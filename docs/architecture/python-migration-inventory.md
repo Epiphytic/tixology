@@ -6,7 +6,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 
 ## Summary
 
-- Total tracked non-QA Python files: **210** (63,469 lines).
+- Total tracked non-QA Python files: **210** (63,604 lines).
 - Test files under `qa/` stay outside this inventory.
 
 ### Counts by classification
@@ -25,7 +25,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `.agents/skills` | 2 | 1,090 |
 | `.devcontainer/tix-ci` | 10 | 2,366 |
 | `.devcontainer/tix-worker` | 14 | 2,024 |
-| `.github/scripts` | 21 | 6,930 |
+| `.github/scripts` | 21 | 7,065 |
 | `crates/agent-session` | 1 | 109 |
 | `crates/agent-transport` | 2 | 231 |
 | `crates/identity` | 8 | 1,368 |
@@ -94,7 +94,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `.github/scripts/check-apt-mirror.py` | 219 | `test-only-harness` | qa/ installer qualification harness (test-only) | RCP-11 | Test-only offline qualification script exercising signed local APT metadata and HTTP proxy; never invoked in production runtime. |
 | `.github/scripts/phase.py` | 72 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Phase completion release validator; migrate to crates/ci-ops. |
 | `.github/scripts/post_release_codex_adoption.py` | 435 | `modular-rust-crate` | crates/plugin-harness + crates/ci-ops | RCP-06, RCP-08 | Enrolled Codex home stable release installer and verifier; migrate to crates/plugin-harness and crates/ci-ops. |
-| `.github/scripts/pr_smoke.py` | 94 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Targeted PR check selector from Git paths; migrate to crates/ci-ops. |
+| `.github/scripts/pr_smoke.py` | 181 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Targeted PR check selector from Git paths; migrate to crates/ci-ops. |
 | `.github/scripts/release.py` | 130 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Release version, provenance, and compiler input verifier; migrate to crates/ci-ops. |
 | `.github/scripts/stage_codex_release.py` | 300 | `modular-rust-crate` | crates/plugin-harness + crates/ci-ops | RCP-06, RCP-08 | Attested agent-turn bundle publisher; migrate to crates/plugin-harness and crates/ci-ops. |
 | `.github/scripts/test_apple_release.py` | 159 | `test-only-harness` | crates/ci-ops tests (retire migrated script tests in RCP-11) | RCP-11 | Test-only CI script unit suite; never invoked in production runtime. |
@@ -104,7 +104,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `.github/scripts/test_publish.py` | 293 | `test-only-harness` | crates/ci-ops tests (retire migrated script tests in RCP-11) | RCP-11 | Test-only CI script unit suite; never invoked in production runtime. |
 | `.github/scripts/test_release.py` | 46 | `test-only-harness` | crates/ci-ops tests (retire migrated script tests in RCP-11) | RCP-11 | Test-only CI script unit suite; never invoked in production runtime. |
 | `.github/scripts/test_release_inputs.py` | 70 | `test-only-harness` | crates/ci-ops tests (retire migrated script tests in RCP-11) | RCP-11 | Test-only CI script unit suite; never invoked in production runtime. |
-| `.github/scripts/test_workflows.py` | 681 | `test-only-harness` | crates/ci-ops tests (retire migrated script tests in RCP-11) | RCP-11 | Test-only CI script unit suite; never invoked in production runtime. |
+| `.github/scripts/test_workflows.py` | 729 | `test-only-harness` | crates/ci-ops tests (retire migrated script tests in RCP-11) | RCP-11 | Test-only CI script unit suite; never invoked in production runtime. |
 | `.github/scripts/tix_event.py` | 311 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Authenticated GitHub PR event bridge; migrate to crates/ci-ops github-events bridge plugin. |
 | `.github/scripts/tix_release_prepare.py` | 1183 | `modular-rust-crate` | crates/ci-ops | RCP-08 | CI phase release preparation and preview validator; migrate to crates/ci-ops. |
 | `.github/scripts/tix_release_publish.py` | 1420 | `modular-rust-crate` | crates/ci-ops | RCP-08 | CI release build, native provenance, and publication orchestrator; migrate to crates/ci-ops. |
