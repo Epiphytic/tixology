@@ -89,6 +89,17 @@ max_slots = 1
 max_retries = 3
 base_branch = "origin/main"
 
+[listeners.detached_integrator]
+enabled = true
+placement = "local"
+signer_ref = "secret://roles/detached-integrator"
+max_slots = 1
+max_retries = 3
+base_branch = "origin/main"
+merge_strategy = "squash"
+publish_ontology_on_merge = true
+revoke_builder_on_closeout = true
+
 [plugins]
 enabled = ["agy", "claude", "codex", "opencode", "cloudflare", "devcontainer", "github-events"]
 

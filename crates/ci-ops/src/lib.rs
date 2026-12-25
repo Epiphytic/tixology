@@ -8,6 +8,7 @@
 pub mod bridges;
 pub mod ci_lock;
 pub mod convert;
+pub mod detached_integrator;
 pub mod driver;
 pub mod error;
 pub mod event;

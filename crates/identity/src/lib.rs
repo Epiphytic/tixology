@@ -162,6 +162,121 @@ pub fn validate_review_fix_grants_canonical(
     Ok(())
 }
 
+/// Canonical AAF-01 Section 3.4 Detached-Review Integrator grant ceiling validation
+/// shared by `tixology-agentd`, `tixology-ci-ops`, and `tixology-cli`.
+///
+/// Enforces:
+/// - 1..=64 grants
+/// - Safe absolute slash-bounded branch paths (no `..`, `//`, `*`, `%2e`, control chars, or whitespace)
+/// - `task`: scoped to `/task/` or `/task/<phase>/`, strictly `read` and `write` only
+///   (never `claim`, `approve`, `secrets_manage`, `suggest`, or `append`)
+/// - `spec`: scoped to `/spec/repository/`, strictly `read` and `write` only
+/// - `history`: scoped to `/history/repository/`, strictly `read` and `append` only
+/// - At least one `/task/` grant carrying both `read` and `write`
+pub fn validate_detached_integrator_grants_canonical(
+    grants: &[(&str, &str, &[&str])],
+) -> std::result::Result<(), (&'static str, String)> {
+    const SPEC_REPO_PREFIX: &str = "/spec/repository/";
+    const HISTORY_REPO_PREFIX: &str = "/history/repository/";
+
+    if grants.is_empty() || grants.len() > 64 {
+        return Err((
+            "invalid_grants",
+            "detached-integrator grants must contain 1..=64 entries".into(),
+        ));
+    }
+    let mut saw_task_rw = false;
+    for (tree, branch, actions) in grants {
+        let branch_lower = branch.to_ascii_lowercase();
+        if !branch.starts_with('/')
+            || !branch.ends_with('/')
+            || branch.contains("..")
+            || branch.contains("//")
+            || branch.contains('*')
+            || branch_lower.contains("%2e")
+            || branch.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(("invalid_grants", "invalid grant branch path".into()));
+        }
+        if actions.is_empty() {
+            return Err(("invalid_grants", "grant actions must not be empty".into()));
+        }
+        let mut set = std::collections::BTreeSet::new();
+        for action in *actions {
+            if action.is_empty() || action.chars().any(|c| c.is_control() || c.is_whitespace()) {
+                return Err(("invalid_grants", "invalid grant action".into()));
+            }
+            set.insert(*action);
+        }
+        match *tree {
+            "task" => {
+                if !branch.starts_with("/task/") {
+                    return Err((
+                        "invalid_grants",
+                        "task grant branch must be scoped under /task/".into(),
+                    ));
+                }
+                for action in &set {
+                    if !matches!(*action, "read" | "write") {
+                        return Err((
+                            "forbidden_grant",
+                            format!("forbidden task action for detached-integrator: {action}"),
+                        ));
+                    }
+                }
+                if set.contains("read") && set.contains("write") {
+                    saw_task_rw = true;
+                }
+            }
+            "spec" => {
+                if !branch.starts_with(SPEC_REPO_PREFIX) {
+                    return Err((
+                        "forbidden_grant",
+                        "spec grant branch must be scoped to /spec/repository/".into(),
+                    ));
+                }
+                for action in &set {
+                    if !matches!(*action, "read" | "write") {
+                        return Err((
+                            "forbidden_grant",
+                            format!("forbidden spec action for detached-integrator: {action}"),
+                        ));
+                    }
+                }
+            }
+            "history" => {
+                if !branch.starts_with(HISTORY_REPO_PREFIX) {
+                    return Err((
+                        "forbidden_grant",
+                        "history grant branch must be scoped to /history/repository/".into(),
+                    ));
+                }
+                for action in &set {
+                    if !matches!(*action, "read" | "append") {
+                        return Err((
+                            "forbidden_history_grant",
+                            format!("forbidden history action for detached-integrator: {action}"),
+                        ));
+                    }
+                }
+            }
+            _ => {
+                return Err((
+                    "invalid_grants",
+                    "unknown grant tree; expected task, spec, or history".into(),
+                ));
+            }
+        }
+    }
+    if !saw_task_rw {
+        return Err((
+            "invalid_grants",
+            "detached-integrator requires at least one /task/ read+write grant".into(),
+        ));
+    }
+    Ok(())
+}
+
 const KIND: u32 = 27_235;
 const CLOCK_WINDOW: i64 = 60;
 const MAX_HEADER_BYTES: usize = 8_192;
@@ -823,5 +938,83 @@ impl SecretFrame {
             now,
             binding.expires_at,
         )
+    }
+}
+
+#[cfg(test)]
+mod detached_integrator_identity_tests {
+    use super::*;
+
+    #[test]
+    fn detached_integrator_grant_ceiling_allows_expected_and_denies_excess() {
+        let valid = [
+            ("task", "/task/", &["read", "write"][..]),
+            ("spec", "/spec/repository/", &["read", "write"][..]),
+            ("history", "/history/repository/", &["read", "append"][..]),
+        ];
+        assert!(validate_detached_integrator_grants_canonical(&valid).is_ok());
+
+        for forbidden in [
+            vec![("task", "/task/", &["read", "write", "claim"][..])],
+            vec![("task", "/task/", &["read", "write", "approve"][..])],
+            vec![("task", "/task/", &["read", "write", "suggest"][..])],
+            vec![("task", "/task/", &["read", "write", "append"][..])],
+            vec![
+                ("task", "/task/", &["read", "write"][..]),
+                ("spec", "/spec/repository/", &["read", "suggest"][..]),
+            ],
+            vec![
+                ("task", "/task/", &["read", "write"][..]),
+                ("history", "/history/repository/", &["read", "write"][..]),
+            ],
+            vec![
+                ("task", "/task/", &["read", "write"][..]),
+                ("history", "/history/repository/", &["read", "suggest"][..]),
+            ],
+            vec![("task", "/task/", &["read"][..])],
+            vec![("task", "/task/../spec/", &["read", "write"][..])],
+        ] {
+            assert!(
+                validate_detached_integrator_grants_canonical(&forbidden).is_err(),
+                "expected rejection for {forbidden:?}"
+            );
+        }
+    }
+
+    #[cfg(feature = "checks")]
+    #[test]
+    fn three_party_separation_rejects_hex_and_npub_aliases() {
+        let to_npub = |hex_key: &str| {
+            let raw = hex::decode(hex_key).unwrap();
+            let hrp = bech32::Hrp::parse("npub").unwrap();
+            bech32::encode::<bech32::Bech32>(hrp, &raw).unwrap()
+        };
+        let b = public_key(&format!("{:064x}", 1u8)).unwrap();
+        let r = public_key(&format!("{:064x}", 2u8)).unwrap();
+        let i = public_key(&format!("{:064x}", 3u8)).unwrap();
+        assert!(evidence::checks::assert_three_party_separation_canonical(&b, &r, &i).is_ok());
+        assert!(
+            evidence::checks::assert_three_party_separation_canonical(&to_npub(&b), &r, &i).is_ok()
+        );
+        assert!(
+            evidence::checks::assert_three_party_separation_canonical(&b, &r, &to_npub(&b))
+                .is_err()
+        );
+        assert!(
+            evidence::checks::assert_three_party_separation_canonical(&b, &r, &to_npub(&r))
+                .is_err()
+        );
+        assert!(
+            evidence::checks::assert_three_party_separation_canonical(&b, &to_npub(&b), &i)
+                .is_err()
+        );
+        assert!(
+            evidence::checks::assert_three_party_separation_canonical(
+                &b.to_ascii_uppercase(),
+                &r,
+                &i
+            )
+            .is_err()
+        );
     }
 }

@@ -810,3 +810,45 @@ tx:reviewFixAgentListener a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/review_fix_agent_boundary.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/autonomous_agent_fleet_architecture.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:detachedReviewIntegratorAgent a tx:Capability ;
+    rdfs:label "Independent Detached-Review Integrator, acceptance invalidation, reviewer detached adapter, and Rust ontology batch publisher (AAF-03)" ;
+    rdfs:comment "Implement AAF-03 across domain, identity, config-core, ontology-ops, agentd, ci-ops, and cli with zero Cargo.lock edits and zero Python runtime calls. Add migration 0166_detached_review_requeue_reason.sql and expose readable requeue_reason (changes_requested, resumed, acceptance_invalidated) across detached review reads, receipts, and queue rows. Add POST /tasks/{id}/detached-review/invalidate-acceptance (and tix review invalidate-acceptance) keeping task_open = 1 and reviewer populated while enforcing three-party separation and idempotent replay. Share canonical AAF-01 Section 3.4 grant ceiling validation (tixology_identity::validate_detached_integrator_grants_canonical) and canonical BIP-340 three-party separation (assert_three_party_separation_canonical) across agentd, ci-ops, and cli. Add optional [listeners.detached_integrator] central config defaulting to enabled = false (enabled in .tixology/config.toml) with pairwise disjoint role signer_refs and merge_strategy validation. Wire the live signed Rust coordinator publisher (publish_revision_sources, git_pending_ontology_changes, SubprocessStageImporter) into tix ontology batch tick and flush without invoking Python. Extend crates/ci-ops/src/review.rs with DisposableReviewCheckout (enforcing detached HEAD distinct from source_repo and guaranteed teardown) and the detached-review-v1 acquire/decision adapter (tix ci review detached-tick). Add crates/agentd/src/detached_integrator.rs (IntegratorLedger with durable step checkpoints) and crates/ci-ops/src/detached_integrator.rs (tix ci integrator) covering accepted closeout with --match-head-commit merge, base-branch landing verification, post-merge ontology publication, downstream dependent unlock verification, builder signer revocation, slot cleanup, post-accepted head-change acceptance invalidation, held resume, governed retire, and releases/vX.Y.Z.md PR merges." ;
+    tx:partOf tx:autonomousAgentFleetArchitecture ;
+    rdfs:seeAlso tx:unifiedReviewListener,
+        tx:reviewFixAgentListener,
+        tx:ontologyOpsRuntime,
+        tx:centralConfigurationSchema,
+        tx:ciOpsAndEventBridges,
+        tx:cli ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/migrations/0166_detached_review_requeue_reason.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_detached_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_detached_review/disposition.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/checks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/validate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/schema_contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/central-config/v1/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/.tixology/config.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/src/sync.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/src/publish.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/detached_integrator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/detached_integrator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ontology_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/detached_review_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_ops_cmd.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/tests/config_validation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/tests/publish_revision.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/detached_integrator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/detached_review_adapter.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/detached_integrator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/detached_review_cli/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_claim_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_review_integrator_boundary.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/autonomous_agent_fleet_architecture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .

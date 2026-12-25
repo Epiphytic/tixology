@@ -40,12 +40,12 @@ pub use mappings::{
 pub use merge::{ConfigSource, ResolvedConfig, resolve_central_config};
 pub use model::{
     AgentProfile, AgentsConfig, CentralConfig, CiListenerConfig, CliOverrides,
-    CloudflareCloudConfig, CloudflareProfileOverride, CloudsConfig, DevcontainerProfileOverride,
-    DevcontainerSandboxConfig, GcpCloudConfig, GcpProfileOverride, KubernetesProfileOverride,
-    KubernetesSandboxConfig, ListenersConfig, LocalVmProfileOverride, LocalVmSandboxConfig,
-    ModelArgPreset, PlacementConfig, PluginsConfig, PoolConfig, ReviewFixListenerConfig,
-    ReviewListenerConfig, SandboxesConfig, SearchConfig, SearchImproverConfig,
-    SearchTelemetryConfig,
+    CloudflareCloudConfig, CloudflareProfileOverride, CloudsConfig,
+    DetachedIntegratorListenerConfig, DevcontainerProfileOverride, DevcontainerSandboxConfig,
+    GcpCloudConfig, GcpProfileOverride, KubernetesProfileOverride, KubernetesSandboxConfig,
+    ListenersConfig, LocalVmProfileOverride, LocalVmSandboxConfig, ModelArgPreset, PlacementConfig,
+    PluginsConfig, PoolConfig, ReviewFixListenerConfig, ReviewListenerConfig, SandboxesConfig,
+    SearchConfig, SearchImproverConfig, SearchTelemetryConfig,
 };
 pub use placement::{
     EffectivePlacement, LocalPlacementClaim, LocalPlacementPolicy, LocalPlacementRequest,

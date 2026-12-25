@@ -2059,7 +2059,9 @@ tx:history tx:includes tx:aaf02ReviewFixAgentChange .
 
 tx:aaf02ReviewFixAgentChange a tx:PullRequest ;
     tx:number 810 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:201fe7cf84ac4e914dad18c068bab43868dfb12d ;
+    tx:mergedAt "2026-12-25T15:59:33Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/810> ;
     rdfs:label "feat(ci-ops): implement configurable Review-Fix listener, bundle push, and Integrator handoff (AAF-02)" ;
     tx:workItem "plan-0d08885dd38264cafc15a071e1a283223302ad46ed30d5facfa852781f79a4df" ;
@@ -2099,3 +2101,45 @@ tx:enforceReviewFixBoundaryAndIntegratorHandoff a tx:Decision ;
     rdfs:comment "Keep Review-Fix strictly non-approving and non-merging (ratified AAF-01 merge-boundary clarification, comment seq 4257) by exposing only branch-push, PR upsert, and required CI reads on PrBrokerClient (and HttpPrBrokerClient), enforcing canonical BIP-340 pubkey decoding and 7-field verdict binding, requiring non-empty canonical grants and non-empty required_checks, rejecting history SUGGEST both in Review-Fix and on the live SQLite server (HTTP 400), never consuming accepted queue rows in run_review_fix_tick, retaining run_approved_delivery_prep strictly as a reusable library helper for Detached-Review Integrator (AAF-03) to hand off unchanged-HEAD accepted approvals via IntegratorMergeHandoff (squash, match_head_commit, self_merge_prohibited=true), and requiring acceptance invalidation plus fresh review when rebase changes HEAD or acceptance_invalidated is set (including on post-push retries)." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/review_fix.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/review_fix_agent_boundary.rs> .
+
+tx:history tx:includes tx:aaf03DetachedReviewIntegratorChange .
+
+tx:aaf03DetachedReviewIntegratorChange a tx:Change ;
+    rdfs:label "feat(ci-ops): implement Detached-Review Integrator, acceptance invalidation, detached reviewer adapter, and Rust ontology batch publisher (AAF-03)" ;
+    tx:workItem "plan-a896a564c6239d38446f875943a0c7a4509897a5079e4834ba371cd128dba603" ;
+    tx:phase "autonomous-agent-fleet-v2" ;
+    tx:follows tx:aaf02ReviewFixAgentChange ;
+    tx:affects tx:detachedReviewIntegratorAgent,
+        tx:autonomousAgentFleetArchitecture,
+        tx:unifiedReviewListener,
+        tx:ontologyOpsRuntime,
+        tx:centralConfigurationSchema,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #810 (AAF-02) to merged on origin/main at commit 201fe7cf84ac4e914dad18c068bab43868dfb12d (2026-12-25T15:59:33Z). Implement AAF-03 on branch build/shared-pool-1510-agy-slot-3 without editing Cargo.lock, docs/architecture/autonomous-agent-fleet-v2.md, or deleting retained Python inventory scripts: (1) migration 0166_detached_review_requeue_reason.sql plus server requeue_reason (changes_requested, resumed, acceptance_invalidated) and POST /tasks/{id}/detached-review/invalidate-acceptance (plus tix review invalidate-acceptance) keeping task_open = 1 and reviewer populated; (2) canonical AAF-01 Section 3.4 grant ceiling (validate_detached_integrator_grants_canonical) and canonical BIP-340 three-party separation (assert_three_party_separation_canonical) plus optional [listeners.detached_integrator] central config; (3) native signed Rust coordinator publisher wired into tix ontology batch tick and flush (publish_revision_sources, git_pending_ontology_changes, SubprocessStageImporter); (4) DisposableReviewCheckout and detached-review-v1 acquire/decision adapter on crates/ci-ops/src/review.rs (tix ci review detached-tick); (5) IntegratorLedger (crates/agentd/src/detached_integrator.rs) and Detached-Review Integrator engine (crates/ci-ops/src/detached_integrator.rs, tix ci integrator) covering closeout, acceptance invalidation, held resume, governed retire, release-notes PR merges, downstream unlock checks, builder revocation, and slot cleanup. This entry also covers its own ontology maintenance edits reconciling PR #810 and recording AAF-03." ;
+    tx:verification "Verified with empty Cargo.lock and docs/architecture/autonomous-agent-fleet-v2.md diffs: cargo fmt --check clean across identity, config-core, domain, ontology-ops, agentd, ci-ops, cli, qa; cargo clippy --locked --all-targets -- -D warnings clean across identity (--all-features), config-core (--all-features), ontology-ops, agentd, ci-ops, domain, cli (--lib), qa; crates/identity (--all-features) 13/13 unit + all integration tests passed; crates/config-core (--all-features) 4/4 unit, 18/18 config_validation, 5/5 parity passed; crates/ontology-ops 4/4 ontology_ops + 1/1 publish_revision (verifying digest_mismatch and readback_mismatch) passed; crates/agentd 2/2 detached_integrator + 6/6 review_fix passed; crates/ci-ops 3/3 detached_integrator, 2/2 detached_review_adapter, 11/11 review_fix_listener passed (review_listener 2/3 under GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null; opencode --version probe failed inside sandbox); crates/domain ticket_archive 16/16 + authority 2/2 passed post-fix; crates/cli detached_review_cli 10/10 (with RUST_MIN_STACK=8388608) and ci_ops_cmd::tests 19/19 passed with loopback HTTP enabled; disposable native SQLite QA passed detached_claim_review 13/13, detached_review_integrator_boundary 1/1, review_fix_agent_boundary 1/1; local workerd (wrangler 4.170.0 + wasm-opt) QA passed detached_claim_review 13/13 and detached_review_integrator_boundary 1/1; offline QA passed autonomous_agent_fleet_architecture 2/2, python_migration_inventory 3/3, repository_ontology 8 passed / 1 ignored; strict Lean 4.36.0 verify-ontology-drift --require-plugin-skills --require-enabled-registered exited 0 (10 theorems, 614 capabilities, 50 tracked, 13 plugins, 10 hook events, 4 harness mappings, 11 agent-turn skills, 8 code links). Live signed coordinator publication against tix.dev.epiphytic.org requires an enrolled Dev coordinator session and was not run here (no deploy performed)." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/migrations/0166_detached_review_requeue_reason.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_detached_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/checks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/validate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/src/publish.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/detached_integrator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/detached_integrator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ontology_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/detached_review_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_ops_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/repository-ontologies.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/repository-ontologies.ttl> .
+
+tx:enforceThreePartyDetachedIntegrationAndAcceptanceInvalidation a tx:Decision ;
+    rdfs:label "Enforce canonical three-party separation, open-task acceptance invalidation, disposable reviewer checkouts, and Rust ontology publication" ;
+    tx:recordedIn tx:aaf03DetachedReviewIntegratorChange ;
+    tx:affects tx:detachedReviewIntegratorAgent,
+        tx:autonomousAgentFleetArchitecture ;
+    rdfs:comment "Decode builder, reviewer, and integrator keys as canonical 32-byte BIP-340 x-only keys before closeout or acceptance invalidation. Route post-accepted PR head moves to invalidate_acceptance_and_requeue (requeue_reason = acceptance_invalidated, task_open = 1, reviewer retained) rather than terminal retire. Enforce detached-HEAD disposable checkouts distinct from source_repo during detached review, and wire tix ontology batch tick/flush directly to native Rust signed preflight/import/readback verification." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/task_detached_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/detached_integrator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/src/publish.rs> .

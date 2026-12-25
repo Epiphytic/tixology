@@ -27,6 +27,8 @@ pub(crate) enum Command {
     /// requeues the ticket for a new claim. If next_owner no longer has read and
     /// write access to the ticket, use a signer with reassignment authority.
     Resume(ResumeArgs),
+    /// Invalidate an accepted detached review and requeue for fresh review (keeps task open)
+    InvalidateAcceptance(InvalidateAcceptanceArgs),
     /// Independently authorize retirement with a completed ticket or exact Git replacement
     RetireAuthorize {
         #[command(flatten)]
@@ -91,6 +93,105 @@ impl ResumeArgs {
                     && receipt["state"] == "requeued"
                     && receipt["resume_actor"] == actor
                     && receipt["resume_evidence"] == self.evidence
+            },
+            &mut send,
+        )
+    }
+}
+
+#[derive(Args)]
+pub(crate) struct InvalidateAcceptanceArgs {
+    id: String,
+    /// Exact accepted handoff operation ID from tix review inspect ID
+    #[arg(long)]
+    handoff_operation_id: String,
+    /// Distinct operation ID retained for signed receipt readback
+    #[arg(long)]
+    operation_id: String,
+    /// Exact previously accepted artifact commit
+    #[arg(long, value_parser = commit)]
+    artifact_head: String,
+    /// Evidence explaining why acceptance was invalidated (e.g. post-accepted rebase)
+    #[arg(long)]
+    evidence: String,
+    /// Optional new PR head commit that superseded the accepted artifact head
+    #[arg(long, value_parser = commit)]
+    observed_head: Option<String>,
+}
+
+impl InvalidateAcceptanceArgs {
+    fn invalidate(
+        &self,
+        actor: &str,
+        mut send: impl FnMut(Request) -> Result<Reply, CliError>,
+    ) -> Result<Value, CliError> {
+        for id in [&self.id, &self.handoff_operation_id, &self.operation_id] {
+            validate_id(id).map_err(input_error)?;
+        }
+        if self.handoff_operation_id == self.operation_id
+            || self.evidence.trim().is_empty()
+            || self.evidence.len() > 16_384
+        {
+            return Err(input_error(
+                "invalidate-acceptance requires a distinct operation ID and 1 to 16384 bytes of evidence",
+            ));
+        }
+        if let Some(obs) = &self.observed_head
+            && obs == &self.artifact_head
+        {
+            return Err(input_error(
+                "observed head must differ from the accepted artifact head",
+            ));
+        }
+        let base = format!("/tasks/{}/detached-review", self.id);
+        let current = send(get(base))?.ok()?;
+        let owner = current["owner"]
+            .as_str()
+            .filter(|value| check_principal(value).is_ok());
+        let reviewer = current["reviewer"]
+            .as_str()
+            .filter(|value| check_principal(value).is_ok());
+        if owner.is_none()
+            || reviewer.is_none()
+            || owner == reviewer
+            || owner == Some(actor)
+            || reviewer == Some(actor)
+        {
+            return Err(input_error(
+                "invalidate-acceptance requires a signer independent of both the builder and the accepting reviewer",
+            ));
+        }
+        if current["state"] != "accepted" && current["requeue_reason"] != "acceptance_invalidated" {
+            return Err(input_error(
+                "expected an accepted detached review handoff; run tix review inspect",
+            ));
+        }
+        let mut body = json!({
+            "handoff_operation_id": self.handoff_operation_id,
+            "operation_id": self.operation_id,
+            "artifact_head": self.artifact_head,
+            "evidence": self.evidence,
+        });
+        if let Some(obs) = &self.observed_head {
+            body["observed_head"] = json!(obs);
+        }
+        submit_and_read_receipt(
+            &self.id,
+            &self.operation_id,
+            "invalidate-acceptance",
+            body,
+            |receipt| {
+                receipt["task_id"] == self.id
+                    && receipt["handoff_operation_id"] == self.handoff_operation_id
+                    && receipt["state"] == "requeued"
+                    && receipt["requeue_reason"] == "acceptance_invalidated"
+                    && receipt["reviewer"].is_string()
+                    && receipt["invalidation_actor"] == actor
+                    && receipt["invalidation_evidence"] == self.evidence
+                    && self
+                        .observed_head
+                        .as_deref()
+                        .is_none_or(|obs| receipt["observed_head"] == obs)
             },
             &mut send,
         )
@@ -428,6 +529,12 @@ impl Command {
                     .working_principal(project)
                     .map_err(input_error)?;
                 args.resume(&actor, send)?
+            }
+            Self::InvalidateAcceptance(args) => {
+                let actor = credentials
+                    .working_principal(project)
+                    .map_err(input_error)?;
+                args.invalidate(&actor, send)?
             }
             Self::Closeout(args) => {
                 let actor = credentials

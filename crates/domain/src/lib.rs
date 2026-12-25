@@ -378,6 +378,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0163_ticket_ci_request_recorded_at.sql"),
     include_str!("../../../migrations/0164_rdf_ontology_search.sql"),
     include_str!("../../../migrations/0165_detached_review_state_since.sql"),
+    include_str!("../../../migrations/0166_detached_review_requeue_reason.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1467,6 +1468,7 @@ fn dispatch_route(
                 | "acquire"
                 | "decision"
                 | "resume"
+                | "invalidate-acceptance"
                 | "closeout"
                 | "recovery-approval"
                 | "checkpoint"
@@ -2230,6 +2232,9 @@ fn dispatch_route(
         ["tasks", id, "detached-review", "acquire"] => operation.acquire_detached_review(id),
         ["tasks", id, "detached-review", "decision"] => operation.decide_detached_review(id),
         ["tasks", id, "detached-review", "resume"] => operation.resume_detached_review(id),
+        ["tasks", id, "detached-review", "invalidate-acceptance"] => {
+            operation.invalidate_acceptance_and_requeue(id)
+        }
         ["tasks", id, "detached-review", "retire-authorization"] => {
             operation.authorize_retained_disposition(id)
         }

@@ -10,31 +10,49 @@ use tixology_ontology_ops::{
     merge_preview, publish, read_staged, sync, transport,
 };
 
+#[derive(clap::Args)]
+pub struct BatchArgs {
+    #[arg(value_enum)]
+    mode: BatchModeArg,
+    /// Coordinator state directory (private 0700)
+    #[arg(long)]
+    state_dir: PathBuf,
+    /// Tip Git commit SHA (40 hex)
+    #[arg(long)]
+    tip: String,
+    /// Maximum batch age in seconds (1..=86400)
+    #[arg(long, default_value_t = 86_400)]
+    max_age: i64,
+    /// Repository path containing docs/ontology/ (default: .)
+    #[arg(long, default_value = ".")]
+    repo: PathBuf,
+    /// Optional Tix server origin passed to signed child commands
+    #[arg(long)]
+    origin: Option<String>,
+    /// Optional Tix project ID passed to signed child commands
+    #[arg(long)]
+    project: Option<String>,
+    /// Optional path to the `tix` binary (default: current executable)
+    #[arg(long)]
+    tix_bin: Option<PathBuf>,
+    /// Allow non-official Git origins (for disposable local SQLite/workerd tests only)
+    #[arg(long)]
+    allow_non_official_origin: bool,
+    /// Optional pre-computed pending commit list JSON file ([[sha, ts], ...])
+    #[arg(long)]
+    pending_file: Option<PathBuf>,
+    /// Optional flag indicating a release phase boundary
+    #[arg(long)]
+    phase_boundary: bool,
+    /// Optional Unix epoch seconds override for deterministic checks
+    #[arg(long)]
+    now: Option<i64>,
+}
+
 #[derive(clap::Subcommand)]
 pub enum OntologyCommand {
-    /// Coordinate Dev ontology batch publication status or tick
-    Batch {
-        #[arg(value_enum)]
-        mode: BatchModeArg,
-        /// Coordinator state directory (private 0700)
-        #[arg(long)]
-        state_dir: PathBuf,
-        /// Tip Git commit SHA (40 hex)
-        #[arg(long)]
-        tip: String,
-        /// Maximum batch age in seconds (1..=86400)
-        #[arg(long, default_value_t = 86_400)]
-        max_age: i64,
-        /// Optional pre-computed pending commit list JSON file ([[sha, ts], ...])
-        #[arg(long)]
-        pending_file: Option<PathBuf>,
-        /// Optional flag indicating a release phase boundary
-        #[arg(long)]
-        phase_boundary: bool,
-        /// Optional Unix epoch seconds override for deterministic checks
-        #[arg(long)]
-        now: Option<i64>,
-    },
+    /// Coordinate Dev ontology batch publication status, tick, or flush
+    Batch(Box<BatchArgs>),
     /// Preview an exact 3-way RDF ontology merge across two commits
     MergePreview {
         #[arg(long, default_value = ".")]
@@ -94,32 +112,60 @@ fn map_err(err: tixology_ontology_ops::OntologyOpsError) -> (u8, String) {
 impl OntologyCommand {
     pub fn execute(&self) -> Result<(), (u8, String)> {
         match self {
-            Self::Batch {
-                mode,
-                state_dir,
-                tip,
-                max_age,
-                pending_file,
-                phase_boundary,
-                now,
-            } => {
+            Self::Batch(boxed) => {
+                let BatchArgs {
+                    mode,
+                    state_dir,
+                    tip,
+                    max_age,
+                    repo,
+                    origin,
+                    project,
+                    tix_bin,
+                    allow_non_official_origin,
+                    pending_file,
+                    phase_boundary,
+                    now,
+                } = boxed.as_ref();
                 let batch_mode = match mode {
                     BatchModeArg::Status => BatchMode::Status,
-                    BatchModeArg::Tick | BatchModeArg::Flush => {
-                        return Err((
-                            2,
-                            "ontology batch tick/flush requires a live signed coordinator publisher (not wired into CLI); refusing to mutate receipt.json".to_owned(),
-                        ));
-                    }
+                    BatchModeArg::Tick => BatchMode::Tick,
+                    BatchModeArg::Flush => BatchMode::Flush,
                 };
-                let pending: Vec<(String, i64)> = if let Some(path) = pending_file {
+                if batch_mode != BatchMode::Status {
+                    publish::check_official_repo_and_ancestry(repo, !*allow_non_official_origin)
+                        .map_err(map_err)?;
+                    if !*allow_non_official_origin {
+                        publish::verify_remote_main(repo, tip).map_err(map_err)?;
+                    }
+                }
+                let pending_override: Option<Vec<(String, i64)>> = if let Some(path) = pending_file
+                {
                     let raw = fs::read_to_string(path)
                         .map_err(|_| (2, "cannot read pending file".to_owned()))?;
-                    serde_json::from_str(&raw)
-                        .map_err(|_| (2, "invalid pending JSON".to_owned()))?
+                    Some(
+                        serde_json::from_str(&raw)
+                            .map_err(|_| (2, "invalid pending JSON".to_owned()))?,
+                    )
                 } else {
-                    Vec::new()
+                    None
                 };
+                let bin = match tix_bin {
+                    Some(p) => p.to_string_lossy().into_owned(),
+                    None => std::env::current_exe()
+                        .map_err(|_| (2, "cannot resolve current tix binary path".to_owned()))?
+                        .to_string_lossy()
+                        .into_owned(),
+                };
+                let mut cli_prefix = vec![bin];
+                if let Some(orig) = origin {
+                    cli_prefix.push("--origin".to_owned());
+                    cli_prefix.push(orig.clone());
+                }
+                if let Some(proj) = project {
+                    cli_prefix.push("--project".to_owned());
+                    cli_prefix.push(proj.clone());
+                }
                 let ts = now.unwrap_or_else(now_unix_secs);
                 let out = batch::coordinate(
                     state_dir,
@@ -127,12 +173,37 @@ impl OntologyCommand {
                     ts,
                     *max_age,
                     || Ok(tip.clone()),
-                    |_, _| Ok((pending.clone(), *phase_boundary)),
-                    |_| {
-                        Err(tixology_ontology_ops::OntologyOpsError::new(
-                            "publish_requires_coordinator",
-                            "live publication requires a signed coordinator session",
-                        ))
+                    |last, cur_tip| {
+                        if let Some(ref precomputed) = pending_override {
+                            Ok((precomputed.clone(), *phase_boundary))
+                        } else if batch_mode == BatchMode::Status {
+                            publish::git_pending_ontology_changes(repo, last, cur_tip)
+                                .or_else(|_| Ok((Vec::new(), *phase_boundary)))
+                        } else {
+                            let (changes, git_boundary) =
+                                publish::git_pending_ontology_changes(repo, last, cur_tip)?;
+                            Ok((changes, git_boundary || *phase_boundary))
+                        }
+                    },
+                    |rev| {
+                        let mut signed_client =
+                            transport::SubprocessSignedClient::new(cli_prefix.clone());
+                        let mut importer =
+                            publish::SubprocessStageImporter::new(cli_prefix.clone());
+                        let mut verify_rev = || {
+                            if !*allow_non_official_origin {
+                                publish::verify_remote_main(repo, rev)
+                            } else {
+                                Ok(())
+                            }
+                        };
+                        publish::publish_revision_sources(
+                            repo,
+                            rev,
+                            &mut signed_client,
+                            &mut importer,
+                            &mut verify_rev,
+                        )
                     },
                 )
                 .map_err(map_err)?;

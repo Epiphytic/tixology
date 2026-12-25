@@ -341,6 +341,38 @@
               "pattern": "^(https://[^\\s@?#/]+(?:/[^\\s?#]*)?|http://(127\\.0\\.0\\.1|\\[::1\\]|localhost)(?::[1-9][0-9]{0,4})?(?:/[^\\s?#]*)?|unix:///[^\\s@?#]+)$"
             }
           }
+        },
+        "detached_integrator": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "placement", "signer_ref"],
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "placement": { "$ref": "#/$defs/placementTarget", "default": "local" },
+            "signer_ref": { "$ref": "#/$defs/secretRef", "default": "secret://roles/detached-integrator" },
+            "max_slots": { "type": "integer", "minimum": 1, "maximum": 64 },
+            "max_retries": { "type": "integer", "minimum": 1, "maximum": 16, "default": 3 },
+            "base_branch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^(?!/)(?!.*//)(?!.*\\.\\.)(?!.*@\\{)(?!.*\\.lock(?:/|$))(?!HEAD$)(?!@$)(?![.-])(?!.*/[.-])[^\\s~^:?*\\\\\\[]+(?<![/.])$",
+              "default": "origin/main"
+            },
+            "merge_strategy": {
+              "type": "string",
+              "enum": ["squash", "merge", "rebase"],
+              "default": "squash"
+            },
+            "publish_ontology_on_merge": { "type": "boolean", "default": true },
+            "revoke_builder_on_closeout": { "type": "boolean", "default": true },
+            "merge_endpoint": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^(https://[^\\s@?#/]+(?:/[^\\s?#]*)?|http://(127\\.0\\.0\\.1|\\[::1\\]|localhost)(?::[1-9][0-9]{0,4})?(?:/[^\\s?#]*)?|unix:///[^\\s@?#]+)$"
+            }
+          }
         }
       }
     },
