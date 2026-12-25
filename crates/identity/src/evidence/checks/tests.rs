@@ -195,6 +195,7 @@ fn sample_review_record() -> ReviewRecord {
             harness: "claude".into(),
             harness_version: "0.1.0".into(),
             model: "opus".into(),
+            reported_model: None,
             mode: "auto".into(),
             placement: "local".into(),
             executable: "claude".into(),

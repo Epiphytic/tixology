@@ -18,7 +18,7 @@ use tixology_ci_ops::{
     process::{ProcessOutput, now_unix_ms, sha256_hex},
     review::{
         CiServerClient, LocalProcessReviewRunner, MAX_REVIEW_OUTPUT_BYTES, PluginReviewDriverHost,
-        PluginReviewDriverParams, ReviewCommandRunner, ReviewConfigOverrides,
+        PluginReviewDriverParams, ReviewCommandRunner, ReviewConfigOverrides, model_matches_pinned,
         parse_and_validate_review_output, parse_cli_version, render_review_prompt,
         resolve_review_listener_config,
     },
@@ -2084,17 +2084,17 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
         let mut srv = MemoryServer::new(offer);
         let mut host = PluginReviewDriverHost::new(PluginReviewDriverParams {
             ctx,
-            resolved: local_resolved,
+            resolved: local_resolved.clone(),
             harness: &harness,
             harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "0.1.0"),
             cloud: None,
             sandbox: None,
             server: &mut srv,
             runner: &runner,
-            workspace_path: ws,
+            workspace_path: ws.clone(),
             diff_bytes: diff.to_vec(),
             instructions: instructions.into(),
-            prompt_metadata: meta,
+            prompt_metadata: meta.clone(),
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
@@ -2108,6 +2108,350 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
         );
         assert!(srv.receipts.is_empty());
         assert!(!srv.decoded_logs().contains("payloadType"));
+    }
+
+    // V2-1..V2-4: Real CLI banners (claude, codex, agy, opencode), alias-vs-reported model IDs, and R2 skip-worktree.
+    assert_eq!(
+        parse_cli_version(b"2.1.356 (Claude Code)\n").unwrap(),
+        (Some("claude".into()), "2.1.356".into())
+    );
+    assert_eq!(
+        parse_cli_version(b"codex-cli 0.180.0\n").unwrap(),
+        (Some("codex".into()), "0.180.0".into())
+    );
+    assert_eq!(
+        parse_cli_version(b"1.6.4\n").unwrap(),
+        (None, "1.6.4".into())
+    );
+    assert_eq!(
+        parse_cli_version(b"opencode v2.4.6\n").unwrap(),
+        (Some("opencode".into()), "v2.4.6".into())
+    );
+    assert!(model_matches_pinned("opus", "opus"));
+    assert!(model_matches_pinned("opus", "claude-opus-5-6"));
+    assert!(model_matches_pinned("sonnet", "claude-sonnet-4-6"));
+    assert!(!model_matches_pinned("opus", "claude-haiku-4-5"));
+
+    // Verify bare-version agy banner ("1.6.4") and codex-cli banner ("codex-cli 0.180.0") succeed without post-claim failure.
+    {
+        let agy_harness = StubHarness::new("agy", "0.1.0", "agy");
+        let mut agy_cfg = cfg.clone();
+        agy_cfg.listeners.review.harness = "agy".into();
+        agy_cfg.listeners.review.model = Some("neon".into());
+        agy_cfg.listeners.review.args = Vec::new();
+        let agy_res =
+            resolve_review_listener_config(&agy_cfg, &ReviewConfigOverrides::default()).unwrap();
+        let sdir = private_dir(&tmp, "v2-agy-bare");
+        let (ctx, offer) = build_offer(
+            "agy",
+            "neon",
+            "1.6.4",
+            &head,
+            &tree,
+            diff,
+            instructions,
+            &meta,
+            now_ms - 5_000,
+        );
+        let runner = CannedRunner::new(
+            ProcessOutput {
+                status: 0,
+                stdout: serde_json::to_vec(&json!({
+                    "verdict": "approved",
+                    "summary": "agy bare banner ok",
+                    "model": "neon",
+                    "findings": []
+                }))
+                .unwrap(),
+                stderr: Vec::new(),
+                timed_out: false,
+                cancelled: false,
+                truncated: false,
+            },
+            None,
+            "1.6.4",
+        );
+        let mut srv = MemoryServer::new(offer);
+        let mut host = PluginReviewDriverHost::new(PluginReviewDriverParams {
+            ctx,
+            resolved: agy_res,
+            harness: &agy_harness,
+            harness_preflight_ctx: preflight_ctx("agy", PluginKind::Harness, "0.1.0"),
+            cloud: None,
+            sandbox: None,
+            server: &mut srv,
+            runner: &runner,
+            workspace_path: ws.clone(),
+            diff_bytes: diff.to_vec(),
+            instructions: instructions.into(),
+            prompt_metadata: meta.clone(),
+            redaction_literals: Vec::new(),
+            timeout: Duration::from_secs(5),
+            issuer_secret_hex: issuer_secret(),
+            listener_secret_hex: reviewer_secret(),
+            fixed_timestamps: Some(fixed_ts),
+        })
+        .unwrap();
+        assert_eq!(
+            driver::tick(&sdir, &mut host, false).unwrap().unwrap()["outcome"],
+            "passed"
+        );
+    }
+
+    // Mismatched CLI banner refused in preflight() before ready().
+    {
+        let sdir = private_dir(&tmp, "v2-banner-mismatch");
+        let (ctx, offer) = build_offer(
+            "claude",
+            "opus",
+            "0.180.0",
+            &head,
+            &tree,
+            diff,
+            instructions,
+            &meta,
+            now_ms - 5_000,
+        );
+        let runner = CannedRunner::new(
+            ProcessOutput {
+                status: 0,
+                stdout: b"{}".to_vec(),
+                stderr: Vec::new(),
+                timed_out: false,
+                cancelled: false,
+                truncated: false,
+            },
+            Some("codex"),
+            "0.180.0",
+        );
+        let mut srv = MemoryServer::new(offer);
+        let mut host = PluginReviewDriverHost::new(PluginReviewDriverParams {
+            ctx,
+            resolved: local_resolved.clone(),
+            harness: &harness,
+            harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "0.1.0"),
+            cloud: None,
+            sandbox: None,
+            server: &mut srv,
+            runner: &runner,
+            workspace_path: ws.clone(),
+            diff_bytes: diff.to_vec(),
+            instructions: instructions.into(),
+            prompt_metadata: meta.clone(),
+            redaction_literals: Vec::new(),
+            timeout: Duration::from_secs(5),
+            issuer_secret_hex: issuer_secret(),
+            listener_secret_hex: reviewer_secret(),
+            fixed_timestamps: Some(fixed_ts),
+        })
+        .unwrap();
+        assert_eq!(
+            driver::tick(&sdir, &mut host, false).unwrap_err().code,
+            "preflight_failed"
+        );
+        assert_eq!(srv.ready_calls, 0);
+    }
+
+    // Claude concrete reported model ID (claude-opus-5-6) satisfies pinned alias opus; haiku is refused.
+    {
+        let sdir_ok = private_dir(&tmp, "v2-model-alias");
+        let (ctx, offer) = build_offer(
+            "claude",
+            "opus",
+            "2.1.356",
+            &head,
+            &tree,
+            diff,
+            instructions,
+            &meta,
+            now_ms - 5_000,
+        );
+        let runner_ok = CannedRunner::new(
+            ProcessOutput {
+                status: 0,
+                stdout: serde_json::to_vec(&json!({
+                    "verdict": "approved",
+                    "summary": "Concrete opus ID",
+                    "model": "claude-opus-5-6",
+                    "findings": []
+                }))
+                .unwrap(),
+                stderr: Vec::new(),
+                timed_out: false,
+                cancelled: false,
+                truncated: false,
+            },
+            Some("claude"),
+            "2.1.356",
+        );
+        let mut srv_ok = MemoryServer::new(offer.clone());
+        let mut host_ok = PluginReviewDriverHost::new(PluginReviewDriverParams {
+            ctx: ctx.clone(),
+            resolved: local_resolved.clone(),
+            harness: &harness,
+            harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "0.1.0"),
+            cloud: None,
+            sandbox: None,
+            server: &mut srv_ok,
+            runner: &runner_ok,
+            workspace_path: ws.clone(),
+            diff_bytes: diff.to_vec(),
+            instructions: instructions.into(),
+            prompt_metadata: meta.clone(),
+            redaction_literals: Vec::new(),
+            timeout: Duration::from_secs(5),
+            issuer_secret_hex: issuer_secret(),
+            listener_secret_hex: reviewer_secret(),
+            fixed_timestamps: Some(fixed_ts),
+        })
+        .unwrap();
+        assert_eq!(
+            driver::tick(&sdir_ok, &mut host_ok, false)
+                .unwrap()
+                .unwrap()["outcome"],
+            "passed"
+        );
+        let art = host_ok.take_artifacts().unwrap();
+        assert_eq!(art.review_record.invocation.model, "opus");
+        assert_eq!(
+            art.review_record.invocation.reported_model.as_deref(),
+            Some("claude-opus-5-6")
+        );
+
+        // Wrong model family (claude-haiku-4-5 for pinned opus) must fail closed without archiving.
+        let sdir_bad = private_dir(&tmp, "v2-model-wrong");
+        let runner_bad = CannedRunner::new(
+            ProcessOutput {
+                status: 0,
+                stdout: serde_json::to_vec(&json!({
+                    "verdict": "approved",
+                    "summary": "Wrong model",
+                    "model": "claude-haiku-4-5",
+                    "findings": []
+                }))
+                .unwrap(),
+                stderr: Vec::new(),
+                timed_out: false,
+                cancelled: false,
+                truncated: false,
+            },
+            Some("claude"),
+            "2.1.356",
+        );
+        let mut srv_bad = MemoryServer::new(offer);
+        let mut host_bad = PluginReviewDriverHost::new(PluginReviewDriverParams {
+            ctx,
+            resolved: local_resolved.clone(),
+            harness: &harness,
+            harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "0.1.0"),
+            cloud: None,
+            sandbox: None,
+            server: &mut srv_bad,
+            runner: &runner_bad,
+            workspace_path: ws.clone(),
+            diff_bytes: diff.to_vec(),
+            instructions: instructions.into(),
+            prompt_metadata: meta.clone(),
+            redaction_literals: Vec::new(),
+            timeout: Duration::from_secs(5),
+            issuer_secret_hex: issuer_secret(),
+            listener_secret_hex: reviewer_secret(),
+            fixed_timestamps: Some(fixed_ts),
+        })
+        .unwrap();
+        assert_eq!(
+            driver::tick(&sdir_bad, &mut host_bad, false)
+                .unwrap_err()
+                .code,
+            "refused"
+        );
+        assert!(srv_bad.receipts.is_empty());
+        assert!(!srv_bad.decoded_logs().contains("payloadType"));
+    }
+
+    // R2: modified file hidden via skip-worktree index flag is refused before claim().
+    {
+        let sw_ws = private_dir(&tmp, "r2-skip-worktree");
+        let (sw_head, sw_tree) = init_git_workspace(&sw_ws);
+        let st = std::process::Command::new("git")
+            .args(["update-index", "--skip-worktree", "lib.rs"])
+            .current_dir(&sw_ws)
+            .status()
+            .unwrap();
+        assert!(st.success());
+        fs::write(sw_ws.join("lib.rs"), "pub fn tampered() {}\n").unwrap();
+
+        let sdir = private_dir(&tmp, "r2-state");
+        let (ctx, offer) = build_offer(
+            "claude",
+            "opus",
+            "2.1.356",
+            &sw_head,
+            &sw_tree,
+            diff,
+            instructions,
+            &meta,
+            now_ms - 5_000,
+        );
+        let runner = CannedRunner::new(
+            ProcessOutput {
+                status: 0,
+                stdout: b"{}".to_vec(),
+                stderr: Vec::new(),
+                timed_out: false,
+                cancelled: false,
+                truncated: false,
+            },
+            Some("claude"),
+            "2.1.356",
+        );
+        let mut srv = MemoryServer::new(offer);
+        let mut host = PluginReviewDriverHost::new(PluginReviewDriverParams {
+            ctx,
+            resolved: local_resolved.clone(),
+            harness: &harness,
+            harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "0.1.0"),
+            cloud: None,
+            sandbox: None,
+            server: &mut srv,
+            runner: &runner,
+            workspace_path: sw_ws,
+            diff_bytes: diff.to_vec(),
+            instructions: instructions.into(),
+            prompt_metadata: meta.clone(),
+            redaction_literals: Vec::new(),
+            timeout: Duration::from_secs(5),
+            issuer_secret_hex: issuer_secret(),
+            listener_secret_hex: reviewer_secret(),
+            fixed_timestamps: Some(fixed_ts),
+        })
+        .unwrap();
+        assert_eq!(
+            driver::tick(&sdir, &mut host, false).unwrap_err().code,
+            "refused"
+        );
+        assert_eq!(srv.claim_calls, 0);
+    }
+
+    // Real installed CLI probe smoke check (skips any binary not installed).
+    for (exe, expected_harness) in [
+        ("claude", Some("claude")),
+        ("codex", Some("codex")),
+        ("agy", None),
+        ("opencode", Some("opencode")),
+    ] {
+        match LocalProcessReviewRunner.probe_version(exe, Duration::from_secs(10)) {
+            Ok((banner_id, version)) => {
+                assert_eq!(
+                    banner_id.as_deref(),
+                    expected_harness,
+                    "unexpected banner harness for {exe}"
+                );
+                assert!(!version.is_empty(), "empty version for {exe}");
+            }
+            Err(err) if err.code == "spawn_failed" => {}
+            Err(err) => panic!("probe_version({exe}) failed unexpectedly: {err}"),
+        }
     }
 
     // N1: explicit --preset wins as a unit over [listeners.review].model and .args.

@@ -785,7 +785,7 @@ impl<B: PodmanBackend> SandboxPlugin for DevcontainerPlugin<B> {
                 if err.kind == PluginErrorKind::NotFound
                     || msg.contains("no such container")
                     || msg.contains("no such object")
-                    || msg.contains("not found")
+                    || msg.contains("no container with name or id")
                 {
                     // Container is already gone; treat recovery teardown as idempotent.
                 } else {

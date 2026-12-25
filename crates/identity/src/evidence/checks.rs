@@ -639,6 +639,8 @@ pub struct ReviewInvocationMetadata {
     pub harness: String,
     pub harness_version: String,
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_model: Option<String>,
     pub mode: String,
     pub placement: String,
     pub executable: String,
@@ -826,6 +828,10 @@ impl ReviewRecord {
             || inv.args.iter().any(|a| {
                 a.chars().count() > 512 || a.contains('\0') || a.chars().any(char::is_control)
             })
+            || inv
+                .reported_model
+                .as_deref()
+                .is_some_and(|v| !identifier(v))
             || inv
                 .placement_plugin_id
                 .as_deref()
