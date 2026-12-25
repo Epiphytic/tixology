@@ -178,7 +178,7 @@ pub fn shell_words(command: &str) -> Vec<String> {
         } else if ch == '\'' || ch == '"' {
             active_quote = Some(ch);
             in_word = true;
-        } else if ch.is_ascii_whitespace() {
+        } else if matches!(ch, ' ' | '\t' | '\r' | '\n') {
             if in_word {
                 words.push(std::mem::take(&mut current));
                 in_word = false;

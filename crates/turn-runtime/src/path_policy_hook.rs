@@ -422,7 +422,9 @@ pub fn handle_path_policy_event(
     mapping: &HarnessMapping,
 ) -> RuntimeResult<Value> {
     let managed_role = env_map.contains_key(MANAGED_POLICY_ENV);
-    let agy = !managed_role && env_map.get(HOST_ENV).map(String::as_str) == Some("agy");
+    let agy = !managed_role
+        && (mapping.harness_id == "agy"
+            || env_map.get(HOST_ENV).map(String::as_str) == Some("agy"));
     let event_key = if agy {
         "hookEventName"
     } else {
@@ -600,12 +602,8 @@ pub fn run_path_policy_hook(
     env_map: &HashMap<String, String>,
     mapping: &HarnessMapping,
 ) -> HookResult {
-    if env_map.get(ACTIVATION_ENV).is_none_or(String::is_empty)
-        && !env_map.contains_key(MANAGED_POLICY_ENV)
-    {
-        return HookResult::ok_empty();
-    }
-    let agy = env_map.get(HOST_ENV).map(String::as_str) == Some("agy");
+    let agy =
+        mapping.harness_id == "agy" || env_map.get(HOST_ENV).map(String::as_str) == Some("agy");
     let fail = || {
         if agy {
             HookResult::agy_deny(POLICY_DENY_MESSAGE)
@@ -613,6 +611,14 @@ pub fn run_path_policy_hook(
             HookResult::fail(2, POLICY_DENY_MESSAGE)
         }
     };
+    if crate::binding::raw_env_has_non_utf8_enforcement() {
+        return fail();
+    }
+    if env_map.get(ACTIVATION_ENV).is_none_or(String::is_empty)
+        && !env_map.contains_key(MANAGED_POLICY_ENV)
+    {
+        return HookResult::ok_empty();
+    }
     if stdin_bytes.len() > MAX_EVENT_BYTES {
         return fail();
     }

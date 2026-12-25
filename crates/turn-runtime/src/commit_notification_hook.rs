@@ -7,10 +7,10 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 use tixology_config_core::HarnessMapping;
 use tixology_turn_policy::{
@@ -26,9 +26,11 @@ use crate::{
         logical_session_selector, validate_local,
     },
     binding::{recovery_deadline, recovery_env, run_command_with_deadline, tix_binary},
-    fs_private::ensure_private_dir,
     ledger::{PolicyCheckParams, PolicyLedger, git_bytes, native_footprint, signed_policy_check},
-    memory_hook::{DeliveryLedger, is_valid_notice_path, notification_key, notification_state_dir},
+    memory_hook::{
+        DeliveryLedger, is_valid_notice_path, notification_key, notification_state_dir,
+        open_commit_feed,
+    },
     path_policy_hook::receipt_path,
 };
 
@@ -242,16 +244,6 @@ pub fn handle_commit_notification_hook(
     let Some(state_dir) = notification_state_dir(env_map) else {
         return Ok(json!({}));
     };
-    if !state_dir.exists() {
-        return Ok(json!({}));
-    }
-    if ensure_private_dir(&state_dir).is_err() {
-        return Ok(json!({}));
-    }
-    let feed_path = state_dir.join("commit-feed.sqlite3");
-    if !feed_path.is_file() {
-        return Ok(json!({}));
-    }
     let deadline = recovery_deadline(4000, env_map);
     let identity = authorize_commit_origin(env_map, "session", &scope, &json!([]), deadline)?
         .get("session")
@@ -260,7 +252,7 @@ pub fn handle_commit_notification_hook(
         .map(ToOwned::to_owned)
         .ok_or_else(|| TurnRuntimeError::new("missing_session", "commit origin missing session"))?;
 
-    let ledger = DeliveryLedger::open(&state_dir)?;
+    let ledger = DeliveryLedger::open_for_workspace(&state_dir, Some(&workspace))?;
     let proj_scope = format!(
         "{}/projects/{}",
         origin.trim_end_matches('/'),
@@ -268,8 +260,7 @@ pub fn handle_commit_notification_hook(
     );
     let audience_id = notification_key(&json!(["audience", proj_scope, identity]));
 
-    let conn = Connection::open(&feed_path)?;
-    conn.busy_timeout(Duration::from_millis(200))?;
+    let conn = open_commit_feed(&state_dir)?;
     let ns = notification_key(&json!(["commit-session-namespace", proj_scope]));
     let hs = notification_key(&json!(["commit-host-session", host, session]));
     let ps = notification_key(&json!(["commit-proof-session", identity]));

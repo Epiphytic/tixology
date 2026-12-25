@@ -972,21 +972,281 @@ fn saved_trace_selectors(
     Some(Value::Object(selectors))
 }
 
-fn flush_bound_activity(binary: &str, env_map: &HashMap<String, String>, deadline: Instant) {
-    if env_map
-        .get("TIXOLOGY_ACTIVITY_RUN")
-        .is_none_or(String::is_empty)
-        || env_map
-            .get("TIXOLOGY_ACTIVITY_WORKTREE")
-            .is_none_or(String::is_empty)
+fn delivery_environment(
+    base_env: &HashMap<String, String>,
+    selectors_json: Option<&str>,
+) -> HashMap<String, String> {
+    let mut env: HashMap<String, String> = base_env
+        .iter()
+        .filter(|(k, _)| {
+            !k.starts_with(TRACE_PREFIX)
+                && k.as_str() != TRACE_PROJECT_ENV
+                && k.as_str() != TRACE_HOST_ENV
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if let Some(raw) = selectors_json
+        && let Ok(Value::Object(map)) = parse_unique_json(raw)
     {
+        for (k, v) in map {
+            if let Some(s) = v.as_str() {
+                env.insert(k, s.to_string());
+            }
+        }
+    }
+    env
+}
+
+fn record_trace_deliveries(
+    binary: &str,
+    observations: &[(&str, HashMap<String, String>)],
+    deadline: Instant,
+) {
+    let total = deadline.min(Instant::now() + Duration::from_secs(2));
+    for (kind, obs_env) in observations {
+        let Some(project) = obs_env.get(TRACE_PROJECT_ENV) else {
+            continue;
+        };
+        let remaining = total.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            eprintln!("Tixology trace collector could not record an observation.");
+            return;
+        }
+        let host = obs_env
+            .get(TRACE_HOST_ENV)
+            .map(String::as_str)
+            .unwrap_or("unknown");
+        let dl = Instant::now() + remaining;
+        let Ok((cmd_env, _)) = recovery_env(dl, obs_env) else {
+            eprintln!("Tixology trace collector could not record an observation.");
+            return;
+        };
+        let mut cmd = Command::new(binary);
+        cmd.args([
+            "--project",
+            project,
+            "trace",
+            "record",
+            kind,
+            "--host",
+            host,
+            "--coverage",
+            "partial",
+        ])
+        .envs(&cmd_env);
+        if let Ok(Some(ws)) = workspace_directory(obs_env) {
+            cmd.current_dir(ws);
+        }
+        if !run_command_with_deadline(&mut cmd, None, dl).is_ok_and(|o| o.status.success()) {
+            eprintln!("Tixology trace collector could not record an observation.");
+        }
+    }
+}
+
+fn activity_receipt_matches(receipt: &Value, payload: &Value) -> bool {
+    if payload.get("events").is_none() {
+        let Some(binding) = receipt.get("binding").and_then(Value::as_object) else {
+            return false;
+        };
+        let Some(obj) = payload.as_object() else {
+            return false;
+        };
+        return obj.iter().all(|(k, v)| binding.get(k) == Some(v));
+    }
+    let (Some(returned), Some(submitted)) = (
+        receipt.get("receipts").and_then(Value::as_array),
+        payload.get("events").and_then(Value::as_array),
+    ) else {
+        return false;
+    };
+    returned.len() == submitted.len()
+        && returned.iter().zip(submitted.iter()).all(|(r, e)| {
+            r.get("event_id") == e.get("event_id")
+                && r.get("cursor")
+                    .and_then(Value::as_str)
+                    .is_some_and(is_lower_hex_64)
+        })
+}
+
+fn flush_bound_activity(binary: &str, env_map: &HashMap<String, String>, deadline: Instant) {
+    let has_session = env_map
+        .get("TIXOLOGY_SESSION_SOCKET")
+        .is_some_and(|s| !s.is_empty())
+        && env_map
+            .get("TIXOLOGY_SESSION_CAPABILITY")
+            .is_some_and(|s| !s.is_empty());
+    let (Some(run_id), Some(worktree)) = (
+        env_map
+            .get("TIXOLOGY_ACTIVITY_RUN")
+            .filter(|s| !s.is_empty()),
+        env_map
+            .get("TIXOLOGY_ACTIVITY_WORKTREE")
+            .filter(|s| is_lower_hex_64(s)),
+    ) else {
+        return;
+    };
+    if !has_session {
         return;
     }
-    let dl = deadline.min(Instant::now() + Duration::from_secs(2));
-    if let Ok((cmd_env, _rem)) = recovery_env(dl, env_map) {
-        let mut cmd = Command::new(binary);
-        cmd.args(["activity", "flush"]).envs(&cmd_env);
-        let _ = run_command_with_deadline(&mut cmd, None, dl);
+    let Some(base) = env_map
+        .get("XDG_STATE_HOME")
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            env_map
+                .get("HOME")
+                .map(|h| PathBuf::from(h).join(".local/state"))
+        })
+    else {
+        return;
+    };
+    let db_path = base
+        .join("tixology")
+        .join("action-outbox")
+        .join(format!("{worktree}.sqlite3"));
+    if !db_path.is_file() {
+        return;
+    }
+    let result = (|| -> RuntimeResult<()> {
+        let conn = Connection::open(&db_path)?;
+        conn.busy_timeout(Duration::from_millis(100))?;
+        let target: Option<(String, String, String)> = conn
+            .query_row(
+                "SELECT origin, signer, project FROM runs WHERE id = ?1",
+                params![run_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((origin, signer, project)) = target else {
+            return Ok(());
+        };
+        let pub_dl = deadline.min(Instant::now() + Duration::from_millis(500));
+        let (pub_env, _) = recovery_env(pub_dl, env_map)?;
+        let mut pub_cmd = Command::new(binary);
+        pub_cmd.args(["pubkey"]).envs(&pub_env);
+        if let Some(ws) = workspace_directory(env_map)? {
+            pub_cmd.current_dir(ws);
+        }
+        let pub_out = run_command_with_deadline(&mut pub_cmd, None, pub_dl)?;
+        if !pub_out.status.success() || String::from_utf8_lossy(&pub_out.stdout).trim() != signer {
+            return Ok(());
+        }
+        let act_lock_path = db_path.with_extension("lock");
+        let lock_file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(&act_lock_path)?;
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if flock_exclusive_timeout(&lock_file, rem).is_err() {
+            return Ok(());
+        }
+        loop {
+            if Instant::now() >= deadline {
+                return Ok(());
+            }
+            let row: Option<(i64, String, String, String)> = conn
+                .query_row(
+                    "SELECT sequence, kind, body, runs.task FROM queue
+                     JOIN runs ON runs.id = queue.run
+                     WHERE delivery = 'pending' AND origin = ?1 AND signer = ?2
+                       AND project = ?3 AND queue.run = ?4
+                     ORDER BY sequence LIMIT 1",
+                    params![origin, signer, project, run_id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?;
+            let Some((sequence, kind, body_str, task)) = row else {
+                return Ok(());
+            };
+            let route = if kind == "registration" {
+                format!("/tasks/{task}/actions/runs")
+            } else {
+                format!("/tasks/{task}/actions")
+            };
+            let payload: Value = parse_unique_json(&body_str)?;
+            let Ok((cmd_env, _)) = recovery_env(deadline, env_map) else {
+                return Ok(());
+            };
+            let mut cmd = Command::new(binary);
+            cmd.args([
+                "--origin",
+                &origin,
+                "--project",
+                &project,
+                "request",
+                "POST",
+                &route,
+                "--json",
+                "-",
+            ])
+            .envs(&cmd_env);
+            if let Some(ws) = workspace_directory(env_map)? {
+                cmd.current_dir(ws);
+            }
+            let (delivery, reason): (&str, Option<String>) =
+                match run_command_with_deadline(&mut cmd, Some(body_str.as_bytes()), deadline) {
+                    Ok(out) if out.status.success() => {
+                        match serde_json::from_slice::<Value>(&out.stdout) {
+                            Ok(receipt) if activity_receipt_matches(&receipt, &payload) => {
+                                ("accepted", None)
+                            }
+                            _ => ("pending", Some("invalid_receipt".to_string())),
+                        }
+                    }
+                    Ok(out) => {
+                        let stderr = String::from_utf8_lossy(&out.stderr);
+                        if let Some(status_line) = stderr.lines().find(|l| l.contains("HTTP ")) {
+                            let code = status_line
+                                .split("HTTP ")
+                                .nth(1)
+                                .and_then(|s| s.get(..3))
+                                .unwrap_or("");
+                            if matches!(code, "408" | "425" | "429") {
+                                ("pending", Some(format!("http_{code}")))
+                            } else if matches!(
+                                code,
+                                "400" | "403" | "404" | "409" | "410" | "413" | "422"
+                            ) {
+                                ("undelivered", Some(format!("http_{code}")))
+                            } else {
+                                (
+                                    "pending",
+                                    Some("transport_or_session_unavailable".to_string()),
+                                )
+                            }
+                        } else {
+                            (
+                                "pending",
+                                Some("transport_or_session_unavailable".to_string()),
+                            )
+                        }
+                    }
+                    Err(_) => ("pending", Some("transport_unavailable".to_string())),
+                };
+            conn.execute(
+                "UPDATE queue SET delivery = ?1, reason = ?2 WHERE sequence = ?3 AND run = ?4",
+                params![delivery, reason, sequence, run_id],
+            )?;
+            if delivery == "undelivered" && kind == "registration" {
+                conn.execute(
+                    "UPDATE runs SET registration_error = ?1 WHERE id = ?2",
+                    params![reason, run_id],
+                )?;
+                conn.execute(
+                    "UPDATE queue SET delivery = 'undelivered', reason = ?1 WHERE run = ?2 AND delivery = 'pending'",
+                    params![reason, run_id],
+                )?;
+            }
+            if delivery == "pending" {
+                return Ok(());
+            }
+        }
+    })();
+    if result.is_err() {
+        eprintln!("Tixology activity delivery is pending.");
     }
 }
 
@@ -1192,36 +1452,58 @@ pub fn deliver_pending(
         }
     }
 
-    type PendingUpdateRow = (String, String, Option<String>, Option<String>, i64);
+    type PendingUpdateRow = (
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        i64,
+        Option<String>,
+    );
     let binary = tix_binary(env_map)?;
     let mut rejected = false;
+    let mut observations: Vec<(&'static str, HashMap<String, String>)> = Vec::new();
+    let is_retry = env_map.get("TIXOLOGY_TURN_RETRY").map(String::as_str) == Some("1");
     loop {
         let row: Option<PendingUpdateRow> = conn
             .query_row(
-                "SELECT updates.turn_id, payload, state, proof, COALESCE(attempted, 0)
+                "SELECT updates.turn_id, payload, state, proof, COALESCE(attempted, 0), selectors
                  FROM updates
                  LEFT JOIN update_authority ON updates.turn_id = update_authority.turn_id
+                 LEFT JOIN update_trace ON updates.turn_id = update_trace.turn_id
                  WHERE delivery = 'pending'
                  ORDER BY updates.rowid
                  LIMIT 1",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
             )
             .optional()?;
-        let Some((turn_id, payload, state, encoded_proof, attempted)) = row else {
+        let Some((turn_id, payload, state, encoded_proof, attempted, selectors)) = row else {
+            drop(lock_file);
+            record_trace_deliveries(&binary, &observations, deadline);
             return Ok(u8::from(rejected));
         };
+        let delivery_env = delivery_environment(env_map, selectors.as_deref());
         if let Some(ref proof_raw) = encoded_proof {
             let proof: DeliveryProof = serde_json::from_str(proof_raw)?;
-            let check_dl = deadline.min(recovery_deadline(3000, env_map));
-            if let Err(err) = verify_current(&proof, binding_path, env_map, check_dl, false) {
+            let check_dl = deadline.min(recovery_deadline(3000, &delivery_env));
+            if let Err(err) = verify_current(&proof, binding_path, &delivery_env, check_dl, false) {
                 if err.code == "stale_assignment" {
                     let landed = if attempted != 0 {
                         let parsed_payload: Value = serde_json::from_str(&payload)?;
                         match stop_supervisor_signed_receipt(
                             &proof,
                             &parsed_payload,
-                            env_map,
+                            &delivery_env,
                             deadline,
                         ) {
                             Ok(found) => found,
@@ -1229,6 +1511,8 @@ pub fn deliver_pending(
                                 eprintln!(
                                     "tix turn receipt remains pending. Run the hook with retry."
                                 );
+                                drop(lock_file);
+                                record_trace_deliveries(&binary, &observations, deadline);
                                 return Ok(1);
                             }
                         }
@@ -1242,14 +1526,21 @@ pub fn deliver_pending(
                     if !landed {
                         rejected = true;
                         eprintln!("tix rejected a turn update: {err}.");
+                    } else if selectors.is_some() && state.as_deref() == Some("completed") {
+                        observations.push(("completion", delivery_env));
                     }
                     continue;
                 }
                 eprintln!("Signed assignment check unavailable. Tix turn update remains pending.");
+                drop(lock_file);
+                record_trace_deliveries(&binary, &observations, deadline);
                 return Ok(1);
             }
+            if is_retry && selectors.is_some() {
+                observations.push(("retry", delivery_env.clone()));
+            }
             if state.as_deref() == Some("completed") {
-                flush_bound_activity(&binary, env_map, deadline);
+                flush_bound_activity(&binary, &delivery_env, deadline);
             }
             if attempted == 0 {
                 conn.execute(
@@ -1257,16 +1548,23 @@ pub fn deliver_pending(
                     params![turn_id],
                 )?;
             }
-        } else if state.as_deref() == Some("completed") {
-            flush_bound_activity(&binary, env_map, deadline);
+        } else {
+            if is_retry && selectors.is_some() {
+                observations.push(("retry", delivery_env.clone()));
+            }
+            if state.as_deref() == Some("completed") {
+                flush_bound_activity(&binary, &delivery_env, deadline);
+            }
         }
-        let Ok((cmd_env, _rem)) = recovery_env(deadline, env_map) else {
+        let Ok((cmd_env, _rem)) = recovery_env(deadline, &delivery_env) else {
             eprintln!("tix turn update remains pending. Run the hook with retry.");
+            drop(lock_file);
+            record_trace_deliveries(&binary, &observations, deadline);
             return Ok(1);
         };
         let mut cmd = Command::new(&binary);
         cmd.args(["turn-update", "--stdin"]).envs(&cmd_env);
-        if let Some(ws) = workspace_directory(env_map)? {
+        if let Some(ws) = workspace_directory(&delivery_env)? {
             cmd.current_dir(ws);
         }
         let output = run_command_with_deadline(&mut cmd, Some(payload.as_bytes()), deadline);
@@ -1279,6 +1577,8 @@ pub fn deliver_pending(
             }
             _ => {
                 eprintln!("tix turn update remains pending. Run the hook with retry.");
+                drop(lock_file);
+                record_trace_deliveries(&binary, &observations, deadline);
                 return Ok(1);
             }
         };
@@ -1287,8 +1587,11 @@ pub fn deliver_pending(
             params![delivery, turn_id],
         )?;
         if delivery == "accepted" && state.as_deref() == Some("completed") {
+            if selectors.is_some() {
+                observations.push(("completion", delivery_env.clone()));
+            }
             let gc_dl = deadline.min(Instant::now() + Duration::from_secs(4));
-            if let Ok((gc_env, _)) = recovery_env(gc_dl, env_map) {
+            if let Ok((gc_env, _)) = recovery_env(gc_dl, &delivery_env) {
                 let mut gc_cmd = Command::new(&binary);
                 gc_cmd.args(["credentials", "gc"]).envs(&gc_env);
                 let _ = run_command_with_deadline(&mut gc_cmd, None, gc_dl);
@@ -1424,9 +1727,32 @@ fn create_checkpoint_bundle(
             "invalid claim identity for checkpoint archive",
         ));
     }
-    let run_git = |cwd: &Path, args: &[&str]| -> RuntimeResult<String> {
+    let run_git_env = |cwd: &Path,
+                       args: &[&str],
+                       capped: bool,
+                       custom_env: Option<&HashMap<String, String>>|
+     -> RuntimeResult<String> {
         let mut cmd = Command::new("git");
         cmd.args(args).current_dir(cwd);
+        if let Some(env_map) = custom_env {
+            cmd.env_clear().envs(env_map);
+        }
+        if capped {
+            use std::os::unix::process::CommandExt;
+            let fsize = limit;
+            unsafe {
+                cmd.pre_exec(move || {
+                    let rl = libc::rlimit {
+                        rlim_cur: fsize,
+                        rlim_max: fsize,
+                    };
+                    if libc::setrlimit(libc::RLIMIT_FSIZE, &rl) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
         let out = run_command_with_timeout(&mut cmd, None, Duration::from_secs(30))?;
         if !out.status.success() {
             return Err(TurnRuntimeError::new(
@@ -1436,6 +1762,7 @@ fn create_checkpoint_bundle(
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     };
+    let run_git = |cwd: &Path, args: &[&str]| run_git_env(cwd, args, false, None);
     if !run_git(workspace, &["--no-optional-locks", "status", "--porcelain"])?.is_empty() {
         return Err(TurnRuntimeError::new(
             "dirty_worktree",
@@ -1452,6 +1779,17 @@ fn create_checkpoint_bundle(
             "checkpoint requires an exact Git commit",
         ));
     }
+    let local_vars: Vec<String> = run_git(workspace, &["rev-parse", "--local-env-vars"])?
+        .lines()
+        .map(ToOwned::to_owned)
+        .collect();
+    let mut isolated_env: HashMap<String, String> = crate::binding::env_snapshot()
+        .into_iter()
+        .filter(|(k, _)| !local_vars.contains(k))
+        .collect();
+    isolated_env.insert("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string());
+    isolated_env.insert("GIT_CONFIG_GLOBAL".to_string(), "/dev/null".to_string());
+
     let mut dir = archive_canon;
     for seg in [binding.ticket.as_str(), generation] {
         dir = dir.join(seg);
@@ -1463,6 +1801,13 @@ fn create_checkpoint_bundle(
         ensure_private_dir(&dir)?;
     }
     let bundle = dir.join(format!("{head}.bundle"));
+    let init_bare = [
+        "init",
+        "--bare",
+        "--quiet",
+        "--template=",
+        "--object-format=sha1",
+    ];
     if !bundle.exists() {
         let objects = run_git(
             workspace,
@@ -1479,24 +1824,41 @@ fn create_checkpoint_bundle(
         let repo = temp.path().join("git");
         let repo_str = repo.to_string_lossy().into_owned();
         let ref_name = "refs/tixology/handoff/checkpoint";
-        run_git(
+        run_git_env(
             temp.path(),
             &[
-                "init",
-                "--bare",
-                "--quiet",
-                "--template=",
-                "--object-format=sha1",
+                init_bare[0],
+                init_bare[1],
+                init_bare[2],
+                init_bare[3],
+                init_bare[4],
                 &repo_str,
             ],
+            false,
+            Some(&isolated_env),
         )?;
         std::os::unix::fs::symlink(&objects, repo.join("source-objects"))?;
         fs::write(repo.join("objects/info/alternates"), "../source-objects\n")?;
-        run_git(&repo, &["update-ref", ref_name, &head])?;
+        run_git_env(
+            &repo,
+            &["update-ref", ref_name, &head],
+            false,
+            Some(&isolated_env),
+        )?;
         let draft = temp.path().join("checkpoint.bundle");
         let draft_str = draft.to_string_lossy().into_owned();
-        run_git(&repo, &["bundle", "create", &draft_str, ref_name])?;
-        run_git(&repo, &["bundle", "verify", &draft_str])?;
+        run_git_env(
+            &repo,
+            &["bundle", "create", &draft_str, ref_name],
+            true,
+            Some(&isolated_env),
+        )?;
+        run_git_env(
+            &repo,
+            &["bundle", "verify", &draft_str],
+            false,
+            Some(&isolated_env),
+        )?;
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&draft, fs::Permissions::from_mode(0o600))?;
         let _ = fs::hard_link(&draft, &bundle);
@@ -1522,6 +1884,35 @@ fn create_checkpoint_bundle(
         return Err(TurnRuntimeError::new(
             "invalid_checkpoint_bundle",
             "checkpoint bundle does not contain exactly the selected head",
+        ));
+    }
+    // Always independently verify and unbundle into a fresh isolated bare repo.
+    let verify_tmp = tempfile::Builder::new()
+        .prefix(".verify-")
+        .tempdir_in(&dir)?;
+    run_git_env(verify_tmp.path(), &init_bare, false, Some(&isolated_env))?;
+    run_git_env(
+        verify_tmp.path(),
+        &["bundle", "verify", &bundle_str],
+        false,
+        Some(&isolated_env),
+    )?;
+    run_git_env(
+        verify_tmp.path(),
+        &["bundle", "unbundle", &bundle_str],
+        false,
+        Some(&isolated_env),
+    )?;
+    if run_git_env(
+        verify_tmp.path(),
+        &["cat-file", "-t", &head],
+        false,
+        Some(&isolated_env),
+    )? != "commit"
+    {
+        return Err(TurnRuntimeError::new(
+            "invalid_checkpoint_bundle",
+            "checkpoint cannot be independently restored",
         ));
     }
     let bytes = fs::read(&bundle)?;
@@ -1781,8 +2172,13 @@ pub fn prepare_checkpoint_notes(
 ) -> RuntimeResult<()> {
     let policy =
         read_private_json_object(&binding_path.with_file_name(STOP_POLICY_FILE), 16 * 1024)?;
+    let expected_wf = match proof.workflow {
+        Some(ref w) => serde_json::to_value(w)?,
+        None => Value::Null,
+    };
     if policy.get("binding") != Some(&proof.binding.full_value())
         || policy.get("revision").and_then(Value::as_u64) != Some(proof.revision)
+        || policy.get("workflow").unwrap_or(&Value::Null) != &expected_wf
     {
         return Err(TurnRuntimeError::new(
             "checkpoint_mismatch",
@@ -1948,7 +2344,10 @@ pub fn run_turn_update(
         } else {
             match authorize(&act, &evt, env_map, mapping, Some(deadline), false, false) {
                 Ok(b) => authorized = Some(b),
-                Err(_) => return Ok(("{}".to_string(), 0)),
+                Err(err) if err.code == "timeout" || err.exit_code == 3 => {
+                    return Ok(("{}".to_string(), 0));
+                }
+                Err(err) => return Err(err),
             }
         }
         activation = Some(act);
@@ -2063,6 +2462,13 @@ pub fn run_turn_update(
     if matches!(req.mode, "review-ready" | "review-status") {
         if req.mode == "review-ready" {
             if env_map.get(DETACHED_ENABLED_ENV).map(String::as_str) == Some("1") {
+                let conn = open_outbox(&binding_path)?;
+                if bind_outbox_checked(&conn, &binding, &selection)?.is_some() {
+                    return Err(TurnRuntimeError::new(
+                        "outbox_binding_mismatch",
+                        "outbox belongs to a different claim or profile",
+                    ));
+                }
                 let ctx_path = env_map.get(CONTEXT_ENV).ok_or_else(|| {
                     TurnRuntimeError::new("missing_context", "missing claim context")
                 })?;
@@ -2432,7 +2838,9 @@ pub fn run_turn_update(
                     "Antigravity Stop is awaiting a verified clean exit",
                 ));
             }
-            let code = deliver_pending(&conn, &binding_path, env_map, deadline)?;
+            let mut retry_env = env_map.clone();
+            retry_env.insert("TIXOLOGY_TURN_RETRY".to_string(), "1".to_string());
+            let code = deliver_pending(&conn, &binding_path, &retry_env, deadline)?;
             Ok((String::new(), code))
         }
         other => Err(TurnRuntimeError::with_exit(

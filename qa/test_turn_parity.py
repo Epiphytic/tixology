@@ -503,7 +503,197 @@ def run_parity_suite(tix_bin):
         assert r_can.returncode != 0 and canary.encode() not in r_can.stderr
         print("PASS: unknown host event does not echo raw event name")
 
-    print("ALL 14 RCP-05 differential parity checks passed!")
+        # 15. v2 #1: grandchild holding pipe MUST still hit deadline & deny well under 12s
+        # (a) shell wrapper running `sleep 20`
+        fix_g1 = make_fixture(tmp / "grandchild-wrap")
+        wrap_bin = fix_g1["state"] / "wrap-tix"
+        wrap_bin.write_text("#!/bin/sh\nsleep 20\n")
+        wrap_bin.chmod(0o700)
+        g1_env = dict(fix_g1["env"], TIXOLOGY_TURN_BINARY=str(wrap_bin))
+        act_g1 = json.loads(fix_g1["act_path"].read_text())
+        act_g1["binary"] = str(wrap_bin)
+        fix_g1["act_path"].write_text(json.dumps(act_g1))
+        evt_read = json.dumps({"hook_event_name": "PreToolUse", "session_id": fix_g1["session"],
+                               "tool_name": "Read", "tool_input": {"file_path": "src/ok.rs"}}).encode()
+        t0 = time.monotonic()
+        r_g1 = run_cmd([tix_bin, "turn", "hook", "path-policy", "--harness", "claude"], evt_read, fix_g1["ws"], g1_env)
+        e1 = time.monotonic() - t0
+        assert r_g1.returncode == 2 and e1 < 8.0, f"wrapper grandchild missed deadline: rc={r_g1.returncode} elapsed={e1:.2f}s"
+
+        # (b) tix succeeds but leaves a pipe-holding helper running for 14s
+        fix_g2 = make_fixture(tmp / "grandchild-helper")
+        helper_bin = fix_g2["state"] / "helper-tix"
+        helper_bin.write_text(
+            "#!/bin/sh\n"
+            "cat >/dev/null\n"
+            "sleep 14 &\n"
+            "printf '%s\\n' '{\"format\":\"path-policy-v1\",\"project\":\"tixology\",\"ticket\":\"task-1\",\"revision\":1,\"ready\":true,\"unresolved_paths\":false,\"paths\":[\"src/ok.rs\"],\"requirements\":[],\"rules\":[]}'\n"
+            "exit 0\n"
+        )
+        helper_bin.chmod(0o700)
+        g2_env = dict(fix_g2["env"], TIXOLOGY_TURN_BINARY=str(helper_bin))
+        act_g2 = json.loads(fix_g2["act_path"].read_text())
+        act_g2["binary"] = str(helper_bin)
+        fix_g2["act_path"].write_text(json.dumps(act_g2))
+        evt_read2 = json.dumps({"hook_event_name": "PreToolUse", "session_id": fix_g2["session"],
+                                "tool_name": "Read", "tool_input": {"file_path": "src/ok.rs"}}).encode()
+        t0 = time.monotonic()
+        r_g2 = run_cmd([tix_bin, "turn", "hook", "path-policy", "--harness", "claude"], evt_read2, fix_g2["ws"], g2_env)
+        e2 = time.monotonic() - t0
+        assert r_g2.returncode == 2 and e2 < 8.0, f"pipe-holding helper missed deadline: rc={r_g2.returncode} elapsed={e2:.2f}s"
+
+        # (c) git leaving a background child holding stdout during commit check
+        fix_g3 = make_fixture(tmp / "grandchild-git")
+        fake_git_dir = fix_g3["state"] / "fake-git-bin"
+        fake_git_dir.mkdir()
+        fake_git = fake_git_dir / "git"
+        fake_git.write_text("#!/bin/sh\nsleep 20 &\nexit 0\n")
+        fake_git.chmod(0o700)
+        g3_env = dict(fix_g3["env"], PATH=f"{fake_git_dir}:{fix_g3['env']['PATH']}")
+        evt_commit = json.dumps({"hook_event_name": "PreToolUse", "session_id": fix_g3["session"],
+                                 "tool_name": "Bash", "tool_input": {"command": "git commit -m test"}}).encode()
+        t0 = time.monotonic()
+        r_g3 = run_cmd([tix_bin, "turn", "hook", "path-policy", "--harness", "claude"], evt_commit, fix_g3["ws"], g3_env)
+        e3 = time.monotonic() - t0
+        assert e3 < 8.0 and decision_of(r_g3) in ("deny", "exit:2"), f"git grandchild missed deadline: rc={r_g3.returncode} elapsed={e3:.2f}s out={r_g3.stdout}"
+        print(f"PASS: process-group deadlines kill grandchildren ({e1:.2f}s, {e2:.2f}s, {e3:.2f}s)")
+
+        # 16. v2 #3: non-UTF-8 TIXOLOGY_HOOK_ACTIVATION fails closed (exit 2)
+        fix_nu = make_fixture(tmp / "nonutf8-act")
+        nu_env = {k.encode(): v.encode() for k, v in fix_nu["env"].items()}
+        nu_env[b"TIXOLOGY_HOOK_ACTIVATION"] = b"/tmp/bad\xffact.json"
+        evt_nu = json.dumps({"hook_event_name": "PreToolUse", "session_id": fix_nu["session"],
+                             "tool_name": "Write", "tool_input": {"file_path": "src/ok.rs"}}).encode()
+        r_nu_pp = run_cmd([tix_bin, "turn", "hook", "path-policy", "--harness", "claude"], evt_nu, fix_nu["ws"], nu_env)
+        r_nu_dp = run_cmd([tix_bin, "turn", "hook", "dispatch", "--harness", "claude"], evt_nu, fix_nu["ws"], nu_env)
+        assert r_nu_pp.returncode == 2 and r_nu_dp.returncode == 2, f"non-utf8 activation failed open: pp={r_nu_pp.returncode} dp={r_nu_dp.returncode}"
+        print("PASS: non-UTF-8 TIXOLOGY_HOOK_ACTIVATION fails closed")
+
+        # 17. v2 #4: --harness agy without TIXOLOGY_INTAKE_HOST emits exit 0 JSON deny
+        fix_ah = make_fixture(tmp / "agy-no-env", host="agy")
+        ah_env = dict(fix_ah["env"])
+        ah_env.pop("TIXOLOGY_INTAKE_HOST", None)
+        ah_env["TIXOLOGY_HOOK_ACTIVATION"] = str(fix_ah["state"] / "missing.json")
+        r_ah_pp = run_cmd([tix_bin, "turn", "hook", "path-policy", "--harness", "agy"], b"{}", fix_ah["ws"], ah_env)
+        r_ah_dp = run_cmd([tix_bin, "turn", "hook", "dispatch", "--harness", "agy"], b'{"hookEventName":"PreToolUse"}', fix_ah["ws"], ah_env)
+        assert r_ah_pp.returncode == 0 and json.loads(r_ah_pp.stdout)["decision"] == "deny", f"agy pp failed: {r_ah_pp.returncode} {r_ah_pp.stdout} {r_ah_pp.stderr}"
+        assert r_ah_dp.returncode == 0 and json.loads(r_ah_dp.stdout)["decision"] == "deny", f"agy dp failed: {r_ah_dp.returncode} {r_ah_dp.stdout} {r_ah_dp.stderr}"
+        print("PASS: --harness agy denies with exit 0 JSON even without TIXOLOGY_INTAKE_HOST")
+
+        # 18. v2 #5: detached review-ready refuses outbox belonging to another claim
+        fix_dr = make_fixture(tmp / "detached-mismatch")
+        sha_dr = init_repo_and_base(fix_dr)
+        dr_db = Path(str(fix_dr["bp"]) + ".sqlite3")
+        with sqlite3.connect(dr_db) as conn:
+            conn.execute("CREATE TABLE binding (value TEXT NOT NULL)")
+            conn.execute("INSERT INTO binding VALUES (?)", (json.dumps([
+                fix_dr["selection"], {"claim": "9" * 64, "project": "tixology", "ticket": "task-1"}
+            ], sort_keys=True),))
+            conn.execute("CREATE TABLE handoff (payload TEXT NOT NULL, armed INTEGER NOT NULL)")
+        dr_env = dict(fix_dr["env"], TIXOLOGY_SUPERVISED_HANDOFF="1")
+        r_dr = run_cmd([tix_bin, "turn", "update", "review-ready", sha_dr, "ok"], b"", fix_dr["ws"], dr_env)
+        assert r_dr.returncode != 0 and b"outbox belongs to a different claim" in r_dr.stderr, f"detached review-ready wrote foreign outbox: {r_dr.returncode} {r_dr.stdout} {r_dr.stderr}"
+        print("PASS: detached review-ready refuses foreign outbox")
+
+        # 19. v2 #7: saved update_trace selectors passed during delivery & completion trace recorded
+        fix_tr = make_fixture(tmp / "trace-deliv")
+        tr_log = fix_tr["state"] / "trace.log"
+        tr_bin = fix_tr["state"] / "trace-tix"
+        tr_bin.write_text(
+            f"""#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+with open({str(tr_log)!r}, "a") as fh:
+    fh.write(json.dumps({{"args": args, "sess": os.environ.get("TIXOLOGY_TRACE_SESSION_ID"), "turn": os.environ.get("TIXOLOGY_TRACE_TURN_ID")}}) + "\\n")
+while args and args[0] in ("--origin", "--project"):
+    args = args[2:]
+if args[:1] == ["status"]:
+    print(open({str(fix_tr['status_file'])!r}).read(), end="")
+elif args[:2] == ["request", "GET"]:
+    print(open({str(fix_tr['linked_file'])!r}).read(), end="")
+elif args[:1] == ["turn-update"]:
+    sys.stdin.read()
+    print(json.dumps({{"ok": True}}))
+else:
+    print(json.dumps({{"ok": True}}))
+"""
+        )
+        tr_bin.chmod(0o700)
+        act_tr = json.loads(fix_tr["act_path"].read_text())
+        act_tr["binary"] = str(tr_bin)
+        fix_tr["act_path"].write_text(json.dumps(act_tr))
+        tr_env = dict(
+            fix_tr["env"],
+            TIXOLOGY_TURN_BINARY=str(tr_bin),
+            TIXOLOGY_TURN_TRACE_HOST="claude",
+            TIXOLOGY_TURN_TRACE_PROJECT="tixology",
+            TIXOLOGY_TRACE_TICKET_ID="task-1",
+            TIXOLOGY_TURN_STATE="completed",
+            TIXOLOGY_TURN_REVISION="1",
+        )
+        evt_tr = json.dumps({"hook_event_name": "Stop", "session_id": fix_tr["session"], "prompt_id": "p-tr"}).encode()
+        r_tr = run_cmd([tix_bin, "turn", "update", "stop", "--assigned-hook", "--harness", "claude"], evt_tr, fix_tr["ws"], tr_env)
+        assert r_tr.returncode == 0, r_tr.stderr.decode()
+        tr_lines = [json.loads(l) for l in tr_log.read_text().splitlines() if l.strip()]
+        tu_calls = [c for c in tr_lines if "turn-update" in c["args"]]
+        rec_calls = [c for c in tr_lines if "trace" in c["args"] and "completion" in c["args"]]
+        assert tu_calls and tu_calls[0]["sess"] and tu_calls[0]["turn"], f"missing trace selectors on turn-update: {tr_lines}"
+        assert rec_calls and rec_calls[0]["sess"] and rec_calls[0]["turn"], f"missing completion trace record: {tr_lines}"
+        print("PASS: saved update_trace selectors forwarded and completion trace recorded")
+
+        # 20. v2 #8: flipped byte in retained checkpoint bundle is rejected
+        fix_cp = make_fixture(tmp / "corrupt-bundle")
+        subprocess.run(["git", "init", "-q"], cwd=fix_cp["ws"], check=True)
+        subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=fix_cp["ws"], check=True)
+        subprocess.run(["git", "config", "user.name", "T"], cwd=fix_cp["ws"], check=True)
+        subprocess.run(["git", "add", "-A"], cwd=fix_cp["ws"], check=True)
+        subprocess.run(["git", "commit", "-q", "-m", "clean"], cwd=fix_cp["ws"], check=True)
+        sha_cp = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=fix_cp["ws"], text=True).strip()
+        fix_cp["lp"].write_text(json.dumps({
+            "session": fix_cp["session"], "base": sha_cp, "tracked": [], "announced": [], "pending": [], "reset": None,
+        }))
+        archive = fix_cp["state"] / "archive"
+        archive.mkdir(mode=0o700)
+        cp_env = dict(fix_cp["env"], TIXOLOGY_SUPERVISED_HANDOFF="1", TIXOLOGY_HANDOFF_CHECKPOINTS=str(archive))
+        r_cp_ok = run_cmd([tix_bin, "turn", "update", "prepare-review-handoff", sha_cp, "clean"], b"", fix_cp["ws"], cp_env)
+        assert r_cp_ok.returncode == 0, r_cp_ok.stderr.decode()
+        bundle_file = archive / "task-1" / ("1" * 64) / f"{sha_cp}.bundle"
+        raw_b = bytearray(bundle_file.read_bytes())
+        raw_b[-10] ^= 0xFF
+        bundle_file.write_bytes(bytes(raw_b))
+        Path(str(fix_cp["bp"]) + ".sqlite3").unlink(missing_ok=True)
+        r_cp_bad = run_cmd([tix_bin, "turn", "update", "prepare-review-handoff", sha_cp, "clean"], b"", fix_cp["ws"], cp_env)
+        assert r_cp_bad.returncode != 0, "corrupt checkpoint bundle must be rejected"
+        print("PASS: corrupt checkpoint bundle rejected")
+
+        # 21. v2 #10: prepare-checkpoint rejects mismatched workflow
+        fix_wf = make_fixture(tmp / "cp-workflow")
+        sr_wf = fix_wf["state"] / "stop-recovery.json"
+        sr_wf.write_text(json.dumps({
+            "binding": fix_wf["binding"],
+            "revision": 1,
+            "workflow": {"role": "builder", "workflow_digest": "a" * 64, "lease_generation": 1, "lease_event_id": "b" * 64},
+            "original": {"workspace": str(fix_wf["ws"]), "head": "c" * 40, "tree": "d" * 40},
+        }))
+        sr_wf.chmod(0o600)
+        notes = json.dumps({
+            "accepted_work": "done", "remaining_objectives": "next", "tests": "ok",
+            "evidence": "ok", "blockers": "", "ontology": "ok", "next_action": "continue",
+        }).encode()
+        r_wf = run_cmd([tix_bin, "turn", "update", "prepare-checkpoint"], notes, fix_wf["ws"], fix_wf["env"])
+        assert r_wf.returncode != 0, f"prepare-checkpoint accepted mismatched workflow: {r_wf.stdout} {r_wf.stderr}"
+        print("PASS: prepare-checkpoint rejects mismatched workflow")
+
+        # 22. v2 #11: comments --assigned-hook surfaces stale-claim authorization error (exit 1)
+        fix_cm = make_fixture(tmp / "comments-stale", status_override={
+            "id": "task-1", "status": "open", "claimant": None, "generation": None,
+        })
+        evt_cm = json.dumps({"hook_event_name": "PostToolUse", "session_id": fix_cm["session"]}).encode()
+        r_cm = run_cmd([tix_bin, "turn", "update", "comments", "--assigned-hook", "--harness", "claude"], evt_cm, fix_cm["ws"], fix_cm["env"])
+        assert r_cm.returncode == 1, f"expected exit 1 on stale-claim comments, got {r_cm.returncode} out={r_cm.stdout} err={r_cm.stderr}"
+        print("PASS: comments --assigned-hook surfaces stale-claim error")
+
+    print("ALL 22 RCP-05 differential parity checks passed!")
 
 
 def main():

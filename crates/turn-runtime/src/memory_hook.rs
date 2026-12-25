@@ -78,20 +78,115 @@ pub(crate) struct DeliveryLedger {
     conn: Connection,
 }
 
+const MAX_LEDGER_DB_BYTES: i64 = 16 * 1024 * 1024;
+pub(crate) const COMMIT_FEED_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS commits (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, oid TEXT NOT NULL,
+    origin TEXT NOT NULL, proof TEXT NOT NULL, created INTEGER NOT NULL,
+    UNIQUE(scope, oid, origin)
+);
+CREATE TABLE IF NOT EXISTS commit_paths (
+    sequence INTEGER NOT NULL REFERENCES commits(sequence) ON DELETE CASCADE,
+    path TEXT NOT NULL, PRIMARY KEY(path, sequence)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS commit_paths_sequence ON commit_paths(sequence);
+CREATE TABLE IF NOT EXISTS commit_sessions (
+    namespace TEXT NOT NULL, host_session TEXT NOT NULL, proof_session TEXT NOT NULL,
+    PRIMARY KEY(namespace, host_session), UNIQUE(namespace, proof_session)
+) WITHOUT ROWID;
+";
+
+pub(crate) fn open_commit_feed(state_dir: &Path) -> RuntimeResult<Connection> {
+    if !state_dir.exists() {
+        fs::create_dir_all(state_dir)?;
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(state_dir, fs::Permissions::from_mode(0o700))?;
+    }
+    ensure_private_dir(state_dir)?;
+    let feed_path = state_dir.join("commit-feed.sqlite3");
+    touch_private(&feed_path)?;
+    let conn = Connection::open(&feed_path)?;
+    conn.busy_timeout(Duration::from_millis(200))?;
+    conn.execute_batch(COMMIT_FEED_SCHEMA)?;
+    Ok(conn)
+}
+
+fn ensure_outside_git(directory: &Path, workspace: Option<&Path>) -> RuntimeResult<()> {
+    let dir_canon = fs::canonicalize(directory)?;
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .and_then(|h| fs::canonicalize(h).ok());
+    let ws_canon = workspace.and_then(|w| fs::canonicalize(w).ok());
+    for ancestor in dir_canon.ancestors() {
+        let is_home = home.as_deref() == Some(ancestor);
+        if ancestor.join(".git").exists() && (!is_home || ws_canon.as_deref() == home.as_deref()) {
+            return Err(TurnRuntimeError::new(
+                "notification_in_git",
+                "notification state must be outside Git",
+            ));
+        }
+    }
+    if let Some(ref h) = home
+        && dir_canon.starts_with(h.join(".git"))
+    {
+        return Err(TurnRuntimeError::new(
+            "notification_in_git",
+            "notification state must be outside Git",
+        ));
+    }
+    if let Some(ref ws) = ws_canon
+        && let Ok(common_raw) = crate::ledger::git_bytes(
+            ws,
+            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        )
+        && let Ok(common) =
+            fs::canonicalize(String::from_utf8_lossy(&common_raw).trim_end_matches('\n'))
+        && dir_canon.starts_with(&common)
+    {
+        return Err(TurnRuntimeError::new(
+            "notification_in_git",
+            "notification state must be outside Git",
+        ));
+    }
+    Ok(())
+}
+
 impl DeliveryLedger {
-    pub(crate) fn open(state_dir: &Path) -> RuntimeResult<Self> {
+    pub(crate) fn open_for_workspace(
+        state_dir: &Path,
+        workspace: Option<&Path>,
+    ) -> RuntimeResult<Self> {
+        if !state_dir.is_absolute() {
+            return Err(TurnRuntimeError::new(
+                "invalid_state_dir",
+                "notification state requires a private absolute directory",
+            ));
+        }
+        if state_dir
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink())
+        {
+            return Err(TurnRuntimeError::new(
+                "unsafe_state_dir",
+                "notification state requires a private absolute directory",
+            ));
+        }
         if !state_dir.exists() {
             fs::create_dir_all(state_dir)?;
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(state_dir, fs::Permissions::from_mode(0o700))?;
         }
         ensure_private_dir(state_dir)?;
+        ensure_outside_git(state_dir, workspace)?;
         let path = state_dir.join("ledger.sqlite3");
         touch_private(&path)?;
         let conn = Connection::open(&path)?;
         conn.busy_timeout(Duration::from_millis(250))?;
-        conn.execute_batch(
+        let page_size: i64 = conn.query_row("PRAGMA page_size", [], |r| r.get(0))?;
+        let max_pages = (MAX_LEDGER_DB_BYTES / page_size.max(512)).max(1);
+        conn.execute_batch(&format!(
             "PRAGMA synchronous = FULL;
+             PRAGMA max_page_count = {max_pages};
              CREATE TABLE IF NOT EXISTS notification_origins (
                  change_id TEXT PRIMARY KEY, attribution TEXT
              ) WITHOUT ROWID;
@@ -113,8 +208,8 @@ impl DeliveryLedger {
                  ON notification_observations(change_id, audience_id);
              CREATE TABLE IF NOT EXISTS notification_retired (
                  audience_id TEXT PRIMARY KEY
-             ) WITHOUT ROWID;",
-        )?;
+             ) WITHOUT ROWID;"
+        ))?;
         Ok(Self { conn })
     }
 
@@ -302,7 +397,8 @@ impl DeliveryLedger {
         let deadline = now + ACCESS_SECONDS;
         self.conn.execute_batch("BEGIN IMMEDIATE;")?;
         if !self.seen_origin(audience_id, change_id, &attribution)? {
-            self.conn.execute_batch("ROLLBACK;")?;
+            // Commit so the attribution = NULL conflict marker persists (matching Python).
+            self.conn.execute_batch("COMMIT;")?;
             return Ok(None);
         }
         let reserved: Option<String> = self
@@ -887,31 +983,26 @@ pub fn handle_memory_hook(
                 break;
             }
             if checked_session.is_none() {
-                let dl = DeliveryLedger::open(&state_dir)?;
+                let dl = DeliveryLedger::open_for_workspace(&state_dir, Some(&workspace))?;
                 let aid = notification_key(&json!(["audience", proj_scope, page_session]));
-                // Pin host session <-> proof session in commit-feed.sqlite3 if present.
-                let feed_path = state_dir.join("commit-feed.sqlite3");
-                if feed_path.is_file() {
-                    let feed_conn = Connection::open(&feed_path)?;
-                    feed_conn.busy_timeout(Duration::from_millis(200))?;
-                    let ns = notification_key(&json!(["commit-session-namespace", proj_scope]));
-                    let hs = notification_key(&json!(["commit-host-session", host, session]));
-                    let ps = notification_key(&json!(["commit-proof-session", page_session]));
-                    let _ = feed_conn.execute(
-                        "INSERT OR IGNORE INTO commit_sessions VALUES (?1, ?2, ?3)",
-                        params![ns, hs, ps],
-                    );
-                    let pinned: Option<String> = feed_conn
-                        .query_row(
-                            "SELECT proof_session FROM commit_sessions WHERE namespace = ?1 AND host_session = ?2",
-                            params![ns, hs],
-                            |r| r.get(0),
-                        )
-                        .optional()
-                        .unwrap_or(None);
-                    if pinned.as_deref() != Some(ps.as_str()) {
-                        return Ok(());
-                    }
+                // Always create/open commit-feed.sqlite3 and pin host <-> proof session.
+                let feed_conn = open_commit_feed(&state_dir)?;
+                let ns = notification_key(&json!(["commit-session-namespace", proj_scope]));
+                let hs = notification_key(&json!(["commit-host-session", host, session]));
+                let ps = notification_key(&json!(["commit-proof-session", page_session]));
+                feed_conn.execute(
+                    "INSERT OR IGNORE INTO commit_sessions VALUES (?1, ?2, ?3)",
+                    params![ns, hs, ps],
+                )?;
+                let pinned: Option<String> = feed_conn
+                    .query_row(
+                        "SELECT proof_session FROM commit_sessions WHERE namespace = ?1 AND host_session = ?2",
+                        params![ns, hs],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if pinned.as_deref() != Some(ps.as_str()) {
+                    return Ok(());
                 }
                 checked_session = Some(page_session.to_string());
                 audience_id = Some(aid);

@@ -143,7 +143,7 @@ fn write_python_json_string(s: &str, out: &mut String, ensure_ascii: bool) {
             c if (c as u32) < 0x20 => {
                 out.push_str(&format!("\\u{:04x}", c as u32));
             }
-            c if ensure_ascii && (c as u32) > 0x7f => {
+            c if ensure_ascii && (c as u32) >= 0x7f => {
                 let mut buf = [0u16; 2];
                 for unit in c.encode_utf16(&mut buf) {
                     out.push_str(&format!("\\u{unit:04x}"));

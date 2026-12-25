@@ -119,6 +119,9 @@ pub fn run_attached_host(
     }
     let attach_out = run_command_with_timeout(&mut attach, None, Duration::from_secs(10))?;
     if !attach_out.status.success() {
+        if !attach_out.stderr.is_empty() {
+            eprint!("{}", String::from_utf8_lossy(&attach_out.stderr));
+        }
         return Ok(attach_out.status.code().unwrap_or(1));
     }
 

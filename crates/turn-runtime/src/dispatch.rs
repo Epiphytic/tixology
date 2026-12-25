@@ -94,9 +94,12 @@ fn dispatch_hook_inner(
     schemas_dir: Option<&Path>,
     assigned_hook: bool,
 ) -> HookResult {
-    let enforced = policy_enforced(env_map);
+    let enforced = policy_enforced(env_map) || crate::binding::raw_env_has_non_utf8_enforcement();
     let agy_hint =
         harness_override == Some("agy") || env_map.get(HOST_ENV).map(String::as_str) == Some("agy");
+    if crate::binding::raw_env_has_non_utf8_enforcement() {
+        return fail_closed_result(agy_hint, POLICY_DENY_MESSAGE);
+    }
     let early_fail = |msg: String| {
         if enforced {
             fail_closed_result(agy_hint, POLICY_DENY_MESSAGE)
@@ -215,9 +218,12 @@ pub fn dispatch_hook(
     schemas_dir: Option<&Path>,
     assigned_hook: bool,
 ) -> HookResult {
-    let enforced = policy_enforced(env_map);
+    let enforced = policy_enforced(env_map) || crate::binding::raw_env_has_non_utf8_enforcement();
     let agy_hint =
         harness_override == Some("agy") || env_map.get(HOST_ENV).map(String::as_str) == Some("agy");
+    if crate::binding::raw_env_has_non_utf8_enforcement() {
+        return fail_closed_result(agy_hint, POLICY_DENY_MESSAGE);
+    }
     match catch_unwind(AssertUnwindSafe(|| {
         dispatch_hook_inner(
             stdin_bytes,

@@ -16,7 +16,7 @@ use tixology_turn_runtime::{
     HookResult, POLICY_DENY_MESSAGE,
     agent_launch::run_attached_host,
     assignment::ACTIVATION_ENV,
-    binding::env_snapshot,
+    binding::{env_snapshot, raw_env_has_non_utf8_enforcement},
     commit_notification_hook::run_commit_notification_hook,
     dispatch::{detect_harness, dispatch_hook, fail_closed_result, load_harness_mapping},
     intake::{HOST_ENV, run_intake_hook},
@@ -346,6 +346,9 @@ fn execute_hook(cmd: &TurnHookCommand) -> Result<(), (u8, String)> {
         } => {
             let enforced = raw_policy_enforced();
             let agy_hint = raw_host_is_agy(harness.as_deref());
+            if raw_env_has_non_utf8_enforcement() {
+                return emit_hook_result(fail_closed_result(agy_hint, POLICY_DENY_MESSAGE));
+            }
             let run = catch_unwind(AssertUnwindSafe(|| -> HookResult {
                 let bytes = match read_stdin_bytes(2 * 1024 * 1024) {
                     Ok(b) => b,
@@ -421,6 +424,9 @@ fn execute_hook(cmd: &TurnHookCommand) -> Result<(), (u8, String)> {
         } => {
             let enforced = raw_policy_enforced();
             let agy_hint = raw_host_is_agy(harness.as_deref());
+            if raw_env_has_non_utf8_enforcement() {
+                return emit_hook_result(fail_closed_result(agy_hint, POLICY_DENY_MESSAGE));
+            }
             let run = catch_unwind(AssertUnwindSafe(|| -> HookResult {
                 let bytes = match read_stdin_bytes(2 * 1024 * 1024) {
                     Ok(b) => b,

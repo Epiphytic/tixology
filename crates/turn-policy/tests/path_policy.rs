@@ -172,9 +172,10 @@ fn shell_parsing_and_pure_path_normalization_fail_closed() {
         Some((AccessKind::Read, vec!["src/a.rs".into()], false))
     );
 
-    // #15: NBSP is not shell whitespace.
+    // #15: NBSP and form feed are not shell word separators.
     let nbsp_cmd = "cat a\u{00a0}ok.rs";
     assert_eq!(shell_words(nbsp_cmd), vec!["cat", "a\u{00a0}ok.rs"]);
+    assert_eq!(shell_words("cat a\x0cb"), vec!["cat", "a\x0cb"]);
 
     // #30: unknown host event does not echo raw event name.
     let claude = default_harness_mapping("claude").unwrap();
@@ -213,7 +214,7 @@ fn shell_parsing_and_pure_path_normalization_fail_closed() {
         "missing effect must deny"
     );
 
-    // #9/#10/#14: Python json.dumps formatting parity including non-ASCII ensure_ascii.
+    // #9/#10/#14 + v2 #12: Python json.dumps formatting parity including non-ASCII and DEL (0x7f).
     assert_eq!(
         tixology_turn_policy::python_json_dumps(&json!({"b": 1, "a": "café"})).unwrap(),
         r#"{"a": "caf\u00e9", "b": 1}"#
@@ -221,6 +222,10 @@ fn shell_parsing_and_pure_path_normalization_fail_closed() {
     assert_eq!(
         tixology_turn_policy::python_json_compact_ascii(&json!({"b": 1, "a": "café"})).unwrap(),
         r#"{"a":"caf\u00e9","b":1}"#
+    );
+    assert_eq!(
+        tixology_turn_policy::python_json_dumps(&json!({"k": "a\x7fb"})).unwrap(),
+        r#"{"k": "a\u007fb"}"#
     );
 }
 

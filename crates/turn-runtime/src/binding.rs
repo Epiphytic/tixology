@@ -6,9 +6,13 @@ use std::{
     env,
     fs::{self, OpenOptions},
     io::{Read, Write},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    os::unix::{
+        fs::{MetadataExt, OpenOptionsExt},
+        process::CommandExt,
+    },
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -307,8 +311,10 @@ pub fn identity_selection(
     Ok(json!(["pointer", ptr, prof, pubkey]))
 }
 
-/// Run a child command with an absolute deadline, draining stdout/stderr
-/// concurrently and killing + reaping the child if the deadline expires.
+/// Run a child command in its own process group with an absolute deadline.
+/// On timeout (including when a grandchild keeps stdout/stderr open after the
+/// direct child exits), kills the entire process group with `SIGKILL` and
+/// returns a timeout error without blocking on thread joins.
 pub fn run_command_with_deadline(
     cmd: &mut Command,
     stdin_bytes: Option<&[u8]>,
@@ -322,8 +328,20 @@ pub fn run_command_with_deadline(
     } else {
         cmd.stdin(Stdio::null());
     }
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0);
     let mut child = cmd.spawn()?;
+    let pgid = child.id() as libc::pid_t;
+    let kill_group = |child: &mut std::process::Child| {
+        if pgid > 0 {
+            unsafe {
+                libc::kill(-pgid, libc::SIGKILL);
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    };
     let stdin_thread = if let Some(bytes) = stdin_bytes {
         let payload = bytes.to_vec();
         child.stdin.take().map(|mut stdin| {
@@ -336,19 +354,21 @@ pub fn run_command_with_deadline(
     };
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
-    let stdout_thread = thread::spawn(move || {
+    let (stdout_tx, stdout_rx) = mpsc::channel();
+    let (stderr_tx, stderr_rx) = mpsc::channel();
+    thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(mut r) = stdout_pipe {
             let _ = r.read_to_end(&mut buf);
         }
-        buf
+        let _ = stdout_tx.send(buf);
     });
-    let stderr_thread = thread::spawn(move || {
+    thread::spawn(move || {
         let mut buf = Vec::new();
         if let Some(mut r) = stderr_pipe {
             let _ = r.read_to_end(&mut buf);
         }
-        buf
+        let _ = stderr_tx.send(buf);
     });
 
     let status = loop {
@@ -357,34 +377,32 @@ pub fn run_command_with_deadline(
             Ok(None) => {
                 let now = Instant::now();
                 if now >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = stdout_thread.join();
-                    let _ = stderr_thread.join();
-                    if let Some(t) = stdin_thread {
-                        let _ = t.join();
-                    }
+                    kill_group(&mut child);
                     return Err(TurnRuntimeError::new("timeout", "command timed out"));
                 }
-                thread::sleep((deadline - now).min(Duration::from_millis(10)));
+                thread::sleep((deadline - now).min(Duration::from_millis(5)));
             }
             Err(err) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = stdout_thread.join();
-                let _ = stderr_thread.join();
-                if let Some(t) = stdin_thread {
-                    let _ = t.join();
-                }
+                kill_group(&mut child);
                 return Err(err.into());
             }
         }
     };
-    if let Some(t) = stdin_thread {
-        let _ = t.join();
+    let rem_out = deadline.saturating_duration_since(Instant::now());
+    let Ok(stdout) = stdout_rx.recv_timeout(rem_out) else {
+        kill_group(&mut child);
+        return Err(TurnRuntimeError::new("timeout", "command timed out"));
+    };
+    let rem_err = deadline.saturating_duration_since(Instant::now());
+    let Ok(stderr) = stderr_rx.recv_timeout(rem_err) else {
+        kill_group(&mut child);
+        return Err(TurnRuntimeError::new("timeout", "command timed out"));
+    };
+    if Instant::now() >= deadline {
+        kill_group(&mut child);
+        return Err(TurnRuntimeError::new("timeout", "command timed out"));
     }
-    let stdout = stdout_thread.join().unwrap_or_default();
-    let stderr = stderr_thread.join().unwrap_or_default();
+    drop(stdin_thread);
     Ok(Output {
         status,
         stdout,
@@ -563,6 +581,14 @@ pub fn under_host(target_pid: u32, expected_birth: &str) -> RuntimeResult<bool> 
         child = *parent;
     }
     Ok(false)
+}
+
+/// Return true when either raw enforcement selector exists in the OS environment
+/// with non-UTF-8 bytes (so it would be omitted from `env_snapshot()`).
+pub fn raw_env_has_non_utf8_enforcement() -> bool {
+    ["TIXOLOGY_HOOK_ACTIVATION", "TIXOLOGY_HOOK_MANAGED_POLICY"]
+        .into_iter()
+        .any(|key| env::var_os(key).is_some_and(|v| v.to_str().is_none()))
 }
 
 pub fn env_snapshot() -> HashMap<String, String> {

@@ -196,8 +196,8 @@ conformance-native:
 		cargo build --locked --manifest-path crates/$$crate/Cargo.toml --target-dir "$$out"; \
 	done; \
 	out=$$(cd "$$out/debug" && pwd); \
-	PATH="$$out:$$PATH" TIX_GUIDE_NATIVE="$$out/tixology-native" python3 -B -m unittest discover -s qa -p test_supervisor_guide.py
-	python3 -B qa/test_turn_parity.py --tix-bin "$$out/tix"
+	PATH="$$out:$$PATH" TIX_GUIDE_NATIVE="$$out/tixology-native" python3 -B -m unittest discover -s qa -p test_supervisor_guide.py; \
+	python3 -B qa/test_turn_parity.py --tix-bin "$$out/tix"; \
 	PYTHONPATH=crates/native/scripts python3 -B qa/test_turn_runtime_hosts.py --host native --tix-bin "$$out/tix" --native "$$out/tixology-native"
 	python3 qa/deployment.py native
 	PYTHONPATH=crates/native/scripts python3 -B qa/iam_requests.py --host sqlite
