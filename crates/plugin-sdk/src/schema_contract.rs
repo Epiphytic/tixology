@@ -5,7 +5,7 @@
 //! deserialization of the `#[serde(deny_unknown_fields)]` Rust types in `manifest.rs`.
 
 use tixology_config_core::schema_contract::{
-    SchemaConstContract, SchemaEnumContract, SchemaObjectContract,
+    SchemaConstContract, SchemaEnumContract, SchemaObjectContract, SchemaTypeContract,
 };
 
 use crate::SUPPORTED_MANIFEST_SCHEMA_VERSION;
@@ -128,6 +128,57 @@ pub const PLUGIN_MANIFEST_CONSTS: &[SchemaConstContract] = &[SchemaConstContract
     path: "schema_version",
     value: SUPPORTED_MANIFEST_SCHEMA_VERSION as u64,
 }];
+
+pub const PLUGIN_MANIFEST_TYPES: &[SchemaTypeContract] = &[
+    SchemaTypeContract {
+        path: "id",
+        json_type: "string",
+        minimum: None,
+        maximum: None,
+    },
+    SchemaTypeContract {
+        path: "version",
+        json_type: "string",
+        minimum: None,
+        maximum: None,
+    },
+    SchemaTypeContract {
+        path: "permissions.process_exec",
+        json_type: "boolean",
+        minimum: None,
+        maximum: None,
+    },
+    SchemaTypeContract {
+        path: "config.secret_refs[].required",
+        json_type: "boolean",
+        minimum: None,
+        maximum: None,
+    },
+    SchemaTypeContract {
+        path: "lifecycle.preflight_timeout_seconds",
+        json_type: "integer",
+        minimum: Some(1),
+        maximum: Some(300),
+    },
+    SchemaTypeContract {
+        path: "lifecycle.shutdown_timeout_seconds",
+        json_type: "integer",
+        minimum: Some(1),
+        maximum: Some(300),
+    },
+    SchemaTypeContract {
+        path: "lifecycle.supports_replay_idempotency",
+        json_type: "boolean",
+        minimum: None,
+        maximum: None,
+    },
+    SchemaTypeContract {
+        path: "lifecycle.supports_health_check",
+        json_type: "boolean",
+        minimum: None,
+        maximum: None,
+    },
+];
 
 #[cfg(test)]
 mod tests {
@@ -289,31 +340,114 @@ mod tests {
             }
         }
 
-        // Verify every enum variant round-trips through serde.
+        // Verify every enum variant exhaustively so adding a Rust variant fails to compile
+        // until it is added to PLUGIN_MANIFEST_ENUMS.
+        let kind_str = |k: PluginKind| match k {
+            PluginKind::Harness => "harness",
+            PluginKind::Cloud => "cloud",
+            PluginKind::Sandbox => "sandbox",
+            PluginKind::Bridge => "bridge",
+        };
+        let exec_str = |m: ExecutionMode| match m {
+            ExecutionMode::InProcess => "in_process",
+            ExecutionMode::Subprocess => "subprocess",
+            ExecutionMode::Wasm => "wasm",
+        };
+        let plat_str = |p: PluginPlatform| match p {
+            PluginPlatform::Macos => "macos",
+            PluginPlatform::Linux => "linux",
+            PluginPlatform::Windows => "windows",
+            PluginPlatform::Wasm32 => "wasm32",
+        };
+        let fs_str = |f: FilesystemPermission| match f {
+            FilesystemPermission::None => "none",
+            FilesystemPermission::WorkspaceRead => "workspace_read",
+            FilesystemPermission::WorkspaceWrite => "workspace_write",
+            FilesystemPermission::HostScoped => "host_scoped",
+        };
+        let net_str = |n: NetworkPermission| match n {
+            NetworkPermission::None => "none",
+            NetworkPermission::Loopback => "loopback",
+            NetworkPermission::Outbound => "outbound",
+        };
         for e in PLUGIN_MANIFEST_ENUMS {
+            let mut seen = BTreeSet::new();
             for val in e.values {
                 let v = Value::String((*val).into());
                 match e.name {
                     "kind" => {
                         let parsed: PluginKind = serde_json::from_value(v).unwrap();
+                        assert_eq!(kind_str(parsed), *val);
                         assert_eq!(parsed.as_str(), *val);
                     }
                     "entrypoint.execution_mode" => {
-                        let _: ExecutionMode = serde_json::from_value(v).unwrap();
+                        let parsed: ExecutionMode = serde_json::from_value(v).unwrap();
+                        assert_eq!(exec_str(parsed), *val);
                     }
                     "platforms[]" => {
                         let parsed: PluginPlatform = serde_json::from_value(v).unwrap();
+                        assert_eq!(plat_str(parsed), *val);
                         assert_eq!(parsed.as_str(), *val);
                     }
                     "permissions.filesystem" => {
-                        let _: FilesystemPermission = serde_json::from_value(v).unwrap();
+                        let parsed: FilesystemPermission = serde_json::from_value(v).unwrap();
+                        assert_eq!(fs_str(parsed), *val);
                     }
                     "permissions.network" => {
-                        let _: NetworkPermission = serde_json::from_value(v).unwrap();
+                        let parsed: NetworkPermission = serde_json::from_value(v).unwrap();
+                        assert_eq!(net_str(parsed), *val);
                     }
                     other => panic!("unhandled enum contract {other}"),
                 }
+                seen.insert(*val);
             }
+            let expected: BTreeSet<&str> = match e.name {
+                "kind" => [
+                    PluginKind::Harness,
+                    PluginKind::Cloud,
+                    PluginKind::Sandbox,
+                    PluginKind::Bridge,
+                ]
+                .into_iter()
+                .map(kind_str)
+                .collect(),
+                "entrypoint.execution_mode" => [
+                    ExecutionMode::InProcess,
+                    ExecutionMode::Subprocess,
+                    ExecutionMode::Wasm,
+                ]
+                .into_iter()
+                .map(exec_str)
+                .collect(),
+                "platforms[]" => [
+                    PluginPlatform::Macos,
+                    PluginPlatform::Linux,
+                    PluginPlatform::Windows,
+                    PluginPlatform::Wasm32,
+                ]
+                .into_iter()
+                .map(plat_str)
+                .collect(),
+                "permissions.filesystem" => [
+                    FilesystemPermission::None,
+                    FilesystemPermission::WorkspaceRead,
+                    FilesystemPermission::WorkspaceWrite,
+                    FilesystemPermission::HostScoped,
+                ]
+                .into_iter()
+                .map(fs_str)
+                .collect(),
+                "permissions.network" => [
+                    NetworkPermission::None,
+                    NetworkPermission::Loopback,
+                    NetworkPermission::Outbound,
+                ]
+                .into_iter()
+                .map(net_str)
+                .collect(),
+                other => panic!("unhandled enum contract {other}"),
+            };
+            assert_eq!(seen, expected, "enum contract mismatch for {}", e.name);
         }
     }
 }

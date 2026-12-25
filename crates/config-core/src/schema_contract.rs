@@ -1,8 +1,10 @@
 //! Canonical Rust type contract metadata for `schemas/central-config/v1/schema.json`.
 //!
-//! Unit tests in this module verify every object's properties, required keys,
-//! and enum variants directly against `serde_json` serialization and
-//! deserialization of the `#[serde(deny_unknown_fields)]` Rust types in `model.rs`.
+//! Unit tests in this module verify that every contract object's `properties`
+//! match `serde_json::to_value` of a fully populated `CentralConfig` and that
+//! every object rejects unknown fields under `#[serde(deny_unknown_fields)]`.
+//! Enum and required-key parity against the checked-in JSON schema are enforced
+//! by `workflow-lean`'s `check_central_schema_parity`.
 
 use crate::{
     SUPPORTED_SCHEMA_VERSION,
@@ -29,6 +31,14 @@ pub struct SchemaEnumContract {
 pub struct SchemaConstContract {
     pub path: &'static str,
     pub value: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchemaTypeContract {
+    pub path: &'static str,
+    pub json_type: &'static str,
+    pub minimum: Option<i64>,
+    pub maximum: Option<i64>,
 }
 
 pub const CENTRAL_CONFIG_OBJECTS: &[SchemaObjectContract] = &[
@@ -289,6 +299,51 @@ pub const CENTRAL_CONFIG_CONSTS: &[SchemaConstContract] = &[
     SchemaConstContract {
         path: "search.version",
         value: SUPPORTED_SCHEMA_VERSION as u64,
+    },
+];
+
+pub const CENTRAL_CONFIG_TYPES: &[SchemaTypeContract] = &[
+    SchemaTypeContract {
+        path: "agents.default_count",
+        json_type: "integer",
+        minimum: Some(1),
+        maximum: Some(64),
+    },
+    SchemaTypeContract {
+        path: "agents.max_count",
+        json_type: "integer",
+        minimum: Some(1),
+        maximum: Some(64),
+    },
+    SchemaTypeContract {
+        path: "sandboxes.devcontainer.cpus",
+        json_type: "number",
+        minimum: None,
+        maximum: Some(128),
+    },
+    SchemaTypeContract {
+        path: "sandboxes.devcontainer.pids_limit",
+        json_type: "integer",
+        minimum: Some(1),
+        maximum: Some(65536),
+    },
+    SchemaTypeContract {
+        path: "listeners.ci.max_slots",
+        json_type: "integer",
+        minimum: Some(1),
+        maximum: Some(64),
+    },
+    SchemaTypeContract {
+        path: "pool.builder_capacity",
+        json_type: "integer",
+        minimum: Some(1),
+        maximum: Some(64),
+    },
+    SchemaTypeContract {
+        path: "search.telemetry.max_events",
+        json_type: "integer",
+        minimum: Some(1),
+        maximum: Some(100_000),
     },
 ];
 

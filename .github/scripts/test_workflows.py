@@ -186,6 +186,11 @@ esac
             "crates/workflow-lean/Cargo.toml",
             select(["crates/plugin-harness-demo/src/lib.rs"])["rust"].split(),
         )
+        # Modifying (not only deleting) a plugin/hook-linked Rust evidence file selects the drift gate.
+        self.assertIn(
+            "crates/workflow-lean/Cargo.toml",
+            select(["crates/domain/src/tasks.rs"])["rust"].split(),
+        )
         steps = workflow("phase-checks.yml")["jobs"]["smoke"]["steps"]
         drift = next(step for step in steps if step.get("name") == "Check ontology-to-code drift IR without Lean")
         self.assertEqual(drift["if"], "contains(steps.changed.outputs.rust, 'crates/workflow-lean/Cargo.toml')")

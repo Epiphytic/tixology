@@ -42,6 +42,33 @@ def _ontology_evidence_paths():
 
 
 @functools.lru_cache(maxsize=1)
+def _plugin_linked_rust_paths():
+    """Return non-main.rs Rust files attached to plugin- or hook-linked capabilities."""
+    linked = set()
+    spec_root = REPO_ROOT / "docs/ontology"
+    for pattern in ("specification.ttl", "specification/*.ttl"):
+        for ttl in spec_root.glob(pattern):
+            try:
+                text = ttl.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            for block in re.split(r"\n\s*\n", text):
+                if "tx:implementedBy" not in block:
+                    continue
+                impl_part = block.split("tx:implementedBy", 1)[1].split("tx:verifiedBy", 1)[0]
+                paths = ONTOLOGY_BLOB_RE.findall(impl_part)
+                if any(
+                    p.startswith(("plugins/", "crates/plugin-sdk/", "schemas/plugin-manifest/"))
+                    or p in {"integrations/agent-turn/hooks/hooks.json", "integrations/agent-turn/hooks.json"}
+                    for p in paths
+                ):
+                    for p in paths:
+                        if p.startswith("crates/") and p.endswith(".rs") and not p.endswith("/src/main.rs"):
+                            linked.add(p)
+    return frozenset(linked)
+
+
+@functools.lru_cache(maxsize=1)
 def _plugin_entrypoint_crate_dirs():
     crate_dirs = set()
     plugins_root = REPO_ROOT / "plugins"
@@ -73,6 +100,7 @@ def select(paths):
     crates = set()
     plugin_crate_dirs = _plugin_entrypoint_crate_dirs()
     evidence_paths = _ontology_evidence_paths()
+    plugin_linked_rust = _plugin_linked_rust_paths()
     for path in paths:
         parts = PurePosixPath(path).parts
         if path in ROOT_RUST or path.startswith(("src/", ".cargo/")):
@@ -105,6 +133,7 @@ def select(paths):
                 or (path.startswith("integrations/agent-turn/skills/") and path.endswith("/SKILL.md"))
                 or (path.startswith("docs/ontology/") and (path.endswith(".ttl") or path == "docs/ontology/code-links.json"))
                 or path in {".tixology/config.toml", "integrations/agent-turn/hooks.json"}
+                or path in plugin_linked_rust
                 or (path in evidence_paths and not (REPO_ROOT / path).is_file())):
             crates.add(ONTOLOGY_DRIFT_SUITE)
 

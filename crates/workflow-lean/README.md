@@ -218,6 +218,10 @@ cargo run --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflo
   verify-ontology-drift --repo . --lean /absolute/path/to/bin/lean
 ```
 
+Pass `--bundle /path/to/exported-dir` to verify that an exported bundle directory
+contains only `GeneratedDrift.lean` and `drift-manifest.json` and that both match
+the regenerated bundle byte-for-byte.
+
 Add `--require-plugin-skills` to reject non-template plugins that do not declare
 a present `SKILL.md`.
 Without that flag, undeclared plugin skills emit warnings during the phased

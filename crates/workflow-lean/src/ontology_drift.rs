@@ -22,8 +22,8 @@ use tixology_config_core::{
     parse::{parse_json_unique, parse_toml_to_value},
     resolve_central_config,
     schema_contract::{
-        CENTRAL_CONFIG_CONSTS, CENTRAL_CONFIG_ENUMS, CENTRAL_CONFIG_OBJECTS, SchemaEnumContract,
-        SchemaObjectContract,
+        CENTRAL_CONFIG_CONSTS, CENTRAL_CONFIG_ENUMS, CENTRAL_CONFIG_OBJECTS, CENTRAL_CONFIG_TYPES,
+        SchemaEnumContract, SchemaObjectContract, SchemaTypeContract,
     },
     validate_central_config, validate_config_with_externals, validate_harness_mapping_json,
     validate_runtime_profiles_json,
@@ -31,7 +31,10 @@ use tixology_config_core::{
 use tixology_plugin_sdk::{
     manifest::{PluginKind as SdkPluginKind, parse_manifest_toml},
     native::load_registry_from_dir,
-    schema_contract::{PLUGIN_MANIFEST_CONSTS, PLUGIN_MANIFEST_ENUMS, PLUGIN_MANIFEST_OBJECTS},
+    schema_contract::{
+        PLUGIN_MANIFEST_CONSTS, PLUGIN_MANIFEST_ENUMS, PLUGIN_MANIFEST_OBJECTS,
+        PLUGIN_MANIFEST_TYPES,
+    },
     schema_subset::validate_plugin_schema,
     validate::{VALID_CONFIG_ROOTS, is_safe_relative_path},
 };
@@ -407,6 +410,21 @@ pub fn verify_bundle_dir(bundle: &DriftBundle, bundle_dir: &Path) -> io::Result<
             "exported bundle path '{}' must be a real directory",
             bundle_dir.display()
         )));
+    }
+    let allowed: BTreeSet<&str> = ["GeneratedDrift.lean", "drift-manifest.json"]
+        .into_iter()
+        .collect();
+    for entry in fs::read_dir(bundle_dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name_str = name.to_str().ok_or_else(|| {
+            io::Error::other("exported bundle directory contains non-UTF-8 entry name")
+        })?;
+        if !allowed.contains(name_str) {
+            return Err(io::Error::other(format!(
+                "exported bundle directory contains unexpected entry '{name_str}'"
+            )));
+        }
     }
     for (name, expected) in [
         ("GeneratedDrift.lean", bundle.lean.as_str()),
@@ -860,6 +878,9 @@ fn check_object_contract(root: &Value, contract: &SchemaObjectContract) -> bool 
     let Some(node) = schema_node_at(root, contract.path) else {
         return false;
     };
+    if node.get("additionalProperties").and_then(Value::as_bool) != Some(false) {
+        return false;
+    }
     let actual_props: BTreeSet<&str> = match node.get("properties").and_then(Value::as_object) {
         Some(map) => map.keys().map(String::as_str).collect(),
         None => return false,
@@ -906,14 +927,27 @@ fn check_enum_contract(root: &Value, contract: &SchemaEnumContract) -> bool {
     actual == expected
 }
 
-fn check_central_schema_parity(central_json: &Value) -> bool {
-    if central_json
-        .get("additionalProperties")
-        .and_then(Value::as_bool)
-        != Some(false)
+fn check_type_contract(root: &Value, contract: &SchemaTypeContract) -> bool {
+    let Some(node) = schema_node_at(root, contract.path) else {
+        return false;
+    };
+    if node.get("type").and_then(Value::as_str) != Some(contract.json_type) {
+        return false;
+    }
+    if let Some(min) = contract.minimum
+        && node.get("minimum").and_then(Value::as_i64) != Some(min)
     {
         return false;
     }
+    if let Some(max) = contract.maximum
+        && node.get("maximum").and_then(Value::as_i64) != Some(max)
+    {
+        return false;
+    }
+    true
+}
+
+fn check_central_schema_parity(central_json: &Value) -> bool {
     CENTRAL_CONFIG_OBJECTS
         .iter()
         .all(|c| check_object_contract(central_json, c))
@@ -926,16 +960,12 @@ fn check_central_schema_parity(central_json: &Value) -> bool {
                 .and_then(Value::as_u64)
                 == Some(c.value)
         })
+        && CENTRAL_CONFIG_TYPES
+            .iter()
+            .all(|t| check_type_contract(central_json, t))
 }
 
 fn check_plugin_schema_parity(plugin_json: &Value, manifest_section_prefixes: &[String]) -> bool {
-    if plugin_json
-        .get("additionalProperties")
-        .and_then(Value::as_bool)
-        != Some(false)
-    {
-        return false;
-    }
     let actual_roots: BTreeSet<&str> = manifest_section_prefixes
         .iter()
         .map(String::as_str)
@@ -954,6 +984,9 @@ fn check_plugin_schema_parity(plugin_json: &Value, manifest_section_prefixes: &[
                 .and_then(Value::as_u64)
                 == Some(c.value)
         })
+        && PLUGIN_MANIFEST_TYPES
+            .iter()
+            .all(|t| check_type_contract(plugin_json, t))
 }
 
 fn json_matches_schema_type(value: &Value, expected: &str) -> bool {
@@ -1581,21 +1614,27 @@ fn load_ontology_summary_and_capabilities(
                 cap_parents.insert(tx_id, true);
             }
             Some("implementedBy") => {
-                cap_has_any_impl.insert(tx_id.clone(), true);
-                if let Term::NamedNode(obj) = &t.object
-                    && let Some(rest) = obj.as_str().strip_prefix(BLOB)
-                {
-                    let rel = rest.split('#').next().unwrap_or(rest).to_owned();
-                    cap_impls.entry(tx_id).or_default().insert(rel);
+                if let Term::NamedNode(obj) = &t.object {
+                    let iri = obj.as_str();
+                    if is_valid_evidence_url(root, iri, false) {
+                        cap_has_any_impl.insert(tx_id.clone(), true);
+                    }
+                    if let Some(rest) = iri.strip_prefix(BLOB) {
+                        let rel = rest.split('#').next().unwrap_or(rest).to_owned();
+                        cap_impls.entry(tx_id).or_default().insert(rel);
+                    }
                 }
             }
             Some("verifiedBy") => {
-                cap_has_any_ver.insert(tx_id.clone(), true);
-                if let Term::NamedNode(obj) = &t.object
-                    && let Some(rest) = obj.as_str().strip_prefix(BLOB)
-                {
-                    let rel = rest.split('#').next().unwrap_or(rest).to_owned();
-                    cap_vers.entry(tx_id).or_default().insert(rel);
+                if let Term::NamedNode(obj) = &t.object {
+                    let iri = obj.as_str();
+                    if is_valid_evidence_url(root, iri, true) {
+                        cap_has_any_ver.insert(tx_id.clone(), true);
+                    }
+                    if let Some(rest) = iri.strip_prefix(BLOB) {
+                        let rel = rest.split('#').next().unwrap_or(rest).to_owned();
+                        cap_vers.entry(tx_id).or_default().insert(rel);
+                    }
                 }
             }
             _ => {}
@@ -1664,6 +1703,40 @@ fn load_ontology_summary_and_capabilities(
         },
         capabilities,
     ))
+}
+
+fn is_valid_evidence_url(root: &Path, iri: &str, allow_external_repo: bool) -> bool {
+    if let Some(rest) = iri.strip_prefix(BLOB) {
+        let rel = rest.split('#').next().unwrap_or(rest);
+        return is_non_symlink_regular_file(root, rel);
+    }
+    if let Some(rest) = iri.strip_prefix("https://github.com/Epiphytic/tixology/blob/") {
+        if let Some((rev, tail)) = rest.split_once('/') {
+            let rel = tail.split('#').next().unwrap_or(tail);
+            // Accept immutable 40-hex commit pins whose file exists on disk.
+            if rev.len() == 40
+                && rev
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                && is_non_symlink_regular_file(root, rel)
+            {
+                return true;
+            }
+            // Grandfathered legacy branch URL used only by tx:cliWatchRecovery.
+            if rev == "feat"
+                && matches!(
+                    tail,
+                    "cli-error-recovery/crates/cli/src/main.rs"
+                        | "cli-error-recovery/crates/cli/src/watch_runtime.rs"
+                )
+            {
+                let local = tail.strip_prefix("cli-error-recovery/").unwrap_or(tail);
+                return is_non_symlink_regular_file(root, local);
+            }
+        }
+        return false;
+    }
+    allow_external_repo && iri.starts_with("https://github.com/Epiphytic/.github/blob/main/")
 }
 
 fn is_tracked_capability_path(path: &str) -> bool {
@@ -1800,6 +1873,11 @@ fn scan_rust_module_symbols(
         for rel_file in files {
             let repo_rel = format!("crates/{crate_dir}/{rel_file}");
             let source = read_source_text_hashed(root, &repo_rel, input_hashes)?;
+            if rel_file == "src/main.rs" {
+                // Binary crate roots are executable entrypoints and need not export pub items.
+                symbols.insert(format!("rust_module:{pkg}::{rel_file}"));
+                continue;
+            }
             let is_lib_root = rel_file == "src/lib.rs";
             let (items, has_glob) = extract_items(&source, !is_lib_root);
             if !items.is_empty() || has_glob {
@@ -1864,24 +1942,69 @@ fn crate_has_pub_symbol(
     else {
         return Ok(false);
     };
-    let rel_src = format!("crates/{dir_name}/src");
-    if !is_non_symlink_dir(root, &rel_src) {
+    let lib_rel = format!("crates/{dir_name}/src/lib.rs");
+    let main_rel = format!("crates/{dir_name}/src/main.rs");
+    let root_rel = if is_non_symlink_regular_file(root, &lib_rel) {
+        lib_rel
+    } else if is_non_symlink_regular_file(root, &main_rel) {
+        main_rel
+    } else {
         return Ok(false);
-    }
-    let mut files = Vec::new();
-    walk_rs_files(&root.join(&rel_src), root, 0, &mut files)?;
-    for rel_file in files {
+    };
+
+    let mut visited = BTreeSet::new();
+    let mut queue = vec![(root_rel, true)];
+    while let Some((rel_file, is_public_module)) = queue.pop() {
+        if visited.len() >= MAX_WALK_FILES {
+            return Err(io::Error::other(format!(
+                "Rust module traversal exceeded maximum file count {MAX_WALK_FILES}"
+            )));
+        }
+        if !visited.insert(rel_file.clone()) {
+            continue;
+        }
         let source = read_source_text_hashed(root, &rel_file, input_hashes)?;
-        if source_defines_pub_symbol(&source, target_symbol) {
+        let parsed = parse_module_surface(&source, false, is_public_module);
+        if is_public_module && parsed.entrypoint_symbols.contains(target_symbol) {
             return Ok(true);
+        }
+        let rel_path = Path::new(&rel_file);
+        let parent_dir = rel_path.parent().unwrap_or_else(|| Path::new(""));
+        let stem = rel_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let is_dir_root = matches!(stem, "lib" | "main" | "mod");
+        for (mod_name, mod_is_pub) in parsed.child_mods {
+            if !mod_is_pub {
+                // Only publicly reachable modules can expose plugin entrypoints without re-export.
+                continue;
+            }
+            let candidates = if is_dir_root {
+                vec![
+                    parent_dir.join(format!("{mod_name}.rs")),
+                    parent_dir.join(&mod_name).join("mod.rs"),
+                ]
+            } else {
+                vec![
+                    parent_dir.join(stem).join(format!("{mod_name}.rs")),
+                    parent_dir.join(stem).join(&mod_name).join("mod.rs"),
+                ]
+            };
+            for candidate in candidates {
+                let candidate_str = candidate.to_string_lossy().replace('\\', "/");
+                if is_non_symlink_regular_file(root, &candidate_str) {
+                    queue.push((candidate_str, true));
+                    break;
+                }
+            }
         }
     }
     Ok(false)
 }
 
+#[cfg(test)]
 fn source_defines_pub_symbol(source: &str, target: &str) -> bool {
-    let (items, _has_glob) = extract_items(source, false);
-    items.contains(target)
+    parse_module_surface(source, false, true)
+        .entrypoint_symbols
+        .contains(target)
 }
 
 /// Strips Rust line/block comments (nested), string/byte/raw string literals,
@@ -1994,10 +2117,10 @@ fn strip_comments_and_strings(source: &str) -> String {
             out.push(' ');
             continue;
         }
-        // Character literal (distinguish from lifetime 'a)
+        // Character literal (distinguish from lifetime 'a; start escaped scan at i + 3 so '\'' works).
         if b == b'\'' {
             if i + 2 < len && bytes[i + 1] == b'\\' {
-                let mut j = i + 2;
+                let mut j = i + 3;
                 while j < len && j <= i + 10 && bytes[j] != b'\'' && bytes[j] != b'\n' {
                     j += 1;
                 }
@@ -2077,6 +2200,7 @@ fn attr_is_cfg_test(attr_toks: &[Tok]) -> bool {
 fn cfg_expr_requires_test(toks: &[Tok]) -> bool {
     match toks {
         [Tok::Ident(id)] => id == "test",
+        [Tok::Ident(op), Tok::Punct('('), Tok::Punct(')')] if op == "any" => true,
         [Tok::Ident(op), Tok::Punct('('), rest @ .., Tok::Punct(')')] if op == "all" => {
             split_top_level_commas(rest)
                 .into_iter()
@@ -2084,7 +2208,7 @@ fn cfg_expr_requires_test(toks: &[Tok]) -> bool {
         }
         [Tok::Ident(op), Tok::Punct('('), rest @ .., Tok::Punct(')')] if op == "any" => {
             let parts = split_top_level_commas(rest);
-            !parts.is_empty() && parts.into_iter().all(cfg_expr_requires_test)
+            parts.is_empty() || parts.into_iter().all(cfg_expr_requires_test)
         }
         _ => false,
     }
@@ -2185,23 +2309,48 @@ fn parse_use_tree(toks: &[Tok], items: &mut BTreeSet<String>, has_glob: &mut boo
     }
 }
 
-fn extract_items(source: &str, include_restricted_pub: bool) -> (BTreeSet<String>, bool) {
-    let cleaned = strip_comments_and_strings(source);
-    let toks = tokenize_rust(&cleaned);
-    let mut items = BTreeSet::new();
-    let mut has_glob = false;
-    extract_module_items(&toks, include_restricted_pub, &mut items, &mut has_glob);
-    (items, has_glob)
+struct ModuleSurface {
+    items: BTreeSet<String>,
+    entrypoint_symbols: BTreeSet<String>,
+    has_glob: bool,
+    child_mods: Vec<(String, bool)>,
 }
 
-fn extract_module_items(
+fn extract_items(source: &str, include_restricted_pub: bool) -> (BTreeSet<String>, bool) {
+    let surface = parse_module_surface(source, include_restricted_pub, true);
+    (surface.items, surface.has_glob)
+}
+
+fn parse_module_surface(
+    source: &str,
+    include_restricted_pub: bool,
+    is_public_module: bool,
+) -> ModuleSurface {
+    let cleaned = strip_comments_and_strings(source);
+    let toks = tokenize_rust(&cleaned);
+    let mut surface = ModuleSurface {
+        items: BTreeSet::new(),
+        entrypoint_symbols: BTreeSet::new(),
+        has_glob: false,
+        child_mods: Vec::new(),
+    };
+    extract_module_surface(
+        &toks,
+        include_restricted_pub,
+        is_public_module,
+        &mut surface,
+    );
+    surface
+}
+
+fn extract_module_surface(
     toks: &[Tok],
     include_restricted_pub: bool,
-    items: &mut BTreeSet<String>,
-    has_glob: &mut bool,
+    is_public_module: bool,
+    surface: &mut ModuleSurface,
 ) {
     let mut i = 0usize;
-    let mut pending_cfg_test = false;
+    let mut pending_cfg_skip = false;
 
     while i < toks.len() {
         // Attributes: #[...] or #![...]
@@ -2211,8 +2360,17 @@ fn extract_module_items(
             if toks.get(bracket_idx) == Some(&Tok::Punct('['))
                 && let Some(close) = find_matching_delim(toks, bracket_idx, '[', ']')
             {
-                if !is_inner && attr_is_cfg_test(&toks[bracket_idx + 1..close]) {
-                    pending_cfg_test = true;
+                let skipped = attr_is_cfg_test(&toks[bracket_idx + 1..close]);
+                if is_inner && skipped {
+                    // File/module itself is gated under #![cfg(test)] or #![cfg(any())].
+                    surface.items.clear();
+                    surface.entrypoint_symbols.clear();
+                    surface.has_glob = false;
+                    surface.child_mods.clear();
+                    return;
+                }
+                if !is_inner && skipped {
+                    pending_cfg_skip = true;
                 }
                 i = close + 1;
                 continue;
@@ -2222,14 +2380,14 @@ fn extract_module_items(
         }
 
         if toks[i] == Tok::Punct(';') {
-            pending_cfg_test = false;
+            pending_cfg_skip = false;
             i += 1;
             continue;
         }
 
-        // Skip entire item/module annotated with #[cfg(test)].
-        if pending_cfg_test {
-            pending_cfg_test = false;
+        // Skip entire item/module annotated with #[cfg(test)] or #[cfg(any())].
+        if pending_cfg_skip {
+            pending_cfg_skip = false;
             i = skip_item(toks, i);
             continue;
         }
@@ -2247,16 +2405,23 @@ fn extract_module_items(
                 j = close + 1;
             }
             let vis_ok = !is_restricted || include_restricted_pub;
+            let truly_public = !is_restricted && is_public_module;
 
-            // Optional modifiers before `fn`
-            while let Some(Tok::Ident(mod_kw)) = toks.get(j) {
-                if matches!(mod_kw.as_str(), "async" | "const" | "unsafe")
-                    && matches!(toks.get(j + 1), Some(Tok::Ident(next)) if next == "fn")
-                {
-                    j += 1;
+            // Optional function modifiers before `fn`: async, const, unsafe, extern
+            // (ABI string literals like "C" were already stripped to whitespace).
+            let mut fn_mod_idx = j;
+            let mut saw_fn_mod = false;
+            while let Some(Tok::Ident(mod_kw)) = toks.get(fn_mod_idx) {
+                if matches!(mod_kw.as_str(), "async" | "const" | "unsafe" | "extern") {
+                    saw_fn_mod = true;
+                    fn_mod_idx += 1;
                 } else {
                     break;
                 }
+            }
+            if saw_fn_mod && matches!(toks.get(fn_mod_idx), Some(Tok::Ident(next)) if next == "fn")
+            {
+                j = fn_mod_idx;
             }
 
             if let Some(Tok::Ident(kind)) = toks.get(j) {
@@ -2268,7 +2433,16 @@ fn extract_module_items(
                             .position(|t| *t == Tok::Punct(';'))
                             .map_or(toks.len(), |off| start + off);
                         if vis_ok {
-                            parse_use_tree(&toks[start..end], items, has_glob);
+                            let mut reexported = BTreeSet::new();
+                            let mut local_glob = false;
+                            parse_use_tree(&toks[start..end], &mut reexported, &mut local_glob);
+                            if truly_public {
+                                surface
+                                    .entrypoint_symbols
+                                    .extend(reexported.iter().cloned());
+                            }
+                            surface.items.extend(reexported);
+                            surface.has_glob |= local_glob;
                         }
                         i = (end + 1).min(toks.len());
                         continue;
@@ -2276,29 +2450,45 @@ fn extract_module_items(
                     "mod" => {
                         if let Some(Tok::Ident(name)) = toks.get(j + 1) {
                             if vis_ok {
-                                items.insert(name.clone());
+                                surface.items.insert(name.clone());
                             }
                             if toks.get(j + 2) == Some(&Tok::Punct('{'))
                                 && let Some(close) = find_matching_delim(toks, j + 2, '{', '}')
                             {
-                                extract_module_items(
+                                extract_module_surface(
                                     &toks[j + 3..close],
                                     include_restricted_pub,
-                                    items,
-                                    has_glob,
+                                    truly_public,
+                                    surface,
                                 );
                                 i = close + 1;
+                                continue;
+                            } else if toks.get(j + 2) == Some(&Tok::Punct(';')) {
+                                surface.child_mods.push((name.clone(), truly_public));
+                                i = j + 3;
                                 continue;
                             }
                         }
                         i = skip_item(toks, j);
                         continue;
                     }
-                    "fn" | "struct" | "enum" | "trait" | "const" | "static" | "type" => {
+                    "fn" => {
+                        if let Some(Tok::Ident(name)) = toks.get(j + 1) {
+                            if vis_ok {
+                                surface.items.insert(name.clone());
+                            }
+                            if truly_public {
+                                surface.entrypoint_symbols.insert(name.clone());
+                            }
+                        }
+                        i = skip_item(toks, j);
+                        continue;
+                    }
+                    "struct" | "enum" | "trait" | "const" | "static" | "type" => {
                         if let Some(Tok::Ident(name)) = toks.get(j + 1)
                             && vis_ok
                         {
-                            items.insert(name.clone());
+                            surface.items.insert(name.clone());
                         }
                         i = skip_item(toks, j);
                         continue;
@@ -2308,16 +2498,36 @@ fn extract_module_items(
             }
         }
 
-        // Non-pub `mod foo { ... }` may contain `pub` items inside (e.g., dashboard-web/src/lib.rs).
+        // Non-pub `mod foo { ... }` is private for entrypoint reachability, though
+        // `scan_rust_module_symbols` may still inspect its nested `pub` items.
         if let Tok::Ident(word) = &toks[i]
             && word == "mod"
-            && let Some(Tok::Ident(_name)) = toks.get(i + 1)
-            && toks.get(i + 2) == Some(&Tok::Punct('{'))
-            && let Some(close) = find_matching_delim(toks, i + 2, '{', '}')
+            && let Some(Tok::Ident(name)) = toks.get(i + 1)
         {
-            extract_module_items(&toks[i + 3..close], include_restricted_pub, items, has_glob);
-            i = close + 1;
-            continue;
+            if toks.get(i + 2) == Some(&Tok::Punct('{'))
+                && let Some(close) = find_matching_delim(toks, i + 2, '{', '}')
+            {
+                let mut inner = ModuleSurface {
+                    items: BTreeSet::new(),
+                    entrypoint_symbols: BTreeSet::new(),
+                    has_glob: false,
+                    child_mods: Vec::new(),
+                };
+                extract_module_surface(
+                    &toks[i + 3..close],
+                    include_restricted_pub,
+                    false,
+                    &mut inner,
+                );
+                surface.items.extend(inner.items);
+                surface.has_glob |= inner.has_glob;
+                i = close + 1;
+                continue;
+            } else if toks.get(i + 2) == Some(&Tok::Punct(';')) {
+                surface.child_mods.push((name.clone(), false));
+                i += 3;
+                continue;
+            }
         }
 
         // Skip fn / impl / trait / struct / enum bodies so inner items are ignored.
@@ -4033,8 +4243,168 @@ tx:demoCap a tx:Capability ;
         write_bundle(&bundle, &out_dir).unwrap();
         verify_bundle_dir(&bundle, &out_dir).unwrap();
 
+        // Unexpected extra file inside bundle dir must fail verification (L5).
+        let extra = out_dir.join("unexpected.txt");
+        fs::write(&extra, "sneaky\n").unwrap();
+        assert!(verify_bundle_dir(&bundle, &out_dir).is_err());
+        fs::remove_file(&extra).unwrap();
+
         let tampered = fs::read_to_string(out_dir.join("GeneratedDrift.lean")).unwrap() + "\n";
         fs::write(out_dir.join("GeneratedDrift.lean"), tampered).unwrap();
         assert!(verify_bundle_dir(&bundle, &out_dir).is_err());
+    }
+
+    #[test]
+    fn v2_remediation_covers_repointing_nested_schema_module_reachability_and_char_lexing() {
+        // M3: Repointing tx:implementedBy to tx:specification or blob/deadbeef/nope.rs must fail.
+        for bad_target in [
+            "tx:specification",
+            "<https://github.com/Epiphytic/tixology/blob/deadbeef/nope.rs>",
+        ] {
+            let repo = FixtureRepo::new_minimal();
+            repo.write(
+                "docs/ontology/specification.ttl",
+                &format!(
+                    r#"@prefix tx: <urn:tixology:repo:> .
+tx:specification a tx:Specification .
+tx:demoCap a tx:Capability ;
+    tx:partOf tx:specification ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/demo/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/demo/schema.json> .
+tx:leanOntologyDriftGate a tx:Capability ;
+    tx:partOf tx:specification ;
+    tx:implementedBy {bad_target} ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/demo/schema.json> .
+"#
+                ),
+            );
+            let d = render_bundle(&repo.0, DriftPolicy::default())
+                .unwrap()
+                .diagnostics;
+            assert!(
+                d.iter().any(|e| e.code == "incomplete_capability"
+                    && e.subject == "tx:leanOntologyDriftGate"),
+                "expected incomplete_capability for {bad_target}: {d:?}"
+            );
+        }
+
+        // M4: Removing additionalProperties: false from nested object (listeners) fails parity.
+        let bad_nested = FixtureRepo::new_minimal();
+        let central = fs::read_to_string(
+            bad_nested.0.join("schemas/central-config/v1/schema.json"),
+        )
+        .unwrap()
+        .replace(
+            "\"listeners\": {\n      \"type\": \"object\",\n      \"additionalProperties\": false,",
+            "\"listeners\": {\n      \"type\": \"object\",",
+        );
+        bad_nested.write("schemas/central-config/v1/schema.json", &central);
+        let d = render_bundle(&bad_nested.0, DriftPolicy::default())
+            .unwrap()
+            .diagnostics;
+        assert!(
+            d.iter().any(|e| e.code == "schema_parity_mismatch"),
+            "expected schema_parity_mismatch when nested additionalProperties removed: {d:?}"
+        );
+
+        // M4: Changing preflight_timeout_seconds type in plugin schema fails parity.
+        let bad_type = FixtureRepo::new_minimal();
+        let p_schema =
+            fs::read_to_string(bad_type.0.join("schemas/plugin-manifest/v1/schema.json"))
+                .unwrap()
+                .replace(
+                    "\"preflight_timeout_seconds\": {\n          \"type\": \"integer\",",
+                    "\"preflight_timeout_seconds\": {\n          \"type\": \"string\",",
+                );
+        bad_type.write("schemas/plugin-manifest/v1/schema.json", &p_schema);
+        let d = render_bundle(&bad_type.0, DriftPolicy::default())
+            .unwrap()
+            .diagnostics;
+        assert!(
+            d.iter().any(|e| e.code == "schema_parity_mismatch"),
+            "expected schema_parity_mismatch when preflight_timeout_seconds type changed: {d:?}"
+        );
+
+        // M5 + L1 + L2: entrypoint surface & lexer checks.
+        assert!(!source_defines_pub_symbol(
+            "pub struct register_demo;\n",
+            "register_demo"
+        ));
+        assert!(!source_defines_pub_symbol(
+            "#[cfg(any())]\npub fn register_demo() {}\n",
+            "register_demo"
+        ));
+        assert!(!source_defines_pub_symbol(
+            "#![cfg(test)]\npub fn register_demo() {}\n",
+            "register_demo"
+        ));
+        assert!(!source_defines_pub_symbol(
+            "mod internal { pub fn register_demo() {} }\n",
+            "register_demo"
+        ));
+        assert!(source_defines_pub_symbol(
+            "mod internal { pub fn register_demo() {} }\npub use internal::register_demo;\n",
+            "register_demo"
+        ));
+        assert!(source_defines_pub_symbol(
+            "pub extern \"C\" fn register_demo() {}\n",
+            "register_demo"
+        ));
+        assert!(source_defines_pub_symbol(
+            "pub unsafe extern \"C\" fn register_demo() {}\n",
+            "register_demo"
+        ));
+        assert!(source_defines_pub_symbol(
+            "pub const unsafe fn register_demo() {}\n",
+            "register_demo"
+        ));
+        assert!(source_defines_pub_symbol(
+            "const Q: [char; 2] = ['\\'', '\"'];\npub fn register_demo() {}\n",
+            "register_demo"
+        ));
+
+        // M5: #[cfg(test)] mod t; and undeclared src/orphan.rs must not satisfy entrypoint check.
+        let unlinked_mod = FixtureRepo::new_minimal();
+        unlinked_mod.write(
+            "crates/demo/src/lib.rs",
+            "#[cfg(test)]\nmod t;\npub fn unrelated() {}\n",
+        );
+        unlinked_mod.write("crates/demo/src/t.rs", "pub fn register_demo() {}\n");
+        unlinked_mod.write("crates/demo/src/orphan.rs", "pub fn register_demo() {}\n");
+        let d = render_bundle(&unlinked_mod.0, DriftPolicy::default())
+            .unwrap()
+            .diagnostics;
+        assert!(
+            d.iter()
+                .any(|e| e.code == "unregistered_implementation_symbol" && e.subject == "demo"),
+            "expected unregistered_implementation_symbol for test-gated/undeclared modules: {d:?}"
+        );
+
+        // M1: Binary root src/main.rs with no pub items must still register as rust_module symbol.
+        let bin_repo = FixtureRepo::new_minimal();
+        bin_repo.write(
+            "docs/ontology/specification.ttl",
+            r#"@prefix tx: <urn:tixology:repo:> .
+tx:specification a tx:Specification .
+tx:demoCap a tx:Capability ;
+    tx:partOf tx:specification ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/demo/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/demo/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/demo/schema.json> .
+"#,
+        );
+        bin_repo.write(
+            "crates/demo/src/main.rs",
+            "fn helper() {}\nfn main() { helper(); }\n",
+        );
+        let d = render_bundle(&bin_repo.0, DriftPolicy::default())
+            .unwrap()
+            .diagnostics;
+        assert!(
+            !d.iter().any(|e| e.detail.contains("src/main.rs")),
+            "binary root src/main.rs should not require pub items: {d:?}"
+        );
     }
 }
