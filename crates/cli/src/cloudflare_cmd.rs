@@ -525,9 +525,11 @@ struct CfTokenApi {
 
 impl CfTokenApi {
     fn cleanup_escape_baseline(&mut self) -> usize {
+        // Absorb one interrupt after cleanup starts (matching create) so a stray second signal
+        // arriving as cleanup begins cannot abort a healthy token revocation.
         *self
             .cleanup_baseline
-            .get_or_insert_with(|| CF_INTERRUPT_COUNT.load(Ordering::SeqCst))
+            .get_or_insert_with(|| CF_INTERRUPT_COUNT.load(Ordering::SeqCst).saturating_add(1))
     }
 }
 

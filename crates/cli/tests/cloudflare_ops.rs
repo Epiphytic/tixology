@@ -2456,7 +2456,7 @@ esac
         unsafe {
             libc::kill(-(child.id() as libc::pid_t), libc::SIGINT);
         }
-        thread::sleep(std::time::Duration::from_millis(10));
+        thread::sleep(std::time::Duration::from_millis(150));
         unsafe {
             libc::kill(-(child.id() as libc::pid_t), libc::SIGINT);
         }
@@ -2464,7 +2464,7 @@ esac
         assert_eq!(out.status.code(), Some(1));
         assert!(
             del_done.exists(),
-            "2xINT during verify aborted healthy delete; stderr:\n{}",
+            "2xINT during verify/cleanup aborted healthy delete; stderr:\n{}",
             String::from_utf8_lossy(&out.stderr)
         );
     }
@@ -2625,6 +2625,10 @@ esac
         }
         assert!(del_marker.exists());
         let start = std::time::Instant::now();
+        unsafe {
+            libc::kill(-(child.id() as libc::pid_t), libc::SIGINT);
+        }
+        thread::sleep(std::time::Duration::from_millis(80));
         unsafe {
             libc::kill(-(child.id() as libc::pid_t), libc::SIGINT);
         }
