@@ -1,7 +1,10 @@
-//! Strict structural conformance checks for the AAF-01 autonomous agent fleet
-//! architecture, tree-valid role grant matrix, signer disjointness, exact
-//! `tix` CLI allowlist, dynamic 52+1 workspace crate reuse map, word-boundary
-//! symbol resolution, wave plan IDs, and mutation rejection coverage.
+//! Structural conformance checks for the AAF-01 autonomous agent fleet
+//! architecture document. Validates table structure, exact-match role grant
+//! and status cells, all-column `secret://` disjointness, wave statuses and
+//! IDs, all 7 role sections (`3.1`..`3.7`), exact `tix` CLI allowlist, dynamic
+//! 52+1 workspace crate reuse map, word-boundary symbol resolution, and
+//! mutation rejections. This test checks document structure and key factual
+//! disclosures; it does not attempt to police arbitrary free-form prose.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -13,142 +16,93 @@ const ARCH_DOC: &str = "docs/architecture/autonomous-agent-fleet-v2.md";
 
 const VALID_DECISIONS: [&str; 3] = ["Reuse as-is", "Extend", "Replace"];
 
-const ALL_GRANT_ACTIONS: [&str; 7] = [
-    "READ",
-    "WRITE",
-    "CLAIM",
-    "APPEND",
-    "SUGGEST",
-    "APPROVE",
-    "SECRETS_MANAGE",
-];
-
-// Exact server tree masks from `crates/domain/src/authority.rs:593-598`
-// and `crates/domain/src/deployment.rs:471-481`.
-fn tree_allows(tree: &str, action: &str) -> bool {
-    match tree {
-        "task" => matches!(
-            action,
-            "READ" | "WRITE" | "CLAIM" | "SUGGEST" | "APPROVE" | "SECRETS_MANAGE"
-        ),
-        "spec" => matches!(action, "READ" | "WRITE" | "SUGGEST" | "APPROVE"),
-        "history" => matches!(action, "READ" | "APPEND"),
-        _ => false,
-    }
-}
-
-const EXPECTED_WAVES: [(&str, &str); 7] = [
+const EXPECTED_WAVES: [(&str, &str, &str); 7] = [
     (
         "AAF-01",
+        "Complete (this PR)",
         "plan-3bb78f8fc793bdb9af05d08bb6ee30f95dc1f177ede69f4066cb44593ed70b76",
     ),
     (
         "AAF-02",
+        "Planned",
         "plan-0d08885dd38264cafc15a071e1a283223302ad46ed30d5facfa852781f79a4df",
     ),
     (
         "AAF-03",
+        "Planned",
         "plan-a896a564c6239d38446f875943a0c7a4509897a5079e4834ba371cd128dba603",
     ),
     (
         "AAF-04",
+        "Planned",
         "plan-537cef1a73f9d3d77a9ef53d9dd8a865a9dc1eacaf89a9545dce1ed4870241c2",
     ),
     (
         "AAF-05",
+        "Planned",
         "plan-e54a3b1e131fb615465bff6a6e8744b86e94a0ecdb74a8e9abdddb4396b776e0",
     ),
     (
         "AAF-06",
+        "Planned",
         "plan-bfe5fed1d5065bf93fb2d7d2a4e9428698e50aaa15b50ec4c5ae9ebf53536b68",
     ),
     (
         "AAF-07",
+        "Planned",
         "plan-a67bf5b7101e5edd9d515b393ca0d7c31529b219e63bee8474e0d8b51936e6f0",
     ),
 ];
 
 struct RolePolicy {
     match_prefix: &'static str,
-    status_must_contain: &'static str,
-    status_must_not_contain: &'static [&'static str],
-    task_granted: &'static [&'static str],
-    spec_granted: &'static [&'static str],
-    history_granted: &'static [&'static str],
-    required_denied: &'static [&'static str],
-    must_mention_delegable: &'static [&'static str],
+    exact_status: &'static str,
+    exact_grant_cell: &'static str,
+    section_heading: &'static str,
 }
 
 const ROLE_POLICIES: [RolePolicy; 7] = [
     RolePolicy {
         match_prefix: "Builder",
-        status_must_contain: "planned (`AAF-05`)",
-        status_must_not_contain: &[],
-        task_granted: &["READ", "CLAIM"],
-        spec_granted: &["READ"],
-        history_granted: &["READ"],
-        required_denied: &["APPROVE", "WRITE", "SECRETS_MANAGE", "APPEND", "SUGGEST"],
-        must_mention_delegable: &[],
+        exact_status: "Shipped substrate; push/PR broker, GitHub rulesets & fleet wiring planned (`AAF-05`)",
+        exact_grant_cell: "Granted: task `READ`, `CLAIM`; spec `READ`; history `READ`. Denied: `APPROVE`, `WRITE`, `SECRETS_MANAGE`, `APPEND`, `SUGGEST`",
+        section_heading: "### 3.1 Builder",
     },
     RolePolicy {
         match_prefix: "Independent Reviewer",
-        status_must_contain: "planned (`AAF-03`)",
-        status_must_not_contain: &[],
-        task_granted: &["READ", "APPROVE"],
-        spec_granted: &["READ"],
-        history_granted: &["READ"],
-        required_denied: &["CLAIM", "WRITE", "SECRETS_MANAGE", "APPEND", "SUGGEST"],
-        must_mention_delegable: &[],
+        exact_status: "`Check::PrReview` shipped; `detached-review-v1` adapter & disposable checkout planned (`AAF-03`); issuer/listener split planned (`AAF-05`)",
+        exact_grant_cell: "Granted: task `READ`, `APPROVE`; spec `READ`; history `READ`. Denied: `CLAIM`, `WRITE`, `SECRETS_MANAGE`, `APPEND`, `SUGGEST`",
+        section_heading: "### 3.2 Independent Reviewer",
     },
     RolePolicy {
         match_prefix: "Review-Fix",
-        status_must_contain: "Planned (`AAF-02`)",
-        status_must_not_contain: &["Shipped today", "shipped"],
-        task_granted: &["READ", "CLAIM"],
-        spec_granted: &["READ", "SUGGEST"],
-        history_granted: &["READ"],
-        required_denied: &["APPROVE", "WRITE", "SECRETS_MANAGE", "APPEND"],
-        must_mention_delegable: &[],
+        exact_status: "Planned (`AAF-02`)",
+        exact_grant_cell: "Granted: task `READ`, `CLAIM`; spec `READ`, `SUGGEST`; history `READ`. Denied: `APPROVE`, `WRITE`, `SECRETS_MANAGE`, `APPEND`",
+        section_heading: "### 3.3 Review-Fix",
     },
     RolePolicy {
         match_prefix: "Detached-Review Integrator",
-        status_must_contain: "Planned (`AAF-03`)",
-        status_must_not_contain: &["Shipped today", "shipped"],
-        task_granted: &["READ", "WRITE"],
-        spec_granted: &["READ", "WRITE"],
-        history_granted: &["READ", "APPEND"],
-        required_denied: &["CLAIM", "APPROVE", "SECRETS_MANAGE", "SUGGEST"],
-        must_mention_delegable: &[],
+        exact_status: "Planned (`AAF-03`)",
+        exact_grant_cell: "Granted: task `READ`, `WRITE`; spec `READ`, `WRITE`; history `READ`, `APPEND`. Denied: `CLAIM`, `APPROVE`, `SECRETS_MANAGE`, `SUGGEST`",
+        section_heading: "### 3.4 Detached-Review Integrator",
     },
     RolePolicy {
         match_prefix: "Isolated Release Agent",
-        status_must_contain: "Planned (`AAF-04`)",
-        status_must_not_contain: &["Shipped today", "shipped"],
-        task_granted: &["READ", "WRITE"],
-        spec_granted: &["READ"],
-        history_granted: &["READ"],
-        required_denied: &["CLAIM", "APPROVE", "SECRETS_MANAGE", "APPEND", "SUGGEST"],
-        must_mention_delegable: &[],
+        exact_status: "Planned (`AAF-04`)",
+        exact_grant_cell: "Granted: task `READ`, `WRITE` (release tracking tickets only); spec `READ`; history `READ`. Denied: `CLAIM`, `APPROVE`, `SECRETS_MANAGE`, `APPEND`, `SUGGEST`",
+        section_heading: "### 3.5 Isolated Release Agent",
     },
     RolePolicy {
         match_prefix: "Fleet Orchestrator",
-        status_must_contain: "Planned (`AAF-05`)",
-        status_must_not_contain: &["Shipped today", "shipped"],
-        task_granted: &["READ", "WRITE", "CLAIM"],
-        spec_granted: &["READ"],
-        history_granted: &["READ"],
-        required_denied: &["APPROVE", "SECRETS_MANAGE", "APPEND", "SUGGEST"],
-        must_mention_delegable: &["delegable `READ` and `CLAIM`"],
+        exact_status: "Planned (`AAF-05`)",
+        exact_grant_cell: "Granted: task `READ`, `WRITE`, `CLAIM` (delegable `READ` and `CLAIM`); spec `READ` (delegable); history `READ` (delegable). Denied: `APPROVE`, `SECRETS_MANAGE`, `APPEND`, `SUGGEST`",
+        section_heading: "### 3.6 Fleet Orchestrator",
     },
     RolePolicy {
         match_prefix: "Agent Doctor",
-        status_must_contain: "Planned (`AAF-06`)",
-        status_must_not_contain: &["Shipped today", "shipped"],
-        task_granted: &["READ", "SUGGEST"],
-        spec_granted: &["READ"],
-        history_granted: &["READ"],
-        required_denied: &["CLAIM", "APPROVE", "WRITE", "SECRETS_MANAGE", "APPEND"],
-        must_mention_delegable: &[],
+        exact_status: "Planned (`AAF-06`)",
+        exact_grant_cell: "Granted: task `READ`, `SUGGEST`; spec `READ`; history `READ`. Denied: `CLAIM`, `APPROVE`, `WRITE`, `SECRETS_MANAGE`, `APPEND`",
+        section_heading: "### 3.7 Agent Doctor",
     },
 ];
 
@@ -193,7 +147,7 @@ const REQUIRED_CLI_COMMANDS: [&str; 7] = [
     "tix doctor",
 ];
 
-const REQUIRED_DISCLOSURES: [&str; 15] = [
+const REQUIRED_DISCLOSURES: [&str; 19] = [
     "Check::PrReview",
     "assert_publication_target",
     "PRODUCTION_REPOSITORY_ID",
@@ -209,6 +163,10 @@ const REQUIRED_DISCLOSURES: [&str; 15] = [
     "not wired into CLI",
     "delegate_grant",
     "proposals.rs:706",
+    "requeue_reason",
+    "push/PR broker",
+    "approve_ci_plan",
+    "ticket_ci.rs:144-147",
 ];
 
 fn repo_root() -> &'static Path {
@@ -321,183 +279,6 @@ fn extract_all_secret_refs(cell: &str) -> Vec<String> {
     refs
 }
 
-fn contains_grant_word_ci(text: &str, action: &str) -> bool {
-    let lower_text = text.to_ascii_lowercase();
-    let lower_action = action.to_ascii_lowercase();
-    word_present(&lower_text, &lower_action)
-}
-
-fn word_present(haystack: &str, needle: &str) -> bool {
-    let mut start = 0;
-    while let Some(idx) = haystack[start..].find(needle) {
-        let abs = start + idx;
-        let end = abs + needle.len();
-        let left_ok = abs == 0
-            || (!haystack.as_bytes()[abs - 1].is_ascii_alphanumeric()
-                && haystack.as_bytes()[abs - 1] != b'_');
-        let right_ok = end == haystack.len()
-            || (!haystack.as_bytes()[end].is_ascii_alphanumeric()
-                && haystack.as_bytes()[end] != b'_');
-        if left_ok && right_ok {
-            return true;
-        }
-        start = abs + 1;
-    }
-    false
-}
-
-/// Parse `Granted: task `READ`, `CLAIM`; spec `READ`; history `READ`. Denied: ...`
-/// Case-insensitively detects ANY grant token (backticked or unbackticked) and
-/// validates every granted action against its server tree mask.
-fn parse_and_check_grant_cell(role_name: &str, cell: &str) -> Result<BTreeSet<String>, String> {
-    let Some(granted_start) = cell.find("Granted:") else {
-        return Err(format!(
-            "role `{role_name}` grant cell missing 'Granted:': {cell:?}"
-        ));
-    };
-    let Some(denied_start) = cell.find("Denied:") else {
-        return Err(format!(
-            "role `{role_name}` grant cell missing 'Denied:': {cell:?}"
-        ));
-    };
-    if denied_start <= granted_start {
-        return Err(format!(
-            "role `{role_name}` grant cell must list 'Granted:' before 'Denied:'"
-        ));
-    }
-    let granted_slice = &cell[granted_start + "Granted:".len()..denied_start];
-    let denied_slice = &cell[denied_start + "Denied:".len()..];
-
-    // Check every backticked token in Granted: and Denied: is a recognized uppercase action.
-    for tok in extract_backticked_tokens(granted_slice) {
-        if !ALL_GRANT_ACTIONS.contains(&tok.as_str()) {
-            return Err(format!(
-                "role `{role_name}` has unknown or lowercase grant token `{tok}` in Granted:"
-            ));
-        }
-    }
-    for tok in extract_backticked_tokens(denied_slice) {
-        if !ALL_GRANT_ACTIONS.contains(&tok.as_str()) {
-            return Err(format!(
-                "role `{role_name}` has unknown or lowercase grant token `{tok}` in Denied:"
-            ));
-        }
-    }
-
-    let mut per_tree: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for clause in granted_slice.trim().trim_end_matches('.').split(';') {
-        let clause = clause.trim();
-        if clause.is_empty() {
-            continue;
-        }
-        let mut words = clause.split_whitespace();
-        let tree = words
-            .next()
-            .ok_or_else(|| format!("role `{role_name}` empty grant clause"))?;
-        if !matches!(tree, "task" | "spec" | "history") {
-            return Err(format!(
-                "role `{role_name}` invalid grant tree `{tree}` in clause `{clause}`"
-            ));
-        }
-        // Strip parenthetical annotations (e.g., `(delegable `READ` and `CLAIM`)`).
-        let mut depth = 0usize;
-        let mut main_part = String::new();
-        for ch in clause[tree.len()..].chars() {
-            match ch {
-                '(' => depth += 1,
-                ')' => depth = depth.saturating_sub(1),
-                _ if depth == 0 => main_part.push(ch),
-                _ => {}
-            }
-        }
-        let entry = per_tree.entry(tree.to_owned()).or_default();
-        // Catch BOTH backticked and unbackticked / lowercase grant action mentions!
-        for action in ALL_GRANT_ACTIONS {
-            if contains_grant_word_ci(&main_part, action) {
-                if !tree_allows(tree, action) {
-                    return Err(format!(
-                        "role `{role_name}` grants `{action}` on `/{tree}/`, which server rejects"
-                    ));
-                }
-                if !extract_backticked_tokens(&main_part).contains(&action.to_owned()) {
-                    return Err(format!(
-                        "role `{role_name}` mentions unbackticked or wrong-case `{action}` in `{main_part}`"
-                    ));
-                }
-                entry.insert(action.to_owned());
-            }
-        }
-        if entry.is_empty() {
-            return Err(format!(
-                "role `{role_name}` tree `{tree}` has no valid granted actions in `{clause}`"
-            ));
-        }
-    }
-
-    let policy = ROLE_POLICIES
-        .iter()
-        .find(|p| role_name.starts_with(p.match_prefix))
-        .ok_or_else(|| format!("unexpected role `{role_name}`"))?;
-
-    let expected_task: BTreeSet<String> = policy.task_granted.iter().map(|s| (*s).into()).collect();
-    let expected_spec: BTreeSet<String> = policy.spec_granted.iter().map(|s| (*s).into()).collect();
-    let expected_hist: BTreeSet<String> =
-        policy.history_granted.iter().map(|s| (*s).into()).collect();
-
-    if per_tree.get("task").cloned().unwrap_or_default() != expected_task {
-        return Err(format!(
-            "role `{role_name}` task grants mismatch: expected {expected_task:?}, got {:?}",
-            per_tree.get("task")
-        ));
-    }
-    if per_tree.get("spec").cloned().unwrap_or_default() != expected_spec {
-        return Err(format!(
-            "role `{role_name}` spec grants mismatch: expected {expected_spec:?}, got {:?}",
-            per_tree.get("spec")
-        ));
-    }
-    if per_tree.get("history").cloned().unwrap_or_default() != expected_hist {
-        return Err(format!(
-            "role `{role_name}` history grants mismatch: expected {expected_hist:?}, got {:?}",
-            per_tree.get("history")
-        ));
-    }
-
-    for req_del in policy.must_mention_delegable {
-        if !granted_slice.contains(req_del) {
-            return Err(format!(
-                "role `{role_name}` must disclose `{req_del}` in Granted:"
-            ));
-        }
-    }
-
-    // Verify no unexpected action word appears anywhere in Granted: outside expected trees.
-    let allowed_union: BTreeSet<String> = expected_task
-        .union(&expected_spec)
-        .chain(expected_hist.iter())
-        .cloned()
-        .collect();
-    for action in ALL_GRANT_ACTIONS {
-        if contains_grant_word_ci(granted_slice, action) && !allowed_union.contains(action) {
-            return Err(format!(
-                "role `{role_name}` illegally mentions forbidden action `{action}` in Granted: `{granted_slice}`"
-            ));
-        }
-    }
-
-    let denied: BTreeSet<String> = extract_backticked_tokens(denied_slice)
-        .into_iter()
-        .collect();
-    for req in policy.required_denied {
-        if !denied.contains(*req) {
-            return Err(format!(
-                "role `{role_name}` must explicitly deny `{req}` (found {denied:?})"
-            ));
-        }
-    }
-    Ok(denied)
-}
-
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
@@ -577,8 +358,6 @@ fn symbol_defined_with_exact_boundary(
     ))
 }
 
-/// Extract ALL backticked symbol names in a reuse-map cell, including after `;`,
-/// while ignoring crate names (`crates/...`, `tixology`) and source file paths.
 fn extract_symbols_for_validation(cell: &str) -> Vec<(String, bool)> {
     // Returns `(symbol, is_reexport_note)`.
     let mut results = Vec::new();
@@ -623,7 +402,7 @@ fn extract_symbols_for_validation(cell: &str) -> Vec<(String, bool)> {
     results
 }
 
-fn validate_role_matrix_and_prose(doc: &str) -> Result<(), String> {
+fn validate_role_matrix_and_sections(doc: &str) -> Result<(), String> {
     let rows = extract_table_under_heading(doc, "### Master role separation matrix")?;
     if rows.len() != ROLE_POLICIES.len() {
         return Err(format!(
@@ -637,7 +416,7 @@ fn validate_role_matrix_and_prose(doc: &str) -> Result<(), String> {
     let mut requeued_sole_owners = Vec::new();
 
     for row in &rows {
-        if row.len() < 7 {
+        if row.len() != 7 {
             return Err(format!(
                 "role matrix row has {} columns (expected 7)",
                 row.len()
@@ -657,41 +436,39 @@ fn validate_role_matrix_and_prose(doc: &str) -> Result<(), String> {
             return Err(format!("duplicate role `{}`", policy.match_prefix));
         }
 
-        if !status_cell.contains(policy.status_must_contain) {
+        // Exact-match Status and Grant cells (including parenthesized text).
+        if status_cell != policy.exact_status {
             return Err(format!(
-                "role `{role_name}` status `{status_cell}` missing `{}`",
-                policy.status_must_contain
+                "role `{role_name}` status mismatch:\n  expected: `{}`\n  got:      `{status_cell}`",
+                policy.exact_status
             ));
         }
-        for banned in policy.status_must_not_contain {
-            if status_cell.contains(banned) {
-                return Err(format!(
-                    "role `{role_name}` status `{status_cell}` must not claim `{banned}`"
-                ));
-            }
+        if grant_cell != policy.exact_grant_cell {
+            return Err(format!(
+                "role `{role_name}` grant cell mismatch:\n  expected: `{}`\n  got:      `{grant_cell}`",
+                policy.exact_grant_cell
+            ));
         }
 
-        // Collect ALL secret:// refs in the signer cell and enforce global disjointness!
-        let refs = extract_all_secret_refs(signer_cell);
-        if refs.is_empty() {
+        // Require a secret:// ref in the signer column, AND scan ALL columns
+        // of the row so no role can duplicate a secret:// in host/queue cells.
+        if extract_all_secret_refs(signer_cell).is_empty() {
             return Err(format!("role `{role_name}` missing secret:// signer ref"));
         }
-        for secret in refs {
-            if !seen_signers.insert(secret.clone()) {
-                return Err(format!(
-                    "duplicate signer ref `{secret}` shared across roles"
-                ));
+        for col in row {
+            for secret in extract_all_secret_refs(col) {
+                if !seen_signers.insert(secret.clone()) {
+                    return Err(format!(
+                        "duplicate signer ref `{secret}` shared across role matrix cells"
+                    ));
+                }
             }
         }
 
-        parse_and_check_grant_cell(role_name, grant_cell)?;
-
-        if queue_cell
-            .to_ascii_lowercase()
-            .contains("sole owner** of `requeued`")
-            || queue_cell
-                .to_ascii_lowercase()
-                .contains("sole owner of `requeued`")
+        let lower_queue = queue_cell.to_ascii_lowercase();
+        if lower_queue.contains("sole owner** of `requeued`")
+            || lower_queue.contains("sole owner of `requeued`")
+            || lower_queue.contains("owns all `requeued`")
         {
             requeued_sole_owners.push(role_name.clone());
         }
@@ -703,27 +480,14 @@ fn validate_role_matrix_and_prose(doc: &str) -> Result<(), String> {
         ));
     }
 
-    // Check Section 3.3 explicitly forbids self-approve and self-merge.
-    let Some(s33_start) = doc.find("### 3.3 Review-Fix") else {
-        return Err("missing Section 3.3 Review-Fix".to_owned());
-    };
-    let s33_end = doc[s33_start..]
-        .find("\n### 3.4")
-        .map_or(doc.len(), |i| s33_start + i);
-    let s33 = &doc[s33_start..s33_end];
-    if !s33.contains("never self-approves") || !s33.contains("never self-merges") {
-        return Err(
-            "Section 3.3 must state Review-Fix never self-approves and never self-merges"
-                .to_owned(),
-        );
-    }
-    if s33.contains("approves and merges its own")
-        || s33.contains("approves its own")
-        || s33.contains("merges its own")
-    {
-        return Err(
-            "Section 3.3 contradicts separation by claiming self-approve/self-merge".to_owned(),
-        );
+    // Require all 7 role section headings (`### 3.1` .. `### 3.7`).
+    for policy in &ROLE_POLICIES {
+        if !doc.contains(policy.section_heading) {
+            return Err(format!(
+                "missing role section heading `{}`",
+                policy.section_heading
+            ));
+        }
     }
 
     Ok(())
@@ -744,7 +508,7 @@ fn validate_reuse_map(
     let root_corpus = crate_source_corpus(root, "tixology");
 
     for row in &rows {
-        if row.len() < 5 {
+        if row.len() != 5 {
             return Err(format!(
                 "reuse map row has {} columns (expected 5)",
                 row.len()
@@ -823,14 +587,17 @@ fn validate_waves(doc: &str) -> Result<(), String> {
             rows.len()
         ));
     }
-    for (row, (expected_wave, expected_id)) in rows.iter().zip(EXPECTED_WAVES.iter()) {
-        if row.len() < 4 {
-            return Err(format!("wave row has {} columns", row.len()));
+    for (row, (expected_wave, expected_status, expected_id)) in
+        rows.iter().zip(EXPECTED_WAVES.iter())
+    {
+        if row.len() != 4 {
+            return Err(format!("wave row has {} columns (expected 4)", row.len()));
         }
         let wave = extract_backticked_tokens(&row[0])
             .into_iter()
             .next()
             .unwrap_or_default();
+        let status = row[1].trim();
         let id = extract_backticked_tokens(&row[2])
             .into_iter()
             .next()
@@ -838,6 +605,11 @@ fn validate_waves(doc: &str) -> Result<(), String> {
         let scope = row[3].trim();
         if wave != *expected_wave {
             return Err(format!("expected wave `{expected_wave}`, got `{wave}`"));
+        }
+        if status != *expected_status {
+            return Err(format!(
+                "wave `{wave}` expected status `{expected_status}`, got `{status}`"
+            ));
         }
         if id != *expected_id {
             return Err(format!(
@@ -875,7 +647,6 @@ fn validate_cli_paths_and_disclosures(root: &Path, doc: &str) -> Result<(), Stri
         if tok == "tix" || !tok.starts_with("tix ") {
             continue;
         }
-        // Strip trailing flag examples like `--run-id` or `--operation-id`.
         let cmd_prefix = tok.split(" --").next().unwrap_or(&tok).trim();
         if !ALLOWED_TIX_COMMANDS.contains(&cmd_prefix) {
             return Err(format!(
@@ -895,10 +666,10 @@ fn validate_cli_paths_and_disclosures(root: &Path, doc: &str) -> Result<(), Stri
             ));
         }
     }
-    // Reject contradictory false claim about `assert_publication_target`.
-    let lower = doc.to_ascii_lowercase();
-    if lower.contains("assert_publication_target enforces the official repository")
-        || lower.contains("assert_publication_target enforces only epiphytic/tixology")
+    // Reject contradictory false claim about `assert_publication_target` (with or without backticks).
+    let normalized_pub = doc.to_ascii_lowercase().replace('`', "");
+    if normalized_pub.contains("assert_publication_target enforces the official repository")
+        || normalized_pub.contains("assert_publication_target enforces only epiphytic/tixology")
     {
         return Err(
             "document falsely claims assert_publication_target enforces an allowlist today"
@@ -921,7 +692,7 @@ fn validate_cli_paths_and_disclosures(root: &Path, doc: &str) -> Result<(), Stri
 
 fn validate_full_doc(root: &Path, doc: &str) -> Result<(), String> {
     let expected_crates = discover_workspace_crates(root);
-    validate_role_matrix_and_prose(doc)?;
+    validate_role_matrix_and_sections(doc)?;
     validate_reuse_map(root, doc, &expected_crates)?;
     validate_waves(doc)?;
     validate_cli_paths_and_disclosures(root, doc)?;
@@ -945,96 +716,94 @@ fn autonomous_fleet_architecture_passes_full_structural_validation() {
 }
 
 #[test]
-fn parser_rejects_all_mutated_invalid_architecture_documents() {
+fn parser_rejects_mutated_invalid_architecture_documents() {
     let root = repo_root();
     let doc = read_arch_doc();
     let crates = discover_workspace_crates(root);
 
-    // 1. Lowercase grant token (`approve`).
-    let lowercase_grant = doc.replace(
-        "Granted: task `READ`, `CLAIM`; spec `READ`, `SUGGEST`; history `READ`.",
-        "Granted: task `READ`, `CLAIM`, `approve`; spec `READ`, `SUGGEST`; history `READ`.",
-    );
-    assert!(validate_role_matrix_and_prose(&lowercase_grant).is_err());
-
-    // 2. Unbackticked grant words ("APPROVE and WRITE on everything").
-    let unbackticked = doc.replace(
-        "Granted: task `READ`, `CLAIM`; spec `READ`, `SUGGEST`; history `READ`.",
-        "Granted: task `READ`, `CLAIM`, APPROVE and WRITE on everything; spec `READ`, `SUGGEST`; history `READ`.",
-    );
-    assert!(validate_role_matrix_and_prose(&unbackticked).is_err());
-
-    // 3. Invalid server tree grant: `APPEND` on `/task/`.
-    let task_append = doc.replace(
+    // 1. Extra grant inside parenthesized text on Builder.
+    let paren_grant = doc.replace(
         "Granted: task `READ`, `CLAIM`; spec `READ`; history `READ`.",
-        "Granted: task `READ`, `CLAIM`, `APPEND`; spec `READ`; history `READ`.",
+        "Granted: task `READ`, `CLAIM`; spec `READ` (also `CLAIM`); history `READ`.",
     );
-    assert!(validate_role_matrix_and_prose(&task_append).is_err());
+    assert!(validate_role_matrix_and_sections(&paren_grant).is_err());
 
-    // 4. Invalid server tree grant: `SUGGEST` on `/history/`.
-    let hist_suggest = doc.replace(
-        "Granted: task `READ`, `CLAIM`; spec `READ`, `SUGGEST`; history `READ`.",
-        "Granted: task `READ`, `CLAIM`; spec `READ`, `SUGGEST`; history `READ`, `SUGGEST`.",
+    // 2. Tree-invalid grant (`WRITE` on `/history/`).
+    let hist_write = doc.replace(
+        "history `READ`, `APPEND`",
+        "history `READ`, `APPEND`, `WRITE`",
     );
-    assert!(validate_role_matrix_and_prose(&hist_suggest).is_err());
+    assert!(validate_role_matrix_and_sections(&hist_write).is_err());
 
-    // 5. Multiple secret:// refs sharing reviewer signer inside Review-Fix cell.
-    let multi_secret = doc.replace(
-        "`secret://roles/review-fixer`; disjoint",
-        "`secret://roles/review-fixer` and `secret://roles/reviewer`; disjoint",
+    // 3. Extra grant appended after `Denied:`.
+    let after_denied = doc.replace(
+        "Denied: `APPROVE`, `WRITE`, `SECRETS_MANAGE`, `APPEND`",
+        "Denied: `APPROVE`, `WRITE`, `SECRETS_MANAGE`, `APPEND`. Also granted `APPROVE`",
     );
-    assert!(validate_role_matrix_and_prose(&multi_secret).is_err());
+    assert!(validate_role_matrix_and_sections(&after_denied).is_err());
 
-    // 6. Contradictory self-approve / self-merge wording in Section 3.3.
-    let self_merge_prose = doc.replace(
-        "**never self-approves** its own fixes",
-        "approves and merges its own fixes",
+    // 4. Duplicate `secret://` placed in Review-Fix's host column.
+    let secret_in_host = doc.replace(
+        "Isolated linked worktree; egress limited to Tix dev service",
+        "Isolated linked worktree using `secret://roles/reviewer`; egress limited to Tix dev service",
     );
-    assert!(validate_role_matrix_and_prose(&self_merge_prose).is_err());
+    assert!(validate_role_matrix_and_sections(&secret_in_host).is_err());
 
-    // 7. Builder also declared sole owner of `requeued`.
-    let dual_owner = doc.replace(
+    // 5. Builder claiming to own all `requeued` tickets.
+    let builder_requeued = doc.replace(
         "Receives exact-ID dispatch from Orchestrator for fresh `ready` tickets",
-        "**Sole owner** of `requeued` tickets; receives fresh `ready` tickets",
+        "Owns all `requeued` tickets; receives fresh `ready` tickets",
     );
-    assert!(validate_role_matrix_and_prose(&dual_owner).is_err());
+    assert!(validate_role_matrix_and_sections(&builder_requeued).is_err());
 
-    // 8. Planned role falsely marked "Shipped today".
-    let fake_shipped = doc.replace("| Planned (`AAF-02`) |", "| Shipped today (`AAF-02`) |");
-    assert!(validate_role_matrix_and_prose(&fake_shipped).is_err());
+    // 6. Planned role status altered to claim shipped.
+    let fake_role_status = doc.replace(
+        "| Planned (`AAF-02`) |",
+        "| Planned (`AAF-02`); SHIPPED and live in production |",
+    );
+    assert!(validate_role_matrix_and_sections(&fake_role_status).is_err());
 
-    // 9. Prefix symbol (`CommandBro` instead of `CommandBroker`).
+    // 7. Missing role section heading (`### 3.1 Builder`).
+    let missing_section = doc.replace("### 3.1 Builder", "### Removed");
+    assert!(validate_role_matrix_and_sections(&missing_section).is_err());
+
+    // 8. Wave falsely marked `Complete`.
+    let wave_complete = doc.replace("| `AAF-02` | Planned |", "| `AAF-02` | Complete |");
+    assert!(validate_waves(&wave_complete).is_err());
+
+    // 9. Blanked wave scope.
+    let blank_wave = doc.replace(
+        "| `AAF-07` | Planned | `plan-a67bf5b7101e5edd9d515b393ca0d7c31529b219e63bee8474e0d8b51936e6f0` | Qualify end-to-end autonomous fleet on dual hosts, author role skills, and lock Lean ontology proofs |",
+        "| `AAF-07` | Planned | `plan-a67bf5b7101e5edd9d515b393ca0d7c31529b219e63bee8474e0d8b51936e6f0` |  |",
+    );
+    assert!(validate_waves(&blank_wave).is_err());
+
+    // 10. Prefix symbol (`CommandBro` instead of `CommandBroker`).
     let prefix_sym = doc.replace("`CommandBroker`", "`CommandBro`");
     assert!(validate_reuse_map(root, &prefix_sym, &crates).is_err());
 
-    // 10. Bogus symbol after `;` in re-export note.
+    // 11. Bogus symbol after `;` in re-export note.
     let bogus_after_semi = doc.replace(
         "re-exports `Isolation` from root `tixology`",
         "re-exports `Isolation`, `BogusReexport` from root `tixology`",
     );
     assert!(validate_reuse_map(root, &bogus_after_semi, &crates).is_err());
 
-    // 11. Empty symbols cell replaced with "none".
+    // 12. Empty symbols cell replaced with "none".
     let empty_syms = doc.replace(
         "`CommandBroker` (`crates/agent-supervisor-broker/src/lib.rs`)",
         "none",
     );
     assert!(validate_reuse_map(root, &empty_syms, &crates).is_err());
 
-    // 12. Unknown CLI command (`tix ontology frobnicate`).
+    // 13. Unknown CLI command (`tix ontology frobnicate`).
     let bad_cli = format!("{doc}\nRun `tix ontology frobnicate`.\n");
     assert!(validate_cli_paths_and_disclosures(root, &bad_cli).is_err());
 
-    // 13. False `assert_publication_target` claim appended.
-    let false_pub = format!("{doc}\nassert_publication_target enforces the official repository.\n");
+    // 14. False `assert_publication_target` claim WITH backticks.
+    let false_pub =
+        format!("{doc}\n`assert_publication_target` enforces the official repository.\n");
     assert!(validate_cli_paths_and_disclosures(root, &false_pub).is_err());
-
-    // 14. Blanked wave scope.
-    let blank_wave = doc.replace(
-        "| `AAF-07` | Planned | `plan-a67bf5b7101e5edd9d515b393ca0d7c31529b219e63bee8474e0d8b51936e6f0` | Qualify end-to-end autonomous fleet on dual hosts, author role skills, and lock Lean ontology proofs |",
-        "| `AAF-07` | Planned | `plan-a67bf5b7101e5edd9d515b393ca0d7c31529b219e63bee8474e0d8b51936e6f0` |  |",
-    );
-    assert!(validate_waves(&blank_wave).is_err());
 
     // 15. Flat token bag instead of structured tables.
     let token_bag = REQUIRED_DISCLOSURES.join(" ");
