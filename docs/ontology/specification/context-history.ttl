@@ -198,8 +198,7 @@ tx:nativePoolTixProposalRecheck a tx:Capability ;
         tx:workflowQueueWatches ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/reviewer-intake.patch>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/reviewer-intake.patch> ;
     tx:partOf tx:reviewedProposals ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_listener.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_phase_setup.py>,

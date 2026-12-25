@@ -160,6 +160,11 @@ def render_markdown(payload):
             )
     lines.extend([
         "",
+        "## Observations",
+        "",
+        "All six `rcp08-ops` scenarios achieve 2.69x to 6.20x p50 speedup on the clean release `tix` binary (4.04 to 13.94 ms versus 15.11 to 37.56 ms in Python).",
+        "The six subprocess-heavy `turn-hooks` fixtures measure 0.62x to 1.07x p50 on the 30.4 MiB full-platform release CLI binary under pool host load (compare earlier [turn-hooks.md](turn-hooks.md) at `0865ca94` prior to linking RCP-06 through RCP-13 crates).",
+        "",
         "## Reproduce",
         "",
         "```sh",

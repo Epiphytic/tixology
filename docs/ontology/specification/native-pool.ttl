@@ -71,8 +71,7 @@ tx:hourlyDistinctMilestoneWork a tx:Capability ;
         tx:hourlyDistinctMilestoneWorkChange,
         tx:hourlySuccessiveMilestonesChange,
         tx:useCurrentSignedHourlyMilestone ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs> ;
     tx:partOf tx:hourlyBuildSupervision ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_build_supervision.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_strict_occupancy.py> .
@@ -84,8 +83,7 @@ tx:hourlyEnrolledBuildActivity a tx:Capability ;
         <https://github.com/Epiphytic/tixology/pull/128/files>,
         tx:hourlyEnrolledBuildActivityChange,
         tx:protectHourlyCheckoutRegistration ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs> ;
     tx:partOf tx:hourlyBuildSupervision ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_strict_occupancy.py> .
 
@@ -99,7 +97,6 @@ tx:hourlyProjectQueueEvidence a tx:Capability ;
         tx:queue,
         tx:readHourlyProjectQueueSummary ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/observe.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/supervision.py> ;
@@ -143,8 +140,7 @@ tx:hourlyVerifierWatchdog a tx:Capability ;
         tx:keepOneHourlyVerifierWatchdog ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/supervision.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/supervision.py> ;
     tx:partOf tx:hourlyBuildSupervision ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_watchdog.py> .
 
@@ -270,13 +266,11 @@ tx:runExactHeldNativeProvider a tx:Capability ;
     rdfs:seeAlso tx:nativePoolHeldProviderExecutorAdmissionChange,
         tx:recoverNativeSlotAfterDetachedSuccessor ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/held_alias_policy.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/held_alias_policy.rs>,
         <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/agent-turn/scripts/agent-launch.py>,
         <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/agent-turn/scripts/codex_preflight.py#L234>,
         <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/agent-turn/scripts/git_activity_capture.py>,
         <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/native-pool/held-provider.patch>,
         <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/native-pool/held_alias_policy.py#L140>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/held_alias_policy.rs>,
         <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/integrations/native-pool/recover-held.py#L80> ;
     tx:partOf tx:recoverNativeSlotAfterDetachedHold ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/a5d2e8d92bfd62a269a239e404250c7496732c88/qa/agent_turn.py>,
@@ -373,8 +367,7 @@ tx:nativePoolDetachedSubmissionReview a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/detached-reviewer.md>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/detached-reviewer.patch>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reviewer.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reviewer.py> ;
     tx:partOf tx:nativePoolSubmittedArtifactReview ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_installer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_detached_listener.py>,
@@ -427,9 +420,7 @@ tx:nativePoolRetainedStructuredReviewAdmission a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/tasks.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/retained-admission.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/retained-admission.patch>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/retained-admission.patch> ;
     tx:partOf tx:nativePoolSubmittedArtifactReview ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/retained_claimant_endorsement.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_retained_admission.py>,
@@ -465,7 +456,6 @@ tx:qualifySlotTwoReservedAdmission a tx:Capability ;
         tx:slotTwoSupervisedExactOperatorChange,
         tx:slotTwoReservedAdmissionQualificationChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/slot2_qualification.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/slot2_qualification.rs>,
         <https://github.com/Epiphytic/tixology/blob/073f5422c335bacf66bf237b346c4564f6830d84/integrations/native-pool/README.md#supervise-one-exact-pilot> ;
     tx:partOf tx:observeCoordinatorReservedNativeSlot ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/073f5422c335bacf66bf237b346c4564f6830d84/qa/test_native_pool_slot2_qualification.py>,
@@ -516,8 +506,7 @@ tx:observeNativePoolSignedReads a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep-roster.patch>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep.patch>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/observer-sweep.patch> ;
     tx:partOf tx:observeSignedNativeSlotCapacity ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_install.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_observer_sweep.py> .
@@ -594,7 +583,6 @@ tx:observeRetainedNativeCheckoutHost a tx:Capability ;
         tx:recoverExpiredReassignedNativeCheckout,
         tx:supervisedWorkerLoop ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/expired-reassignment.patch> ;
     tx:partOf tx:observeNativeBoundHostLiveness ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_retained_checkout.py> .
@@ -642,8 +630,6 @@ tx:hourlyBuildSupervision a tx:Capability ;
         tx:supervisedWorkerLoop ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/check.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/observe.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/hourly-build-check/supervision.py> ;
     tx:partOf tx:agentWorkflows ;
@@ -660,7 +646,6 @@ tx:hourlyHeldProviderAliasActivity a tx:Capability ;
         tx:hourlyHeldProviderAliasActivityChange,
         tx:runExactHeldNativeProvider ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
         <https://github.com/Epiphytic/tixology/blob/80a6864b85eb7a652cc141b1755d736c6100fb13/deploy/hourly-build-check/supervision.py>,
         <https://github.com/Epiphytic/tixology/blob/6a5aeeaba50dfe60a66f2cf33b519794a8bbe51d/integrations/native-pool/held_alias_policy.py> ;
     tx:partOf tx:hourlyBuildSupervision ;

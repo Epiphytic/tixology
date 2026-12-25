@@ -263,7 +263,6 @@ tx:siteSetup a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/init.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/tests/conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/tests/test_deploy.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/tests/conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/setup-keyring.sh> .
 
 tx:standaloneMacSigning a tx:Capability ;

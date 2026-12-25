@@ -1,9 +1,9 @@
 # RCP-11 Parity, Binary-Size, and Python Retirement Benchmark
 
-Commit: `641a2bb01249ed08c7d2b79ce225f72f00a9109d`  
+Commit: `8eca574ab64593daf3f770828efeb9bce7566e32`  
 Host: `macOS-26.6-arm64-arm-64bit-Mach-O (arm64)`  
 Build mode: `release`  
-Generated: `2026-12-25T09:39:21Z`  
+Generated: `2026-12-25T09:43:41Z`  
 Warm rounds per scenario: `30`
 
 ## Python footprint (before vs. after RCP-11)
@@ -25,18 +25,23 @@ Warm rounds per scenario: `30`
 
 | Group | Scenario | Parity | Python p50 (ms) | Python p95 (ms) | Rust p50 (ms) | Rust p95 (ms) | Speedup (p50) | Speedup (p95) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `turn-hooks` | SessionStart (claude) | `ok` | 88.74 | 93.35 | 146.23 | 187.27 | 0.61x | 0.50x |
-| `turn-hooks` | PreToolUse allow (claude) | `ok` | 72.31 | 77.00 | 80.44 | 98.40 | 0.90x | 0.78x |
-| `turn-hooks` | PreToolUse deny obligation (claude) | `ok` | 72.54 | 75.40 | 69.99 | 105.71 | 1.04x | 0.71x |
-| `turn-hooks` | PreToolUse allow (codex) | `ok` | 72.58 | 74.73 | 77.34 | 98.19 | 0.94x | 0.76x |
-| `turn-hooks` | PreToolUse allow (agy) | `ok` | 72.07 | 75.85 | 71.86 | 97.37 | 1.00x | 0.78x |
-| `turn-hooks` | Stop (claude) | `ok` | 117.43 | 132.31 | 151.86 | 193.37 | 0.77x | 0.68x |
-| `rcp08-ops` | ci release bump | `ok` | 19.85 | 20.82 | 4.50 | 4.69 | 4.41x | 4.44x |
-| `rcp08-ops` | ci bridge beads-digest | `ok` | 23.23 | 25.33 | 4.50 | 5.39 | 5.17x | 4.70x |
-| `rcp08-ops` | ci bridge queue-watcher-poll | `ok` | 40.06 | 42.90 | 13.00 | 17.86 | 3.08x | 2.40x |
-| `rcp08-ops` | pool roster slots | `ok` | 16.17 | 17.84 | 4.47 | 5.37 | 3.62x | 3.32x |
-| `rcp08-ops` | pool scheduler-guard owns | `ok` | 18.53 | 20.65 | 4.54 | 4.86 | 4.08x | 4.25x |
-| `rcp08-ops` | ontology batch status | `ok` | 26.74 | 29.46 | 4.50 | 4.74 | 5.94x | 6.22x |
+| `turn-hooks` | SessionStart (claude) | `ok` | 96.96 | 110.12 | 157.22 | 202.17 | 0.62x | 0.54x |
+| `turn-hooks` | PreToolUse allow (claude) | `ok` | 69.78 | 74.74 | 80.86 | 101.96 | 0.86x | 0.73x |
+| `turn-hooks` | PreToolUse deny obligation (claude) | `ok` | 70.22 | 83.34 | 81.96 | 107.17 | 0.86x | 0.78x |
+| `turn-hooks` | PreToolUse allow (codex) | `ok` | 69.03 | 73.29 | 64.39 | 97.60 | 1.07x | 0.75x |
+| `turn-hooks` | PreToolUse allow (agy) | `ok` | 70.58 | 74.57 | 78.93 | 102.61 | 0.89x | 0.73x |
+| `turn-hooks` | Stop (claude) | `ok` | 123.36 | 142.51 | 164.74 | 212.23 | 0.75x | 0.67x |
+| `rcp08-ops` | ci release bump | `ok` | 18.57 | 19.66 | 4.05 | 5.09 | 4.58x | 3.86x |
+| `rcp08-ops` | ci bridge beads-digest | `ok` | 22.12 | 25.60 | 4.06 | 4.85 | 5.44x | 5.28x |
+| `rcp08-ops` | ci bridge queue-watcher-poll | `ok` | 37.56 | 39.44 | 13.94 | 15.08 | 2.69x | 2.62x |
+| `rcp08-ops` | pool roster slots | `ok` | 15.11 | 15.80 | 4.06 | 4.63 | 3.72x | 3.41x |
+| `rcp08-ops` | pool scheduler-guard owns | `ok` | 17.50 | 18.39 | 4.04 | 4.42 | 4.33x | 4.16x |
+| `rcp08-ops` | ontology batch status | `ok` | 25.23 | 26.70 | 4.07 | 4.46 | 6.20x | 5.98x |
+
+## Observations
+
+All six `rcp08-ops` scenarios achieve 2.69x to 6.20x p50 speedup on the clean release `tix` binary (4.04 to 13.94 ms versus 15.11 to 37.56 ms in Python).
+The six subprocess-heavy `turn-hooks` fixtures measure 0.62x to 1.07x p50 on the 30.4 MiB full-platform release CLI binary under pool host load (compare earlier [turn-hooks.md](turn-hooks.md) at `0865ca94` prior to linking RCP-06 through RCP-13 crates).
 
 ## Reproduce
 

@@ -267,18 +267,13 @@ tx:phaseCiImages a tx:Capability ;
 tx:parallelPhaseChecks a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/parity.md>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/images.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/images.rs> ;
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/driver_and_ops.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/driver_and_ops.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_migration_parity_hosts.py> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/event.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/checks.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/images.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/images.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/driver_and_ops.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/driver_and_ops.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/driver_and_ops.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_migration_checks_hosts.py> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/claims.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/driver_and_ops.rs> ;
@@ -289,8 +284,7 @@ tx:parallelPhaseChecks a tx:Capability ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/convert.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/driver_and_ops.rs> ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/images.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/images.rs> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/images.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/driver_and_ops.rs> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/images.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/driver_and_ops.rs> ;
