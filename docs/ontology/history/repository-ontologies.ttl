@@ -915,8 +915,11 @@ tx:failClosedWholeQuerySecretRedaction a tx:Decision ;
 
 tx:history tx:includes tx:rcp01PythonInventoryArchitectureChange .
 
-tx:rcp01PythonInventoryArchitectureChange a tx:Change ;
-    rdfs:label "Audit Python footprint and ratify modular Rust/WASM/plugin architecture (RCP-01)" ;
+tx:rcp01PythonInventoryArchitectureChange a tx:PullRequest ;
+    tx:number 790 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/790> ;
+    rdfs:label "docs(architecture): audit Python footprint and ratify modular Rust/WASM/plugin architecture (RCP-01)" ;
     tx:workItem "plan-d2c681b2c9d46845baf36f6cb2266ee034a540a3db8a83df175d58a111fdcdd0" ;
     tx:phase "rust-cli-platform-v2" ;
     tx:follows tx:codeSearchBenchmarkTelemetryImproverChange ;
@@ -926,8 +929,13 @@ tx:rcp01PythonInventoryArchitectureChange a tx:Change ;
         tx:portableDashboardBrowserClient,
         tx:workflowPluginQualification,
         tx:workflowLeanSelectorModel ;
-    rdfs:comment "Reconcile PR #789 to merged at commit 0890262254ee75326bd3cd847255fb1b216b4a2e (2026-12-25T00:23:45Z). Inventory all 210 tracked non-QA Python files (63,463 lines) in docs/architecture/python-migration-inventory.json and docs/architecture/python-migration-inventory.md: modular-rust-crate (139), wasm-shared-crate (7), external-schema-config (0), and test-only-harness (64). Ratify the four-layer Rust/WASM/plugin architecture (including root tixology, portable server core crates/domain and crates/ticket-archive, and Layer 4 crates/native) in docs/architecture/rust-cli-platform-v2.md covering crate boundaries, dashboard-web WASM sharing, central .tixology/config.toml layout, uniform plugin traits across harnesses/clouds/sandboxes/bridges, unified configurable reviewer listener (RCP-13, plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33), Lean 4 ontology drift proofs (RCP-04/RCP-12), and migration waves RCP-01 through RCP-13. Add strengthened conformance test qa/tests/python_migration_inventory.rs and update specification and history ontologies. Awaiting PR number." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/rust-cli-platform-v2.md>,
+    rdfs:comment "Reconcile PR #789 to merged at commit 0890262254ee75326bd3cd847255fb1b216b4a2e (2026-12-25T00:23:45Z). Inventory all 210 tracked non-QA Python files (63,463 lines) in docs/architecture/python-migration-inventory.json and docs/architecture/python-migration-inventory.md: modular-rust-crate (139), wasm-shared-crate (7), external-schema-config (0), and test-only-harness (64). Ratify the four-layer Rust/WASM/plugin architecture (including root tixology, portable server core crates/domain and crates/ticket-archive, and Layer 4 crates/native) in docs/architecture/rust-cli-platform-v2.md covering crate boundaries, dashboard-web WASM sharing, central .tixology/config.toml layout, uniform plugin traits across harnesses/clouds/sandboxes/bridges, unified configurable reviewer listener (RCP-13, plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33), Lean 4 ontology drift proofs (RCP-04/RCP-12), and migration waves RCP-01 through RCP-13. Add strengthened conformance test qa/tests/python_migration_inventory.rs and update specification and history ontologies. Associate this change with open PR #790 (awaiting merge, no merge metadata recorded) covering commits be31caf3d3b780ac4990dc7a75aa172a2fb3d096, 3009df9ec0290d46ebce131cbef48c204ec2a997, and 679608ab8f8eb1c915d0811eacd341754a3c5655 (v1-v3 hardening), plus this ontology maintenance update linking PR #790." ;
+    tx:verification "Verified at commit 679608ab8f8eb1c915d0811eacd341754a3c5655: Claude Opus 5.6 auto-mode review VERDICT: APPROVE (0 findings) after v1-v3 hardening. CARGO_TARGET_DIR=/tmp/tixqueue.ZvetTdPk/target cargo test --locked --manifest-path qa/Cargo.toml --test python_migration_inventory --test repository_ontology passed (python_migration_inventory 3/3; repository_ontology 8 passed, 0 failed, 1 ignored). cargo fmt --manifest-path qa/Cargo.toml -- --check and cargo clippy --locked --manifest-path qa/Cargo.toml --all-targets -- -D warnings clean." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/790>,
+        commit:be31caf3d3b780ac4990dc7a75aa172a2fb3d096,
+        commit:3009df9ec0290d46ebce131cbef48c204ec2a997,
+        commit:679608ab8f8eb1c915d0811eacd341754a3c5655,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/rust-cli-platform-v2.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.json>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/python_migration_inventory.rs>,
