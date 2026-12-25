@@ -643,11 +643,16 @@ struct ActiveGuest {
     profile: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum UncertainCreateReason {
     /// A timed-out create whose reconcile was inconclusive; if a later retry
-    /// finds a valid matching ready guest, adopt it instead of destroying it.
-    TimeoutAdoptable,
+    /// matches the exact revision, image digest, and profile, adopt it instead
+    /// of destroying it.
+    TimeoutAdoptable {
+        revision: u64,
+        image_digest: String,
+        profile: String,
+    },
     /// A malformed ID or failed cleanup that must always be disposed.
     MustDispose,
 }
@@ -1050,12 +1055,20 @@ impl<B: LocalVmExecBackend> SandboxPlugin for LocalVmPlugin<B> {
             return Ok(replayed);
         }
 
-        if let Some(reason) = self.uncertain_creates.get(&spec.operation_id).copied() {
+        if let Some(reason) = self.uncertain_creates.get(&spec.operation_id).cloned() {
             match self.backend.reconcile_create(&spec.operation_id) {
                 Ok(Some(gid)) => {
-                    if reason == UncertainCreateReason::TimeoutAdoptable
-                        && is_valid_backend_id(&gid)
-                    {
+                    let can_adopt = matches!(
+                        &reason,
+                        UncertainCreateReason::TimeoutAdoptable {
+                            revision,
+                            image_digest,
+                            profile,
+                        } if *revision == spec.revision
+                            && *image_digest == spec.image_digest
+                            && *profile == spec.profile
+                    ) && is_valid_backend_id(&gid);
+                    if can_adopt {
                         self.uncertain_creates.remove(&spec.operation_id);
                         let handle = SandboxHandle {
                             handle_id: format!("vm-{gid}"),
@@ -1136,7 +1149,11 @@ impl<B: LocalVmExecBackend> SandboxPlugin for LocalVmPlugin<B> {
                         Ok(None) => return Err(orig_err),
                         Err(_) => {
                             let reason = if orig_err.kind == PluginErrorKind::Timeout {
-                                UncertainCreateReason::TimeoutAdoptable
+                                UncertainCreateReason::TimeoutAdoptable {
+                                    revision: spec.revision,
+                                    image_digest: spec.image_digest.clone(),
+                                    profile: spec.profile.clone(),
+                                }
                             } else {
                                 UncertainCreateReason::MustDispose
                             };

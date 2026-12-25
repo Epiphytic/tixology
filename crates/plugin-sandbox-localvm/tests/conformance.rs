@@ -909,7 +909,7 @@ fn localvm_v4_boot_timeout_retry_adoption_and_drained_orphan_reconcile() {
     //    found via op_to_guest during reconcile_create and cleaned up cleanly.
     let spec3 = SandboxSpec {
         operation_id: "v4-drain-01234567".to_owned(),
-        ..spec1
+        ..spec1.clone()
     };
     let h3 = plugin.prepare(&spec3).unwrap();
     {
@@ -927,6 +927,46 @@ fn localvm_v4_boot_timeout_retry_adoption_and_drained_orphan_reconcile() {
         Some("guest-v4-drain-01234567")
     );
     plugin.teardown(&h3).unwrap();
+    assert!(state.guests.lock().unwrap().is_empty());
+    assert_eq!(plugin.leaked_resources(), 0);
+
+    // 4. Timed-out create at revision 1, preflight advances to revision 2, retry at
+    //    revision 2 MUST dispose the revision-1 guest (NOT adopt it under revision 2).
+    let creates_before_rev_mismatch = state.create_calls.load(Ordering::SeqCst);
+    state.drop_next_create_reply.store(true, Ordering::SeqCst);
+    state.drop_next_lookup.store(true, Ordering::SeqCst);
+    let spec_rev1 = SandboxSpec {
+        operation_id: "v5-revmis-0123456".to_owned(),
+        revision: 1,
+        ..spec1.clone()
+    };
+    assert_eq!(
+        plugin.prepare(&spec_rev1).unwrap_err().code,
+        "create_outcome_unknown"
+    );
+    assert_eq!(plugin.leaked_resources(), 1);
+    plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 2,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: m.permissions.clone(),
+            config: cfg.to_plugin_config(2, m.permissions.clone()),
+        })
+        .unwrap();
+    let spec_rev2 = SandboxSpec {
+        revision: 2,
+        ..spec_rev1
+    };
+    let h_rev2 = plugin.prepare(&spec_rev2).unwrap();
+    assert_eq!(h_rev2.revision, 2);
+    assert_eq!(
+        state.create_calls.load(Ordering::SeqCst),
+        creates_before_rev_mismatch + 2,
+        "revision mismatch must dispose rev-1 guest and launch fresh rev-2 guest"
+    );
+    plugin.teardown(&h_rev2).unwrap();
     assert!(state.guests.lock().unwrap().is_empty());
     assert_eq!(plugin.leaked_resources(), 0);
 }
