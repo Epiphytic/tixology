@@ -1,6 +1,7 @@
 mod agent_knowledge_cases;
 mod budget;
 mod model;
+mod ontology_drift;
 mod qualification;
 mod quality_cases;
 mod ratchet;
@@ -10,13 +11,84 @@ use std::{
     error::Error,
     fs::{self, File},
     io::{self, Read},
-    path::Path,
+    path::{Path, PathBuf},
     process::ExitCode,
 };
 use tixology_workflow::{MAX_SOURCE_BYTES, Package, ValidationError};
 
+fn usage() -> io::Error {
+    io::Error::other(
+        "usage: workflow-lean PACKAGE.ttl NEW_OUTPUT_DIR\n       \
+         workflow-lean {qualify,verify-qualification} PACKAGE.ttl OUTPUT_DIR --lean ABSOLUTE_LEAN\n       \
+         workflow-lean {verify-quality,verify-budget,verify-ratchet,verify-agent-knowledge,verify-graph-safety} --lean ABSOLUTE_LEAN\n       \
+         workflow-lean export-ontology-drift [--repo REPO_ROOT] [--require-plugin-skills] [--require-enabled-registered] --out NEW_OUTPUT_DIR\n       \
+         workflow-lean verify-ontology-drift [--repo REPO_ROOT] [--require-plugin-skills] [--require-enabled-registered] --lean ABSOLUTE_LEAN",
+    )
+}
+
+fn parse_drift_args(
+    args: &[std::ffi::OsString],
+    require_lean: bool,
+) -> io::Result<(PathBuf, ontology_drift::DriftPolicy, Option<PathBuf>)> {
+    let mut repo_root = PathBuf::from(".");
+    let mut policy = ontology_drift::DriftPolicy::default();
+    let mut target: Option<PathBuf> = None;
+    let mut idx = 0;
+    while idx < args.len() {
+        let flag = args[idx].to_str().ok_or_else(usage)?;
+        match flag {
+            "--repo" => {
+                idx += 1;
+                let value = args.get(idx).ok_or_else(usage)?;
+                repo_root = PathBuf::from(value);
+            }
+            "--require-plugin-skills" => {
+                policy.require_plugin_skills = true;
+            }
+            "--require-enabled-registered" => {
+                policy.require_enabled_plugins_registered = true;
+            }
+            "--lean" if require_lean => {
+                idx += 1;
+                let value = args.get(idx).ok_or_else(usage)?;
+                target = Some(PathBuf::from(value));
+            }
+            "--out" if !require_lean => {
+                idx += 1;
+                let value = args.get(idx).ok_or_else(usage)?;
+                target = Some(PathBuf::from(value));
+            }
+            _ => return Err(usage()),
+        }
+        idx += 1;
+    }
+    if target.is_none() {
+        return Err(usage());
+    }
+    Ok((repo_root, policy, target))
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
+    if let Some(first) = arguments.first().and_then(|s| s.to_str()) {
+        if first == "export-ontology-drift" {
+            let (repo_root, policy, out) = parse_drift_args(&arguments[1..], false)?;
+            let bundle = ontology_drift::render_bundle(&repo_root, policy)?;
+            ontology_drift::write_bundle(&bundle, out.as_deref().unwrap())?;
+            for warning in &bundle.warnings {
+                eprintln!("warning: {warning}");
+            }
+            return Ok(());
+        }
+        if first == "verify-ontology-drift" {
+            let (repo_root, policy, lean) = parse_drift_args(&arguments[1..], true)?;
+            return Ok(qualification::verify_ontology_drift(
+                &repo_root,
+                policy,
+                lean.as_deref().unwrap(),
+            )?);
+        }
+    }
     if let [mode, option, lean] = arguments.as_slice()
         && option == "--lean"
     {
@@ -40,14 +112,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         {
             (input, output, Some((lean, mode == "verify-qualification")))
         }
-        _ => {
-            return Err(io::Error::other(
-                "usage: workflow-lean PACKAGE.ttl NEW_OUTPUT_DIR\n       \
-                 workflow-lean {qualify,verify-qualification} PACKAGE.ttl OUTPUT_DIR --lean ABSOLUTE_LEAN\n       \
-                 workflow-lean {verify-quality,verify-budget,verify-ratchet,verify-agent-knowledge,verify-graph-safety} --lean ABSOLUTE_LEAN",
-            )
-            .into());
-        }
+        _ => return Err(usage().into()),
     };
     let mut source = String::new();
     File::open(input)?

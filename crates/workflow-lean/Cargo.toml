@@ -10,6 +10,12 @@ path = "src/main.rs"
 
 [dependencies]
 tixology-workflow = { path = "../workflow", features = ["workflow-role-preview", "lean-model"] }
+tixology-config-core = { path = "../config-core", features = ["native"] }
+tixology-plugin-sdk = { path = "../plugin-sdk", features = ["native"] }
+oxrdf = "0.3"
+oxttl = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 sha2 = "0.10"
 
 # Qualification hashes the complete Lean distribution lib tree.

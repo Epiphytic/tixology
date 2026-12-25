@@ -22,6 +22,22 @@ const QUALITY_THEOREMS: &[&str] = &[
     "improvementNeedsComparison",
     "absoluteAlternativeWithoutComparison",
 ];
+const ONTOLOGY_DRIFT: &[u8] = include_bytes!("../lean/OntologyDrift.lean");
+const ONTOLOGY_DRIFT_PROOF: &[u8] = include_bytes!("../lean/OntologyDriftProof.lean");
+const ONTOLOGY_DRIFT_THEOREMS: &[&str] = &[
+    "diagnoseEmptyIffCheckTrue",
+    "missingDeclaredSkillFailsGate",
+    "enforcedSkillPolicyRejectsMissingSkill",
+    "phasedSkillPolicyPermitsUndeclaredSkill",
+    "mismatchedConfigFieldFailsGate",
+    "unregisteredHookEventFailsGate",
+    "unregisteredPluginCapabilityFailsGate",
+    "unregisteredLinkedCapabilitySymbolFailsGate",
+    "schemaParityMismatchFailsGate",
+    "stricterPolicyMonotone",
+];
+const ONTOLOGY_DRIFT_CERT_THEOREMS: &[&str] =
+    &["repositorySnapshotVerified", "repositoryDiagnosticsEmpty"];
 const TOOLCHAIN: &str = include_str!("../lean/lean-toolchain");
 const LEAN_VERSION: &str = "4.36.0";
 const LEAN_COMMIT: &str = "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9";
@@ -224,6 +240,114 @@ pub fn verify_agent_knowledge(lean: &Path) -> io::Result<()> {
         ));
     }
     println!("Agent knowledge proofs and {count} shared vectors verified.");
+    Ok(())
+}
+
+pub fn verify_ontology_drift(
+    repo_root: &Path,
+    policy: crate::ontology_drift::DriftPolicy,
+    lean: &Path,
+) -> io::Result<()> {
+    let toolchain = Toolchain::open(lean)?;
+    let identity = toolchain.identity()?;
+    let dir = PrivateDirectory::create()?;
+    let cwd = &dir.0;
+    toolchain.check_version(cwd)?;
+
+    for (module, source) in [
+        ("OntologyDrift", ONTOLOGY_DRIFT),
+        ("OntologyDriftProof", ONTOLOGY_DRIFT_PROOF),
+    ] {
+        check_frozen_source(source)?;
+        let stdout = toolchain.compile(cwd, module, source)?;
+        if module == "OntologyDriftProof" {
+            check_axiom_reports(&stdout, "Tixology.OntologyDrift", ONTOLOGY_DRIFT_THEOREMS)?;
+        }
+    }
+    toolchain.execute(
+        &toolchain.checker,
+        cwd,
+        &["--fresh", "OntologyDriftProof"],
+        "ontology drift proof kernel replay",
+    )?;
+
+    let bundle = crate::ontology_drift::render_bundle(repo_root, policy)?;
+    toolchain.compile(cwd, "GeneratedDrift", bundle.lean.as_bytes())?;
+
+    let certificate = r#"import OntologyDrift
+import OntologyDriftProof
+import GeneratedDrift
+
+namespace Tixology.OntologyDrift.Certificate
+
+set_option maxRecDepth 8192
+set_option maxHeartbeats 1200000
+
+theorem repositorySnapshotVerified :
+    checkSnapshot Generated.policy Generated.snapshot = true := by decide
+
+theorem repositoryDiagnosticsEmpty :
+    diagnoseSnapshot Generated.policy Generated.snapshot = [] := by
+  have hEmpty : (diagnoseSnapshot Generated.policy Generated.snapshot).isEmpty = true := by
+    rw [diagnoseEmptyIffCheckTrue, repositorySnapshotVerified]
+  exact List.isEmpty_iff.mp hEmpty
+
+#print axioms repositorySnapshotVerified
+#print axioms repositoryDiagnosticsEmpty
+
+end Tixology.OntologyDrift.Certificate
+"#;
+
+    let cert_result = toolchain
+        .compile(cwd, "DriftCertificate", certificate.as_bytes())
+        .and_then(|stdout| {
+            check_axiom_reports(
+                &stdout,
+                "Tixology.OntologyDrift.Certificate",
+                ONTOLOGY_DRIFT_CERT_THEOREMS,
+            )?;
+            toolchain.execute(
+                &toolchain.checker,
+                cwd,
+                &["--fresh", "DriftCertificate"],
+                "ontology drift certificate kernel replay",
+            )
+        });
+
+    if toolchain.identity()? != identity {
+        return Err(io::Error::other(
+            "Lean toolchain changed during ontology drift qualification",
+        ));
+    }
+
+    if !bundle.diagnostics.is_empty() || cert_result.is_err() {
+        let mut msg = String::from("ontology drift verification failed");
+        if !bundle.diagnostics.is_empty() {
+            msg.push_str("\nRust diagnostics:");
+            for d in &bundle.diagnostics {
+                msg.push_str(&format!("\n  [{}] {}: {}", d.code, d.subject, d.detail));
+            }
+        }
+        if let Err(err) = cert_result {
+            msg.push_str(&format!("\nLean kernel: {err}"));
+        }
+        return Err(io::Error::other(msg));
+    }
+
+    for warning in &bundle.warnings {
+        eprintln!("warning: {warning}");
+    }
+    println!(
+        "Ontology drift proofs ({} theorems) and repository snapshot verified ({} capabilities, {} tracked, {} plugins, {} hook events, {} harness mappings, {} agent-turn skills, {} code links).",
+        ONTOLOGY_DRIFT_THEOREMS.len(),
+        bundle.snapshot.ontology.capability_count,
+        bundle.snapshot.capabilities.len(),
+        bundle.snapshot.plugins.len(),
+        bundle.snapshot.hooks.len(),
+        bundle.snapshot.harness_mappings.len(),
+        bundle.snapshot.agent_turn_skills.len(),
+        bundle.snapshot.code_links.len(),
+    );
     Ok(())
 }
 

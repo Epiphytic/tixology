@@ -131,11 +131,12 @@ esac
         representative_documents = [
             ".github/scripts/test_workflows.py", "Makefile", "qa/composable_trial.py",
             "qa/test_assignment_inventory.py", "crates/workflow/operating-inventory.md",
-            "docs/ontology/specification/workflows.ttl",
         ]
         self.assertEqual(select(representative_documents), {"rust": "", "release": "true", "plugin": "false"})
+        self.assertEqual(select(["docs/ontology/specification/workflows.ttl"]),
+                         {"rust": "crates/workflow-lean/Cargo.toml", "release": "false", "plugin": "false"})
         self.assertEqual(select(["integrations/agent-turn/hooks/hooks.json"]),
-                         {"rust": "", "release": "false", "plugin": "true"})
+                         {"rust": "crates/workflow-lean/Cargo.toml", "release": "false", "plugin": "true"})
         self.assertEqual(select(["crates/cli/src/main.rs", "qa/tests/cli.rs", "crates/worker/src/lib.rs",
                                  "crates/cli/Cargo.lock", "crates/workflow/packages/test.ttl"])["rust"],
                          "crates/cli/Cargo.toml crates/worker/Cargo.toml crates/workflow/Cargo.toml qa/Cargo.toml")
@@ -148,6 +149,31 @@ esac
         self.assertEqual(rust_command("Cargo.toml"),
                          ["cargo", "check", "--locked", "--manifest-path", "Cargo.toml",
                           "--all-targets", "--features", "rdf"])
+
+    def test_pr_smoke_selects_ontology_drift_gate_without_lean_binary(self):
+        for path in (
+            "crates/workflow-lean/lean/OntologyDrift.lean",
+            "plugins/_template/plugin.toml",
+            ".tixology/config.toml",
+            "docs/ontology/code-links.json",
+            "schemas/central-config/v1/schema.json",
+            "schemas/plugin-manifest/v1/schema.json",
+            "integrations/agent-turn/hooks.json",
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(triggers_pr(path))
+                self.assertIn("crates/workflow-lean/Cargo.toml", select([path])["rust"].split())
+        for crate in ("config-core", "plugin-sdk"):
+            with self.subTest(crate=crate):
+                self.assertEqual(
+                    select([f"crates/{crate}/src/lib.rs"])["rust"].split(),
+                    [f"crates/{crate}/Cargo.toml", "crates/workflow-lean/Cargo.toml"],
+                )
+        steps = workflow("phase-checks.yml")["jobs"]["smoke"]["steps"]
+        drift = next(step for step in steps if step.get("name") == "Check ontology-to-code drift IR without Lean")
+        self.assertEqual(drift["if"], "contains(steps.changed.outputs.rust, 'crates/workflow-lean/Cargo.toml')")
+        self.assertEqual(drift["env"].get("CARGO_TARGET_DIR"), "${{ runner.temp }}/pr-smoke-target")
+        self.assertIn("cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflow-lean", drift["run"])
 
     def test_conformance_runs_two_host_gate_recovery_on_each_runtime(self):
         for host in ("native", "worker"):

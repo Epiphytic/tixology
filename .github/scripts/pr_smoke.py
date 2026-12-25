@@ -15,6 +15,8 @@ PROVIDER_INPUTS = {
     "agent-cloud", "agent-kubernetes", "agent-localvm", "agent-terraform",
     "agent-provider", "identity",
 }
+ONTOLOGY_DRIFT_SUITE = "crates/workflow-lean/Cargo.toml"
+ONTOLOGY_DRIFT_CRATES = {"config-core", "plugin-sdk"}
 PLUGIN_TESTS = {
     "qa/agent_turn.py", "qa/test_phased_worker.py", "qa/test_stop_supervisor.py",
     "qa/test_host_lifecycle.py", "qa/native_host_lifecycle.py", "qa/host_lifecycle_service.py",
@@ -49,6 +51,13 @@ def select(paths):
             crates.add(f"crates/{crate}/Cargo.toml")
             if crate in PROVIDER_INPUTS:
                 crates.add(PROVIDER_SUITE)
+            if crate in ONTOLOGY_DRIFT_CRATES:
+                crates.add(ONTOLOGY_DRIFT_SUITE)
+        if (path.startswith(("crates/workflow-lean/lean/", "schemas/", "plugins/", "integrations/agent-turn/hooks/"))
+                or (path.startswith("integrations/agent-turn/skills/") and path.endswith("/SKILL.md"))
+                or (path.startswith("docs/ontology/") and (path.endswith(".ttl") or path == "docs/ontology/code-links.json"))
+                or path in {".tixology/config.toml", "integrations/agent-turn/hooks.json"}):
+            crates.add(ONTOLOGY_DRIFT_SUITE)
 
     release = any(path.startswith(".github/")
                   or path == "integrations/agent-turn/skills/devcontainer-setup/assets/Dockerfile"

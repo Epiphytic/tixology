@@ -194,3 +194,56 @@ cargo run --locked --manifest-path crates/workflow-lean/Cargo.toml -- \
 
 See the [graph safety qualification](../../docs/workflow/graph-solvability.md#graph-safety-qualification)
 for the proof scope, Rust oracle checks, and host fixtures.
+
+## Verify ontology-to-code drift
+
+`workflow-lean` checks alignment across the repository ontology
+(`docs/ontology/`), central and plugin schemas (`schemas/`), plugin manifests
+and skills (`plugins/`), hook manifests (`integrations/agent-turn/`), and Rust
+registries.
+
+Export the deterministic Lean IR snapshot without running Lean.
+
+```sh
+cargo run --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflow-lean -- \
+  export-ontology-drift --repo . --out /path/to/new-directory
+```
+
+The command writes `GeneratedDrift.lean` and `drift-manifest.json`.
+It contains no timestamps or host paths.
+Run the full Lean 4.36.0 proof and kernel replay with the pinned compiler.
+
+```sh
+cargo run --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflow-lean -- \
+  verify-ontology-drift --repo . --lean /absolute/path/to/bin/lean
+```
+
+Add `--require-plugin-skills` to reject non-template plugins that do not declare
+a present `SKILL.md`.
+Without that flag, undeclared plugin skills emit warnings during the phased
+rollout before `RCP-10` ships concrete plugin skills.
+A declared `skill_path` whose file is missing always fails.
+Add `--require-enabled-registered` to reject enabled plugin IDs in
+`.tixology/config.toml` that are not registered under `plugins/`.
+
+The frozen proof module [OntologyDriftProof.lean](lean/OntologyDriftProof.lean)
+proves 10 theorems over [OntologyDrift.lean](lean/OntologyDrift.lean) and
+replays them in `leanchecker --fresh`:
+
+- `diagnoseEmptyIffCheckTrue`
+- `missingDeclaredSkillFailsGate`
+- `enforcedSkillPolicyRejectsMissingSkill`
+- `phasedSkillPolicyPermitsUndeclaredSkill`
+- `mismatchedConfigFieldFailsGate`
+- `unregisteredHookEventFailsGate`
+- `unregisteredPluginCapabilityFailsGate`
+- `unregisteredLinkedCapabilitySymbolFailsGate`
+- `schemaParityMismatchFailsGate`
+- `stricterPolicyMonotone`
+
+Pull request checks run the Rust drift IR tests without Lean on ARM64 via
+`.github/workflows/phase-checks.yml` when Lean models, schemas, plugins,
+ontologies, hooks, `.tixology/config.toml`, `config-core`, or `plugin-sdk`
+change.
+Main-branch CI runs the full `crates/workflow-lean` suite with the pinned Lean
+compiler on the `lean` matrix job.
