@@ -382,8 +382,9 @@ pub fn validate_config_with_externals(
         }
     }
 
-    for (name, profile) in &config.agents.profiles {
-        let base = format!("agents.profiles.{name}");
+    for (idx, (name, profile)) in config.agents.profiles.iter().enumerate() {
+        let safe_name = crate::validate::redact_key_name(name, idx);
+        let base = format!("agents.profiles.{safe_name}");
         if let Some(ref preset_name) = profile.preset {
             let in_inline = config.agents.presets.contains_key(preset_name);
             let in_ext = profiles.is_some_and(|ext| ext.model_presets.contains_key(preset_name));

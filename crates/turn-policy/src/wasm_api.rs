@@ -14,7 +14,7 @@ use crate::{
         LedgerState, PolicyCheckResult, evaluate_tool_check, resolve_hook_event,
         validate_policy_response,
     },
-    role_guidance::{RoleGuidanceInput, next_information},
+    role_guidance::{RoleGuidanceInput, WorkflowRole, next_information},
     tool_access::{ToolAccess, classify_tool_event, normalize_pure_paths},
 };
 
@@ -249,6 +249,20 @@ pub fn classify_tool_access_json(raw: &str) -> String {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoleGuidanceRequest {
+    role: String,
+    #[serde(default)]
+    task: Option<String>,
+    #[serde(default)]
+    proposal: Option<String>,
+    #[serde(default)]
+    ontology: Option<(String, String)>,
+    #[serde(default)]
+    review_turn: Option<String>,
+}
+
 #[derive(Serialize)]
 struct RoleGuidanceResponse {
     guidance: String,
@@ -256,8 +270,15 @@ struct RoleGuidanceResponse {
 
 pub fn project_role_guidance_json(raw: &str) -> String {
     let result = (|| -> Result<RoleGuidanceResponse, TurnPolicyError> {
-        let req: RoleGuidanceInput = parse_request(raw)?;
-        let guidance = next_information(&req)?;
+        let req: RoleGuidanceRequest = parse_request(raw)?;
+        let role = WorkflowRole::parse(&req.role)?;
+        let guidance = next_information(&RoleGuidanceInput {
+            role,
+            task: req.task,
+            proposal: req.proposal,
+            ontology: req.ontology,
+            review_turn: req.review_turn,
+        })?;
         Ok(RoleGuidanceResponse { guidance })
     })();
     match result {

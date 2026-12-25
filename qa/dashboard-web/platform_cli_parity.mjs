@@ -52,8 +52,12 @@ await platform.default({ module_or_path: readFileSync(join(assets, "platform_bg.
 
 const scratch = mkdtempSync(join(tmpdir(), "tix-platform-parity-"));
 const checks = [];
+const wasmOnlyChecks = [];
 function passed(name) {
     checks.push(name);
+}
+function passedWasmOnly(name) {
+    wasmOnlyChecks.push(name);
 }
 
 try {
@@ -239,6 +243,28 @@ try {
         assert.deepEqual(wasmMissing.error, JSON.parse(cliMissing.stdout).error);
 
         const canary = "ghp_CANARY_PLUGIN_STARTUP_112233";
+        const badCentralToml = [
+            "schema_version = 1",
+            "[agents]",
+            'default_harness = "bogus"',
+            "[plugins]",
+            `enabled = ["${canary}"]`,
+        ].join("\n");
+        const badCentralPath = join(scratch, "bad-plugin-central.toml");
+        writeFileSync(badCentralPath, badCentralToml, { mode: 0o600 });
+        const cliBadCentral = runTix(tix, [
+            "plugin", "validate",
+            "--config", badCentralPath,
+            "--no-overlay",
+            "--platform", "macos",
+            "--require-enabled",
+            "--json",
+        ], { cwd: repoRoot });
+        assert.equal(cliBadCentral.status, 2);
+        assert.ok(!cliBadCentral.stdout.includes(canary), "CLI plugin startup leaked secret canary");
+        const cliBadCentralJson = JSON.parse(cliBadCentral.stdout);
+        assert.equal(cliBadCentralJson.ok, false);
+
         const badCentral = structuredClone(centralConfig);
         badCentral.agents.default_harness = "bogus";
         badCentral.plugins.enabled = [canary];
@@ -251,6 +277,7 @@ try {
         const wasmBad = JSON.parse(wasmBadRaw);
         assert.equal(wasmBad.ok, false);
         assert.equal(wasmBad.error.code, "invalid_central_config");
+        assert.deepEqual(wasmBad.error.diagnostics, cliBadCentralJson.error.diagnostics);
         passed("plugin.validate.startup_and_refusals");
     }
 
@@ -299,6 +326,7 @@ try {
         assert.notEqual(cliBad.status, 0);
         const wasmBad = JSON.parse(platform.verify_execution_brief(JSON.stringify({ envelope, project: "p", ticket: "other", generation, revision: 1 })));
         assert.equal(wasmBad.ok, false);
+        assert.equal(wasmBad.error.message, cliBad.stderr.trim());
         passed("turn.verify_brief.valid_and_tampered");
     }
 
@@ -320,6 +348,7 @@ try {
         assert.equal(cliBadRole.status, 2);
         const wasmBadRole = JSON.parse(platform.project_role_guidance(JSON.stringify({ role: "invalid-role" })));
         assert.equal(wasmBadRole.ok, false);
+        assert.equal(wasmBadRole.error.message, cliBadRole.stderr.trim());
         passed("turn.role_guidance.four_roles_and_error");
     }
 
@@ -409,10 +438,13 @@ try {
             assert.equal(resp.ok, false);
             assert.equal(resp.error.code, "payload_too_large");
         }
-        passed("turn.policy_access_hooks_and_64kib_limits");
+        passedWasmOnly("turn.policy_access_hooks_and_64kib_limits");
     }
 
-    console.log(`CLI-vs-WASM parity passed (${checks.length}/13): ${checks.join(", ")}`);
+    console.log(
+        `CLI-vs-WASM parity passed (${checks.length}/12): ${checks.join(", ")}; `
+        + `WASM-only checks passed (${wasmOnlyChecks.length}): ${wasmOnlyChecks.join(", ")}`
+    );
 } finally {
     rmSync(scratch, { recursive: true, force: true });
 }

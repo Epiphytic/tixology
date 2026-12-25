@@ -125,3 +125,53 @@ fn wasm_envelopes_enforce_64kib_and_round_trip() {
     assert_eq!(eval_resp["ok"], true);
     assert_eq!(eval_resp["data"]["output"], json!({}));
 }
+
+#[test]
+fn unknown_harness_errors_do_not_echo_raw_harness_id() {
+    use tixology_turn_policy::{
+        default_harness_mapping_json,
+        wasm_api::{classify_tool_access_json, resolve_hook_event_json},
+    };
+
+    let canary = "sk-CANARY_HARNESS_ID_987654";
+    let direct = default_harness_mapping_json(canary).unwrap_err();
+    assert_eq!(direct.code, "unknown_harness");
+    assert!(
+        !direct.message.contains(canary),
+        "raw harness_id leaked: {}",
+        direct.message
+    );
+
+    let hook_resp = resolve_hook_event_json(
+        &json!({ "harness_id": canary, "event": { "hook_event_name": "Stop" } }).to_string(),
+    );
+    assert!(
+        !hook_resp.contains(canary),
+        "raw harness_id leaked from resolve_hook_event: {hook_resp}"
+    );
+
+    let tool_resp = classify_tool_access_json(
+        &json!({
+            "harness_id": canary,
+            "cwd": "workspace",
+            "event": { "tool_name": "Edit", "tool_input": { "file_path": "src/a.rs" } }
+        })
+        .to_string(),
+    );
+    assert!(
+        !tool_resp.contains(canary),
+        "raw harness_id leaked from classify_tool_access: {tool_resp}"
+    );
+}
+
+#[test]
+fn project_role_guidance_returns_unknown_workflow_role_error() {
+    use tixology_turn_policy::wasm_api::project_role_guidance_json;
+    let resp: Value = serde_json::from_str(&project_role_guidance_json(
+        &json!({ "role": "invalid-role" }).to_string(),
+    ))
+    .unwrap();
+    assert_eq!(resp["ok"], false);
+    assert_eq!(resp["error"]["code"], "invalid_role");
+    assert_eq!(resp["error"]["message"], "unknown workflow role");
+}

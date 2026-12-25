@@ -389,6 +389,54 @@ fn write_budget_alerts_suppression_and_dashboard_bundling() {
     let bundled = bundle_dashboard_files(tmp.path(), "function serve() { return null; }").unwrap();
     assert!(bundled.contains("\"/dashboard/\""));
     assert!(bundled.contains("\"/dashboard/auth_bg.wasm\""));
+    assert!(bundled.contains("\"/dashboard/platform.mjs\""));
+    assert!(bundled.contains("\"/dashboard/platform.js\""));
+    assert!(bundled.contains("\"/dashboard/platform_bg.wasm\""));
+}
+
+#[test]
+fn dashboard_files_match_python_bundler() {
+    let py_path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/cloudflare/bundle_dashboard.py");
+    let source = fs::read_to_string(&py_path).expect("read deploy/cloudflare/bundle_dashboard.py");
+    let after_marker = source
+        .split_once("FILES = {")
+        .expect("FILES dict in bundle_dashboard.py")
+        .1;
+    let dict_body = after_marker
+        .split_once("\n}")
+        .expect("closing brace for FILES dict")
+        .0;
+    let json_like = format!("{{{dict_body}\n}}")
+        .replace(",\n}", "\n}")
+        .replace(",]", "]");
+    let py_files: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(&json_like).expect("parse FILES dict as JSON");
+    let py_entries: BTreeMap<String, Vec<String>> = py_files
+        .into_iter()
+        .map(|(mime, names)| {
+            let list = names
+                .as_array()
+                .expect("FILES values must be arrays")
+                .iter()
+                .map(|v| v.as_str().expect("asset name must be string").to_owned())
+                .collect();
+            (mime, list)
+        })
+        .collect();
+    let rust_entries: BTreeMap<String, Vec<String>> = DASHBOARD_FILES
+        .iter()
+        .map(|(mime, names)| {
+            (
+                (*mime).to_owned(),
+                names.iter().map(|n| (*n).to_owned()).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rust_entries, py_entries,
+        "DASHBOARD_FILES drifted from deploy/cloudflare/bundle_dashboard.py FILES"
+    );
 }
 
 #[test]

@@ -23,6 +23,7 @@ li code { display: block; overflow-wrap: anywhere; }
 #ontology select { font: inherit; padding: 0.25rem; }
 
 #platform { border-top: 1px solid currentColor; margin-top: 1.5rem; padding-top: 0.75rem; }
+#platform [hidden] { display: none; }
 #platform select, #platform textarea { display: block; width: 100%; max-width: 100%; box-sizing: border-box; font: inherit; padding: 0.35rem; }
 #platform textarea { font-family: ui-monospace, monospace; font-size: 0.9rem; }
 #platform pre { overflow-x: auto; max-height: 20rem; padding: 0.5rem; border: 1px solid currentColor; font-size: 0.85rem; }

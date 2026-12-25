@@ -105,6 +105,20 @@ try {
                 .some(entry => entry.name.endsWith("/platform_bg.wasm"));
             check(!loadedBefore, "platform_bg.wasm loaded before interaction");
             panel.open = true;
+            const isHidden = id => getComputedStyle(find(id).closest("label")).display === "none";
+            check(!isHidden("platform-input"), "platform input should be visible initially");
+            check(isHidden("platform-overlay"), "platform overlay should be hidden initially");
+            check(isHidden("platform-overrides"), "platform overrides should be hidden initially");
+            find("platform-op").value = "project_central_config";
+            find("platform-op").dispatchEvent(new Event("change"));
+            check(!isHidden("platform-input"), "platform input should be visible for project_central_config");
+            check(!isHidden("platform-overlay"), "platform overlay should be visible for project_central_config");
+            check(!isHidden("platform-overrides"), "platform overrides should be visible for project_central_config");
+            find("platform-op").value = "central_config_schema";
+            find("platform-op").dispatchEvent(new Event("change"));
+            check(isHidden("platform-input"), "platform input should be hidden for central_config_schema");
+            check(isHidden("platform-overlay"), "platform overlay should be hidden for central_config_schema");
+            check(isHidden("platform-overrides"), "platform overrides should be hidden for central_config_schema");
             const runOp = async (op, payload) => {
                 find("platform-op").value = op;
                 find("platform-op").dispatchEvent(new Event("change"));

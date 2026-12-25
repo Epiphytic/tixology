@@ -774,3 +774,81 @@ fn resolves_inline_and_external_profiles_and_presets() {
     assert!(bad.iter().any(|d| d.code == "unknown_cloud_profile"));
     assert!(bad.iter().any(|d| d.code == "unknown_sandbox_profile"));
 }
+
+#[test]
+fn redacts_secret_shaped_profile_and_preset_names_in_diagnostics() {
+    let canary_profile = "sk-CANARY_PROFILE_NAME_123456";
+    let canary_preset = "ghp_CANARY_PRESET_NAME_654321";
+    let toml = format!(
+        r#"
+schema_version = 1
+[agents.profiles."{canary_profile}"]
+harness = "bogus"
+model = "default"
+orchestrator = "local"
+[agents.presets."{canary_preset}"]
+harness = "bogus"
+model = "default"
+[clouds.gcp.profiles."{canary_profile}"]
+project_id = "BAD"
+"#
+    );
+    let err = resolve_central_config(Some(&toml), None, &CliOverrides::default())
+        .expect_err("invalid config should return validation error");
+    assert!(has_errors(&err.diagnostics));
+    let rendered = serde_json::to_string(&err.diagnostics).unwrap();
+    assert!(
+        !rendered.contains(canary_profile),
+        "secret-shaped profile name leaked into diagnostics: {rendered}"
+    );
+    assert!(
+        !rendered.contains(canary_preset),
+        "secret-shaped preset name leaked into diagnostics: {rendered}"
+    );
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.path == "agents.profiles.<redacted[0]>.harness"),
+        "expected redacted agents.profiles path in diagnostics: {rendered}"
+    );
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.path == "agents.presets.<redacted[0]>.harness"),
+        "expected redacted agents.presets path in diagnostics: {rendered}"
+    );
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.path == "clouds.gcp.profiles.<redacted[0]>.project_id"),
+        "expected redacted clouds.gcp.profiles path in diagnostics: {rendered}"
+    );
+
+    let mut cfg = tixology_config_core::CentralConfig::default();
+    cfg.agents.profiles.insert(
+        canary_profile.to_owned(),
+        tixology_config_core::AgentProfile {
+            harness: "codex".into(),
+            model: "default".into(),
+            args: vec![],
+            orchestrator: "local".into(),
+            count: None,
+            placement: None,
+            cloud_profile: None,
+            sandbox_profile: None,
+            preset: Some("missing-preset".into()),
+        },
+    );
+    let ext_diags = validate_config_with_externals(&cfg, None, &[]);
+    let ext_rendered = serde_json::to_string(&ext_diags).unwrap();
+    assert!(
+        !ext_rendered.contains(canary_profile),
+        "secret-shaped profile name leaked into external diagnostics: {ext_rendered}"
+    );
+    assert!(
+        ext_diags
+            .iter()
+            .any(|d| d.path == "agents.profiles.<redacted[0]>.preset"),
+        "expected redacted path in external diagnostics: {ext_rendered}"
+    );
+}
