@@ -2008,7 +2008,9 @@ tx:history tx:includes tx:pcr05CiMigrationDriversChange .
 
 tx:pcr05CiMigrationDriversChange a tx:PullRequest ;
     tx:number 809 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:397ebd0257eccbea542724144be65d78fe70f0db ;
+    tx:mergedAt "2026-12-25T14:54:13Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/809> ;
     rdfs:label "feat(ci-ops): complete migration drivers and retire 17 Python scripts (pcr-05)" ;
     tx:workItem "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/" ;
@@ -2052,3 +2054,41 @@ tx:retainContainerGuestAndLoopbackQaScripts a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/schemas/ci-migration/v1/prepare-profile.json>,
         <https://github.com/Epiphytic/tixology/blob/main/schemas/ci-migration/v1/publish-profile.json>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.json> .
+
+tx:history tx:includes tx:aaf02ReviewFixAgentChange .
+
+tx:aaf02ReviewFixAgentChange a tx:Change ;
+    rdfs:label "feat(ci-ops): implement configurable Review-Fix listener, PR/ontology prep, and Integrator handoff (AAF-02)" ;
+    tx:workItem "plan-0d08885dd38264cafc15a071e1a283223302ad46ed30d5facfa852781f79a4df" ;
+    tx:phase "autonomous-agent-fleet-v2" ;
+    tx:follows tx:aaf01FleetArchitectureChange ;
+    tx:affects tx:reviewFixAgentListener,
+        tx:autonomousAgentFleetArchitecture,
+        tx:centralConfigurationSchema,
+        tx:unifiedReviewListener,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #807 (AAF-01) as merged at commit 1da8632d71c25a79edab6641c6ce429e97bb2c6d (2026-12-25T14:23:25Z) with zero other open PR entries remaining in docs/ontology/history/*.ttl. Implement the AAF-02 Review-Fix agent across crates/config-core, schemas/central-config/v1/schema.json, .tixology/config.toml, crates/agentd/src/review_fix.rs, crates/ci-ops/src/{error,review_fix}.rs, and crates/cli/src/ci_ops_cmd.rs with zero Cargo.toml/Cargo.lock changes and no edits to docs/architecture/autonomous-agent-fleet-v2.md. Enforce distinct BIP-340 signers, AAF-01 Section 3.3 grant ceiling (task READ|CLAIM only, /spec/repository/ READ|SUGGEST only, /history/repository/ READ only — never history SUGGEST, WRITE, APPROVE, APPEND, or SECRETS_MANAGE), sole ownership of changes_requested and acceptance_invalidated requeues (with or without builder_feedback), crash-safe bounded retries and replay idempotency, immediate worktree cleanup on all paths, non-empty required CI gating, and explicit IntegratorMergeHandoff routing final squash-merge to Detached-Review Integrator (never self-approves or self-merges). Add unit, integration, real-Git worktree, and live SQLite domain conformance tests." ;
+    tx:verification "cargo fmt --check passed across config-core, agentd, ci-ops, cli, and qa. cargo clippy --locked -- -D warnings passed on config-core (--all-targets), agentd (--all-targets), ci-ops (--all-targets), cli (--lib --no-deps), and qa (--test review_fix_agent_boundary --test autonomous_agent_fleet_architecture). cargo test --locked --manifest-path crates/config-core/Cargo.toml passed (2/2 unit, 16/16 validation, 5/5 WASM parity). cargo test --locked --manifest-path crates/agentd/Cargo.toml passed (26 passed / 4 ignored lib, 9/9 ci_listener, 2/2 ci_review, 1/1 ci_review_supervision, 7/7 lifecycle_cli, 7/7 local, 8/8 recovery, 3/3 review_fix). crates/ci-ops tests passed: review_fix_listener 6/6, bridge_conformance 5/5, convert_parity 10/10, driver_and_ops 2/2, pcr01_release_prepare 4/4, pcr01_release_publish 4/4, pcr01_shadow_gate 5/5, lib 1/1 (2 pre-existing unrelated env failures noted: pcr01_migration missing Python yaml module for convert.py, review_listener_v2_regressions opencode --version probe blocked in sandbox; other 2/3 review_listener tests passed with GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1). cargo test --locked --manifest-path crates/cli/Cargo.toml --lib ci_ops_cmd passed 15/15. Live SQLite qa/tests/review_fix_agent_boundary passed 1/1 against disposable native server via qa/run.py::native. qa tests passed: autonomous_agent_fleet_architecture 2/2, python_migration_inventory 3/3, repository_ontology 8 passed / 1 ignored. Strict Lean 4.36.0 workflow-lean verify-ontology-drift --require-plugin-skills --require-enabled-registered exited 0 (10 theorems, 613 capabilities, 46 tracked, 13 plugins, 10 hook events, 4 harness mappings, 11 agent-turn skills, 8 code links). Zero Cargo.toml or Cargo.lock modifications; docs/architecture/autonomous-agent-fleet-v2.md untouched." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/validate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/schema_contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/central-config/v1/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/.tixology/config.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/review_fix.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/review_fix.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_ops_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/tests/config_validation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/review_fix.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/review_fix_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/review_fix_agent_boundary.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/repository-ontologies.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/repository-ontologies.ttl> .
+
+tx:enforceReviewFixBoundaryAndIntegratorHandoff a tx:Decision ;
+    rdfs:label "Enforce AAF-01 Section 3.3 grant ceiling, fail-closed CI gating, and Integrator merge handoff in Review-Fix" ;
+    tx:recordedIn tx:aaf02ReviewFixAgentChange ;
+    tx:affects tx:reviewFixAgentListener,
+        tx:autonomousAgentFleetArchitecture ;
+    rdfs:comment "Keep Review-Fix strictly non-approving and non-merging by exposing only branch-push, PR upsert, and required CI reads on PrBrokerClient, requiring non-empty grants and non-empty required_checks on tick, rejecting history SUGGEST both in Review-Fix and on the live SQLite server, routing unchanged-HEAD approvals to Detached-Review Integrator via IntegratorMergeHandoff (squash, match_head_commit, self_merge_prohibited=true), and requiring acceptance invalidation plus fresh review when rebase changes HEAD." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/review_fix.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/review_fix_agent_boundary.rs> .

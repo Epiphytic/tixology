@@ -47,6 +47,19 @@ impl CiOpsError {
                 | "permission_denied"
                 | "missing_secret_ref"
                 | "not_found"
+                | "forbidden_self_approve"
+                | "forbidden_self_merge"
+                | "forbidden_grant"
+                | "forbidden_history_grant"
+                | "forbidden_history_proposal"
+                | "forbidden_spec_destination"
+                | "invalid_grants"
+                | "stale_verdict"
+                | "not_owned_by_review_fix"
+                | "duplicate_listener_signer_ref"
+                | "disallowed_placement"
+                | "plugin_disabled"
+                | "review_fix_disabled"
         )
     }
 

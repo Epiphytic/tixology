@@ -32,6 +32,11 @@ use tixology_ci_ops::{
         MAX_REVIEW_INSTRUCTIONS_BYTES, MAX_REVIEW_METADATA_BYTES, PluginReviewDriverHost,
         PluginReviewDriverParams, ReviewConfigOverrides, resolve_review_listener_config,
     },
+    review_fix::{
+        ReviewFixConfigOverrides, TicketSnapshot, classify_ticket_ownership,
+        resolve_review_fix_listener_config, validate_review_fix_grant_boundary,
+        verify_consumed_verdict,
+    },
     schemas,
 };
 use tixology_config_core::{CliOverrides, native::load_workspace_config};
@@ -74,6 +79,68 @@ pub enum CiOpsCommand {
     /// Unified configurable plugin-backed ticket review listener
     #[command(subcommand)]
     Review(Box<ReviewCmd>),
+    /// Configurable Review-Fix, PR, ontology prep, and Integrator-handoff listener (AAF-02)
+    #[command(subcommand)]
+    ReviewFix(Box<ReviewFixCmd>),
+}
+
+#[derive(clap::Subcommand)]
+pub enum ReviewFixCmd {
+    /// Resolve effective review_fix listener configuration from central config and overrides
+    Resolve {
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
+        harness: Option<String>,
+        #[arg(long)]
+        placement: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long = "arg")]
+        args: Vec<String>,
+        #[arg(long)]
+        profile: Option<String>,
+        #[arg(long)]
+        preset: Option<String>,
+        #[arg(long)]
+        max_retries: Option<u32>,
+        #[arg(long)]
+        base_branch: Option<String>,
+    },
+    /// Classify ticket ownership for Review-Fix routing
+    Classify {
+        #[arg(long)]
+        input: PathBuf,
+    },
+    /// Verify a signed DSSE ReviewRecord verdict against distinct reviewer/fixer keys
+    VerifyVerdict {
+        #[arg(long)]
+        envelope: PathBuf,
+        #[arg(long)]
+        reviewer_pubkey: String,
+        #[arg(long)]
+        fixer_pubkey: String,
+        #[arg(long)]
+        task: String,
+        #[arg(long)]
+        head: String,
+    },
+    /// Verify a JSON grant list against the AAF-01 Section 3.3 Review-Fix ceiling
+    VerifyGrants {
+        #[arg(long)]
+        grants: PathBuf,
+    },
+    /// Read summary status from a private 0700 Review-Fix retry ledger directory
+    LedgerStatus {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long, default_value_t = 3)]
+        max_retries: u32,
+    },
 }
 
 #[derive(clap::Subcommand)]
@@ -1355,6 +1422,7 @@ impl CiOpsCommand {
                 }
             },
             Self::Review(cmd) => execute_review_cmd(cmd),
+            Self::ReviewFix(cmd) => execute_review_fix_cmd(cmd),
         }
     }
 }
@@ -1978,6 +2046,127 @@ fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
                 "record_sha256": verified.record_sha256(),
                 "signer": verified.signer_key(),
                 "record": verified.record(),
+            }))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrantEntryInput {
+    tree: String,
+    branch: String,
+    actions: Vec<String>,
+}
+
+fn execute_review_fix_cmd(cmd: &ReviewFixCmd) -> Result<(), (u8, String)> {
+    match cmd {
+        ReviewFixCmd::Resolve {
+            config,
+            overlay,
+            no_overlay,
+            harness,
+            placement,
+            model,
+            args,
+            profile,
+            preset,
+            max_retries,
+            base_branch,
+        } => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let loaded = load_workspace_config(
+                &cwd,
+                config.as_deref(),
+                overlay.as_deref(),
+                !*no_overlay,
+                &CliOverrides::default(),
+            )
+            .map_err(|e| (2, e.to_string()))?;
+            let overrides = ReviewFixConfigOverrides {
+                harness: harness.clone(),
+                placement: placement.clone(),
+                model: model.clone(),
+                args: if args.is_empty() {
+                    None
+                } else {
+                    Some(args.clone())
+                },
+                profile: profile.clone(),
+                preset: preset.clone(),
+                max_slots: None,
+                max_retries: *max_retries,
+                base_branch: base_branch.clone(),
+            };
+            let resolved =
+                resolve_review_fix_listener_config(&loaded.config, &overrides).map_err(map_err)?;
+            let kind = HarnessKind::parse(&resolved.harness).map_err(|e| (2, e.to_string()))?;
+            let manifest = tixology_plugin_harness::manifest(kind);
+            print_json(&json!({
+                "ok": true,
+                "listener": resolved,
+                "plugin": {
+                    "id": manifest.id,
+                    "kind": manifest.kind,
+                    "version": manifest.version,
+                }
+            }))
+        }
+        ReviewFixCmd::Classify { input } => {
+            let bytes = read_bounded_file(input, 64 * 1024, "ticket snapshot")?;
+            let snapshot: TicketSnapshot = serde_json::from_slice(&bytes)
+                .map_err(|_| (2, "invalid TicketSnapshot JSON".to_owned()))?;
+            let ownership = classify_ticket_ownership(&snapshot);
+            print_json(&json!({
+                "ok": true,
+                "task_id": snapshot.task_id,
+                "result": ownership,
+            }))
+        }
+        ReviewFixCmd::VerifyVerdict {
+            envelope,
+            reviewer_pubkey,
+            fixer_pubkey,
+            task,
+            head,
+        } => {
+            let bytes = read_bounded_file(envelope, 128 * 1024, "ReviewRecord envelope")?;
+            let verified =
+                verify_consumed_verdict(&bytes, reviewer_pubkey, fixer_pubkey, task, head)
+                    .map_err(map_err)?;
+            print_json(&json!({
+                "ok": true,
+                "record_sha256": verified.record_sha256,
+                "signer": verified.signer_pubkey,
+                "verdict": verified.record.verdict,
+                "ticket": verified.record.ticket,
+                "head": verified.record.head,
+            }))
+        }
+        ReviewFixCmd::VerifyGrants { grants } => {
+            let bytes = read_bounded_file(grants, 64 * 1024, "grants JSON")?;
+            let entries: Vec<GrantEntryInput> = serde_json::from_slice(&bytes)
+                .map_err(|_| (2, "invalid grants JSON".to_owned()))?;
+            let tuples: Vec<(String, String, Vec<String>)> = entries
+                .into_iter()
+                .map(|g| (g.tree, g.branch, g.actions))
+                .collect();
+            validate_review_fix_grant_boundary(&tuples).map_err(map_err)?;
+            print_json(&json!({
+                "ok": true,
+                "count": tuples.len(),
+            }))
+        }
+        ReviewFixCmd::LedgerStatus {
+            state_dir,
+            max_retries,
+        } => {
+            let ledger = tixology_agentd::review_fix::RetryLedger::open(state_dir, *max_retries)
+                .map_err(|e| (2, e.to_string()))?;
+            let summary = ledger.summary().map_err(|e| (2, e.to_string()))?;
+            print_json(&json!({
+                "ok": true,
+                "summary": summary,
             }))
         }
     }
@@ -4732,5 +4921,182 @@ mod tests {
         let mut bad_tail = valid.clone();
         bad_tail["error_tail"] = json!(["ok", 42]);
         assert!(parse_compare_logs_input(&bad_tail).is_err());
+    }
+
+    #[test]
+    fn review_fix_resolve_is_config_driven_for_multiple_harnesses() {
+        let cfg = repo_root().join(".tixology/config.toml");
+        execute_review_fix_cmd(&ReviewFixCmd::Resolve {
+            config: Some(cfg.clone()),
+            overlay: None,
+            no_overlay: true,
+            harness: None,
+            placement: None,
+            model: None,
+            args: Vec::new(),
+            profile: None,
+            preset: None,
+            max_retries: None,
+            base_branch: None,
+        })
+        .expect("default review-fix resolve must succeed");
+
+        execute_review_fix_cmd(&ReviewFixCmd::Resolve {
+            config: Some(cfg),
+            overlay: None,
+            no_overlay: true,
+            harness: Some("agy".into()),
+            placement: Some("local".into()),
+            model: Some("neon".into()),
+            args: Vec::new(),
+            profile: None,
+            preset: None,
+            max_retries: Some(4),
+            base_branch: Some("origin/main".into()),
+        })
+        .expect("agy review-fix resolve must succeed");
+    }
+
+    #[test]
+    fn review_fix_classify_owns_changes_requested_and_acceptance_invalidated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("snap.json");
+        fs::write(
+            &file,
+            serde_json::to_vec(&json!({
+                "task_id": "t-1",
+                "state": "requeued",
+                "requeue_reason": "changes_requested"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        execute_review_fix_cmd(&ReviewFixCmd::Classify {
+            input: file.clone(),
+        })
+        .expect("changes_requested without feedback must classify cleanly");
+
+        fs::write(
+            &file,
+            serde_json::to_vec(&json!({
+                "task_id": "t-2",
+                "state": "requeued",
+                "requeue_reason": "acceptance_invalidated"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        execute_review_fix_cmd(&ReviewFixCmd::Classify { input: file })
+            .expect("acceptance_invalidated must classify cleanly");
+    }
+
+    #[test]
+    fn review_fix_verify_verdict_enforces_distinct_signer_and_head_binding() {
+        let tmp = tempfile::tempdir().unwrap();
+        let reviewer_secret = format!("{:064x}", 21);
+        let fixer_secret = format!("{:064x}", 22);
+        let reviewer_pub = tixology_identity::public_key(&reviewer_secret).unwrap();
+        let fixer_pub = tixology_identity::public_key(&fixer_secret).unwrap();
+        let head = "d".repeat(40);
+        let rec: ReviewRecord = serde_json::from_value(json!({
+            "schema_version": 1,
+            "project": "tixology",
+            "ticket": "task-rf",
+            "revision": 1,
+            "request_id": "req-rf",
+            "request_sha256": "a".repeat(64),
+            "check_id": "review",
+            "run_id": "b".repeat(64),
+            "attempt": 1,
+            "repository": "Epiphytic/tixology",
+            "pr": 100,
+            "base": "c".repeat(40),
+            "head": head,
+            "diff_sha256": "e".repeat(64),
+            "prompt_sha256": "f".repeat(64),
+            "verdict": "changes_requested",
+            "summary": "Fix boundary",
+            "blocking": 0,
+            "advisory": 0,
+            "findings": [],
+            "invocation": {
+                "plugin_id": "claude",
+                "plugin_kind": "harness",
+                "plugin_version": "0.1.0",
+                "config_digest": "1".repeat(64),
+                "harness": "claude",
+                "harness_version": "0.1.0",
+                "model": "opus",
+                "mode": "auto",
+                "placement": "local",
+                "executable": "claude",
+                "args": [],
+                "launch_plan_digest": "2".repeat(64),
+                "source_commit": head
+            }
+        }))
+        .unwrap();
+        let env = sign_review_record_deterministic(&reviewer_secret, &rec).unwrap();
+        let env_path = tmp.path().join("verdict.dsse.json");
+        fs::write(&env_path, &env).unwrap();
+
+        execute_review_fix_cmd(&ReviewFixCmd::VerifyVerdict {
+            envelope: env_path.clone(),
+            reviewer_pubkey: reviewer_pub.clone(),
+            fixer_pubkey: fixer_pub.clone(),
+            task: "task-rf".into(),
+            head: head.clone(),
+        })
+        .expect("distinct reviewer verdict must verify");
+
+        // Self-approval refused
+        assert_eq!(
+            execute_review_fix_cmd(&ReviewFixCmd::VerifyVerdict {
+                envelope: env_path,
+                reviewer_pubkey: reviewer_pub.clone(),
+                fixer_pubkey: reviewer_pub,
+                task: "task-rf".into(),
+                head,
+            })
+            .unwrap_err()
+            .0,
+            2
+        );
+    }
+
+    #[test]
+    fn review_fix_verify_grants_enforces_spec_only_suggest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("grants.json");
+        fs::write(
+            &path,
+            serde_json::to_vec(&json!([
+                {"tree": "task", "branch": "/task/aaf/", "actions": ["read", "claim"]},
+                {"tree": "spec", "branch": "/spec/repository/", "actions": ["read", "suggest"]},
+                {"tree": "history", "branch": "/history/repository/", "actions": ["read"]}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        execute_review_fix_cmd(&ReviewFixCmd::VerifyGrants {
+            grants: path.clone(),
+        })
+        .expect("exact AAF-01 grants must pass");
+
+        fs::write(
+            &path,
+            serde_json::to_vec(&json!([
+                {"tree": "task", "branch": "/task/aaf/", "actions": ["read", "claim"]},
+                {"tree": "history", "branch": "/history/repository/", "actions": ["read", "suggest"]}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            execute_review_fix_cmd(&ReviewFixCmd::VerifyGrants { grants: path })
+                .unwrap_err()
+                .0,
+            2
+        );
     }
 }

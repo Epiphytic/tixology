@@ -309,6 +309,27 @@
             },
             "max_slots": { "type": "integer", "minimum": 1, "maximum": 64 }
           }
+        },
+        "review_fix": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "harness", "placement", "signer_ref"],
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "harness": { "$ref": "#/$defs/harnessId", "default": "codex" },
+            "placement": { "$ref": "#/$defs/placementTarget", "default": "local" },
+            "signer_ref": { "$ref": "#/$defs/secretRef", "default": "secret://roles/review-fixer" },
+            "model": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "args": {
+              "type": "array",
+              "items": { "type": "string", "maxLength": 512 },
+              "default": []
+            },
+            "max_slots": { "type": "integer", "minimum": 1, "maximum": 64 },
+            "max_retries": { "type": "integer", "minimum": 1, "maximum": 16, "default": 3 },
+            "base_branch": { "type": "string", "minLength": 1, "maxLength": 128, "default": "origin/main" },
+            "broker_endpoint": { "type": "string", "minLength": 1, "maxLength": 256 }
+          }
         }
       }
     },

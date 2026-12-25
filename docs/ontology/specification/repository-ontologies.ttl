@@ -761,6 +761,7 @@ tx:autonomousAgentFleetArchitecture a tx:Capability ;
     rdfs:comment "Ratify the autonomous-agent-fleet-v2 architecture (AAF-01) in docs/architecture/autonomous-agent-fleet-v2.md on top of commit 307e6aa36bbf76106de3bc593b5e3f1617f05d7a, explicitly distinguishing shipped-today capabilities from planned AAF-02 through AAF-07 deliverables. Define seven autonomous roles with tree-valid grants matching crates/domain/src/authority.rs:593-598 and deployment.rs:471-481: Builder (task READ/CLAIM, spec/history READ, no APPEND; push/PR broker plus GitHub branch/tag rulesets in AAF-05 replacing unenforceably narrow raw token claims), Independent Reviewer (Check::PrReview shipped in RCP-13 via tix ci review tick in crates/ci-ops/src/review.rs with no duplicate crates/reviewer crate; detached-review-v1 adapter and read-only disposable checkout enforcement planned in AAF-03; issuer_secret_hex vs listener_secret_hex split from PluginReviewDriverHost planned in AAF-05), Review-Fix/PR/Ontology Prep Agent (AAF-02, sole owner of requeue_reason changes_requested and acceptance_invalidated with or without builder_feedback, spec-only SUGGEST ontology proposals with history Git-only until post-merge publish, push/PR broker access only, no self-approve or self-merge), Detached-Review Integrator (AAF-03, task READ/WRITE, spec READ/WRITE, history READ/APPEND, policy-only boundary on review_proposal at proposals.rs:706, --match-head-commit merge under main branch ruleset, closeout/resume/retire, required requeue_reason field and invalidate_acceptance_and_requeue keeping task_open = 1 and reviewer populated, and live signed Rust publisher wiring for tix ontology batch tick/flush replacing deploy/cloudflare/ontology_batch.py), Isolated Release Agent (AAF-04, WRITE on release tracking tickets only, v* tag/release ruleset isolation, Check::PrReview release-notes PR handoff without CLAIM with operator-gated approve_ci_plan at ticket_ci.rs:144-147 until delegated in AAF-05, positive official-repository allowlist replacing assert_publication_target's shadow-only check, Rust replacements removing .github/scripts/bundle_codex_release.py and .devcontainer/tix-ci/release/statement.py, and explicit operator-authorized production deployment), Fleet Orchestrator (AAF-05, task READ/WRITE/CLAIM with delegable READ and CLAIM enforced by delegate_grant, policy-only boundary disclosure on WRITE closeout and proposals.rs:706, exact-ID requeue_reason routing, push/PR broker custody, release-notes integration item dispatch, delegated CI plan approval, no APPROVE), and Agent Doctor (AAF-06, task READ/SUGGEST for capture_finding proposals, periodic and deterministic-state triggers separate from hourly_watchdog.rs's 5-minute /cron-check.py crontab manager). Restrict the interactive controlling session to ticket/ontology ingestion, AGENTS.md, policies, and explicit production deployment authorization. Map all 52 workspace crates under crates/*/Cargo.toml plus root tixology with explicit Reuse as-is, Extend, and Replace decisions, and define waves AAF-01 through AAF-07." ;
     tx:partOf tx:repositoryOntologies ;
     rdfs:seeAlso tx:rustCliPlatformArchitecture,
+        tx:reviewFixAgentListener,
         tx:centralConfigurationSchema,
         tx:unifiedPluginArchitectureSdk,
         tx:unifiedHarnessPlugins,
@@ -777,4 +778,33 @@ tx:autonomousAgentFleetArchitecture a tx:Capability ;
         tx:workflowLeanSelectorModel ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/autonomous-agent-fleet-v2.md> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/autonomous_agent_fleet_architecture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:reviewFixAgentListener a tx:Capability ;
+    rdfs:label "Configurable Review-Fix, PR, ontology prep, and Integrator-handoff listener (AAF-02)" ;
+    rdfs:comment "Implement the AAF-02 Review-Fix listener reusing central configuration, crates/agentd, crates/ci-ops, and thin crates/cli subcommands with zero Cargo.toml/Cargo.lock changes. Extend CentralConfig with optional [listeners.review_fix] (model, validate, schema_contract, schemas/central-config/v1/schema.json, and .tixology/config.toml in lockstep) enforcing disjoint signer_ref, max_retries in 1..=16, max_slots in 1..=64, safe git base_branch, HTTPS/loopback/unix broker_endpoint without userinfo, and inline secret hygiene. Add host-side crates/agentd/src/review_fix.rs with pairwise disjoint ReviewFixEnrollment (fixer, reviewer, issuer, integrator), strict AAF-01 Section 3.3 grant ceiling (task READ|CLAIM only, /spec/repository/ READ|SUGGEST only, /history/repository/ READ only, never history SUGGEST or WRITE/APPROVE/APPEND/SECRETS_MANAGE), and a crash-safe 0700/0600 RetryLedger with O_NOFOLLOW, flock, replay idempotency, and abandoned in-flight recovery without resetting retry counts. Add Layer 2 crates/ci-ops/src/review_fix.rs enforcing deterministic ownership (all requeued changes_requested and acceptance_invalidated with or without builder_feedback, plus interim reviewer!=null fallback), independent BIP-340 DSSE ReviewRecord verification, secret-redacted prompt/escalation handling, REQUEST_CHANGES fix/ontology/verify/broker/resubmit/cleanup loop refusing history proposals, bounded retry caps, replay idempotency, APPROVED delivery prep (rebase, ontology budget <= 20,480 and Lean drift check, PR upsert, non-empty required CI check gating, immediate worktree cleanup), explicit IntegratorMergeHandoff routing squash-merge (--match-head-commit) to Detached-Review Integrator (self_merge_prohibited=true; never self-approves or self-merges), ReReviewRequiredAfterRebase when rebase changes HEAD, and LocalGitWorktreeManager reusing verify_git_workspace. Expose thin CLI subcommands under tix ci review-fix (resolve, classify, verify-verdict, verify-grants, ledger-status) in crates/cli/src/ci_ops_cmd.rs." ;
+    tx:partOf tx:autonomousAgentFleetArchitecture ;
+    rdfs:seeAlso tx:unifiedReviewListener,
+        tx:centralConfigurationSchema,
+        tx:ciOpsAndEventBridges,
+        tx:ontologyOpsRuntime,
+        tx:cli ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/validate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/schema_contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/central-config/v1/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/.tixology/config.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/review_fix.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/error.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/review_fix.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_ops_cmd.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/tests/config_validation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/tests/parity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/review_fix.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/review_fix_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/review_fix_agent_boundary.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/autonomous_agent_fleet_architecture.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .

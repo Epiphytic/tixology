@@ -8,6 +8,7 @@ mod manager;
 mod protocol;
 pub mod recovery;
 mod recovery_guard;
+pub mod review_fix;
 
 type Error = Box<dyn std::error::Error + Send + Sync>;
 type Result<T> = std::result::Result<T, Error>;

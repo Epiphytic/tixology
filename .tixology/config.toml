@@ -79,6 +79,15 @@ mode = "auto"
 placement = "local"
 signer_ref = "secret://roles/reviewer"
 
+[listeners.review_fix]
+enabled = true
+harness = "codex"
+placement = "local"
+signer_ref = "secret://roles/review-fixer"
+max_slots = 1
+max_retries = 3
+base_branch = "origin/main"
+
 [plugins]
 enabled = ["agy", "claude", "codex", "opencode", "cloudflare", "devcontainer", "github-events"]
 

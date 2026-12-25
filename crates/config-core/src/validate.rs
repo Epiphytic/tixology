@@ -247,6 +247,62 @@ pub fn is_valid_image_digest(digest: &str) -> bool {
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 
+pub fn is_valid_git_ref(git_ref: &str) -> bool {
+    let bytes = git_ref.as_bytes();
+    (1..=128).contains(&bytes.len())
+        && !git_ref.starts_with('-')
+        && !git_ref.starts_with('/')
+        && !git_ref.ends_with('/')
+        && !git_ref.ends_with('.')
+        && !git_ref.contains("..")
+        && !git_ref.contains("@{")
+        && !git_ref.contains('\\')
+        && !git_ref.chars().any(|c| c.is_control() || c.is_whitespace())
+        && bytes
+            .iter()
+            .all(|b| !matches!(*b, b'~' | b'^' | b':' | b'?' | b'*' | b'['))
+}
+
+pub fn is_valid_broker_endpoint(endpoint: &str) -> bool {
+    if endpoint.is_empty()
+        || endpoint.len() > 256
+        || endpoint
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+    {
+        return false;
+    }
+    if let Some(rest) = endpoint.strip_prefix("unix://") {
+        return rest.starts_with('/') && !rest.contains('@') && rest.len() > 1;
+    }
+    let after_scheme = if let Some(rest) = endpoint.strip_prefix("https://") {
+        rest
+    } else if let Some(rest) = endpoint.strip_prefix("http://") {
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let authority = &rest[..authority_end];
+        if authority.contains('@') {
+            return false;
+        }
+        let is_loopback = ["127.0.0.1", "[::1]", "localhost"].iter().any(|host| {
+            authority == *host
+                || authority
+                    .strip_prefix(host)
+                    .is_some_and(|suffix| suffix.starts_with(':'))
+        });
+        if !is_loopback {
+            return false;
+        }
+        rest
+    } else {
+        return false;
+    };
+    let authority_end = after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len());
+    let authority = &after_scheme[..authority_end];
+    !authority.is_empty() && !authority.contains('@')
+}
+
 pub fn is_valid_k8s_namespace(ns: &str) -> bool {
     let bytes = ns.as_bytes();
     !bytes.is_empty()
@@ -1061,6 +1117,98 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         &config.listeners.review.args,
         &mut diags,
     );
+
+    // Listeners: Review-Fix (AAF-02)
+    if let Some(ref rf) = config.listeners.review_fix {
+        if !VALID_HARNESSES.contains(&rf.harness.as_str()) {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_harness",
+                "listeners.review_fix.harness",
+                "unknown harness",
+            ));
+        }
+        if !allowed_set.contains(rf.placement.as_str()) {
+            diags.push(ConfigDiagnostic::error(
+                "disallowed_placement",
+                "listeners.review_fix.placement",
+                "listeners.review_fix.placement is not in placement.allowed",
+            ));
+        }
+        check_secret_ref_field(
+            "listeners.review_fix.signer_ref",
+            &rf.signer_ref,
+            &mut diags,
+        );
+        if rf.signer_ref == config.listeners.review.signer_ref
+            || config
+                .listeners
+                .ci
+                .signer_ref
+                .as_deref()
+                .is_some_and(|ci_sr| ci_sr == rf.signer_ref)
+        {
+            diags.push(ConfigDiagnostic::error(
+                "duplicate_listener_signer_ref",
+                "listeners.review_fix.signer_ref",
+                "listeners.review_fix.signer_ref must be disjoint from other listener signer_refs",
+            ));
+        }
+        check_optional_bounded_string(
+            "listeners.review_fix.model",
+            rf.model.as_deref(),
+            128,
+            &mut diags,
+        );
+        if let Some(slots) = rf.max_slots
+            && (slots == 0 || slots > 64)
+        {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_max_slots",
+                "listeners.review_fix.max_slots",
+                format!("listeners.review_fix.max_slots must be within 1..=64, got {slots}"),
+            ));
+        }
+        if rf.max_retries == 0 || rf.max_retries > 16 {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_max_retries",
+                "listeners.review_fix.max_retries",
+                format!(
+                    "listeners.review_fix.max_retries must be within 1..=16, got {}",
+                    rf.max_retries
+                ),
+            ));
+        }
+        if !is_valid_git_ref(&rf.base_branch) {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_git_ref",
+                "listeners.review_fix.base_branch",
+                "listeners.review_fix.base_branch must be a safe git ref (1..=128 bytes)",
+            ));
+        }
+        if let Some(ref endpoint) = rf.broker_endpoint {
+            check_secret_hygiene_string(
+                "listeners.review_fix.broker_endpoint",
+                endpoint,
+                &mut diags,
+            );
+            if !is_valid_broker_endpoint(endpoint) {
+                diags.push(ConfigDiagnostic::error(
+                    "invalid_broker_endpoint",
+                    "listeners.review_fix.broker_endpoint",
+                    "broker_endpoint must use https://, loopback http://, or unix:// without userinfo",
+                ));
+            }
+        }
+        for (idx, arg) in rf.args.iter().enumerate() {
+            check_max_len(
+                &format!("listeners.review_fix.args[{idx}]"),
+                arg,
+                512,
+                &mut diags,
+            );
+        }
+        check_secret_hygiene_args("listeners.review_fix.args", &rf.args, &mut diags);
+    }
 
     // Plugins
     let mut seen_plugins = BTreeSet::new();
