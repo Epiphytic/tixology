@@ -693,7 +693,7 @@ else:
         assert r_cm.returncode == 1, f"expected exit 1 on stale-claim comments, got {r_cm.returncode} out={r_cm.stdout} err={r_cm.stderr}"
         print("PASS: comments --assigned-hook surfaces stale-claim error")
 
-        # 23. v3 #2: comments --assigned-hook exits 0 with {} when tix exits 3
+        # 23. v3 #2 + v4 #3: comments --assigned-hook exits 0 on tix exit 3, clamps exit 2 -> 1
         fix_c3 = make_fixture(tmp / "comments-exit3")
         exit3_bin = fix_c3["state"] / "exit3-tix"
         exit3_bin.write_text("#!/bin/sh\nexit 3\n")
@@ -705,7 +705,17 @@ else:
         evt_c3 = json.dumps({"hook_event_name": "PostToolUse", "session_id": fix_c3["session"]}).encode()
         r_c3 = run_cmd([tix_bin, "turn", "update", "comments", "--assigned-hook", "--harness", "claude"], evt_c3, fix_c3["ws"], c3_env)
         assert r_c3.returncode == 0 and json.loads(r_c3.stdout) == {}, f"comments exit 3 failed: rc={r_c3.returncode} out={r_c3.stdout} err={r_c3.stderr}"
-        print("PASS: comments --assigned-hook returns {} exit 0 when tix exits 3")
+
+        exit2_bin = fix_c3["state"] / "exit2-tix"
+        exit2_bin.write_text("#!/bin/sh\nexit 2\n")
+        exit2_bin.chmod(0o700)
+        act_c2 = json.loads(fix_c3["act_path"].read_text())
+        act_c2["binary"] = str(exit2_bin)
+        fix_c3["act_path"].write_text(json.dumps(act_c2))
+        c2_env = dict(fix_c3["env"], TIXOLOGY_TURN_BINARY=str(exit2_bin))
+        r_c2 = run_cmd([tix_bin, "turn", "update", "comments", "--assigned-hook", "--harness", "claude"], evt_c3, fix_c3["ws"], c2_env)
+        assert r_c2.returncode == 1, f"comments exit 2 must clamp to 1, got rc={r_c2.returncode} out={r_c2.stdout} err={r_c2.stderr}"
+        print("PASS: comments --assigned-hook returns {} on exit 3 and clamps exit 2 to 1")
 
         # 24. v3 #1: real Python activity.Outbox flush (32-hex worktree/cursor, 409 retry, 2s cap)
         sys.path.insert(0, str(SCRIPTS))
@@ -795,7 +805,27 @@ else:
         elapsed_ac = time.monotonic() - t0
         assert r_ac2.returncode == 0 and 1.5 <= elapsed_ac < 4.0, f"slow activity flush cap failed: rc={r_ac2.returncode} elapsed={elapsed_ac:.2f}s"
 
-        # (c) normal delivery with 32-hex cursor succeeds
+        # (c) normal delivery with 32-hex cursor + live TIXOLOGY_ACTIVITY_FILE_CONTROL socket
+        import socket as py_socket
+        import threading
+
+        sock_path = str(tmp / "watcher.sock")
+        accepted_flag = []
+        srv = py_socket.socket(py_socket.AF_UNIX, py_socket.SOCK_STREAM)
+        srv.bind(sock_path)
+        srv.listen(1)
+
+        def serve_watcher():
+            try:
+                conn_w, _ = srv.accept()
+                accepted_flag.append(True)
+                conn_w.sendall(b"1")
+                conn_w.close()
+            finally:
+                srv.close()
+
+        wt_thread = threading.Thread(target=serve_watcher, daemon=True)
+        wt_thread.start()
         fix_ac3 = make_fixture(tmp / "activity-flush-ok")
         act_ac3 = json.loads(fix_ac3["act_path"].read_text())
         act_ac3["binary"] = str(ac_bin)
@@ -805,14 +835,50 @@ else:
             "TIXOLOGY_CLAIM_CONTEXT": str(fix_ac3["ctx"]),
             "TIXOLOGY_HOOK_ACTIVATION": str(fix_ac3["act_path"]),
             "TIXOLOGY_INTAKE_SNAPSHOT": json.loads(fix_ac3["act_path"].read_text())["intake_snapshot"],
+            "TIXOLOGY_ACTIVITY_FILE_CONTROL": sock_path,
         })
         ac_mode.write_text("ok")
         evt_ac3 = json.dumps({"hook_event_name": "Stop", "session_id": fix_ac3["session"], "prompt_id": "p-ac3"}).encode()
         r_ac3 = run_cmd([tix_bin, "turn", "update", "stop", "--assigned-hook", "--harness", "claude"], evt_ac3, fix_ac3["ws"], ac_env3)
+        wt_thread.join(timeout=2)
         assert r_ac3.returncode == 0, r_ac3.stderr.decode()
+        assert accepted_flag == [True], "live TIXOLOGY_ACTIVITY_FILE_CONTROL socket was not contacted"
         dels3 = ob.deliveries(run_id)
         assert all(d[1] == "accepted" for d in dels3), f"expected all accepted with 32-hex cursor: {dels3}"
-        print(f"PASS: real Python Outbox flush (32-hex IDs/cursors, 409 pending, {elapsed_ac:.2f}s cap)")
+
+        # (d) unavailable TIXOLOGY_ACTIVITY_FILE_CONTROL queues Batch-enveloped coverage_gap
+        fix_ac4 = make_fixture(tmp / "activity-flush-gap")
+        act_ac4 = json.loads(fix_ac4["act_path"].read_text())
+        act_ac4["binary"] = str(ac_bin)
+        fix_ac4["act_path"].write_text(json.dumps(act_ac4))
+        ac_env4 = dict(ac_env, **{
+            "TIXOLOGY_TURN_BINDING": str(fix_ac4["bp"]),
+            "TIXOLOGY_CLAIM_CONTEXT": str(fix_ac4["ctx"]),
+            "TIXOLOGY_HOOK_ACTIVATION": str(fix_ac4["act_path"]),
+            "TIXOLOGY_INTAKE_SNAPSHOT": json.loads(fix_ac4["act_path"].read_text())["intake_snapshot"],
+            "TIXOLOGY_ACTIVITY_FILE_CONTROL": str(tmp / "missing-watcher.sock"),
+        })
+        ac_mode.write_text("consumed")
+        evt_ac4 = json.dumps({"hook_event_name": "Stop", "session_id": fix_ac4["session"], "prompt_id": "p-ac4"}).encode()
+        r_ac4 = run_cmd([tix_bin, "turn", "update", "stop", "--assigned-hook", "--harness", "claude"], evt_ac4, fix_ac4["ws"], ac_env4)
+        assert r_ac4.returncode == 0, r_ac4.stderr.decode()
+        with sqlite3.connect(outbox_dir / f"{wt_id}.sqlite3") as ac_conn:
+            gap_row = ac_conn.execute(
+                "SELECT body FROM queue WHERE run=? AND kind='coverage_gap' ORDER BY sequence DESC LIMIT 1",
+                (run_id,),
+            ).fetchone()
+        assert gap_row is not None, "missing coverage_gap row when watcher socket unavailable"
+        gap_body = json.loads(gap_row[0])
+        assert gap_body.get("run_id") == run_id and isinstance(gap_body.get("events"), list) and len(gap_body["events"]) == 1
+        gap_evt = gap_body["events"][0]
+        assert (
+            gap_evt["type"] == "coverage_gap"
+            and gap_evt["version"] == 1
+            and len(gap_evt["event_id"]) == 32
+            and gap_evt["payload"]["reason"] == "unavailable"
+            and gap_evt["payload"]["count"] == 1
+        ), f"unexpected coverage_gap envelope: {gap_body}"
+        print(f"PASS: real Python Outbox flush (32-hex IDs/cursors, 409 pending, {elapsed_ac:.2f}s cap, live/gap watcher control)")
 
     print("ALL 24 RCP-05 differential parity checks passed!")
 

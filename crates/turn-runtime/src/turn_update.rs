@@ -1117,14 +1117,28 @@ fn record_activity_gap(conn: &Connection, run_id: &str) {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
+    let event_id = uuid::Uuid::new_v4().simple().to_string();
     let body = json!({
-        "count": 1,
-        "reason": "unavailable",
-        "from": now,
-        "to": now,
+        "run_id": run_id,
+        "events": [{
+            "event_id": event_id,
+            "observed_at": now,
+            "type": "coverage_gap",
+            "version": 1,
+            "payload": {
+                "count": 1,
+                "reason": "unavailable",
+                "from": now,
+                "to": now,
+            }
+        }]
     });
     let _ = conn.execute(
-        "INSERT INTO queue (run, kind, body, observed_at) VALUES (?1, 'coverage_gap', ?2, ?3)",
+        "INSERT INTO queue (run, kind, body, observed_at, delivery, reason)
+         SELECT id, 'coverage_gap', ?2, ?3,
+                CASE WHEN registration_error IS NULL THEN 'pending' ELSE 'undelivered' END,
+                registration_error
+         FROM runs WHERE id = ?1",
         params![run_id, body.to_string(), now],
     );
 }
@@ -1218,7 +1232,7 @@ fn flush_bound_activity(binary: &str, env_map: &HashMap<String, String>, outer_d
         if !pub_out.status.success() || String::from_utf8_lossy(&pub_out.stdout).trim() != signer {
             return Ok(());
         }
-        if let Some(control) = env_map.get("TIXOLOGY_ACTIVITY_CONTROL") {
+        if let Some(control) = env_map.get("TIXOLOGY_ACTIVITY_FILE_CONTROL") {
             let rem = deadline.saturating_duration_since(Instant::now());
             let fence_dl = deadline
                 .checked_sub((rem / 3).min(Duration::from_millis(500)))
