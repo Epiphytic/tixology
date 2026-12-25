@@ -13,9 +13,9 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 
 | Classification | Files | Meaning |
 | --- | ---: | --- |
-| `modular-rust-crate` | 135 | Native runtime or operator automation that moves into a modular Rust crate. |
+| `modular-rust-crate` | 139 | Native runtime or operator automation that moves into a modular Rust crate. |
 | `wasm-shared-crate` | 7 | Pure validation, policy, model, or ontology logic compiled for native CLI and `crates/dashboard-web` (`wasm32-unknown-unknown`); native host IO splits to Layer 2. |
-| `external-schema-config` | 4 | Pure high-touch mapping, policy catalog, roster, or registry data moved into a versioned JSON or TOML schema file. |
+| `external-schema-config` | 0 | Pure high-touch mapping, policy catalog, roster, or registry data moved into a versioned JSON or TOML schema file (all current Python files carry executable logic and are paired with dual targets above). |
 | `test-only-harness` | 64 | Test suite, fixture, vector generator, or offline qualification script. Do not invoke it in production runtime. |
 
 ### Counts by directory group
@@ -167,7 +167,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `deploy/cloudflare/discovery.py` | 88 | `modular-rust-crate` | crates/plugin-cloud-cloudflare | RCP-07 | Discovers nonsecret Cloudflare CLI deployment settings; migrate to crates/plugin-cloud-cloudflare. |
 | `deploy/cloudflare/ontology_batch.py` | 159 | `modular-rust-crate` | crates/ontology-ops | RCP-08 | Coalesces Dev graph publication on coordinator; migrate to crates/ontology-ops. |
 | `deploy/cloudflare/publish_ontology.py` | 583 | `modular-rust-crate` | crates/ontology-ops | RCP-08 | Publishes reviewed repository graphs and verifies SHA-256 commitments; migrate to crates/ontology-ops. |
-| `deploy/cloudflare/repository_ontology_sync.py` | 877 | `wasm-shared-crate` | crates/ontology + crates/ontology-ops | RCP-08, RCP-09 | Pure Turtle module hashing and deterministic patch planning logic shared between CLI, ontology-ops, and dashboard-web via WASM. |
+| `deploy/cloudflare/repository_ontology_sync.py` | 877 | `wasm-shared-crate` | crates/ontology + crates/ontology-ops | RCP-08, RCP-09 | Split pure Turtle module hashing and deterministic patch planning into WASM-shared crates/ontology; move descriptor-based worktree reads and Git subprocess.Popen execution into Layer 2 crates/ontology-ops. |
 | `deploy/cloudflare/repository_ontology_transport.py` | 252 | `modular-rust-crate` | crates/ontology-ops | RCP-08 | Reads and verifies revision-bound RDF parts via signed client; migrate to crates/ontology-ops. |
 | `deploy/cloudflare/sync_repository_ontology.py` | 278 | `modular-rust-crate` | crates/ontology-ops | RCP-08 | Synchronizes committed repository ontology sources; migrate to crates/ontology-ops. |
 | `deploy/cloudflare/tests/test_credentials.py` | 141 | `test-only-harness` | crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retire in RCP-11) | RCP-11 | Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime. |
@@ -227,15 +227,15 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | Path | Lines | Classification | Target | Owner | Rationale |
 | --- | ---: | --- | --- | --- | --- |
 | `docs/ci-migration/baseline.py` | 142 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Imported by docs/ci-migration/evidence.py (assigned to crates/ci-ops); migrate baseline timing collection logic into crates/ci-ops. |
-| `docs/ci-migration/checks.py` | 1872 | `external-schema-config` | schemas/ci-migration/v1/checks-catalog.json (evaluated by crates/ci-ops) | RCP-08 | High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops. |
+| `docs/ci-migration/checks.py` | 1872 | `modular-rust-crate` | crates/ci-ops + schemas/ci-migration/v1/checks-catalog.json | RCP-08 | Runs converter verification, digest-tampering tests, and GitHub/Tix admission comparisons; migrate executable checks into crates/ci-ops and externalize catalog data to schemas/ci-migration/v1/checks-catalog.json. |
 | `docs/ci-migration/claims.py` | 117 | `test-only-harness` | docs/ci-migration/ (retire after MCI-12 in RCP-11) | RCP-11 | Test-only shadow-trial claim snapshot helper; retired after MCI-12 in RCP-11 and not production runtime. |
 | `docs/ci-migration/evidence.py` | 550 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Collects and verifies sanitized live, telemetry, billing, and pin evidence; migrate to crates/ci-ops. |
 | `docs/ci-migration/images.py` | 840 | `modular-rust-crate` | crates/ci-ops + schemas/ci-migration/v1/image-policy.json | RCP-08 | Runs image builds, cancels process groups, and downloads buildx; migrate build pipeline execution to crates/ci-ops and externalize declarative image policy data to schemas/ci-migration/v1/image-policy.json. |
-| `docs/ci-migration/inventory.py` | 82 | `external-schema-config` | schemas/ci-migration/v1/source-contract.json (evaluated by crates/ci-ops) | RCP-08 | High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops. |
+| `docs/ci-migration/inventory.py` | 82 | `modular-rust-crate` | crates/ci-ops + schemas/ci-migration/v1/source-contract.json | RCP-08 | Reads Git trees and blobs, expands matrices, and rejects removed jobs; migrate executable inventory logic into crates/ci-ops and externalize contract data to schemas/ci-migration/v1/source-contract.json. |
 | `docs/ci-migration/observations.py` | 184 | `test-only-harness` | docs/ci-migration/ (retire after MCI-12 in RCP-11) | RCP-11 | Test-only unsigned listener sample reconciler for shadow trials; not production runtime. |
 | `docs/ci-migration/parity.py` | 1533 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Runs side-by-side workflow conversion parity and rollback rehearsal; migrate to crates/ci-ops. |
-| `docs/ci-migration/prepare_profile.py` | 161 | `external-schema-config` | schemas/ci-migration/v1/prepare-profile.json (evaluated by crates/ci-ops) | RCP-08 | High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops. |
-| `docs/ci-migration/publish_profile.py` | 316 | `external-schema-config` | schemas/ci-migration/v1/publish-profile.json (evaluated by crates/ci-ops) | RCP-08 | High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops. |
+| `docs/ci-migration/prepare_profile.py` | 161 | `modular-rust-crate` | crates/ci-ops + schemas/ci-migration/v1/prepare-profile.json | RCP-08 | Runs subprocess discovery (discover_rows) and generates policies (build_policy); migrate executable generation into crates/ci-ops and externalize profile data to schemas/ci-migration/v1/prepare-profile.json. |
+| `docs/ci-migration/publish_profile.py` | 316 | `modular-rust-crate` | crates/ci-ops + schemas/ci-migration/v1/publish-profile.json | RCP-08 | Checks idempotency and digests and invokes tix workflow validate; migrate executable publication logic into crates/ci-ops and externalize profile data to schemas/ci-migration/v1/publish-profile.json. |
 | `docs/ci-migration/report.py` | 122 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Imported by docs/ci-migration/evidence.py (assigned to crates/ci-ops); migrate shadow-trial summary reporting into crates/ci-ops. |
 | `docs/ci-migration/test_baseline.py` | 93 | `test-only-harness` | crates/ci-ops tests (retire after Rust parity in RCP-11) | RCP-11 | Test-only offline CI migration verification suite; never invoked in production runtime. |
 | `docs/ci-migration/test_checks.py` | 552 | `test-only-harness` | crates/ci-ops tests (retire after Rust parity in RCP-11) | RCP-11 | Test-only offline CI migration verification suite; never invoked in production runtime. |

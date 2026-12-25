@@ -14,9 +14,9 @@ The complete audit of all **210** tracked non-QA Python files (**63,463** lines)
 
 | Classification | Files | Migration target |
 | --- | ---: | --- |
-| `modular-rust-crate` | 135 | Native Rust crates behind thin CLI entrypoints (including executable logic paired with external schemas) |
+| `modular-rust-crate` | 139 | Native Rust crates behind thin CLI entrypoints (including executable logic paired with external schemas) |
 | `wasm-shared-crate` | 7 | Pure crates compiled for native CLI and `crates/dashboard-web` (native host IO split to Layer 2) |
-| `external-schema-config` | 4 | Pure versioned JSON or TOML schema data loaded at runtime |
+| `external-schema-config` | 0 | Pure versioned JSON or TOML schema data (no Python file is data-only; executable files pair schemas under `modular-rust-crate`) |
 | `test-only-harness` | 64 | Tests, fixtures, vector generators, and offline checks (never production runtime) |
 
 The planned phase definitions live in [rust-cli-platform-phase.json](../plans/rust-cli-platform-phase.json) (which covers `RCP-01`..`RCP-12`); `RCP-13` is tracked separately as ticket `plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33`.
@@ -31,8 +31,8 @@ Lower layers must never depend on higher layers.
 flowchart TD
     L4["Layer 4: Thin entrypoints, servers, and targets<br/>crates/cli, crates/dashboard-web, crates/worker, crates/native, crates/workflow-lean"]
     L3["Layer 3: Uniform plugin adapters<br/>crates/plugin-harness, crates/plugin-cloud-gcp, crates/plugin-cloud-cloudflare,<br/>crates/plugin-sandbox-devcontainer, crates/plugin-sandbox-localvm, crates/plugin-sandbox-kubernetes"]
-    L2["Layer 2: Native runtime and operations<br/>crates/turn-runtime, crates/ci-ops, crates/ontology-ops, crates/pool-ops,<br/>crates/ticket-archive, existing crates/agent-*"]
-    PS["Portable server core (native + WASM)<br/>crates/domain (shared by crates/worker and crates/native)"]
+    L2["Layer 2: Native runtime and operations<br/>crates/turn-runtime, crates/ci-ops, crates/ontology-ops, crates/pool-ops,<br/>existing crates/agent-*"]
+    PS["Portable server core (native + WASM)<br/>crates/domain, crates/ticket-archive (shared by crates/worker and crates/native)"]
     L1["Layer 1: WASM-shared pure crates (wasm32-unknown-unknown + native)<br/>tixology (root), crates/identity, crates/ontology, crates/code-search, crates/workflow,<br/>crates/config-core, crates/plugin-sdk, crates/turn-policy"]
 
     L4 --> L3
@@ -57,13 +57,13 @@ flowchart TD
   - `crates/workflow` currently fails standalone `wasm32-unknown-unknown` checks because `oxrdf` pulls in `getrandom` without `wasm_js` (it compiles through `crates/domain`, which enables that feature).
   - `crates/code-search` currently gates its native cache by `target_arch` rather than `#[cfg(feature = "native")]`.
 
-### Portable server core (`crates/domain`)
+### Portable server core (`crates/domain`, `crates/ticket-archive`)
 
-- `crates/domain` compiles for both native (`crates/native`) and WASM (`crates/worker`), sharing storage, authority, RDF indexing, and queue domain logic above Layer 1 and below Layer 4 server binaries.
+- `crates/domain` and `crates/ticket-archive` compile for both native (`crates/native`) and WASM (`crates/worker`), sharing storage, authority, RDF indexing, queue domain logic, and ticket archive handling above Layer 1 and below Layer 4 server binaries. `crates/domain` has a non-optional dependency on `tixology-ticket-archive`, and `crates/worker` also depends on it directly (with `getrandom/wasm_js`).
 
 ### Layer 2: Native runtime and operations crates
 
-- Existing crates: `crates/ticket-archive`, `crates/agent-provider`, `crates/agent-cloud`, `crates/agent-localvm`, `crates/agent-kubernetes`, `crates/agent-pool`, `crates/agent-adapters`, `crates/agent-session`, `crates/agent-supervisor`, `crates/agentd` (plus supporting `crates/agent-*` helper crates).
+- Existing crates: `crates/agent-provider`, `crates/agent-cloud`, `crates/agent-localvm`, `crates/agent-kubernetes`, `crates/agent-pool`, `crates/agent-adapters`, `crates/agent-session`, `crates/agent-supervisor`, `crates/agentd` (plus supporting `crates/agent-*` helper crates).
 - New crates:
   - `crates/turn-runtime` (`RCP-05`): hook dispatch, lease heartbeat, bound activity capture, intake, notifications, stop supervision, and `path_policy` on-disk `Ledger` / subprocess IO.
   - `crates/ci-ops` (`RCP-08`): CI driver, shadow gates, release preparation/publication, `actions-to-tix` conversion, image build pipeline, baseline/report evidence helpers, bridge plugins, and unified listener engine (`RCP-13`).
@@ -332,7 +332,7 @@ crates/
   identity/                   # Layer 1 (WASM + native)
   workflow/                   # Layer 1 (WASM + native)
   domain/                     # Portable server core (native + WASM)
-  ticket-archive/             # Layer 2
+  ticket-archive/             # Portable server core (native + WASM)
   turn-runtime/               # Layer 2
   ci-ops/                     # Layer 2 (includes bridge plugins and RCP-13 reviewer listener)
   ontology-ops/               # Layer 2

@@ -6,8 +6,7 @@
     "total_files": 210,
     "total_lines": 63463,
     "by_classification": {
-      "external-schema-config": 4,
-      "modular-rust-crate": 135,
+      "modular-rust-crate": 139,
       "test-only-harness": 64,
       "wasm-shared-crate": 7
     },
@@ -659,7 +658,7 @@
       "classification": "wasm-shared-crate",
       "target": "crates/ontology + crates/ontology-ops",
       "owner_task": "RCP-08, RCP-09",
-      "rationale": "Pure Turtle module hashing and deterministic patch planning logic shared between CLI, ontology-ops, and dashboard-web via WASM.",
+      "rationale": "Split pure Turtle module hashing and deterministic patch planning into WASM-shared crates/ontology; move descriptor-based worktree reads and Git subprocess.Popen execution into Layer 2 crates/ontology-ops.",
       "wasm_consumers": [
         "crates/dashboard-web"
       ]
@@ -1028,10 +1027,10 @@
       "path": "docs/ci-migration/checks.py",
       "directory_group": "docs/ci-migration",
       "lines": 1872,
-      "classification": "external-schema-config",
-      "target": "schemas/ci-migration/v1/checks-catalog.json (evaluated by crates/ci-ops)",
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops + schemas/ci-migration/v1/checks-catalog.json",
       "owner_task": "RCP-08",
-      "rationale": "High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops."
+      "rationale": "Runs converter verification, digest-tampering tests, and GitHub/Tix admission comparisons; migrate executable checks into crates/ci-ops and externalize catalog data to schemas/ci-migration/v1/checks-catalog.json."
     },
     {
       "path": "docs/ci-migration/claims.py",
@@ -1064,10 +1063,10 @@
       "path": "docs/ci-migration/inventory.py",
       "directory_group": "docs/ci-migration",
       "lines": 82,
-      "classification": "external-schema-config",
-      "target": "schemas/ci-migration/v1/source-contract.json (evaluated by crates/ci-ops)",
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops + schemas/ci-migration/v1/source-contract.json",
       "owner_task": "RCP-08",
-      "rationale": "High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops."
+      "rationale": "Reads Git trees and blobs, expands matrices, and rejects removed jobs; migrate executable inventory logic into crates/ci-ops and externalize contract data to schemas/ci-migration/v1/source-contract.json."
     },
     {
       "path": "docs/ci-migration/observations.py",
@@ -1091,19 +1090,19 @@
       "path": "docs/ci-migration/prepare_profile.py",
       "directory_group": "docs/ci-migration",
       "lines": 161,
-      "classification": "external-schema-config",
-      "target": "schemas/ci-migration/v1/prepare-profile.json (evaluated by crates/ci-ops)",
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops + schemas/ci-migration/v1/prepare-profile.json",
       "owner_task": "RCP-08",
-      "rationale": "High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops."
+      "rationale": "Runs subprocess discovery (discover_rows) and generates policies (build_policy); migrate executable generation into crates/ci-ops and externalize profile data to schemas/ci-migration/v1/prepare-profile.json."
     },
     {
       "path": "docs/ci-migration/publish_profile.py",
       "directory_group": "docs/ci-migration",
       "lines": 316,
-      "classification": "external-schema-config",
-      "target": "schemas/ci-migration/v1/publish-profile.json (evaluated by crates/ci-ops)",
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops + schemas/ci-migration/v1/publish-profile.json",
       "owner_task": "RCP-08",
-      "rationale": "High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops."
+      "rationale": "Checks idempotency and digests and invokes tix workflow validate; migrate executable publication logic into crates/ci-ops and externalize profile data to schemas/ci-migration/v1/publish-profile.json."
     },
     {
       "path": "docs/ci-migration/report.py",

@@ -275,27 +275,30 @@ fn python_migration_inventory_covers_every_tracked_non_qa_script() {
         let parent = Path::new(&entry.path).parent().unwrap_or(Path::new(""));
         for line in source.lines() {
             let trimmed = line.trim();
-            let module = if let Some(rest) = trimmed.strip_prefix("from ") {
+            let modules: Vec<&str> = if let Some(rest) = trimmed.strip_prefix("from ") {
                 rest.split_whitespace()
                     .next()
+                    .into_iter()
                     .map(|m| m.trim_start_matches('.'))
+                    .collect()
             } else if let Some(rest) = trimmed.strip_prefix("import ") {
-                rest.split([',', ' ']).next()
+                rest.split(',')
+                    .filter_map(|part| part.split_whitespace().next())
+                    .collect()
             } else {
-                None
+                Vec::new()
             };
-            if let Some(mod_name) = module
-                && !mod_name.is_empty()
-                && !mod_name.contains('.')
-            {
-                let sibling = parent.join(format!("{mod_name}.py"));
-                let sibling_str = sibling.to_string_lossy();
-                if let Some(sib_class) = class_by_path.get(sibling_str.as_ref()) {
-                    assert_ne!(
-                        sib_class, "test-only-harness",
-                        "runtime entry {} imports test-only-harness sibling {}",
-                        entry.path, sibling_str
-                    );
+            for mod_name in modules {
+                if !mod_name.is_empty() && !mod_name.contains('.') {
+                    let sibling = parent.join(format!("{mod_name}.py"));
+                    let sibling_str = sibling.to_string_lossy();
+                    if let Some(sib_class) = class_by_path.get(sibling_str.as_ref()) {
+                        assert_ne!(
+                            sib_class, "test-only-harness",
+                            "runtime entry {} imports test-only-harness sibling {}",
+                            entry.path, sibling_str
+                        );
+                    }
                 }
             }
         }
@@ -319,12 +322,14 @@ fn python_migration_inventory_markdown_lists_every_path() {
 
     let mut mismatched = Vec::new();
     for entry in &doc.entries {
-        let expected_prefix = format!(
-            "| `{}` | {} | `{}` |",
-            entry.path, entry.lines, entry.classification
+        let tgt = entry.target.replace('|', "\\|");
+        let rat = entry.rationale.replace('|', "\\|");
+        let expected_row = format!(
+            "| `{}` | {} | `{}` | {} | {} | {} |",
+            entry.path, entry.lines, entry.classification, tgt, entry.owner_task, rat
         );
-        if !markdown.contains(&expected_prefix) {
-            mismatched.push(expected_prefix);
+        if !markdown.contains(&expected_row) {
+            mismatched.push(expected_row);
         }
     }
     assert!(
