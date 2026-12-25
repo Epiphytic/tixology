@@ -1,0 +1,1949 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "0890262254ee75326bd3cd847255fb1b216b4a2e",
+  "task_id": "plan-d2c681b2c9d46845baf36f6cb2266ee034a540a3db8a83df175d58a111fdcdd0",
+  "summary": {
+    "total_files": 210,
+    "total_lines": 63463,
+    "by_classification": {
+      "external-schema-config": 9,
+      "modular-rust-crate": 127,
+      "test-only-harness": 67,
+      "wasm-shared-crate": 7
+    },
+    "by_directory": {
+      ".agents/skills": 2,
+      ".devcontainer/tix-ci": 10,
+      ".devcontainer/tix-worker": 14,
+      ".github/scripts": 21,
+      "crates/agent-session": 1,
+      "crates/agent-transport": 2,
+      "crates/identity": 8,
+      "crates/native": 2,
+      "crates/worker": 3,
+      "deploy": 1,
+      "deploy/cloudflare": 18,
+      "deploy/hourly-build-check": 9,
+      "deploy/native-pool": 15,
+      "docs/checks": 2,
+      "docs/ci-migration": 25,
+      "integrations/agent-turn": 48,
+      "integrations/beads-sync": 1,
+      "integrations/native-pool": 26,
+      "integrations/queue-watcher": 2
+    }
+  },
+  "entries": [
+    {
+      "path": ".agents/skills/actions-to-tix/scripts/convert.py",
+      "directory_group": ".agents/skills",
+      "lines": 604,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops (tix ci convert)",
+      "owner_task": "RCP-08",
+      "rationale": "Converts frozen GitHub Actions workflows into review-only Tix CI profiles; migrate to native Rust subcommand."
+    },
+    {
+      "path": ".agents/skills/actions-to-tix/scripts/test_convert.py",
+      "directory_group": ".agents/skills",
+      "lines": 486,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retain temporarily until RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit suite for actions-to-tix conversion; never invoked in production runtime."
+    },
+    {
+      "path": ".devcontainer/tix-ci/driver.py",
+      "directory_group": ".devcontainer/tix-ci",
+      "lines": 491,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Serial CI listener slot orchestrator; migrate to crates/ci-ops listener engine."
+    },
+    {
+      "path": ".devcontainer/tix-ci/prebuild.py",
+      "directory_group": ".devcontainer/tix-ci",
+      "lines": 138,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-sandbox-devcontainer",
+      "owner_task": "RCP-07",
+      "rationale": "Local Podman qualification for immutable Tix CLI build images; migrate to devcontainer sandbox plugin crate."
+    },
+    {
+      "path": ".devcontainer/tix-ci/release/statement.py",
+      "directory_group": ".devcontainer/tix-ci",
+      "lines": 198,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Offline release approval envelope reconstructor; migrate to crates/ci-ops release checks."
+    },
+    {
+      "path": ".devcontainer/tix-ci/release/test_statement.py",
+      "directory_group": ".devcontainer/tix-ci",
+      "lines": 264,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit harness for tix-ci scripts; never invoked in production runtime."
+    },
+    {
+      "path": ".devcontainer/tix-ci/review.py",
+      "directory_group": ".devcontainer/tix-ci",
+      "lines": 173,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops (unified reviewer listener)",
+      "owner_task": "RCP-08, RCP-13",
+      "rationale": "Public review protocol acceptor; converges into the unified configurable reviewer listener with deterministic signed results."
+    },
+    {
+      "path": ".devcontainer/tix-ci/runner.py",
+      "directory_group": ".devcontainer/tix-ci",
+      "lines": 228,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Signed reservation host executor; migrate to crates/ci-ops runner."
+    },
+    {
+      "path": ".devcontainer/tix-ci/shadow.py",
+      "directory_group": ".devcontainer/tix-ci",
+      "lines": 108,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Shadow CI benchmark sample collector; migrate to crates/ci-ops shadow telemetry."
+    },
+    {
+      "path": ".devcontainer/tix-ci/test_driver.py",
+      "directory_group": ".devcontainer/tix-ci",
+      "lines": 481,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit harness for tix-ci scripts; never invoked in production runtime."
+    },
+    {
+      "path": ".devcontainer/tix-ci/test_prebuild.py",
+      "directory_group": ".devcontainer/tix-ci",
+      "lines": 62,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit harness for tix-ci scripts; never invoked in production runtime."
+    },
+    {
+      "path": ".devcontainer/tix-ci/test_runner.py",
+      "directory_group": ".devcontainer/tix-ci",
+      "lines": 223,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit harness for tix-ci scripts; never invoked in production runtime."
+    },
+    {
+      "path": ".devcontainer/tix-worker/harness.py",
+      "directory_group": ".devcontainer/tix-worker",
+      "lines": 125,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-harness",
+      "owner_task": "RCP-06, RCP-07",
+      "rationale": "Native model session wrapper; migrate behind unified HarnessPlugin trait."
+    },
+    {
+      "path": ".devcontainer/tix-worker/launch.py",
+      "directory_group": ".devcontainer/tix-worker",
+      "lines": 258,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-sandbox-devcontainer",
+      "owner_task": "RCP-07",
+      "rationale": "Podman claim launcher outside source checkout; migrate to devcontainer sandbox plugin crate."
+    },
+    {
+      "path": ".devcontainer/tix-worker/placement.py",
+      "directory_group": ".devcontainer/tix-worker",
+      "lines": 26,
+      "classification": "wasm-shared-crate",
+      "target": "crates/config-core",
+      "owner_task": "RCP-02, RCP-07, RCP-09",
+      "rationale": "Pure subscription placement validation shared between CLI, sandbox launcher, and dashboard-web via WASM.",
+      "wasm_consumers": [
+        "crates/dashboard-web"
+      ]
+    },
+    {
+      "path": ".devcontainer/tix-worker/receipt.py",
+      "directory_group": ".devcontainer/tix-worker",
+      "lines": 123,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-sandbox-devcontainer",
+      "owner_task": "RCP-07",
+      "rationale": "SSH worker receipt verifier for pinned pilot; migrate to devcontainer sandbox plugin crate."
+    },
+    {
+      "path": ".devcontainer/tix-worker/subscription.py",
+      "directory_group": ".devcontainer/tix-worker",
+      "lines": 436,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-sandbox-devcontainer",
+      "owner_task": "RCP-07",
+      "rationale": "Local subscription turn and SSH test runner; migrate to devcontainer sandbox plugin crate."
+    },
+    {
+      "path": ".devcontainer/tix-worker/test_canary.py",
+      "directory_group": ".devcontainer/tix-worker",
+      "lines": 62,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-sandbox-devcontainer tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime."
+    },
+    {
+      "path": ".devcontainer/tix-worker/test_config.py",
+      "directory_group": ".devcontainer/tix-worker",
+      "lines": 36,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-sandbox-devcontainer tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime."
+    },
+    {
+      "path": ".devcontainer/tix-worker/test_dispatch.py",
+      "directory_group": ".devcontainer/tix-worker",
+      "lines": 188,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-sandbox-devcontainer tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime."
+    },
+    {
+      "path": ".devcontainer/tix-worker/test_harness.py",
+      "directory_group": ".devcontainer/tix-worker",
+      "lines": 277,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-sandbox-devcontainer tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime."
+    },
+    {
+      "path": ".devcontainer/tix-worker/test_launch.py",
+      "directory_group": ".devcontainer/tix-worker",
+      "lines": 61,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-sandbox-devcontainer tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime."
+    },
+    {
+      "path": ".devcontainer/tix-worker/test_placement.py",
+      "directory_group": ".devcontainer/tix-worker",
+      "lines": 44,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-sandbox-devcontainer tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime."
+    },
+    {
+      "path": ".devcontainer/tix-worker/test_preflight.py",
+      "directory_group": ".devcontainer/tix-worker",
+      "lines": 146,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-sandbox-devcontainer tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime."
+    },
+    {
+      "path": ".devcontainer/tix-worker/test_receipt.py",
+      "directory_group": ".devcontainer/tix-worker",
+      "lines": 102,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-sandbox-devcontainer tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime."
+    },
+    {
+      "path": ".devcontainer/tix-worker/test_subscription.py",
+      "directory_group": ".devcontainer/tix-worker",
+      "lines": 140,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-sandbox-devcontainer tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime."
+    },
+    {
+      "path": ".github/scripts/apple_release.py",
+      "directory_group": ".github/scripts",
+      "lines": 197,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Official Tix release puller for Apple Silicon signing gate; migrate to crates/ci-ops."
+    },
+    {
+      "path": ".github/scripts/bundle_codex_release.py",
+      "directory_group": ".github/scripts",
+      "lines": 61,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-harness + crates/ci-ops",
+      "owner_task": "RCP-06, RCP-08",
+      "rationale": "Deterministic agent-turn release asset bundler; migrate to crates/plugin-harness and crates/ci-ops."
+    },
+    {
+      "path": ".github/scripts/check-apt-mirror.py",
+      "directory_group": ".github/scripts",
+      "lines": 219,
+      "classification": "test-only-harness",
+      "target": "qa/ installer qualification harness (test-only)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline qualification script exercising signed local APT metadata and HTTP proxy; never invoked in production runtime."
+    },
+    {
+      "path": ".github/scripts/phase.py",
+      "directory_group": ".github/scripts",
+      "lines": 72,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Phase completion release validator; migrate to crates/ci-ops."
+    },
+    {
+      "path": ".github/scripts/post_release_codex_adoption.py",
+      "directory_group": ".github/scripts",
+      "lines": 435,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-harness + crates/ci-ops",
+      "owner_task": "RCP-06, RCP-08",
+      "rationale": "Enrolled Codex home stable release installer and verifier; migrate to crates/plugin-harness and crates/ci-ops."
+    },
+    {
+      "path": ".github/scripts/pr_smoke.py",
+      "directory_group": ".github/scripts",
+      "lines": 94,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Targeted PR check selector from Git paths; migrate to crates/ci-ops."
+    },
+    {
+      "path": ".github/scripts/release.py",
+      "directory_group": ".github/scripts",
+      "lines": 130,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Release version, provenance, and compiler input verifier; migrate to crates/ci-ops."
+    },
+    {
+      "path": ".github/scripts/stage_codex_release.py",
+      "directory_group": ".github/scripts",
+      "lines": 300,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-harness + crates/ci-ops",
+      "owner_task": "RCP-06, RCP-08",
+      "rationale": "Attested agent-turn bundle publisher; migrate to crates/plugin-harness and crates/ci-ops."
+    },
+    {
+      "path": ".github/scripts/test_apple_release.py",
+      "directory_group": ".github/scripts",
+      "lines": 159,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire migrated script tests in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only CI script unit suite; never invoked in production runtime."
+    },
+    {
+      "path": ".github/scripts/test_ci_images.py",
+      "directory_group": ".github/scripts",
+      "lines": 117,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire migrated script tests in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only CI script unit suite; never invoked in production runtime."
+    },
+    {
+      "path": ".github/scripts/test_phase.py",
+      "directory_group": ".github/scripts",
+      "lines": 225,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire migrated script tests in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only CI script unit suite; never invoked in production runtime."
+    },
+    {
+      "path": ".github/scripts/test_post_release_codex_adoption.py",
+      "directory_group": ".github/scripts",
+      "lines": 311,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire migrated script tests in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only CI script unit suite; never invoked in production runtime."
+    },
+    {
+      "path": ".github/scripts/test_publish.py",
+      "directory_group": ".github/scripts",
+      "lines": 293,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire migrated script tests in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only CI script unit suite; never invoked in production runtime."
+    },
+    {
+      "path": ".github/scripts/test_release.py",
+      "directory_group": ".github/scripts",
+      "lines": 46,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire migrated script tests in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only CI script unit suite; never invoked in production runtime."
+    },
+    {
+      "path": ".github/scripts/test_release_inputs.py",
+      "directory_group": ".github/scripts",
+      "lines": 70,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire migrated script tests in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only CI script unit suite; never invoked in production runtime."
+    },
+    {
+      "path": ".github/scripts/test_workflows.py",
+      "directory_group": ".github/scripts",
+      "lines": 675,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire migrated script tests in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only CI script unit suite; never invoked in production runtime."
+    },
+    {
+      "path": ".github/scripts/tix_event.py",
+      "directory_group": ".github/scripts",
+      "lines": 311,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Authenticated GitHub PR event bridge; migrate to crates/ci-ops github-events bridge plugin."
+    },
+    {
+      "path": ".github/scripts/tix_release_prepare.py",
+      "directory_group": ".github/scripts",
+      "lines": 1183,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "CI phase release preparation and preview validator; migrate to crates/ci-ops."
+    },
+    {
+      "path": ".github/scripts/tix_release_publish.py",
+      "directory_group": ".github/scripts",
+      "lines": 1420,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "CI release build, native provenance, and publication orchestrator; migrate to crates/ci-ops."
+    },
+    {
+      "path": ".github/scripts/tix_shadow.py",
+      "directory_group": ".github/scripts",
+      "lines": 202,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Authenticated command attempt shadow reporter; migrate to crates/ci-ops."
+    },
+    {
+      "path": ".github/scripts/tix_shadow_gate.py",
+      "directory_group": ".github/scripts",
+      "lines": 404,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Fail-closed neutral shadow gate aggregator; migrate to crates/ci-ops."
+    },
+    {
+      "path": "crates/agent-session/tests/fixtures/native.py",
+      "directory_group": "crates/agent-session",
+      "lines": 109,
+      "classification": "test-only-harness",
+      "target": "crates/agent-session/tests/fixtures/ (retain test-only fixture)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only synthetic stdio CLI fixture for agent-session integration tests; never invoked in production runtime."
+    },
+    {
+      "path": "crates/agent-transport/tests/fixtures/chatgpt.py",
+      "directory_group": "crates/agent-transport",
+      "lines": 69,
+      "classification": "test-only-harness",
+      "target": "crates/agent-transport/tests/fixtures/ (retain test-only fixture)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only synthetic ChatGPT CLI fixture for agent-transport tests; never invoked in production runtime."
+    },
+    {
+      "path": "crates/agent-transport/tests/fixtures/native.py",
+      "directory_group": "crates/agent-transport",
+      "lines": 162,
+      "classification": "test-only-harness",
+      "target": "crates/agent-transport/tests/fixtures/ (retain test-only fixture)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only synthetic stdio CLI fixture with no network or model access; never invoked in production runtime."
+    },
+    {
+      "path": "crates/identity/tools/consume_providers.py",
+      "directory_group": "crates/identity",
+      "lines": 301,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Consumes pinned provider evidence and reports gate eligibility; migrate to crates/ci-ops."
+    },
+    {
+      "path": "crates/identity/tools/decision_vectors.py",
+      "directory_group": "crates/identity",
+      "lines": 87,
+      "classification": "test-only-harness",
+      "target": "crates/identity/tools/ or crates/ci-ops tests (test-only)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only generator for disposable DSSE decision vectors; never invoked in production runtime."
+    },
+    {
+      "path": "crates/identity/tools/provider_model.py",
+      "directory_group": "crates/identity",
+      "lines": 75,
+      "classification": "wasm-shared-crate",
+      "target": "crates/plugin-sdk",
+      "owner_task": "RCP-03, RCP-08, RCP-09",
+      "rationale": "Pure bounded JSON and outcome model for provider evidence shared across CLI, CI ops, and dashboard-web via WASM.",
+      "wasm_consumers": [
+        "crates/dashboard-web"
+      ]
+    },
+    {
+      "path": "crates/identity/tools/provider_reports.py",
+      "directory_group": "crates/identity",
+      "lines": 178,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Reads independently signed review and attested analysis reports; migrate to crates/ci-ops."
+    },
+    {
+      "path": "crates/identity/tools/provider_review_vectors.py",
+      "directory_group": "crates/identity",
+      "lines": 60,
+      "classification": "test-only-harness",
+      "target": "crates/identity/tools/ or crates/ci-ops tests (test-only)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only generator for disposable provider review evidence; never invoked in production runtime."
+    },
+    {
+      "path": "crates/identity/tools/test_consume_providers.py",
+      "directory_group": "crates/identity",
+      "lines": 414,
+      "classification": "test-only-harness",
+      "target": "crates/identity/tools/ or crates/ci-ops tests (test-only)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline unit suite for provider scope, provenance, and cache; never invoked in production runtime."
+    },
+    {
+      "path": "crates/identity/tools/test_verify_upstream.py",
+      "directory_group": "crates/identity",
+      "lines": 88,
+      "classification": "test-only-harness",
+      "target": "crates/identity/tools/ or crates/ci-ops tests (test-only)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline unit suite for GitHub CLI attestation adapter; never invoked in production runtime."
+    },
+    {
+      "path": "crates/identity/tools/verify_upstream.py",
+      "directory_group": "crates/identity",
+      "lines": 165,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Verifies local GitHub attestations and evidence bindings; migrate to crates/ci-ops."
+    },
+    {
+      "path": "crates/native/scripts/baseline.py",
+      "directory_group": "crates/native",
+      "lines": 115,
+      "classification": "test-only-harness",
+      "target": "crates/native/scripts/ (benchmark harness, test-only)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only local release binary benchmark harness with isolated SQLite DB; never invoked in production runtime."
+    },
+    {
+      "path": "crates/native/scripts/signing.py",
+      "directory_group": "crates/native",
+      "lines": 27,
+      "classification": "test-only-harness",
+      "target": "crates/native/scripts/ (fixture signing helper, test-only)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only disposable fixture key signing helper for local requests; never invoked in production runtime."
+    },
+    {
+      "path": "crates/worker/tests/fixture_overlap.py",
+      "directory_group": "crates/worker",
+      "lines": 100,
+      "classification": "test-only-harness",
+      "target": "crates/worker/tests/ (retain test-only workerd harness)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only Wrangler fixture overlap and crash restart checker; never invoked in production runtime."
+    },
+    {
+      "path": "crates/worker/tests/local.py",
+      "directory_group": "crates/worker",
+      "lines": 1247,
+      "classification": "test-only-harness",
+      "target": "crates/worker/tests/ (retain test-only workerd harness)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only local workerd HTTP conformance runner; never invoked in production runtime."
+    },
+    {
+      "path": "crates/worker/tests/test_fixture_overlap.py",
+      "directory_group": "crates/worker",
+      "lines": 66,
+      "classification": "test-only-harness",
+      "target": "crates/worker/tests/ (retain test-only workerd harness)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline unit check for shared Wrangler cache; never invoked in production runtime."
+    },
+    {
+      "path": "deploy/cloudflare/bundle_dashboard.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 37,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-cloud-cloudflare",
+      "owner_task": "RCP-07",
+      "rationale": "Packages reviewed browser files and WASM modules into Worker bundle; migrate to crates/plugin-cloud-cloudflare."
+    },
+    {
+      "path": "deploy/cloudflare/credentials.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 296,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-cloud-cloudflare",
+      "owner_task": "RCP-07",
+      "rationale": "Issues account-owned Cloudflare deployment credentials; migrate to crates/plugin-cloud-cloudflare."
+    },
+    {
+      "path": "deploy/cloudflare/discovery.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 88,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-cloud-cloudflare",
+      "owner_task": "RCP-07",
+      "rationale": "Discovers nonsecret Cloudflare CLI deployment settings; migrate to crates/plugin-cloud-cloudflare."
+    },
+    {
+      "path": "deploy/cloudflare/ontology_batch.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 159,
+      "classification": "modular-rust-crate",
+      "target": "crates/ontology-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Coalesces Dev graph publication on coordinator; migrate to crates/ontology-ops."
+    },
+    {
+      "path": "deploy/cloudflare/publish_ontology.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 583,
+      "classification": "modular-rust-crate",
+      "target": "crates/ontology-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Publishes reviewed repository graphs and verifies SHA-256 commitments; migrate to crates/ontology-ops."
+    },
+    {
+      "path": "deploy/cloudflare/repository_ontology_sync.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 877,
+      "classification": "wasm-shared-crate",
+      "target": "crates/ontology + crates/ontology-ops",
+      "owner_task": "RCP-08, RCP-09",
+      "rationale": "Pure Turtle module hashing and deterministic patch planning logic shared between CLI, ontology-ops, and dashboard-web via WASM.",
+      "wasm_consumers": [
+        "crates/dashboard-web"
+      ]
+    },
+    {
+      "path": "deploy/cloudflare/repository_ontology_transport.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 252,
+      "classification": "modular-rust-crate",
+      "target": "crates/ontology-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Reads and verifies revision-bound RDF parts via signed client; migrate to crates/ontology-ops."
+    },
+    {
+      "path": "deploy/cloudflare/sync_repository_ontology.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 278,
+      "classification": "modular-rust-crate",
+      "target": "crates/ontology-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Synchronizes committed repository ontology sources; migrate to crates/ontology-ops."
+    },
+    {
+      "path": "deploy/cloudflare/tests/test_credentials.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 141,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retire in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
+    },
+    {
+      "path": "deploy/cloudflare/tests/test_deploy.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 373,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retire in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
+    },
+    {
+      "path": "deploy/cloudflare/tests/test_discover.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 130,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retire in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
+    },
+    {
+      "path": "deploy/cloudflare/tests/test_ontology_batch.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 101,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retire in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
+    },
+    {
+      "path": "deploy/cloudflare/tests/test_publish_ontology.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 768,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retire in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
+    },
+    {
+      "path": "deploy/cloudflare/tests/test_repository_ontology_sync.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 375,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retire in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
+    },
+    {
+      "path": "deploy/cloudflare/tests/test_repository_ontology_transport.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 137,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retire in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
+    },
+    {
+      "path": "deploy/cloudflare/tests/test_sync_repository_ontology.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 169,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retire in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
+    },
+    {
+      "path": "deploy/cloudflare/tests/test_write_budget.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 123,
+      "classification": "test-only-harness",
+      "target": "crates/plugin-cloud-cloudflare & crates/ontology-ops tests (retire in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit suite for Cloudflare deployment and ontology sync scripts; never invoked in production runtime."
+    },
+    {
+      "path": "deploy/cloudflare/write_budget.py",
+      "directory_group": "deploy/cloudflare",
+      "lines": 257,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-cloud-cloudflare",
+      "owner_task": "RCP-07",
+      "rationale": "Estimates Durable Object SQL write costs from analytics; migrate to crates/plugin-cloud-cloudflare."
+    },
+    {
+      "path": "deploy/hourly-build-check/blocker_review.py",
+      "directory_group": "deploy/hourly-build-check",
+      "lines": 450,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "deploy/hourly-build-check/cron-check.py",
+      "directory_group": "deploy/hourly-build-check",
+      "lines": 21,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "deploy/hourly-build-check/install.py",
+      "directory_group": "deploy/hourly-build-check",
+      "lines": 187,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "deploy/hourly-build-check/native_pool.py",
+      "directory_group": "deploy/hourly-build-check",
+      "lines": 1604,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "deploy/hourly-build-check/observe.py",
+      "directory_group": "deploy/hourly-build-check",
+      "lines": 309,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "deploy/hourly-build-check/retrospective_report.py",
+      "directory_group": "deploy/hourly-build-check",
+      "lines": 465,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "deploy/hourly-build-check/retrospective_wake.py",
+      "directory_group": "deploy/hourly-build-check",
+      "lines": 377,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "deploy/hourly-build-check/supervision.py",
+      "directory_group": "deploy/hourly-build-check",
+      "lines": 359,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "deploy/hourly-build-check/watchdog-crontab.py",
+      "directory_group": "deploy/hourly-build-check",
+      "lines": 88,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Hourly build pool supervision, queue observation, and retrospective wake/reporting automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "deploy/native-pool/enroll-monitor.py",
+      "directory_group": "deploy/native-pool",
+      "lines": 51,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02)."
+    },
+    {
+      "path": "deploy/native-pool/install-builder-roster.py",
+      "directory_group": "deploy/native-pool",
+      "lines": 236,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02)."
+    },
+    {
+      "path": "deploy/native-pool/install-detached-reassignment.py",
+      "directory_group": "deploy/native-pool",
+      "lines": 227,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02)."
+    },
+    {
+      "path": "deploy/native-pool/install-detached-reviewer.py",
+      "directory_group": "deploy/native-pool",
+      "lines": 149,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02)."
+    },
+    {
+      "path": "deploy/native-pool/install-held-provider-alias.py",
+      "directory_group": "deploy/native-pool",
+      "lines": 371,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02)."
+    },
+    {
+      "path": "deploy/native-pool/install-held-provider.py",
+      "directory_group": "deploy/native-pool",
+      "lines": 235,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02)."
+    },
+    {
+      "path": "deploy/native-pool/install-plugin-cutover.py",
+      "directory_group": "deploy/native-pool",
+      "lines": 418,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02)."
+    },
+    {
+      "path": "deploy/native-pool/install-provider-capacity.py",
+      "directory_group": "deploy/native-pool",
+      "lines": 154,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02)."
+    },
+    {
+      "path": "deploy/native-pool/install-retained-admission.py",
+      "directory_group": "deploy/native-pool",
+      "lines": 117,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02)."
+    },
+    {
+      "path": "deploy/native-pool/install-retained-heartbeat.py",
+      "directory_group": "deploy/native-pool",
+      "lines": 106,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02)."
+    },
+    {
+      "path": "deploy/native-pool/install-review-timeout.py",
+      "directory_group": "deploy/native-pool",
+      "lines": 150,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02)."
+    },
+    {
+      "path": "deploy/native-pool/install-reviewer-registration.py",
+      "directory_group": "deploy/native-pool",
+      "lines": 250,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02)."
+    },
+    {
+      "path": "deploy/native-pool/preflight-review-artifact.py",
+      "directory_group": "deploy/native-pool",
+      "lines": 54,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02)."
+    },
+    {
+      "path": "deploy/native-pool/preflight-reviewer-registration.py",
+      "directory_group": "deploy/native-pool",
+      "lines": 71,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02)."
+    },
+    {
+      "path": "deploy/native-pool/setup-phase.py",
+      "directory_group": "deploy/native-pool",
+      "lines": 54,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool installer, preflight, and enrollment automation; migrate to crates/pool-ops with roster/timeout/alias parameters in .tixology/config.toml (RCP-02)."
+    },
+    {
+      "path": "deploy/workflow-reconcile.py",
+      "directory_group": "deploy",
+      "lines": 252,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Compares frozen recovery inventory with signed workflow readback; migrate to crates/pool-ops."
+    },
+    {
+      "path": "docs/checks/test_contract.py",
+      "directory_group": "docs/checks",
+      "lines": 134,
+      "classification": "test-only-harness",
+      "target": "docs/checks/ (retain test-only vector suite)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline interoperability vector checker; never invoked in production runtime."
+    },
+    {
+      "path": "docs/checks/vectors.py",
+      "directory_group": "docs/checks",
+      "lines": 151,
+      "classification": "test-only-harness",
+      "target": "docs/checks/ (retain test-only vector generator)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline vector generator using public fixture keys; never invoked in production runtime."
+    },
+    {
+      "path": "docs/ci-migration/baseline.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 142,
+      "classification": "test-only-harness",
+      "target": "docs/ci-migration/ (retire after MCI-12 in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only historical GitHub timing observation collector; retired after MCI-12 in RCP-11 and not production runtime."
+    },
+    {
+      "path": "docs/ci-migration/checks.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 1872,
+      "classification": "external-schema-config",
+      "target": "schemas/ci-migration/v1/checks-catalog.json (evaluated by crates/ci-ops)",
+      "owner_task": "RCP-08",
+      "rationale": "High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops."
+    },
+    {
+      "path": "docs/ci-migration/claims.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 117,
+      "classification": "test-only-harness",
+      "target": "docs/ci-migration/ (retire after MCI-12 in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only shadow-trial claim snapshot helper; retired after MCI-12 in RCP-11 and not production runtime."
+    },
+    {
+      "path": "docs/ci-migration/evidence.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 550,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Collects and verifies sanitized live, telemetry, billing, and pin evidence; migrate to crates/ci-ops."
+    },
+    {
+      "path": "docs/ci-migration/images.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 840,
+      "classification": "external-schema-config",
+      "target": "schemas/ci-migration/v1/image-policy.json (evaluated by crates/ci-ops)",
+      "owner_task": "RCP-08",
+      "rationale": "High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops."
+    },
+    {
+      "path": "docs/ci-migration/inventory.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 82,
+      "classification": "external-schema-config",
+      "target": "schemas/ci-migration/v1/source-contract.json (evaluated by crates/ci-ops)",
+      "owner_task": "RCP-08",
+      "rationale": "High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops."
+    },
+    {
+      "path": "docs/ci-migration/observations.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 184,
+      "classification": "test-only-harness",
+      "target": "docs/ci-migration/ (retire after MCI-12 in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unsigned listener sample reconciler for shadow trials; not production runtime."
+    },
+    {
+      "path": "docs/ci-migration/parity.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 1533,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Runs side-by-side workflow conversion parity and rollback rehearsal; migrate to crates/ci-ops."
+    },
+    {
+      "path": "docs/ci-migration/prepare_profile.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 161,
+      "classification": "external-schema-config",
+      "target": "schemas/ci-migration/v1/prepare-profile.json (evaluated by crates/ci-ops)",
+      "owner_task": "RCP-08",
+      "rationale": "High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops."
+    },
+    {
+      "path": "docs/ci-migration/publish_profile.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 316,
+      "classification": "external-schema-config",
+      "target": "schemas/ci-migration/v1/publish-profile.json (evaluated by crates/ci-ops)",
+      "owner_task": "RCP-08",
+      "rationale": "High-touch CI migration catalog, policy, or source contract; externalize as versioned JSON schema evaluated by crates/ci-ops."
+    },
+    {
+      "path": "docs/ci-migration/report.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 122,
+      "classification": "test-only-harness",
+      "target": "docs/ci-migration/ (retire after MCI-12 in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline summary reporter for frozen shadow-trial tables; not production runtime."
+    },
+    {
+      "path": "docs/ci-migration/test_baseline.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 93,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline CI migration verification suite; never invoked in production runtime."
+    },
+    {
+      "path": "docs/ci-migration/test_checks.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 552,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline CI migration verification suite; never invoked in production runtime."
+    },
+    {
+      "path": "docs/ci-migration/test_claims.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 116,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline CI migration verification suite; never invoked in production runtime."
+    },
+    {
+      "path": "docs/ci-migration/test_event.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 536,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline CI migration verification suite; never invoked in production runtime."
+    },
+    {
+      "path": "docs/ci-migration/test_evidence.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 368,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline CI migration verification suite; never invoked in production runtime."
+    },
+    {
+      "path": "docs/ci-migration/test_images.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 894,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline CI migration verification suite; never invoked in production runtime."
+    },
+    {
+      "path": "docs/ci-migration/test_inventory.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 25,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline CI migration verification suite; never invoked in production runtime."
+    },
+    {
+      "path": "docs/ci-migration/test_observations.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 109,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline CI migration verification suite; never invoked in production runtime."
+    },
+    {
+      "path": "docs/ci-migration/test_parity.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 607,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline CI migration verification suite; never invoked in production runtime."
+    },
+    {
+      "path": "docs/ci-migration/test_prepare_preview.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 1717,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline CI migration verification suite; never invoked in production runtime."
+    },
+    {
+      "path": "docs/ci-migration/test_publish_migration.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 1244,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline CI migration verification suite; never invoked in production runtime."
+    },
+    {
+      "path": "docs/ci-migration/test_report.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 208,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline CI migration verification suite; never invoked in production runtime."
+    },
+    {
+      "path": "docs/ci-migration/test_shadow.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 46,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline CI migration verification suite; never invoked in production runtime."
+    },
+    {
+      "path": "docs/ci-migration/test_shadow_gate.py",
+      "directory_group": "docs/ci-migration",
+      "lines": 571,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire after Rust parity in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only offline CI migration verification suite; never invoked in production runtime."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/activity.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 703,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/agent-launch.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 538,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/assignment.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 335,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/attempt_telemetry.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 305,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/attended-recovery.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 329,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/build-observer.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 590,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/code_index_cache.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 367,
+      "classification": "modular-rust-crate",
+      "target": "crates/code-search + crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Local code cache integrity and post-edit dirty-path tracking; consolidate into crates/code-search (PR #788) and crates/turn-runtime."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/code_index_dirty.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 107,
+      "classification": "modular-rust-crate",
+      "target": "crates/code-search + crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Local code cache integrity and post-edit dirty-path tracking; consolidate into crates/code-search (PR #788) and crates/turn-runtime."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/codex_hook_marketplace.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 138,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-harness",
+      "owner_task": "RCP-06",
+      "rationale": "Harness-specific enrollment, preflight, release launch, or Stop adapter; unify behind HarnessPlugin trait."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/codex_inventory_lock.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 38,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-harness",
+      "owner_task": "RCP-06",
+      "rationale": "Harness-specific enrollment, preflight, release launch, or Stop adapter; unify behind HarnessPlugin trait."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/codex_preflight.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 447,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-harness",
+      "owner_task": "RCP-06",
+      "rationale": "Harness-specific enrollment, preflight, release launch, or Stop adapter; unify behind HarnessPlugin trait."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/codex_release_launch.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 408,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-harness",
+      "owner_task": "RCP-06",
+      "rationale": "Harness-specific enrollment, preflight, release launch, or Stop adapter; unify behind HarnessPlugin trait."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/codex_release_registry.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 823,
+      "classification": "external-schema-config",
+      "target": "schemas/plugins/codex-releases.v1.json",
+      "owner_task": "RCP-06",
+      "rationale": "Immutable Codex release references and digests; externalize as versioned JSON schema loaded by codex harness plugin."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/command_activity.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 228,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/commit-notification-hook.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 98,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/commit_notifications.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 427,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/detached_handoff.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 399,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/execution_brief.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 84,
+      "classification": "wasm-shared-crate",
+      "target": "crates/turn-policy",
+      "owner_task": "RCP-05, RCP-09",
+      "rationale": "Pure execution-brief-v1 canonical envelope verifier and renderer shared with dashboard-web via WASM.",
+      "wasm_consumers": [
+        "crates/dashboard-web"
+      ]
+    },
+    {
+      "path": "integrations/agent-turn/scripts/file_activity.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 623,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/git_activity_capture.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 535,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/intake-hook.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 90,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/intake.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 498,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/lease_heartbeat.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 206,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/live_release.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 62,
+      "classification": "external-schema-config",
+      "target": "schemas/plugin-manifest/v1/schema.json (plugin registry resolution)",
+      "owner_task": "RCP-03, RCP-05",
+      "rationale": "Hook release dispatch lookup table; replace with versioned plugin manifest schema and Rust plugin registry resolution."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/managed_secrets.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 245,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/memory_delivery.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 128,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/memory_hook.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 180,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/notification_delivery.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 378,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/ontology-merge-preview.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 153,
+      "classification": "modular-rust-crate",
+      "target": "crates/ontology-ops",
+      "owner_task": "RCP-05, RCP-08",
+      "rationale": "Repository ontology merge preview and intake-advertised source reader; migrate to crates/ontology-ops."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/opencode_adapter.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 340,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-harness",
+      "owner_task": "RCP-06",
+      "rationale": "Harness-specific enrollment, preflight, release launch, or Stop adapter; unify behind HarnessPlugin trait."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/path_policy.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 608,
+      "classification": "wasm-shared-crate",
+      "target": "crates/turn-policy",
+      "owner_task": "RCP-05, RCP-09",
+      "rationale": "Pure signed path-policy-v1 evaluator shared across CLI hooks and dashboard-web via WASM.",
+      "wasm_consumers": [
+        "crates/dashboard-web"
+      ]
+    },
+    {
+      "path": "integrations/agent-turn/scripts/path_policy_hook.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 228,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/pool_rollout.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 535,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-05, RCP-08",
+      "rationale": "Local pool rollout and standby role worker orchestration; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/process_identity.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 30,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/read-ontology.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 85,
+      "classification": "modular-rust-crate",
+      "target": "crates/ontology-ops",
+      "owner_task": "RCP-05, RCP-08",
+      "rationale": "Repository ontology merge preview and intake-advertised source reader; migrate to crates/ontology-ops."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/repository_ontology.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 174,
+      "classification": "wasm-shared-crate",
+      "target": "crates/ontology",
+      "owner_task": "RCP-05, RCP-08, RCP-09",
+      "rationale": "Pure Turtle root and OWL import closure reader shared across CLI, ontology-ops, and dashboard-web via WASM.",
+      "wasm_consumers": [
+        "crates/dashboard-web"
+      ]
+    },
+    {
+      "path": "integrations/agent-turn/scripts/review-apply.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 363,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/role_guidance.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 98,
+      "classification": "wasm-shared-crate",
+      "target": "crates/turn-policy",
+      "owner_task": "RCP-05, RCP-09",
+      "rationale": "Pure read-only role command guidance projection shared between CLI and dashboard-web via WASM.",
+      "wasm_consumers": [
+        "crates/dashboard-web"
+      ]
+    },
+    {
+      "path": "integrations/agent-turn/scripts/role_standby.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 738,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-05, RCP-08",
+      "rationale": "Local pool rollout and standby role worker orchestration; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/stop_supervisor.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 265,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/tix_command.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 125,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/trace-hook.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 93,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/trace_context.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 131,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/turn-update.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 842,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/turn_binding.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 52,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/scripts/worker_loop.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 538,
+      "classification": "modular-rust-crate",
+      "target": "crates/turn-runtime",
+      "owner_task": "RCP-05",
+      "rationale": "Hot-path agent-turn hook, binding, activity, lease, or recovery runtime script; migrate to crates/turn-runtime with externalized harness event/tool mappings."
+    },
+    {
+      "path": "integrations/agent-turn/skills/ci-setup/ci_lock.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 149,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Offline CI profile lock preparer and verifier; migrate to crates/ci-ops."
+    },
+    {
+      "path": "integrations/agent-turn/skills/ci-setup/test_lock.py",
+      "directory_group": "integrations/agent-turn",
+      "lines": 81,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit suite for ci_lock profile verification; never invoked in production runtime."
+    },
+    {
+      "path": "integrations/beads-sync/sync.py",
+      "directory_group": "integrations/beads-sync",
+      "lines": 224,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops (beads-sync bridge plugin)",
+      "owner_task": "RCP-08",
+      "rationale": "Beads tracker reconciliation bridge; migrate to BridgePlugin implementation in crates/ci-ops."
+    },
+    {
+      "path": "integrations/native-pool/builder_roster.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 53,
+      "classification": "external-schema-config",
+      "target": ".tixology/config.toml + schemas/central-config/v1/schema.json",
+      "owner_task": "RCP-02, RCP-08",
+      "rationale": "Operator-approved native builder roster; move to central config TOML validated by central-config schema."
+    },
+    {
+      "path": "integrations/native-pool/detached_reassignment.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 543,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/detached_reviewer.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 349,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08, RCP-13",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Also converges into the unified configurable reviewer listener (RCP-13)."
+    },
+    {
+      "path": "integrations/native-pool/expired_reassignment.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 208,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/held_alias_policy.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 254,
+      "classification": "external-schema-config",
+      "target": ".tixology/config.toml + schemas/central-config/v1/schema.json",
+      "owner_task": "RCP-02, RCP-08",
+      "rationale": "Isolated held provider route alias policy; move to central config TOML validated by central-config schema."
+    },
+    {
+      "path": "integrations/native-pool/held_provider.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 259,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/historical_activity_review.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 257,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/install_observer_sweep.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 195,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/migration_inventory.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 139,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/migration_stage.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 62,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/observer_sweep.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 214,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/plugin_cutover.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 175,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/project-routing-listener.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 547,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/provider_capacity.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 404,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/recover-held.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 132,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/retained_admission.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 388,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/retrospective_findings.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 423,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/retrospective_history.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 370,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/retrospective_measure.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 350,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/retrospective_review.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 205,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/review_artifact.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 81,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08, RCP-13",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Also converges into the unified configurable reviewer listener (RCP-13)."
+    },
+    {
+      "path": "integrations/native-pool/reviewer_registration.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 111,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08, RCP-13",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops. Also converges into the unified configurable reviewer listener (RCP-13)."
+    },
+    {
+      "path": "integrations/native-pool/scheduler_guard.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 101,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/slot2_operator.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 396,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/native-pool/slot2_qualification.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 478,
+      "classification": "test-only-harness",
+      "target": "qa/ pool qualification check (test-only)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only read-only Slot 2 custody fence qualification check; never invoked in production runtime."
+    },
+    {
+      "path": "integrations/native-pool/slot_capacity.py",
+      "directory_group": "integrations/native-pool",
+      "lines": 426,
+      "classification": "modular-rust-crate",
+      "target": "crates/pool-ops",
+      "owner_task": "RCP-08",
+      "rationale": "Native pool supervision, custody, capacity, or retrospective runtime automation; migrate to crates/pool-ops."
+    },
+    {
+      "path": "integrations/queue-watcher/test_watcher.py",
+      "directory_group": "integrations/queue-watcher",
+      "lines": 165,
+      "classification": "test-only-harness",
+      "target": "crates/ci-ops tests (retire in RCP-11)",
+      "owner_task": "RCP-11",
+      "rationale": "Test-only unit suite for queue-watcher; never invoked in production runtime."
+    },
+    {
+      "path": "integrations/queue-watcher/watcher.py",
+      "directory_group": "integrations/queue-watcher",
+      "lines": 161,
+      "classification": "modular-rust-crate",
+      "target": "crates/ci-ops (queue-watcher bridge plugin)",
+      "owner_task": "RCP-08",
+      "rationale": "Periodic read-only Tix queue observer; migrate to BridgePlugin implementation in crates/ci-ops."
+    }
+  ]
+}
