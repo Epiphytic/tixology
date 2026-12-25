@@ -20,7 +20,7 @@ import test_release_inputs as fixtures  # noqa: E402
 
 HISTORICAL = ROOT / ".github/scripts/fixtures/phase-v1.36.0.json"
 HISTORICAL_HEAD = ROOT / ".github/scripts/fixtures/phase-v1.36.0-head.txt"
-CONVERT_SCRIPT = ROOT / ".agents/skills/actions-to-tix/scripts/convert.py"
+PREPARE_SCHEMA = ROOT / "schemas/ci-migration/v1/prepare-profile.json"
 CI_IMAGE = "ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8"
 
 V151_TAG = "v1.51.0"
@@ -62,9 +62,18 @@ def load_module():
     return mod
 
 
-def load_profile():
-    import prepare_profile as mod
-    return mod
+def _resolve_tix_bin():
+    candidates = []
+    if os.environ.get("TIXOLOGY_TEST_TIX_BIN"):
+        candidates.append(Path(os.environ["TIXOLOGY_TEST_TIX_BIN"]))
+    if os.environ.get("CARGO_TARGET_DIR"):
+        candidates.append(Path(os.environ["CARGO_TARGET_DIR"]) / "debug" / "tix")
+    candidates.append(ROOT / "crates" / "cli" / "target" / "debug" / "tix")
+    for cand in candidates:
+        resolved = cand.resolve()
+        if resolved.is_file() and os.access(resolved, os.X_OK):
+            return resolved
+    raise RuntimeError(f"Could not find executable tix binary in: {[str(c) for c in candidates]}")
 
 
 class HistoricalFixtureParity(unittest.TestCase):
@@ -1061,6 +1070,29 @@ class PreviewWebhookAndReportTests(unittest.TestCase):
         sig = "sha256=" + hmac.digest(self.secret, raw, "sha256").hex()
         return sig, raw + (b" " if corrupt else b"")
 
+    def test_admit_preview_refuses_fork_pr_without_tix_submission(self):
+        mod = load_module()
+        fork_repo = {**self.repo, "id": self.repo["id"] + 999, "full_name": "attacker/code"}
+        self.event["pull_request"] = {
+            **self.pull,
+            "head": {**self.pull["head"], "repo": fork_repo},
+        }
+        self.event["action"] = "opened"
+        sig, raw = self._sign_event()
+        tix_calls = []
+        with self.assertRaises(mod.Refused):
+            mod.admit_preview(
+                self.pin,
+                self.plan,
+                self.secret,
+                sig,
+                raw,
+                self.github,
+                lambda *a: tix_calls.append(a),
+                now=lambda: 100,
+            )
+        self.assertEqual(tix_calls, [])
+
     def test_admit_preview_actions_skip_dedup_and_label_change(self):
         mod = load_module()
         keys = set()
@@ -1614,15 +1646,41 @@ class PreviewWebhookAndReportTests(unittest.TestCase):
 
 class ConversionProfileTests(unittest.TestCase):
     def test_actions_to_tix_conversion_and_offline_argv(self):
-        profile_mod = load_profile()
-        info = profile_mod.discover_rows(ROOT)
-        policy = profile_mod.build_policy(ROOT)
-        self.assertEqual(policy["source"], info["source"])
-        self.assertEqual(set(policy["profiles"]), set(info["row_ids"].values()))
+        tix = _resolve_tix_bin()
+        schema = json.loads(PREPARE_SCHEMA.read_text())
+        obligations = schema["obligations"]
+        workflow_paths = schema["workflow_paths"]
+        preview = json.loads(
+            subprocess.check_output(
+                [str(tix), "ci", "convert", str(ROOT)],
+                text=True,
+            )
+        )
+        policy = json.loads(
+            subprocess.check_output(
+                [str(tix), "ci", "migration", "prepare-profile", "--repo-root", str(ROOT)],
+                text=True,
+            )
+        )
+        files = {ord_id: entry["sha256"] for ord_id, entry in enumerate(preview["files"])}
+        row_ids = {}
+        jobs_by_name = {}
+        for workflow_name, rel_path in workflow_paths.items():
+            digest = sha256((ROOT / rel_path).read_bytes()).hexdigest()
+            file_ord = next(ord_id for ord_id, file_sha in files.items() if file_sha == digest)
+            matched = [job for job in preview["jobs"] if job["file"] == file_ord]
+            self.assertEqual(len(matched), 1, workflow_name)
+            job = matched[0]
+            self.assertEqual(len(job["rows"]), 1, workflow_name)
+            row_ids[workflow_name] = job["rows"][0]
+            jobs_by_name[workflow_name] = job
 
-        # Ensure every review obligation emitted by convert.py is explicitly mapped.
-        for workflow_name, job in info["jobs"].items():
-            missing = set(job["review"]) - set(profile_mod.OBLIGATIONS[workflow_name])
+        self.assertEqual(policy["source"], preview["source"])
+        self.assertEqual(set(policy["profiles"]), set(row_ids.values()))
+
+        # Ensure every review obligation emitted by tix ci convert is explicitly mapped.
+        for workflow_name, job in jobs_by_name.items():
+            missing = set(job["review"]) - set(obligations[workflow_name])
             self.assertEqual(missing, set(), f"unmapped obligations for {workflow_name}: {missing}")
 
         with tempfile.TemporaryDirectory(prefix="mci08-convert-") as tmp:
@@ -1632,7 +1690,7 @@ class ConversionProfileTests(unittest.TestCase):
 
             def run_convert(*extra):
                 res = subprocess.run(
-                    [sys.executable, "-B", str(CONVERT_SCRIPT), str(ROOT), *extra],
+                    [str(tix), "ci", "convert", str(ROOT), *extra],
                     text=True,
                     capture_output=True,
                     check=True,
@@ -1659,7 +1717,7 @@ class ConversionProfileTests(unittest.TestCase):
                 if sys.path and sys.path[0] == str(runner_dir):
                     sys.path.pop(0)
 
-            for row_id in info["row_ids"].values():
+            for row_id in row_ids.values():
                 bundle_dir = out_dir / row_id
                 lock = json.loads((bundle_dir / "ci.lock.json").read_text())
                 source_doc = json.loads((bundle_dir / "source.json").read_text())

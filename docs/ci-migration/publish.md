@@ -12,7 +12,7 @@ shadow mode.
 The release pipeline separates build execution, private evidence retention,
 public statement export, and GitHub Release publication:
 
-1. **Offline review-only checks (`docs/ci-migration/publish_profile.py`)**:
+1. **Offline review-only checks (`tix ci migration publish-profile`)**:
    Locked container profiles run `release-select-offline` (`j7r0`) and
    `release-publish-offline` (`j10r0`) in the digest-pinned `tixology-ci`
    AMD64 image with `network: none` and no credentials.
@@ -131,17 +131,18 @@ Use a disposable repository identity (for example
 rehearsals. Never pass production credentials or target `Epiphytic/tixology`
 in shadow mode.
 
-Run offline checks and converter verification from the repository root:
+Run offline checks and converter verification from the repository root
+(requires a built `tix` via `TIXOLOGY_TEST_TIX_BIN` or `CARGO_TARGET_DIR`; see [README.md](README.md#ci-migration-source-contract-mci-01)):
 
 ~~~sh
 python3 -B -m unittest discover -s .devcontainer/tix-ci/release -v
 uv run --no-project --with pyyaml==6.0.3 --with cryptography==46.0.7 python3 -B -m unittest discover -s docs/ci-migration -p 'test_publish_migration.py' -v
-uv run --no-project --with pyyaml==6.0.3 python3 -B docs/ci-migration/publish_profile.py verify-conversion
+tix ci migration publish-profile verify-conversion
 bash qa/installer.sh
 ~~~
 
 On base revision `ecf0cb365a328e5d16ca169daf2f3f4fbde2a9a3`,
-`publish_profile.py verify-conversion` reports:
+`tix ci migration publish-profile verify-conversion` reports:
 
 - Source digest: `26d39c383fb0820317fddb1bf061c8f77072163ef6d09f3850341174b2d0ced7`
 - Candidate digest: `bf080407ba94b0db69b27661b0bf3496e7a8933463a6519cc794afe2a1645047`

@@ -1619,8 +1619,8 @@ tx:mci03LiveEvidenceChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/actions/runs/51585022772>,
         <https://github.com/Epiphytic/tixology/actions/runs/51590943472>,
         <https://github.com/Epiphytic/tixology/actions/runs/51592902277>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/evidence.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_evidence.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/evidence.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/test_evidence.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/evidence.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/historical.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/evidence/billing_2026_12.csv>,
@@ -1644,10 +1644,10 @@ tx:mci06ImagesAndMacosConversionChange a tx:PullRequest ;
     rdfs:comment "Convert ci-images.yml and macos-file-events.yml with actions-to-tix without modifying the original workflows or ci_lock.py. Feed five gaps back into actions-to-tix: --workflow selection, structural fields and fixed review diagnostics, kind=host profiles, kind=image-builder shadow-only profiles, and admission.json rules. Add docs/ci-migration/images.py (with checkpointed --phase CLI modes), test_images.py, images.md, and qa/ci_images_qualification.py covering trigger filters, concurrency serialization, fail-fast false, pinned Dockerfile/buildx checks, offline verification, shadow registry isolation, always cleanup, cancellation, reruns, supersession, and native Darwin arm64 volume qualification. Reconcile PR 781 merge metadata (de7a1ace). Rebase onto b5e54e0e and apply review fixes: drain subprocess stdout/stderr/stdin via temporary files to avoid pipe deadlocks; install SIGTERM/SIGINT/SIGHUP cancellation handlers in main(); terminate child process groups with SIGTERM and a 3 s grace period before SIGKILL; emit images.py qualify-macos (with --expected-head support) declaring rustc/cargo 1.100.1 and images.py and sourcing .github/scripts/runner-rust.sh; catch per-arch exceptions and reject stale recipe_sha256 rows in run_image_matrix(); add retries and timeout to buildx downloads; propagate docker image rm failures in --phase all; and disclose qa/ci_images_qualification.py's simulated FSEvents log line and --phase build argv. Remove eight rdfs:seeAlso links from tx:verification in specification/ci-verification.ttl (tx:scopedKnowledgeGuidance, tx:knowledgeCli, tx:signedPathPolicy, tx:previousWorkSearch, tx:verifiedBriefDelivery, tx:unifiedKnowledgeSearch, tx:claimExecutionBrief, tx:scopedAgentMemory; targets remain defined and referenced elsewhere) to keep specification unique triples within the 10,240 budget." ;
     tx:verification "On b5e54e0e with review fixes applied: actions-to-tix test_convert.py passed 9 tests, docs/ci-migration/test_images.py passed 22 tests, .github/scripts/test_ci_images.py passed 4 tests, and the verified candidate bundle digest is 2b277d9429ed1de9f76eb92842b25cebd82b0c36ba824df9e2ec1645982cc9f2. Claude Opus 5.6 v2 review: APPROVE (zero blocking findings; specification 10,239/10,240 triples). Prior baseline de7a1ace runs (digest b2fc18ae0368a12d973368ccb64c3e7135c3906a0e4f6b8bc427c2f333582aab) recorded qa/ci_images_qualification.py passing SQLite (24355.063 ms) and local workerd (4333.179 ms) with a fake docker binary and simulated macOS trial receipt, and native macOS 26.6 arm64 qualify-macos passing 5/5 trials in 57.628 s." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/SKILL.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/scripts/convert.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/scripts/test_convert.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/images.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_images.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/.agents/skills/actions-to-tix/scripts/convert.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/.agents/skills/actions-to-tix/scripts/test_convert.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/images.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/test_images.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/images.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_images_qualification.py> .
@@ -1657,16 +1657,16 @@ tx:extendActionsToTixForHostAndImageBuilders a tx:Decision ;
     rdfs:comment "Add --workflow selection, structural runner/concurrency diagnostics, kind=host and kind=image-builder profiles capped at 900 seconds per check, and admission.json bound into the candidate digest so ci-images.yml and macos-file-events.yml convert without waiving gates or leaking source scalars." ;
     tx:recordedIn tx:mci06ImagesAndMacosConversionChange ;
     tx:affects tx:parallelPhaseChecks, tx:phaseCiImages, tx:macosNativeFileEventQualification ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/scripts/convert.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/scripts/test_convert.py> .
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/.agents/skills/actions-to-tix/scripts/convert.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/.agents/skills/actions-to-tix/scripts/test_convert.py> .
 
 tx:isolateShadowImagePublication a tx:Decision ;
     rdfs:label "Isolate converted image publication to shadow registries" ;
     rdfs:comment "Require registry.mode shadow with loopback or shadow.invalid targets, reject production registry prefixes, :latest, and digest suffixes before invoking Docker, and split image work into build, verify, publish, and cleanup checkpoints with always cleanup of local tags and temporary DOCKER_CONFIG." ;
     tx:recordedIn tx:mci06ImagesAndMacosConversionChange ;
     tx:affects tx:phaseCiImages, tx:parallelPhaseChecks ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/images.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_images.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/images.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/test_images.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_images_qualification.py> .
 
 tx:history tx:includes tx:ciMigrationPreparePreviewChange .
@@ -1685,7 +1685,7 @@ tx:ciMigrationPreparePreviewChange a tx:PullRequest ;
     tx:verification "uv run --with pyyaml==6.0.3 python3 -B -m unittest discover: test_prepare_preview.py 17 OK (including tar-staged runner.prepare() execution of both locked check argvs in a fresh temp directory without .git, live PR failure cases yielding Shadow preview failed, distinct request_id on label change and supersede isolation, symlink rejection, ontology rename acceptance, repository_id mismatch refusal, empty PR body, and POST allowlist), test_phase.py 6 OK, test_release.py 5 OK, test_workflows.py 35 OK. Claude Opus 5.6 v2 review: APPROVE (zero blocking findings). repository_ontology 8 passed, 0 failed, 1 ignored." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_release_prepare.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/fixtures/phase-v1.36.0.bundle>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/prepare_profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/prepare_profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_prepare_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/prepare-preview.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/README.md> .
@@ -1697,7 +1697,7 @@ tx:separatePreparePreviewAdapters a tx:Decision ;
     tx:affects tx:parallelPhaseChecks ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_release_prepare.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/fixtures/phase-v1.36.0.bundle>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/prepare_profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/prepare_profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_prepare_preview.py> .
 
 tx:history tx:includes tx:mci07PhaseChecksConversionChange .
@@ -1714,11 +1714,11 @@ tx:mci07PhaseChecksConversionChange a tx:PullRequest ;
     tx:affects tx:parallelPhaseChecks, tx:verification, tx:repositoryOntologies ;
     rdfs:comment "Add docs/ci-migration/checks.py, .github/scripts/tix_shadow_gate.py, docs/ci-migration/test_checks.py, docs/ci-migration/test_shadow_gate.py, qa/ci_migration_checks_hosts.py, and docs/ci-migration/checks.md, and link checks.md from docs/ci-migration/README.md. Leave .github/workflows/*.yml, .github/actions/*, and docs/ci-migration/evidence/* unchanged during shadow runs. Catalog three workflows, one composite action, two reusable calls, six executable jobs, 19 executable matrix rows, 14 gate IDs, and seven execution pools of at most 32 checks with checkpoint timeouts at most 900 seconds. Rebase onto origin/main (643cca72), reconcile PR 783 (4e25aee4ac6f11ff0a578da638e5564e14cd62c8, merged 2026-12-24T20:13:13Z) and PR 784 (643cca72bf9bef0d9e4b7fe9903f1f08aacc647c, merged 2026-12-24T20:18:59Z) merge metadata, and keep zero unrunnable locks rendered (profiles: {}) with all 19 MCI-07 rows honestly classified in missing with non-empty blocking_reasons: 5 missing_macos_native (rdf-preflight darwin x 2, codex-native x 3), 3 missing_driver (smoke, install, handoffs), 2 missing_prebuilt_image (Linux rdf-preflight x 2), 1 missing_container_options_and_history (quality/unit-tests), and 8 missing_workspace_input_snapshot (remaining Linux quality rows). Record complete inherited env metadata across smoke (job-wide CARGO_BUILD_JOBS=2, PYTHONDONTWRITEBYTECODE=1), install (PYTHONDONTWRITEBYTECODE=1 on the seven Python checkpoints that set it; TIX_RELEASE_VERSION=9.8.7 across install-cli-init-help, install-build-native, and install-secret-service), and handoffs (exported CARGO_TARGET_DIR across all 14 checkpoints), and expand the argv hygiene guard to reject python3 -c, $VAR, ${VAR}, and $(...). Tighten tix_shadow_gate.py to reject empty protected_contexts and report failed optional checks in the gate summary. Trim six rdfs:seeAlso triples (tx:workflowCompositionDiscovery, tx:workflowCompositionResolution, tx:nativePoolObserverSignerRestartability, tx:privateRunnerFleetRecovery, tx:profileRoadmapExecution, tx:workflowPluginQualification) from tx:verification in specification/ci-verification.ttl to offset the six new MCI-07 links and stay within the 10240-statement specification limit; all six targets remain defined (tx:privateRunnerFleetRecovery in specification/ci-verification.ttl, tx:profileRoadmapExecution in history/context-history.ttl, and the other four in other specification files) and linked elsewhere." ;
     tx:verification "On rebased origin/main (643cca72): 29 unit tests passed (test_checks.py, test_shadow_gate.py) and full docs/ci-migration suite passed (143 tests), including profiles == {}, rendered_mci07_rows == [], exact missing_by_reason counts (5 + 3 + 2 + 1 + 8 == 19), guard rejection of python3 -c/$VAR/${VAR}/$(...) plus declared-input staging check for any future rendered row, complete smoke/install/handoffs/codex-native env metadata, unmocked verify_pool checks, blocked-with-passed and unlisted-check refusals, empty and colliding protected_contexts refusals, optional-failed summary reporting, paginated check-run listing, local evaluate_pools verification, source-digest drift mutations, and explicit smoke/install/handoffs checkpoint coverage. actions-to-tix convert.py verify-conversion verified source 64aad3396abc836165fe29d9388f1b3e07ef369ed98b2a22fa3a1b1df66a1178 and digest 21e1aedcde99508dfa5f6c882ccbc81f83e6fe95be5b55dd6f562b9670219108 with 0 MCI-07 rows rendered, all 19 MCI-07 rows in missing (33 total repo rows in plan missing), and tamper rejection. Claude Opus 5.6 v4 review: APPROVE (zero blocking findings). repository_ontology passed (8 passed, 0 failed, 1 ignored; specification 10,238/10,240 unique triples). qa/ci_migration_checks_hosts.py passed py_compile. Prior pre-revision dual-host qa/ci_migration_checks_hosts.py run passed on SQLite (enroll 1855.3 ms, pr_smoke 3681.1 ms, main_18_checks 12720.4 ms, fail_fast_and_lost_listener 5177.0 ms) and local workerd (enroll 736.8 ms, pr_smoke 470.8 ms, main_18_checks 2907.9 ms, fail_fast_and_lost_listener 1203.7 ms); host harness predates this revision and was only syntax-checked (py_compile) here." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/checks.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/checks.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_shadow_gate.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/checks.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_checks.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/test_checks.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_shadow_gate.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_migration_checks_hosts.py> .
 
@@ -1727,9 +1727,9 @@ tx:decomposePhaseChecksByExecutionPool a tx:Decision ;
     rdfs:comment "Group the 19 executable matrix rows into seven execution pools keyed by platform, image digest, and container options so each pool stays at most 32 checks and matches a distinct listener binding. Render zero unrunnable locks and keep all 19 rows explicitly missing with blocking reasons until native macOS runners, reviewed self-contained Python drivers, prebuilt Ubuntu 22.04 Rust images, unit-tests tmpfs/HOME/full-history support, and full workspace input snapshots with vendored offline Cargo caches are available." ;
     tx:recordedIn tx:mci07PhaseChecksConversionChange ;
     tx:affects tx:parallelPhaseChecks ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/checks.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/checks.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/checks.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_checks.py> .
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/test_checks.py> .
 
 tx:failClosedShadowGateDelivery a tx:Decision ;
     rdfs:label "Fail closed when reporting neutral multi-pool shadow gates" ;
@@ -1755,13 +1755,13 @@ tx:mci11ParityAndRollbackChange a tx:PullRequest ;
     rdfs:comment "Add docs/ci-migration/parity.py, docs/ci-migration/test_parity.py, docs/ci-migration/parity.md, and qa/ci_migration_parity_hosts.py, and link parity.md from docs/ci-migration/README.md. Leave .github/workflows/*.yml, .github/actions/*, and .github/scripts/publish.sh unchanged. Fix MCI-08 advisory #1 in .github/scripts/tix_release_prepare.py: add LocalRepoIncomplete and _verify_local_repo_objects() in report_preview() before verify(), reservation, or POST check-runs, refusing shallow repos, partial clones, promisor remotes, or missing base/PR head commits, trees, or published stable release tags with zero writes, and classifying promisor/missing-object stderr errors in git_output/git_bytes as LocalRepoIncomplete. Keep git merge-base --is-ancestor exit code 1 as non-ancestor Refused. Update .agents/skills/actions-to-tix/scripts/convert.py and SKILL.md to emit dynamic-concurrency without source scalars, accept optional pull_request admission filters (branches, paths, types, same_repo_only), subset push filter keys (branches, paths, or both), nullable ref_guard, and closed ALLOWED_CANCEL_IN_PROGRESS_RULES tokens (pull_request_attempt_1, pull_request). Evaluate concurrency rules, GitHub default pull_request types, YAML-derived write scopes, shadow gate and preview check identities without slicing, real check names (smoke, preview), expected_sha checks, independent scratch-dir restore, duplicate-publication refusal, and actual sample v2 bundle build/verify/rollback. Reconcile PR 786 (tx:mci09ReleasePublishConversionChange) to merged at d32ae164d190a91f550e48920e3b42237d32cb43 (2026-12-24T21:03:49Z). Add four MCI-11 links to tx:parallelPhaseChecks in docs/ontology/specification/ci-verification.ttl; unique specification triples stay at 10,239/10,240 with zero trimmed rdfs:seeAlso triples." ;
     tx:verification "verify-all-workflows OK on d32ae164d190a91f550e48920e3b42237d32cb43 (9 files, 16 jobs, 33 rows: 3 reusable, 7 rendered [3 MCI-06, 2 MCI-08, 2 MCI-09], 23 explicitly missing [19 MCI-07, 4 MCI-09 release/build], 0 unrunnable locks, active false, source 675663b4ecca34d0a831f4855f18b1c5b149efc1a457944d6bcfaf00ff7490dd, digest 0b0817d62bff5b8ad60788ae632ec25c9077b81f5ac67ad60bda134579ff9d42, converter 512b453ec27a9f8ccbcc8f0f2cc8265d8a1d787de54a98f988b658fc7cdee068, renderer 5abea488344ad5ed820fd725995cb1472de44e03c5ac0dbc215274e78dd974bb, waves_valid true, tamper_rejected true). evaluate-side-by-side OK (16 events, 6 external-trigger workflows, 2 workflow_call-only workflows, 128 comparisons, 0 mismatches, shadow_checks_disjoint true, preview_check_disjoint true). verify-sample-repo OK (4 files, 4 jobs, 6 rendered profiles, missing [], source_v1 9d76411fad816fee288a2a116317d2c4707f9b9f2c00d0af7503c1079e65f0e1, source_v2 814f67c968533c0a8797bfb9b04756570e622a2a6dfb662f1786e5fbcbeca2ce, digest_v1 a7782d027cfde29d30b8541125a09077d5540f8e9b164f956471c2ff03027830, digest_v2 921bef12fbfeab6723a76fff2d5575022b4fb101240089c3aa575178f7f8882a, canary_leaked false, rollback_v2_to_v1_verified true, tamper_rejected true). rehearse-rollback OK (min_required_checks_seen 1, final_required_checks [smoke, preview], publisher_lock_holder github-actions, duplicate_publications 0, duplicate_tags 0, install_verified true). Unit suites: test_convert.py 10/10 OK, docs/ci-migration 172/172 OK, .github/scripts 92/92 OK. Dual-host qa/ci_migration_parity_hosts.py PASSED on SQLite (fork_refusal_and_dup_delivery_ms 726.7, supersede_and_failed_gate_ms 435.3, interrupted_publish_rollback_install_ms 5861.4) and local workerd (fork_refusal_and_dup_delivery_ms 121.4, supersede_and_failed_gate_ms 72.4, interrupted_publish_rollback_install_ms 1948.6). repository_ontology PASSED (8 passed, 0 failed, 1 ignored)." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/SKILL.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/scripts/convert.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/scripts/test_convert.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/.agents/skills/actions-to-tix/scripts/convert.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/.agents/skills/actions-to-tix/scripts/test_convert.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_release_prepare.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/README.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/parity.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/parity.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_parity.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/parity.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/test_parity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_prepare_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_migration_parity_hosts.py> .
 
@@ -1778,9 +1778,9 @@ tx:enforceZeroGapRollbackOverlap a tx:Decision ;
     rdfs:comment "Freeze native writes, drain or revoke active leases, prove the old writer stopped, and reconcile remote refs, drafts, and reservation markers before moving the single-publisher lock to github-actions. Escalate via RollbackEscalationRequired on ambiguous remote state. Restore digest-checked GitHub Actions workflows and validate original GitHub App checks while keeping the native required check active so required checks never drop to zero. Resume only missing release assets while preserving the existing tag and asset bytes." ;
     tx:recordedIn tx:mci11ParityAndRollbackChange ;
     tx:affects tx:parallelPhaseChecks, tx:verification ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/parity.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/parity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/parity.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_parity.py> .
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/test_parity.py> .
 
 tx:extendActionsToTixAdmissionFilters a tx:Decision ;
     rdfs:label "Validate pull_request filters, partial push filters, nullable ref_guard, and dynamic concurrency" ;
@@ -1788,5 +1788,5 @@ tx:extendActionsToTixAdmissionFilters a tx:Decision ;
     tx:recordedIn tx:mci11ParityAndRollbackChange ;
     tx:affects tx:parallelPhaseChecks ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/SKILL.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/scripts/convert.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/scripts/test_convert.py> .
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/.agents/skills/actions-to-tix/scripts/convert.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/.agents/skills/actions-to-tix/scripts/test_convert.py> .

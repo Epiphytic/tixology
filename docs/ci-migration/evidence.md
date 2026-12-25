@@ -148,20 +148,21 @@ The manifest records `null` with explicit gap reasons for:
 
 ## Reproducible commands and digests
 
-Run offline verification from the repository root:
+Run offline verification from the repository root
+(requires a built `tix` via `TIXOLOGY_TEST_TIX_BIN` or `CARGO_TARGET_DIR`; see [README.md](README.md#ci-migration-source-contract-mci-01)):
 
 ~~~sh
 python3 -B -m unittest discover -s docs/ci-migration
-python3 -B docs/ci-migration/evidence.py
+tix ci migration evidence-report
 shasum -a 256 docs/ci-migration/evidence/*
 ~~~
 
 To refresh exports (read-only API calls plus local collector snapshots):
 
 ~~~sh
-python3 -B docs/ci-migration/evidence.py export-live "$LIVE_SNAPSHOT_DIR"
-python3 -B docs/ci-migration/evidence.py export-billing
-python3 -B docs/ci-migration/evidence.py export-pins
+tix ci migration evidence-export-live "$LIVE_SNAPSHOT_DIR" --dest docs/ci-migration/evidence
+tix ci migration evidence-export-billing --dest docs/ci-migration/evidence
+tix ci migration evidence-export-pins --dest docs/ci-migration/evidence
 ~~~
 
 | File | SHA-256 |

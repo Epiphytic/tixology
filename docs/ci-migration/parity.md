@@ -11,10 +11,10 @@ production publication.
 
 ## Eight-workflow conversion coverage
 
-Run `docs/ci-migration/parity.py verify-all-workflows` from the repository root
+Run `tix ci migration parity-verify-all` from the repository root
 to convert all eight original workflows (plus the transitive
 `.github/actions/rust-cache/action.yml` composite action, excluding
-`tix-shadow.yml`) with `.agents/skills/actions-to-tix/scripts/convert.py`.
+`tix-shadow.yml`) with `tix ci convert`.
 
 On base revision `d32ae164d190a91f550e48920e3b42237d32cb43`:
 
@@ -50,7 +50,7 @@ executors rather than `runner.prepare()`.
 
 ## Side-by-side parity matrix
 
-`docs/ci-migration/parity.py evaluate-side-by-side` compares the original YAML
+`tix ci migration parity-side-by-side` compares the original YAML
 definitions against the converted `admission.json` and adapter rules uniformly
 across all 8 workflows (`6` external-trigger workflows and `2`
 `workflow_call`-only workflows) and `16` representative events (`128`
@@ -84,21 +84,30 @@ workflow-event comparisons, `0` mismatches):
 
 ## Failure and recovery drill results
 
-`docs/ci-migration/test_parity.py` and `qa/ci_migration_parity_hosts.py`
-exercise all six required drill categories:
+Drills are split across the suites that actually exercise each adapter:
+`docs/ci-migration/test_{event,shadow_gate,prepare_preview,publish_migration}.py`
+cover the event, preview,
+prepare, publish, and gate adapter drills; `crates/ci-ops/tests/pcr05_images.rs`
+covers stale `recipe_sha256` rejection and cleanup failure propagation;
+`crates/ci-ops/tests/pcr05_parity.rs` covers the offline 8-workflow conversion,
+128-case matrix, sample repo, and rollback-rehearsal checks; and
+`qa/ci_migration_parity_hosts.py` covers fork refusal, duplicate delivery,
+`supersede_stale`, failed gate, and interrupted-publication rollback on SQLite
+and local `workerd` (it does not run `AwaitingPlan`, `admit_preview`,
+`prepare_release`, retry-refusal, or image-rerun cases):
 
-| Drill category | Exercised adapters and assertions | Result |
+| Drill category | Exercised adapters and suites | Result |
 | --- | --- | --- |
-| Untrusted PRs | `tix_event.admit`, `tix_release_prepare.admit_preview`, and live SQLite/`workerd` hosts refuse fork PRs with zero Tix submissions | Passed |
-| Failed checks | `tix_shadow_gate.publish_gate` posts neutral `Shadow gate failed` and reports optional failure count (`1 optional failed`); `images.run_image_matrix` preserves `always` cleanup on failure | Passed |
-| Reruns | `images.run_image_matrix` rejects stale `recipe_sha256` on selective rerun; `tix_shadow_gate` refuses publication while `retry_authorized` is set; `tix_release_publish.publish_release` stays idempotent on already-published retry | Passed |
-| Duplicate delivery | `tix_event.admit` and live hosts return identical `request_id` on replay; `prepare_release` reconciles reservation markers with zero duplicate branches | Passed |
-| Stale heads | `tix_event.admit` raises `AwaitingPlan` when PR head moves; `supersede_stale` records durable `superseded_at` on SQLite and `workerd`; `tix_shadow_gate` refuses superseded requests with zero GitHub writes; resubmission raises `Superseded` | Passed |
-| Interrupted publication | `prepare_release` recovers after lost `git/refs` reply. For `publish_release` interrupted at `interrupt_after="upload:2"`, two recovery paths are verified separately: (a) native retry resumes the remaining 4 assets cleanly (6 total, zero duplicates, preserved signed tag, `setup.sh` install verified); (b) `parity.rehearse_rollback` is bound to the exact interrupted state's `commit`, preserved `tag`, already-uploaded 2 assets, and missing 4 assets | Passed |
+| Untrusted PRs | `tix_event.admit` (`test_event.py`), `tix_release_prepare.admit_preview` (`test_prepare_preview.py`), and `qa/ci_migration_parity_hosts.py` refuse fork PRs with zero Tix submissions | Passed |
+| Failed checks | `tix_shadow_gate.publish_gate` (`test_shadow_gate.py`, `qa/ci_migration_parity_hosts.py`) posts neutral `Shadow gate failed` and reports optional failure count (`1 optional failed`); `images::run_image_pipeline_with_fetcher` (`pcr05_images.rs`) preserves `always` cleanup on failure | Passed |
+| Reruns | `images::run_image_matrix` (`pcr05_images.rs`) rejects stale `recipe_sha256` on selective rerun; `tix_shadow_gate` (`test_shadow_gate.py`) refuses publication while `retry_authorized` is set; `tix_release_publish.publish_release` (`test_publish_migration.py`) stays idempotent on already-published retry | Passed |
+| Duplicate delivery | `tix_event.admit` (`test_event.py`) and `qa/ci_migration_parity_hosts.py` return identical `request_id` on replay; `prepare_release` (`test_prepare_preview.py`) reconciles reservation markers with zero duplicate branches | Passed |
+| Stale heads | `tix_event.admit` (`test_event.py`) raises `AwaitingPlan` when PR head moves; `supersede_stale` records durable `superseded_at` on SQLite and `workerd` (`qa/ci_migration_parity_hosts.py`); `tix_shadow_gate` (`test_shadow_gate.py`) refuses superseded requests with zero GitHub writes; resubmission raises `Superseded` | Passed |
+| Interrupted publication | `prepare_release` (`test_prepare_preview.py`) recovers after lost `git/refs` reply. For `publish_release` interrupted at `interrupt_after="upload:2"`, (a) native retry resumes the remaining 4 assets cleanly (`test_publish_migration.py`); (b) `tix ci migration parity-rehearse-rollback` (`pcr05_parity.rs`, `qa/ci_migration_parity_hosts.py`) validates rollback against the exact interrupted state | Passed |
 
 ## Sample repository verification
 
-`docs/ci-migration/parity.py verify-sample-repo` creates a separate
+`tix ci migration parity-verify-sample-repo` creates a separate
 multi-workflow repository outside this checkout (`ci.yml`, `reusable-lint.yml`,
 `.github/actions/setup-env/action.yml`, and `release-sample.yml`). It exercises
 `push` branches-only filters, `pull_request` branch/path/type filters with
@@ -170,15 +179,15 @@ occurs:
     install and match expected versions.
 
 For conversion bundle rollback (`v2 -> v1`), restore the previous frozen source
-tree, converter, renderer, and policy, then run `convert.py --verify` against
+tree, converter, renderer, and policy, then run `tix ci convert --verify` against
 the recorded `v1` approval digest.
 
-`parity.py rehearse-rollback` verifies the happy path against live check names
+`tix ci migration parity-rehearse-rollback` verifies the happy path against live check names
 (`"smoke"`, `"preview"`), binding `head_sha` to `expected_sha` and restoring
 from a frozen snapshot into an independent scratch directory after mutation
 (`min_required_checks_seen: 1`, `publisher_lock_holder: "github-actions"`,
 `duplicate_publications: 0`, `duplicate_tags: 0`, `install_verified: true`).
-`test_parity.py` verifies refusal of protection gaps, unsafe lock transfers,
+`crates/ci-ops/tests/pcr05_parity.rs` verifies refusal of protection gaps, unsafe lock transfers,
 ambiguous remote state escalation, tampered workflow SHA-256 digests, wrong
 `head_sha` on original App checks, and duplicate asset/release resumes.
 
@@ -189,22 +198,22 @@ synthetic keys, loopback HTTP GitHub Releases endpoint):
 
 | Check | Result |
 | --- | --- |
-| MCI-06 native macOS check (`images.py qualify-macos --expected-head d32ae164d190a91f550e48920e3b42237d32cb43`) | `passed`, macOS `26.6`, `arm64`, pinned `rustc 1.100.1`, `5/5` trials in `75.752` s |
+| MCI-06 native macOS check (historical: `images.py qualify-macos --expected-head d32ae164d190a91f550e48920e3b42237d32cb43`; now `tix ci images qualify-macos`) | `passed`, macOS `26.6`, `arm64`, pinned `rustc 1.100.1`, `5/5` trials in `75.752` s |
 | Dual-host SQLite (`qa/ci_migration_parity_hosts.py`) | `fork_refusal_and_dup_delivery_ms`: `726.7` ms, `supersede_and_failed_gate_ms`: `435.3` ms, `interrupted_publish_rollback_install_ms`: `5861.4` ms |
 | Dual-host local `workerd` (`qa/ci_migration_parity_hosts.py`) | `fork_refusal_and_dup_delivery_ms`: `121.4` ms, `supersede_and_failed_gate_ms`: `72.4` ms, `interrupted_publish_rollback_install_ms`: `1948.6` ms |
 
-Run these commands from the repository root:
+Run these commands from the repository root (see [README.md prerequisites](README.md#ci-migration-source-contract-mci-01) for building `tix` and setting `TIXOLOGY_TEST_TIX_BIN` or `CARGO_TARGET_DIR`):
 
 ```sh
-uv run --no-project --with pyyaml==6.0.3 python3 -B -m unittest discover -s .agents/skills/actions-to-tix/scripts -p 'test_convert.py' -v
+cargo test --locked --manifest-path crates/cli/Cargo.toml --test ci_convert_parity
 uv run --no-project --with pyyaml==6.0.3 --with cryptography==46.0.7 python3 -B -m unittest discover -s docs/ci-migration
 PYTHONPATH=.github/scripts uv run --no-project --with pyyaml==6.0.3 python3 -B -m unittest \
   test_workflows test_phase test_release test_release_inputs test_publish test_ci_images \
   test_post_release_codex_adoption test_apple_release
-uv run --no-project --with pyyaml==6.0.3 python3 -B docs/ci-migration/parity.py verify-all-workflows
-uv run --no-project --with pyyaml==6.0.3 python3 -B docs/ci-migration/parity.py evaluate-side-by-side
-uv run --no-project --with pyyaml==6.0.3 python3 -B docs/ci-migration/parity.py verify-sample-repo
-uv run --no-project --with pyyaml==6.0.3 python3 -B docs/ci-migration/parity.py rehearse-rollback
+tix ci migration parity-verify-all
+tix ci migration parity-side-by-side
+tix ci migration parity-verify-sample-repo
+tix ci migration parity-rehearse-rollback
 uv run --no-project qa/ci_migration_parity_hosts.py
 bash qa/installer.sh
 cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology

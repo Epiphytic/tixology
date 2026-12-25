@@ -1,7 +1,7 @@
 //! Image build policy evaluation, Dockerfile digest-pin validation, shadow
 //! target guards, concurrency control, trigger evaluation, image matrix
 //! pipeline, macOS FSEvents qualification, and parity/baseline helpers.
-//! Mirrors `docs/ci-migration/images.py`.
+//! Native Rust implementation replacing retired `docs/ci-migration/images.py`.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    convert::{self, ConvertOptions},
     error::{CiOpsError, CiResult},
     process::{ProcessOptions, is_sha1_hex, is_sha256_hex, run_with_deadline, sha256_hex},
 };
@@ -26,7 +27,9 @@ pub const MACOS_PROBE_REL: &str = "qa/macos_file_events.py";
 pub const RUST_SETUP_REL: &str = ".github/scripts/runner-rust.sh";
 pub const RUST_TOOLCHAIN: &str = "1.100.1";
 pub const DEFAULT_SHADOW_REPO: &str = "127.0.0.1:5000/shadow/tixology-ci";
-pub const CONVERTER_REL: &str = ".agents/skills/actions-to-tix/scripts/convert.py";
+pub const CANCEL_GRACE_SECONDS: u64 = 3;
+pub const BUILDX_DOWNLOAD_TIMEOUT_SECS: u64 = 60;
+pub const BUILDX_DOWNLOAD_RETRIES: usize = 5;
 
 pub const SHADOW_PREFIXES: [&str; 4] = ["127.0.0.1:", "[::1]:", "localhost:", "shadow.invalid/"];
 pub const PRODUCTION_PREFIXES: [&str; 5] = [
@@ -71,10 +74,8 @@ impl ConcurrencyController {
         let mut cancelled = Vec::new();
         if let Some(current) = self.active.get(group).cloned() {
             if cancel_in_progress {
+                // Match Python ConcurrencyController: cancel active only, preserve queued run.
                 cancelled.push(current);
-                if let Some(q) = self.queues.get_mut(group) {
-                    cancelled.append(q);
-                }
                 self.active.insert(group.to_owned(), run_id.to_owned());
             } else {
                 let q = self.queues.entry(group.to_owned()).or_default();
@@ -95,9 +96,12 @@ impl ConcurrencyController {
         }
     }
 
-    pub fn complete(&mut self, group: &str, run_id: &str) -> Option<String> {
+    pub fn complete(&mut self, group: &str, run_id: &str) -> CiResult<Option<String>> {
         if self.active.get(group).map(String::as_str) != Some(run_id) {
-            return None;
+            return Err(CiOpsError::new(
+                "invalid_input",
+                "run is not active in group",
+            ));
         }
         self.active.remove(group);
         if let Some(q) = self.queues.get_mut(group)
@@ -105,23 +109,27 @@ impl ConcurrencyController {
         {
             let next = q.remove(0);
             self.active.insert(group.to_owned(), next.clone());
-            return Some(next);
+            return Ok(Some(next));
         }
-        None
+        Ok(None)
     }
 
-    pub fn cancel_active(&mut self, group: &str, run_id: &str) -> bool {
-        if self.active.get(group).map(String::as_str) == Some(run_id) {
-            self.active.remove(group);
-            return true;
+    pub fn cancel_active(&mut self, group: &str, run_id: &str) -> CiResult<Option<String>> {
+        if self.active.get(group).map(String::as_str) != Some(run_id) {
+            return Err(CiOpsError::new(
+                "invalid_input",
+                "run is not active in group",
+            ));
         }
+        self.active.remove(group);
         if let Some(q) = self.queues.get_mut(group)
-            && let Some(pos) = q.iter().position(|x| x == run_id)
+            && !q.is_empty()
         {
-            q.remove(pos);
-            return true;
+            let next = q.remove(0);
+            self.active.insert(group.to_owned(), next.clone());
+            return Ok(Some(next));
         }
-        false
+        Ok(None)
     }
 }
 
@@ -477,49 +485,27 @@ fn python_bin() -> String {
         .unwrap_or_else(|| "python3".to_owned())
 }
 
-fn run_converter(repo_root: &Path, extra: &[String]) -> CiResult<String> {
-    let converter = repo_root.join(CONVERTER_REL);
-    let mut args = vec![
-        "-I".into(),
-        "-B".into(),
-        converter.to_string_lossy().into_owned(),
-        repo_root.to_string_lossy().into_owned(),
-        "--workflow".into(),
-        WORKFLOW_CI_IMAGES.into(),
-        "--workflow".into(),
-        WORKFLOW_MACOS_EVENTS.into(),
-    ];
-    args.extend(extra.iter().cloned());
-    let py = python_bin();
-    let out = run_with_deadline(
-        &py,
-        &args,
-        &ProcessOptions {
-            timeout: Duration::from_secs(120),
-            ..Default::default()
-        },
-        None,
-    )?;
-    if out.status != 0 || out.timed_out {
-        return Err(CiOpsError::new(
-            "refused",
-            format!(
-                "actions-to-tix converter failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ),
-        ));
+fn default_turtle_check(ttl: &str) -> Result<(), String> {
+    if !ttl.starts_with("@prefix w: <https://tixology.dev/workflow/v1#> .")
+        || !ttl.contains("a w:Workflow")
+    {
+        return Err("invalid generated workflow Turtle".to_owned());
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(())
 }
 
-/// Convert `ci-images.yml` and `macos-file-events.yml`, check idempotency, and
-/// verify the rendered bundle digest.
-pub fn convert_and_verify(
+/// Convert `ci-images.yml` and `macos-file-events.yml` via native `crate::convert`,
+/// check idempotency, and verify the rendered bundle digest.
+pub fn convert_and_verify_with_validator<F>(
     repo_root: &Path,
     work_dir: &Path,
     shadow_repo: &str,
     expected_head: Option<&str>,
-) -> CiResult<Value> {
+    mut validate_turtle: F,
+) -> CiResult<Value>
+where
+    F: FnMut(&str) -> Result<(), String>,
+{
     let repo_abs = repo_root.canonicalize()?;
     fs::create_dir_all(work_dir)?;
     let work_abs = work_dir.canonicalize()?;
@@ -529,7 +515,18 @@ pub fn convert_and_verify(
             "work directory must be outside repository root",
         ));
     }
-    let preview: Value = serde_json::from_str(&run_converter(&repo_abs, &[])?)?;
+    let wfs = [
+        WORKFLOW_CI_IMAGES.to_owned(),
+        WORKFLOW_MACOS_EVENTS.to_owned(),
+    ];
+    let preview = convert::convert_workflows_with_validator(
+        &repo_abs,
+        &ConvertOptions {
+            workflows: Some(&wfs),
+            ..Default::default()
+        },
+        &mut validate_turtle,
+    )?;
     let source = preview["source"]
         .as_str()
         .ok_or_else(|| CiOpsError::new("refused", "preview missing source"))?;
@@ -537,14 +534,16 @@ pub fn convert_and_verify(
     let policy_path = work_abs.join("policy.json");
     fs::write(&policy_path, serde_json::to_vec(&policy)?)?;
     let out_dir = work_abs.join("bundle");
-    let render_args = vec![
-        "--policy".into(),
-        policy_path.to_string_lossy().into_owned(),
-        "--out".into(),
-        out_dir.to_string_lossy().into_owned(),
-    ];
-    let plan: Value = serde_json::from_str(&run_converter(&repo_abs, &render_args)?)?;
-    let rerun: Value = serde_json::from_str(&run_converter(&repo_abs, &render_args)?)?;
+    let render_opts = ConvertOptions {
+        workflows: Some(&wfs),
+        policy: Some(&policy_path),
+        out: Some(&out_dir),
+        verify: None,
+    };
+    let plan =
+        convert::convert_workflows_with_validator(&repo_abs, &render_opts, &mut validate_turtle)?;
+    let rerun =
+        convert::convert_workflows_with_validator(&repo_abs, &render_opts, &mut validate_turtle)?;
     if rerun != plan {
         return Err(CiOpsError::new(
             "refused",
@@ -553,17 +552,39 @@ pub fn convert_and_verify(
     }
     let digest = plan["digest"]
         .as_str()
-        .ok_or_else(|| CiOpsError::new("refused", "plan missing digest"))?;
-    let mut verify_args = render_args;
-    verify_args.push("--verify".into());
-    verify_args.push(digest.to_owned());
-    let _ = run_converter(&repo_abs, &verify_args)?;
+        .ok_or_else(|| CiOpsError::new("refused", "plan missing digest"))?
+        .to_owned();
+    let _ = convert::convert_workflows_with_validator(
+        &repo_abs,
+        &ConvertOptions {
+            workflows: Some(&wfs),
+            policy: Some(&policy_path),
+            out: Some(&out_dir),
+            verify: Some(&digest),
+        },
+        &mut validate_turtle,
+    )?;
     Ok(json!({
         "plan": plan,
         "policy": policy,
         "policy_path": policy_path.to_string_lossy(),
         "out": out_dir.to_string_lossy(),
     }))
+}
+
+pub fn convert_and_verify(
+    repo_root: &Path,
+    work_dir: &Path,
+    shadow_repo: &str,
+    expected_head: Option<&str>,
+) -> CiResult<Value> {
+    convert_and_verify_with_validator(
+        repo_root,
+        work_dir,
+        shadow_repo,
+        expected_head,
+        default_turtle_check,
+    )
 }
 
 /// Build a credential-stripped subprocess environment for image builds.
@@ -638,10 +659,100 @@ fn extract_push_digest(stdout: &str) -> Option<String> {
         .then(|| candidate.to_owned())
 }
 
+/// Callback to download a buildx binary from `url` into `dest`, returning
+/// `Ok(true)` on success, `Ok(false)` on cancellation, or `Err(...)` on failure.
+pub type BuildxFetcher<'a> =
+    &'a mut dyn FnMut(&str, &Path, &mut dyn FnMut() -> bool) -> CiResult<bool>;
+
+fn download_buildx_curl(
+    url: &str,
+    dest: &Path,
+    cancelled: &mut dyn FnMut() -> bool,
+) -> CiResult<bool> {
+    if !url.starts_with("https://") {
+        return Err(CiOpsError::new("refused", "buildx URL must use https://"));
+    }
+    let parent = dest
+        .parent()
+        .ok_or_else(|| CiOpsError::new("io_error", "buildx dest missing parent"))?;
+    let mut last_err = None;
+    for attempt in 0..=BUILDX_DOWNLOAD_RETRIES {
+        if cancelled() {
+            return Ok(false);
+        }
+        let tmp = tempfile::Builder::new()
+            .prefix(".buildx.")
+            .tempfile_in(parent)?;
+        let tmp_path = tmp.path().to_path_buf();
+        let out = run_with_deadline(
+            "curl",
+            &[
+                "--proto".into(),
+                "=https".into(),
+                "--tlsv1.2".into(),
+                "-fsSL".into(),
+                "--max-time".into(),
+                BUILDX_DOWNLOAD_TIMEOUT_SECS.to_string(),
+                "-o".into(),
+                tmp_path.to_string_lossy().into_owned(),
+                url.to_owned(),
+            ],
+            &ProcessOptions {
+                timeout: Duration::from_secs(BUILDX_DOWNLOAD_TIMEOUT_SECS + 5),
+                cancel_grace: Duration::from_secs(CANCEL_GRACE_SECONDS),
+                ..Default::default()
+            },
+            Some(cancelled),
+        );
+        match out {
+            Ok(res) if res.cancelled => {
+                return Ok(false);
+            }
+            Ok(res) if res.status == 0 && !res.timed_out => {
+                tmp.persist(dest).map_err(|e| e.error)?;
+                return Ok(true);
+            }
+            Ok(res) => {
+                last_err = Some(CiOpsError::new(
+                    "download_failed",
+                    format!(
+                        "curl failed (status={}, timed_out={})",
+                        res.status, res.timed_out
+                    ),
+                ));
+            }
+            Err(e) => {
+                last_err = Some(e);
+            }
+        }
+        if attempt >= BUILDX_DOWNLOAD_RETRIES {
+            break;
+        }
+        let backoff = (1u64 << attempt.min(4)).min(10);
+        let sleep_end = Instant::now() + Duration::from_secs(backoff);
+        while Instant::now() < sleep_end {
+            if cancelled() {
+                return Ok(false);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    Err(last_err.unwrap_or_else(|| CiOpsError::new("download_failed", "buildx download failed")))
+}
+
 /// Run the credential-isolated shadow image build/verify/publish/cleanup pipeline.
 pub fn run_image_pipeline(
     p: &ImagePipelineParams<'_>,
+    cancelled: Option<&mut dyn FnMut() -> bool>,
+) -> CiResult<Value> {
+    run_image_pipeline_with_fetcher(p, cancelled, None)
+}
+
+/// Run the shadow image pipeline with an optional custom `buildx` downloader callback.
+pub fn run_image_pipeline_with_fetcher(
+    p: &ImagePipelineParams<'_>,
     mut cancelled: Option<&mut dyn FnMut() -> bool>,
+    fetch_buildx: Option<BuildxFetcher<'_>>,
 ) -> CiResult<Value> {
     if !matches!(p.arch, "amd64" | "arm64") {
         return Err(CiOpsError::new("invalid_input", "unsupported architecture"));
@@ -660,6 +771,7 @@ pub fn run_image_pipeline(
 
     let base_env: BTreeMap<String, String> = std::env::vars().collect();
     let build_env = strip_credentials_env_ext(&base_env, &docker_config, p.arch, false, None, None);
+    let grace = Duration::from_secs(CANCEL_GRACE_SECONDS);
 
     let mut result = json!({
         "arch": p.arch,
@@ -684,6 +796,7 @@ pub fn run_image_pipeline(
                     env: Some(&rm_env),
                     clear_env: true,
                     timeout: Duration::from_secs(60),
+                    cancel_grace: grace,
                     ..Default::default()
                 },
                 None,
@@ -697,204 +810,275 @@ pub fn run_image_pipeline(
         }
     };
 
-    if matches!(p.phase, "all" | "build") {
-        let bx = run_with_deadline(
+    // Run body inside a closure so image cleanup always executes on early `?` returns after build.
+    let body_res = (|| -> CiResult<()> {
+        if matches!(p.phase, "all" | "build") {
+            let bx = run_with_deadline(
+                "docker",
+                &["buildx".into(), "version".into()],
+                &ProcessOptions {
+                    env: Some(&build_env),
+                    clear_env: true,
+                    timeout: Duration::from_secs(60),
+                    cancel_grace: grace,
+                    ..Default::default()
+                },
+                cancelled
+                    .as_deref_mut()
+                    .map(|f| f as &mut dyn FnMut() -> bool),
+            )?;
+            if bx.cancelled {
+                result["outcome"] = json!("cancelled");
+                result["reason"] = json!("cancelled");
+                return Ok(());
+            }
+            if bx.status != 0 || bx.timed_out {
+                let plugin_dir = docker_config.join("cli-plugins");
+                fs::create_dir_all(&plugin_dir)?;
+                fs::set_permissions(&plugin_dir, fs::Permissions::from_mode(0o700))?;
+                let plugin = plugin_dir.join("docker-buildx");
+                let url = format!(
+                    "https://github.com/docker/buildx/releases/download/{BUILDX_VERSION}/buildx-{BUILDX_VERSION}.linux-{}",
+                    p.arch
+                );
+                let mut never_cancelled = || false;
+                let dl_res = {
+                    let cancel_cb: &mut dyn FnMut() -> bool = match cancelled.as_deref_mut() {
+                        Some(f) => f,
+                        None => &mut never_cancelled,
+                    };
+                    if let Some(fetcher) = fetch_buildx {
+                        fetcher(&url, &plugin, cancel_cb)
+                    } else {
+                        download_buildx_curl(&url, &plugin, cancel_cb)
+                    }
+                };
+                match dl_res {
+                    Ok(false) => {
+                        result["outcome"] = json!("cancelled");
+                        result["reason"] = json!("cancelled");
+                        result["cleaned"] = json!(true);
+                        return Ok(());
+                    }
+                    Err(_) => {
+                        result["outcome"] = json!("failed");
+                        result["reason"] = json!("buildx_download_failed");
+                        result["cleaned"] = json!(true);
+                        return Ok(());
+                    }
+                    Ok(true) => {}
+                }
+                let expected_sha = if p.arch == "amd64" {
+                    BUILDX_SHA256_AMD64
+                } else {
+                    BUILDX_SHA256_ARM64
+                };
+                let actual = sha256_hex(&fs::read(&plugin)?);
+                if actual != expected_sha {
+                    result["outcome"] = json!("failed");
+                    result["reason"] = json!("buildx_checksum_mismatch");
+                    result["cleaned"] = json!(true);
+                    return Ok(());
+                }
+                fs::set_permissions(&plugin, fs::Permissions::from_mode(0o700))?;
+                let bx2 = run_with_deadline(
+                    "docker",
+                    &["buildx".into(), "version".into()],
+                    &ProcessOptions {
+                        env: Some(&build_env),
+                        clear_env: true,
+                        timeout: Duration::from_secs(60),
+                        cancel_grace: grace,
+                        ..Default::default()
+                    },
+                    cancelled
+                        .as_deref_mut()
+                        .map(|f| f as &mut dyn FnMut() -> bool),
+                )?;
+                if bx2.cancelled {
+                    result["outcome"] = json!("cancelled");
+                    result["reason"] = json!("cancelled");
+                    return Ok(());
+                }
+                if bx2.status != 0 || bx2.timed_out {
+                    result["outcome"] = json!("failed");
+                    result["reason"] = json!("buildx_unavailable");
+                    result["cleaned"] = json!(true);
+                    return Ok(());
+                }
+            }
+            built = p.phase == "all";
+            let recipe_bytes = fs::read(p.recipe)?;
+            let b = run_with_deadline(
+                "docker",
+                &[
+                    "build".into(),
+                    "--provenance=false".into(),
+                    "--tag".into(),
+                    target.clone(),
+                    "-".into(),
+                ],
+                &ProcessOptions {
+                    env: Some(&build_env),
+                    clear_env: true,
+                    stdin: Some(&recipe_bytes),
+                    timeout: Duration::from_secs(900),
+                    cancel_grace: grace,
+                    ..Default::default()
+                },
+                cancelled
+                    .as_deref_mut()
+                    .map(|f| f as &mut dyn FnMut() -> bool),
+            )?;
+            if b.cancelled {
+                result["outcome"] = json!("cancelled");
+                result["reason"] = json!("cancelled");
+                return Ok(());
+            }
+            if b.status != 0 || b.timed_out {
+                result["outcome"] = json!("failed");
+                result["reason"] = json!("build_failed");
+                return Ok(());
+            }
+            if p.phase == "build" {
+                result["outcome"] = json!("passed");
+                result["reason"] = Value::Null;
+                return Ok(());
+            }
+        }
+
+        if matches!(p.phase, "all" | "verify") {
+            let v = run_with_deadline(
+                "docker",
+                &[
+                    "run".into(),
+                    "--rm".into(),
+                    "--network".into(),
+                    "none".into(),
+                    "-e".into(),
+                    "ARCH".into(),
+                    target.clone(),
+                    "bash".into(),
+                    "-euo".into(),
+                    "pipefail".into(),
+                    "-c".into(),
+                    offline_verify_script().into(),
+                ],
+                &ProcessOptions {
+                    env: Some(&build_env),
+                    clear_env: true,
+                    timeout: Duration::from_secs(600),
+                    cancel_grace: grace,
+                    ..Default::default()
+                },
+                cancelled
+                    .as_deref_mut()
+                    .map(|f| f as &mut dyn FnMut() -> bool),
+            )?;
+            if v.cancelled {
+                result["outcome"] = json!("cancelled");
+                result["reason"] = json!("cancelled");
+                return Ok(());
+            }
+            if v.status != 0 || v.timed_out {
+                result["outcome"] = json!("failed");
+                result["reason"] = json!("offline_verify_failed");
+                return Ok(());
+            }
+            if p.phase == "verify" {
+                result["outcome"] = json!("passed");
+                result["reason"] = Value::Null;
+                return Ok(());
+            }
+        }
+
+        if matches!(p.phase, "all" | "publish") {
+            fs::write(
+                docker_config.join("config.json"),
+                json!({ "credHelpers": { host.clone(): "phase" } }).to_string(),
+            )?;
+            let helper = docker_config.join("docker-credential-phase");
+            let helper_src = format!(
+                "#!/usr/bin/env python3\nimport json, os, sys\nif sys.argv[1:] != [\"get\"] or sys.stdin.read().strip() != {host:?}:\n    sys.exit(1)\nprint(json.dumps({{\"Username\": os.environ[\"SHADOW_ACTOR\"], \"Secret\": os.environ[\"SHADOW_TOKEN\"]}}))\n"
+            );
+            fs::write(&helper, helper_src)?;
+            fs::set_permissions(&helper, fs::Permissions::from_mode(0o700))?;
+            let push_env = strip_credentials_env_ext(
+                &base_env,
+                &docker_config,
+                p.arch,
+                true,
+                Some(p.actor),
+                Some(p.token),
+            );
+            let push = run_with_deadline(
+                "docker",
+                &["push".into(), target.clone()],
+                &ProcessOptions {
+                    env: Some(&push_env),
+                    clear_env: true,
+                    timeout: Duration::from_secs(300),
+                    cancel_grace: grace,
+                    ..Default::default()
+                },
+                cancelled,
+            )?;
+            if push.cancelled {
+                result["outcome"] = json!("cancelled");
+                result["reason"] = json!("cancelled");
+                return Ok(());
+            }
+            if push.status != 0 || push.timed_out {
+                result["outcome"] = json!("failed");
+                result["reason"] = json!("push_failed");
+                return Ok(());
+            }
+            let stdout = String::from_utf8_lossy(&push.stdout);
+            let Some(digest_val) = extract_push_digest(&stdout) else {
+                result["outcome"] = json!("failed");
+                result["reason"] = json!("invalid_digest");
+                return Ok(());
+            };
+            if let Some(exp) = p.expected_digest
+                && digest_val != exp
+            {
+                result["outcome"] = json!("failed");
+                result["reason"] = json!("digest_mismatch");
+                result["digest"] = json!(digest_val);
+                return Ok(());
+            }
+            result["outcome"] = json!("passed");
+            result["reason"] = Value::Null;
+            result["digest"] = json!(digest_val);
+            result["pin"] = json!(format!("{}@{digest_val}", p.shadow_repo));
+            return Ok(());
+        }
+
+        // phase == "cleanup"
+        let rm = run_with_deadline(
             "docker",
-            &["buildx".into(), "version".into()],
+            &["image".into(), "rm".into(), target.clone()],
             &ProcessOptions {
                 env: Some(&build_env),
                 clear_env: true,
                 timeout: Duration::from_secs(60),
+                cancel_grace: grace,
                 ..Default::default()
             },
-            cancelled
-                .as_deref_mut()
-                .map(|f| f as &mut dyn FnMut() -> bool),
+            None,
         )?;
-        if bx.cancelled {
-            result["outcome"] = json!("cancelled");
-            result["reason"] = json!("cancelled");
-            return Ok(result);
-        }
-        if bx.status != 0 || bx.timed_out {
-            result["outcome"] = json!("failed");
-            result["reason"] = json!("buildx_unavailable");
-            result["cleaned"] = json!(true);
-            return Ok(result);
-        }
-        built = p.phase == "all";
-        let recipe_bytes = fs::read(p.recipe)?;
-        let b = run_with_deadline(
-            "docker",
-            &[
-                "build".into(),
-                "--provenance=false".into(),
-                "--tag".into(),
-                target.clone(),
-                "-".into(),
-            ],
-            &ProcessOptions {
-                env: Some(&build_env),
-                clear_env: true,
-                stdin: Some(&recipe_bytes),
-                timeout: Duration::from_secs(900),
-                ..Default::default()
-            },
-            cancelled
-                .as_deref_mut()
-                .map(|f| f as &mut dyn FnMut() -> bool),
-        )?;
-        if b.cancelled {
-            result["outcome"] = json!("cancelled");
-            result["reason"] = json!("cancelled");
-            cleanup_if_built(built, &mut result);
-            return Ok(result);
-        }
-        if b.status != 0 || b.timed_out {
-            result["outcome"] = json!("failed");
-            result["reason"] = json!("build_failed");
-            cleanup_if_built(built, &mut result);
-            return Ok(result);
-        }
-        if p.phase == "build" {
-            result["outcome"] = json!("passed");
-            result["reason"] = Value::Null;
-            return Ok(result);
-        }
-    }
-
-    if matches!(p.phase, "all" | "verify") {
-        let v = run_with_deadline(
-            "docker",
-            &[
-                "run".into(),
-                "--rm".into(),
-                "--network".into(),
-                "none".into(),
-                "-e".into(),
-                "ARCH".into(),
-                target.clone(),
-                "bash".into(),
-                "-euo".into(),
-                "pipefail".into(),
-                "-c".into(),
-                offline_verify_script().into(),
-            ],
-            &ProcessOptions {
-                env: Some(&build_env),
-                clear_env: true,
-                timeout: Duration::from_secs(600),
-                ..Default::default()
-            },
-            cancelled
-                .as_deref_mut()
-                .map(|f| f as &mut dyn FnMut() -> bool),
-        )?;
-        if v.cancelled {
-            result["outcome"] = json!("cancelled");
-            result["reason"] = json!("cancelled");
-            cleanup_if_built(built, &mut result);
-            return Ok(result);
-        }
-        if v.status != 0 || v.timed_out {
-            result["outcome"] = json!("failed");
-            result["reason"] = json!("offline_verify_failed");
-            cleanup_if_built(built, &mut result);
-            return Ok(result);
-        }
-        if p.phase == "verify" {
-            result["outcome"] = json!("passed");
-            result["reason"] = Value::Null;
-            return Ok(result);
-        }
-    }
-
-    if matches!(p.phase, "all" | "publish") {
-        fs::write(
-            docker_config.join("config.json"),
-            json!({ "credHelpers": { host.clone(): "phase" } }).to_string(),
-        )?;
-        let helper = docker_config.join("docker-credential-phase");
-        let helper_src = format!(
-            "#!/usr/bin/env python3\nimport json, os, sys\nif sys.argv[1:] != [\"get\"] or sys.stdin.read().strip() != {host:?}:\n    sys.exit(1)\nprint(json.dumps({{\"Username\": os.environ[\"SHADOW_ACTOR\"], \"Secret\": os.environ[\"SHADOW_TOKEN\"]}}))\n"
-        );
-        fs::write(&helper, helper_src)?;
-        fs::set_permissions(&helper, fs::Permissions::from_mode(0o700))?;
-        let push_env = strip_credentials_env_ext(
-            &base_env,
-            &docker_config,
-            p.arch,
-            true,
-            Some(p.actor),
-            Some(p.token),
-        );
-        let push = run_with_deadline(
-            "docker",
-            &["push".into(), target.clone()],
-            &ProcessOptions {
-                env: Some(&push_env),
-                clear_env: true,
-                timeout: Duration::from_secs(300),
-                ..Default::default()
-            },
-            cancelled,
-        )?;
-        if push.cancelled {
-            result["outcome"] = json!("cancelled");
-            result["reason"] = json!("cancelled");
-            cleanup_if_built(built, &mut result);
-            return Ok(result);
-        }
-        if push.status != 0 || push.timed_out {
-            result["outcome"] = json!("failed");
-            result["reason"] = json!("push_failed");
-            cleanup_if_built(built, &mut result);
-            return Ok(result);
-        }
-        let stdout = String::from_utf8_lossy(&push.stdout);
-        let Some(digest_val) = extract_push_digest(&stdout) else {
-            result["outcome"] = json!("failed");
-            result["reason"] = json!("invalid_digest");
-            cleanup_if_built(built, &mut result);
-            return Ok(result);
+        let ok = rm.status == 0 && !rm.timed_out;
+        result["outcome"] = json!(if ok { "passed" } else { "failed" });
+        result["reason"] = if ok {
+            Value::Null
+        } else {
+            json!("cleanup_failed")
         };
-        if let Some(exp) = p.expected_digest
-            && digest_val != exp
-        {
-            result["outcome"] = json!("failed");
-            result["reason"] = json!("digest_mismatch");
-            result["digest"] = json!(digest_val);
-            cleanup_if_built(built, &mut result);
-            return Ok(result);
-        }
-        result["outcome"] = json!("passed");
-        result["reason"] = Value::Null;
-        result["digest"] = json!(digest_val);
-        result["pin"] = json!(format!("{}@{digest_val}", p.shadow_repo));
-        cleanup_if_built(built, &mut result);
-        return Ok(result);
-    }
-
-    // phase == "cleanup"
-    let rm = run_with_deadline(
-        "docker",
-        &["image".into(), "rm".into(), target.clone()],
-        &ProcessOptions {
-            env: Some(&build_env),
-            clear_env: true,
-            timeout: Duration::from_secs(60),
-            ..Default::default()
-        },
-        None,
-    )?;
-    let ok = rm.status == 0 && !rm.timed_out;
-    result["outcome"] = json!(if ok { "passed" } else { "failed" });
-    result["reason"] = if ok {
-        Value::Null
-    } else {
-        json!("cleanup_failed")
-    };
-    result["cleaned"] = json!(ok);
+        result["cleaned"] = json!(ok);
+        Ok(())
+    })();
+    cleanup_if_built(built, &mut result);
+    body_res?;
     Ok(result)
 }
 
@@ -1122,6 +1306,7 @@ pub fn qualify_macos(
             env: Some(&env),
             clear_env: true,
             timeout,
+            cancel_grace: Duration::from_secs(CANCEL_GRACE_SECONDS),
             ..Default::default()
         },
         cancelled,
@@ -1133,8 +1318,10 @@ pub fn qualify_macos(
         String::from_utf8_lossy(&out.stderr)
     );
     let (passed, total) = parse_watcher_trials(&combined);
-    let outcome = if out.cancelled || out.timed_out {
+    let outcome = if out.cancelled {
         "cancelled"
+    } else if out.timed_out {
+        "failed"
     } else if out.status == 0 && passed == 5 && total == 5 {
         "passed"
     } else {
@@ -1156,7 +1343,13 @@ pub fn qualify_macos(
     };
     Ok(json!({
         "outcome": outcome,
-        "exit_code": if out.cancelled { Value::Null } else { json!(out.status) },
+        "exit_code": if out.cancelled {
+            Value::Null
+        } else if out.timed_out {
+            json!(124)
+        } else {
+            json!(out.status)
+        },
         "os_version": os_version,
         "arch": "arm64",
         "head": head,

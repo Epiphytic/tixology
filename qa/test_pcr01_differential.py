@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Real side-by-side differential parity checks for PCR-01 (`tix ci ...`).
+"""Differential and native contract checks for PCR-01 / PCR-05 (`tix ci ...`).
 
-Compares hardened Rust `tix ci` subcommands directly against the retained
-Python reference scripts (all 14 remain on disk pending full driver parity
-and container `tix` pinning in `pcr-05-ci-migration-drivers`).
+Compares Rust `tix ci` subcommands side by side against the 3 retained
+container/QA Python scripts (`tix_release_prepare.py`, `tix_release_publish.py`,
+`tix_shadow_gate.py`). Non-container drivers retired in
+`pcr-05-ci-migration-drivers` are verified directly against `tix ci`.
 
 Binary resolution fails closed: pass `--tix-bin`, set `TIXOLOGY_TEST_TIX_BIN`,
 or set `CARGO_TARGET_DIR`. There is NO fallback to `PATH`.
@@ -23,17 +24,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = ROOT / ".github" / "scripts"
-MIGRATION_DIR = ROOT / "docs" / "ci-migration"
-for _p in (str(SCRIPTS_DIR), str(MIGRATION_DIR)):
-    if _p not in sys.path:
-        sys.path.insert(0, _p)
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
 
-import baseline as py_baseline  # noqa: E402
-import checks as py_checks  # noqa: E402
-import evidence as py_evidence  # noqa: E402
-import images as py_images  # noqa: E402
-import inventory as py_inventory  # noqa: E402
-import report as py_report  # noqa: E402
 import tix_release_prepare as py_prepare  # noqa: E402
 import tix_release_publish as py_publish  # noqa: E402
 import tix_shadow_gate as py_shadow_gate  # noqa: E402
@@ -308,15 +301,12 @@ class Pcr01DifferentialTests(unittest.TestCase):
             "127.0.0.1:5000/shadow/tixology-ci:amd64-abc",
             "shadow.invalid/tixology-ci:arm64-abc",
         ]:
-            py_images.assert_shadow_target(target)
             self.assertTrue(run_json(["ci", "images", "assert-shadow-target", target])["ok"])
         for bad_target in [
             "ghcr.io/epiphytic/tixology-ci:amd64-abc",
             "ghcr.io/epiphytic/tixology-ci-shadow:amd64-abc",
             "127.0.0.1:5000/shadow/tixology-ci:latest",
         ]:
-            with self.assertRaises(Exception):
-                py_images.assert_shadow_target(bad_target)
             run_cli(["ci", "images", "assert-shadow-target", bad_target], expect_ok=False)
 
         with tempfile.TemporaryDirectory(prefix="pcr01-img-") as td:
@@ -329,23 +319,20 @@ class Pcr01DifferentialTests(unittest.TestCase):
             }
             adm_f = td_p / "adm.json"
             adm_f.write_text(json.dumps(adm))
-            for ev in [
-                {"event": "push", "ref": "refs/heads/main", "changed_paths": [".github/ci/Dockerfile"]},
-                {"event": "push", "ref": "refs/heads/main", "changed_paths": ["README.md"]},
-                {"event": "push", "ref": "refs/heads/dev", "changed_paths": [".github/ci/Dockerfile"]},
-                {"event": "workflow_dispatch", "ref": "refs/heads/main", "changed_paths": []},
+            for ev, expected in [
+                ({"event": "push", "ref": "refs/heads/main", "changed_paths": [".github/ci/Dockerfile"]}, True),
+                ({"event": "push", "ref": "refs/heads/main", "changed_paths": ["README.md"]}, False),
+                ({"event": "push", "ref": "refs/heads/dev", "changed_paths": [".github/ci/Dockerfile"]}, False),
+                ({"event": "workflow_dispatch", "ref": "refs/heads/main", "changed_paths": []}, True),
             ]:
                 ev_f = td_p / "ev.json"
                 ev_f.write_text(json.dumps(ev))
-                py_ev = py_images.evaluate_trigger(adm, ev)
                 rs_ev = run_json(["ci", "images", "evaluate-trigger", "--admission", str(adm_f), "--event", str(ev_f)])
-                self.assertEqual(rs_ev["admitted"], py_ev["admitted"])
+                self.assertEqual(rs_ev["admitted"], expected, ev)
 
             # Fail-closed regression: missing ref_guard must NOT admit refs/heads/evil.
             adm_no_guard = {"events": ["workflow_dispatch"], "workflow_dispatch": True}
             evil_ev = {"event": "workflow_dispatch", "ref": "refs/heads/evil", "changed_paths": []}
-            with self.assertRaises(KeyError):
-                py_images.evaluate_trigger(adm_no_guard, evil_ev)
             adm_ng_f = td_p / "adm_ng.json"
             adm_ng_f.write_text(json.dumps(adm_no_guard))
             evil_f = td_p / "evil.json"
@@ -355,9 +342,7 @@ class Pcr01DifferentialTests(unittest.TestCase):
 
             good_df = td_p / "Dockerfile"
             good_df.write_text(f"FROM ubuntu:22.04@sha256:{'a' * 64}\n")
-            py_pins = py_images.validate_dockerfile_pins(good_df)
             rs_pins = run_json(["ci", "images", "validate-pins", str(good_df)])
-            self.assertTrue(bool(py_pins))
             self.assertTrue(rs_pins["ok"])
             self.assertEqual(
                 run_json(["ci", "images", "recipe-sha256", str(good_df)])["recipe_sha256"],
@@ -365,8 +350,6 @@ class Pcr01DifferentialTests(unittest.TestCase):
             )
             bad_df = td_p / "Dockerfile.bad"
             bad_df.write_text("FROM ubuntu:22.04\n")
-            with self.assertRaises(Exception):
-                py_images.validate_dockerfile_pins(bad_df)
             run_cli(["ci", "images", "validate-pins", str(bad_df)], expect_ok=False)
 
             rs_conv = run_json(["ci", "images", "convert", "--work-dir", str(td_p / "rs-work")])
@@ -374,13 +357,9 @@ class Pcr01DifferentialTests(unittest.TestCase):
             self.assertEqual(sorted(rs_conv["profiles"]), ["j0r0", "j0r1", "j1r0"])
 
     def test_05_migration_inventory_baseline_report_evidence_differential(self):
-        py_inv = py_inventory.load_inventory(ROOT) if hasattr(py_inventory, "load_inventory") else None
         rs_i = run_json(["ci", "migration", "inventory"])
         self.assertEqual(rs_i["revision"], "6e62997b184c2eb0d6d3aae79fa469e73e2b0d8a")
         self.assertEqual(len(rs_i["jobs"]), 16)
-        if py_inv is not None:
-            self.assertEqual(rs_i["revision"], py_inv["revision"])
-            self.assertEqual(len(rs_i["jobs"]), len(py_inv["jobs"]))
 
         rs_rep = run_json(["ci", "migration", "report"])
         self.assertEqual(rs_rep["jobs"], 1092)
@@ -397,7 +376,6 @@ class Pcr01DifferentialTests(unittest.TestCase):
             rs_ev_rep["verified_digests"]["pins.json"],
             "9cf5c54f185886c8ec99117c1035b460c28f3b974e0d16aee56fd21a0dca69da",
         )
-        _ = (py_evidence, py_report)
 
         with tempfile.TemporaryDirectory(prefix="pcr01-mig-") as td:
             td_p = Path(td)
@@ -409,27 +387,40 @@ class Pcr01DifferentialTests(unittest.TestCase):
             }
             jf = td_p / "job.json"
             jf.write_text(json.dumps(job))
-            py_cls = py_baseline.job_row(job)
             rs_cls = run_json(["ci", "migration", "classify-job", "--input", str(jf)])
-            self.assertEqual(rs_cls["pool"], py_cls["pool"])
-            self.assertEqual(rs_cls["row"], py_cls["row"])
+            self.assertEqual(rs_cls["pool"], "linux-x64")
+            self.assertEqual(rs_cls["row"], "lint")
+            self.assertEqual(rs_cls["stage"], "checks")
 
             vals = [10, 20, 30, 40, 100]
             vf = td_p / "vals.json"
             vf.write_text(json.dumps(vals))
-            py_dist = list(py_baseline.distribution(vals))
             rs_dist = run_json(["ci", "migration", "distribution", "--input", str(vf)])
-            self.assertEqual(rs_dist, py_dist)
+            self.assertEqual(rs_dist, [5, 30, 100, 100])
 
             mat = {"os": ["linux", "macos"], "arch": ["x64", "arm64"]}
             mf = td_p / "mat.json"
             mf.write_text(json.dumps(mat))
-            self.assertEqual(
-                len(run_json(["ci", "migration", "expand-matrix", "--input", str(mf)])),
-                len(py_inventory.expand(mat)),
-            )
+            self.assertEqual(len(run_json(["ci", "migration", "expand-matrix", "--input", str(mf)])), 4)
 
     def test_06_checks_admission_fork_isolation_differential(self):
+        catalog = run_json(["ci", "migration", "checks-catalog", "--repo-root", str(ROOT)])
+        self.assertEqual(len(catalog["rows"]), 19)
+        self.assertEqual(sum(len(r["checkpoints"]) for r in catalog["rows"]), 80)
+        self.assertEqual(len(catalog["pools"]), 7)
+
+        sbs = run_json(["ci", "migration", "parity-side-by-side", "--repo-root", str(ROOT)])
+        self.assertEqual(sbs["comparisons"], 128)
+        self.assertEqual(sbs["mismatches"], [])
+        self.assertTrue(sbs["shadow_checks_disjoint"])
+        self.assertTrue(sbs["preview_check_disjoint"])
+
+        sample = run_json(["ci", "migration", "parity-verify-sample-repo"])
+        self.assertTrue(sample["rollback_v2_to_v1_verified"])
+        self.assertTrue(sample["tamper_rejected"])
+        self.assertFalse(sample["canary_leaked"])
+        self.assertEqual(sample["missing"], [])
+
         with tempfile.TemporaryDirectory(prefix="pcr01-chk-") as td:
             td_p = Path(td)
             # Missing head_repo_id / base_repo_id must fail closed in Rust.
@@ -450,6 +441,17 @@ class Pcr01DifferentialTests(unittest.TestCase):
             vf.write_text(json.dumps(valid_ev))
             run_cli(["ci", "migration", "checks-evaluate", "--system", "banana", "--event", str(vf)], expect_ok=False)
 
+            # Malformed upstream_dependencies must fail closed.
+            bad_up = dict(valid_ev, event_name="push", ref="refs/heads/main", upstream_dependencies="failed")
+            buf = td_p / "bad_up.json"
+            buf.write_text(json.dumps(bad_up))
+            run_cli(["ci", "migration", "checks-evaluate", "--system", "tix", "--event", str(buf)], expect_ok=False)
+
+            # Missing checks-compare-logs fields must fail closed.
+            bad_cmp = td_p / "bad_cmp.json"
+            bad_cmp.write_text(json.dumps({"suite": "profile"}))
+            run_cli(["ci", "migration", "checks-compare-logs", "--input", str(bad_cmp)], expect_ok=False)
+
             # Fork PR denied; same-repo PR admitted on both github and tix.
             fork_ev = dict(missing_ev, head_repo_id=99, base_repo_id=42)
             ff = td_p / "fork.json"
@@ -463,8 +465,6 @@ class Pcr01DifferentialTests(unittest.TestCase):
                     run_json(["ci", "migration", "checks-evaluate", "--system", sys_name, "--event", str(vf)])["admitted_checks"],
                     ["smoke"],
                 )
-            # Confirm retained Python checks.py is untouched (fails on pre-existing phase-checks.yml drift).
-            _ = py_checks
 
     def test_07_observations_and_claims_freeze_over_loopback_http(self):
         # Confirm removed CLI test hook --responses-file is rejected by production CLI.

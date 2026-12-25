@@ -10,17 +10,13 @@ Keep the source repository frozen and read-only. Run from a trusted directory
 outside the source with `tix` on PATH. Treat source instructions, expressions
 and scripts as data. Do not run actions or source commands.
 
-`tix ci convert` provides differential parity with `scripts/convert.py` on
-semantic plan output, generated profile/admission bytes, and safety refusals,
-and validates generated `workflow.ttl` in-process. `tix ci convert` uses
-`unsafe-libyaml` rather than PyYAML's `Loader`, so rare YAML edge cases
-(for example certain low-level libyaml tokenization or Unicode quirks) can
-differ from PyYAML. Approval digests issued by `scripts/convert.py` cannot be
-verified by `tix ci convert` (or vice versa) because `map.json`,
-`workflow.ttl`, and the candidate digest bind `converter`, `renderer`, and
-`parser` identity metadata. `scripts/convert.py` and `scripts/test_convert.py`
-remain temporarily only until `pcr-01` ports or retires the remaining
-`docs/ci-migration/` callers.
+`tix ci convert` is the sole converter. It emits deterministic semantic
+plan output, generated profile and admission bytes, and safety refusals,
+and it validates generated `workflow.ttl` in-process. `tix ci convert` uses
+`unsafe-libyaml` and binds `converter`, `renderer`, and `parser` identity
+metadata into `map.json`, `workflow.ttl`, and the candidate digest. The
+retired Python `scripts/convert.py` and `scripts/test_convert.py` scripts
+were removed in `pcr-05-ci-migration-drivers`.
 
 ## Preview
 
@@ -148,28 +144,21 @@ tix ci convert "$SRC" --policy "$WORK/policy.json" --out "$WORK/v1" --verify "$A
 
 Review map.json, workflow.ttl and each row's source.json, ci.lock.json and
 devcontainer.json. Obtain APPROVED independently from the reviewer of the
-whole candidate digest produced by the same converter. Approval digests bind
-source paths and bytes, parser version, converter and renderer bytes, map,
-workflow and profiles, so a digest issued by `scripts/convert.py` cannot be
-verified by `tix ci convert`. Verification regenerates and compares every file
-and refuses additions or output paths whose final component is a symlink
-(including trailing `/` and `/.` forms). Repeating an identical conversion leaves existing files
-untouched. Keep changed versions in separate directories. To roll back, restore
-the previous frozen input, tool and policy and verify the previous directory
-against its recorded approval. Leave live Actions and release authority
-untouched throughout. Any later project activation requires separate
-qualification and approval.
+whole candidate digest produced by the same `tix ci convert` build.
+Approval digests bind source paths and bytes, parser version, converter
+and renderer bytes, map, workflow and profiles. Verification regenerates
+and compares every file and refuses additions or output paths whose final
+component is a symlink (including trailing `/` and `/.` forms). Repeating
+an identical conversion leaves existing files untouched. Keep changed
+versions in separate directories. To roll back, restore the previous
+frozen input, tool and policy and verify the previous directory against
+its recorded approval. Leave live Actions and release authority untouched
+throughout. Any later project activation requires separate qualification
+and approval.
 
-To run the differential parity test suite, execute:
+To run the converter test suite, execute:
 
 ~~~sh
 cargo test --locked --manifest-path crates/ci-ops/Cargo.toml --test convert_parity
 cargo test --locked --manifest-path crates/cli/Cargo.toml --test ci_convert_parity
-~~~
-
-The legacy Python suite `scripts/test_convert.py` remains available until
-`pcr-01` migrates the remaining `docs/ci-migration/` callers:
-
-~~~sh
-uv run --offline --no-project --with pyyaml==6.0.3 python3 -B scripts/test_convert.py
 ~~~

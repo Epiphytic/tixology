@@ -1,54 +1,25 @@
 //! Review-only `actions-to-tix` profile builders for `prepare-release.yml`,
 //! `release-preview.yml`, and `release.yml`. Mirrors
-//! `docs/ci-migration/{prepare_profile,publish_profile}.py`.
+//! `docs/ci-migration/{prepare_profile,publish_profile}.py` using native `crate::convert`.
 
-use std::{collections::BTreeMap, fs, path::Path, time::Duration};
+use std::{collections::BTreeMap, fs, path::Path};
 
 use serde_json::{Map, Value, json};
 
 use crate::{
+    convert::{self, ConvertOptions},
     error::{CiOpsError, CiResult},
-    images::CONVERTER_REL,
-    process::{ProcessOptions, run_with_deadline, sha256_hex},
+    process::sha256_hex,
     schemas::{load_prepare_profile, load_publish_profile},
 };
 
-fn python_bin() -> String {
-    std::env::var("TIX_PYTHON")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "python3".to_owned())
-}
-
-fn run_converter(repo_root: &Path, extra: &[String]) -> CiResult<String> {
-    let converter = repo_root.join(CONVERTER_REL);
-    let mut args = vec![
-        "-I".into(),
-        "-B".into(),
-        converter.to_string_lossy().into_owned(),
-        repo_root.to_string_lossy().into_owned(),
-    ];
-    args.extend(extra.iter().cloned());
-    let py = python_bin();
-    let out = run_with_deadline(
-        &py,
-        &args,
-        &ProcessOptions {
-            timeout: Duration::from_secs(120),
-            ..Default::default()
-        },
-        None,
-    )?;
-    if out.status != 0 || out.timed_out {
-        return Err(CiOpsError::new(
-            "refused",
-            format!(
-                "actions-to-tix converter failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ),
-        ));
+fn default_turtle_check(ttl: &str) -> Result<(), String> {
+    if !ttl.starts_with("@prefix w: <https://tixology.dev/workflow/v1#> .")
+        || !ttl.contains("a w:Workflow")
+    {
+        return Err("invalid generated workflow Turtle".to_owned());
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(())
 }
 
 fn file_ordinals(root: &Path) -> CiResult<BTreeMap<String, usize>> {
@@ -58,6 +29,13 @@ fn file_ordinals(root: &Path) -> CiResult<BTreeMap<String, usize>> {
         for entry in fs::read_dir(&wf_dir)? {
             let entry = entry?;
             let path = entry.path();
+            if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with('.'))
+            {
+                continue;
+            }
             if matches!(
                 path.extension().and_then(|s| s.to_str()),
                 Some("yml" | "yaml")
@@ -96,12 +74,12 @@ fn file_ordinals(root: &Path) -> CiResult<BTreeMap<String, usize>> {
     Ok(paths.into_iter().enumerate().map(|(i, p)| (p, i)).collect())
 }
 
-/// Discover `prepare-release` and `release-preview` row IDs from `convert.py`.
+/// Discover `prepare-release` and `release-preview` row IDs via native `crate::convert`.
 pub fn prepare_discover_rows(root: &Path) -> CiResult<Value> {
     let root = fs::canonicalize(root)?;
     let root = root.as_path();
     let prof = load_prepare_profile()?;
-    let preview: Value = serde_json::from_str(&run_converter(root, &[])?)?;
+    let preview = convert::convert_workflows(root, &ConvertOptions::default())?;
     let ordinals = file_ordinals(root)?;
     let jobs = preview["jobs"]
         .as_array()
@@ -140,9 +118,9 @@ pub fn prepare_build_policy(root: &Path) -> CiResult<Value> {
     let prof = load_prepare_profile()?;
     let info = prepare_discover_rows(root)?;
     let mut profiles = Map::new();
-    for (stem, check_id, _mode) in [
-        ("prepare-release", "prepare-notes-offline", "prepare"),
-        ("release-preview", "preview-notes-offline", "preview"),
+    for (stem, check_id) in [
+        ("prepare-release", "prepare-notes-offline"),
+        ("release-preview", "preview-notes-offline"),
     ] {
         let row_id = info["row_ids"][stem]
             .as_str()
@@ -198,8 +176,14 @@ pub fn publish_preview_release(root: &Path) -> CiResult<Value> {
     let root = root.as_path();
     let prof = load_publish_profile()?;
     let _ = publish_load_source_digest(root)?;
-    let raw = run_converter(root, &["--workflow".into(), prof.workflow_path])?;
-    Ok(serde_json::from_str(&raw)?)
+    let wfs = [prof.workflow_path];
+    convert::convert_workflows(
+        root,
+        &ConvertOptions {
+            workflows: Some(&wfs),
+            ..Default::default()
+        },
+    )
 }
 
 fn locate_release_jobs(
@@ -372,7 +356,14 @@ pub fn publish_build_policy(root: &Path) -> CiResult<Value> {
     }))
 }
 
-pub fn publish_run_conversion(root: &Path, work_dir: &Path) -> CiResult<Value> {
+pub fn publish_run_conversion_with_validator<F>(
+    root: &Path,
+    work_dir: &Path,
+    mut validate_turtle: F,
+) -> CiResult<Value>
+where
+    F: FnMut(&str) -> Result<(), String>,
+{
     let root = fs::canonicalize(root)?;
     let root = root.as_path();
     let prof = load_publish_profile()?;
@@ -384,16 +375,15 @@ pub fn publish_run_conversion(root: &Path, work_dir: &Path) -> CiResult<Value> {
         format!("{}\n", serde_json::to_string_pretty(&policy)?),
     )?;
     let bundle_dir = work_dir.join("bundle");
-    let args = vec![
-        "--workflow".into(),
-        prof.workflow_path,
-        "--policy".into(),
-        policy_path.to_string_lossy().into_owned(),
-        "--out".into(),
-        bundle_dir.to_string_lossy().into_owned(),
-    ];
-    let first: Value = serde_json::from_str(&run_converter(root, &args)?)?;
-    let second: Value = serde_json::from_str(&run_converter(root, &args)?)?;
+    let wfs = [prof.workflow_path];
+    let opts = ConvertOptions {
+        workflows: Some(&wfs),
+        policy: Some(&policy_path),
+        out: Some(&bundle_dir),
+        verify: None,
+    };
+    let first = convert::convert_workflows_with_validator(root, &opts, &mut validate_turtle)?;
+    let second = convert::convert_workflows_with_validator(root, &opts, &mut validate_turtle)?;
     if first["digest"] != second["digest"] {
         return Err(CiOpsError::new(
             "refused",
@@ -401,10 +391,20 @@ pub fn publish_run_conversion(root: &Path, work_dir: &Path) -> CiResult<Value> {
         ));
     }
     let digest = first["digest"].as_str().unwrap_or("").to_owned();
-    let mut ver_args = args;
-    ver_args.push("--verify".into());
-    ver_args.push(digest.clone());
-    let _ = run_converter(root, &ver_args)?;
+    let _ = convert::convert_workflows_with_validator(
+        root,
+        &ConvertOptions {
+            workflows: Some(&wfs),
+            policy: Some(&policy_path),
+            out: Some(&bundle_dir),
+            verify: Some(&digest),
+        },
+        &mut validate_turtle,
+    )?;
+    let ttl = fs::read_to_string(bundle_dir.join("workflow.ttl"))?;
+    validate_turtle(&ttl)
+        .map_err(|e| CiOpsError::new("refused", format!("workflow.ttl validation failed: {e}")))?;
+
     let mut rendered_rows: Vec<String> = first["profiles"]
         .as_object()
         .map(|o| o.keys().cloned().collect())
@@ -419,11 +419,21 @@ pub fn publish_run_conversion(root: &Path, work_dir: &Path) -> CiResult<Value> {
     }))
 }
 
-pub fn publish_verify_conversion(root: &Path) -> CiResult<Value> {
+pub fn publish_run_conversion(root: &Path, work_dir: &Path) -> CiResult<Value> {
+    publish_run_conversion_with_validator(root, work_dir, default_turtle_check)
+}
+
+pub fn publish_verify_conversion_with_validator<F>(
+    root: &Path,
+    validate_turtle: F,
+) -> CiResult<Value>
+where
+    F: FnMut(&str) -> Result<(), String>,
+{
     let root = fs::canonicalize(root)?;
     let root = root.as_path();
     let tmp = tempfile::tempdir()?;
-    let result = publish_run_conversion(root, tmp.path())?;
+    let result = publish_run_conversion_with_validator(root, tmp.path(), validate_turtle)?;
     let catalog = publish_build_catalog(root)?;
     let mut r1: Vec<&str> = result["rendered_rows"]
         .as_array()
@@ -468,4 +478,8 @@ pub fn publish_verify_conversion(root: &Path) -> CiResult<Value> {
         ));
     }
     Ok(result)
+}
+
+pub fn publish_verify_conversion(root: &Path) -> CiResult<Value> {
+    publish_verify_conversion_with_validator(root, default_turtle_check)
 }

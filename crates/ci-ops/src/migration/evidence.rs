@@ -470,13 +470,20 @@ pub fn executions(
     Ok((actual, carried))
 }
 
-/// Summarize checked-in historical baseline CSVs (`report.py`).
+/// Summarize checked-in historical baseline CSVs (replacing retired `report.py`).
 pub fn historical_report(repo_root: &Path) -> CiResult<Value> {
     let hist = repo_root.join("docs/ci-migration/historical");
     let attempts = read_csv_file(&hist.join("attempts.csv"))?;
     let mut jobs = read_csv_file(&hist.join("jobs.csv"))?;
     let cancellations = read_csv_file(&hist.join("cancellations.csv"))?;
     attach_cancellations(&mut jobs, &cancellations)?;
+    let mut groups: BTreeMap<(&str, &str), Vec<BTreeMap<String, String>>> = BTreeMap::new();
+    for j in &jobs {
+        groups
+            .entry((j["run"].as_str(), j["attempt"].as_str()))
+            .or_default()
+            .push(j.clone());
+    }
     let unique_jobs: BTreeSet<&str> = jobs.iter().map(|j| j["job"].as_str()).collect();
     let mut excluded: BTreeMap<String, usize> = BTreeMap::new();
     for j in &jobs {
@@ -496,6 +503,20 @@ pub fn historical_report(repo_root: &Path) -> CiResult<Value> {
         let mut outcome_counts: BTreeMap<String, usize> = BTreeMap::new();
         for a in &batch {
             *outcome_counts.entry(a["outcome"].clone()).or_insert(0) += 1;
+        }
+        let mut billable_ms: BTreeMap<String, usize> = BTreeMap::new();
+        for a in final_map.values() {
+            *billable_ms.entry(a["billable_ms"].clone()).or_insert(0) += 1;
+        }
+        let statuses: BTreeSet<String> = final_map.values().map(|a| a["outcome"].clone()).collect();
+        let mut outcome_durations = Map::new();
+        for status in statuses {
+            let secs: Vec<i64> = final_map
+                .values()
+                .filter(|a| a["outcome"] == status)
+                .filter_map(|a| seconds_between(Some(&a["created"]), Some(&a["end"])))
+                .collect();
+            outcome_durations.insert(status, distribution(&secs));
         }
         let mut pools_out = Map::new();
         let lane_rows: Vec<BTreeMap<String, String>> = actual
@@ -529,7 +550,42 @@ pub fn historical_report(repo_root: &Path) -> CiResult<Value> {
             json!({
                 "attempts": batch.len(),
                 "outcomes": outcome_counts,
+                "billable_ms": billable_ms,
+                "outcome_durations": Value::Object(outcome_durations),
                 "pools": Value::Object(pools_out),
+            }),
+        );
+    }
+    let mut critical_paths = Map::new();
+    for run in ["51494735589", "51505053660"] {
+        let mut rows = groups.get(&(run, "1")).cloned().unwrap_or_default();
+        rows.sort_by(|a, b| a["end"].cmp(&b["end"]));
+        let path = critical_path(&rows);
+        let path_set: BTreeSet<&str> = path
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let detail_rows: Vec<Value> = rows
+            .iter()
+            .filter(|r| r["outcome"] == "failure" || path_set.contains(r["job"].as_str()))
+            .map(|r| {
+                json!({
+                    "job": r["job"],
+                    "stage": r["stage"],
+                    "row": r["row"],
+                    "start": r["start"],
+                    "end": r["end"],
+                    "duration_s": duration_seconds(r),
+                })
+            })
+            .collect();
+        critical_paths.insert(
+            run.into(),
+            json!({
+                "path": path,
+                "rows": detail_rows,
             }),
         );
     }
@@ -538,6 +594,7 @@ pub fn historical_report(repo_root: &Path) -> CiResult<Value> {
         "unique_jobs": unique_jobs.len(),
         "excluded_durations": excluded,
         "lanes": Value::Object(lanes),
+        "critical_paths": Value::Object(critical_paths),
     }))
 }
 
@@ -901,6 +958,59 @@ pub fn evidence_report(repo_root: &Path) -> CiResult<Value> {
     verify_pins(repo_root, &ev_dir.join("pins.json"))?;
     let digests = verify_digests(&ev_dir, &repo_root.join("docs/ci-migration/evidence.md"))?;
 
+    let admit_c: Vec<f64> = telemetry
+        .iter()
+        .filter_map(|r| r["admit_minus_start_s"].parse::<f64>().ok())
+        .collect();
+    let step0_c: Vec<f64> = telemetry
+        .iter()
+        .filter_map(|r| r["step0_minus_admit_s"].parse::<f64>().ok())
+        .collect();
+    let retire_c: Vec<f64> = telemetry
+        .iter()
+        .filter_map(|r| r["retire_minus_end_s"].parse::<f64>().ok())
+        .collect();
+    let min_max_fmt = |vals: &[f64], digits: usize| -> Value {
+        if vals.is_empty() {
+            return Value::Null;
+        }
+        let mn = vals.iter().copied().fold(f64::INFINITY, f64::min);
+        let mx = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        json!(format!("{mn:.digits$}..{mx:.digits$}"))
+    };
+    let mut live_attempt_pool_totals = Vec::new();
+    for att in &attempts {
+        let mut totals: BTreeMap<String, i64> = BTreeMap::new();
+        for j in &actual {
+            if j["run"] == att["run"]
+                && j["attempt"] == att["attempt"]
+                && let Some(d) = duration_seconds(j)
+            {
+                *totals.entry(j["pool"].clone()).or_insert(0) += d;
+            }
+        }
+        let total_s: i64 = totals.values().sum();
+        live_attempt_pool_totals.push(json!({
+            "run": att["run"],
+            "attempt": att["attempt"],
+            "outcome": att["outcome"],
+            "pools": totals,
+            "total_s": total_s,
+        }));
+    }
+    let admit_l: Vec<f64> = jobs
+        .iter()
+        .filter(|j| !j["admit_minus_start_s"].is_empty())
+        .filter_map(|j| j["admit_minus_start_s"].parse::<f64>().ok())
+        .collect();
+    let linux_arm64 = telemetry
+        .iter()
+        .filter(|r| r["pool"] == "linux-arm64")
+        .count();
+    let macos_arm64 = telemetry
+        .iter()
+        .filter(|r| r["pool"] == "macos-arm64")
+        .count();
     let storage_dec18_24: i128 = billing
         .iter()
         .filter(|r| {
@@ -914,10 +1024,21 @@ pub fn evidence_report(repo_root: &Path) -> CiResult<Value> {
     Ok(json!({
         "ok": true,
         "case_study_telemetry": telemetry.len(),
+        "case_study_pools": { "linux-arm64": linux_arm64, "macos-arm64": macos_arm64 },
+        "case_study_deltas": {
+            "admit": min_max_fmt(&admit_c, 2),
+            "step0": min_max_fmt(&step0_c, 2),
+            "retire": min_max_fmt(&retire_c, 2),
+        },
         "live_attempts": attempts.len(),
         "live_jobs": jobs.len(),
         "live_executions": actual.len(),
         "carried_excluded": carried,
+        "live_attempt_pool_totals": live_attempt_pool_totals,
+        "live_admissions": {
+            "count": admit_l.len(),
+            "range": min_max_fmt(&admit_l, 3),
+        },
         "billing_rows": billing.len(),
         "storage_dec18_24_scaled": storage_dec18_24.to_string(),
         "verified_digests": digests,
@@ -999,15 +1120,8 @@ pub fn parse_yaml_base(input: &str) -> CiResult<Value> {
                     let s = &event.data.scalar;
                     let bytes = std::slice::from_raw_parts(s.value, s.length as usize);
                     let txt = String::from_utf8_lossy(bytes).into_owned();
-                    let val = if s.style
-                        == unsafe_libyaml::yaml_scalar_style_t::YAML_PLAIN_SCALAR_STYLE
-                        && (txt.is_empty() || txt == "null" || txt == "~")
-                    {
-                        Value::Null
-                    } else {
-                        Value::String(txt)
-                    };
-                    push_val(&mut stack, &mut root, val)
+                    // Match Python yaml.BaseLoader: all scalars (including empty plain scalars) are strings.
+                    push_val(&mut stack, &mut root, Value::String(txt))
                 }
                 yaml_event_type_t::YAML_SEQUENCE_START_EVENT => {
                     stack.push(Frame::Seq(Vec::new()));
@@ -1171,5 +1285,1017 @@ pub fn source_inventory(repo_root: &Path, git_ref: &str) -> CiResult<Value> {
         "actions": Value::Object(actions),
         "jobs": Value::Object(jobs),
         "inputs": Value::Object(inputs),
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// Evidence & Baseline Exporters (mirroring `evidence.py` and `baseline.py`)
+// ---------------------------------------------------------------------------
+
+pub const LIVE_SPECS: [(i64, i64); 3] =
+    [(51585022772, 769), (51590943472, 772), (51592902277, 774)];
+pub const PINNED_COMMITS: [&str; 3] = [
+    "d39cfb5387ab2cc3895eca726dbf9bb5b8f67023",
+    "6e62997b184c2eb0d6d3aae79fa469e73e2b0d8a",
+    "9364ce76bb4c81d827d8e2d71e71e262a5422dd4",
+];
+pub const ATTEMPT_FIELDS: [&str; 14] = [
+    "run",
+    "attempt",
+    "outcome",
+    "created",
+    "head",
+    "start",
+    "end",
+    "pr",
+    "merged_at",
+    "published_at",
+    "timing_duration_ms",
+    "timing_macos_jobs",
+    "timing_billable_ms",
+    "samples_sha256",
+];
+pub const JOB_FIELDS: [&str; 16] = [
+    "run",
+    "attempt",
+    "outcome",
+    "created",
+    "job",
+    "pool",
+    "stage",
+    "row",
+    "start",
+    "end",
+    "assigned",
+    "steps",
+    "queued_polls",
+    "first_queued_utc",
+    "last_queued_utc",
+    "admit_minus_start_s",
+];
+pub const BILLING_FIELDS: [&str; 7] = [
+    "date",
+    "sku",
+    "unit",
+    "quantity",
+    "gross_usd",
+    "discount_usd",
+    "net_usd",
+];
+pub const TELEMETRY_FIELDS: [&str; 10] = [
+    "run",
+    "attempt",
+    "job",
+    "pool",
+    "admitted_epoch",
+    "retired_epoch",
+    "step0_start",
+    "admit_minus_start_s",
+    "step0_minus_admit_s",
+    "retire_minus_end_s",
+];
+const BASELINE_ATTEMPT_FIELDS: [&str; 8] = [
+    "run", "attempt", "outcome", "created", "lane", "head", "start", "end",
+];
+const BASELINE_ATTEMPT_FIELDS_FULL: [&str; 9] = [
+    "run",
+    "attempt",
+    "outcome",
+    "created",
+    "lane",
+    "head",
+    "start",
+    "end",
+    "billable_ms",
+];
+const BASELINE_JOB_FIELDS: [&str; 10] = [
+    "run", "attempt", "outcome", "created", "job", "pool", "stage", "row", "start", "end",
+];
+const BASELINE_CANCEL_FIELDS: [&str; 5] = ["run", "attempt", "job", "assigned", "steps"];
+
+/// Trait for fetching JSON from GitHub REST API endpoints (`gh api <endpoint>`).
+pub trait GhApiClient {
+    fn get_json(&mut self, endpoint: &str) -> CiResult<Value>;
+}
+
+fn live_pool_for(platform: &str) -> CiResult<&'static str> {
+    match platform {
+        "Linux/X64" => Ok("linux-x64"),
+        "Linux/ARM64" => Ok("linux-arm64"),
+        "macOS/ARM64" => Ok("macos-arm64"),
+        "" => Ok("unknown"),
+        _ => Err(CiOpsError::new("invalid_input", "unknown platform pool")),
+    }
+}
+
+fn billing_unit_for(sku: &str) -> Option<&'static str> {
+    match sku {
+        "Actions Linux" | "Actions Linux ARM" | "Actions macOS 3-core" => Some("Minutes"),
+        "Actions storage" => Some("GigabyteHours"),
+        _ => None,
+    }
+}
+
+fn nonneg_int(val: &Value) -> CiResult<i64> {
+    if val.is_boolean() || val.is_f64() {
+        return Err(CiOpsError::new("invalid_input", "invalid count"));
+    }
+    let n = val
+        .as_i64()
+        .ok_or_else(|| CiOpsError::new("invalid_input", "invalid count"))?;
+    if n < 0 {
+        return Err(CiOpsError::new("invalid_input", "invalid count"));
+    }
+    Ok(n)
+}
+
+fn strict_utc_timestamp(val: &Value) -> CiResult<String> {
+    if val.is_null() {
+        return Ok(String::new());
+    }
+    let s = val
+        .as_str()
+        .ok_or_else(|| CiOpsError::new("invalid_input", "invalid timestamp"))?;
+    let _ = parse_utc_secs(s)?;
+    Ok(s.to_owned())
+}
+
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (y + i64::from(m <= 2), m, d)
+}
+
+fn format_utc_secs(epoch: i64) -> String {
+    let days = epoch.div_euclid(86_400);
+    let sod = epoch.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    let hh = sod / 3600;
+    let mm = (sod % 3600) / 60;
+    let ss = sod % 60;
+    format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
+}
+
+/// Parse ISO-8601 timestamp with timezone (`Z` or `±HH:MM`) and normalize to UTC `YYYY-MM-DDTHH:MM:SSZ`.
+pub fn sample_utc(val: &Value) -> CiResult<String> {
+    let raw = val
+        .as_str()
+        .ok_or_else(|| CiOpsError::new("invalid_input", "invalid sample timestamp"))?;
+    let (dt_part, tz_offset_secs) = if let Some(prefix) = raw.strip_suffix('Z') {
+        (prefix, 0i64)
+    } else if raw.len() >= 16 && raw.is_ascii() {
+        let split_at = raw.len() - 6;
+        let tail = &raw[split_at..];
+        let b = tail.as_bytes();
+        if (b[0] == b'+' || b[0] == b'-') && b[3] == b':' {
+            let sign = if b[0] == b'+' { 1i64 } else { -1i64 };
+            let th: i64 = tail[1..3]
+                .parse()
+                .map_err(|_| CiOpsError::new("invalid_input", "invalid timezone offset"))?;
+            let tm: i64 = tail[4..6]
+                .parse()
+                .map_err(|_| CiOpsError::new("invalid_input", "invalid timezone offset"))?;
+            if th > 23 || tm > 59 {
+                return Err(CiOpsError::new("invalid_input", "invalid timezone offset"));
+            }
+            (&raw[..split_at], sign * (th * 3600 + tm * 60))
+        } else {
+            return Err(CiOpsError::new(
+                "invalid_input",
+                "missing timezone on sample timestamp",
+            ));
+        }
+    } else {
+        return Err(CiOpsError::new("invalid_input", "invalid sample timestamp"));
+    };
+    let main_part = match dt_part.split_once('.') {
+        Some((m, frac)) => {
+            if frac.is_empty() || !frac.bytes().all(|c| c.is_ascii_digit()) {
+                return Err(CiOpsError::new("invalid_input", "invalid sample timestamp"));
+            }
+            m
+        }
+        None => dt_part,
+    };
+    let normalized = format!("{main_part}Z");
+    let local_epoch = parse_utc_secs(&normalized)?;
+    Ok(format_utc_secs(local_epoch - tz_offset_secs))
+}
+
+fn nonneg_decimal_str(val: &Value) -> CiResult<String> {
+    if val.is_boolean() || val.is_null() {
+        return Err(CiOpsError::new("invalid_input", "invalid amount"));
+    }
+    let text = match val {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => {
+            if let Some(f) = n.as_f64()
+                && !f.is_finite()
+            {
+                return Err(CiOpsError::new("invalid_input", "nonfinite amount"));
+            }
+            n.to_string()
+        }
+        _ => return Err(CiOpsError::new("invalid_input", "invalid amount")),
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') {
+        return Err(CiOpsError::new(
+            "invalid_input",
+            "negative or nonfinite amount",
+        ));
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "nan" || lower == "inf" || lower == "infinity" || lower == "+inf" {
+        return Err(CiOpsError::new("invalid_input", "nonfinite amount"));
+    }
+    let body = lower.strip_prefix('+').unwrap_or(&lower);
+    let (mantissa, exp) = body.split_once('e').unwrap_or((body, "0"));
+    if exp.is_empty()
+        || !exp
+            .strip_prefix(['+', '-'])
+            .unwrap_or(exp)
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+    {
+        return Err(CiOpsError::new("invalid_input", "invalid amount"));
+    }
+    let (ip, fp) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    if (ip.is_empty() && fp.is_empty())
+        || !ip.bytes().all(|b| b.is_ascii_digit())
+        || !fp.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Err(CiOpsError::new("invalid_input", "invalid amount"));
+    }
+    Ok(text)
+}
+
+fn is_codex_version(key: &str) -> bool {
+    let parts: Vec<&str> = key.split('.').collect();
+    parts.len() == 3
+        && parts[0] == "0"
+        && (1..=3).contains(&parts[1].len())
+        && parts[1].bytes().all(|b| b.is_ascii_digit())
+        && parts[2].len() == 1
+        && parts[2].bytes().all(|b| b.is_ascii_digit())
+}
+
+fn classify_name(name: &str) -> CiResult<(String, String)> {
+    if name.is_empty() {
+        return Err(CiOpsError::new("invalid_input", "missing job name"));
+    }
+    let stage_tok = name.split(' ').next().unwrap_or("");
+    let stage = if matches!(stage_tok, "select" | "build" | "publish") {
+        stage_tok
+    } else {
+        "checks"
+    };
+    let leaf = name.rsplit(" / ").next().unwrap_or(name);
+    let (kind, params) = leaf.split_once(" (").unwrap_or((leaf, ""));
+    let raw_key = params.split(',').next().unwrap_or("").trim_end_matches(')');
+    let key = if raw_key.is_empty() { kind } else { raw_key };
+    let final_row = if ROWS.contains(&key) || (kind == "codex-native" && is_codex_version(key)) {
+        key
+    } else {
+        "other"
+    };
+    Ok((stage.to_owned(), final_row.to_owned()))
+}
+
+/// Sanitize and validate a live release job row matching `evidence.py::live_job_row`.
+pub fn live_job_row(run: i64, attempt: i64, job: &Value) -> CiResult<BTreeMap<String, String>> {
+    let conclusion = job["conclusion"].as_str().unwrap_or("");
+    if !OUTCOMES.contains(&conclusion) {
+        return Err(CiOpsError::new("invalid_input", "unrecognized outcome"));
+    }
+    let platform = job
+        .get("platform")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CiOpsError::new("invalid_input", "unknown platform pool"))?;
+    let pool = live_pool_for(platform)?;
+    let steps_arr = job
+        .get("steps")
+        .and_then(Value::as_array)
+        .ok_or_else(|| CiOpsError::new("invalid_input", "missing step evidence"))?;
+    let assigned_flag = job
+        .get("assigned_runner_present")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| CiOpsError::new("invalid_input", "invalid assignment flag"))?;
+    let assigned = i64::from(assigned_flag);
+    let steps = steps_arr.len();
+    if assigned_flag != (steps > 0) {
+        return Err(CiOpsError::new(
+            "invalid_input",
+            "ambiguous runner/step evidence",
+        ));
+    }
+    let mut queued = Vec::new();
+    match job.get("observed_queued") {
+        None => {}
+        Some(v) => {
+            let arr = v
+                .as_array()
+                .ok_or_else(|| CiOpsError::new("invalid_input", "invalid queued polls"))?;
+            for item in arr {
+                queued.push(sample_utc(item)?);
+            }
+        }
+    }
+    queued.sort();
+    let admit_text = match job.get("admit_minus_start_s") {
+        None | Some(Value::Null) => String::new(),
+        Some(v) => {
+            if v.is_boolean() {
+                return Err(CiOpsError::new("invalid_input", "invalid admission delta"));
+            }
+            let f = v
+                .as_f64()
+                .ok_or_else(|| CiOpsError::new("invalid_input", "invalid admission delta"))?;
+            format!("{f:.3}")
+        }
+    };
+    let name = job
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CiOpsError::new("invalid_input", "missing job name"))?;
+    let (stage, row_key) = classify_name(name)?;
+    let job_id = nonneg_int(&job["id"])?;
+    let run_n = if run < 0 {
+        return Err(CiOpsError::new("invalid_input", "invalid count"));
+    } else {
+        run
+    };
+    let att_n = if attempt < 0 {
+        return Err(CiOpsError::new("invalid_input", "invalid count"));
+    } else {
+        attempt
+    };
+    let mut out = BTreeMap::new();
+    out.insert("run".into(), run_n.to_string());
+    out.insert("attempt".into(), att_n.to_string());
+    out.insert("outcome".into(), conclusion.to_owned());
+    out.insert("created".into(), strict_utc_timestamp(&job["created_at"])?);
+    out.insert("job".into(), job_id.to_string());
+    out.insert("pool".into(), pool.to_owned());
+    out.insert("stage".into(), stage);
+    out.insert("row".into(), row_key);
+    out.insert("start".into(), strict_utc_timestamp(&job["started_at"])?);
+    out.insert("end".into(), strict_utc_timestamp(&job["completed_at"])?);
+    out.insert("assigned".into(), assigned.to_string());
+    out.insert("steps".into(), steps.to_string());
+    out.insert("queued_polls".into(), queued.len().to_string());
+    out.insert(
+        "first_queued_utc".into(),
+        queued.first().cloned().unwrap_or_default(),
+    );
+    out.insert(
+        "last_queued_utc".into(),
+        queued.last().cloned().unwrap_or_default(),
+    );
+    out.insert("admit_minus_start_s".into(), admit_text);
+    Ok(out)
+}
+
+/// Sanitize and validate a billing usage item matching `evidence.py::billing_row`.
+pub fn billing_row(item: &Value) -> CiResult<BTreeMap<String, String>> {
+    let sku = item.get("sku").and_then(Value::as_str).unwrap_or("");
+    let unit = item.get("unitType").and_then(Value::as_str).unwrap_or("");
+    if billing_unit_for(sku) != Some(unit) {
+        return Err(CiOpsError::new(
+            "invalid_input",
+            "unrecognized billing sku/unit",
+        ));
+    }
+    let mut out = BTreeMap::new();
+    out.insert("date".into(), strict_utc_timestamp(&item["date"])?);
+    out.insert("sku".into(), sku.to_owned());
+    out.insert("unit".into(), unit.to_owned());
+    out.insert("quantity".into(), nonneg_decimal_str(&item["quantity"])?);
+    out.insert(
+        "gross_usd".into(),
+        nonneg_decimal_str(&item["grossAmount"])?,
+    );
+    out.insert(
+        "discount_usd".into(),
+        nonneg_decimal_str(&item["discountAmount"])?,
+    );
+    out.insert("net_usd".into(), nonneg_decimal_str(&item["netAmount"])?);
+    Ok(out)
+}
+
+/// Compute a case-study telemetry row matching `evidence.py::telemetry_row`.
+pub fn telemetry_row(
+    record: &Value,
+    historical_job: &BTreeMap<String, String>,
+) -> CiResult<BTreeMap<String, String>> {
+    let admitted = record["admitted_epoch"]
+        .as_f64()
+        .or_else(|| {
+            record["admitted_epoch"]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+        })
+        .ok_or_else(|| CiOpsError::new("invalid_input", "invalid admitted_epoch"))?;
+    let retired = record["retired_epoch"]
+        .as_f64()
+        .or_else(|| {
+            record["retired_epoch"]
+                .as_str()
+                .and_then(|s| s.parse().ok())
+        })
+        .ok_or_else(|| CiOpsError::new("invalid_input", "invalid retired_epoch"))?;
+    let step0 = strict_utc_timestamp(&record["step0_start"])?;
+    if retired < admitted {
+        return Err(CiOpsError::new("invalid_input", "retired before admitted"));
+    }
+    let start_s = parse_utc_secs(&historical_job["start"])? as f64;
+    let end_s = parse_utc_secs(&historical_job["end"])? as f64;
+    let step0_s = parse_utc_secs(&step0)? as f64;
+    let mut out = BTreeMap::new();
+    out.insert("run".into(), historical_job["run"].clone());
+    out.insert("attempt".into(), historical_job["attempt"].clone());
+    out.insert("job".into(), historical_job["job"].clone());
+    out.insert("pool".into(), historical_job["pool"].clone());
+    out.insert(
+        "admitted_epoch".into(),
+        match &record["admitted_epoch"] {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        },
+    );
+    out.insert(
+        "retired_epoch".into(),
+        match &record["retired_epoch"] {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        },
+    );
+    out.insert("step0_start".into(), step0);
+    out.insert(
+        "admit_minus_start_s".into(),
+        format!("{:.2}", admitted - start_s),
+    );
+    out.insert(
+        "step0_minus_admit_s".into(),
+        format!("{:.2}", step0_s - admitted),
+    );
+    out.insert(
+        "retire_minus_end_s".into(),
+        format!("{:.2}", retired - end_s),
+    );
+    Ok(out)
+}
+
+/// Sanitize a cancelled job row matching `baseline.py::cancellation_row`.
+pub fn cancellation_row(job: &Value) -> CiResult<BTreeMap<String, String>> {
+    let steps = job
+        .get("steps")
+        .and_then(Value::as_array)
+        .ok_or_else(|| CiOpsError::new("invalid_input", "missing step evidence"))?;
+    let assigned = match job.get("runner_id") {
+        None | Some(Value::Null) => false,
+        Some(v) => nonneg_int(v)? > 0,
+    };
+    if assigned == steps.is_empty() {
+        return Err(CiOpsError::new(
+            "invalid_input",
+            "ambiguous cancellation evidence",
+        ));
+    }
+    let mut out = BTreeMap::new();
+    out.insert("run".into(), nonneg_int(&job["run_id"])?.to_string());
+    out.insert(
+        "attempt".into(),
+        nonneg_int(&job["run_attempt"])?.to_string(),
+    );
+    out.insert("job".into(), nonneg_int(&job["id"])?.to_string());
+    out.insert("assigned".into(), i64::from(assigned).to_string());
+    out.insert("steps".into(), steps.len().to_string());
+    Ok(out)
+}
+
+fn csv_escape(field: &str) -> String {
+    if field.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_owned()
+    }
+}
+
+pub fn write_csv(
+    path: &Path,
+    fields: &[&str],
+    rows: &[BTreeMap<String, String>],
+    create_new: bool,
+) -> CiResult<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut buf = String::new();
+    buf.push_str(&fields.join(","));
+    buf.push('\n');
+    for row in rows {
+        let cols: Vec<String> = fields
+            .iter()
+            .map(|f| csv_escape(row.get(*f).map(String::as_str).unwrap_or("")))
+            .collect();
+        buf.push_str(&cols.join(","));
+        buf.push('\n');
+    }
+    if create_new {
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)?;
+        std::io::Write::write_all(&mut f, buf.as_bytes())?;
+    } else {
+        fs::write(path, buf.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// Export sanitized live release attempts and jobs matching `evidence.py::export_live`.
+pub fn export_live(
+    source_dir: &Path,
+    dest_dir: &Path,
+    gh: &mut dyn GhApiClient,
+) -> CiResult<Value> {
+    let release = gh.get_json("repos/Epiphytic/tixology/releases/tags/v1.51.0")?;
+    let mut attempts_out = Vec::new();
+    let mut jobs_out = Vec::new();
+    for (run_id, pr_num) in LIVE_SPECS {
+        let prefix = format!("{run_id}-");
+        let mut matches = Vec::new();
+        for entry in fs::read_dir(source_dir)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with(&prefix) && name.ends_with(".json") {
+                matches.push(entry.path());
+            }
+        }
+        matches.sort();
+        if matches.len() != 1 {
+            return Err(CiOpsError::new(
+                "invalid_input",
+                format!(
+                    "expected one snapshot json for {run_id}, found {}",
+                    matches.len()
+                ),
+            ));
+        }
+        let snapshot: Value = serde_json::from_slice(&fs::read(&matches[0])?)?;
+        let pr = gh.get_json(&format!("repos/Epiphytic/tixology/pulls/{pr_num}"))?;
+        let timing = &snapshot["timing"];
+        let macos = timing
+            .get("billable")
+            .and_then(Value::as_object)
+            .and_then(|b| b.get("MACOS"));
+        let run_attempt = nonneg_int(&snapshot["run_attempt"])?;
+        for att in 1..=run_attempt {
+            let meta = gh.get_json(&format!(
+                "repos/Epiphytic/tixology/actions/runs/{run_id}/attempts/{att}"
+            ))?;
+            if meta["head_sha"] != snapshot["head_sha"] {
+                return Err(CiOpsError::new(
+                    "invalid_input",
+                    format!("head mismatch for {run_id}/{att}"),
+                ));
+            }
+            let is_final = att == run_attempt;
+            let published = if is_final && meta["conclusion"].as_str() == Some("success") {
+                strict_utc_timestamp(&release["published_at"])?
+            } else {
+                String::new()
+            };
+            let mut arow = BTreeMap::new();
+            arow.insert("run".into(), run_id.to_string());
+            arow.insert("attempt".into(), att.to_string());
+            arow.insert(
+                "outcome".into(),
+                meta["conclusion"].as_str().unwrap_or("").to_owned(),
+            );
+            arow.insert("created".into(), strict_utc_timestamp(&meta["created_at"])?);
+            arow.insert(
+                "head".into(),
+                meta["head_sha"].as_str().unwrap_or("").to_owned(),
+            );
+            arow.insert(
+                "start".into(),
+                strict_utc_timestamp(&meta["run_started_at"])?,
+            );
+            arow.insert("end".into(), strict_utc_timestamp(&meta["updated_at"])?);
+            arow.insert("pr".into(), pr_num.to_string());
+            arow.insert("merged_at".into(), strict_utc_timestamp(&pr["merged_at"])?);
+            arow.insert("published_at".into(), published);
+            arow.insert(
+                "timing_duration_ms".into(),
+                if is_final {
+                    nonneg_int(&timing["run_duration_ms"])?.to_string()
+                } else {
+                    String::new()
+                },
+            );
+            arow.insert(
+                "timing_macos_jobs".into(),
+                if is_final {
+                    nonneg_int(macos.and_then(|m| m.get("jobs")).unwrap_or(&Value::from(0)))?
+                        .to_string()
+                } else {
+                    String::new()
+                },
+            );
+            arow.insert(
+                "timing_billable_ms".into(),
+                if is_final {
+                    nonneg_int(
+                        macos
+                            .and_then(|m| m.get("total_ms"))
+                            .unwrap_or(&Value::from(0)),
+                    )?
+                    .to_string()
+                } else {
+                    String::new()
+                },
+            );
+            arow.insert(
+                "samples_sha256".into(),
+                snapshot["samples_sha256"].as_str().unwrap_or("").to_owned(),
+            );
+            attempts_out.push(arow);
+            if let Some(jobs) = snapshot["jobs"].as_array() {
+                for job in jobs {
+                    if job["attempt"].as_i64() == Some(att) {
+                        jobs_out.push(live_job_row(run_id, att, job)?);
+                    }
+                }
+            }
+        }
+    }
+    write_csv(
+        &dest_dir.join("live_attempts.csv"),
+        &ATTEMPT_FIELDS,
+        &attempts_out,
+        false,
+    )?;
+    write_csv(
+        &dest_dir.join("live_jobs.csv"),
+        &JOB_FIELDS,
+        &jobs_out,
+        false,
+    )?;
+    Ok(json!({
+        "ok": true,
+        "live_attempts": attempts_out.len(),
+        "live_jobs": jobs_out.len(),
+    }))
+}
+
+/// Export sanitized December 2026 Actions billing rows matching `evidence.py::export_billing`.
+pub fn export_billing(dest_dir: &Path, gh: &mut dyn GhApiClient) -> CiResult<Value> {
+    let data = gh.get_json("orgs/Epiphytic/settings/billing/usage?year=2026&month=12")?;
+    let items = data
+        .get("usageItems")
+        .and_then(Value::as_array)
+        .ok_or_else(|| CiOpsError::new("invalid_input", "billing response missing usageItems"))?;
+    let mut rows = Vec::new();
+    for item in items {
+        if item.get("repositoryName").and_then(Value::as_str) == Some("tixology")
+            && item.get("product").and_then(Value::as_str) == Some("actions")
+        {
+            rows.push(billing_row(item)?);
+        }
+    }
+    rows.sort_by(|a, b| {
+        (a["date"].as_str(), a["sku"].as_str()).cmp(&(b["date"].as_str(), b["sku"].as_str()))
+    });
+    write_csv(
+        &dest_dir.join("billing_2026_12.csv"),
+        &BILLING_FIELDS,
+        &rows,
+        false,
+    )?;
+    Ok(json!({
+        "ok": true,
+        "billing_rows": rows.len(),
+    }))
+}
+
+fn capture_between(text: &str, prefix: &str, stop: impl Fn(char) -> bool) -> Option<String> {
+    let start = text.find(prefix)? + prefix.len();
+    let rest = &text[start..];
+    let end = rest.find(stop).unwrap_or(rest.len());
+    (end > 0).then(|| rest[..end].to_owned())
+}
+
+fn extract_pinned_tools(repo_root: &Path, sha: &str) -> CiResult<Value> {
+    let dockerfile = git_str(
+        repo_root,
+        &["show", &format!("{sha}:.github/ci/Dockerfile")],
+    )?;
+    let runner_rust = git_str(
+        repo_root,
+        &["show", &format!("{sha}:.github/scripts/runner-rust.sh")],
+    )?;
+    let runner_gh = git_str(
+        repo_root,
+        &["show", &format!("{sha}:.github/scripts/runner-gh.sh")],
+    )?;
+    let mut images = Vec::new();
+    for line in dockerfile.lines() {
+        let t = line.trim();
+        if let Some(rest) = t.strip_prefix("FROM ") {
+            let tok = rest.split_whitespace().next().unwrap_or("");
+            if let Some((_, d)) = tok.split_once("@sha256:")
+                && is_sha256_hex(d)
+            {
+                images.push(tok.to_owned());
+            }
+        }
+    }
+    let is_ver = |c: char| !c.is_ascii_digit() && c != '.';
+    let rust_tc = capture_between(&runner_rust, "--default-toolchain ", is_ver);
+    let gh_cli = capture_between(&runner_gh, "archive=gh_", |c| c == '_');
+    let wrangler = capture_between(&dockerfile, "wrangler@", is_ver);
+    let rdflib = capture_between(&dockerfile, "rdflib==", is_ver);
+    let worker_build = capture_between(&dockerfile, "worker-build --version ", is_ver);
+    let lean4 = capture_between(&dockerfile, "lean4/releases/download/v", |c| c == '/');
+    let sccache = capture_between(&dockerfile, "sccache/releases/download/v", |c| c == '/');
+    Ok(json!({
+        "dockerfile_base_images": images,
+        "rust_toolchain": rust_tc,
+        "gh_cli": gh_cli,
+        "wrangler": wrangler,
+        "rdflib": rdflib,
+        "worker_build": worker_build,
+        "lean4": lean4,
+        "sccache": sccache,
+    }))
+}
+
+/// Export pinned Git commits, toolchains, release assets, and runner config matching `evidence.py::export_pins`.
+pub fn export_pins(
+    repo_root: &Path,
+    dest_dir: &Path,
+    supervisor_path: Option<&Path>,
+    gh: &mut dyn GhApiClient,
+) -> CiResult<Value> {
+    let mut commits = Map::new();
+    for sha in PINNED_COMMITS {
+        let tree_spec = format!("{sha}^{{tree}}");
+        let tree = git_str(
+            repo_root,
+            &["rev-parse", "--verify", "--end-of-options", &tree_spec],
+        )?
+        .trim()
+        .to_owned();
+        let mut ls_args = vec!["ls-tree", "-r", sha, "--"];
+        ls_args.extend(PINNED_PATHS);
+        let ls = git_str(repo_root, &ls_args)?;
+        let mut files = Map::new();
+        for line in ls.lines() {
+            let Some((meta, path)) = line.split_once('\t') else {
+                continue;
+            };
+            let parts: Vec<&str> = meta.split(' ').collect();
+            if parts.len() == 3 {
+                files.insert(
+                    path.to_owned(),
+                    json!({ "mode": parts[0], "type": parts[1], "oid": parts[2] }),
+                );
+            }
+        }
+        commits.insert(
+            sha.to_owned(),
+            json!({ "tree": tree, "files": Value::Object(files) }),
+        );
+    }
+    let release = gh.get_json("repos/Epiphytic/tixology/releases/tags/v1.51.0")?;
+    let mut assets: Vec<Value> = release["assets"]
+        .as_array()
+        .ok_or_else(|| CiOpsError::new("invalid_input", "release missing assets"))?
+        .iter()
+        .map(|a| {
+            Ok(json!({
+                "name": a["name"],
+                "size": nonneg_int(&a["size"])?,
+                "digest": a["digest"],
+            }))
+        })
+        .collect::<CiResult<Vec<_>>>()?;
+    assets.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+
+    let sup_file = match supervisor_path {
+        Some(p) => p.to_path_buf(),
+        None => {
+            let home = std::env::var_os("HOME").ok_or_else(|| {
+                CiOpsError::new("invalid_input", "HOME unset and --supervisor missing")
+            })?;
+            Path::new(&home).join(".local/state/epiphytic-ci/supervisor.json")
+        }
+    };
+    let sup: Value = serde_json::from_slice(&fs::read(&sup_file)?)?;
+    let tools_151 = extract_pinned_tools(repo_root, "9364ce76bb4c81d827d8e2d71e71e262a5422dd4")?;
+    let captured_utc = format_utc_secs(crate::process::now_unix_secs());
+    let pins = json!({
+        "schema_version": 1,
+        "captured_utc": captured_utc,
+        "commits": Value::Object(commits),
+        "toolchains": {
+            "v1_51_0": tools_151,
+            "mutable_packages": Value::Null,
+            "gap": "Live apt-get and npm installs during job execution were not frozen as lock digests.",
+        },
+        "release_v1_51_0": {
+            "tag": release["tag_name"],
+            "target_commitish": release["target_commitish"],
+            "created_at": strict_utc_timestamp(&release["created_at"])?,
+            "published_at": strict_utc_timestamp(&release["published_at"])?,
+            "assets": assets,
+        },
+        "runners": {
+            "laptop_ci": {
+                "architecture": sup["architecture"],
+                "platform": sup["platform"],
+                "supervisor_cpu_count": nonneg_int(&sup["cpu_count"])?,
+                "supervisor_memory_mib": nonneg_int(&sup["memory_mib"])?,
+                "job_limits": sup["job_limits"],
+                "max_ready_listeners": nonneg_int(&sup["max_ready_listeners"])?,
+                "poll_seconds": nonneg_int(&sup["poll_seconds"])?,
+                "discovery_seconds": nonneg_int(&sup["discovery_seconds"])?,
+                "runner_version": sup["runner_release"]["version"],
+                "runner_sha256": sup["runner_release"]["sha256"],
+                "tart_version": sup["tart_actual_version"],
+            },
+            "bel_ci": {
+                "job_limits": Value::Null,
+                "runner_version": Value::Null,
+                "gap": "Organization runner API returned HTTP 403 and bel-ci supervisor config is not readable from this host.",
+            },
+        },
+        "cost_rates": {
+            "rates": Value::Null,
+            "gap": "Approved hardware depreciation, power meters, maintenance, reserved capacity, and CAD FX rates are not supplied.",
+        },
+    });
+    fs::create_dir_all(dest_dir)?;
+    let bytes = format!("{}\n", serde_json::to_string_pretty(&pins)?);
+    fs::write(dest_dir.join("pins.json"), bytes.as_bytes())?;
+    Ok(json!({
+        "ok": true,
+        "commits": PINNED_COMMITS.len(),
+        "assets": assets.len(),
+    }))
+}
+
+fn baseline_job_csv_row(job: &Value) -> CiResult<BTreeMap<String, String>> {
+    let val = classify_job_row(job)?;
+    let mut out = BTreeMap::new();
+    for field in BASELINE_JOB_FIELDS {
+        let cell = match &val[field] {
+            Value::Null => String::new(),
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+        out.insert(field.to_owned(), cell);
+    }
+    Ok(out)
+}
+
+/// Collect historical baseline attempts, jobs, and cancellations matching `baseline.py::export`.
+pub fn export_baseline(
+    repo_root: &Path,
+    dest_dir: &Path,
+    gh: &mut dyn GhApiClient,
+) -> CiResult<Value> {
+    if dest_dir.exists() {
+        return Err(CiOpsError::new(
+            "invalid_input",
+            "baseline destination directory already exists",
+        ));
+    }
+    let mig_dir = repo_root.join("docs/ci-migration");
+    let mut specs = Vec::new();
+    for (lane, fname) in [("release", "runs.tsv"), ("pr", "prs.tsv")] {
+        let text = fs::read_to_string(mig_dir.join(fname))?;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let mut it = trimmed.split_whitespace();
+            let run: i64 = it
+                .next()
+                .ok_or_else(|| CiOpsError::new("invalid_input", "bad runs/prs manifest"))?
+                .parse()
+                .map_err(|_| CiOpsError::new("invalid_input", "bad run id"))?;
+            let count: i64 = it
+                .next()
+                .ok_or_else(|| CiOpsError::new("invalid_input", "bad runs/prs manifest"))?
+                .parse()
+                .map_err(|_| CiOpsError::new("invalid_input", "bad attempt count"))?;
+            specs.push((lane, run, count));
+        }
+    }
+
+    let mut attempts_out = Vec::new();
+    let mut jobs_out = Vec::new();
+    let mut cancels_out = Vec::new();
+    for (lane, run, count) in specs {
+        let timing = gh.get_json(&format!(
+            "repos/Epiphytic/tixology/actions/runs/{run}/timing"
+        ))?;
+        for idx in 1..=count {
+            let path = format!("repos/Epiphytic/tixology/actions/runs/{run}/attempts/{idx}");
+            let item = gh.get_json(&path)?;
+            let head = item["head_sha"].as_str().unwrap_or("");
+            if item["id"].as_i64() != Some(run)
+                || item["run_attempt"].as_i64() != Some(idx)
+                || !is_sha1_hex(head)
+            {
+                return Err(CiOpsError::new("invalid_input", "attempt mismatch"));
+            }
+            let conclusion = item["conclusion"].as_str().unwrap_or("");
+            if !OUTCOMES.contains(&conclusion) {
+                return Err(CiOpsError::new("invalid_input", "unrecognized outcome"));
+            }
+            let billable = if idx == count
+                && let Some(bill_map) = timing.get("billable").and_then(Value::as_object)
+                && !bill_map.is_empty()
+            {
+                let mut sum = 0i64;
+                for v in bill_map.values() {
+                    sum += nonneg_int(&v["total_ms"])?;
+                }
+                sum.to_string()
+            } else {
+                String::new()
+            };
+            let mut arow = BTreeMap::new();
+            arow.insert("run".into(), run.to_string());
+            arow.insert("attempt".into(), idx.to_string());
+            arow.insert("outcome".into(), conclusion.to_owned());
+            arow.insert("created".into(), strict_utc_timestamp(&item["created_at"])?);
+            arow.insert("lane".into(), lane.to_owned());
+            arow.insert("head".into(), head.to_owned());
+            arow.insert(
+                "start".into(),
+                strict_utc_timestamp(&item["run_started_at"])?,
+            );
+            arow.insert("end".into(), strict_utc_timestamp(&item["updated_at"])?);
+            arow.insert("billable_ms".into(), billable);
+            attempts_out.push(arow);
+
+            let batch = gh.get_json(&format!("{path}/jobs?per_page=100"))?;
+            let total = nonneg_int(&batch["total_count"])? as usize;
+            let jobs = batch["jobs"]
+                .as_array()
+                .ok_or_else(|| CiOpsError::new("invalid_input", "missing jobs array"))?;
+            if total != jobs.len() {
+                return Err(CiOpsError::new("invalid_input", "truncated jobs"));
+            }
+            for job in jobs {
+                if job["run_id"].as_i64() != Some(run) || job["run_attempt"].as_i64() != Some(idx) {
+                    return Err(CiOpsError::new("invalid_input", "job mismatch"));
+                }
+                jobs_out.push(baseline_job_csv_row(job)?);
+                if job["conclusion"].as_str() == Some("cancelled") {
+                    cancels_out.push(cancellation_row(job)?);
+                }
+            }
+        }
+    }
+
+    fs::create_dir(dest_dir)?;
+    let _ = BASELINE_ATTEMPT_FIELDS;
+    write_csv(
+        &dest_dir.join("attempts.csv"),
+        &BASELINE_ATTEMPT_FIELDS_FULL,
+        &attempts_out,
+        true,
+    )?;
+    write_csv(
+        &dest_dir.join("jobs.csv"),
+        &BASELINE_JOB_FIELDS,
+        &jobs_out,
+        true,
+    )?;
+    write_csv(
+        &dest_dir.join("cancellations.csv"),
+        &BASELINE_CANCEL_FIELDS,
+        &cancels_out,
+        true,
+    )?;
+    Ok(json!({
+        "ok": true,
+        "attempts": attempts_out.len(),
+        "jobs": jobs_out.len(),
+        "cancellations": cancels_out.len(),
     }))
 }

@@ -184,7 +184,7 @@ Run the manual checks from the repository root.
 
 ~~~sh
 python3 -B -m unittest discover -s docs/ci-migration -p test_observations.py
-python3 -B docs/ci-migration/observations.py "$INVENTORY" "$SNAPSHOT" "$INVENTORY_SHA256"
+tix ci migration observations "$INVENTORY" "$SNAPSHOT" "$INVENTORY_SHA256"
 ~~~
 
 The command rejects empty inventories and repeated assignment keys.
@@ -213,7 +213,7 @@ does not identify the listener in this export. If other listeners could have
 claimed the work, do not attribute the result to a particular listener.
 
 ~~~sh
-python3 -B docs/ci-migration/claims.py "$PROJECT" "$TICKET" "$REQUEST" "$INVENTORY"
+tix ci migration claims-freeze --project "$PROJECT" --ticket "$TICKET" --request "$REQUEST" --output "$INVENTORY"
 ~~~
 
 Supply the full request ID and a new output path inside a private directory.

@@ -904,6 +904,7 @@ impl SubprocessDriverHost {
             clear_env: true,
             stdin: body_bytes.as_deref(),
             timeout: Duration::from_secs(15),
+            cancel_grace: Duration::ZERO,
             max_output_bytes: 4 * 1024 * 1024,
         };
         let out = run_with_deadline(&program.to_string_lossy(), args, &opts, None)?;

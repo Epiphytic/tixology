@@ -1,6 +1,7 @@
 //! Frozen GitHub Actions workflow YAML-to-Tix CI conversion and deterministic
-//! digest verification. Mirrors `.agents/skills/actions-to-tix/scripts/convert.py`
-//! using a strict `unsafe-libyaml` event parser matching `convert.py`'s `Loader`.
+//! digest verification. Native Rust replacement for retired
+//! `.agents/skills/actions-to-tix/scripts/convert.py`, using a strict
+//! `unsafe-libyaml` event parser matching its original `Loader`.
 
 use std::{
     collections::{BTreeMap, BTreeSet},

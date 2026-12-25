@@ -46,6 +46,7 @@ pub struct ProcessOptions<'a> {
     pub clear_env: bool,
     pub stdin: Option<&'a [u8]>,
     pub timeout: Duration,
+    pub cancel_grace: Duration,
     pub max_output_bytes: usize,
 }
 
@@ -57,6 +58,7 @@ impl Default for ProcessOptions<'_> {
             clear_env: false,
             stdin: None,
             timeout: Duration::from_secs(60),
+            cancel_grace: Duration::ZERO,
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
         }
     }
@@ -101,6 +103,44 @@ fn kill_process_group(pgid: i32) {
             libc::kill(-pgid, libc::SIGKILL);
         }
     }
+}
+
+/// Send `SIGTERM` to `pgid`'s process group, wait up to `grace` for leader exit
+/// without reaping it (preventing PGID reuse), then send `SIGKILL` to the group.
+fn terminate_process_group(pgid: i32, grace: Duration) {
+    if pgid <= 0 {
+        return;
+    }
+    if !grace.is_zero() {
+        unsafe {
+            libc::kill(-pgid, libc::SIGTERM);
+        }
+        let deadline = Instant::now() + grace;
+        while Instant::now() < deadline {
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            let wait_rc = unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    pgid as libc::id_t,
+                    &mut info,
+                    libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+                )
+            };
+            if wait_rc == 0 {
+                #[cfg(any(target_os = "linux", target_os = "android"))]
+                let exited_pid = unsafe { info.si_pid() };
+                #[cfg(not(any(target_os = "linux", target_os = "android")))]
+                let exited_pid = info.si_pid;
+                if exited_pid == pgid {
+                    break;
+                }
+            } else if std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    kill_process_group(pgid);
 }
 
 /// Execute `program` with `args` inside a fresh process group, draining
@@ -217,12 +257,12 @@ pub fn run_with_deadline(
             && check()
         {
             was_cancelled = true;
-            kill_process_group(pgid);
+            terminate_process_group(pgid, opts.cancel_grace);
             break;
         }
         if Instant::now() >= deadline {
             timed_out = true;
-            kill_process_group(pgid);
+            terminate_process_group(pgid, opts.cancel_grace);
             break;
         }
         thread::sleep(Duration::from_millis(5));

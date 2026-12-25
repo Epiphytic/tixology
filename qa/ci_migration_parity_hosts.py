@@ -27,7 +27,6 @@ sys.path.insert(0, str(ROOT / ".github/scripts"))
 from signing import OPERATOR, build_signer  # noqa: E402
 from ticket_ci_hosts import npub  # noqa: E402
 from workflow_rework_profile import signed  # noqa: E402
-import parity  # noqa: E402
 import tix_event  # noqa: E402
 import tix_release_publish as pub  # noqa: E402
 import tix_shadow_gate as shadow_gate  # noqa: E402
@@ -423,13 +422,23 @@ def exercise_host(label, origin, signer, assignment_signer, cli):
             assert len(gh_state.refs) == 1
 
             # Recovery path (b): rollback rehearsal bound to the exact interrupted state's commit, preserved tag, and missing assets.
-            rb = parity.rehearse_rollback(
-                ROOT,
-                expected_sha=commit,
-                missing_assets=missing_assets,
-                already_uploaded=uploaded_so_far,
-                remote_state=f"interrupted_upload:{len(uploaded_so_far)}_of_{len(pub.ALL_PUBLISHED_ASSETS)}",
-            )
+            rb_cmd = [
+                str(cli),
+                "ci",
+                "migration",
+                "parity-rehearse-rollback",
+                "--repo-root",
+                str(ROOT),
+                "--expected-sha",
+                commit,
+                "--remote-state",
+                f"interrupted_upload:{len(uploaded_so_far)}_of_{len(pub.ALL_PUBLISHED_ASSETS)}",
+            ]
+            for asset in missing_assets:
+                rb_cmd.extend(["--missing-asset", asset])
+            for asset in uploaded_so_far:
+                rb_cmd.extend(["--already-uploaded", asset])
+            rb = json.loads(subprocess.check_output(rb_cmd, text=True))
             assert rb["expected_sha"] == commit
             assert rb["missing_assets"] == missing_assets
             assert rb["min_required_checks_seen"] >= 1
