@@ -374,12 +374,27 @@ fn check_signed_tool(
             .get("artifact")
             .and_then(Value::as_object)
             .ok_or_else(|| TurnRuntimeError::new("missing_artifact", "missing artifact"))?;
-        let head = artifact.get("head").and_then(Value::as_str);
-        let base = artifact.get("base").and_then(Value::as_str);
-        verify_handoff(ledger, workspace, &declared_params, head, base)?;
+        let head = artifact
+            .get("head")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                TurnRuntimeError::new("missing_artifact_head", "artifact missing head")
+            })?;
+        let base = artifact
+            .get("base")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                TurnRuntimeError::new("missing_artifact_base", "artifact missing base")
+            })?;
+        verify_handoff(ledger, workspace, &declared_params, Some(head), Some(base))?;
     } else {
-        let head = request.get("artifact_head").and_then(Value::as_str);
-        verify_handoff(ledger, workspace, &declared_params, head, None)?;
+        let head = request
+            .get("artifact_head")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                TurnRuntimeError::new("missing_artifact_head", "missing artifact_head")
+            })?;
+        verify_handoff(ledger, workspace, &declared_params, Some(head), None)?;
     }
     Ok(Some(json!({})))
 }
@@ -480,7 +495,13 @@ pub fn handle_path_policy_event(
             .and_then(Value::as_str)
             .and_then(|tp| fs::metadata(tp).ok())
             .filter(|m| m.is_file())
-            .map(|m| json!([m.ino(), m.len(), m.mtime_nsec()]));
+            .map(|m| {
+                let mtime_ns: i64 = m
+                    .mtime()
+                    .saturating_mul(1_000_000_000)
+                    .saturating_add(m.mtime_nsec());
+                json!([m.ino(), m.len(), mtime_ns])
+            });
         let event_id_key = json!([source, scope.session, event.get("turn_id"), stamp]);
         let res = evaluate_restore(&mut ledger.state, event_id_key, &reply)?;
         if source == Some("clear")
@@ -595,14 +616,19 @@ pub fn run_path_policy_hook(
     if stdin_bytes.len() > MAX_EVENT_BYTES {
         return fail();
     }
-    let Ok(text) = std::str::from_utf8(stdin_bytes) else {
-        return fail();
-    };
-    let Ok(event) = parse_unique_json(text) else {
-        return fail();
-    };
-    match handle_path_policy_event(&event, env_map, mapping) {
-        Ok(value) => HookResult::ok_json(value),
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Ok(text) = std::str::from_utf8(stdin_bytes) else {
+            return fail();
+        };
+        let Ok(event) = parse_unique_json(text) else {
+            return fail();
+        };
+        match handle_path_policy_event(&event, env_map, mapping) {
+            Ok(value) => HookResult::ok_json(value),
+            Err(_) => fail(),
+        }
+    })) {
+        Ok(res) => res,
         Err(_) => fail(),
     }
 }

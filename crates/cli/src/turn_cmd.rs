@@ -1,8 +1,9 @@
 //! `tix turn` subcommands delegating to `tixology-turn-policy` and `tixology-turn-runtime`.
 
 use std::{
-    fs,
+    env, fs,
     io::{self, Read},
+    panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
 };
 
@@ -12,15 +13,16 @@ use tixology_turn_policy::{
     parse_unique_json, verify_envelope,
 };
 use tixology_turn_runtime::{
-    HookResult,
+    HookResult, POLICY_DENY_MESSAGE,
     agent_launch::run_attached_host,
+    assignment::ACTIVATION_ENV,
     binding::env_snapshot,
     commit_notification_hook::run_commit_notification_hook,
-    dispatch::{detect_harness, dispatch_hook, load_harness_mapping},
-    intake::run_intake_hook,
+    dispatch::{detect_harness, dispatch_hook, fail_closed_result, load_harness_mapping},
+    intake::{HOST_ENV, run_intake_hook},
     memory_hook::run_memory_hook,
-    path_policy_hook::run_path_policy_hook,
-    pool_rollout::{RestartMode, pool_status, recover_admission, request_taint},
+    path_policy_hook::{MANAGED_POLICY_ENV, run_path_policy_hook},
+    pool_rollout::{RestartMode, pool_status, public_scope, recover_admission, request_taint},
     trace_hook::run_trace_hook,
     turn_update::{TurnUpdateRequest, run_turn_update},
 };
@@ -154,12 +156,10 @@ pub enum TurnPoolCommand {
         #[arg(long)]
         mode: String,
     },
-    /// Reconcile an unassigned managed claim admission operation
+    /// Reconcile an unassigned managed claim admission operation using the live signer
     RecoverAdmission {
         #[arg(long)]
         loop_dir: PathBuf,
-        #[arg(long)]
-        scope_json: String,
         #[arg(long)]
         expected_run: Option<String>,
     },
@@ -171,7 +171,19 @@ fn read_stdin_bytes(limit: usize) -> Result<Vec<u8>, (u8, String)> {
         .take((limit + 1) as u64)
         .read_to_end(&mut buf)
         .map_err(|err| (1, format!("failed to read stdin: {err}")))?;
+    if buf.len() > limit {
+        return Err((1, "hook payload exceeds maximum size".to_string()));
+    }
     Ok(buf)
+}
+
+fn raw_policy_enforced() -> bool {
+    env::var_os(ACTIVATION_ENV).is_some_and(|v| !v.is_empty())
+        || env::var_os(MANAGED_POLICY_ENV).is_some()
+}
+
+fn raw_host_is_agy(explicit: Option<&str>) -> bool {
+    explicit == Some("agy") || env::var_os(HOST_ENV).is_some_and(|v| v == "agy")
 }
 
 fn emit_hook_result(res: HookResult) -> Result<(), (u8, String)> {
@@ -280,11 +292,11 @@ impl TurnCommand {
                 }
                 TurnPoolCommand::RecoverAdmission {
                     loop_dir,
-                    scope_json,
                     expected_run,
                 } => {
-                    let scope = parse_unique_json(scope_json).map_err(|e| (2, e.message))?;
                     let env_map = env_snapshot();
+                    let scope =
+                        public_scope(&env_map, None).map_err(|e| (e.exit_code, e.message))?;
                     let resp =
                         recover_admission(loop_dir, &env_map, &scope, expected_run.as_deref())
                             .map_err(|e| (e.exit_code, e.message))?;
@@ -332,12 +344,36 @@ fn execute_hook(cmd: &TurnHookCommand) -> Result<(), (u8, String)> {
             harness,
             schemas_dir,
         } => {
-            let bytes = read_stdin_bytes(2 * 1024 * 1024)?;
-            let parsed_evt = serde_json::from_slice::<serde_json::Value>(&bytes).ok();
-            let h = detect_harness(harness.as_deref(), &env_map, parsed_evt.as_ref());
-            let mapping =
-                load_harness_mapping(h, schemas_dir.as_deref()).map_err(|e| (2, e.message))?;
-            emit_hook_result(run_path_policy_hook(&bytes, &env_map, &mapping))
+            let enforced = raw_policy_enforced();
+            let agy_hint = raw_host_is_agy(harness.as_deref());
+            let run = catch_unwind(AssertUnwindSafe(|| -> HookResult {
+                let bytes = match read_stdin_bytes(2 * 1024 * 1024) {
+                    Ok(b) => b,
+                    Err((_, msg)) => {
+                        return if enforced {
+                            fail_closed_result(agy_hint, POLICY_DENY_MESSAGE)
+                        } else {
+                            HookResult::fail(1, msg)
+                        };
+                    }
+                };
+                let parsed_evt = serde_json::from_slice::<serde_json::Value>(&bytes).ok();
+                let h = detect_harness(harness.as_deref(), &env_map, parsed_evt.as_ref());
+                let is_agy = h == "agy" || agy_hint;
+                let mapping = match load_harness_mapping(h, schemas_dir.as_deref()) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        return if enforced {
+                            fail_closed_result(is_agy, POLICY_DENY_MESSAGE)
+                        } else {
+                            HookResult::fail(2, e.message)
+                        };
+                    }
+                };
+                run_path_policy_hook(&bytes, &env_map, &mapping)
+            }));
+            let res = run.unwrap_or_else(|_| fail_closed_result(agy_hint, POLICY_DENY_MESSAGE));
+            emit_hook_result(res)
         }
         TurnHookCommand::Trace {
             assigned_hook,
@@ -383,14 +419,29 @@ fn execute_hook(cmd: &TurnHookCommand) -> Result<(), (u8, String)> {
             harness,
             schemas_dir,
         } => {
-            let bytes = read_stdin_bytes(2 * 1024 * 1024)?;
-            emit_hook_result(dispatch_hook(
-                &bytes,
-                &mut env_map,
-                harness.as_deref(),
-                schemas_dir.as_deref(),
-                *assigned_hook,
-            ))
+            let enforced = raw_policy_enforced();
+            let agy_hint = raw_host_is_agy(harness.as_deref());
+            let run = catch_unwind(AssertUnwindSafe(|| -> HookResult {
+                let bytes = match read_stdin_bytes(2 * 1024 * 1024) {
+                    Ok(b) => b,
+                    Err((_, msg)) => {
+                        return if enforced {
+                            fail_closed_result(agy_hint, POLICY_DENY_MESSAGE)
+                        } else {
+                            HookResult::fail(1, msg)
+                        };
+                    }
+                };
+                dispatch_hook(
+                    &bytes,
+                    &mut env_map,
+                    harness.as_deref(),
+                    schemas_dir.as_deref(),
+                    *assigned_hook,
+                )
+            }));
+            let res = run.unwrap_or_else(|_| fail_closed_result(agy_hint, POLICY_DENY_MESSAGE));
+            emit_hook_result(res)
         }
     }
 }

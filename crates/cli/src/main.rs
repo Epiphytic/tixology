@@ -2561,6 +2561,13 @@ fn main() -> ExitCode {
         };
     }
     if let Command::Turn(command) = &options.command {
+        if explicit_agent_scope_override {
+            eprintln!(
+                "{}: global --origin/--project/--profile/--site/--identity-file flags are not supported with 'tix turn'; pass environment selectors instead",
+                env!("CARGO_BIN_NAME")
+            );
+            return ExitCode::from(2);
+        }
         return match command.execute() {
             Ok(()) => ExitCode::SUCCESS,
             Err((code, error)) => {

@@ -4,17 +4,18 @@ use std::{
     collections::HashMap,
     fs::{self, File},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tixology_turn_policy::{execution_brief::is_lower_hex_64, python_json_compact_ascii};
 
 use crate::{
     RuntimeResult, TurnRuntimeError,
-    binding::tix_binary,
+    binding::{run_command_with_timeout, tix_binary},
     fs_private::{
         ensure_private_dir, flock_exclusive_timeout, open_private_rw, read_private_json,
         sync_directory, write_private_atomic,
@@ -188,9 +189,82 @@ pub fn auto_recovery_blocked(loop_dir: &Path) -> RuntimeResult<bool> {
 }
 
 pub fn scope_digest(scope: &Value) -> RuntimeResult<String> {
-    let bytes = tixology_turn_policy::canonical_json_bytes(scope)
-        .or_else(|_| serde_json::to_vec(scope).map_err(TurnRuntimeError::from))?;
-    Ok(hex::encode(Sha256::digest(&bytes)))
+    let encoded = python_json_compact_ascii(scope)?;
+    Ok(hex::encode(Sha256::digest(encoded.as_bytes())))
+}
+
+/// Derive the admission scope from the live scoped signing session, matching
+/// Python `codex_release_launch.public_scope`.
+pub fn public_scope(
+    env_map: &HashMap<String, String>,
+    expected_signer: Option<&str>,
+) -> RuntimeResult<Value> {
+    if env_map
+        .get("TIXOLOGY_SESSION_SOCKET")
+        .is_none_or(String::is_empty)
+        || env_map
+            .get("TIXOLOGY_SESSION_CAPABILITY")
+            .is_none_or(String::is_empty)
+    {
+        return Err(TurnRuntimeError::new(
+            "no_signing_session",
+            "no verified scoped signing session",
+        ));
+    }
+    let binary = tix_binary(env_map)?;
+    let mut cmd = Command::new(&binary);
+    cmd.args(["pubkey"]).envs(env_map);
+    let output = run_command_with_timeout(&mut cmd, None, Duration::from_secs(5))?;
+    if !output.status.success() {
+        return Err(TurnRuntimeError::new(
+            "pubkey_failed",
+            "failed to read live session signer",
+        ));
+    }
+    let signer = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !is_lower_hex_64(&signer) || expected_signer.is_some_and(|exp| signer != exp) {
+        return Err(TurnRuntimeError::new(
+            "signer_mismatch",
+            "the scoped signer differs from its enrollment",
+        ));
+    }
+    let origin = env_map
+        .get("TIXOLOGY_ORIGIN")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            TurnRuntimeError::new("missing_origin", "the scoped session target is unavailable")
+        })?;
+    let project = env_map
+        .get("TIXOLOGY_PROJECT")
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            TurnRuntimeError::new(
+                "missing_project",
+                "the scoped session target is unavailable",
+            )
+        })?;
+    let origin_norm = if let Some((scheme, rest)) = origin.split_once("://") {
+        if let Some(authority) = rest.strip_suffix('/') {
+            if !authority.contains('/') {
+                format!("{scheme}://{authority}")
+            } else {
+                origin.clone()
+            }
+        } else {
+            origin.clone()
+        }
+    } else {
+        origin.clone()
+    };
+    let workspace = fs::canonicalize(std::env::current_dir()?)?
+        .to_string_lossy()
+        .into_owned();
+    Ok(json!({
+        "origin": origin_norm,
+        "project": project,
+        "signer": signer,
+        "workspace": workspace,
+    }))
 }
 
 pub fn recover_admission(
@@ -235,13 +309,9 @@ pub fn recover_admission(
         .unwrap_or("");
     let binary = tix_binary(env_map)?;
     let route = format!("/tasks/claim-admission/{op}/cancel");
-    let output = Command::new(&binary)
-        .args(["request", "POST", &route])
-        .envs(env_map)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()?;
+    let mut cmd = Command::new(&binary);
+    cmd.args(["request", "POST", &route]).envs(env_map);
+    let output = run_command_with_timeout(&mut cmd, None, Duration::from_secs(10))?;
     if !output.status.success() {
         return Err(TurnRuntimeError::new(
             "cancel_failed",

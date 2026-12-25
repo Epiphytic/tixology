@@ -211,12 +211,29 @@ pub fn classify_tool_access_json(raw: &str) -> String {
         let (paths, escaped) = if raw_access.workdir_invalid {
             (BTreeSet::new(), true)
         } else {
-            let base = raw_access
-                .workdir
-                .as_deref()
-                .or(req.cwd.as_deref())
-                .unwrap_or("");
-            normalize_pure_paths(base, &raw_access.paths)
+            let root = req.cwd.as_deref().unwrap_or("");
+            if let Some(ref wd) = raw_access.workdir {
+                let (wd_rel, wd_esc) = normalize_pure_paths(root, std::slice::from_ref(wd));
+                if wd_esc && wd != "." && wd != root {
+                    (BTreeSet::new(), true)
+                } else {
+                    let prefix = wd_rel.iter().next().map(String::as_str).unwrap_or("");
+                    let joined: Vec<String> = raw_access
+                        .paths
+                        .iter()
+                        .map(|p| {
+                            if p.starts_with('/') || prefix.is_empty() {
+                                p.clone()
+                            } else {
+                                format!("{prefix}/{p}")
+                            }
+                        })
+                        .collect();
+                    normalize_pure_paths(root, &joined)
+                }
+            } else {
+                normalize_pure_paths(root, &raw_access.paths)
+            }
         };
         Ok(ClassifyToolAccessResponse {
             access: Some(ToolAccess {

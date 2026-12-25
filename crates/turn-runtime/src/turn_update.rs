@@ -6,11 +6,11 @@
 
 use std::{
     collections::HashMap,
-    fs,
-    io::{BufRead, BufReader, Write},
-    os::unix::fs::OpenOptionsExt,
+    fs::{self, OpenOptions},
+    io::{BufRead, BufReader},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -19,19 +19,26 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tixology_config_core::HarnessMapping;
-use tixology_turn_policy::execution_brief::{is_lower_hex_40, is_lower_hex_64};
+use tixology_turn_policy::{
+    execution_brief::{is_lower_hex_40, is_lower_hex_64},
+    parse_unique_json, python_json_compact_ascii, python_json_dumps,
+};
 
 use crate::{
     RuntimeResult, TurnRuntimeError,
     assignment::{
         ACTIVATION_ENV, DeliveryProof, authorize, delivery_proof, event_workspace, load_activation,
-        validate_local, verify_current,
+        signed_read, validate_local, verify_current,
     },
     binding::{
         TurnBinding, identity_selection, process_start, read_binding, recovery_deadline,
-        recovery_env, tix_binary, workspace_directory,
+        recovery_env, run_command_with_deadline, run_command_with_timeout, tix_binary,
+        workspace_directory,
     },
-    fs_private::{flock_exclusive_timeout, read_private_json_object, write_private_exclusive},
+    fs_private::{
+        ensure_private_dir, flock_exclusive_timeout, read_private_json_object,
+        write_private_exclusive,
+    },
     intake::{CONTEXT_ENV, HOST_ENV, require_startup},
     path_policy_hook::check_bound_handoff,
 };
@@ -39,8 +46,15 @@ use crate::{
 pub const DELIVERY_LOCK_EVENTS: &[&str] = &["contended", "recovered", "exhausted"];
 pub const DETACHED_ENABLED_ENV: &str = "TIXOLOGY_SUPERVISED_HANDOFF";
 pub const DETACHED_PROTOCOL: &str = "detached-review-v1";
+pub const RECOVERY_ATTEMPT_ENV: &str = "TIXOLOGY_REVIEW_RECOVERY_ATTEMPT";
 pub const STOP_POLICY_FILE: &str = "stop-recovery.json";
 pub const STOP_NOTES_FILE: &str = "stop-checkpoint-notes.json";
+const STATUS_TOTAL_SECONDS: u64 = 25;
+const STATUS_MAX_PAGES: usize = 1000;
+const MAX_RECEIPT_PAGES: usize = 1000;
+const TRACE_PREFIX: &str = "TIXOLOGY_TRACE_";
+const TRACE_HOST_ENV: &str = "TIXOLOGY_TURN_TRACE_HOST";
+const TRACE_PROJECT_ENV: &str = "TIXOLOGY_TURN_TRACE_PROJECT";
 
 pub fn outbox_path(binding_path: &Path) -> PathBuf {
     let mut name = binding_path.as_os_str().to_os_string();
@@ -176,19 +190,21 @@ pub fn host_turn(event: &Value, managed: bool) -> RuntimeResult<Option<(&'static
 
 pub fn open_outbox(binding_path: &Path) -> RuntimeResult<Connection> {
     let db_path = outbox_path(binding_path);
+    // Pre-create with mode 0600 matching Python's os.umask(0o077).
+    let _file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&db_path)?;
     let conn = Connection::open(&db_path)?;
     conn.busy_timeout(Duration::from_secs(8))?;
     Ok(conn)
 }
 
-pub fn bind_outbox(
-    conn: &Connection,
-    binding: &TurnBinding,
-    selection: &Value,
-) -> RuntimeResult<()> {
+fn ensure_outbox_tables(conn: &Connection) -> RuntimeResult<()> {
     conn.execute_batch(
-        "BEGIN IMMEDIATE;
-         CREATE TABLE IF NOT EXISTS binding (value TEXT NOT NULL);
+        "CREATE TABLE IF NOT EXISTS binding (value TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS updates (
              turn_id TEXT PRIMARY KEY,
              payload TEXT NOT NULL,
@@ -211,7 +227,22 @@ pub fn bind_outbox(
              count INTEGER NOT NULL
          );",
     )?;
-    let identity = canonical_str(&json!([selection, binding.core_value()]))?;
+    Ok(())
+}
+
+/// Bind outbox and return `Ok(Some(stored))` if an existing binding mismatches.
+fn bind_outbox_checked(
+    conn: &Connection,
+    binding: &TurnBinding,
+    selection: &Value,
+) -> RuntimeResult<Option<String>> {
+    conn.execute_batch("BEGIN IMMEDIATE;")?;
+    if let Err(err) = ensure_outbox_tables(conn) {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(err);
+    }
+    let expected_val = json!([selection, binding.core_value()]);
+    let identity = python_json_dumps(&expected_val)?;
     let existing: Option<String> = conn
         .query_row("SELECT value FROM binding", [], |r| r.get(0))
         .optional()?;
@@ -219,16 +250,30 @@ pub fn bind_outbox(
         None => {
             conn.execute("INSERT INTO binding VALUES (?1)", params![identity])?;
         }
-        Some(stored) if stored != identity => {
-            conn.execute_batch("ROLLBACK")?;
-            return Err(TurnRuntimeError::new(
-                "outbox_binding_mismatch",
-                "outbox belongs to a different claim or profile",
-            ));
+        Some(stored) => {
+            let matches = stored == identity
+                || parse_unique_json(&stored).ok().as_ref() == Some(&expected_val);
+            if !matches {
+                conn.execute_batch("ROLLBACK")?;
+                return Ok(Some(stored));
+            }
         }
-        Some(_) => {}
     }
     conn.execute_batch("COMMIT")?;
+    Ok(None)
+}
+
+pub fn bind_outbox(
+    conn: &Connection,
+    binding: &TurnBinding,
+    selection: &Value,
+) -> RuntimeResult<()> {
+    if bind_outbox_checked(conn, binding, selection)?.is_some() {
+        return Err(TurnRuntimeError::new(
+            "outbox_binding_mismatch",
+            "outbox belongs to a different claim or profile",
+        ));
+    }
     Ok(())
 }
 
@@ -247,7 +292,8 @@ pub fn bind_outbox_generation(
         return Ok(());
     }
     let current = read_binding(binding_path, true)?;
-    let fingerprint = canonical_str(&current.full_value())?;
+    let expected_val = current.full_value();
+    let fingerprint = python_json_dumps(&expected_val)?;
     conn.execute_batch(
         "BEGIN IMMEDIATE;
          CREATE TABLE IF NOT EXISTS assignment_generation (binding TEXT NOT NULL);",
@@ -257,9 +303,10 @@ pub fn bind_outbox_generation(
             r.get(0)
         })
         .optional()?;
-    if authorized.is_some_and(|auth| auth != &current)
-        || row.as_deref().is_some_and(|r| r != fingerprint)
-    {
+    let row_matches = row.as_deref().is_none_or(|r| {
+        r == fingerprint || parse_unique_json(r).ok().as_ref() == Some(&expected_val)
+    });
+    if authorized.is_some_and(|auth| auth != &current) || !row_matches {
         conn.execute_batch("ROLLBACK")?;
         return Err(TurnRuntimeError::new(
             "outbox_generation_mismatch",
@@ -274,6 +321,237 @@ pub fn bind_outbox_generation(
     }
     conn.execute_batch("COMMIT")?;
     Ok(())
+}
+
+fn verify_outbox_reconcile_status(
+    conn: &Connection,
+    binding_path: &Path,
+    binding: &TurnBinding,
+    selection: &Value,
+    stored_raw: &str,
+    env_map: &HashMap<String, String>,
+) -> RuntimeResult<Value> {
+    let mismatch = || {
+        TurnRuntimeError::new(
+            "outbox_binding_mismatch",
+            "outbox belongs to a different claim or profile",
+        )
+    };
+    let stored: Value = parse_unique_json(stored_raw).map_err(|_| mismatch())?;
+    let Some(arr) = stored.as_array() else {
+        return Err(mismatch());
+    };
+    if arr.len() != 2 {
+        return Err(mismatch());
+    }
+    let old_selection = &arr[0];
+    let old_binding = &arr[1];
+    let sel_arr = selection.as_array().ok_or_else(mismatch)?;
+    let old_sel_arr = old_selection.as_array().ok_or_else(mismatch)?;
+    if sel_arr.first().and_then(Value::as_str) != Some("pointer")
+        || sel_arr.len() < 4
+        || old_binding != &binding.core_value()
+        || old_sel_arr.len() != 2
+        || old_sel_arr[0].as_str() != Some("profile")
+        || old_sel_arr[1].as_str().is_none_or(|s| s.trim().is_empty())
+    {
+        return Err(mismatch());
+    }
+    let bound = read_binding(binding_path, true)?;
+    let ticket_ok = !bound.ticket.is_empty()
+        && bound.ticket.len() <= 128
+        && bound
+            .ticket
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if bound.core_value() != binding.core_value()
+        || !ticket_ok
+        || bound.origin.as_deref().is_none_or(str::is_empty)
+        || bound.generation.as_deref().is_none_or(str::is_empty)
+        || bound.signer.as_deref() != sel_arr[3].as_str()
+        || env_map
+            .get("TIXOLOGY_ORIGIN")
+            .is_some_and(|v| Some(v.as_str()) != bound.origin.as_deref())
+        || env_map
+            .get("TIXOLOGY_PROJECT")
+            .is_some_and(|v| v != &bound.project)
+    {
+        return Err(mismatch());
+    }
+    let origin = bound.origin.as_deref().unwrap();
+    let signer = bound.signer.as_deref().unwrap();
+    let generation = bound.generation.as_deref().unwrap();
+    let total_deadline = Instant::now() + Duration::from_secs(STATUS_TOTAL_SECONDS);
+    let binary = tix_binary(env_map)?;
+
+    let verify_cmd = |args: &[&str]| -> RuntimeResult<String> {
+        let dl = recovery_deadline(15_000, env_map).min(total_deadline);
+        let (cmd_env, _rem) = recovery_env(dl, env_map)?;
+        let mut cmd = Command::new(&binary);
+        cmd.args(["--origin", origin, "--project", &bound.project])
+            .args(args)
+            .envs(&cmd_env);
+        let output = run_command_with_deadline(&mut cmd, None, dl)?;
+        if !output.status.success() {
+            return Err(TurnRuntimeError::new(
+                "reconcile_failed",
+                "could not verify the retained outbox with the selected signer",
+            ));
+        }
+        String::from_utf8(output.stdout).map_err(|_| {
+            TurnRuntimeError::new("invalid_output", "signer command returned invalid UTF-8")
+        })
+    };
+
+    let verify_generation = || -> RuntimeResult<()> {
+        let current: Value = parse_unique_json(&verify_cmd(&["status", &bound.ticket])?)?;
+        if current.get("id").and_then(Value::as_str) != Some(bound.ticket.as_str())
+            || current.get("status").and_then(Value::as_str) != Some("claimed")
+            || current.get("claimant").and_then(Value::as_str) != Some(signer)
+            || current.get("generation").and_then(Value::as_str) != Some(generation)
+        {
+            return Err(mismatch());
+        }
+        Ok(())
+    };
+
+    conn.execute_batch("BEGIN;")?;
+    let mut stmt =
+        conn.prepare("SELECT turn_id, state, delivery, payload FROM updates ORDER BY rowid")?;
+    let rows: Vec<(String, Option<String>, String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<Result<_, _>>()?;
+    drop(stmt);
+    let has_comp: bool =
+        conn.query_row("SELECT EXISTS(SELECT 1 FROM completion_request)", [], |r| {
+            r.get(0)
+        })?;
+    let has_armed: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM handoff WHERE armed != 0)",
+        [],
+        |r| r.get(0),
+    )?;
+    if rows.is_empty() || has_comp || has_armed {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(TurnRuntimeError::new(
+            "ineligible_outbox",
+            "retained outbox has no informational evidence or has a release intent",
+        ));
+    }
+    let mut expected: HashMap<String, String> = HashMap::new();
+    for (turn_id, state, delivery, encoded) in &rows {
+        let payload: Value = parse_unique_json(encoded).map_err(|_| {
+            TurnRuntimeError::new(
+                "ineligible_outbox",
+                "retained outbox has an ineligible turn update",
+            )
+        })?;
+        let comment = req_str(&payload, "comment")?;
+        let expected_payload = json!({
+            "project": binding.project,
+            "ticket": binding.ticket,
+            "claim": binding.claim,
+            "turn_id": turn_id,
+            "comment": comment,
+        });
+        if state.is_some() || delivery != "accepted" || payload != expected_payload {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(TurnRuntimeError::new(
+                "ineligible_outbox",
+                "retained outbox has an ineligible turn update",
+            ));
+        }
+        expected.insert(turn_id.clone(), comment);
+    }
+
+    verify_cmd(&["session", "check"])?;
+    if verify_cmd(&["pubkey"])?.trim() != signer {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(mismatch());
+    }
+    verify_generation()?;
+    let intake_route = format!("/tasks/{}/intake", bound.ticket);
+    let intake: Value = parse_unique_json(&verify_cmd(&["request", "GET", &intake_route])?)?;
+    if intake.get("project").and_then(Value::as_str) != Some(bound.project.as_str())
+        || intake.get("ticket").and_then(Value::as_str) != Some(bound.ticket.as_str())
+        || intake.get("claim_id").and_then(Value::as_str) != Some(bound.claim.as_str())
+    {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(mismatch());
+    }
+
+    let mut after: i64 = 0;
+    for _ in 0..STATUS_MAX_PAGES {
+        if expected.is_empty() {
+            break;
+        }
+        let after_str = after.to_string();
+        let page: Value = parse_unique_json(&verify_cmd(&[
+            "comments",
+            &bound.ticket,
+            "--after",
+            &after_str,
+        ])?)?;
+        let Some(updates) = page.get("updates").and_then(Value::as_array) else {
+            let _ = conn.execute_batch("ROLLBACK");
+            return Err(TurnRuntimeError::new(
+                "reconcile_failed",
+                "signed receipts do not match every retained turn update",
+            ));
+        };
+        for receipt in updates {
+            let Some(tid) = receipt.get("turn_id").and_then(Value::as_str) else {
+                continue;
+            };
+            if let Some(expected_comment) = expected.get(tid)
+                && receipt.get("kind").and_then(Value::as_str) == Some("turn_update")
+                && receipt.get("task_id").and_then(Value::as_str) == Some(bound.ticket.as_str())
+                && receipt.get("owner").and_then(Value::as_str) == Some(signer)
+                && receipt.get("claim_id").and_then(Value::as_str) == Some(bound.claim.as_str())
+                && receipt.get("state").is_some_and(Value::is_null)
+                && receipt.get("review_ready").is_none()
+                && receipt.get("comment").and_then(Value::as_str) == Some(expected_comment.as_str())
+            {
+                expected.remove(tid);
+            }
+        }
+        if expected.is_empty() {
+            break;
+        }
+        match page.get("next_cursor") {
+            Some(Value::Null) | None => break,
+            Some(Value::Number(n)) => {
+                let Some(next) = n.as_i64() else {
+                    break;
+                };
+                if next <= after || page.get("cursor").and_then(Value::as_i64) != Some(next) {
+                    break;
+                }
+                after = next;
+            }
+            Some(_) => break,
+        }
+    }
+    if !expected.is_empty() {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(TurnRuntimeError::new(
+            "reconcile_failed",
+            "signed receipts do not match every retained turn update",
+        ));
+    }
+    verify_generation()?;
+    conn.execute_batch("COMMIT")?;
+    let out: Vec<Value> = rows
+        .into_iter()
+        .map(|(turn_id, state, delivery, _)| {
+            json!({
+                "turn_id": turn_id,
+                "state": state,
+                "delivery": delivery,
+            })
+        })
+        .collect();
+    Ok(Value::Array(out))
 }
 
 pub fn record_agy_stop(conn: &Connection, status: &str) -> RuntimeResult<()> {
@@ -401,14 +679,336 @@ pub fn request_completion(conn: &Connection, comment: &str) -> RuntimeResult<()>
     Ok(())
 }
 
-pub fn enqueue_turn(
+fn checkout_fingerprint(workspace: &Path, original: Option<&Value>) -> RuntimeResult<Value> {
+    let ws = fs::canonicalize(workspace)?;
+    let run_git = |args: &[&str]| -> RuntimeResult<String> {
+        let mut cmd = Command::new("git");
+        cmd.args(["--no-optional-locks", "-c", "core.fsmonitor=false"])
+            .args(args)
+            .current_dir(&ws);
+        for (k, _) in std::env::vars_os() {
+            if k.to_string_lossy().starts_with("GIT_") {
+                cmd.env_remove(k);
+            }
+        }
+        cmd.env("GIT_NO_REPLACE_OBJECTS", "1")
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_GRAFT_FILE", "/dev/null");
+        let output = run_command_with_timeout(&mut cmd, None, Duration::from_secs(3))?;
+        if !output.status.success() {
+            return Err(TurnRuntimeError::new("git_failed", "git command failed"));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout)
+            .trim_end_matches('\n')
+            .to_string())
+    };
+    let top = fs::canonicalize(run_git(&["rev-parse", "--show-toplevel"])?)?;
+    if top != ws {
+        return Err(TurnRuntimeError::new(
+            "not_worktree_root",
+            "Stop recovery requires the assigned Git worktree root",
+        ));
+    }
+    let dirty = run_git(&[
+        "status",
+        "--porcelain=v1",
+        "--untracked-files=all",
+        "--ignored=matching",
+        "--ignore-submodules=none",
+    ])?;
+    if !dirty.is_empty() {
+        return Err(TurnRuntimeError::new(
+            "dirty_checkout",
+            "Stop recovery requires a clean checkout",
+        ));
+    }
+    let branch = run_git(&["symbolic-ref", "HEAD"])?;
+    let head = run_git(&["rev-parse", "--verify", "HEAD^{commit}"])?;
+    if !branch.starts_with("refs/heads/") || !(is_lower_hex_40(&head) || is_lower_hex_64(&head)) {
+        return Err(TurnRuntimeError::new(
+            "invalid_branch",
+            "Stop recovery requires an exact branch and commit",
+        ));
+    }
+    let tree = run_git(&["rev-parse", "--verify", "HEAD^{tree}"])?;
+    if let Some(orig) = original {
+        let baseline = orig.get("head").and_then(Value::as_str).unwrap_or("");
+        let orig_tree = orig.get("tree").and_then(Value::as_str).unwrap_or("");
+        if !(is_lower_hex_40(baseline) || is_lower_hex_64(baseline)) || tree == orig_tree {
+            return Err(TurnRuntimeError::new(
+                "tree_unchanged",
+                "Stop checkpoint did not advance the assigned tree",
+            ));
+        }
+        run_git(&["merge-base", "--is-ancestor", baseline, &head])?;
+    }
+    let meta = fs::metadata(&ws)?;
+    Ok(json!({
+        "workspace": ws.to_string_lossy(),
+        "device": meta.dev(),
+        "inode": meta.ino(),
+        "branch": branch,
+        "head": head,
+        "tree": tree,
+    }))
+}
+
+fn stop_supervisor_freeze(
+    conn: &Connection,
+    binding_path: &Path,
+    turn_id: &str,
+    proof: &DeliveryProof,
+    workspace: Option<PathBuf>,
+) -> RuntimeResult<Option<String>> {
+    let policy_path = binding_path.with_file_name(STOP_POLICY_FILE);
+    let policy = match read_private_json_object(&policy_path, 16 * 1024) {
+        Ok(p) => p,
+        Err(err) if err.code == "io_error" && !policy_path.exists() => return Ok(None),
+        Err(err) => return Err(err),
+    };
+    let expected_wf = match proof.workflow {
+        Some(ref w) => serde_json::to_value(w)?,
+        None => Value::Null,
+    };
+    if policy.get("binding") != Some(&proof.binding.full_value())
+        || policy.get("revision").and_then(Value::as_u64) != Some(proof.revision)
+        || policy.get("workflow").unwrap_or(&Value::Null) != &expected_wf
+    {
+        return Err(TurnRuntimeError::new(
+            "checkpoint_mismatch",
+            "Stop checkpoint differs from the authorized assignment",
+        ));
+    }
+    let Some(original) = policy.get("original") else {
+        return Ok(None);
+    };
+    let notes_path = binding_path.with_file_name(STOP_NOTES_FILE);
+    let Ok(notes) = read_private_json_object(&notes_path, 16 * 1024) else {
+        return Ok(None);
+    };
+    let Some(orig_ws_str) = original.get("workspace").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let root = PathBuf::from(orig_ws_str);
+    if let Some(ws) = workspace
+        && fs::canonicalize(&ws).ok().as_deref() != Some(root.as_path())
+    {
+        return Ok(None);
+    }
+    let Ok(work) = checkout_fingerprint(&root, Some(original)) else {
+        return Ok(None);
+    };
+    if notes.get("attempt").and_then(Value::as_str) != Some(proof.attempt.as_str())
+        || notes.get("head") != work.get("head")
+        || work.get("head") == original.get("head")
+        || ["workspace", "device", "inode", "branch"]
+            .iter()
+            .any(|k| work.get(*k) != original.get(*k))
+    {
+        return Ok(None);
+    }
+    let Some(notes_body) = notes.get("notes") else {
+        return Ok(None);
+    };
+    let policy_sha = hex::encode(Sha256::digest(
+        python_json_compact_ascii(&policy)?.as_bytes(),
+    ));
+    let checkpoint = json!({
+        "turn_id": turn_id,
+        "proof": serde_json::to_value(proof)?,
+        "policy_sha256": policy_sha,
+        "work": work,
+        "notes": notes_body,
+        "budget": { "restarts_used": 0, "restarts_limit": 1 },
+    });
+    let encoded_cp = python_json_compact_ascii(&checkpoint)?;
+    let digest = hex::encode(Sha256::digest(encoded_cp.as_bytes()));
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS stop_checkpoints (
+             turn_id TEXT PRIMARY KEY,
+             checkpoint TEXT NOT NULL
+         )",
+        [],
+    )?;
+    conn.execute(
+        "INSERT INTO stop_checkpoints VALUES (?1, ?2)",
+        params![turn_id, encoded_cp],
+    )?;
+    Ok(Some(digest))
+}
+
+fn stop_supervisor_signed_receipt(
+    proof: &DeliveryProof,
+    payload: &Value,
+    env_map: &HashMap<String, String>,
+    deadline: Instant,
+) -> RuntimeResult<bool> {
+    let binding = &proof.binding;
+    let turn_id = req_str(payload, "turn_id")?;
+    let comment = req_str(payload, "comment")?;
+    let expected_state = payload.get("state").cloned().unwrap_or(Value::Null);
+    let mut cursor: i64 = 0;
+    for _ in 0..MAX_RECEIPT_PAGES {
+        let cursor_str = cursor.to_string();
+        let page = signed_read(
+            proof,
+            env_map,
+            deadline,
+            &["comments", &binding.ticket, "--after", &cursor_str],
+            None,
+        )?;
+        let updates = page
+            .get("updates")
+            .and_then(Value::as_array)
+            .ok_or_else(|| {
+                TurnRuntimeError::new("invalid_receipt", "invalid signed turn receipt page")
+            })?;
+        for row in updates {
+            let row_state = row.get("state").cloned().unwrap_or(Value::Null);
+            if row.get("kind").and_then(Value::as_str) == Some("turn_update")
+                && row.get("task_id").and_then(Value::as_str) == Some(binding.ticket.as_str())
+                && row.get("claim_id").and_then(Value::as_str) == Some(binding.claim.as_str())
+                && row.get("owner").and_then(Value::as_str) == binding.signer.as_deref()
+                && row.get("turn_id").and_then(Value::as_str) == Some(turn_id.as_str())
+                && row.get("comment").and_then(Value::as_str) == Some(comment.as_str())
+                && row_state == expected_state
+                && row.get("review_ready").is_none()
+            {
+                if let Some(expected_rev) = payload.get("revision")
+                    && row.get("revision") != Some(expected_rev)
+                {
+                    return Err(TurnRuntimeError::new(
+                        "receipt_revision_mismatch",
+                        "signed turn receipt cannot prove the original revision",
+                    ));
+                }
+                return Ok(true);
+            }
+        }
+        match page.get("next_cursor") {
+            Some(Value::Null) | None => return Ok(false),
+            Some(Value::Number(n)) => {
+                let after = n.as_i64().ok_or_else(|| {
+                    TurnRuntimeError::new("invalid_cursor", "invalid signed turn receipt cursor")
+                })?;
+                if after <= cursor || page.get("cursor").and_then(Value::as_i64) != Some(after) {
+                    return Err(TurnRuntimeError::new(
+                        "invalid_cursor",
+                        "invalid signed turn receipt cursor",
+                    ));
+                }
+                cursor = after;
+            }
+            Some(_) => {
+                return Err(TurnRuntimeError::new(
+                    "invalid_cursor",
+                    "invalid signed turn receipt cursor",
+                ));
+            }
+        }
+    }
+    Err(TurnRuntimeError::new(
+        "receipt_scan_limit",
+        "signed turn receipt scan limit reached",
+    ))
+}
+
+fn saved_trace_selectors(
+    event: &Value,
+    env_map: &HashMap<String, String>,
+    binding: &TurnBinding,
+) -> Option<Value> {
+    let host = env_map.get(TRACE_HOST_ENV)?;
+    let project = env_map.get(TRACE_PROJECT_ENV)?;
+    if !matches!(host.as_str(), "codex" | "claude")
+        || project != &binding.project
+        || env_map.get("TIXOLOGY_TRACE_TICKET_ID").map(String::as_str)
+            != Some(binding.ticket.as_str())
+    {
+        return None;
+    }
+    let session = event
+        .get("session_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 128)?;
+    let turn_field = if host == "codex" {
+        "turn_id"
+    } else {
+        "prompt_id"
+    };
+    let turn = event
+        .get(turn_field)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= 128)?;
+    let mut selectors = serde_json::Map::new();
+    for key in [
+        TRACE_PROJECT_ENV,
+        TRACE_HOST_ENV,
+        "TIXOLOGY_TRACE_RUN_ID",
+        "TIXOLOGY_TRACE_PARENT_ID",
+        "TIXOLOGY_TRACE_TICKET_ID",
+        "TIXOLOGY_TRACE_CLAIM_ID",
+        "TIXOLOGY_TRACE_REVISION",
+        "TIXOLOGY_TRACE_PHASE",
+    ] {
+        if let Some(val) = env_map.get(key) {
+            selectors.insert(key.to_string(), json!(val));
+        }
+    }
+    selectors.insert(
+        format!("{TRACE_PREFIX}SESSION_ID"),
+        json!(hex::encode(Sha256::digest(
+            format!("{host}:session_id:{session}").as_bytes(),
+        ))),
+    );
+    selectors.insert(
+        format!("{TRACE_PREFIX}TURN_ID"),
+        json!(hex::encode(Sha256::digest(
+            format!("{host}:{turn_field}:{turn}").as_bytes(),
+        ))),
+    );
+    Some(Value::Object(selectors))
+}
+
+fn flush_bound_activity(binary: &str, env_map: &HashMap<String, String>, deadline: Instant) {
+    if env_map
+        .get("TIXOLOGY_ACTIVITY_RUN")
+        .is_none_or(String::is_empty)
+        || env_map
+            .get("TIXOLOGY_ACTIVITY_WORKTREE")
+            .is_none_or(String::is_empty)
+    {
+        return;
+    }
+    let dl = deadline.min(Instant::now() + Duration::from_secs(2));
+    if let Ok((cmd_env, _rem)) = recovery_env(dl, env_map) {
+        let mut cmd = Command::new(binary);
+        cmd.args(["activity", "flush"]).envs(&cmd_env);
+        let _ = run_command_with_deadline(&mut cmd, None, dl);
+    }
+}
+
+struct EnqueueOptions<'a> {
+    proof: Option<&'a DeliveryProof>,
+    supervisor_path: Option<&'a Path>,
+    trace_selectors: Option<&'a Value>,
+}
+
+fn enqueue_turn_with_supervisor(
     conn: &Connection,
     binding: &TurnBinding,
     host: &str,
     turn_id: &str,
     env_map: &HashMap<String, String>,
-    proof: Option<&DeliveryProof>,
+    opts: EnqueueOptions<'_>,
 ) -> RuntimeResult<()> {
+    let EnqueueOptions {
+        proof,
+        supervisor_path,
+        trace_selectors,
+    } = opts;
     let mut comment = env_map
         .get("TIXOLOGY_TURN_COMMENT")
         .filter(|s| !s.is_empty())
@@ -446,6 +1046,21 @@ pub fn enqueue_turn(
                 .cloned();
         }
     }
+    if state.is_none()
+        && let (Some(sup_path), Some(p)) = (supervisor_path, proof)
+    {
+        let ws = workspace_directory(env_map).unwrap_or(None);
+        match stop_supervisor_freeze(conn, sup_path, turn_id, p, ws) {
+            Ok(Some(digest)) => {
+                comment.push_str(&format!(" [checkpoint {digest}]"));
+            }
+            Ok(None) => {}
+            Err(err) => {
+                let _ = conn.execute_batch("ROLLBACK");
+                return Err(err);
+            }
+        }
+    }
     let mut payload = json!({
         "project": binding.project,
         "ticket": binding.ticket,
@@ -457,6 +1072,7 @@ pub fn enqueue_turn(
         payload["state"] = json!(st);
         if let Some(rev_str) = env_map.get("TIXOLOGY_TURN_REVISION") {
             let rev: u64 = rev_str.parse().map_err(|_| {
+                let _ = conn.execute_batch("ROLLBACK");
                 TurnRuntimeError::new(
                     "invalid_revision",
                     "TIXOLOGY_TURN_REVISION must be positive",
@@ -477,14 +1093,57 @@ pub fn enqueue_turn(
         params![turn_id, serde_json::to_string(&payload)?, state],
     )?;
     if let Some(p) = proof {
-        let proof_json = canonical_str(&serde_json::to_value(p)?)?;
+        let proof_json = python_json_dumps(&serde_json::to_value(p)?)?;
         conn.execute(
             "INSERT INTO update_authority (turn_id, proof) VALUES (?1, ?2)",
             params![turn_id, proof_json],
         )?;
     }
+    if state.is_none()
+        && let Some(attempt) = env_map.get(RECOVERY_ATTEMPT_ENV).filter(|s| !s.is_empty())
+    {
+        let has_rr: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_replacement')",
+            [],
+            |r| r.get(0),
+        )?;
+        if has_rr {
+            conn.execute(
+                "UPDATE review_replacement SET stop_turn=?1 WHERE attempt=?2 AND payload IS NOT NULL",
+                params![turn_id, attempt],
+            )?;
+        }
+    }
+    if let Some(sel) = trace_selectors {
+        conn.execute(
+            "INSERT INTO update_trace VALUES (?1, ?2)",
+            params![turn_id, serde_json::to_string(sel)?],
+        )?;
+    }
     conn.execute_batch("COMMIT")?;
     Ok(())
+}
+
+pub fn enqueue_turn(
+    conn: &Connection,
+    binding: &TurnBinding,
+    host: &str,
+    turn_id: &str,
+    env_map: &HashMap<String, String>,
+    proof: Option<&DeliveryProof>,
+) -> RuntimeResult<()> {
+    enqueue_turn_with_supervisor(
+        conn,
+        binding,
+        host,
+        turn_id,
+        env_map,
+        EnqueueOptions {
+            proof,
+            supervisor_path: None,
+            trace_selectors: None,
+        },
+    )
 }
 
 fn record_lock_event(conn: &Connection, event: &str) {
@@ -557,17 +1216,40 @@ pub fn deliver_pending(
             let check_dl = deadline.min(recovery_deadline(3000, env_map));
             if let Err(err) = verify_current(&proof, binding_path, env_map, check_dl, false) {
                 if err.code == "stale_assignment" {
-                    let _ = attempted;
+                    let landed = if attempted != 0 {
+                        let parsed_payload: Value = serde_json::from_str(&payload)?;
+                        match stop_supervisor_signed_receipt(
+                            &proof,
+                            &parsed_payload,
+                            env_map,
+                            deadline,
+                        ) {
+                            Ok(found) => found,
+                            Err(_) => {
+                                eprintln!(
+                                    "tix turn receipt remains pending. Run the hook with retry."
+                                );
+                                return Ok(1);
+                            }
+                        }
+                    } else {
+                        false
+                    };
                     conn.execute(
-                        "UPDATE updates SET delivery = 'rejected' WHERE turn_id = ?1",
-                        params![turn_id],
+                        "UPDATE updates SET delivery = ?1 WHERE turn_id = ?2",
+                        params![if landed { "accepted" } else { "rejected" }, turn_id],
                     )?;
-                    rejected = true;
-                    eprintln!("tix rejected a turn update: {err}.");
+                    if !landed {
+                        rejected = true;
+                        eprintln!("tix rejected a turn update: {err}.");
+                    }
                     continue;
                 }
                 eprintln!("Signed assignment check unavailable. Tix turn update remains pending.");
                 return Ok(1);
+            }
+            if state.as_deref() == Some("completed") {
+                flush_bound_activity(&binary, env_map, deadline);
             }
             if attempted == 0 {
                 conn.execute(
@@ -575,27 +1257,20 @@ pub fn deliver_pending(
                     params![turn_id],
                 )?;
             }
+        } else if state.as_deref() == Some("completed") {
+            flush_bound_activity(&binary, env_map, deadline);
         }
         let Ok((cmd_env, _rem)) = recovery_env(deadline, env_map) else {
             eprintln!("tix turn update remains pending. Run the hook with retry.");
             return Ok(1);
         };
         let mut cmd = Command::new(&binary);
-        cmd.args(["turn-update", "--stdin"])
-            .envs(&cmd_env)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        cmd.args(["turn-update", "--stdin"]).envs(&cmd_env);
         if let Some(ws) = workspace_directory(env_map)? {
             cmd.current_dir(ws);
         }
-        let status_code = cmd.spawn().and_then(|mut child| {
-            if let Some(mut stdin) = child.stdin.take() {
-                stdin.write_all(payload.as_bytes())?;
-            }
-            child.wait()
-        });
-        let delivery = match status_code.ok().and_then(|s| s.code()) {
+        let output = run_command_with_deadline(&mut cmd, Some(payload.as_bytes()), deadline);
+        let delivery = match output.ok().and_then(|o| o.status.code()) {
             Some(0) => "accepted",
             Some(1 | 2) => {
                 rejected = true;
@@ -612,13 +1287,12 @@ pub fn deliver_pending(
             params![delivery, turn_id],
         )?;
         if delivery == "accepted" && state.as_deref() == Some("completed") {
-            let _ = Command::new(&binary)
-                .args(["credentials", "gc"])
-                .envs(env_map)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+            let gc_dl = deadline.min(Instant::now() + Duration::from_secs(4));
+            if let Ok((gc_env, _)) = recovery_env(gc_dl, env_map) {
+                let mut gc_cmd = Command::new(&binary);
+                gc_cmd.args(["credentials", "gc"]).envs(&gc_env);
+                let _ = run_command_with_deadline(&mut gc_cmd, None, gc_dl);
+            }
         }
     }
 }
@@ -659,14 +1333,11 @@ pub fn notify_comments(
         "--project",
         &binding.project,
     ])
-    .envs(&cmd_env)
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    .envs(&cmd_env);
     if let Some(ws) = workspace_directory(env_map)? {
         cmd.current_dir(ws);
     }
-    let output = match cmd.output() {
+    let output = match run_command_with_deadline(&mut cmd, None, deadline) {
         Ok(o) => o,
         Err(_) => {
             conn.execute_batch("COMMIT")?;
@@ -725,14 +1396,157 @@ pub fn notify_comments(
     }
 }
 
-pub fn prepare_handoff(
+fn create_checkpoint_bundle(
+    archive: &Path,
+    workspace: &Path,
+    binding: &TurnBinding,
+    head_override: Option<&str>,
+    limit: u64,
+) -> RuntimeResult<String> {
+    if !archive.is_absolute() || !(1024..=1024 * 1024 * 1024).contains(&limit) {
+        return Err(TurnRuntimeError::new(
+            "invalid_checkpoint_archive",
+            "invalid shared checkpoint archive or size limit",
+        ));
+    }
+    let archive_canon = fs::canonicalize(archive)?;
+    ensure_private_dir(&archive_canon)?;
+    let generation = binding.generation.as_deref().unwrap_or("");
+    let ticket_ok = !binding.ticket.is_empty()
+        && binding.ticket.len() <= 128
+        && binding
+            .ticket
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if !ticket_ok || !is_lower_hex_64(generation) {
+        return Err(TurnRuntimeError::new(
+            "invalid_checkpoint_identity",
+            "invalid claim identity for checkpoint archive",
+        ));
+    }
+    let run_git = |cwd: &Path, args: &[&str]| -> RuntimeResult<String> {
+        let mut cmd = Command::new("git");
+        cmd.args(args).current_dir(cwd);
+        let out = run_command_with_timeout(&mut cmd, None, Duration::from_secs(30))?;
+        if !out.status.success() {
+            return Err(TurnRuntimeError::new(
+                "checkpoint_git_failed",
+                "could not create or verify the exact Git checkpoint within its limit",
+            ));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    if !run_git(workspace, &["--no-optional-locks", "status", "--porcelain"])?.is_empty() {
+        return Err(TurnRuntimeError::new(
+            "dirty_worktree",
+            "checkpoint handoff requires a clean worktree",
+        ));
+    }
+    let head = match head_override {
+        Some(h) => h.to_string(),
+        None => run_git(workspace, &["rev-parse", "HEAD"])?,
+    };
+    if !is_lower_hex_40(&head) || run_git(workspace, &["cat-file", "-t", &head])? != "commit" {
+        return Err(TurnRuntimeError::new(
+            "invalid_checkpoint_head",
+            "checkpoint requires an exact Git commit",
+        ));
+    }
+    let mut dir = archive_canon;
+    for seg in [binding.ticket.as_str(), generation] {
+        dir = dir.join(seg);
+        if !dir.exists() {
+            fs::create_dir(&dir)?;
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+        }
+        ensure_private_dir(&dir)?;
+    }
+    let bundle = dir.join(format!("{head}.bundle"));
+    if !bundle.exists() {
+        let objects = run_git(
+            workspace,
+            &[
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-path",
+                "objects",
+            ],
+        )?;
+        let temp = tempfile::Builder::new()
+            .prefix(".checkpoint-")
+            .tempdir_in(&dir)?;
+        let repo = temp.path().join("git");
+        let repo_str = repo.to_string_lossy().into_owned();
+        let ref_name = "refs/tixology/handoff/checkpoint";
+        run_git(
+            temp.path(),
+            &[
+                "init",
+                "--bare",
+                "--quiet",
+                "--template=",
+                "--object-format=sha1",
+                &repo_str,
+            ],
+        )?;
+        std::os::unix::fs::symlink(&objects, repo.join("source-objects"))?;
+        fs::write(repo.join("objects/info/alternates"), "../source-objects\n")?;
+        run_git(&repo, &["update-ref", ref_name, &head])?;
+        let draft = temp.path().join("checkpoint.bundle");
+        let draft_str = draft.to_string_lossy().into_owned();
+        run_git(&repo, &["bundle", "create", &draft_str, ref_name])?;
+        run_git(&repo, &["bundle", "verify", &draft_str])?;
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&draft, fs::Permissions::from_mode(0o600))?;
+        let _ = fs::hard_link(&draft, &bundle);
+    }
+    let meta = fs::symlink_metadata(&bundle)?;
+    if !meta.file_type().is_file()
+        || meta.uid() != crate::fs_private::current_uid()
+        || meta.mode() & 0o077 != 0
+        || meta.len() == 0
+        || meta.len() > limit
+    {
+        return Err(TurnRuntimeError::new(
+            "unsafe_checkpoint_bundle",
+            "checkpoint bundle is unsafe or exceeds its limit",
+        ));
+    }
+    let bundle_str = bundle.to_string_lossy().into_owned();
+    let refs: Vec<String> = run_git(workspace, &["bundle", "list-heads", &bundle_str])?
+        .lines()
+        .map(ToOwned::to_owned)
+        .collect();
+    if refs.len() != 1 || refs[0].split_whitespace().next() != Some(head.as_str()) {
+        return Err(TurnRuntimeError::new(
+            "invalid_checkpoint_bundle",
+            "checkpoint bundle does not contain exactly the selected head",
+        ));
+    }
+    let bytes = fs::read(&bundle)?;
+    let digest = hex::encode(Sha256::digest(&bytes));
+    Ok(format!(
+        "Verified shared Git checkpoint: {} (head {head}, SHA-256 {digest}).",
+        bundle.display()
+    ))
+}
+
+pub struct HandoffEnv<'a> {
+    pub env_map: &'a HashMap<String, String>,
+    pub workspace: Option<&'a Path>,
+}
+
+pub fn prepare_handoff_with_env(
     binding_path: &Path,
     binding: &TurnBinding,
     context: &Value,
     mode: &str,
     selector: Option<&str>,
     evidence: Option<&str>,
+    handoff_env: HandoffEnv<'_>,
 ) -> RuntimeResult<String> {
+    let HandoffEnv { env_map, workspace } = handoff_env;
     let is_submit = mode == "prepare-review-handoff";
     let field = if is_submit {
         "artifact_head"
@@ -745,12 +1559,41 @@ pub fn prepare_handoff(
     } else {
         is_lower_hex_64(sel)
     };
-    let ev = evidence.unwrap_or("").trim();
+    let mut ev = evidence.unwrap_or("").trim().to_string();
     if !sel_ok || ev.is_empty() {
         return Err(TurnRuntimeError::new(
             "invalid_handoff",
             "handoff requires an exact selector and non-empty evidence",
         ));
+    }
+    let recovery = context.get("review_recovery").filter(|v| !v.is_null());
+    if let Some(rec) = recovery {
+        let original = req_str(rec, "operation_id")?;
+        ev.push_str(&format!(
+            "\nReplacement for rejected detached review operation {original}."
+        ));
+    }
+    if let Some(archive_str) = env_map
+        .get("TIXOLOGY_HANDOFF_CHECKPOINTS")
+        .filter(|s| !s.is_empty())
+    {
+        let limit: u64 = env_map
+            .get("TIXOLOGY_HANDOFF_CHECKPOINT_MAX_BYTES")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(256 * 1024 * 1024);
+        let ws_path = match workspace {
+            Some(p) => p.to_path_buf(),
+            None => std::env::current_dir()?,
+        };
+        let summary = create_checkpoint_bundle(
+            Path::new(archive_str),
+            &ws_path,
+            binding,
+            if is_submit { Some(sel) } else { None },
+            limit,
+        )?;
+        ev.push('\n');
+        ev.push_str(&summary);
     }
     if ev.len() > 16_384 {
         return Err(TurnRuntimeError::new(
@@ -791,18 +1634,19 @@ pub fn prepare_handoff(
         "evidence": ev,
     });
     payload[field] = json!(sel);
-    let encoded = canonical_str(&payload)?;
+    // Use Python ensure_ascii=True compact sorted-key encoding so non-ASCII
+    // evidence yields the exact same SHA-256 operation_id as Python.
+    let encoded = python_json_compact_ascii(&payload)?;
     let op_id = hex::encode(Sha256::digest(encoded.as_bytes()));
     payload["operation_id"] = json!(op_id);
-    let final_encoded = canonical_str(&payload)?;
+    let final_encoded = python_json_compact_ascii(&payload)?;
 
     let conn = open_outbox(binding_path)?;
-    conn.execute_batch(
-        "BEGIN IMMEDIATE;
-         CREATE TABLE IF NOT EXISTS updates (turn_id TEXT PRIMARY KEY, payload TEXT NOT NULL, state TEXT, delivery TEXT NOT NULL DEFAULT 'pending');
-         CREATE TABLE IF NOT EXISTS completion_request (comment TEXT NOT NULL);
-         CREATE TABLE IF NOT EXISTS handoff (payload TEXT NOT NULL, armed INTEGER NOT NULL);",
-    )?;
+    conn.execute_batch("BEGIN IMMEDIATE;")?;
+    if let Err(err) = ensure_outbox_tables(&conn) {
+        let _ = conn.execute_batch("ROLLBACK");
+        return Err(err);
+    }
     let has_comp: bool =
         conn.query_row("SELECT EXISTS(SELECT 1 FROM completion_request)", [], |r| {
             r.get(0)
@@ -824,21 +1668,110 @@ pub fn prepare_handoff(
             Ok((r.get(0)?, r.get(1)?))
         })
         .optional()?;
-    match row {
-        None => {
-            conn.execute("INSERT INTO handoff VALUES (?1, 0)", params![final_encoded])?;
-        }
-        Some((existing, _)) if existing != final_encoded => {
+    if let Some(rec) = recovery {
+        let rec_op = req_str(rec, "operation_id")?;
+        let rec_head = req_str(rec, "artifact_head")?;
+        let armed_matches = row.as_ref().is_some_and(|(existing, armed)| {
+            *armed == 1
+                && parse_unique_json(existing)
+                    .ok()
+                    .and_then(|v| {
+                        v.get("operation_id")
+                            .and_then(Value::as_str)
+                            .map(ToOwned::to_owned)
+                    })
+                    .as_deref()
+                    == Some(rec_op.as_str())
+        });
+        if !is_submit || sel != rec_head || !armed_matches {
             conn.execute_batch("ROLLBACK")?;
             return Err(TurnRuntimeError::new(
-                "handoff_conflict",
-                "a different detached handoff is already prepared",
+                "review_recovery_mismatch",
+                "prepare the exact authorized replacement review head",
             ));
         }
-        Some(_) => {}
+        let attempt = env_map
+            .get(RECOVERY_ATTEMPT_ENV)
+            .map(String::as_str)
+            .unwrap_or("");
+        let has_rr: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_replacement')",
+            [],
+            |r| r.get(0),
+        )?;
+        let staged: Option<Option<String>> = if has_rr {
+            conn.query_row(
+                "SELECT payload FROM review_replacement WHERE attempt=?1",
+                params![attempt],
+                |r| r.get(0),
+            )
+            .optional()?
+        } else {
+            None
+        };
+        match staged {
+            None => {
+                conn.execute_batch("ROLLBACK")?;
+                return Err(TurnRuntimeError::new(
+                    "recovery_ended",
+                    "this review recovery attempt has ended",
+                ));
+            }
+            Some(None) => {
+                conn.execute(
+                    "UPDATE review_replacement SET payload=?1 WHERE attempt=?2",
+                    params![final_encoded, attempt],
+                )?;
+            }
+            Some(Some(prev)) if prev != final_encoded => {
+                conn.execute_batch("ROLLBACK")?;
+                return Err(TurnRuntimeError::new(
+                    "handoff_conflict",
+                    "a different replacement review is already prepared",
+                ));
+            }
+            Some(Some(_)) => {}
+        }
+    } else {
+        match row {
+            None => {
+                conn.execute("INSERT INTO handoff VALUES (?1, 0)", params![final_encoded])?;
+            }
+            Some((existing, _)) if existing != final_encoded => {
+                conn.execute_batch("ROLLBACK")?;
+                return Err(TurnRuntimeError::new(
+                    "handoff_conflict",
+                    "a different detached handoff is already prepared",
+                ));
+            }
+            Some(_) => {}
+        }
     }
     conn.execute_batch("COMMIT")?;
     Ok(op_id)
+}
+
+pub fn prepare_handoff(
+    binding_path: &Path,
+    binding: &TurnBinding,
+    context: &Value,
+    mode: &str,
+    selector: Option<&str>,
+    evidence: Option<&str>,
+) -> RuntimeResult<String> {
+    let empty_env = HashMap::new();
+    prepare_handoff_with_env(
+        binding_path,
+        binding,
+        context,
+        mode,
+        selector,
+        evidence,
+        HandoffEnv {
+            env_map: &empty_env,
+            workspace: None,
+        },
+    )
 }
 
 pub fn prepare_checkpoint_notes(
@@ -887,11 +1820,26 @@ pub fn prepare_checkpoint_notes(
             "provide bounded checkpoint notes for accepted work, remaining objectives and next action",
         ));
     }
-    let head = policy
+    let head = match policy
         .get("original")
-        .and_then(|o| o.get("head"))
+        .and_then(|o| o.get("workspace"))
         .and_then(Value::as_str)
-        .unwrap_or("");
+    {
+        Some(ws_str) => {
+            let orig = policy.get("original");
+            checkout_fingerprint(Path::new(ws_str), orig)?
+                .get("head")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        }
+        None => policy
+            .get("original")
+            .and_then(|o| o.get("head"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+    };
     let body = json!({
         "attempt": proof.attempt,
         "head": head,
@@ -899,8 +1847,43 @@ pub fn prepare_checkpoint_notes(
     });
     write_private_exclusive(
         &binding_path.with_file_name(STOP_NOTES_FILE),
-        canonical_str(&body)?.as_bytes(),
+        python_json_compact_ascii(&body)?.as_bytes(),
     )
+}
+
+fn signed_review_call(
+    binding: &TurnBinding,
+    env_map: &HashMap<String, String>,
+    deadline: Instant,
+    args: &[&str],
+    payload: Option<&[u8]>,
+) -> RuntimeResult<String> {
+    let binary = tix_binary(env_map)?;
+    let (cmd_env, _rem) = recovery_env(deadline, env_map)?;
+    let mut cmd = Command::new(&binary);
+    cmd.args(args)
+        .args(["--project", &binding.project])
+        .envs(&cmd_env);
+    if let Some(ws) = workspace_directory(env_map)? {
+        cmd.current_dir(ws);
+    }
+    let output = run_command_with_deadline(&mut cmd, payload, deadline)?;
+    if !output.status.success() {
+        let code = output.status.code().unwrap_or(1);
+        return Err(TurnRuntimeError::new(
+            "signed_review_call_failed",
+            format!(
+                "tix {} failed (exit {code})",
+                args.first().copied().unwrap_or("")
+            ),
+        ));
+    }
+    String::from_utf8(output.stdout).map_err(|_| {
+        TurnRuntimeError::new(
+            "invalid_output",
+            "signed review call returned invalid UTF-8",
+        )
+    })
 }
 
 pub fn canonical_str(value: &Value) -> RuntimeResult<String> {
@@ -1077,8 +2060,227 @@ pub fn run_turn_update(
         )?
     };
 
+    if matches!(req.mode, "review-ready" | "review-status") {
+        if req.mode == "review-ready" {
+            if env_map.get(DETACHED_ENABLED_ENV).map(String::as_str) == Some("1") {
+                let ctx_path = env_map.get(CONTEXT_ENV).ok_or_else(|| {
+                    TurnRuntimeError::new("missing_context", "missing claim context")
+                })?;
+                let ctx: Value = parse_unique_json(&fs::read_to_string(ctx_path)?)?;
+                check_bound_handoff(&binding_path, env_map, req.comment, None)?;
+                let ws_dir = workspace_directory(env_map)?;
+                let op_id = prepare_handoff_with_env(
+                    &binding_path,
+                    &read_binding(&binding_path, true)?,
+                    &ctx,
+                    "prepare-review-handoff",
+                    req.comment,
+                    req.evidence,
+                    HandoffEnv {
+                        env_map,
+                        workspace: ws_dir.as_deref(),
+                    },
+                )?;
+                return Ok((
+                    json!({ "prepared": true, "operation_id": op_id }).to_string(),
+                    0,
+                ));
+            }
+            let artifact = req.comment.unwrap_or("");
+            let evidence = req.evidence.unwrap_or("").trim();
+            if !is_lower_hex_40(artifact) || evidence.is_empty() {
+                return Err(TurnRuntimeError::new(
+                    "invalid_review_ready",
+                    "review-ready requires a full Git SHA and verification evidence",
+                ));
+            }
+            let generation = binding.generation.as_deref().unwrap_or("");
+            if !is_lower_hex_64(generation) {
+                return Err(TurnRuntimeError::new(
+                    "missing_generation",
+                    "review-ready requires a generation-bound claim",
+                ));
+            }
+            let ctx_path = env_map
+                .get(CONTEXT_ENV)
+                .ok_or_else(|| TurnRuntimeError::new("missing_context", "missing claim context"))?;
+            let ctx: Value = parse_unique_json(&fs::read_to_string(ctx_path)?)?;
+            let rev = ctx
+                .get("revision")
+                .and_then(Value::as_u64)
+                .filter(|&r| r >= 1)
+                .ok_or_else(|| {
+                    TurnRuntimeError::new(
+                        "context_mismatch",
+                        "claim context does not match the turn binding",
+                    )
+                })?;
+            if ctx
+                .get("task")
+                .and_then(Value::as_object)
+                .and_then(|t| t.get("id"))
+                .and_then(Value::as_str)
+                != Some(binding.ticket.as_str())
+                || ctx
+                    .get("generation")
+                    .and_then(Value::as_str)
+                    .is_some_and(|g| g != generation)
+                || ctx
+                    .get("claim_id")
+                    .and_then(Value::as_str)
+                    .is_some_and(|c| c != binding.claim)
+            {
+                return Err(TurnRuntimeError::new(
+                    "context_mismatch",
+                    "claim context does not match the turn binding",
+                ));
+            }
+            let comment = format!(
+                "READY FOR REVIEW\nReady for independent implementation review\n{artifact}\n\
+                 Claim generation: {generation}\nTicket revision: {rev}\n{evidence}"
+            );
+            if comment.len() > 16_384 {
+                return Err(TurnRuntimeError::new(
+                    "comment_too_large",
+                    "review readiness exceeds the comment limit",
+                ));
+            }
+            let owner = signed_review_call(&binding, env_map, deadline, &["pubkey"], None)?
+                .trim()
+                .to_string();
+            let status: Value = parse_unique_json(&signed_review_call(
+                &binding,
+                env_map,
+                deadline,
+                &["status", &binding.ticket],
+                None,
+            )?)?;
+            if owner.is_empty()
+                || status.get("id").and_then(Value::as_str) != Some(binding.ticket.as_str())
+                || status.get("status").and_then(Value::as_str) != Some("claimed")
+                || status.get("claimant").and_then(Value::as_str) != Some(owner.as_str())
+                || binding.signer.as_deref().unwrap_or(owner.as_str()) != owner
+                || status.get("generation").and_then(Value::as_str) != Some(generation)
+            {
+                return Err(TurnRuntimeError::new(
+                    "stale_claim",
+                    "the bound claim is no longer current for this signer",
+                ));
+            }
+            let intake_route = format!("/tasks/{}/intake", binding.ticket);
+            let intake: Value = parse_unique_json(&signed_review_call(
+                &binding,
+                env_map,
+                deadline,
+                &["request", "GET", &intake_route],
+                None,
+            )?)?;
+            if intake.get("project").and_then(Value::as_str) != Some(binding.project.as_str())
+                || intake.get("ticket").and_then(Value::as_str) != Some(binding.ticket.as_str())
+                || intake.get("claim_id").and_then(Value::as_str) != Some(binding.claim.as_str())
+                || intake.get("revision").and_then(Value::as_u64) != Some(rev)
+            {
+                return Err(TurnRuntimeError::new(
+                    "intake_mismatch",
+                    "signed intake does not match the bound claim revision",
+                ));
+            }
+            let turn_id = format!(
+                "review-ready:{}",
+                hex::encode(Sha256::digest(comment.as_bytes()))
+            );
+            let payload = json!({
+                "project": binding.project,
+                "ticket": binding.ticket,
+                "claim": binding.claim,
+                "turn_id": turn_id,
+                "state": "in_progress",
+                "comment": comment,
+                "revision": rev,
+                "review_ready": {
+                    "artifact_head": artifact,
+                    "generation": generation,
+                }
+            });
+            let encoded_payload = serde_json::to_vec(&payload)?;
+            let receipt: Value = parse_unique_json(&signed_review_call(
+                &binding,
+                env_map,
+                deadline,
+                &["turn-update", "--stdin"],
+                Some(&encoded_payload),
+            )?)?;
+            let expected = json!({
+                "task_id": binding.ticket,
+                "claim_id": binding.claim,
+                "turn_id": turn_id,
+                "state": "in_progress",
+            });
+            if receipt != expected {
+                return Err(TurnRuntimeError::new(
+                    "receipt_mismatch",
+                    "review readiness receipt does not match the bound claim",
+                ));
+            }
+            return Ok((expected.to_string(), 0));
+        }
+        let turn_id = req.comment.unwrap_or("");
+        let valid = turn_id
+            .strip_prefix("review-ready:")
+            .is_some_and(is_lower_hex_64);
+        if !valid {
+            return Err(TurnRuntimeError::new(
+                "invalid_review_turn",
+                "review-status requires a readiness turn ID",
+            ));
+        }
+        let owner = signed_review_call(&binding, env_map, deadline, &["pubkey"], None)?
+            .trim()
+            .to_string();
+        let route = format!("/tasks/{}/review-readiness/{turn_id}", binding.ticket);
+        let status: Value = parse_unique_json(&signed_review_call(
+            &binding,
+            env_map,
+            deadline,
+            &["request", "GET", &route],
+            None,
+        )?)?;
+        if owner.is_empty()
+            || status.get("owner").and_then(Value::as_str) != Some(owner.as_str())
+            || binding.signer.as_deref().unwrap_or(owner.as_str()) != owner
+            || status.get("task_id").and_then(Value::as_str) != Some(binding.ticket.as_str())
+            || status.get("claim_id").and_then(Value::as_str) != Some(binding.claim.as_str())
+            || binding.generation.as_deref().is_none_or(str::is_empty)
+            || status.get("generation").and_then(Value::as_str) != binding.generation.as_deref()
+            || status.get("turn_id").and_then(Value::as_str) != Some(turn_id)
+            || status.get("current").and_then(Value::as_bool) != Some(true)
+        {
+            return Err(TurnRuntimeError::new(
+                "review_status_mismatch",
+                "signed review status does not match the current bound claim",
+            ));
+        }
+        return Ok((status.to_string(), 0));
+    }
+
     let conn = open_outbox(&binding_path)?;
-    bind_outbox(&conn, &binding, &selection)?;
+    if let Some(stored) = bind_outbox_checked(&conn, &binding, &selection)? {
+        if req.mode == "status" {
+            let reconciled = verify_outbox_reconcile_status(
+                &conn,
+                &binding_path,
+                &binding,
+                &selection,
+                &stored,
+                env_map,
+            )?;
+            return Ok((reconciled.to_string(), 0));
+        }
+        return Err(TurnRuntimeError::new(
+            "outbox_binding_mismatch",
+            "outbox belongs to a different claim or profile",
+        ));
+    }
     if matches!(req.mode, "stop" | "comments" | "retry") {
         bind_outbox_generation(&conn, &binding_path, authorized.as_ref())?;
     }
@@ -1106,13 +2308,18 @@ pub fn run_turn_update(
             if req.mode == "prepare-review-handoff" {
                 check_bound_handoff(&binding_path, env_map, req.comment, None)?;
             }
-            let op_id = prepare_handoff(
+            let ws_dir = workspace_directory(env_map)?;
+            let op_id = prepare_handoff_with_env(
                 &binding_path,
                 &read_binding(&binding_path, true)?,
                 &ctx,
                 req.mode,
                 req.comment,
                 req.evidence,
+                HandoffEnv {
+                    env_map,
+                    workspace: ws_dir.as_deref(),
+                },
             )?;
             Ok((
                 json!({ "prepared": true, "operation_id": op_id }).to_string(),
@@ -1166,32 +2373,7 @@ pub fn run_turn_update(
             let list: Vec<Value> = rows.collect::<Result<_, _>>()?;
             Ok((Value::Array(list).to_string(), 0))
         }
-        "review-status" => {
-            let turn_id = req.comment.unwrap_or("");
-            let valid = turn_id
-                .strip_prefix("review-ready:")
-                .is_some_and(is_lower_hex_64);
-            if !valid {
-                return Err(TurnRuntimeError::new(
-                    "invalid_review_turn",
-                    "review-status requires a readiness turn ID",
-                ));
-            }
-            let binary = tix_binary(env_map)?;
-            let route = format!("/tasks/{}/review-readiness/{turn_id}", binding.ticket);
-            let output = Command::new(&binary)
-                .args(["request", "GET", &route, "--project", &binding.project])
-                .envs(env_map)
-                .output()?;
-            if !output.status.success() {
-                return Err(TurnRuntimeError::new(
-                    "review_status_failed",
-                    "failed to read review readiness status",
-                ));
-            }
-            let status: Value = serde_json::from_slice(&output.stdout)?;
-            Ok((status.to_string(), 0))
-        }
+        "review-status" | "review-ready" => unreachable!("handled before opening outbox"),
         "stop" => {
             let has_comp: bool =
                 conn.query_row("SELECT EXISTS(SELECT 1 FROM completion_request)", [], |r| {
@@ -1204,7 +2386,21 @@ pub fn run_turn_update(
                 record_agy_stop(&conn, "awaiting_exit")?;
             }
             let (host, turn_id) = turn.unwrap();
-            enqueue_turn(&conn, &binding, host, &turn_id, env_map, proof.as_ref())?;
+            let selectors = event_opt
+                .as_ref()
+                .and_then(|e| saved_trace_selectors(e, env_map, &binding));
+            enqueue_turn_with_supervisor(
+                &conn,
+                &binding,
+                host,
+                &turn_id,
+                env_map,
+                EnqueueOptions {
+                    proof: proof.as_ref(),
+                    supervisor_path: Some(&binding_path),
+                    trace_selectors: selectors.as_ref(),
+                },
+            )?;
             if agy_deferred {
                 return Ok(("{}".to_string(), 0));
             }
@@ -1238,91 +2434,6 @@ pub fn run_turn_update(
             }
             let code = deliver_pending(&conn, &binding_path, env_map, deadline)?;
             Ok((String::new(), code))
-        }
-        "review-ready" => {
-            if env_map.get(DETACHED_ENABLED_ENV).map(String::as_str) == Some("1") {
-                let ctx_path = env_map.get(CONTEXT_ENV).ok_or_else(|| {
-                    TurnRuntimeError::new("missing_context", "missing claim context")
-                })?;
-                let ctx: Value = serde_json::from_slice(&fs::read(ctx_path)?)?;
-                check_bound_handoff(&binding_path, env_map, req.comment, None)?;
-                let op_id = prepare_handoff(
-                    &binding_path,
-                    &read_binding(&binding_path, true)?,
-                    &ctx,
-                    "prepare-review-handoff",
-                    req.comment,
-                    req.evidence,
-                )?;
-                return Ok((
-                    json!({ "prepared": true, "operation_id": op_id }).to_string(),
-                    0,
-                ));
-            }
-            let artifact = req.comment.unwrap_or("");
-            let evidence = req.evidence.unwrap_or("").trim();
-            if !is_lower_hex_40(artifact) || evidence.is_empty() {
-                return Err(TurnRuntimeError::new(
-                    "invalid_review_ready",
-                    "review-ready requires a full Git SHA and verification evidence",
-                ));
-            }
-            let generation = binding.generation.as_deref().unwrap_or("");
-            if !is_lower_hex_64(generation) {
-                return Err(TurnRuntimeError::new(
-                    "missing_generation",
-                    "review-ready requires a generation-bound claim",
-                ));
-            }
-            let ctx_path = env_map
-                .get(CONTEXT_ENV)
-                .ok_or_else(|| TurnRuntimeError::new("missing_context", "missing claim context"))?;
-            let ctx: Value = serde_json::from_slice(&fs::read(ctx_path)?)?;
-            let rev = ctx
-                .get("revision")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| TurnRuntimeError::new("missing_revision", "missing revision"))?;
-            let comment = format!(
-                "READY FOR REVIEW\nReady for independent implementation review\n{artifact}\n\
-                 Claim generation: {generation}\nTicket revision: {rev}\n{evidence}"
-            );
-            let turn_id = format!(
-                "review-ready:{}",
-                hex::encode(Sha256::digest(comment.as_bytes()))
-            );
-            let payload = json!({
-                "project": binding.project,
-                "ticket": binding.ticket,
-                "claim": binding.claim,
-                "turn_id": turn_id,
-                "state": "in_progress",
-                "comment": comment,
-                "revision": rev,
-                "review_ready": {
-                    "artifact_head": artifact,
-                    "generation": generation,
-                }
-            });
-            let binary = tix_binary(env_map)?;
-            let mut child = Command::new(&binary)
-                .args(["turn-update", "--stdin", "--project", &binding.project])
-                .envs(env_map)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn()?;
-            if let Some(mut stdin) = child.stdin.take() {
-                stdin.write_all(serde_json::to_string(&payload)?.as_bytes())?;
-            }
-            let output = child.wait_with_output()?;
-            if !output.status.success() {
-                return Err(TurnRuntimeError::new(
-                    "review_ready_failed",
-                    "failed to publish review readiness",
-                ));
-            }
-            let receipt: Value = serde_json::from_slice(&output.stdout)?;
-            Ok((receipt.to_string(), 0))
         }
         other => Err(TurnRuntimeError::with_exit(
             "invalid_mode",

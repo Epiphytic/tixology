@@ -2,12 +2,11 @@
 //! footprint checks, and signed policy check RPC.
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, VecDeque},
     fs::{self, File},
-    io::Write,
     os::unix::fs::MetadataExt,
     path::{Component, Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     time::{Duration, Instant},
 };
 
@@ -21,7 +20,10 @@ use tixology_turn_policy::{
 
 use crate::{
     RuntimeResult, TurnRuntimeError,
-    binding::{TurnBinding, recovery_deadline, recovery_env, tix_binary},
+    binding::{
+        TurnBinding, recovery_deadline, recovery_env, run_command_with_deadline,
+        run_command_with_timeout, tix_binary,
+    },
     fs_private::{
         ensure_private_dir, flock_exclusive_timeout, open_private_read, open_private_rw,
         write_private_atomic,
@@ -59,7 +61,8 @@ impl PolicyLedger {
                 let text = std::str::from_utf8(&bytes).map_err(|_| {
                     TurnRuntimeError::new("invalid_ledger", "path policy receipt is not UTF-8")
                 })?;
-                let parsed: LedgerState = serde_json::from_str(text)?;
+                let parsed_val = parse_unique_json(text)?;
+                let parsed: LedgerState = serde_json::from_value(parsed_val)?;
                 let canon = serde_json::to_string(&parsed)?;
                 (parsed, canon)
             }
@@ -119,12 +122,6 @@ impl PolicyLedger {
     }
 }
 
-impl Drop for PolicyLedger {
-    fn drop(&mut self) {
-        let _ = self.flush_inner();
-    }
-}
-
 fn lexical_abs(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for comp in path.components() {
@@ -172,10 +169,10 @@ pub fn resolve_path_candidates(
         let lex_empty = lex_rel.as_os_str().is_empty();
         let res_empty = res_rel.as_os_str().is_empty();
         if !lex_empty {
-            collected.insert(lex_rel.to_string_lossy().replace('\\', "/"));
+            collected.insert(lex_rel.to_string_lossy().into_owned());
         }
         if !res_empty {
-            collected.insert(res_rel.to_string_lossy().replace('\\', "/"));
+            collected.insert(res_rel.to_string_lossy().into_owned());
         }
         match fs::metadata(&resolved) {
             Ok(meta) => {
@@ -198,34 +195,79 @@ pub fn resolve_path_candidates(
 }
 
 fn canonicalize_allowing_missing(path: &Path) -> Option<PathBuf> {
-    if let Ok(canon) = fs::canonicalize(path) {
-        return Some(canon);
-    }
-    let mut tail = Vec::new();
-    let mut cur = path;
-    loop {
-        if let Ok(base) = fs::canonicalize(cur) {
-            let mut full = base;
-            for seg in tail.into_iter().rev() {
-                full.push(seg);
-            }
-            return Some(full);
+    const MAX_SYMLINK_HOPS: usize = 40;
+    let mut pending: VecDeque<std::ffi::OsString> = VecDeque::new();
+    let mut resolved = PathBuf::new();
+    let mut hops = 0usize;
+
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => resolved.push(p.as_os_str()),
+            Component::RootDir => resolved.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => pending.push_back("..".into()),
+            Component::Normal(c) => pending.push_back(c.to_os_string()),
         }
-        let name = cur.file_name()?.to_os_string();
-        tail.push(name);
-        cur = cur.parent()?;
     }
+    if resolved.as_os_str().is_empty() {
+        resolved = std::env::current_dir().ok()?;
+    }
+
+    while let Some(seg) = pending.pop_front() {
+        if seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            resolved.pop();
+            if resolved.as_os_str().is_empty() {
+                resolved.push("/");
+            }
+            continue;
+        }
+        resolved.push(&seg);
+        match fs::symlink_metadata(&resolved) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                hops += 1;
+                if hops > MAX_SYMLINK_HOPS {
+                    return None;
+                }
+                let target = fs::read_link(&resolved).ok()?;
+                resolved.pop();
+                let mut target_segs: Vec<std::ffi::OsString> = Vec::new();
+                if target.is_absolute() {
+                    resolved = PathBuf::new();
+                }
+                for tc in target.components() {
+                    match tc {
+                        Component::Prefix(p) => resolved.push(p.as_os_str()),
+                        Component::RootDir => resolved.push(tc.as_os_str()),
+                        Component::CurDir => {}
+                        Component::ParentDir => target_segs.push("..".into()),
+                        Component::Normal(c) => target_segs.push(c.to_os_string()),
+                    }
+                }
+                for tseg in target_segs.into_iter().rev() {
+                    pending.push_front(tseg);
+                }
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                // Ordinary missing component: keep appending remaining components
+                // while resolving any future `..` lexically.
+            }
+            Err(_) => return None,
+        }
+    }
+    Some(resolved)
 }
 
 pub fn git_bytes(root: &Path, args: &[&str]) -> RuntimeResult<Vec<u8>> {
-    let output = Command::new("git")
-        .arg("--no-optional-locks")
+    let mut cmd = Command::new("git");
+    cmd.arg("--no-optional-locks")
         .arg("-C")
         .arg(root)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()?;
+        .args(args);
+    let output = run_command_with_timeout(&mut cmd, None, Duration::from_secs(2))?;
     if !output.status.success() {
         return Err(TurnRuntimeError::new("git_failed", "git command failed"));
     }
@@ -463,17 +505,10 @@ pub fn signed_policy_check(
         None => recovery_deadline(4500, params.env_map),
     };
     let (cmd_env, _rem) = recovery_env(dl, params.env_map)?;
-    let mut child = Command::new(&binary)
-        .args(&args)
-        .envs(&cmd_env)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(serde_json::to_string(&body)?.as_bytes())?;
-    }
-    let output = child.wait_with_output()?;
+    let encoded_body = serde_json::to_vec(&body)?;
+    let mut cmd = Command::new(&binary);
+    cmd.args(&args).envs(&cmd_env);
+    let output = run_command_with_deadline(&mut cmd, Some(&encoded_body), dl)?;
     if !output.status.success() {
         return Err(TurnRuntimeError::new(
             "policy_check_failed",

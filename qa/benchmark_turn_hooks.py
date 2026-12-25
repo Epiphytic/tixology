@@ -369,10 +369,14 @@ def run_benchmark(tix_bin, warm_rounds=30):
             )
 
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip())
+    build_mode = "release" if "release" in Path(tix_bin).parts else "debug"
     return {
         "schema_version": 1,
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "commit": commit,
+        "dirty": dirty,
+        "build_mode": build_mode,
         "tix_binary": tix_bin,
         "python_executable": sys.executable,
         "warm_rounds": warm_rounds,
@@ -381,10 +385,12 @@ def run_benchmark(tix_bin, warm_rounds=30):
 
 
 def render_markdown(report):
+    dirty_note = " (dirty working tree)" if report.get("dirty") else ""
     lines = [
         "# Agent-turn hook latency benchmark (Python vs. Rust `tix turn`)",
         "",
-        f"Commit: `{report['commit']}`  ",
+        f"Commit: `{report['commit']}`{dirty_note}  ",
+        f"Build mode: `{report.get('build_mode', 'unknown')}`  ",
         f"Generated: `{report['generated_at']}`  ",
         f"Warm rounds per scenario: `{report['warm_rounds']}`",
         "",
@@ -418,7 +424,8 @@ def main():
 
     tix_bin = args.tix_bin
     if tix_bin is None:
-        release_bin = ROOT / "crates/cli/target/release/tix"
+        target_root = Path(os.environ.get("CARGO_TARGET_DIR") or (ROOT / "crates/cli/target"))
+        release_bin = target_root / "release/tix"
         if not release_bin.is_file():
             subprocess.run(
                 ["cargo", "build", "--release", "--locked", "--manifest-path", "crates/cli/Cargo.toml", "--bin", "tix"],

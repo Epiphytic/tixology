@@ -178,7 +178,7 @@ pub fn shell_words(command: &str) -> Vec<String> {
         } else if ch == '\'' || ch == '"' {
             active_quote = Some(ch);
             in_word = true;
-        } else if ch.is_whitespace() {
+        } else if ch.is_ascii_whitespace() {
             if in_word {
                 words.push(std::mem::take(&mut current));
                 in_word = false;
@@ -374,14 +374,7 @@ pub fn git_paths(words: &[String]) -> Option<(AccessKind, Vec<String>, bool)> {
             .iter()
             .all(|w| !w.starts_with('-') || is_git_read_option(operation, w))
     {
-        let mut read_paths: Vec<String> = flags
-            .iter()
-            .filter(|w| !w.starts_with('-'))
-            .cloned()
-            .collect();
-        read_paths.extend(paths.iter().cloned());
-        let unknown = read_paths.is_empty();
-        return Some((AccessKind::Read, read_paths, unknown));
+        return Some((AccessKind::Read, paths.to_vec(), paths.is_empty()));
     }
     None
 }
@@ -892,48 +885,75 @@ pub fn classify_tool_event(event: &Value, mapping: &HarnessMapping) -> Option<Ra
     })
 }
 
-/// Pure (WASM-safe) lexical path normalization relative to a workspace root.
-/// Flags paths that escape the root, contain NUL bytes, or are empty.
-pub fn normalize_pure_paths(cwd: &str, paths: &[String]) -> (BTreeSet<String>, bool) {
+/// Pure (WASM-safe) lexical path normalization returning paths relative to `root`.
+/// Flags paths that escape `root`, point at `root` itself, contain NUL bytes, or are empty.
+pub fn normalize_pure_paths(root: &str, paths: &[String]) -> (BTreeSet<String>, bool) {
     let mut collected = BTreeSet::new();
     let mut unknown = false;
-    let base_segments: Vec<&str> = cwd
-        .split('/')
-        .filter(|s| !s.is_empty() && *s != ".")
-        .collect();
+    let root_segments: Vec<&str> =
+        root.split('/')
+            .filter(|s| !s.is_empty() && *s != ".")
+            .fold(Vec::new(), |mut acc, part| {
+                if part == ".." {
+                    acc.pop();
+                } else {
+                    acc.push(part);
+                }
+                acc
+            });
     for value in paths {
         if value.is_empty() || value.contains('\0') {
             unknown = true;
             continue;
         }
-        let mut stack: Vec<&str> = if value.starts_with('/') {
-            Vec::new()
-        } else {
-            base_segments.clone()
-        };
-        let mut escaped = false;
-        for part in value.split('/') {
-            if part.is_empty() || part == "." {
+        let rel_stack: Vec<&str> = if value.starts_with('/') {
+            let mut full = Vec::new();
+            for part in value.split('/') {
+                if part.is_empty() || part == "." {
+                    continue;
+                }
+                if part == ".." {
+                    full.pop();
+                } else {
+                    full.push(part);
+                }
+            }
+            if root_segments.is_empty() {
+                unknown = true;
                 continue;
             }
-            if part == ".." {
-                if stack.pop().is_none() {
-                    escaped = true;
-                    break;
-                }
-            } else {
-                stack.push(part);
+            if !full.starts_with(&root_segments) {
+                unknown = true;
+                continue;
             }
-        }
-        if escaped {
+            full[root_segments.len()..].to_vec()
+        } else {
+            let mut stack = Vec::new();
+            let mut escaped = false;
+            for part in value.split('/') {
+                if part.is_empty() || part == "." {
+                    continue;
+                }
+                if part == ".." {
+                    if stack.pop().is_none() {
+                        escaped = true;
+                        break;
+                    }
+                } else {
+                    stack.push(part);
+                }
+            }
+            if escaped {
+                unknown = true;
+                continue;
+            }
+            stack
+        };
+        if rel_stack.is_empty() {
             unknown = true;
             continue;
         }
-        if stack.is_empty() {
-            unknown = true;
-            continue;
-        }
-        collected.insert(stack.join("/"));
+        collected.insert(rel_stack.join("/"));
     }
     (collected, unknown)
 }

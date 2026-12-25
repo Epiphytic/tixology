@@ -1,20 +1,41 @@
 //! Externalized harness mapping resolution and unified hook event dispatch.
 
-use std::{collections::HashMap, fs, path::Path};
+use std::{
+    collections::HashMap,
+    fs,
+    panic::{AssertUnwindSafe, catch_unwind},
+    path::Path,
+};
 
 use serde_json::Value;
 use tixology_config_core::{HarnessMapping, validate_harness_mapping_json};
-use tixology_turn_policy::{default_harness_mapping, resolve_hook_event};
+use tixology_turn_policy::{default_harness_mapping, parse_unique_json, resolve_hook_event};
 
 use crate::{
-    HookResult, RuntimeResult, TurnRuntimeError,
+    HookResult, POLICY_DENY_MESSAGE, RuntimeResult, TurnRuntimeError,
+    assignment::ACTIVATION_ENV,
     commit_notification_hook::run_commit_notification_hook,
     intake::{HOST_ENV, run_intake_hook},
     memory_hook::run_memory_hook,
-    path_policy_hook::run_path_policy_hook,
+    path_policy_hook::{MANAGED_POLICY_ENV, MAX_EVENT_BYTES, run_path_policy_hook},
     trace_hook::run_trace_hook,
     turn_update::{TurnUpdateRequest, run_turn_update},
 };
+
+/// Return true when a hook activation or managed policy file requires fail-closed enforcement.
+pub fn policy_enforced(env_map: &HashMap<String, String>) -> bool {
+    env_map.get(ACTIVATION_ENV).is_some_and(|v| !v.is_empty())
+        || env_map.contains_key(MANAGED_POLICY_ENV)
+}
+
+/// Emit the host-appropriate fail-closed denial response.
+pub fn fail_closed_result(agy: bool, message: &str) -> HookResult {
+    if agy {
+        HookResult::agy_deny(message)
+    } else {
+        HookResult::fail(2, message)
+    }
+}
 
 /// Load a validated `HarnessMapping` from `<schemas_dir>/harness-mappings/v1/<harness>.json`
 /// when available, falling back to the embedded schema snapshot.
@@ -66,36 +87,73 @@ pub fn detect_harness<'a>(
     "claude"
 }
 
-/// Dispatch an incoming hook payload to the appropriate runtime handler based on
-/// the externalized harness event mapping.
-pub fn dispatch_hook(
+fn dispatch_hook_inner(
     stdin_bytes: &[u8],
     env_map: &mut HashMap<String, String>,
     harness_override: Option<&str>,
     schemas_dir: Option<&Path>,
     assigned_hook: bool,
 ) -> HookResult {
-    let event: Value = match serde_json::from_slice(stdin_bytes) {
+    let enforced = policy_enforced(env_map);
+    let agy_hint =
+        harness_override == Some("agy") || env_map.get(HOST_ENV).map(String::as_str) == Some("agy");
+    let early_fail = |msg: String| {
+        if enforced {
+            fail_closed_result(agy_hint, POLICY_DENY_MESSAGE)
+        } else {
+            HookResult::fail(1, msg)
+        }
+    };
+
+    if stdin_bytes.len() > MAX_EVENT_BYTES {
+        return early_fail("hook payload exceeds maximum size".to_string());
+    }
+    let text = match std::str::from_utf8(stdin_bytes) {
+        Ok(s) => s,
+        Err(err) => return early_fail(format!("invalid hook payload UTF-8: {err}")),
+    };
+    let event: Value = match parse_unique_json(text) {
         Ok(v) => v,
-        Err(err) => return HookResult::fail(1, format!("invalid hook payload: {err}")),
+        Err(err) => return early_fail(format!("invalid hook payload: {err}")),
     };
     let harness = detect_harness(harness_override, env_map, Some(&event)).to_string();
+    let is_agy = harness == "agy" || agy_hint;
+    let mapped_fail = |msg: String| {
+        if enforced {
+            fail_closed_result(is_agy, POLICY_DENY_MESSAGE)
+        } else {
+            HookResult::fail(1, msg)
+        }
+    };
     let mapping = match load_harness_mapping(&harness, schemas_dir) {
         Ok(m) => m,
-        Err(err) => return HookResult::fail(1, err.message),
+        Err(err) => return mapped_fail(err.message),
     };
     let canonical = match resolve_hook_event(&mapping, &event) {
         Ok(n) => n.canonical_event,
-        Err(err) => return HookResult::fail(1, err.message),
+        Err(err) => return mapped_fail(err.message),
     };
     match canonical.as_str() {
-        "SessionStart" => match run_intake_hook(&event, env_map, assigned_hook, &mapping) {
-            Ok(val) => HookResult::ok_json(val),
-            Err(err) => HookResult::fail(
-                err.exit_code,
-                format!("Tixology could not load the host's intake context: {err}."),
-            ),
-        },
+        "SessionStart" => {
+            let source = event.get("source").and_then(Value::as_str);
+            let managed_role = env_map.contains_key(MANAGED_POLICY_ENV);
+            if managed_role || (enforced && matches!(source, Some("compact" | "clear"))) {
+                return run_path_policy_hook(stdin_bytes, env_map, &mapping);
+            }
+            match run_intake_hook(&event, env_map, assigned_hook, &mapping) {
+                Ok(val) => HookResult::ok_json(val),
+                Err(err) => {
+                    if enforced {
+                        fail_closed_result(is_agy, POLICY_DENY_MESSAGE)
+                    } else {
+                        HookResult::fail(
+                            err.exit_code,
+                            format!("Tixology could not load the host's intake context: {err}."),
+                        )
+                    }
+                }
+            }
+        }
         "PreToolUse" => run_path_policy_hook(stdin_bytes, env_map, &mapping),
         "PostToolUse" | "PreInvocation" => {
             let mem = run_memory_hook(stdin_bytes, env_map, &mapping);
@@ -144,6 +202,38 @@ pub fn dispatch_hook(
                 Err(err) => HookResult::fail(err.exit_code, format!("tix turn hook: {err}")),
             }
         }
-        other => HookResult::fail(1, format!("unsupported canonical hook event: {other}")),
+        other => mapped_fail(format!("unsupported canonical hook event: {other}")),
+    }
+}
+
+/// Dispatch an incoming hook payload to the appropriate runtime handler based on
+/// the externalized harness event mapping.
+pub fn dispatch_hook(
+    stdin_bytes: &[u8],
+    env_map: &mut HashMap<String, String>,
+    harness_override: Option<&str>,
+    schemas_dir: Option<&Path>,
+    assigned_hook: bool,
+) -> HookResult {
+    let enforced = policy_enforced(env_map);
+    let agy_hint =
+        harness_override == Some("agy") || env_map.get(HOST_ENV).map(String::as_str) == Some("agy");
+    match catch_unwind(AssertUnwindSafe(|| {
+        dispatch_hook_inner(
+            stdin_bytes,
+            env_map,
+            harness_override,
+            schemas_dir,
+            assigned_hook,
+        )
+    })) {
+        Ok(res) => res,
+        Err(_) => {
+            if enforced {
+                fail_closed_result(agy_hint, POLICY_DENY_MESSAGE)
+            } else {
+                HookResult::fail(2, POLICY_DENY_MESSAGE)
+            }
+        }
     }
 }

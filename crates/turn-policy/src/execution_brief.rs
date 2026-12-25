@@ -129,6 +129,90 @@ pub fn canonical_json_bytes(value: &Value) -> Result<Vec<u8>, TurnPolicyError> {
         .map_err(|_| TurnPolicyError::new("invalid_brief_json", "invalid execution brief JSON"))
 }
 
+fn write_python_json_string(s: &str, out: &mut String, ensure_ascii: bool) {
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c if ensure_ascii && (c as u32) > 0x7f => {
+                let mut buf = [0u16; 2];
+                for unit in c.encode_utf16(&mut buf) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn write_python_json(
+    value: &Value,
+    out: &mut String,
+    item_sep: &str,
+    key_sep: &str,
+    ensure_ascii: bool,
+) -> Result<(), TurnPolicyError> {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(true) => out.push_str("true"),
+        Value::Bool(false) => out.push_str("false"),
+        Value::Number(num) => {
+            out.push_str(&num.to_string());
+        }
+        Value::String(s) => write_python_json_string(s, out, ensure_ascii),
+        Value::Array(items) => {
+            out.push('[');
+            for (idx, item) in items.iter().enumerate() {
+                if idx > 0 {
+                    out.push_str(item_sep);
+                }
+                write_python_json(item, out, item_sep, key_sep, ensure_ascii)?;
+            }
+            out.push(']');
+        }
+        Value::Object(map) => {
+            out.push('{');
+            let ordered: BTreeMap<&String, &Value> = map.iter().collect();
+            for (idx, (k, v)) in ordered.into_iter().enumerate() {
+                if idx > 0 {
+                    out.push_str(item_sep);
+                }
+                write_python_json_string(k, out, ensure_ascii);
+                out.push_str(key_sep);
+                write_python_json(v, out, item_sep, key_sep, ensure_ascii)?;
+            }
+            out.push('}');
+        }
+    }
+    Ok(())
+}
+
+/// Format JSON identically to Python `json.dumps(value, sort_keys=True)`:
+/// `", "` / `": "` separators and `ensure_ascii=True`.
+pub fn python_json_dumps(value: &Value) -> Result<String, TurnPolicyError> {
+    let mut out = String::new();
+    write_python_json(value, &mut out, ", ", ": ", true)?;
+    Ok(out)
+}
+
+/// Format JSON identically to Python `json.dumps(value, sort_keys=True, separators=(",", ":"))`:
+/// compact separators and `ensure_ascii=True`.
+pub fn python_json_compact_ascii(value: &Value) -> Result<String, TurnPolicyError> {
+    let mut out = String::new();
+    write_python_json(value, &mut out, ",", ":", true)?;
+    Ok(out)
+}
+
 /// Verify an `execution-brief-v1` envelope against the bound assignment identity.
 pub fn verify_envelope(
     envelope: &Value,

@@ -34,7 +34,8 @@ pub const OPENCODE_HARNESS_MAPPING_JSON: &str =
 
 pub use error::TurnPolicyError;
 pub use execution_brief::{
-    Generation, brief_content, canonical_json_bytes, parse_unique_json, verify_envelope,
+    Generation, brief_content, canonical_json_bytes, parse_unique_json, python_json_compact_ascii,
+    python_json_dumps, verify_envelope,
 };
 pub use path_policy::{
     LedgerState, NormalizedHookEvent, PolicyCheckResult, PolicyRule, denied_reason,

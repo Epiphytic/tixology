@@ -197,6 +197,8 @@ conformance-native:
 	done; \
 	out=$$(cd "$$out/debug" && pwd); \
 	PATH="$$out:$$PATH" TIX_GUIDE_NATIVE="$$out/tixology-native" python3 -B -m unittest discover -s qa -p test_supervisor_guide.py
+	python3 -B qa/test_turn_parity.py --tix-bin "$$out/tix"
+	PYTHONPATH=crates/native/scripts python3 -B qa/test_turn_runtime_hosts.py --host native --tix-bin "$$out/tix" --native "$$out/tixology-native"
 	python3 qa/deployment.py native
 	PYTHONPATH=crates/native/scripts python3 -B qa/iam_requests.py --host sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/iam_devices.py --host sqlite
@@ -251,6 +253,10 @@ conformance-worker:
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_path_policy.py --host workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_cli.py --host workerd
 	PYTHONPATH=crates/native/scripts python3 -B qa/agent_knowledge_guidance.py --host workerd
+	@set -e; out="$${CARGO_TARGET_DIR:-$$PWD/qa/target}"; \
+	cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix --target-dir "$$out"; \
+	out=$$(cd "$$out/debug" && pwd); \
+	PYTHONPATH=crates/native/scripts python3 -B qa/test_turn_runtime_hosts.py --host workerd --tix-bin "$$out/tix"
 
 preview-native:
 	python3 qa/run.py --host native --workflow-role-preview

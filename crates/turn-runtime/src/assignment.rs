@@ -3,9 +3,8 @@
 use std::{
     collections::HashMap,
     fs,
-    io::Write,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -20,7 +19,7 @@ use crate::{
     RuntimeResult, TurnRuntimeError,
     binding::{
         TurnBinding, identity_selection, process_start, read_binding, recovery_deadline,
-        recovery_env, tix_binary, under_host,
+        recovery_env, run_command_with_deadline, tix_binary, under_host,
     },
     fs_private::{hardlink_no_replace, read_private_json_object, write_private_exclusive},
     intake::{
@@ -657,21 +656,12 @@ pub fn signed_read(
     let mut cmd = Command::new(&binary);
     cmd.args(["--origin", origin, "--project", &proof.binding.project])
         .args(args)
-        .envs(&cmd_env)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if body.is_some() {
-        cmd.stdin(Stdio::piped());
-    } else {
-        cmd.stdin(Stdio::null());
-    }
-    let mut child = cmd.spawn()?;
-    if let Some(payload) = body
-        && let Some(mut stdin) = child.stdin.take()
-    {
-        stdin.write_all(serde_json::to_string(payload)?.as_bytes())?;
-    }
-    let output = child.wait_with_output()?;
+        .envs(&cmd_env);
+    let body_bytes = match body {
+        Some(payload) => Some(serde_json::to_vec(payload)?),
+        None => None,
+    };
+    let output = run_command_with_deadline(&mut cmd, body_bytes.as_deref(), deadline)?;
     if !output.status.success() {
         return Err(TurnRuntimeError::new(
             "signed_read_failed",

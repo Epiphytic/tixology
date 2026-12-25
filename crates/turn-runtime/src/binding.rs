@@ -5,16 +5,17 @@ use std::{
     collections::HashMap,
     env,
     fs::{self, OpenOptions},
-    io::Read,
+    io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, Output, Stdio},
+    thread,
     time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tixology_turn_policy::parse_unique_json;
+use tixology_turn_policy::{parse_unique_json, python_json_dumps};
 
 use crate::{
     RuntimeResult, TurnRuntimeError,
@@ -306,6 +307,99 @@ pub fn identity_selection(
     Ok(json!(["pointer", ptr, prof, pubkey]))
 }
 
+/// Run a child command with an absolute deadline, draining stdout/stderr
+/// concurrently and killing + reaping the child if the deadline expires.
+pub fn run_command_with_deadline(
+    cmd: &mut Command,
+    stdin_bytes: Option<&[u8]>,
+    deadline: Instant,
+) -> RuntimeResult<Output> {
+    if Instant::now() >= deadline {
+        return Err(TurnRuntimeError::new("timeout", "command timed out"));
+    }
+    if stdin_bytes.is_some() {
+        cmd.stdin(Stdio::piped());
+    } else {
+        cmd.stdin(Stdio::null());
+    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn()?;
+    let stdin_thread = if let Some(bytes) = stdin_bytes {
+        let payload = bytes.to_vec();
+        child.stdin.take().map(|mut stdin| {
+            thread::spawn(move || {
+                let _ = stdin.write_all(&payload);
+            })
+        })
+    } else {
+        None
+    };
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let stdout_thread = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stdout_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let stderr_thread = thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = stderr_pipe {
+            let _ = r.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                let now = Instant::now();
+                if now >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_thread.join();
+                    let _ = stderr_thread.join();
+                    if let Some(t) = stdin_thread {
+                        let _ = t.join();
+                    }
+                    return Err(TurnRuntimeError::new("timeout", "command timed out"));
+                }
+                thread::sleep((deadline - now).min(Duration::from_millis(10)));
+            }
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_thread.join();
+                let _ = stderr_thread.join();
+                if let Some(t) = stdin_thread {
+                    let _ = t.join();
+                }
+                return Err(err.into());
+            }
+        }
+    };
+    if let Some(t) = stdin_thread {
+        let _ = t.join();
+    }
+    let stdout = stdout_thread.join().unwrap_or_default();
+    let stderr = stderr_thread.join().unwrap_or_default();
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+pub fn run_command_with_timeout(
+    cmd: &mut Command,
+    stdin_bytes: Option<&[u8]>,
+    timeout: Duration,
+) -> RuntimeResult<Output> {
+    run_command_with_deadline(cmd, stdin_bytes, Instant::now() + timeout)
+}
+
 pub fn workspace_selection(
     project: Option<&str>,
     env_map: &HashMap<String, String>,
@@ -313,23 +407,24 @@ pub fn workspace_selection(
 ) -> RuntimeResult<Value> {
     let binary = tix_binary(env_map)?;
     let mut cmd_env = env_map.clone();
-    if let Some(dl) = deadline {
-        let (env_with_budget, _rem) =
-            recovery_env(dl.min(Instant::now() + Duration::from_secs(2)), env_map)?;
-        cmd_env = env_with_budget;
-    } else {
-        cmd_env.remove(RECOVERY_BUDGET_ENV);
-    }
+    let probe_deadline = match deadline {
+        Some(dl) => {
+            let bounded = dl.min(Instant::now() + Duration::from_secs(2));
+            let (env_with_budget, _rem) = recovery_env(bounded, env_map)?;
+            cmd_env = env_with_budget;
+            bounded
+        }
+        None => {
+            cmd_env.remove(RECOVERY_BUDGET_ENV);
+            Instant::now() + Duration::from_secs(2)
+        }
+    };
     let mut cmd = Command::new(&binary);
-    cmd.args(["credentials", "workspace"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .envs(&cmd_env);
+    cmd.args(["credentials", "workspace"]).envs(&cmd_env);
     if let Some(dir) = workspace_directory(env_map)? {
         cmd.current_dir(dir);
     }
-    let output = cmd.output()?;
+    let output = run_command_with_deadline(&mut cmd, None, probe_deadline)?;
     if !output.status.success() {
         return Err(TurnRuntimeError::new(
             "workspace_selection_failed",
@@ -353,16 +448,19 @@ pub fn workspace_selection(
         ));
     }
     let selection = json!(["workspace", origin, ws_project, profile, public_key]);
-    if workspace_directory(env_map)?.is_some()
-        && env_map
+    if workspace_directory(env_map)?.is_some() {
+        let expected_py = python_json_dumps(&selection)?;
+        let pin_matches = env_map
             .get("TIXOLOGY_TURN_WORKSPACE_PIN")
-            .map(String::as_str)
-            != Some(serde_json::to_string(&selection)?.as_str())
-    {
-        return Err(TurnRuntimeError::new(
-            "workspace_identity_changed",
-            "the workspace identity changed after launch",
-        ));
+            .is_some_and(|pin| {
+                pin == &expected_py || parse_unique_json(pin).ok().as_ref() == Some(&selection)
+            });
+        if !pin_matches {
+            return Err(TurnRuntimeError::new(
+                "workspace_identity_changed",
+                "the workspace identity changed after launch",
+            ));
+        }
     }
     Ok(selection)
 }
@@ -380,22 +478,20 @@ pub fn process_start(pid: u32) -> Option<String> {
     if pid == 0 {
         return None;
     }
-    let output = Command::new(ps_binary())
-        .args([
-            "-o",
-            "stat=",
-            "-o",
-            "uid=",
-            "-o",
-            "lstart=",
-            "-p",
-            &pid.to_string(),
-        ])
-        .env("LC_ALL", "C")
-        .env("TZ", "UTC")
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
+    let mut cmd = Command::new(ps_binary());
+    cmd.args([
+        "-o",
+        "stat=",
+        "-o",
+        "uid=",
+        "-o",
+        "lstart=",
+        "-p",
+        &pid.to_string(),
+    ])
+    .env("LC_ALL", "C")
+    .env("TZ", "UTC");
+    let output = run_command_with_timeout(&mut cmd, None, Duration::from_secs(2)).ok()?;
     let stdout = String::from_utf8(output.stdout).ok()?;
     let fields: Vec<&str> = stdout.split_whitespace().collect();
     if output.status.code() == Some(1)
@@ -419,14 +515,13 @@ pub fn process_start(pid: u32) -> Option<String> {
 /// Verify that `target_pid` is an ancestor of the current process, owned by the
 /// current user, non-zombie, and matches `expected_birth`.
 pub fn under_host(target_pid: u32, expected_birth: &str) -> RuntimeResult<bool> {
-    let output = Command::new(ps_binary())
-        .args(["-axo", "pid=,ppid=,uid=,stat=,lstart="])
+    let mut cmd = Command::new(ps_binary());
+    cmd.args(["-axo", "pid=,ppid=,uid=,stat=,lstart="])
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("LC_ALL", "C")
-        .env("TZ", "UTC")
-        .stdin(Stdio::null())
-        .output()?;
+        .env("TZ", "UTC");
+    let output = run_command_with_timeout(&mut cmd, None, Duration::from_secs(2))?;
     if !output.status.success() {
         return Err(TurnRuntimeError::new(
             "ps_failed",
@@ -471,5 +566,10 @@ pub fn under_host(target_pid: u32, expected_birth: &str) -> RuntimeResult<bool> 
 }
 
 pub fn env_snapshot() -> HashMap<String, String> {
-    env::vars().collect()
+    env::vars_os()
+        .filter_map(|(k, v)| match (k.into_string(), v.into_string()) {
+            (Ok(key), Ok(val)) => Some((key, val)),
+            _ => None,
+        })
+        .collect()
 }

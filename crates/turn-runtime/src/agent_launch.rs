@@ -4,9 +4,10 @@ use std::{
     collections::HashMap,
     fs::File,
     io::Read,
-    os::unix::io::FromRawFd,
+    os::unix::{io::FromRawFd, process::CommandExt},
     path::PathBuf,
-    process::{Command, Stdio},
+    process::Command,
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
@@ -14,7 +15,7 @@ use tixology_turn_policy::execution_brief::is_lower_hex_64;
 
 use crate::{
     RuntimeResult, TurnRuntimeError,
-    binding::{read_binding, tix_binary, workspace_directory},
+    binding::{read_binding, run_command_with_timeout, tix_binary, workspace_directory},
     intake::require_startup,
 };
 
@@ -48,15 +49,11 @@ pub fn verify_enrolled_signer(
     let cwd = workspace_directory(env_map)?;
     let run_check = |args: &[&str]| -> RuntimeResult<String> {
         let mut cmd = Command::new(binary);
-        cmd.args(args)
-            .envs(env_map)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .stdout(Stdio::piped());
+        cmd.args(args).envs(env_map);
         if let Some(ref d) = cwd {
             cmd.current_dir(d);
         }
-        let out = cmd.output()?;
+        let out = run_command_with_timeout(&mut cmd, None, Duration::from_secs(5))?;
         if !out.status.success() {
             return Err(TurnRuntimeError::new(
                 "signer_unavailable",
@@ -82,8 +79,9 @@ pub fn verify_enrolled_signer(
     Ok(())
 }
 
-/// Wait on an inherited start-gate file descriptor, register the PID with
-/// `tix credentials attach`, and execute the host command.
+/// Wait on an inherited start-gate file descriptor, register this PID with
+/// `tix credentials attach`, remove `TIXOLOGY_HOST_START_GATE_FD`, and replace
+/// this wrapper process with the host command via `exec` (matching Python's `os.execvpe`).
 pub fn run_attached_host(
     command: &[String],
     env_map: &mut HashMap<String, String>,
@@ -115,22 +113,29 @@ pub fn run_attached_host(
             &std::process::id().to_string(),
         ])
         .envs(&*env_map)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null());
+        .env_remove(START_GATE_FD_ENV);
     if let Some(ref d) = cwd {
         attach.current_dir(d);
     }
-    let status = attach.status()?;
-    if !status.success() {
-        return Ok(status.code().unwrap_or(1));
+    let attach_out = run_command_with_timeout(&mut attach, None, Duration::from_secs(10))?;
+    if !attach_out.status.success() {
+        return Ok(attach_out.status.code().unwrap_or(1));
     }
 
-    let mut child = Command::new(&command[0]);
-    child.args(&command[1..]).envs(&*env_map);
-    let result = child.status()?;
-    let code = result.code().unwrap_or(1);
-    if code == 0 {
-        let _ = require_startup(env_map);
-    }
-    Ok(code)
+    // exec preserves this PID so signals and termination reach the host directly.
+    let err = Command::new(&command[0])
+        .args(&command[1..])
+        .envs(&*env_map)
+        .env_remove(START_GATE_FD_ENV)
+        .exec();
+    // Only reached if exec failed; propagate the OS error cleanly.
+    Err(TurnRuntimeError::new(
+        "exec_failed",
+        format!("failed to exec host '{}': {err}", command[0]),
+    ))
+}
+
+/// Validate that the required startup hook ran after a supervised host exits cleanly.
+pub fn verify_host_startup(env_map: &HashMap<String, String>) -> RuntimeResult<()> {
+    require_startup(env_map)
 }

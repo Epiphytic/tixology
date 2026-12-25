@@ -47,8 +47,22 @@ fn wasm_envelopes_enforce_64kib_and_round_trip() {
     assert_eq!(access_resp["data"]["access"]["kind"], "edit");
     assert_eq!(
         access_resp["data"]["access"]["paths"],
-        json!(["workspace/src/lib.rs"])
+        json!(["src/lib.rs"])
     );
+    assert_eq!(access_resp["data"]["access"]["unknown"], false);
+
+    let escape_resp: Value = serde_json::from_str(&classify_tool_access_json(
+        &json!({
+            "harness_id": "claude",
+            "cwd": "/w/repo",
+            "event": {"tool_name": "Read", "tool_input": {"file_path": "../../etc/passwd"}},
+        })
+        .to_string(),
+    ))
+    .unwrap();
+    assert_eq!(escape_resp["ok"], true);
+    assert_eq!(escape_resp["data"]["access"]["unknown"], true);
+    assert_eq!(escape_resp["data"]["access"]["paths"], json!([]));
 
     let generation = "c".repeat(64);
     let payload = json!({

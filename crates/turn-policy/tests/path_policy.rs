@@ -144,10 +144,84 @@ fn shell_parsing_and_pure_path_normalization_fail_closed() {
 
     let (paths, unknown) = normalize_pure_paths("repo", &["src/../src/a.rs".into()]);
     assert!(!unknown);
-    assert_eq!(paths, BTreeSet::from(["repo/src/a.rs".into()]));
+    assert_eq!(paths, BTreeSet::from(["src/a.rs".into()]));
 
-    let (_, escaped) = normalize_pure_paths("", &["../outside".into()]);
+    let (abs_paths, abs_unknown) = normalize_pure_paths("/w/repo", &["/w/repo/src/a.rs".into()]);
+    assert!(!abs_unknown);
+    assert_eq!(abs_paths, BTreeSet::from(["src/a.rs".into()]));
+
+    let (esc_paths, escaped) = normalize_pure_paths("/w/repo", &["../../etc/passwd".into()]);
     assert!(escaped);
+    assert!(esc_paths.is_empty());
+
+    let (abs_esc, abs_escaped) = normalize_pure_paths("/w/repo", &["/etc/passwd".into()]);
+    assert!(abs_escaped);
+    assert!(abs_esc.is_empty());
+
+    // #2: git diff main / git log -p main treat revision args as unknown, not paths.
+    assert_eq!(
+        git_paths(&["diff".into(), "main".into()]),
+        Some((AccessKind::Read, vec![], true))
+    );
+    assert_eq!(
+        git_paths(&["log".into(), "-p".into(), "main".into()]),
+        Some((AccessKind::Read, vec![], true))
+    );
+    assert_eq!(
+        git_paths(&["diff".into(), "main".into(), "--".into(), "src/a.rs".into()]),
+        Some((AccessKind::Read, vec!["src/a.rs".into()], false))
+    );
+
+    // #15: NBSP is not shell whitespace.
+    let nbsp_cmd = "cat a\u{00a0}ok.rs";
+    assert_eq!(shell_words(nbsp_cmd), vec!["cat", "a\u{00a0}ok.rs"]);
+
+    // #30: unknown host event does not echo raw event name.
+    let claude = default_harness_mapping("claude").unwrap();
+    let err = resolve_hook_event(&claude, &json!({"hook_event_name": "SECRET_CANARY_EVENT"}))
+        .unwrap_err();
+    assert!(!err.message.contains("SECRET_CANARY_EVENT"));
+
+    // #7: missing tracked/announced/pending in ledger fails deserialization.
+    assert!(serde_json::from_str::<LedgerState>(r#"{"session":"s1"}"#).is_err());
+    assert!(
+        serde_json::from_str::<LedgerState>(r#"{"session":"s1","tracked":[],"announced":[]}"#)
+            .is_err()
+    );
+
+    // #18: permission requirement missing effect fails closed.
+    let missing_effect = validate_policy_response(
+        &policy_reply(
+            vec![json!({
+                "id": "r-bad",
+                "revision": 1,
+                "requirements": [{"kind": "permission", "action": "read"}],
+            })],
+            &["src/a.rs"],
+            true,
+            false,
+        ),
+        "proj",
+        "task-1",
+        2,
+        &BTreeSet::from(["src/a.rs".into()]),
+        false,
+    )
+    .unwrap();
+    assert!(
+        tixology_turn_policy::denied_reason(&missing_effect, AccessKind::Read).is_some(),
+        "missing effect must deny"
+    );
+
+    // #9/#10/#14: Python json.dumps formatting parity including non-ASCII ensure_ascii.
+    assert_eq!(
+        tixology_turn_policy::python_json_dumps(&json!({"b": 1, "a": "café"})).unwrap(),
+        r#"{"a": "caf\u00e9", "b": 1}"#
+    );
+    assert_eq!(
+        tixology_turn_policy::python_json_compact_ascii(&json!({"b": 1, "a": "café"})).unwrap(),
+        r#"{"a":"caf\u00e9","b":1}"#
+    );
 }
 
 #[test]

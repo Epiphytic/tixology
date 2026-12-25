@@ -52,11 +52,8 @@ pub struct LedgerState {
     pub session: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
-    #[serde(default)]
     pub tracked: Vec<String>,
-    #[serde(default)]
     pub announced: Vec<(String, u64)>,
-    #[serde(default)]
     pub pending: Vec<(String, u64, Option<String>, String)>,
     #[serde(default)]
     pub reset: Option<Value>,
@@ -144,10 +141,7 @@ pub fn resolve_hook_event(
     }
     Err(TurnPolicyError::new(
         "unknown_host_event",
-        format!(
-            "host event '{host_event}' is not mapped for harness '{}'",
-            mapping.harness_id
-        ),
+        "host event is not mapped for this harness",
     ))
 }
 
@@ -276,28 +270,31 @@ pub fn denied_reason(result: &PolicyCheckResult, kind: AccessKind) -> Option<&'s
             "Tixology path policy needs the exact affected paths. Use a tool with explicit file paths.",
         );
     }
-    let forbidden = result.requirements.iter().any(|req| {
-        let effect = req.get("effect").and_then(Value::as_str);
-        let req_kind = req.get("kind").and_then(Value::as_str);
-        let action = req.get("action").and_then(Value::as_str);
-        if effect != Some("forbid") || req_kind != Some("permission") {
-            return false;
-        }
-        match kind {
-            AccessKind::Read => action == Some("read"),
-            AccessKind::Edit | AccessKind::Test | AccessKind::Commit => {
-                matches!(
-                    action,
-                    Some("read" | "write" | "claim" | "complete" | "approve")
-                )
+    for req in &result.requirements {
+        let Some(effect) = req.get("effect").and_then(Value::as_str) else {
+            return Some("The signed Tixology policy contains an invalid requirement.");
+        };
+        let Some(req_kind) = req.get("kind").and_then(Value::as_str) else {
+            return Some("The signed Tixology policy contains an invalid requirement.");
+        };
+        if req_kind == "permission" {
+            let Some(action) = req.get("action").and_then(Value::as_str) else {
+                return Some("The signed Tixology policy contains an invalid requirement.");
+            };
+            if effect == "forbid" {
+                let forbidden = match kind {
+                    AccessKind::Read => action == "read",
+                    AccessKind::Edit | AccessKind::Test | AccessKind::Commit => {
+                        matches!(action, "read" | "write" | "claim" | "complete" | "approve")
+                    }
+                };
+                if forbidden {
+                    return Some("Signed Tixology policy prohibits this access.");
+                }
             }
         }
-    });
-    if forbidden {
-        Some("Signed Tixology policy prohibits this access.")
-    } else {
-        None
     }
+    None
 }
 
 /// Evaluate an acknowledgment command against the pending policy ledger entries.

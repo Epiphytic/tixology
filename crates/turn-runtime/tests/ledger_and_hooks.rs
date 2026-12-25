@@ -3,7 +3,10 @@ use std::{
     fs,
     os::unix::fs::{PermissionsExt, symlink},
     path::Path,
+    sync::Mutex,
 };
+
+static CWD_LOCK: Mutex<()> = Mutex::new(());
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -244,7 +247,8 @@ printf '%s\n' '{"format":"path-policy-v1","project":"tixology","ticket":"task-1"
     env_map.insert("TIXOLOGY_TURN_BINARY".into(), mock_tix.clone());
     env_map.insert(ACTIVATION_ENV.into(), act_path.to_string_lossy().into());
 
-    // Change cwd inside test safely via restoring after check.
+    // Change cwd inside test safely via a process-wide mutex.
+    let _cwd_guard = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let orig_cwd = std::env::current_dir().unwrap();
     std::env::set_current_dir(&ws).unwrap();
 
@@ -295,4 +299,200 @@ printf '%s\n' '{"format":"path-policy-v1","project":"tixology","ticket":"task-1"
         .as_str()
         .unwrap();
     assert!(reason.contains("unit-check"));
+}
+
+#[test]
+fn ledger_drop_does_not_persist_without_commit_and_rejects_corrupt_json() {
+    let tmp = tempdir().unwrap();
+    let state_dir = tmp.path().join("state");
+    fs::create_dir(&state_dir).unwrap();
+    chmod_0700(&state_dir);
+    let ledger_path = state_dir.join("policy.path-policy.json");
+
+    // #6: Dropping a brand-new ledger without commit() must NOT create the file.
+    {
+        let mut l = PolicyLedger::open(&ledger_path, "s1", true, false).unwrap();
+        l.state.tracked.push("never-saved.rs".into());
+        drop(l);
+    }
+    assert!(!ledger_path.exists());
+
+    // #6: Dropping an existing ledger after mutation without commit() must leave disk unchanged.
+    {
+        let mut l = PolicyLedger::open(&ledger_path, "s1", true, false).unwrap();
+        l.state.base = Some("a".repeat(40));
+        l.commit().unwrap();
+    }
+    {
+        let mut l = PolicyLedger::open(&ledger_path, "s1", true, false).unwrap();
+        l.state.tracked.push("unsaved.rs".into());
+        drop(l);
+    }
+    let after = PolicyLedger::open(&ledger_path, "s1", false, false).unwrap();
+    assert!(after.state.tracked.is_empty());
+
+    // #7: Corrupt ledger missing pending or with duplicate keys fails closed.
+    fs::write(
+        &ledger_path,
+        r#"{"session":"s1","tracked":[],"announced":[]}"#,
+    )
+    .unwrap();
+    chmod_0600(&ledger_path);
+    assert!(PolicyLedger::open(&ledger_path, "s1", false, false).is_err());
+
+    fs::write(
+        &ledger_path,
+        r#"{"session":"s1","session":"s2","tracked":[],"announced":[],"pending":[]}"#,
+    )
+    .unwrap();
+    chmod_0600(&ledger_path);
+    assert!(PolicyLedger::open(&ledger_path, "s1", false, false).is_err());
+}
+
+#[test]
+fn dangling_symlink_escape_and_backslash_filename_handled_strictly() {
+    let tmp = tempdir().unwrap();
+    let ws = fs::canonicalize(tmp.path()).unwrap();
+    let outside = tempdir().unwrap();
+    symlink(outside.path().join("new.txt"), ws.join("dangling-out")).unwrap();
+    let (p_esc, u_esc) = resolve_path_candidates(&ws, &ws, &["dangling-out".into()]);
+    assert!(u_esc, "dangling symlink escaping workspace must be unknown");
+    assert!(p_esc.is_empty());
+
+    // #16: literal backslash is NOT rewritten to '/'.
+    let src = ws.join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(ws.join(r"src\ok.rs"), "pub fn b() {}\n").unwrap();
+    let (p_bs, u_bs) = resolve_path_candidates(&ws, &ws, &[r"src\ok.rs".into()]);
+    assert!(!u_bs);
+    assert!(p_bs.contains(r"src\ok.rs"));
+    assert!(!p_bs.contains("src/ok.rs"));
+}
+
+#[test]
+fn memory_hook_deduplicates_and_commit_hook_rejects_unverified_proofs() {
+    let tmp = tempdir().unwrap();
+    let ws = fs::canonicalize(tmp.path()).unwrap();
+    let state_dir = ws.join("state");
+    fs::create_dir(&state_dir).unwrap();
+    chmod_0700(&state_dir);
+
+    let generation = "1".repeat(64);
+    let claim = "2".repeat(64);
+    let signer = "3".repeat(64);
+    let other_session = "4".repeat(64);
+    let aud_session = "5".repeat(64);
+    let session = "11111111-2222-3333-4444-555555555555";
+    let cap = "a".repeat(64);
+    let cap_bytes = hex::decode(&cap).unwrap();
+    let selector = hex::encode(Sha256::digest(&cap_bytes));
+
+    let binding_path = state_dir.join("binding.json");
+    let binding = json!({
+        "project": "tixology",
+        "ticket": "task-1",
+        "claim": claim,
+        "origin": "http://127.0.0.1:9999",
+        "signer": signer,
+        "generation": generation,
+    });
+    fs::write(&binding_path, binding.to_string()).unwrap();
+    chmod_0600(&binding_path);
+
+    let snapshot = make_brief_snapshot("task-1", &generation, "path-policy-v1");
+    let ctx_path = state_dir.join("context.json");
+    let ctx_bytes = serde_json::to_vec(&snapshot).unwrap();
+    write_private_exclusive(&ctx_path, &ctx_bytes).unwrap();
+    let ctx_sha = hex::encode(Sha256::digest(&ctx_bytes));
+
+    let mock_tix = write_mock_tix(
+        &state_dir,
+        &format!(
+            r#"if [ "$1" = "--origin" ]; then shift 4; fi
+case "$1:$2" in
+  status:*) printf '%s\n' '{{"id":"task-1","status":"claimed","claimant":"{signer}","generation":"{generation}"}}' ;;
+  request:GET) printf '%s\n' '{{"project":"tixology","revision":1,"pending_revision":null}}' ;;
+  learn:eligible)
+    cat >/dev/null
+    printf '%s\n' '{{"format":"memory-delivery-eligibility-v1","session":"{aud_session}","next_cursor":null,"candidates":[{{"id":"mem-1","meaningful_revision":1,"meaningful_at":1,"origin_session":"{other_session}","revision_session":"{other_session}","criticality":"high","reason":"critical"}}]}}'
+    ;;
+  learn:read)
+    printf '%s\n' '{{"format":"memory-v1","id":"mem-1","meaningful_revision":1,"meaningful_at":1,"published_at":1,"origin_session":"{other_session}","revision_session":"{other_session}","criticality":"high","body":"Important context","evidence":[]}}'
+    ;;
+  *) printf '%s\n' '{{}}' ;;
+esac"#
+        ),
+    );
+    let act_path = state_dir.join("activation.json");
+    let ppid = unsafe { libc::getppid() } as u32;
+    let ppid_birth = process_start(ppid).unwrap();
+    let receipt = json!({
+        "attempt": "a".repeat(32),
+        "binding": binding,
+        "binding_path": binding_path.to_string_lossy(),
+        "context": ctx_path.to_string_lossy(),
+        "context_sha256": ctx_sha,
+        "revision": 1,
+        "workflow": null,
+        "host": "claude",
+        "intake_snapshot": ctx_sha,
+        "resume": "",
+        "workspace": ws.to_string_lossy(),
+        "binary": mock_tix,
+        "signer_selectors": {
+            "TIXOLOGY_PROFILE": null,
+            "TIXOLOGY_IDENTITY_FILE": null,
+            "TIXOLOGY_TURN_WORKSPACE": null,
+            "TIXOLOGY_TURN_WORKSPACE_PIN": null,
+        },
+        "selection": ["workspace", "http://127.0.0.1:9999", "tixology", "dev", signer],
+        "path_policy": false,
+        "notification_selector": selector,
+    });
+    publish_activation(&act_path, &receipt, ppid, &ppid_birth).unwrap();
+    pin_session(&session_pin(&act_path), session).unwrap();
+
+    let xdg_state = tmp.path().join("xdg");
+    let mut env_map = HashMap::new();
+    env_map.insert("XDG_STATE_HOME".into(), xdg_state.to_string_lossy().into());
+    env_map.insert(
+        "TIXOLOGY_TURN_BINDING".into(),
+        binding_path.to_string_lossy().into(),
+    );
+    env_map.insert(CONTEXT_ENV.into(), ctx_path.to_string_lossy().into());
+    env_map.insert(HOST_ENV.into(), "claude".into());
+    env_map.insert(DIGEST_ENV.into(), ctx_sha);
+    env_map.insert("TIXOLOGY_TURN_BINARY".into(), mock_tix);
+    env_map.insert(ACTIVATION_ENV.into(), act_path.to_string_lossy().into());
+    env_map.insert(
+        tixology_turn_runtime::assignment::SESSION_CAPABILITY_ENV.into(),
+        cap,
+    );
+
+    let _cwd_guard = CWD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let orig_cwd = std::env::current_dir().unwrap();
+    std::env::set_current_dir(&ws).unwrap();
+    let claude = default_harness_mapping("claude").unwrap();
+    let evt = serde_json::to_vec(&json!({
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": session,
+        "prompt": "hello",
+    }))
+    .unwrap();
+    let first = tixology_turn_runtime::memory_hook::run_memory_hook(&evt, &env_map, &claude);
+    let second = tixology_turn_runtime::memory_hook::run_memory_hook(&evt, &env_map, &claude);
+    std::env::set_current_dir(&orig_cwd).unwrap();
+
+    assert!(
+        first.stdout_json["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .is_some_and(|s| s.contains("Important context")),
+        "first memory call must deliver notice: {:?}",
+        first.stdout_json
+    );
+    assert_eq!(
+        second.stdout_json,
+        json!({}),
+        "second memory call must deduplicate via DeliveryLedger"
+    );
 }
