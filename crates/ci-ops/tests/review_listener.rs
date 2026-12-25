@@ -1,0 +1,1272 @@
+//! Conformance and failure-mode tests for the unified `PluginReviewDriverHost`
+//! running directly on `tixology_ci_ops::driver::tick`.
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
+use tixology_ci_ops::{
+    CiOpsError, CiResult, ci_lock,
+    driver::{self, HostContext},
+    process::{ProcessOutput, now_unix_ms, sha256_hex},
+    review::{
+        CiServerClient, LocalProcessReviewRunner, PluginReviewDriverHost, PluginReviewDriverParams,
+        ReviewCommandRunner, ReviewConfigOverrides, render_review_prompt,
+        resolve_review_listener_config,
+    },
+};
+use tixology_config_core::model::CentralConfig;
+use tixology_identity::{
+    evidence::checks::{ReviewFindingSeverity, Verdict, verify_review_record},
+    public_key,
+};
+use tixology_plugin_sdk::{
+    CloudPlugin, CommandSpec, ExecReceipt, HarnessEventMapping, HarnessPlugin, HealthState,
+    HealthStatus, HookBundle, LaunchPlan, PlacementRequest, PlacementSpec, PluginConfig,
+    PluginError, PluginKind, PluginManifest, PluginPlatform, PreflightCheck, PreflightContext,
+    PreflightReport, SandboxHandle, SandboxPlugin, SandboxSpec, SecretReadiness, SecretRef,
+    TixPlugin, TurnLaunchSpec,
+};
+
+const AUTHOR_NPUB: &str = "npub1ccz8l9zpa47k6vz9gphftsrumpw80rjt3nhnefat4symjhrsnmjs38mnyd";
+const REVIEWER_NPUB: &str = "npub10xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqpkge6d";
+
+fn listener_npub() -> String {
+    REVIEWER_NPUB.to_owned()
+}
+
+fn reviewer_secret() -> String {
+    // Corresponds to REVIEWER_NPUB (`79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798`).
+    format!("{:064x}", 1)
+}
+
+fn issuer_secret() -> String {
+    format!("{:064x}", 2)
+}
+
+fn make_manifest(id: &str, kind: PluginKind, version: &str) -> PluginManifest {
+    serde_json::from_value(json!({
+        "schema_version": 1,
+        "id": id,
+        "kind": kind,
+        "version": version,
+        "display_name": id,
+        "description": "test plugin",
+        "platforms": ["macos", "linux"],
+        "capabilities": ["test"],
+        "entrypoint": {
+            "crate": "test",
+            "symbol": "register_test",
+            "execution_mode": "in_process"
+        },
+        "permissions": {
+            "filesystem": "workspace_read",
+            "network": "none",
+            "process_exec": true,
+            "env_read": [],
+            "secret_scopes": ["secret://clouds/gcp/"]
+        },
+        "config": {
+            "section": format!("plugins.settings.{id}"),
+            "required_keys": [],
+            "optional_keys": [],
+            "secret_refs": [],
+            "schema_path": "schema.json"
+        },
+        "lifecycle": {
+            "preflight_timeout_seconds": 10,
+            "shutdown_timeout_seconds": 5,
+            "supports_replay_idempotency": true,
+            "supports_health_check": true
+        }
+    }))
+    .unwrap()
+}
+
+struct StubHarness {
+    manifest: PluginManifest,
+    executable: String,
+    mapping: HarnessEventMapping,
+    preflight_calls: Cell<usize>,
+    launch_calls: Cell<usize>,
+}
+
+impl StubHarness {
+    fn new(id: &str, version: &str, executable: &str) -> Self {
+        let mut raw: Value = serde_json::from_str(include_str!(
+            "../../../schemas/harness-mappings/v1/claude.json"
+        ))
+        .unwrap();
+        raw["harness_id"] = json!(id);
+        raw["display_name"] = json!(id);
+        raw["executable"] = json!(executable);
+        let mapping: HarnessEventMapping = serde_json::from_value(raw).unwrap();
+        Self {
+            manifest: make_manifest(id, PluginKind::Harness, version),
+            executable: executable.to_owned(),
+            mapping,
+            preflight_calls: Cell::new(0),
+            launch_calls: Cell::new(0),
+        }
+    }
+}
+
+impl TixPlugin for StubHarness {
+    fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+    fn validate_config(&self, _config: &PluginConfig) -> Result<(), PluginError> {
+        Ok(())
+    }
+    fn preflight(&self, ctx: &PreflightContext) -> Result<PreflightReport, PluginError> {
+        self.preflight_calls.set(self.preflight_calls.get() + 1);
+        Ok(PreflightReport {
+            plugin_id: self.manifest.id.clone(),
+            ready: true,
+            revision: ctx.expected_revision,
+            checks: vec![PreflightCheck {
+                name: "stub.ready".into(),
+                passed: true,
+                message: "ready".into(),
+            }],
+        })
+    }
+    fn health(&self) -> HealthStatus {
+        HealthStatus {
+            state: HealthState::Healthy,
+            message: "ok".into(),
+            active_handles: 0,
+            revision: 1,
+        }
+    }
+    fn shutdown(&mut self) -> Result<(), PluginError> {
+        Ok(())
+    }
+}
+
+impl HarnessPlugin for StubHarness {
+    fn event_mapping(&self) -> &HarnessEventMapping {
+        &self.mapping
+    }
+    fn render_hook_config(&self, _config: &PluginConfig) -> Result<HookBundle, PluginError> {
+        Ok(HookBundle {
+            format: "json".into(),
+            files: BTreeMap::new(),
+            digest_sha256: "0".repeat(64),
+        })
+    }
+    fn launch_command(&self, spec: &TurnLaunchSpec) -> Result<LaunchPlan, PluginError> {
+        self.launch_calls.set(self.launch_calls.get() + 1);
+        let mut args = spec.args.clone();
+        if !args.iter().any(|a| a == "--model") {
+            args.push("--model".into());
+            args.push(spec.model.clone());
+        }
+        Ok(LaunchPlan {
+            delivery_id: spec.delivery_id.clone(),
+            executable: self.executable.clone(),
+            args,
+            env_refs: BTreeMap::new(),
+            replayed: false,
+            digest_sha256: sha256_hex(format!("{}:{:?}", self.executable, spec.args).as_bytes()),
+        })
+    }
+}
+
+struct StubSandbox {
+    manifest: PluginManifest,
+    prepared: usize,
+    execs: usize,
+    torndown: usize,
+}
+
+impl StubSandbox {
+    fn new(id: &str) -> Self {
+        Self {
+            manifest: make_manifest(id, PluginKind::Sandbox, "1.0.0"),
+            prepared: 0,
+            execs: 0,
+            torndown: 0,
+        }
+    }
+}
+
+impl TixPlugin for StubSandbox {
+    fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+    fn validate_config(&self, _config: &PluginConfig) -> Result<(), PluginError> {
+        Ok(())
+    }
+    fn preflight(&self, ctx: &PreflightContext) -> Result<PreflightReport, PluginError> {
+        Ok(PreflightReport {
+            plugin_id: self.manifest.id.clone(),
+            ready: true,
+            revision: ctx.expected_revision,
+            checks: Vec::new(),
+        })
+    }
+    fn health(&self) -> HealthStatus {
+        HealthStatus {
+            state: HealthState::Healthy,
+            message: "ok".into(),
+            active_handles: 0,
+            revision: 1,
+        }
+    }
+    fn shutdown(&mut self) -> Result<(), PluginError> {
+        Ok(())
+    }
+}
+
+impl SandboxPlugin for StubSandbox {
+    fn prepare(&mut self, spec: &SandboxSpec) -> Result<SandboxHandle, PluginError> {
+        self.prepared += 1;
+        Ok(SandboxHandle {
+            handle_id: format!("sb-handle-{}", self.prepared),
+            operation_id: spec.operation_id.clone(),
+            plugin_id: self.manifest.id.clone(),
+            revision: spec.revision,
+            replayed: false,
+        })
+    }
+    fn exec(
+        &mut self,
+        _handle: &SandboxHandle,
+        cmd: &CommandSpec,
+    ) -> Result<ExecReceipt, PluginError> {
+        self.execs += 1;
+        Ok(ExecReceipt {
+            command_id: cmd.command_id.clone(),
+            exit_code: 0,
+            stdout_digest: "a".repeat(64),
+            stderr_digest: "b".repeat(64),
+            replayed: false,
+        })
+    }
+    fn teardown(&mut self, _handle: &SandboxHandle) -> Result<(), PluginError> {
+        self.torndown += 1;
+        Ok(())
+    }
+}
+
+struct StubCloud {
+    manifest: PluginManifest,
+}
+
+impl StubCloud {
+    fn new(id: &str) -> Self {
+        Self {
+            manifest: make_manifest(id, PluginKind::Cloud, "1.0.0"),
+        }
+    }
+}
+
+impl TixPlugin for StubCloud {
+    fn manifest(&self) -> &PluginManifest {
+        &self.manifest
+    }
+    fn validate_config(&self, _config: &PluginConfig) -> Result<(), PluginError> {
+        Ok(())
+    }
+    fn preflight(&self, ctx: &PreflightContext) -> Result<PreflightReport, PluginError> {
+        Ok(PreflightReport {
+            plugin_id: self.manifest.id.clone(),
+            ready: true,
+            revision: ctx.expected_revision,
+            checks: Vec::new(),
+        })
+    }
+    fn health(&self) -> HealthStatus {
+        HealthStatus {
+            state: HealthState::Healthy,
+            message: "ok".into(),
+            active_handles: 0,
+            revision: 1,
+        }
+    }
+    fn shutdown(&mut self) -> Result<(), PluginError> {
+        Ok(())
+    }
+}
+
+impl CloudPlugin for StubCloud {
+    fn resolve_placement(&self, req: &PlacementRequest) -> Result<PlacementSpec, PluginError> {
+        Ok(PlacementSpec {
+            request_id: req.request_id.clone(),
+            provider_id: "gcp-runner-1".into(),
+            placement: req.target_placement.clone(),
+            region: "us-central1".into(),
+            endpoint: "https://gcp.example/review".into(),
+            config_digest: "9".repeat(64),
+            replayed: false,
+        })
+    }
+    fn check_secret_refs(&self, refs: &[SecretRef]) -> Result<SecretReadiness, PluginError> {
+        Ok(SecretReadiness {
+            ready: true,
+            present: refs.iter().map(|r| r.as_str().to_owned()).collect(),
+            missing: Vec::new(),
+        })
+    }
+}
+
+struct MemoryServer {
+    offer: Option<Value>,
+    ready_calls: usize,
+    claim_calls: usize,
+    logs: RefCell<Vec<Value>>,
+    receipts: Vec<Value>,
+    fail_submit_once: bool,
+}
+
+impl MemoryServer {
+    fn new(offer: Value) -> Self {
+        Self {
+            offer: Some(offer),
+            ready_calls: 0,
+            claim_calls: 0,
+            logs: RefCell::new(Vec::new()),
+            receipts: Vec::new(),
+            fail_submit_once: false,
+        }
+    }
+
+    fn decoded_logs(&self) -> String {
+        let mut out = Vec::new();
+        for row in self.logs.borrow().iter() {
+            if row["action"] == "append" {
+                let bytes = STANDARD.decode(row["data"].as_str().unwrap()).unwrap();
+                out.extend_from_slice(&bytes);
+            }
+        }
+        String::from_utf8(out).unwrap()
+    }
+}
+
+impl CiServerClient for MemoryServer {
+    fn ready(&mut self, _listener: &str, _generation: i64) -> CiResult<Value> {
+        self.ready_calls += 1;
+        Ok(self
+            .offer
+            .clone()
+            .unwrap_or_else(|| json!({ "assignment": null })))
+    }
+    fn claim(&mut self, signed: &Value) -> CiResult<Value> {
+        self.claim_calls += 1;
+        Ok(json!({ "assignment": signed["assignment"] }))
+    }
+    fn update_state(&mut self, _run_id: &str, _generation: i64, _state: &str) -> CiResult<()> {
+        Ok(())
+    }
+    fn post_log(&self, body: &Value) -> CiResult<Value> {
+        self.logs.borrow_mut().push(body.clone());
+        if body["action"] == "finish" {
+            Ok(json!({
+                "archive": {
+                    "manifest": format!("v1/{}", "a".repeat(64)),
+                    "sha256": "a".repeat(64),
+                    "complete": true
+                },
+                "archive_key_version": 1,
+                "error_tail": [],
+                "truncated": false
+            }))
+        } else {
+            let next = body["position"].as_u64().unwrap_or(0) + 1;
+            Ok(json!({ "next_position": next }))
+        }
+    }
+    fn submit_receipt(&mut self, receipt: &Value) -> CiResult<Value> {
+        if self.fail_submit_once {
+            self.fail_submit_once = false;
+            return Err(CiOpsError::retryable(
+                "disconnected",
+                "simulated submit disconnect",
+            ));
+        }
+        let outcome = {
+            let env: Value = serde_json::from_str(receipt["envelope"].as_str().unwrap()).unwrap();
+            let payload = STANDARD.decode(env["payload"].as_str().unwrap()).unwrap();
+            let stmt: Value = serde_json::from_slice(&payload).unwrap();
+            stmt["predicate"]["result_code"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        self.receipts.push(receipt.clone());
+        self.offer = None;
+        Ok(json!({
+            "run_id": receipt["run_id"],
+            "outcome": outcome,
+        }))
+    }
+    fn dispatch_status(&self, _ticket: &str, _request_id: &str) -> CiResult<Value> {
+        Ok(json!({
+            "state": "running",
+            "checks": [{
+                "run_id": "1".repeat(64),
+                "state": "running"
+            }]
+        }))
+    }
+}
+
+struct CannedRunner {
+    output: ProcessOutput,
+}
+
+impl ReviewCommandRunner for CannedRunner {
+    fn run(
+        &self,
+        _plan: &LaunchPlan,
+        _workspace: &Path,
+        _stdin: &[u8],
+        _timeout: Duration,
+        _cancelled: &mut dyn FnMut() -> bool,
+    ) -> CiResult<ProcessOutput> {
+        Ok(self.output.clone())
+    }
+
+    fn run_in_sandbox(
+        &self,
+        _handle: &SandboxHandle,
+        _plan: &LaunchPlan,
+        _workspace: &Path,
+        _stdin: &[u8],
+        _timeout: Duration,
+        _cancelled: &mut dyn FnMut() -> bool,
+    ) -> CiResult<ProcessOutput> {
+        Ok(self.output.clone())
+    }
+
+    fn run_in_cloud(
+        &self,
+        _placement: &PlacementSpec,
+        _plan: &LaunchPlan,
+        _workspace: &Path,
+        _stdin: &[u8],
+        _timeout: Duration,
+        _cancelled: &mut dyn FnMut() -> bool,
+    ) -> CiResult<ProcessOutput> {
+        Ok(self.output.clone())
+    }
+}
+
+fn preflight_ctx(plugin_id: &str, kind: PluginKind, version: &str) -> PreflightContext {
+    let m = make_manifest(plugin_id, kind, version);
+    let mut secret_refs = BTreeMap::new();
+    let mut available_secrets = BTreeSet::new();
+    if kind == PluginKind::Cloud {
+        secret_refs.insert("secret_ref".into(), "secret://clouds/gcp/default".into());
+        available_secrets.insert("secret://clouds/gcp/default".into());
+    }
+    let config = PluginConfig {
+        plugin_id: m.id.clone(),
+        revision: 1,
+        values: serde_json::Map::new(),
+        secret_refs,
+        granted_permissions: m.permissions.clone(),
+    };
+    PreflightContext {
+        plugin_id: m.id,
+        platform: if cfg!(target_os = "macos") {
+            PluginPlatform::Macos
+        } else {
+            PluginPlatform::Linux
+        },
+        expected_revision: 1,
+        available_secrets,
+        granted_permissions: m.permissions,
+        config,
+    }
+}
+
+fn build_offer(
+    harness: &str,
+    model: &str,
+    harness_version: &str,
+    diff: &[u8],
+    instructions: &str,
+    metadata: &Value,
+    issued_ms: i64,
+) -> (HostContext, Value) {
+    let prompt = render_review_prompt(instructions, diff, metadata).unwrap();
+    let request = json!({
+        "version": 1,
+        "state": "ready_for_ci",
+        "project": "tixology",
+        "ticket": "task-13",
+        "revision": 1,
+        "repository": "Epiphytic/tixology",
+        "head": "a".repeat(40),
+        "tree": "c".repeat(40),
+        "request_id": "req-13",
+        "plan_sha256": "d".repeat(64),
+        "policy_sha256": "e".repeat(64),
+        "checks": [{
+            "kind": "pr_review",
+            "check_id": "review",
+            "version": "1",
+            "pr": 13,
+            "base": "b".repeat(40),
+            "diff_sha256": sha256_hex(diff),
+            "author": AUTHOR_NPUB,
+            "reviewer": listener_npub(),
+            "harness": harness,
+            "model": model,
+            "harness_version": harness_version,
+            "prompt_sha256": sha256_hex(prompt.as_bytes()),
+        }]
+    });
+    let req_sha = ci_lock::digest(&request).unwrap();
+    let img = format!("sha256:{}", "3".repeat(64));
+    let offer = json!({
+        "attempt": 1,
+        "request": request,
+        "execution_sha256": "f".repeat(64),
+        "execution": {
+            "approval": "7".repeat(64),
+            "devcontainer": {
+                "repository": "example/image",
+                "commit": "d".repeat(40),
+                "version": "1",
+                "platform": "fixture",
+            },
+            "image": img,
+            "error_tail_limit": 10,
+        },
+        "assignment": {
+            "listener": "review-slot-1",
+            "actor": listener_npub(),
+            "audience": "aud",
+            "generation": 1,
+            "sequence": 1,
+            "run": "1".repeat(64),
+            "binding": {
+                "project": "tixology",
+                "policy_sha256": "e".repeat(64),
+                "check": "review",
+                "platform": "fixture",
+                "image": img,
+            },
+            "request_sha256": req_sha,
+            "issued_at": issued_ms,
+            "expires_at": issued_ms + 120_000,
+        }
+    });
+    let ctx = HostContext {
+        listener: "review-slot-1".into(),
+        generation: 1,
+        actor: listener_npub(),
+        audience: "aud".into(),
+        project: "tixology".into(),
+        review_enabled: true,
+    };
+    (ctx, offer)
+}
+
+fn private_dir(tmp: &tempfile::TempDir, name: &str) -> PathBuf {
+    let p = tmp.path().join(name);
+    fs::create_dir_all(&p).unwrap();
+    fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
+    p
+}
+
+#[test]
+fn review_listener_happy_path_swap_deterministic_signing_and_replay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = private_dir(&tmp, "state");
+    let ws = private_dir(&tmp, "ws");
+    let diff = b"diff --git a/a.rs b/a.rs\n+pub fn ok() {}\n";
+    let instructions = "Review this change carefully.";
+    let meta = json!({"pr": 13});
+    let now_ms = now_unix_ms();
+    let fixed_ts = (now_ms / 1000, now_ms / 1000 + 2);
+
+    // 1. Central config drives claude auto mode locally.
+    let mut cfg = CentralConfig::default();
+    cfg.listeners.review.harness = "claude".into();
+    cfg.listeners.review.mode = "auto".into();
+    cfg.listeners.review.placement = "local".into();
+    cfg.listeners.review.model = Some("opus".into());
+    cfg.listeners.review.args = vec!["--permission-mode".into(), "auto".into()];
+    let resolved = resolve_review_listener_config(&cfg, &ReviewConfigOverrides::default()).unwrap();
+    let harness = StubHarness::new("claude", "2.1.0", "claude");
+    let (ctx, offer) = build_offer(
+        "claude",
+        "opus",
+        "2.1.0",
+        diff,
+        instructions,
+        &meta,
+        now_ms - 5_000,
+    );
+    let mut server = MemoryServer::new(offer.clone());
+    let runner = CannedRunner {
+        output: ProcessOutput {
+            status: 0,
+            stdout: serde_json::to_vec(&json!({
+                "verdict": "approved",
+                "summary": "Clean change with one advisory note",
+                "findings": [{
+                    "severity": "advisory",
+                    "file": "crates/ci-ops/src/review.rs",
+                    "line": 10,
+                    "message": "Consider adding a doc example"
+                }]
+            }))
+            .unwrap(),
+            stderr: b"token=TOP_SECRET_CANARY_999\n".to_vec(),
+            timed_out: false,
+            cancelled: false,
+            truncated: false,
+        },
+    };
+    let host = PluginReviewDriverHost::new(PluginReviewDriverParams {
+        ctx,
+        resolved,
+        harness: &harness,
+        harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "2.1.0"),
+        cloud: None,
+        sandbox: None,
+        server: &mut server,
+        runner: &runner,
+        workspace_path: ws.clone(),
+        diff_bytes: diff.to_vec(),
+        instructions: instructions.into(),
+        prompt_metadata: meta.clone(),
+        redaction_literals: vec![b"TOP_SECRET_CANARY_999".to_vec()],
+        timeout: Duration::from_secs(5),
+        issuer_secret_hex: issuer_secret(),
+        listener_secret_hex: reviewer_secret(),
+        fixed_timestamps: Some(fixed_ts),
+    })
+    .unwrap();
+    let mut host = host;
+    let res = driver::tick(&state, &mut host, false).unwrap().unwrap();
+    assert_eq!(res["outcome"], "passed");
+    assert_eq!(harness.preflight_calls.get(), 1);
+    assert_eq!(harness.launch_calls.get(), 1);
+    let art1 = host.take_artifacts().unwrap();
+    let pubkey = public_key(&reviewer_secret()).unwrap();
+    let verified1 = verify_review_record(art1.signed_review_envelope.as_bytes(), &pubkey).unwrap();
+    assert_eq!(verified1.record().verdict, Verdict::Approved);
+    assert_eq!(verified1.record().invocation.plugin_id, "claude");
+    assert_eq!(verified1.record().invocation.placement, "local");
+    assert_eq!(verified1.record().invocation.mode, "auto");
+    // No-op when queue is empty.
+    assert!(driver::tick(&state, &mut host, false).unwrap().is_none());
+    drop(host);
+    let logs = server.decoded_logs();
+    assert!(logs.contains("[REDACTED]"));
+    assert!(!logs.contains("TOP_SECRET_CANARY_999"));
+    assert!(!state.join("attempt.json").exists());
+
+    // Replay deterministic signing: re-running same inputs yields byte-identical envelopes.
+    let mut server_dup = MemoryServer::new(offer.clone());
+    let resolved_dup =
+        resolve_review_listener_config(&cfg, &ReviewConfigOverrides::default()).unwrap();
+    let (ctx_dup, _) = build_offer(
+        "claude",
+        "opus",
+        "2.1.0",
+        diff,
+        instructions,
+        &meta,
+        now_ms - 5_000,
+    );
+    let mut host_dup = PluginReviewDriverHost::new(PluginReviewDriverParams {
+        ctx: ctx_dup,
+        resolved: resolved_dup,
+        harness: &harness,
+        harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "2.1.0"),
+        cloud: None,
+        sandbox: None,
+        server: &mut server_dup,
+        runner: &runner,
+        workspace_path: ws.clone(),
+        diff_bytes: diff.to_vec(),
+        instructions: instructions.into(),
+        prompt_metadata: meta.clone(),
+        redaction_literals: vec![b"TOP_SECRET_CANARY_999".to_vec()],
+        timeout: Duration::from_secs(5),
+        issuer_secret_hex: issuer_secret(),
+        listener_secret_hex: reviewer_secret(),
+        fixed_timestamps: Some(fixed_ts),
+    })
+    .unwrap();
+    driver::tick(&state, &mut host_dup, false).unwrap().unwrap();
+    let art2 = host_dup.take_artifacts().unwrap();
+    assert_eq!(art1.signed_review_envelope, art2.signed_review_envelope);
+    assert_eq!(art1.receipt_envelope, art2.receipt_envelope);
+    assert_eq!(art1.record_sha256, art2.record_sha256);
+
+    // 2. Plugin swappability: switch to agy purely via config + sandbox placement.
+    let mut agy_cfg = CentralConfig::default();
+    agy_cfg.listeners.review.harness = "agy".into();
+    agy_cfg.listeners.review.mode = "auto".into();
+    agy_cfg.listeners.review.placement = "devcontainer".into();
+    agy_cfg.listeners.review.model = Some("neon".into());
+    agy_cfg.listeners.review.args = Vec::new();
+    let agy_resolved =
+        resolve_review_listener_config(&agy_cfg, &ReviewConfigOverrides::default()).unwrap();
+    let agy = StubHarness::new("agy", "1.6.4", "agy");
+    let mut sandbox = StubSandbox::new("devcontainer");
+    let (agy_ctx, agy_offer) = build_offer(
+        "agy",
+        "neon",
+        "1.6.4",
+        diff,
+        instructions,
+        &meta,
+        now_ms - 5_000,
+    );
+    let mut agy_server = MemoryServer::new(agy_offer);
+    let agy_runner = CannedRunner {
+        output: ProcessOutput {
+            status: 0,
+            stdout: serde_json::to_vec(&json!({
+                "verdict": "changes_requested",
+                "summary": "Found one blocking defect",
+                "findings": [
+                    {
+                        "severity": "advisory",
+                        "file": "b.rs",
+                        "line": 5,
+                        "message": "Rename variable"
+                    },
+                    {
+                        "severity": "blocking",
+                        "file": "a.rs",
+                        "line": 2,
+                        "message": "Missing bounds check"
+                    }
+                ]
+            }))
+            .unwrap(),
+            stderr: Vec::new(),
+            timed_out: false,
+            cancelled: false,
+            truncated: false,
+        },
+    };
+    let mut agy_host = PluginReviewDriverHost::new(PluginReviewDriverParams {
+        ctx: agy_ctx,
+        resolved: agy_resolved,
+        harness: &agy,
+        harness_preflight_ctx: preflight_ctx("agy", PluginKind::Harness, "1.6.4"),
+        cloud: None,
+        sandbox: Some((
+            &mut sandbox,
+            preflight_ctx("devcontainer", PluginKind::Sandbox, "1.0.0"),
+        )),
+        server: &mut agy_server,
+        runner: &agy_runner,
+        workspace_path: ws.clone(),
+        diff_bytes: diff.to_vec(),
+        instructions: instructions.into(),
+        prompt_metadata: meta.clone(),
+        redaction_literals: Vec::new(),
+        timeout: Duration::from_secs(5),
+        issuer_secret_hex: issuer_secret(),
+        listener_secret_hex: reviewer_secret(),
+        fixed_timestamps: Some(fixed_ts),
+    })
+    .unwrap();
+    let agy_res = driver::tick(&state, &mut agy_host, false).unwrap().unwrap();
+    assert_eq!(agy_res["outcome"], "failed");
+    let agy_art = agy_host.take_artifacts().unwrap();
+    assert_eq!(agy_art.review_record.verdict, Verdict::ChangesRequested);
+    assert_eq!(agy_art.review_record.invocation.plugin_id, "agy");
+    assert_eq!(agy_art.review_record.invocation.placement, "devcontainer");
+    assert_eq!(
+        agy_art
+            .review_record
+            .invocation
+            .placement_plugin_id
+            .as_deref(),
+        Some("devcontainer")
+    );
+    assert_eq!(
+        agy_art.review_record.findings[0].severity,
+        ReviewFindingSeverity::Blocking
+    );
+    assert_eq!(
+        agy_art.review_record.findings[1].severity,
+        ReviewFindingSeverity::Advisory
+    );
+    assert_eq!(sandbox.prepared, 1);
+    assert_eq!(sandbox.execs, 1);
+    assert_eq!(sandbox.torndown, 1);
+
+    // 3. Cloud placement (gcp) injects CloudPlugin metadata deterministically.
+    let mut gcp_cfg = CentralConfig::default();
+    gcp_cfg.listeners.review.harness = "codex".into();
+    gcp_cfg.listeners.review.placement = "gcp".into();
+    gcp_cfg.listeners.review.model = Some("gpt-5".into());
+    let gcp_resolved =
+        resolve_review_listener_config(&gcp_cfg, &ReviewConfigOverrides::default()).unwrap();
+    let codex = StubHarness::new("codex", "0.50.0", "codex");
+    let cloud = StubCloud::new("gcp");
+    let (gcp_ctx, gcp_offer) = build_offer(
+        "codex",
+        "gpt-5",
+        "0.50.0",
+        diff,
+        instructions,
+        &meta,
+        now_ms - 5_000,
+    );
+    let mut gcp_server = MemoryServer::new(gcp_offer);
+    let mut gcp_host = PluginReviewDriverHost::new(PluginReviewDriverParams {
+        ctx: gcp_ctx,
+        resolved: gcp_resolved,
+        harness: &codex,
+        harness_preflight_ctx: preflight_ctx("codex", PluginKind::Harness, "0.50.0"),
+        cloud: Some((&cloud, preflight_ctx("gcp", PluginKind::Cloud, "1.0.0"))),
+        sandbox: None,
+        server: &mut gcp_server,
+        runner: &runner,
+        workspace_path: ws.clone(),
+        diff_bytes: diff.to_vec(),
+        instructions: instructions.into(),
+        prompt_metadata: meta.clone(),
+        redaction_literals: Vec::new(),
+        timeout: Duration::from_secs(5),
+        issuer_secret_hex: issuer_secret(),
+        listener_secret_hex: reviewer_secret(),
+        fixed_timestamps: Some(fixed_ts),
+    })
+    .unwrap();
+    let gcp_res = driver::tick(&state, &mut gcp_host, false).unwrap().unwrap();
+    assert_eq!(gcp_res["outcome"], "passed");
+    let gcp_art = gcp_host.take_artifacts().unwrap();
+    assert_eq!(gcp_art.review_record.invocation.placement, "gcp");
+    assert_eq!(
+        gcp_art
+            .review_record
+            .invocation
+            .placement_plugin_id
+            .as_deref(),
+        Some("gcp")
+    );
+    assert_eq!(
+        gcp_art
+            .review_record
+            .invocation
+            .placement_endpoint
+            .as_deref(),
+        Some("https://gcp.example/review")
+    );
+
+    // 4. Crash-recovery replay: submit() disconnect leaves attempt.json; next tick replays receipt without re-running harness.
+    let replay_state = private_dir(&tmp, "replay-state");
+    let replay_harness = StubHarness::new("claude", "2.1.0", "claude");
+    let (r_ctx, r_offer) = build_offer(
+        "claude",
+        "opus",
+        "2.1.0",
+        diff,
+        instructions,
+        &meta,
+        now_ms - 5_000,
+    );
+    let mut r_server = MemoryServer::new(r_offer);
+    r_server.fail_submit_once = true;
+    let r_resolved =
+        resolve_review_listener_config(&cfg, &ReviewConfigOverrides::default()).unwrap();
+    let mut r_host = PluginReviewDriverHost::new(PluginReviewDriverParams {
+        ctx: r_ctx,
+        resolved: r_resolved,
+        harness: &replay_harness,
+        harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "2.1.0"),
+        cloud: None,
+        sandbox: None,
+        server: &mut r_server,
+        runner: &runner,
+        workspace_path: ws,
+        diff_bytes: diff.to_vec(),
+        instructions: instructions.into(),
+        prompt_metadata: meta,
+        redaction_literals: Vec::new(),
+        timeout: Duration::from_secs(5),
+        issuer_secret_hex: issuer_secret(),
+        listener_secret_hex: reviewer_secret(),
+        fixed_timestamps: Some(fixed_ts),
+    })
+    .unwrap();
+    let err = driver::tick(&replay_state, &mut r_host, false).unwrap_err();
+    assert_eq!(err.code, "disconnected");
+    assert!(replay_state.join("attempt.json").exists());
+    assert_eq!(replay_harness.launch_calls.get(), 1);
+    let replayed = driver::tick(&replay_state, &mut r_host, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(replayed["outcome"], "passed");
+    assert_eq!(replay_harness.launch_calls.get(), 1);
+    assert!(!replay_state.join("attempt.json").exists());
+}
+
+#[test]
+fn review_listener_refuses_invalid_config_output_and_kills_timed_out_process_group() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = private_dir(&tmp, "ws");
+    let diff = b"diff --git a/x.rs b/x.rs\n+fn x() {}\n";
+    let instructions = "Check x.";
+    let meta = json!({});
+    let now_ms = now_unix_ms();
+
+    // Disabled listener refuses before ready().
+    let mut disabled = CentralConfig::default();
+    disabled.listeners.review.enabled = false;
+    assert_eq!(
+        resolve_review_listener_config(&disabled, &ReviewConfigOverrides::default())
+            .unwrap_err()
+            .code,
+        "review_disabled"
+    );
+
+    // Disabled plugin or disallowed placement refuses.
+    let mut bad_plugin = CentralConfig::default();
+    bad_plugin.listeners.review.harness = "claude".into();
+    bad_plugin.plugins.enabled.retain(|p| p != "claude");
+    assert_eq!(
+        resolve_review_listener_config(&bad_plugin, &ReviewConfigOverrides::default())
+            .unwrap_err()
+            .code,
+        "plugin_disabled"
+    );
+    let mut bad_place = CentralConfig::default();
+    bad_place.placement.allowed = vec!["local".into()];
+    bad_place.listeners.review.placement = "gcp".into();
+    assert_eq!(
+        resolve_review_listener_config(&bad_place, &ReviewConfigOverrides::default())
+            .unwrap_err()
+            .code,
+        "invalid_config"
+    );
+
+    // Missing sandbox plugin refuses in preflight() before ready().
+    let state_missing = private_dir(&tmp, "missing-sb");
+    let mut sb_cfg = CentralConfig::default();
+    sb_cfg.listeners.review.harness = "claude".into();
+    sb_cfg.listeners.review.placement = "devcontainer".into();
+    let sb_resolved =
+        resolve_review_listener_config(&sb_cfg, &ReviewConfigOverrides::default()).unwrap();
+    let claude = StubHarness::new("claude", "2.1.0", "claude");
+    let (ctx, offer) = build_offer(
+        "claude",
+        "opus",
+        "2.1.0",
+        diff,
+        instructions,
+        &meta,
+        now_ms - 5_000,
+    );
+    let mut srv = MemoryServer::new(offer.clone());
+    let runner = CannedRunner {
+        output: ProcessOutput {
+            status: 0,
+            stdout: b"{}".to_vec(),
+            stderr: Vec::new(),
+            timed_out: false,
+            cancelled: false,
+            truncated: false,
+        },
+    };
+    let mut host = PluginReviewDriverHost::new(PluginReviewDriverParams {
+        ctx,
+        resolved: sb_resolved,
+        harness: &claude,
+        harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "2.1.0"),
+        cloud: None,
+        sandbox: None,
+        server: &mut srv,
+        runner: &runner,
+        workspace_path: ws.clone(),
+        diff_bytes: diff.to_vec(),
+        instructions: instructions.into(),
+        prompt_metadata: meta.clone(),
+        redaction_literals: Vec::new(),
+        timeout: Duration::from_secs(5),
+        issuer_secret_hex: issuer_secret(),
+        listener_secret_hex: reviewer_secret(),
+        fixed_timestamps: None,
+    })
+    .unwrap();
+    assert_eq!(
+        driver::tick(&state_missing, &mut host, false)
+            .unwrap_err()
+            .code,
+        "missing_plugin"
+    );
+    assert_eq!(srv.ready_calls, 0);
+
+    // Mismatched model refuses in qualify() before claim().
+    let state_qual = private_dir(&tmp, "bad-qual");
+    let mut local_cfg = CentralConfig::default();
+    local_cfg.listeners.review.harness = "claude".into();
+    local_cfg.listeners.review.placement = "local".into();
+    local_cfg.listeners.review.model = Some("opus".into());
+    let local_resolved =
+        resolve_review_listener_config(&local_cfg, &ReviewConfigOverrides::default()).unwrap();
+    let (q_ctx, q_offer) = build_offer(
+        "claude",
+        "different-model",
+        "2.1.0",
+        diff,
+        instructions,
+        &meta,
+        now_ms - 5_000,
+    );
+    let mut q_srv = MemoryServer::new(q_offer);
+    let mut q_host = PluginReviewDriverHost::new(PluginReviewDriverParams {
+        ctx: q_ctx,
+        resolved: local_resolved.clone(),
+        harness: &claude,
+        harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "2.1.0"),
+        cloud: None,
+        sandbox: None,
+        server: &mut q_srv,
+        runner: &runner,
+        workspace_path: ws.clone(),
+        diff_bytes: diff.to_vec(),
+        instructions: instructions.into(),
+        prompt_metadata: meta.clone(),
+        redaction_literals: Vec::new(),
+        timeout: Duration::from_secs(5),
+        issuer_secret_hex: issuer_secret(),
+        listener_secret_hex: reviewer_secret(),
+        fixed_timestamps: None,
+    })
+    .unwrap();
+    assert_eq!(
+        driver::tick(&state_qual, &mut q_host, false)
+            .unwrap_err()
+            .code,
+        "refused"
+    );
+    assert_eq!(q_srv.claim_calls, 0);
+
+    // Approved with blocking finding or secret canary fails closed without sealing.
+    for (bad_stdout, expected_code) in [
+        (
+            serde_json::to_vec(&json!({
+                "verdict": "approved",
+                "summary": "should fail",
+                "findings": [{
+                    "severity": "blocking",
+                    "file": "a.rs",
+                    "line": 1,
+                    "message": "fatal bug"
+                }]
+            }))
+            .unwrap(),
+            "refused",
+        ),
+        (
+            serde_json::to_vec(&json!({
+                "verdict": "approved",
+                "summary": "leaked LEAKED_SECRET_42",
+                "findings": []
+            }))
+            .unwrap(),
+            "secret_leak",
+        ),
+    ] {
+        let sdir = private_dir(&tmp, expected_code);
+        let (b_ctx, b_offer) = build_offer(
+            "claude",
+            "opus",
+            "2.1.0",
+            diff,
+            instructions,
+            &meta,
+            now_ms - 5_000,
+        );
+        let mut b_srv = MemoryServer::new(b_offer);
+        let b_runner = CannedRunner {
+            output: ProcessOutput {
+                status: 0,
+                stdout: bad_stdout,
+                stderr: Vec::new(),
+                timed_out: false,
+                cancelled: false,
+                truncated: false,
+            },
+        };
+        let mut b_host = PluginReviewDriverHost::new(PluginReviewDriverParams {
+            ctx: b_ctx,
+            resolved: local_resolved.clone(),
+            harness: &claude,
+            harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "2.1.0"),
+            cloud: None,
+            sandbox: None,
+            server: &mut b_srv,
+            runner: &b_runner,
+            workspace_path: ws.clone(),
+            diff_bytes: diff.to_vec(),
+            instructions: instructions.into(),
+            prompt_metadata: meta.clone(),
+            redaction_literals: vec![b"LEAKED_SECRET_42".to_vec()],
+            timeout: Duration::from_secs(5),
+            issuer_secret_hex: issuer_secret(),
+            listener_secret_hex: reviewer_secret(),
+            fixed_timestamps: None,
+        })
+        .unwrap();
+        let err = driver::tick(&sdir, &mut b_host, false).unwrap_err();
+        assert_eq!(err.code, expected_code);
+        assert!(b_srv.receipts.is_empty());
+    }
+
+    // Runaway subprocess with pipe-holding grandchild hits process-group deadline and yields timeout/execution_failure.
+    let pid_file = tmp.path().join("hang-child.pid");
+    let hang_script = tmp.path().join("hang-reviewer.sh");
+    fs::write(
+        &hang_script,
+        format!(
+            "#!/bin/sh\n(sleep 30) &\necho $! > '{}'\nwait\n",
+            pid_file.to_string_lossy()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&hang_script, fs::Permissions::from_mode(0o755)).unwrap();
+    let hang_harness = StubHarness::new("claude", "2.1.0", &hang_script.to_string_lossy());
+    let hang_state = private_dir(&tmp, "hang-state");
+    let (h_ctx, h_offer) = build_offer(
+        "claude",
+        "opus",
+        "2.1.0",
+        diff,
+        instructions,
+        &meta,
+        now_ms - 5_000,
+    );
+    let mut h_srv = MemoryServer::new(h_offer);
+    let mut h_host = PluginReviewDriverHost::new(PluginReviewDriverParams {
+        ctx: h_ctx,
+        resolved: local_resolved,
+        harness: &hang_harness,
+        harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "2.1.0"),
+        cloud: None,
+        sandbox: None,
+        server: &mut h_srv,
+        runner: &LocalProcessReviewRunner,
+        workspace_path: ws,
+        diff_bytes: diff.to_vec(),
+        instructions: instructions.into(),
+        prompt_metadata: meta,
+        redaction_literals: Vec::new(),
+        timeout: Duration::from_millis(300),
+        issuer_secret_hex: issuer_secret(),
+        listener_secret_hex: reviewer_secret(),
+        fixed_timestamps: None,
+    })
+    .unwrap();
+    let started = Instant::now();
+    let h_res = driver::tick(&hang_state, &mut h_host, false)
+        .unwrap()
+        .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(4));
+    assert_eq!(h_res["outcome"], "timeout");
+    let h_art = h_host.take_artifacts().unwrap();
+    assert_eq!(h_art.review_record.verdict, Verdict::ExecutionFailure);
+    let gc_pid: i32 = fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let mut alive = true;
+    for _ in 0..20 {
+        if unsafe { libc::kill(gc_pid, 0) } != 0 {
+            alive = false;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(!alive, "grandchild pid {gc_pid} leaked after timeout");
+
+    // LocalProcessReviewRunner fails closed on non-local sandbox and cloud placements.
+    let dummy_plan = LaunchPlan {
+        delivery_id: "d1".into(),
+        executable: "echo".into(),
+        args: Vec::new(),
+        env_refs: BTreeMap::new(),
+        replayed: false,
+        digest_sha256: "0".repeat(64),
+    };
+    let dummy_handle = SandboxHandle {
+        handle_id: "h1".into(),
+        operation_id: "op1".into(),
+        plugin_id: "devcontainer".into(),
+        revision: 1,
+        replayed: false,
+    };
+    let dummy_place = PlacementSpec {
+        request_id: "r1".into(),
+        provider_id: "gcp-1".into(),
+        placement: "gcp".into(),
+        region: "us-central1".into(),
+        endpoint: "https://gcp.example".into(),
+        config_digest: "0".repeat(64),
+        replayed: false,
+    };
+    let mut never = || false;
+    assert_eq!(
+        LocalProcessReviewRunner
+            .run_in_sandbox(
+                &dummy_handle,
+                &dummy_plan,
+                tmp.path(),
+                b"",
+                Duration::from_secs(1),
+                &mut never,
+            )
+            .unwrap_err()
+            .code,
+        "unsupported"
+    );
+    assert_eq!(
+        LocalProcessReviewRunner
+            .run_in_cloud(
+                &dummy_place,
+                &dummy_plan,
+                tmp.path(),
+                b"",
+                Duration::from_secs(1),
+                &mut never,
+            )
+            .unwrap_err()
+            .code,
+        "unsupported"
+    );
+
+    // Invalid finding.code characters must be rejected.
+    let bad_code = serde_json::to_vec(&json!({
+        "verdict": "changes_requested",
+        "summary": "bad code",
+        "findings": [{
+            "severity": "blocking",
+            "file": "a.rs",
+            "line": 1,
+            "code": "bad code with spaces!",
+            "message": "desc"
+        }]
+    }))
+    .unwrap();
+    assert_eq!(
+        tixology_ci_ops::review::parse_and_validate_review_output(&bad_code, &[])
+            .unwrap_err()
+            .code,
+        "refused"
+    );
+}

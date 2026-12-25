@@ -2927,11 +2927,13 @@ dependencies = [
  "subtle",
  "tempfile",
  "tixology-config-core",
+ "tixology-identity",
  "tixology-plugin-sdk",
  "tixology-turn-policy",
  "unsafe-libyaml",
  "url",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

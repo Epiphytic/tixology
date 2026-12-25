@@ -1481,3 +1481,39 @@ tx:integrateSharedPlatformWasmInDashboardWeb a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/platform.mjs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/platform_cli_parity.mjs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/dashboard-web-wasm.md> .
+
+tx:history tx:includes tx:rcp13UnifiedReviewListenerChange .
+
+tx:rcp13UnifiedReviewListenerChange a tx:Change ;
+    rdfs:label "feat(ci-ops): unify ticket review execution as configurable plugin listener (RCP-13)" ;
+    tx:workItem "plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33" ;
+    tx:phase "rust-cli-platform-v2" ;
+    tx:follows tx:rcp08CiOntologyPoolOpsRustChange ;
+    tx:affects tx:unifiedReviewListener,
+        tx:ciOpsAndEventBridges,
+        tx:rustCliPlatformArchitecture,
+        tx:cli,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #797 (RCP-08) to merged at commit 4bede762affd3d661055d0e3434248524245b654 (2026-12-25T07:38:04Z). Implement unified ticket review listener execution reusing crates/ci-ops (driver::tick, authorize, Archive, reconcile, attempt.json, slot.lock) with no separate review-only runner architecture. Add typed WASM-compatible ReviewFindingSeverity, ReviewFinding, ReviewInvocationMetadata, ReviewRecord, ReviewRecordStatement, VerifiedReviewRecord, verify_review_record, and native deterministic BIP-340 DSSE signers (sign_run_deterministic, sign_review_record_deterministic) in crates/identity/src/evidence/checks.rs. Add crates/ci-ops/src/review.rs (PluginReviewDriverHost, resolve_review_listener_config with zero hardcoded harness defaults, render_review_prompt, parse_and_validate_review_output rejecting duplicate keys, invalid finding.code characters, unsafe paths, approved-with-blocking, and secret-canary leaks, sign_ci_assignment, CiServerClient, ReviewCommandRunner with fail-closed run_in_sandbox/run_in_cloud defaults, and LocalProcessReviewRunner using run_with_deadline). Fix RunOutcome::to_json in crates/ci-ops/src/driver.rs to emit null exit_code when a signal is set or exit_code is outside 0..=255. Wire Layer 4 -> Layer 3 plugin injection in crates/cli/src/ci_ops_cmd.rs under tix ci review {resolve,tick,sign,verify} with boxed ReviewCmd, private 0600 O_NOFOLLOW runtime config/key reads, HTTPS/loopback origin validation, and NIP-98 HttpCiServerClient. Update Makefile and add live SQLite + workerd conformance suite qa/test_rcp13_review_listener_hosts.py across claude (auto mode) and agy including deterministic signing replay, archive redaction, receipt replay/conflict, refusal guards, and attempt.json crash recovery. No changes under crates/dashboard-web/ or plugins/*/*/SKILL.md or plugin.toml. This entry also covers the ontology maintenance edits reconciling specification/repository-ontologies.ttl and history/repository-ontologies.ttl for PR #797 and RCP-13." ;
+    tx:verification "Verified on base 4bede762affd3d661055d0e3434248524245b654: crates/identity fmt/clippy (default and --features checks) clean, test default & --features checks passed (10/10 lib tests incl. deterministic_signing_for_runs_and_review_records_is_repeatable_and_tamper_evident), wasm32-unknown-unknown check clean; crates/ci-ops fmt/clippy clean and tests 9/9 (bridge_conformance 5/5, driver_and_ops 2/2, review_listener 2/2 incl. fail-closed LocalProcessReviewRunner on non-local placements, invalid finding.code rejection, plugin swap, deterministic replay, and process-group deadline kill); crates/cli fmt/clippy -D warnings clean and ci_ops_cmd 3/3; crates/cli/Cargo.lock diff +2 lines (zero unrelated bumps); live SQLite (native) conformance qa/test_rcp13_review_listener_hosts.py --host native ok; live local workerd conformance qa/test_rcp13_review_listener_hosts.py --host workerd ok; repository_ontology 8/8 (1 ignored); python_migration_inventory 3/3; workflow-lean --bin workflow-lean 12/12; ontology_drift and .github/scripts and test_ci_qualification.py re-verified on final commit." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/checks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/checks/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/driver.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/review_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_ops_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_rcp13_review_listener_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:reuseCiDriverForReviewListener a tx:Decision ;
+    rdfs:label "Reuse crates/ci-ops driver::tick with Layer 4 to Layer 3 plugin injection and deterministic BIP-340 DSSE review signing" ;
+    tx:recordedIn tx:rcp13UnifiedReviewListenerChange ;
+    tx:affects tx:unifiedReviewListener,
+        tx:ciOpsAndEventBridges,
+        tx:rustCliPlatformArchitecture,
+        tx:cli ;
+    rdfs:comment "Keep Layer 2 crates/ci-ops free of Layer 3 plugin dependencies and free of hardcoded reviewer harness logic by injecting tixology-plugin-sdk trait objects (HarnessPlugin, CloudPlugin, SandboxPlugin) from Layer 4 crates/cli into PluginReviewDriverHost running directly on driver::tick. Fail closed on non-local ReviewCommandRunner calls (run_in_sandbox/run_in_cloud return unsupported unless a real transport is supplied) so local execution can never masquerade as sandbox or cloud execution. Derive deterministic BIP-340 auxiliary randomness from domain-separated SHA-256 digests of canonical typed payloads (sign_run_deterministic and sign_review_record_deterministic) in crates/identity so local and cloud runs produce reproducible, tamper-evident DSSE envelopes without adding arbitrary-payload signing APIs." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/checks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_ops_cmd.rs> .

@@ -14,6 +14,7 @@ pub mod event;
 pub mod images;
 pub mod process;
 pub mod release;
+pub mod review;
 pub mod schemas;
 pub mod statement;
 

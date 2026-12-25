@@ -203,6 +203,7 @@ conformance-native:
 	python3 -B qa/test_rcp08_parity.py --tix-bin "$$out/tix"; \
 	PYTHONPATH=crates/native/scripts python3 -B qa/test_turn_runtime_hosts.py --host native --tix-bin "$$out/tix" --native "$$out/tixology-native"; \
 	PYTHONPATH=crates/native/scripts python3 -B qa/test_rcp08_hosts.py --host native --tix-bin "$$out/tix" --native "$$out/tixology-native"
+	PYTHONPATH=crates/native/scripts python3 -B qa/test_rcp13_review_listener_hosts.py --host native --tix-bin "$$out/tix" --native "$$out/tixology-native"
 	python3 qa/deployment.py native
 	PYTHONPATH=crates/native/scripts python3 -B qa/iam_requests.py --host sqlite
 	PYTHONPATH=crates/native/scripts python3 -B qa/iam_devices.py --host sqlite
@@ -262,6 +263,7 @@ conformance-worker:
 	out=$$(cd "$$out/debug" && pwd); \
 	PYTHONPATH=crates/native/scripts python3 -B qa/test_turn_runtime_hosts.py --host workerd --tix-bin "$$out/tix"; \
 	PYTHONPATH=crates/native/scripts python3 -B qa/test_rcp08_hosts.py --host workerd --tix-bin "$$out/tix"
+	PYTHONPATH=crates/native/scripts python3 -B qa/test_rcp13_review_listener_hosts.py --host workerd --tix-bin "$$out/tix"
 
 preview-native:
 	python3 qa/run.py --host native --workflow-role-preview

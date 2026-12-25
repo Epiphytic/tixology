@@ -147,3 +147,172 @@ fn requires_trusted_assignment_and_rejects_malformed_receipts() {
         assert!(verify_run(&sign_raw(&padded), &assignment, now, &run.archive).is_err());
     }
 }
+
+fn sample_review_record() -> ReviewRecord {
+    let mut record = ReviewRecord {
+        schema_version: 1,
+        project: "tixology".into(),
+        ticket: "task-13".into(),
+        revision: 1,
+        request_id: "req-13".into(),
+        request_sha256: "a".repeat(64),
+        check_id: "review".into(),
+        run_id: "b".repeat(64),
+        attempt: 1,
+        repository: "Epiphytic/tixology".into(),
+        pr: 13,
+        base: "c".repeat(40),
+        head: "d".repeat(40),
+        diff_sha256: "e".repeat(64),
+        prompt_sha256: "f".repeat(64),
+        verdict: Verdict::ChangesRequested,
+        summary: "Found one blocking issue and one advisory note".into(),
+        blocking: 1,
+        advisory: 1,
+        findings: vec![
+            ReviewFinding {
+                severity: ReviewFindingSeverity::Advisory,
+                file: "crates/ci-ops/src/lib.rs".into(),
+                line: 12,
+                end_line: None,
+                code: Some("style_note".into()),
+                message: "Consider a concise doc comment".into(),
+            },
+            ReviewFinding {
+                severity: ReviewFindingSeverity::Blocking,
+                file: "crates/ci-ops/src/review.rs".into(),
+                line: 42,
+                end_line: Some(45),
+                code: Some("missing_guard".into()),
+                message: "Validate placement before launch".into(),
+            },
+        ],
+        invocation: ReviewInvocationMetadata {
+            plugin_id: "claude".into(),
+            plugin_kind: "harness".into(),
+            plugin_version: "0.1.0".into(),
+            config_digest: "1".repeat(64),
+            harness: "claude".into(),
+            harness_version: "0.1.0".into(),
+            model: "opus".into(),
+            mode: "auto".into(),
+            placement: "local".into(),
+            executable: "claude".into(),
+            args: vec!["--permission-mode".into(), "auto".into()],
+            launch_plan_digest: "2".repeat(64),
+            source_commit: "d".repeat(40),
+            placement_plugin_id: None,
+            placement_plugin_version: None,
+            placement_config_digest: None,
+            placement_endpoint: None,
+        },
+    };
+    record.canonicalize();
+    record
+}
+
+#[test]
+fn deterministic_signing_for_runs_and_review_records_is_repeatable_and_tamper_evident() {
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../../../docs/checks/examples.json")).unwrap();
+    let request: Request = serde_json::from_value(fixture["request"].clone()).unwrap();
+    let envelope = &fixture["envelopes"][1];
+    let raw = STANDARD
+        .decode(envelope["payload"].as_str().unwrap())
+        .unwrap();
+    let stmt: Statement = serde_json::from_slice(&raw).unwrap();
+    let secret = format!("{:064x}", 1);
+    let signer_key = crate::public_key(&secret).unwrap();
+
+    let s1 = sign_run_deterministic(&secret, &request, &stmt).unwrap();
+    let s2 = sign_run_deterministic(&secret, &request, &stmt).unwrap();
+    assert_eq!(s1, s2);
+    let assignment = Assignment {
+        request: &request,
+        check_id: stmt.predicate.check.id(),
+        request_sha256: &stmt.predicate.request_sha256,
+        run_id: &stmt.predicate.run_id,
+        attempt: stmt.predicate.attempt,
+        listener_key: &signer_key,
+        generation: stmt.predicate.generation,
+        image: &stmt.predicate.image,
+        devcontainer: &stmt.predicate.devcontainer,
+        issued_at_ms: timestamp(&stmt.predicate.started_at).unwrap(),
+        expires_at_ms: timestamp(&stmt.predicate.stopped_at).unwrap() + 10_000,
+        independent_reviewer: true,
+        error_tail_limit: 10,
+    };
+    assert!(
+        verify_run(
+            &s1,
+            &assignment,
+            timestamp(&stmt.predicate.stopped_at).unwrap(),
+            &stmt.predicate.archive
+        )
+        .is_ok()
+    );
+
+    let record = sample_review_record();
+    let r1 = sign_review_record_deterministic(&secret, &record).unwrap();
+    let r2 = sign_review_record_deterministic(&secret, &record).unwrap();
+    assert_eq!(r1, r2);
+    let verified = verify_review_record(&r1, &signer_key).unwrap();
+    assert_eq!(verified.record(), &record);
+    assert_eq!(verified.record_sha256(), record.digest().unwrap());
+    assert_eq!(verified.signer_key(), signer_key);
+
+    // Wrong key fails.
+    let other_key = crate::public_key(&format!("{:064x}", 2)).unwrap();
+    assert!(verify_review_record(&r1, &other_key).is_err());
+
+    // Tampered envelope fails.
+    let mut env_json: Value = serde_json::from_slice(&r1).unwrap();
+    let mut payload_val: Value = serde_json::from_slice(
+        &STANDARD
+            .decode(env_json["payload"].as_str().unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    payload_val["predicate"]["summary"] = Value::String("tampered".into());
+    env_json["payload"] = Value::String(STANDARD.encode(canonical(&payload_val).unwrap()));
+    assert!(verify_review_record(&serde_json::to_vec(&env_json).unwrap(), &signer_key).is_err());
+
+    // Unsorted findings rejected.
+    let mut unsorted = record.clone();
+    unsorted.findings.reverse();
+    assert!(sign_review_record_deterministic(&secret, &unsorted).is_err());
+
+    // Approved with blocking > 0 rejected.
+    let mut bad_approved = record.clone();
+    bad_approved.verdict = Verdict::Approved;
+    assert!(sign_review_record_deterministic(&secret, &bad_approved).is_err());
+
+    // Count mismatch rejected.
+    let mut bad_count = record.clone();
+    bad_count.blocking = 0;
+    assert!(sign_review_record_deterministic(&secret, &bad_count).is_err());
+
+    // Path traversal finding file rejected.
+    let mut traversal = record.clone();
+    traversal.findings[0].file = "../etc/passwd".into();
+    traversal.canonicalize();
+    assert!(sign_review_record_deterministic(&secret, &traversal).is_err());
+
+    // Non-canonical JSON rejected even when signed with the right key.
+    let key = crate::signing_key(&secret).unwrap();
+    let stmt_obj = ReviewRecordStatement {
+        statement_type: STATEMENT_TYPE.into(),
+        predicate_type: REVIEW_RECORD_PREDICATE_TYPE.into(),
+        subject: [Subject {
+            name: record.subject_name(),
+            digest: super::super::SubjectDigest {
+                sha256: record.digest().unwrap(),
+            },
+        }],
+        predicate: record,
+    };
+    let padded = [b" ".as_slice(), &canonical(&stmt_obj).unwrap()].concat();
+    let bad_env =
+        super::super::seal_payload(&padded, &key, Some(signer_key.clone()), &[0; 32]).unwrap();
+    assert!(verify_review_record(&bad_env, &signer_key).is_err());
+}
