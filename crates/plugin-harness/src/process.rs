@@ -276,40 +276,95 @@ impl ProcessRunner for SystemProcessRunner {
 
         let deadline = Instant::now() + spec.timeout;
         let mut pgid_killed = false;
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) => {
-                    if Instant::now() >= deadline {
-                        kill_process_group(pgid);
-                        pgid_killed = true;
-                        let _ = child.kill();
-                        let _ = child.wait();
-                        let _ = collect_pipe(stdout_rx, pgid, &mut pgid_killed, true);
-                        let _ = collect_pipe(stderr_rx, pgid, &mut pgid_killed, true);
-                        return Err(PluginError::retryable(
-                            PluginErrorKind::Timeout,
-                            "process_timeout",
-                            format!("subprocess timed out after {}ms", spec.timeout.as_millis()),
-                        ));
-                    }
-                    thread::sleep(Duration::from_millis(5));
+        let (status, stdout, stdout_truncated, stderr, stderr_truncated) = loop {
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            let wait_rc = unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    pgid as libc::id_t,
+                    &mut info,
+                    libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+                )
+            };
+            if wait_rc == 0 {
+                let exited_pid = info.si_pid;
+                if exited_pid != 0 {
+                    // Leader has exited and is still a zombie owning its PGID (un-reused).
+                    // Drain pipes first and kill the group if a grandchild still holds them open,
+                    // then reap the leader.
+                    let (stdout, stdout_truncated) =
+                        collect_pipe(stdout_rx, pgid, &mut pgid_killed, false);
+                    let (stderr, stderr_truncated) =
+                        collect_pipe(stderr_rx, pgid, &mut pgid_killed, false);
+                    let status = child.wait().map_err(|err| {
+                        PluginError::new(
+                            PluginErrorKind::Io,
+                            "process_wait_failed",
+                            format!("failed waiting on subprocess: {err}"),
+                        )
+                    })?;
+                    break (status, stdout, stdout_truncated, stderr, stderr_truncated);
                 }
-                Err(err) => {
+                if Instant::now() >= deadline {
                     kill_process_group(pgid);
+                    pgid_killed = true;
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(PluginError::new(
-                        PluginErrorKind::Io,
-                        "process_wait_failed",
-                        format!("failed waiting on subprocess: {err}"),
+                    let _ = collect_pipe(stdout_rx, pgid, &mut pgid_killed, true);
+                    let _ = collect_pipe(stderr_rx, pgid, &mut pgid_killed, true);
+                    return Err(PluginError::retryable(
+                        PluginErrorKind::Timeout,
+                        "process_timeout",
+                        format!("subprocess timed out after {}ms", spec.timeout.as_millis()),
                     ));
+                }
+                thread::sleep(Duration::from_millis(5));
+            } else {
+                // Fallback if waitid is unsupported or interrupted: check without signaling post-reap.
+                let err = std::io::Error::last_os_error();
+                if err.raw_os_error() == Some(libc::EINTR) {
+                    continue;
+                }
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        let (stdout, stdout_truncated) =
+                            collect_pipe(stdout_rx, pgid, &mut pgid_killed, true);
+                        let (stderr, stderr_truncated) =
+                            collect_pipe(stderr_rx, pgid, &mut pgid_killed, true);
+                        break (status, stdout, stdout_truncated, stderr, stderr_truncated);
+                    }
+                    Ok(None) => {
+                        if Instant::now() >= deadline {
+                            kill_process_group(pgid);
+                            pgid_killed = true;
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            let _ = collect_pipe(stdout_rx, pgid, &mut pgid_killed, true);
+                            let _ = collect_pipe(stderr_rx, pgid, &mut pgid_killed, true);
+                            return Err(PluginError::retryable(
+                                PluginErrorKind::Timeout,
+                                "process_timeout",
+                                format!(
+                                    "subprocess timed out after {}ms",
+                                    spec.timeout.as_millis()
+                                ),
+                            ));
+                        }
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(wait_err) => {
+                        kill_process_group(pgid);
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(PluginError::new(
+                            PluginErrorKind::Io,
+                            "process_wait_failed",
+                            format!("failed waiting on subprocess: {wait_err}"),
+                        ));
+                    }
                 }
             }
         };
-
-        let (stdout, stdout_truncated) = collect_pipe(stdout_rx, pgid, &mut pgid_killed, true);
-        let (stderr, stderr_truncated) = collect_pipe(stderr_rx, pgid, &mut pgid_killed, true);
         Ok(ProcessOutput {
             exit_code: status.code().unwrap_or(-1),
             stdout,

@@ -160,6 +160,17 @@ impl<R: ProcessRunner> SystemHarnessBackend<R> {
     }
 }
 
+fn collect_utf8_env(
+    vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+) -> BTreeMap<String, String> {
+    vars.into_iter()
+        .filter_map(|(k, v)| match (k.into_string(), v.into_string()) {
+            (Ok(ks), Ok(vs)) => Some((ks, vs)),
+            _ => None,
+        })
+        .collect()
+}
+
 impl<R: ProcessRunner> HarnessBackend for SystemHarnessBackend<R> {
     fn preflight_probe(
         &self,
@@ -171,7 +182,7 @@ impl<R: ProcessRunner> HarnessBackend for SystemHarnessBackend<R> {
         let env = self
             .env
             .clone()
-            .unwrap_or_else(|| std::env::vars().collect());
+            .unwrap_or_else(|| collect_utf8_env(std::env::vars_os()));
         match kind {
             HarnessKind::Opencode => {
                 if let Some(url) = &config.server_url {
@@ -278,12 +289,13 @@ impl<R: ProcessRunner> HarnessBackend for SystemHarnessBackend<R> {
                     message: "agy executable responded".to_owned(),
                 }];
                 if !config.model.is_empty() && config.model != "configured-default" {
+                    let agy_probe_timeout = timeout.max(std::time::Duration::from_secs(60));
                     verify_agy_readiness_probe(
                         &self.runner,
                         &config.executable,
                         &config.model,
                         &env,
-                        timeout,
+                        agy_probe_timeout,
                     )?;
                     checks.push(PreflightCheck {
                         name: "agy.readiness".to_owned(),
@@ -357,7 +369,7 @@ impl<R: ProcessRunner> HarnessBackend for SystemHarnessBackend<R> {
                     )
                 })?;
                 if let Some(repo_plugin) = &self.repo_plugin_dir {
-                    verify_codex_worker_hooks_response(response, &cwd, repo_plugin, true)?;
+                    verify_codex_worker_hooks_response(response, &cwd, repo_plugin, false)?;
                 } else {
                     let entries =
                         response
@@ -370,16 +382,60 @@ impl<R: ProcessRunner> HarnessBackend for SystemHarnessBackend<R> {
                                     "Codex hook probe returned invalid hooks/list payload",
                                 )
                             })?;
-                    if entries.iter().any(|entry| {
-                        entry
+                    let canonical_cwd = std::fs::canonicalize(&cwd).map_err(|_| {
+                        PluginError::new(
+                            PluginErrorKind::PreflightFailed,
+                            "codex_hooks_unavailable",
+                            "cannot canonicalize workspace directory for Codex hook probe",
+                        )
+                    })?;
+                    if entries.len() != 1 {
+                        return Err(PluginError::new(
+                            PluginErrorKind::PreflightFailed,
+                            "codex_hooks_unavailable",
+                            "Codex hook probe did not return workspace hook state",
+                        ));
+                    }
+                    let entry = &entries[0];
+                    let entry_cwd_ok = entry
+                        .get("cwd")
+                        .and_then(Value::as_str)
+                        .and_then(|p| std::fs::canonicalize(p).ok())
+                        .is_some_and(|p| p == canonical_cwd);
+                    if !entry_cwd_ok
+                        || entry
                             .get("errors")
                             .and_then(Value::as_array)
-                            .is_some_and(|errs| !errs.is_empty())
-                    }) {
+                            .is_none_or(|errs| !errs.is_empty())
+                    {
                         return Err(PluginError::new(
                             PluginErrorKind::PreflightFailed,
                             "codex_hooks_unavailable",
                             "Codex hook probe reported workspace hook errors",
+                        ));
+                    }
+                    let hooks = entry
+                        .get("hooks")
+                        .and_then(Value::as_array)
+                        .ok_or_else(|| {
+                            PluginError::new(
+                                PluginErrorKind::PreflightFailed,
+                                "codex_hooks_unavailable",
+                                "Codex hook probe returned no hooks list",
+                            )
+                        })?;
+                    let has_trusted_worker_hook = hooks.iter().any(|h| {
+                        h.get("source").and_then(Value::as_str) == Some("plugin")
+                            && h.get("pluginId").and_then(Value::as_str)
+                                == Some("agent-turn@tixology")
+                            && h.get("enabled").and_then(Value::as_bool) == Some(true)
+                            && h.get("trustStatus").and_then(Value::as_str) == Some("trusted")
+                    });
+                    if !has_trusted_worker_hook {
+                        return Err(PluginError::new(
+                            PluginErrorKind::PreflightFailed,
+                            "codex_hooks_unavailable",
+                            "Codex hook probe found no trusted, enabled agent-turn@tixology hooks",
                         ));
                     }
                 }
@@ -434,6 +490,7 @@ struct HarnessState<B: HarnessBackend> {
     backend: B,
     health: HealthState,
     approved: Option<ApprovedState>,
+    last_approved: Option<(u64, String)>,
     last_launch: Option<(String, Vec<String>)>,
     pending_fault: ConformanceFault,
     effects: usize,
@@ -520,6 +577,7 @@ impl<B: HarnessBackend> HarnessAdapter<B> {
                 backend,
                 health: HealthState::Healthy,
                 approved: None,
+                last_approved: None,
                 last_launch: None,
                 pending_fault: ConformanceFault::None,
                 effects: 0,
@@ -670,6 +728,26 @@ fn is_model_flag(arg: &str) -> bool {
         || (arg.starts_with("-m") && arg.len() > 2)
 }
 
+fn extract_model_flag(args: &[String]) -> Option<String> {
+    let mut i = 0;
+    while i < args.len() {
+        let a = &args[i];
+        if a == "--model" || a == "-m" {
+            return args.get(i + 1).cloned();
+        }
+        if let Some(val) = a.strip_prefix("--model=").or_else(|| a.strip_prefix("-m=")) {
+            return Some(val.to_owned());
+        }
+        if let Some(val) = a.strip_prefix("-m")
+            && !val.is_empty()
+        {
+            return Some(val.to_owned());
+        }
+        i += 1;
+    }
+    None
+}
+
 fn build_argv(
     _kind: HarnessKind,
     approved_cfg: &HarnessResolvedConfig,
@@ -695,13 +773,26 @@ fn build_argv(
             "harness model must not start with '-'",
         ));
     }
-    if !model.is_empty() && model != "configured-default" {
-        let split_pos = argv.iter().position(|a| a == "--").unwrap_or(argv.len());
-        let has_model_flag = argv[..split_pos].iter().any(|a| is_model_flag(a));
-        if !has_model_flag {
-            argv.insert(split_pos, model.to_owned());
-            argv.insert(split_pos, "--model".to_owned());
+    let split_pos = argv.iter().position(|a| a == "--").unwrap_or(argv.len());
+    let has_model_flag = argv[..split_pos].iter().any(|a| is_model_flag(a));
+    if has_model_flag {
+        let existing_model = extract_model_flag(&argv[..split_pos]);
+        if let Some(ref existing) = existing_model
+            && !spec.model.is_empty()
+            && spec.model != "configured-default"
+            && existing != &spec.model
+        {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "launch_model_mismatch",
+                "launch model differs from model flag in preflight-approved args",
+            ));
         }
+        return Ok((argv, existing_model.unwrap_or_else(|| model.to_owned())));
+    }
+    if !model.is_empty() && model != "configured-default" {
+        argv.insert(split_pos, model.to_owned());
+        argv.insert(split_pos, "--model".to_owned());
     }
     Ok((argv, model.to_owned()))
 }
@@ -725,11 +816,12 @@ impl<B: HarnessBackend> TixPlugin for HarnessAdapter<B> {
     }
 
     fn preflight(&self, ctx: &PreflightContext) -> Result<PreflightReport, PluginError> {
-        // Clear any earlier approval immediately so a failed preflight never leaves stale approval active.
-        let prev_approval = {
+        // Clear active approval immediately so a failed preflight never leaves stale approval active,
+        // while preserving last_approved as the comparison baseline for launch replay invalidation.
+        {
             let mut st = self.state.borrow_mut();
-            st.approved.take().map(|ap| (ap.revision, ap.config_digest))
-        };
+            st.approved = None;
+        }
 
         if ctx.plugin_id != self.manifest.id {
             return Err(PluginError::new(
@@ -950,7 +1042,15 @@ impl<B: HarnessBackend> TixPlugin for HarnessAdapter<B> {
                 .secret_refs
                 .get("server_password_ref")
                 .cloned()
-                .or_else(|| self.base_config.server_password_ref.clone()),
+                .or_else(|| self.base_config.server_password_ref.clone())
+                .or_else(|| {
+                    self.manifest
+                        .config
+                        .secret_refs
+                        .iter()
+                        .find(|b| b.config_key == "server_password_ref")
+                        .and_then(|b| b.default_ref.clone())
+                }),
         };
 
         let digest = compute_config_digest(&ctx.config);
@@ -963,12 +1063,15 @@ impl<B: HarnessBackend> TixPlugin for HarnessAdapter<B> {
             message: "harness configuration validated".to_owned(),
         });
 
-        let should_clear =
-            prev_approval.is_some_and(|(rev, dig)| rev != ctx.expected_revision || dig != digest);
+        let should_clear = st
+            .last_approved
+            .as_ref()
+            .is_some_and(|(rev, dig)| *rev != ctx.expected_revision || dig != &digest);
         if should_clear {
             st.launches.clear();
             st.last_launch = None;
         }
+        st.last_approved = Some((ctx.expected_revision, digest.clone()));
         st.config_digest = digest.clone();
         st.approved = Some(ApprovedState {
             revision: ctx.expected_revision,
@@ -1020,6 +1123,7 @@ impl<B: HarnessBackend> TixPlugin for HarnessAdapter<B> {
         st.pending_fault = ConformanceFault::None;
         st.launches.clear();
         st.last_launch = None;
+        st.last_approved = None;
         if let Some(approved) = st.approved.as_mut() {
             approved.available_secrets.clear();
         }
@@ -1201,5 +1305,25 @@ impl<B: HarnessBackend> ConformanceHooks for HarnessAdapter<B> {
 
     fn leaked_resources(&self) -> usize {
         self.state.borrow().active_handles.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    #[test]
+    fn collect_utf8_env_skips_non_utf8_without_panicking() {
+        let non_utf8_val = OsString::from_vec(vec![0x66, 0x6f, 0x80, 0x6f]);
+        let non_utf8_key = OsString::from_vec(vec![0xff, 0xfe]);
+        let map = collect_utf8_env([
+            (OsString::from("VALID_KEY"), OsString::from("valid_val")),
+            (OsString::from("BAD_VAL"), non_utf8_val),
+            (non_utf8_key, OsString::from("val")),
+        ]);
+        assert_eq!(map.len(), 1);
+        assert_eq!(map.get("VALID_KEY").map(String::as_str), Some("valid_val"));
     }
 }

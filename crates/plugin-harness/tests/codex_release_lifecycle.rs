@@ -1039,4 +1039,75 @@ fn codex_release_review_v1_fixes_trailing_slash_debris_guard_and_launch_selectio
         reg_val["refs"].as_object().unwrap().is_empty(),
         "reservation leaked after post-review marketplace_guard error: {reg_val}"
     );
+
+    // v2 Item #5: disabled plugin with broken local marketplace copy does not fail marketplace_guard.
+    let dis_home = tempfile::tempdir().unwrap();
+    let dh = fs::canonicalize(dis_home.path()).unwrap();
+    write_mode(
+        &dh.join("config.toml"),
+        format!(
+            "[marketplaces.tixology]\nsource_type = \"local\"\nsource = \"{}\"\n[plugins.\"agent-turn@tixology\"]\nenabled = false\n",
+            dh.join(format!("tixology-releases/hook-marketplace-{FIRST}"))
+                .to_string_lossy()
+        )
+        .as_bytes(),
+        0o600,
+    );
+    let (dis_opts, dis_pinned) = marketplace_guard(&dh).unwrap();
+    assert!(dis_opts.is_empty());
+    assert!(dis_pinned);
+
+    // v2 Item #6: non-codex executable is untouched; non-codex with pin fails; unenrolled home skips mode parse.
+    let bash_cmd = vec!["/bin/bash".to_owned(), "-c".to_owned(), "true".to_owned()];
+    let bash_req = CodexLaunchRequest {
+        command: &bash_cmd,
+        env: &clean_env,
+        scope: &scope,
+        codex_home: &home,
+        codex_version: "0.177.4",
+        pin: None,
+        allow_fresh: true,
+        managed_worker: false,
+        pool_admission: false,
+        launcher_pid: 100,
+    };
+    let bash_res = select_codex_launch(&bash_req, &inspector, |_, _, _, _, _| Ok(true)).unwrap();
+    assert_eq!(bash_res.command, bash_cmd);
+    assert!(bash_res.selection.is_none());
+
+    let bash_pin_req = CodexLaunchRequest {
+        command: &bash_cmd,
+        env: &clean_env,
+        scope: &scope,
+        codex_home: &home,
+        codex_version: "0.177.4",
+        pin: Some("pin"),
+        allow_fresh: true,
+        managed_worker: false,
+        pool_admission: false,
+        launcher_pid: 100,
+    };
+    assert!(select_codex_launch(&bash_pin_req, &inspector, |_, _, _, _, _| Ok(true)).is_err());
+
+    let empty_home = tempfile::tempdir().unwrap();
+    let bad_resume_cmd = vec![
+        "codex".to_owned(),
+        "resume".to_owned(),
+        "not-a-uuid".to_owned(),
+    ];
+    let unenrolled_req = CodexLaunchRequest {
+        command: &bad_resume_cmd,
+        env: &clean_env,
+        scope: &scope,
+        codex_home: empty_home.path(),
+        codex_version: "0.177.4",
+        pin: None,
+        allow_fresh: true,
+        managed_worker: false,
+        pool_admission: false,
+        launcher_pid: 100,
+    };
+    let unenrolled_res =
+        select_codex_launch(&unenrolled_req, &inspector, |_, _, _, _, _| Ok(true)).unwrap();
+    assert_eq!(unenrolled_res.command, bad_resume_cmd);
 }

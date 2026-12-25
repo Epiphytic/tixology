@@ -74,11 +74,15 @@ fn process_runner_handles_pipe_burst_and_kills_pipe_holding_grandchildren_and_ti
     assert_eq!(out.stdout.len(), 300_000);
     assert_eq!(out.stderr.len(), 300_000);
 
-    // 2. Grandchild holding stdout open must not hang after parent exits.
+    // 2. Grandchild holding stdout open must not hang after parent exits AND must be killed.
+    let pid_file = tmp.path().join("grandchild.pid");
     let linger = write_exec(
         tmp.path(),
         "linger.sh",
-        "#!/bin/sh\n(sleep 30) &\necho done\nexit 0\n",
+        &format!(
+            "#!/bin/sh\n(sleep 30) &\necho $! > '{}'\necho done\nexit 0\n",
+            pid_file.to_string_lossy()
+        ),
     );
     let started = Instant::now();
     let out = runner
@@ -93,6 +97,22 @@ fn process_runner_handles_pipe_burst_and_kills_pipe_holding_grandchildren_and_ti
         started.elapsed() < Duration::from_secs(3),
         "runner blocked waiting on pipe-holding grandchild"
     );
+    let gc_pid: i32 = fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // Wait briefly for SIGKILL delivery to complete.
+    let mut alive = true;
+    for _ in 0..20 {
+        let rc = unsafe { libc::kill(gc_pid, 0) };
+        if rc != 0 {
+            alive = false;
+            break;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert!(!alive, "pipe-holding grandchild pid {gc_pid} leaked alive");
 
     // 3. Timeout kills entire process group promptly.
     let hang = write_exec(tmp.path(), "hang.sh", "#!/bin/sh\nsleep 30 &\nwait\n");
@@ -574,6 +594,176 @@ for line in sys.stdin:
         cx_adapter.preflight(&cx_ctx).unwrap_err().code,
         "codex_hooks_unavailable"
     );
+
+    // v2 Item #1: {"data": []} must NOT report ready: true when repo_plugin_dir is unset.
+    let fake_codex_empty = write_exec(
+        tmp.path(),
+        "fake-codex-empty",
+        r#"#!/usr/bin/env python3
+import json, sys
+if len(sys.argv) > 1 and sys.argv[1] == "--version":
+    print("codex-cli 0.179.0")
+    sys.exit(0)
+for line in sys.stdin:
+    msg = json.loads(line)
+    mid = msg.get("id")
+    if mid is None:
+        continue
+    if msg.get("method") == "initialize":
+        out = {"id": mid, "result": {"ok": True}}
+    else:
+        out = {"id": mid, "result": {"data": []}}
+    sys.stdout.write(json.dumps(out) + "\n")
+    sys.stdout.flush()
+"#,
+    );
+    let cx_empty_cfg = resolved_for(HarnessKind::Codex, &fake_codex_empty);
+    let cx_empty_adapter = HarnessAdapter::new(
+        HarnessKind::Codex,
+        cx_empty_cfg.clone(),
+        SystemHarnessBackend::default().with_probe_context(None, None, None, Some(ws.clone())),
+        None,
+    )
+    .unwrap();
+    let cx_m2 = tixology_plugin_harness::manifest(HarnessKind::Codex);
+    let cx_empty_ctx = PreflightContext {
+        plugin_id: cx_m2.id,
+        platform: PluginPlatform::Macos,
+        expected_revision: 1,
+        available_secrets: Default::default(),
+        granted_permissions: cx_m2.permissions.clone(),
+        config: cx_empty_cfg.to_plugin_config(1, cx_m2.permissions),
+    };
+    assert_eq!(
+        cx_empty_adapter.preflight(&cx_empty_ctx).unwrap_err().code,
+        "codex_hooks_unavailable"
+    );
+
+    // v2 Item #1: byte-identical trusted install outside repo_plugin_dir passes (exact_plugin = false).
+    let repo_plugin = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("integrations/agent-turn");
+    let ext_plugin = tmp.path().join("ext-agent-turn");
+    fs::create_dir_all(ext_plugin.join("hooks")).unwrap();
+    fs::create_dir_all(ext_plugin.join("scripts")).unwrap();
+    fs::copy(
+        repo_plugin.join("plugin.json"),
+        ext_plugin.join("plugin.json"),
+    )
+    .unwrap();
+    fs::copy(
+        repo_plugin.join("hooks/hooks.json"),
+        ext_plugin.join("hooks/hooks.json"),
+    )
+    .unwrap();
+    for name in &tixology_plugin_harness::codex_releases_policy().required_worker_hook_scripts {
+        fs::copy(
+            repo_plugin.join("scripts").join(name),
+            ext_plugin.join("scripts").join(name),
+        )
+        .unwrap();
+    }
+    let ext_hooks_path = ext_plugin.join("hooks/hooks.json");
+    let manifest_json: Value = serde_json::from_slice(&fs::read(&ext_hooks_path).unwrap()).unwrap();
+    let mut hook_items = Vec::new();
+    for (event, groups) in manifest_json["hooks"].as_object().unwrap() {
+        for group in groups.as_array().unwrap() {
+            for _h in group["hooks"].as_array().unwrap() {
+                hook_items.push(json!({
+                    "source": "plugin",
+                    "pluginId": "agent-turn@tixology",
+                    "enabled": true,
+                    "trustStatus": "trusted",
+                    "eventName": event,
+                    "sourcePath": ext_hooks_path,
+                }));
+            }
+        }
+    }
+    let canon_ws = fs::canonicalize(&ws).unwrap();
+    let hooks_resp_json = json!({
+        "data": [{ "cwd": canon_ws, "errors": [], "hooks": hook_items }]
+    })
+    .to_string();
+    let fake_codex_ext = write_exec(
+        tmp.path(),
+        "fake-codex-ext",
+        &format!(
+            r#"#!/usr/bin/env python3
+import json, sys
+if len(sys.argv) > 1 and sys.argv[1] == "--version":
+    print("codex-cli 0.179.0")
+    sys.exit(0)
+resp = {hooks_resp_json:?}
+for line in sys.stdin:
+    msg = json.loads(line)
+    mid = msg.get("id")
+    if mid is None:
+        continue
+    if msg.get("method") == "initialize":
+        out = {{"id": mid, "result": {{"ok": True}}}}
+    else:
+        out = {{"id": mid, "result": json.loads(resp)}}
+    sys.stdout.write(json.dumps(out) + "\n")
+    sys.stdout.flush()
+"#
+        ),
+    );
+    let cx_ext_cfg = resolved_for(HarnessKind::Codex, &fake_codex_ext);
+    let cx_ext_adapter = HarnessAdapter::new(
+        HarnessKind::Codex,
+        cx_ext_cfg.clone(),
+        SystemHarnessBackend::default().with_probe_context(
+            None,
+            Some(repo_plugin),
+            None,
+            Some(ws.clone()),
+        ),
+        None,
+    )
+    .unwrap();
+    let cx_m3 = tixology_plugin_harness::manifest(HarnessKind::Codex);
+    let cx_ext_ctx = PreflightContext {
+        plugin_id: cx_m3.id,
+        platform: PluginPlatform::Macos,
+        expected_revision: 1,
+        available_secrets: Default::default(),
+        granted_permissions: cx_m3.permissions.clone(),
+        config: cx_ext_cfg.to_plugin_config(1, cx_m3.permissions),
+    };
+    assert!(cx_ext_adapter.preflight(&cx_ext_ctx).unwrap().ready);
+
+    // v2 Item #4: OpenCode falls back to manifest default_ref when server_password_ref is unset.
+    let oc_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let oc_port = oc_listener.local_addr().unwrap().port();
+    let _oc_accept = thread::spawn(move || {
+        let _ = oc_listener.accept();
+    });
+    let mut oc_def_cfg = resolved_for(HarnessKind::Opencode, Path::new("opencode"));
+    oc_def_cfg.server_url = Some(format!("http://127.0.0.1:{oc_port}"));
+    oc_def_cfg.server_password_ref = None;
+    let oc_def_m = tixology_plugin_harness::manifest(HarnessKind::Opencode);
+    let oc_def_adapter = HarnessAdapter::new(
+        HarnessKind::Opencode,
+        oc_def_cfg.clone(),
+        SystemHarnessBackend::default(),
+        None,
+    )
+    .unwrap();
+    let oc_def_ctx = PreflightContext {
+        plugin_id: oc_def_m.id,
+        platform: PluginPlatform::Macos,
+        expected_revision: 1,
+        available_secrets: ["secret://plugins/opencode/server-password".to_owned()]
+            .into_iter()
+            .collect(),
+        granted_permissions: oc_def_m.permissions.clone(),
+        config: oc_def_cfg.to_plugin_config(1, oc_def_m.permissions),
+    };
+    assert!(oc_def_adapter.preflight(&oc_def_ctx).unwrap().ready);
 
     // Finding #19: LoopbackHttpTransport enforces total request deadline against slow trickle.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

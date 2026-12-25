@@ -827,6 +827,12 @@ pub fn verify_agy_readiness_probe(
         "agentMode": "",
     })
     .to_string();
+    let print_timeout_secs = if timeout >= Duration::from_secs(60) {
+        timeout.saturating_sub(Duration::from_secs(15)).as_secs()
+    } else {
+        45
+    };
+    let print_timeout = format!("{print_timeout_secs}s");
     let mut spec = ProcessSpec::new(executable, timeout).args([
         "--no-server",
         "--sandbox",
@@ -839,7 +845,7 @@ pub fn verify_agy_readiness_probe(
         "--output-format",
         "json",
         "--print-timeout",
-        "45s",
+        &print_timeout,
         "-p",
         "No tools. Reply with exactly READY.",
     ]);

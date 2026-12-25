@@ -180,13 +180,36 @@ impl OpenCodeTransport for LoopbackHttpTransport {
                 self.auth_header.expose(),
             )
         };
-        stream
-            .write_all(head.as_bytes())
-            .and_then(|_| stream.write_all(&payload))
-            .and_then(|_| stream.flush())
-            .map_err(|_| {
-                OpenCodeError::RecoveryHold("failed to send OpenCode HTTP request".to_owned())
-            })?;
+        let write_all_deadline = |s: &mut TcpStream, data: &[u8]| -> Result<(), OpenCodeError> {
+            const WRITE_CHUNK: usize = 64 * 1024;
+            let mut offset = 0usize;
+            while offset < data.len() {
+                let rem = remaining_or_err()?;
+                let _ = s.set_write_timeout(Some(rem));
+                let end = (offset + WRITE_CHUNK).min(data.len());
+                match s.write(&data[offset..end]) {
+                    Ok(0) => {
+                        return Err(OpenCodeError::RecoveryHold(
+                            "failed to send OpenCode HTTP request".to_owned(),
+                        ));
+                    }
+                    Ok(n) => offset += n,
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => {
+                        return Err(OpenCodeError::RecoveryHold(
+                            "failed to send OpenCode HTTP request".to_owned(),
+                        ));
+                    }
+                }
+            }
+            Ok(())
+        };
+        write_all_deadline(&mut stream, head.as_bytes())?;
+        write_all_deadline(&mut stream, &payload)?;
+        let _ = stream.set_write_timeout(Some(remaining_or_err()?));
+        stream.flush().map_err(|_| {
+            OpenCodeError::RecoveryHold("failed to send OpenCode HTTP request".to_owned())
+        })?;
 
         let mut raw = Vec::new();
         let cap = MAX_RESPONSE_BYTES + 64 * 1024 + 1;

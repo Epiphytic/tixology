@@ -492,7 +492,7 @@ fn review_v1_fixes_model_argv_hooks_preflight_approval_and_shutdown() {
             delivery_id: "short-1".to_owned(),
             revision: 1,
             role: "builder".to_owned(),
-            model: "sonnet".to_owned(),
+            model: "opus".to_owned(),
             args: res_short.args.clone(),
             workspace_path: "/tmp/ws".to_owned(),
             env_refs: BTreeMap::new(),
@@ -611,4 +611,75 @@ fn review_v1_fixes_model_argv_hooks_preflight_approval_and_shutdown() {
             .code,
         "preflight_required"
     );
+
+    // v2 Item #2: stale launch cache is cleared when preflight fails then succeeds with a new digest.
+    let (replay_adapter, mut replay_fx) = build_fixture(HarnessKind::Claude);
+    replay_adapter
+        .preflight(&replay_fx.preflight_context)
+        .unwrap();
+    let p1 = replay_adapter
+        .launch_command(&replay_fx.launch_spec)
+        .unwrap();
+    assert!(!p1.replayed);
+    let mut bad_ctx = replay_fx.preflight_context.clone();
+    bad_ctx.config.values.insert("count".to_owned(), json!(0));
+    assert!(replay_adapter.preflight(&bad_ctx).is_err());
+    replay_fx
+        .preflight_context
+        .config
+        .values
+        .insert("model".to_owned(), json!("updated-model-v2"));
+    replay_adapter
+        .preflight(&replay_fx.preflight_context)
+        .unwrap();
+    let p2 = replay_adapter
+        .launch_command(&replay_fx.launch_spec)
+        .unwrap();
+    assert!(
+        !p2.replayed,
+        "stale launch must not replay after config digest changed"
+    );
+
+    // v2 Item #7: existing --model opus rejects conflicting spec.model and records actual opus in evidence.
+    let central = load_repo_central();
+    let mut res_opus = resolve_harness_config(&central, Some("claude"), None, None, None).unwrap();
+    res_opus.model = "sonnet".to_owned();
+    res_opus.args = vec!["--model".to_owned(), "opus".to_owned()];
+    let opus_adapter =
+        HarnessAdapter::with_mock_backend(HarnessKind::Claude, res_opus.clone()).unwrap();
+    let cm = manifest(HarnessKind::Claude);
+    let opus_ctx = PreflightContext {
+        plugin_id: cm.id.clone(),
+        platform: PluginPlatform::Macos,
+        expected_revision: 1,
+        available_secrets: BTreeSet::new(),
+        granted_permissions: cm.permissions.clone(),
+        config: res_opus.to_plugin_config(1, cm.permissions.clone()),
+    };
+    opus_adapter.preflight(&opus_ctx).unwrap();
+    let conflict_model_err = opus_adapter
+        .launch_command(&TurnLaunchSpec {
+            delivery_id: "opus-conflict".to_owned(),
+            revision: 1,
+            role: "builder".to_owned(),
+            model: "sonnet".to_owned(),
+            args: res_opus.args.clone(),
+            workspace_path: "/tmp/ws".to_owned(),
+            env_refs: BTreeMap::new(),
+        })
+        .unwrap_err();
+    assert_eq!(conflict_model_err.code, "launch_model_mismatch");
+    opus_adapter
+        .launch_command(&TurnLaunchSpec {
+            delivery_id: "opus-ok".to_owned(),
+            revision: 1,
+            role: "builder".to_owned(),
+            model: String::new(),
+            args: res_opus.args.clone(),
+            workspace_path: "/tmp/ws".to_owned(),
+            env_refs: BTreeMap::new(),
+        })
+        .unwrap();
+    let ev = opus_adapter.provider_evidence("61338a088de8e7f9752a525d26d15e2908607b8b", "ok");
+    assert_eq!(ev.invocation_metadata["model"], json!("opus"));
 }

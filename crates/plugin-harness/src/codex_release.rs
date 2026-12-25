@@ -2116,12 +2116,14 @@ pub fn marketplace_guard(home: &Path) -> Result<(Vec<String>, bool), PluginError
         .and_then(|v| v.as_bool());
 
     if source_type == Some("local") {
+        if plugin_enabled != Some(true) {
+            return Ok((Vec::new(), true));
+        }
         let verified = match source_url {
             Some(u) => verify_hook_marketplace(home, "local", u)?,
             None => false,
         };
-        let ok = plugin_enabled == Some(true) && verified;
-        return Ok((Vec::new(), !ok));
+        return Ok((Vec::new(), !verified));
     }
     let policy = embedded_codex_releases_policy();
     let pinned = plugin_enabled == Some(false)
@@ -2321,30 +2323,49 @@ pub fn select_codex_launch(
         selection: None,
         flags: Vec::new(),
     };
+    // 1. Check executable basename is `codex`.
+    if Path::new(&req.command[0])
+        .file_name()
+        .and_then(|n| n.to_str())
+        != Some("codex")
+    {
+        if effective_pin.is_some() {
+            return Err(err_lifecycle(
+                "release pin requires the native Codex executable",
+            ));
+        }
+        return Ok(original);
+    }
     let held_fd = req
         .env
         .get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD")
         .is_some_and(|v| !v.is_empty());
-    let mode = parse_codex_mode(&req.command[1..], req.managed_worker)?;
     let staged = home.join("tixology-releases").is_dir();
-    if effective_pin.is_some()
-        && (!mode.eligible
-            || mode.exact_session.is_some()
+    // 2. Pin checks (before held launch / unenrolled checks, matching Python).
+    if effective_pin.is_some() {
+        let pin_mode = parse_codex_mode(&req.command[1..], req.managed_worker)?;
+        if !pin_mode.eligible
+            || pin_mode.exact_session.is_some()
             || !req.allow_fresh
             || req.env.contains_key("TIXOLOGY_CODEX_RELEASE_REFERENCE")
             || held_fd
-            || !staged)
-    {
-        return Err(err_lifecycle(
-            "release pin requires a fresh managed Codex launch",
-        ));
+            || !staged
+        {
+            return Err(err_lifecycle(
+                "release pin requires a fresh managed Codex launch",
+            ));
+        }
     }
+    // 3. Held launch stays unmanaged.
     if held_fd {
         return Ok(original);
     }
+    // 4. Unenrolled home stays untouched.
     if !staged && !home.join("plugins/cache/tixology/agent-turn").is_dir() {
         return Ok(original);
     }
+    // 5. Parse Codex mode for eligible launches.
+    let mode = parse_codex_mode(&req.command[1..], req.managed_worker)?;
     if mode.exact_session.is_none()
         && (!mode.eligible || req.env.contains_key("TIXOLOGY_CODEX_RELEASE_REFERENCE"))
     {
