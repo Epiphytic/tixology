@@ -1093,6 +1093,9 @@ fn is_escape_separator(s: &str, at: usize) -> bool {
     if b[at] != b'\\' || !matches!(b.get(at + 1), Some(b'n' | b'r' | b't' | b'0')) {
         return false;
     }
+    if s[at + 2..].starts_with("--") {
+        return true;
+    }
     let rest = &s[at + 1..];
     let end = rest
         .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))

@@ -273,6 +273,12 @@ fn sanitize_query_and_path_block_all_b1_secret_and_private_path_vectors() {
             "eyJhbGciOi.eyJzdWIiOi.SflKxwRJSM",
         ),
         ("{\"p\":\"x\\n/etc/secretfile\"}", "/etc/secretfile"),
+        // Claude v6 escape + --flag regression vectors:
+        ("run\\n--password hunter2pass", "hunter2pass"),
+        ("cmd \\\\n--token hunter2pass", "hunter2pass"),
+        ("x\\t--api-key hunter2pass", "hunter2pass"),
+        ("x\\r--secret hunter2pass", "hunter2pass"),
+        ("x\\n--client-secret,hunter2pass", "hunter2pass"),
     ];
     for (raw, forbidden) in secret_cases {
         let out = sanitize_query(raw);
