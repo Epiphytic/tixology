@@ -27,6 +27,7 @@ on:
       - 'crates/workflow/packages/**'
       - 'crates/workflow/operating-inventory.md'
       - 'migrations/**/*.sql'
+      - 'schemas/**'
       - 'integrations/agent-turn/**'
       - 'qa/**/*.py'
       - 'qa/**/*.rs'

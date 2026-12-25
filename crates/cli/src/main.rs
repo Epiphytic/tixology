@@ -460,6 +460,9 @@ enum Command {
     /// Inspect the local source code ontology
     #[command(subcommand)]
     Code(tixology_cli::code_graph::CodeCommand),
+    /// Validate, inspect, and resolve central runtime configuration
+    #[command(subcommand)]
+    Config(tixology_cli::config_cmd::ConfigCommand),
     /// Show effective signing scope and a verified assignment when available
     Context(agent::AssignmentArgs),
     /// Read the bound assignment or a tix selected by explicit ID
@@ -1438,6 +1441,7 @@ impl Command {
             Self::Trace(_)
             | Self::Registry(_)
             | Self::Code(_)
+            | Self::Config(_)
             | Self::Workflow(
                 WorkflowCommand::Catalog(_)
                 | WorkflowCommand::Validate { .. }
@@ -2523,6 +2527,17 @@ fn main() -> ExitCode {
             Err(error) => {
                 eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
                 ExitCode::FAILURE
+            }
+        };
+    }
+    if let Command::Config(command) = &options.command {
+        return match command.execute() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err((code, error)) => {
+                if !error.is_empty() {
+                    eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                }
+                ExitCode::from(code)
             }
         };
     }

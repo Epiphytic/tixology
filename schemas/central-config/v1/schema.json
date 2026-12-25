@@ -1,0 +1,398 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tixology.dev/schemas/central-config/v1/schema.json",
+  "title": "Tixology Central Configuration v1",
+  "description": "Validates the effective merged central configuration. Partial repository files (which must include schema_version) and partial host overlay files are merged with schema defaults before full validation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "agents",
+    "placement",
+    "clouds",
+    "sandboxes",
+    "listeners",
+    "plugins"
+  ],
+  "$defs": {
+    "secretRef": {
+      "type": "string",
+      "pattern": "^secret://[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
+    },
+    "harnessId": {
+      "type": "string",
+      "enum": ["agy", "claude", "codex", "opencode"]
+    },
+    "orchestratorId": {
+      "type": "string",
+      "enum": ["native-pool", "local", "devcontainer", "localvm", "kubernetes", "gcp"]
+    },
+    "placementTarget": {
+      "type": "string",
+      "enum": ["local", "devcontainer", "localvm", "kubernetes", "gcp"]
+    },
+    "pluginId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$"
+    },
+    "agentProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["harness", "model", "args", "orchestrator"],
+      "properties": {
+        "harness": { "$ref": "#/$defs/harnessId" },
+        "model": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "args": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 512 },
+          "default": []
+        },
+        "orchestrator": { "$ref": "#/$defs/orchestratorId" },
+        "count": { "type": "integer", "minimum": 1, "maximum": 64 },
+        "placement": { "$ref": "#/$defs/placementTarget" },
+        "cloud_profile": { "$ref": "#/$defs/identifier" },
+        "sandbox_profile": { "$ref": "#/$defs/identifier" },
+        "preset": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "modelArgPreset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["harness", "model", "args"],
+      "properties": {
+        "harness": { "$ref": "#/$defs/harnessId" },
+        "model": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "args": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 512 },
+          "default": []
+        },
+        "description": { "type": "string", "maxLength": 512 }
+      }
+    },
+    "gcpProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "region": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "zone": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "connection": { "type": "string", "pattern": "^tix-[a-z0-9-]{1,58}[a-z0-9]$" },
+        "secret_ref": { "$ref": "#/$defs/secretRef" }
+      }
+    },
+    "cloudflareProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "account_ref": { "$ref": "#/$defs/secretRef" },
+        "worker_name": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "devcontainerProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "image_digest": {
+          "type": "string",
+          "pattern": "^sha256:(placeholder|[a-f0-9]{64})$"
+        },
+        "network": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "memory": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "cpus": { "type": "number", "exclusiveMinimum": 0, "maximum": 128 },
+        "pids_limit": { "type": "integer", "minimum": 1, "maximum": 65536 }
+      }
+    },
+    "localvmProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "profile": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "kubernetesProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+        },
+        "context": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1
+    },
+    "agents": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default_harness", "default_count", "max_count", "default_orchestrator"],
+      "properties": {
+        "default_harness": { "$ref": "#/$defs/harnessId", "default": "codex" },
+        "default_count": { "type": "integer", "minimum": 1, "maximum": 64, "default": 1 },
+        "max_count": { "type": "integer", "minimum": 1, "maximum": 64, "default": 8 },
+        "default_orchestrator": { "$ref": "#/$defs/orchestratorId", "default": "native-pool" },
+        "profiles": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/agentProfile" },
+          "default": {}
+        },
+        "presets": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/modelArgPreset" },
+          "default": {}
+        }
+      }
+    },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["default", "allowed"],
+      "properties": {
+        "default": { "$ref": "#/$defs/placementTarget", "default": "local" },
+        "allowed": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/placementTarget" },
+          "default": ["local", "devcontainer", "localvm", "kubernetes", "gcp"]
+        },
+        "local_allowed_providers": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["codex", "claude", "antigravity"] },
+          "default": ["codex", "claude", "antigravity"]
+        }
+      }
+    },
+    "clouds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gcp", "cloudflare"],
+      "properties": {
+        "gcp": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "project_id", "region", "secret_ref"],
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "project_id": { "type": "string", "minLength": 1, "maxLength": 64, "default": "placeholder-project" },
+            "region": { "type": "string", "minLength": 1, "maxLength": 64, "default": "us-central1" },
+            "zone": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "connection": { "type": "string", "pattern": "^tix-[a-z0-9-]{1,58}[a-z0-9]$" },
+            "secret_ref": { "$ref": "#/$defs/secretRef", "default": "secret://clouds/gcp/default" },
+            "profiles": {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/gcpProfile" },
+              "default": {}
+            }
+          }
+        },
+        "cloudflare": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "account_ref"],
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "account_ref": { "$ref": "#/$defs/secretRef", "default": "secret://clouds/cloudflare/account" },
+            "worker_name": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "profiles": {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/cloudflareProfile" },
+              "default": {}
+            }
+          }
+        }
+      }
+    },
+    "sandboxes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["devcontainer", "localvm", "kubernetes"],
+      "properties": {
+        "devcontainer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["image_digest"],
+          "properties": {
+            "image_digest": {
+              "type": "string",
+              "pattern": "^sha256:(placeholder|[a-f0-9]{64})$",
+              "default": "sha256:placeholder"
+            },
+            "network": { "type": "string", "minLength": 1, "maxLength": 64 },
+            "memory": { "type": "string", "minLength": 1, "maxLength": 32 },
+            "cpus": { "type": "number", "exclusiveMinimum": 0, "maximum": 128 },
+            "pids_limit": { "type": "integer", "minimum": 1, "maximum": 65536 },
+            "profiles": {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/devcontainerProfile" },
+              "default": {}
+            }
+          }
+        },
+        "localvm": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["profile"],
+          "properties": {
+            "profile": { "$ref": "#/$defs/identifier", "default": "default" },
+            "profiles": {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/localvmProfile" },
+              "default": {}
+            }
+          }
+        },
+        "kubernetes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["namespace"],
+          "properties": {
+            "namespace": {
+              "type": "string",
+              "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+              "default": "tix-workers"
+            },
+            "context": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "profiles": {
+              "type": "object",
+              "additionalProperties": { "$ref": "#/$defs/kubernetesProfile" },
+              "default": {}
+            }
+          }
+        }
+      }
+    },
+    "listeners": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ci", "review"],
+      "properties": {
+        "ci": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "max_slots", "placement"],
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "max_slots": { "type": "integer", "minimum": 1, "maximum": 64, "default": 1 },
+            "placement": { "$ref": "#/$defs/placementTarget", "default": "devcontainer" },
+            "harness": { "$ref": "#/$defs/harnessId" },
+            "orchestrator": { "$ref": "#/$defs/orchestratorId" },
+            "signer_ref": { "$ref": "#/$defs/secretRef" }
+          }
+        },
+        "review": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "harness", "mode", "placement", "signer_ref"],
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "harness": { "$ref": "#/$defs/harnessId", "default": "claude" },
+            "mode": { "type": "string", "enum": ["auto", "manual", "dry-run"], "default": "auto" },
+            "placement": { "$ref": "#/$defs/placementTarget", "default": "local" },
+            "signer_ref": { "$ref": "#/$defs/secretRef", "default": "secret://roles/reviewer" },
+            "model": { "type": "string", "minLength": 1, "maxLength": 128 },
+            "args": {
+              "type": "array",
+              "items": { "type": "string", "maxLength": 512 },
+              "default": []
+            },
+            "max_slots": { "type": "integer", "minimum": 1, "maximum": 64 }
+          }
+        }
+      }
+    },
+    "plugins": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/pluginId" },
+          "default": [
+            "agy",
+            "claude",
+            "codex",
+            "opencode",
+            "cloudflare",
+            "devcontainer",
+            "github-events"
+          ]
+        },
+        "settings": {
+          "type": "object",
+          "additionalProperties": { "type": "object" },
+          "default": {}
+        }
+      }
+    },
+    "pool": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "builder_capacity": { "type": "integer", "minimum": 1, "maximum": 64, "default": 3 },
+        "require_private_slot_mode": { "type": "boolean", "default": true }
+      }
+    },
+    "search": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "telemetry", "improver"],
+      "properties": {
+        "version": { "const": 1, "default": 1 },
+        "telemetry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "max_events",
+            "max_bytes",
+            "top_k_logged",
+            "refinement_window_secs"
+          ],
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "max_events": { "type": "integer", "minimum": 1, "maximum": 100000 },
+            "max_bytes": { "type": "integer", "minimum": 1024, "maximum": 104857600 },
+            "top_k_logged": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "refinement_window_secs": { "type": "integer", "minimum": 1, "maximum": 3600 }
+          }
+        },
+        "improver": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "interval_seconds",
+            "no_improvement_threshold",
+            "benchmark_json_path",
+            "benchmark_md_path",
+            "min_telemetry_events",
+            "max_tickets_per_run"
+          ],
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "interval_seconds": { "type": "integer", "minimum": 60, "maximum": 604800 },
+            "no_improvement_threshold": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "benchmark_json_path": { "type": "string", "minLength": 1, "maxLength": 256 },
+            "benchmark_md_path": { "type": "string", "minLength": 1, "maxLength": 256 },
+            "min_telemetry_events": { "type": "integer", "minimum": 1, "maximum": 100000 },
+            "max_tickets_per_run": { "type": "integer", "minimum": 1, "maximum": 20 }
+          }
+        }
+      }
+    }
+  }
+}

@@ -481,7 +481,13 @@ class ReleaseWorkflows(unittest.TestCase):
         for source in RELEASE_INPUTS:
             if source.startswith(":(exclude)"):
                 continue
-            candidate = source + "/new_module.rs" if source.endswith(("/src", "/packages")) or source == "src" else source
+            candidate = (
+                source + "/new_module.rs"
+                if source.endswith(("/src", "/packages")) or source == "src"
+                else source + "/schema.json"
+                if source == "schemas"
+                else source
+            )
             with self.subTest(path=candidate):
                 self.assertTrue(triggers_pr(candidate))
 

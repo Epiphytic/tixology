@@ -2912,6 +2912,7 @@ dependencies = [
  "tixology-agent-transport",
  "tixology-agentd",
  "tixology-code-search",
+ "tixology-config-core",
  "tixology-identity",
  "tixology-ontology",
  "tixology-workflow",
@@ -2941,6 +2942,18 @@ dependencies = [
  "sha2 0.10.9",
  "tree-sitter",
  "tree-sitter-python",
+]
+
+[[package]]
+name = "tixology-config-core"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "toml_edit",
 ]
 
 [[package]]

@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "harness_id": "agy",
+  "display_name": "Antigravity CLI",
+  "executable": "agy",
+  "hook_envelope_format": "agy",
+  "event_field": "hookEventName",
+  "events": {
+    "SessionStart": {
+      "host_event": "SessionStart",
+      "timeout_seconds": 8,
+      "supported": true
+    },
+    "PreInvocation": {
+      "host_event": "PreInvocation",
+      "timeout_seconds": 8,
+      "supported": true
+    },
+    "PreToolUse": {
+      "host_event": "PreToolUse",
+      "timeout_seconds": 30,
+      "matcher": "*",
+      "supported": true
+    },
+    "Stop": {
+      "host_event": "Stop",
+      "timeout_seconds": 45,
+      "supported": true
+    }
+  },
+  "tools": {
+    "shell_tools": ["run_command"],
+    "patch_tools": [],
+    "exact_read_keys": {
+      "read_file": "Path",
+      "view_file": "AbsolutePath"
+    },
+    "exact_edit_keys": {
+      "edit_file": "Path",
+      "write_file": "Path",
+      "write_to_file": "TargetFile",
+      "replace_file_content": "TargetFile",
+      "multi_replace_file_content": "TargetFile"
+    },
+    "search_read_keys": {
+      "grep_search": { "path_key": "SearchPath", "optional": false },
+      "find_by_name": { "path_key": "SearchDirectory", "optional": false },
+      "list_dir": { "path_key": "DirectoryPath", "optional": false }
+    },
+    "no_repository_access": [
+      "update_steps",
+      "ask_question",
+      "enter_plan_mode",
+      "exit_plan_mode",
+      "send_message"
+    ]
+  },
+  "default_args": [],
+  "model_presets": {
+    "configured-default": {
+      "model": "configured-default",
+      "args": [],
+      "description": "Use the host-configured default Antigravity model."
+    },
+    "neon-review": {
+      "model": "neon",
+      "args": [],
+      "description": "Preferred independent review preset for Antigravity."
+    }
+  }
+}

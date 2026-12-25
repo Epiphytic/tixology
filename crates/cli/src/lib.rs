@@ -1,4 +1,5 @@
 pub mod code_graph;
+pub mod config_cmd;
 pub mod human_capture;
 pub mod human_custody;
 pub mod human_protocol;

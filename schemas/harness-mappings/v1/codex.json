@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "harness_id": "codex",
+  "display_name": "OpenAI Codex CLI",
+  "executable": "codex",
+  "hook_envelope_format": "codex",
+  "event_field": "hook_event_name",
+  "events": {
+    "SessionStart": {
+      "host_event": "SessionStart",
+      "timeout_seconds": 12,
+      "matcher": "startup|resume|compact|clear",
+      "supported": true
+    },
+    "UserPromptSubmit": {
+      "host_event": "UserPromptSubmit",
+      "timeout_seconds": 8,
+      "supported": true
+    },
+    "SubagentStart": {
+      "host_event": "SubagentStart",
+      "timeout_seconds": 8,
+      "supported": true
+    },
+    "PreToolUse": {
+      "host_event": "PreToolUse",
+      "timeout_seconds": 12,
+      "supported": true
+    },
+    "PostToolUse": {
+      "host_event": "PostToolUse",
+      "timeout_seconds": 8,
+      "supported": true
+    },
+    "Stop": {
+      "host_event": "Stop",
+      "timeout_seconds": 45,
+      "supported": true
+    }
+  },
+  "tools": {
+    "shell_tools": ["exec_command", "shell_command"],
+    "patch_tools": ["apply_patch"],
+    "exact_read_keys": {
+      "Read": "file_path"
+    },
+    "exact_edit_keys": {
+      "Edit": "file_path",
+      "Write": "file_path"
+    },
+    "search_read_keys": {
+      "Glob": { "path_key": "path", "optional": true },
+      "Grep": { "path_key": "path", "optional": true }
+    },
+    "no_repository_access": [
+      "update_plan",
+      "request_user_input"
+    ]
+  },
+  "default_args": [],
+  "model_presets": {
+    "configured-default": {
+      "model": "configured-default",
+      "args": [],
+      "description": "Use the host-configured default Codex model."
+    },
+    "codex-ephemeral": {
+      "model": "configured-default",
+      "args": ["--ephemeral"],
+      "description": "Ephemeral Codex run preset for isolated checks."
+    }
+  }
+}
