@@ -384,7 +384,7 @@ tx:centralConfigurationSchema a tx:Capability ;
 
 tx:unifiedPluginArchitectureSdk a tx:Capability ;
     rdfs:label "Unified plugin manifest schema, SDK traits, startup registry, and conformance harness" ;
-    rdfs:comment "Layer 1 pure-Rust/WASM crate crates/plugin-sdk (default = [], native feature) defines the unified contract for coding harnesses, cloud providers, sandbox runtimes, and event bridges backed by Draft 2020-12 schema schemas/plugin-manifest/v1/schema.json. It reuses secret-hygiene helpers from crates/config-core/src/validate.rs (is_sensitive_key_name, check_secret_hygiene_string, check_secret_hygiene_args, check_secret_hygiene_value), parses and validates TOML/JSON plugin manifests with SHA-256 digests, defines TixPlugin/HarnessPlugin/CloudPlugin/SandboxPlugin/BridgePlugin traits and ProviderEvidence, enforces startup permission/env/secret ceilings in PluginRegistry, and ships a reusable 8-scenario conformance harness (ManifestValidation, ConfigValidation, HappyPathLifecycle, RefusalInvalidPermissions, RefusalMissingSecretRef, RefusalStaleRevision, DisconnectTimeoutAndReplay, DeterministicCleanup) with zero secret echoing. Shared JSON envelopes enforce <= 64 KiB (MAX_WASM_PAYLOAD_BYTES) and MAX_WASM_DIAGNOSTICS = 64 truncation, compiled for wasm32-unknown-unknown in crates/dashboard-web (platform feature: validate_plugin_manifest_toml, validate_plugin_manifest_json, validate_plugin_registry_startup, plugin_manifest_schema) and natively in crates/cli (tix plugin). Authoring scaffold lives in plugins/_template/ and ASD-STE100 documentation in docs/plugins.md. Wired into qa/ci_qualification.py, .github/scripts/release.py, .github/scripts/test_release_inputs.py, and Makefile." ;
+    rdfs:comment "Layer 1 pure-Rust/WASM crate crates/plugin-sdk (default = [], native feature) defines the unified contract for coding harnesses, cloud providers, sandbox runtimes, and event bridges backed by Draft 2020-12 schema schemas/plugin-manifest/v1/schema.json. It reuses secret-hygiene helpers from crates/config-core/src/validate.rs (is_sensitive_key_name, check_secret_hygiene_string, check_secret_hygiene_args, check_secret_hygiene_value), enforces a 256-character secret:// reference limit and explicit null rejection, parses and validates TOML/JSON plugin manifests with SHA-256 digests, and validates plugin config schemas via zero-dependency WASM validator crates/plugin-sdk/src/schema_subset.rs using BTreeSet<usize> NFA position propagation, is_literal_class_escape, and a per-call MAX_MATCH_STEPS = 250_000 step budget. It defines TixPlugin/HarnessPlugin/CloudPlugin/SandboxPlugin/BridgePlugin traits and ProviderEvidence, enforces fail-closed missing_plugin_schema in both PluginRegistry::register() and the native loader alongside segment-boundary secret_ref_within_scope and recursive check_all_secret_refs_in_scope permission/env/secret ceilings, and relies on openat(O_NOFOLLOW | O_DIRECTORY | O_CLOEXEC) parent-directory walks in crates/config-core/src/native.rs. The reusable 8-scenario conformance harness (ManifestValidation, ConfigValidation, HappyPathLifecycle, RefusalInvalidPermissions, RefusalMissingSecretRef, RefusalStaleRevision, DisconnectTimeoutAndReplay, DeterministicCleanup) covers optional-secret empty-store conformance, runner kind matching, active_handles == 0, post-teardown exec refusal, round-trip IDs, and zero secret echoing across indexed paths, redacted keys, and err.code canary scans. Shared JSON envelopes enforce <= 64 KiB (MAX_WASM_PAYLOAD_BYTES) and MAX_WASM_DIAGNOSTICS = 64 truncation with validate_central_config on WASM startup, compiled for wasm32-unknown-unknown in crates/dashboard-web (platform feature: validate_plugin_manifest_toml, validate_plugin_manifest_json, validate_plugin_registry_startup, plugin_manifest_schema) and natively in crates/cli (tix plugin). Authoring scaffold lives in plugins/_template/ and ASD-STE100 documentation in docs/plugins.md. Wired into qa/ci_qualification.py, .github/scripts/release.py, .github/scripts/test_release_inputs.py, and Makefile." ;
     tx:partOf tx:rustCliPlatformArchitecture ;
     rdfs:seeAlso tx:centralConfigurationSchema,
         tx:cli,
@@ -394,12 +394,14 @@ tx:unifiedPluginArchitectureSdk a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/error.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/manifest.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/validate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/schema_subset.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/traits.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/registry.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/wasm_api.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/native.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/validate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/native.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/plugin_cmd.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
@@ -414,6 +416,7 @@ tx:unifiedPluginArchitectureSdk a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/tests/manifest_and_registry.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/tests/conformance_suite.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/tests/schema_parity.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/tests/wasm_parity.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_ci_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py> .
