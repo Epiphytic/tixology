@@ -5,12 +5,11 @@
 use std::{collections::BTreeSet, fs, path::Path};
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::{
     error::{CiOpsError, CiResult},
     process::{ProcessOptions, is_sha256_hex, run_with_deadline},
-    schemas::{load_prepare_profile, load_publish_profile},
 };
 
 pub const SEED_VERSION: (u64, u64, u64) = (0, 1, 0);
@@ -222,60 +221,19 @@ fn parse_dep_tokens(s: &str) -> Vec<String> {
     out
 }
 
-/// Offline self-check for release prepare/preview profiles.
+/// Offline self-check for release prepare/preview profiles backed by the
+/// checked-in `phase-v1.36.0.bundle` fixture.
 pub fn prepare_self_check(mode: &str, phase_release_label: bool) -> CiResult<Value> {
-    if !matches!(mode, "prepare" | "preview") {
-        return Err(CiOpsError::new(
-            "invalid_input",
-            "mode must be prepare or preview",
-        ));
-    }
-    let profile = load_prepare_profile()?;
-    let key = if mode == "prepare" {
-        "prepare-release"
-    } else {
-        "release-preview"
-    };
-    let check = profile
-        .checks
-        .get(key)
-        .ok_or_else(|| CiOpsError::new("invalid_config", "missing prepare profile check"))?;
-    Ok(json!({
-        "ok": true,
-        "mode": mode,
-        "check_id": check.check_id,
-        "image": profile.image,
-        "platform": profile.platform,
-        "timeout": check.timeout,
-        "phase_release_label": phase_release_label,
-        "input_count": profile.inputs.len(),
-    }))
+    let root = crate::release_prepare::default_repo_root();
+    let label_opt = (mode == "preview").then_some(phase_release_label);
+    crate::release_prepare::prepare_self_check(&root, mode, label_opt)
 }
 
-/// Offline self-check for release select/publish profiles.
+/// Offline self-check for release select/publish profiles backed by real
+/// fixture bundle verification and SSH annotated tag sign/verify roundtrip.
 pub fn publish_self_check(mode: &str) -> CiResult<Value> {
-    if !matches!(mode, "select" | "publish") {
-        return Err(CiOpsError::new(
-            "invalid_input",
-            "mode must be select or publish",
-        ));
-    }
-    let profile = load_publish_profile()?;
-    let inputs = if mode == "select" {
-        &profile.select_inputs
-    } else {
-        &profile.publish_inputs
-    };
-    Ok(json!({
-        "ok": true,
-        "mode": mode,
-        "workflow_path": profile.workflow_path,
-        "expected_release_digest": profile.expected_release_digest,
-        "image": profile.image_amd64,
-        "platform": profile.platform_amd64,
-        "input_count": inputs.len(),
-        "build_target_count": profile.build_targets.len(),
-    }))
+    let root = crate::release_prepare::default_repo_root();
+    crate::release_publish::publish_self_check(&root, mode)
 }
 
 /// Validate a release asset checksum table (SHA-256 hex -> filename).

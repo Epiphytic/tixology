@@ -18,9 +18,15 @@ use tixology_ci_ops::{
         beads_sync,
         queue_watcher::{self, Rules},
     },
-    convert, driver, event, images,
-    process::{now_unix_secs, open_private_read, sha256_hex},
+    convert, driver, event, images, migration,
+    process::{
+        ProcessOptions, ensure_private_dir, flock_dir_exclusive, now_unix_ms, now_unix_secs,
+        open_private_read, parse_unique_json, run_with_deadline, sha256_hex,
+        verify_webhook_signature,
+    },
     release::{self, SemVer},
+    release_prepare::{self, PrepareGithubApi},
+    release_publish::{self, PublishParams, ReleaseGithubClient, VerifyReleaseParams},
     review::{
         CiServerClient, LocalProcessReviewRunner, MAX_REVIEW_DIFF_BYTES,
         MAX_REVIEW_INSTRUCTIONS_BYTES, MAX_REVIEW_METADATA_BYTES, PluginReviewDriverHost,
@@ -53,12 +59,15 @@ pub enum CiOpsCommand {
     Shadow(ShadowCmd),
     /// Release version bump, dep-info check, and offline self-checks
     #[command(subcommand)]
-    Release(ReleaseCmd),
+    Release(Box<ReleaseCmd>),
     /// Frozen GitHub Actions workflow conversion and deterministic verification
     Convert(ConvertArgs),
     /// Container image policy and pin verification
     #[command(subcommand)]
     Images(ImagesCmd),
+    /// CI migration catalog, profiles, evidence, parity, rollback, and shadow audit
+    #[command(subcommand)]
+    Migration(MigrationCmd),
     /// Unified bridge plugin operations (github-events, beads-sync, queue-watcher)
     #[command(subcommand)]
     Bridge(BridgeCmd),
@@ -173,16 +182,72 @@ pub enum EventCmd {
 
 #[derive(clap::Subcommand)]
 pub enum ShadowCmd {
-    /// Evaluate a shadow gate over a JSON checks array
+    /// Evaluate a shadow gate over a JSON checks array (fails closed on empty/optional-only)
     EvaluateGate {
         #[arg(long)]
         input: PathBuf,
         #[arg(long, default_value_t = 1.0)]
         min_pass_rate: f64,
     },
+    /// Validate shadow check identities are unique, prefixed, and disjoint from live/protected checks
+    ValidateIdentities {
+        #[arg(long)]
+        input: PathBuf,
+    },
+    /// Validate a multi-pool shadow gate pin JSON file
+    ValidateGatePin {
+        #[arg(long)]
+        pin: PathBuf,
+    },
+    /// Evaluate multi-pool results from a JSON file `{ "pin": ..., "pools": { "<id>": ... } }`
+    EvaluatePools {
+        #[arg(long)]
+        input: PathBuf,
+    },
+    /// Verify one pool request against a live Tix origin
+    VerifyPool {
+        #[arg(long)]
+        pool: PathBuf,
+        #[arg(long)]
+        trust_dir: PathBuf,
+        #[arg(long)]
+        tix: PathBuf,
+        #[arg(long)]
+        origin: String,
+        #[arg(long)]
+        profile: Option<String>,
+    },
+    /// Verify one command attempt against a live Tix origin
+    VerifyAttempt {
+        #[arg(long)]
+        pin: PathBuf,
+        #[arg(long)]
+        trust: PathBuf,
+        #[arg(long)]
+        tix: PathBuf,
+        #[arg(long)]
+        origin: String,
+        #[arg(long)]
+        profile: Option<String>,
+    },
+    /// Verify all pools fail-closed and publish one neutral shadow gate check run
+    PublishGate {
+        state: PathBuf,
+        #[arg(long)]
+        tix: PathBuf,
+        #[arg(long)]
+        origin: String,
+        #[arg(long)]
+        profile: Option<String>,
+        #[arg(long)]
+        publish: Option<PathBuf>,
+        #[arg(long, default_value = "https://api.github.com")]
+        api_base: String,
+    },
 }
 
 #[derive(clap::Subcommand)]
+#[allow(clippy::large_enum_variant)]
 pub enum ReleaseCmd {
     /// Compute the next semantic version from Angular commit messages
     Bump {
@@ -191,17 +256,21 @@ pub enum ReleaseCmd {
         #[arg(long = "message")]
         messages: Vec<String>,
     },
-    /// Run offline self-check for release prepare/preview profile
+    /// Run offline fixture-backed self-check for release prepare/preview profile
     PrepareSelfCheck {
         #[arg(long, default_value = "prepare")]
         mode: String,
+        #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+        phase_release_label: Option<String>,
         #[arg(long)]
-        phase_release_label: bool,
+        repo_root: Option<PathBuf>,
     },
-    /// Run offline self-check for release select/publish profile
+    /// Run offline fixture-backed and SSH-tag self-check for release select/publish profile
     PublishSelfCheck {
         #[arg(long, default_value = "select")]
         mode: String,
+        #[arg(long)]
+        repo_root: Option<PathBuf>,
     },
     /// Verify a dep-info file against the covered git file list
     VerifyDepInfo {
@@ -211,6 +280,298 @@ pub enum ReleaseCmd {
         dep_file: PathBuf,
         #[arg(long = "input")]
         inputs: Vec<String>,
+    },
+    /// Compute release version, notes, branch, and PR metadata offline
+    ComputeNotes {
+        #[arg(long)]
+        repo: String,
+        #[arg(long)]
+        base: String,
+        #[arg(long)]
+        releases: PathBuf,
+        #[arg(long, default_value = ".")]
+        repo_dir: PathBuf,
+        #[arg(long)]
+        allow_existing_tag: bool,
+    },
+    /// Compute virtual blob and tree SHAs without mutating repo_dir
+    ComputeTreeSha {
+        #[arg(long, default_value = ".")]
+        repo_dir: PathBuf,
+        #[arg(long)]
+        base: String,
+        #[arg(long)]
+        notes_path: String,
+        #[arg(long)]
+        notes_file: PathBuf,
+    },
+    /// Validate a release-preview PR offline against pinned release inputs
+    VerifyPreview {
+        #[arg(long)]
+        repo: String,
+        #[arg(long)]
+        base: String,
+        #[arg(long)]
+        tip: String,
+        #[arg(long)]
+        pull: PathBuf,
+        #[arg(long)]
+        releases: PathBuf,
+        #[arg(long)]
+        live_main: Option<String>,
+        #[arg(long, default_value = ".")]
+        repo_dir: PathBuf,
+        #[arg(long)]
+        working_tree: Option<PathBuf>,
+    },
+    /// Prepare one release/vX.Y.Z branch (and optional labeled PR) idempotently
+    Prepare {
+        state: PathBuf,
+        #[arg(long, default_value = ".")]
+        repo_dir: PathBuf,
+        #[arg(long, default_value = "https://api.github.com")]
+        api_base: String,
+    },
+    /// Admit a release-preview webhook delivery from stdin (sig line + JSON body)
+    AdmitPreview {
+        state: PathBuf,
+        #[arg(long)]
+        tix: PathBuf,
+        #[arg(long)]
+        profile: Option<String>,
+        #[arg(long)]
+        origin: String,
+        #[arg(long, default_value = "https://api.github.com")]
+        api_base: String,
+    },
+    /// Durably supersede a stale release-preview request
+    SupersedePreview {
+        state: PathBuf,
+        request_id: String,
+        #[arg(long)]
+        tix: PathBuf,
+        #[arg(long)]
+        profile: Option<String>,
+        #[arg(long)]
+        origin: String,
+        #[arg(long, default_value = "https://api.github.com")]
+        api_base: String,
+    },
+    /// Report a neutral shadow preview check run idempotently
+    ReportPreview {
+        state: PathBuf,
+        #[arg(long)]
+        tix: PathBuf,
+        #[arg(long)]
+        profile: Option<String>,
+        #[arg(long)]
+        origin: String,
+        #[arg(long, default_value = ".")]
+        repo_dir: PathBuf,
+        #[arg(long, default_value = "https://api.github.com")]
+        api_base: String,
+    },
+    /// Build one locked CLI release binary target
+    BuildTarget {
+        #[arg(long)]
+        target: String,
+        #[arg(long)]
+        tag: String,
+        #[arg(long)]
+        repo_dir: PathBuf,
+        #[arg(long)]
+        out_dir: PathBuf,
+        #[arg(long)]
+        target_dir: Option<PathBuf>,
+    },
+    /// Build deterministic tix-agent-turn.zip plugin archive
+    BundlePlugin {
+        #[arg(long)]
+        tag: String,
+        #[arg(long)]
+        commit: String,
+        #[arg(long)]
+        repo_dir: PathBuf,
+        #[arg(long)]
+        out_dir: PathBuf,
+    },
+    /// Inventory exact release build or published assets
+    InventoryAssets {
+        #[arg(long)]
+        assets_dir: PathBuf,
+        #[arg(long)]
+        include_statement: bool,
+    },
+    /// Sign a canonical Git annotated tag payload with an SSH private key
+    SignTag {
+        #[arg(long)]
+        tag: String,
+        #[arg(long)]
+        commit: String,
+        #[arg(long)]
+        tagger_name: String,
+        #[arg(long)]
+        tagger_email: String,
+        #[arg(long)]
+        timestamp: i64,
+        #[arg(long)]
+        message: String,
+        #[arg(long)]
+        key: PathBuf,
+    },
+    /// Verify an SSH-signed Git annotated tag payload
+    VerifyTag {
+        #[arg(long)]
+        payload: PathBuf,
+        #[arg(long)]
+        signature: PathBuf,
+        #[arg(long)]
+        allowed_signers: PathBuf,
+        #[arg(long)]
+        tag: String,
+        #[arg(long)]
+        commit: String,
+        #[arg(long)]
+        principal: String,
+    },
+    /// Verify Tix CI receipts and return original evidence JSON without archiving
+    VerifyTixEvidence {
+        #[arg(long)]
+        evidence: PathBuf,
+        #[arg(long)]
+        assets_dir: PathBuf,
+        #[arg(long)]
+        tix: PathBuf,
+        #[arg(long)]
+        origin: String,
+        #[arg(long)]
+        profile: Option<String>,
+    },
+    /// Verify Tix CI receipts and write immutable private archive/original
+    ArchiveEvidence {
+        #[arg(long)]
+        evidence: PathBuf,
+        #[arg(long)]
+        assets_dir: PathBuf,
+        #[arg(long)]
+        archive_dir: PathBuf,
+        #[arg(long)]
+        tix: PathBuf,
+        #[arg(long)]
+        origin: String,
+        #[arg(long)]
+        profile: Option<String>,
+    },
+    /// Export canonical statement.json and verify as consumer
+    ExportStatement {
+        #[arg(long)]
+        tag: String,
+        #[arg(long)]
+        commit: String,
+        #[arg(long)]
+        repository: String,
+        #[arg(long)]
+        assets_dir: PathBuf,
+        #[arg(long)]
+        pin: PathBuf,
+        #[arg(long)]
+        out_dir: PathBuf,
+        #[arg(long)]
+        archive_dir: PathBuf,
+        #[arg(long)]
+        issuer: PathBuf,
+        #[arg(long)]
+        key: PathBuf,
+        #[arg(long)]
+        withhold_public_export: bool,
+    },
+    /// Publish one immutable signed release with retry and single-publisher guard
+    #[allow(clippy::large_enum_variant)]
+    Publish {
+        #[arg(long)]
+        repository: String,
+        #[arg(long)]
+        repository_id: i64,
+        #[arg(long)]
+        tag: String,
+        #[arg(long)]
+        commit: String,
+        #[arg(long)]
+        pull: i64,
+        #[arg(long)]
+        notes: PathBuf,
+        #[arg(long)]
+        assets_dir: PathBuf,
+        #[arg(long)]
+        statement_dir: PathBuf,
+        #[arg(long)]
+        pin: PathBuf,
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        token_file: PathBuf,
+        #[arg(long, default_value = "https://api.github.com")]
+        api_base: String,
+        #[arg(long, default_value = "https://uploads.github.com")]
+        upload_base: String,
+        #[arg(long)]
+        publisher_id: i64,
+        #[arg(long)]
+        publisher_login: String,
+        #[arg(long)]
+        tag_key: PathBuf,
+        #[arg(long)]
+        allowed_signers: PathBuf,
+        #[arg(long)]
+        tag_principal: String,
+        #[arg(long, default_value = "Tix Release Bot")]
+        tagger_name: String,
+        #[arg(long, default_value = "release@tixology.invalid")]
+        tagger_email: String,
+        #[arg(long)]
+        tag_timestamp: Option<i64>,
+        #[arg(long, default_value = "shadow")]
+        mode: String,
+        #[arg(long)]
+        repo_dir: Option<PathBuf>,
+    },
+    /// Independently verify published release publicly and optionally against private archive
+    VerifyRelease {
+        #[arg(long)]
+        repository: String,
+        #[arg(long)]
+        repository_id: i64,
+        #[arg(long)]
+        tag: String,
+        #[arg(long)]
+        commit: String,
+        #[arg(long)]
+        pin: PathBuf,
+        #[arg(long)]
+        allowed_signers: PathBuf,
+        #[arg(long)]
+        tag_principal: String,
+        #[arg(long)]
+        publisher_id: i64,
+        #[arg(long)]
+        publisher_login: String,
+        #[arg(long)]
+        token_file: Option<PathBuf>,
+        #[arg(long, default_value = "https://api.github.com")]
+        api_base: String,
+        #[arg(long)]
+        tix_archive: Option<PathBuf>,
+        #[arg(long)]
+        repo_dir: Option<PathBuf>,
+    },
+    /// Check shadow/production target guard
+    AssertTarget {
+        #[arg(long)]
+        repository: String,
+        #[arg(long)]
+        repository_id: i64,
+        #[arg(long, default_value = "shadow")]
+        mode: String,
     },
 }
 
@@ -264,6 +625,8 @@ pub enum ConvertCmd {
 pub enum ImagesCmd {
     /// Verify every FROM instruction in a Dockerfile/Containerfile is digest-pinned
     ValidatePins { file: PathBuf },
+    /// Validate Dockerfile pins and emit its recipe SHA-256 hex digest
+    RecipeSha256 { file: PathBuf },
     /// Print the embedded image-policy.json schema contract
     Policy,
     /// Evaluate whether an admission object triggers on an event JSON object
@@ -272,6 +635,187 @@ pub enum ImagesCmd {
         admission: PathBuf,
         #[arg(long)]
         event: PathBuf,
+        #[arg(long)]
+        workflow_index: Option<String>,
+    },
+    /// Verify a shadow image target is loopback or shadow.invalid
+    AssertShadowTarget { target: String },
+    /// Convert and verify ci-images.yml and macos-file-events.yml
+    Convert {
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
+        #[arg(long)]
+        work_dir: PathBuf,
+        #[arg(long, default_value = images::DEFAULT_SHADOW_REPO)]
+        shadow_repo: String,
+        #[arg(long)]
+        expected_head: Option<String>,
+    },
+    /// Run credential-isolated shadow image pipeline
+    ImagePipeline {
+        #[arg(long)]
+        arch: String,
+        #[arg(long, default_value = "all")]
+        phase: String,
+        #[arg(long, default_value = images::DOCKERFILE_REL)]
+        recipe: PathBuf,
+        #[arg(long, default_value = images::DEFAULT_SHADOW_REPO)]
+        shadow_repo: String,
+        #[arg(long)]
+        runner_temp: Option<PathBuf>,
+        #[arg(long, default_value = "shadow-ci")]
+        actor: String,
+        #[arg(long)]
+        expected_digest: Option<String>,
+    },
+    /// Run amd64/arm64 shadow image matrix with fail_fast=false
+    ImageMatrix {
+        #[arg(long, default_value = images::DOCKERFILE_REL)]
+        recipe: PathBuf,
+        #[arg(long, default_value = images::DEFAULT_SHADOW_REPO)]
+        shadow_repo: String,
+        #[arg(long)]
+        runner_temp: Option<PathBuf>,
+        #[arg(long, default_value = "shadow-ci")]
+        actor: String,
+        #[arg(long = "arch")]
+        arches: Vec<String>,
+        #[arg(long)]
+        previous: Option<PathBuf>,
+    },
+    /// Qualify native macOS Apple Silicon FSEvents watcher trials (5/5 required)
+    QualifyMacos {
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
+        #[arg(long)]
+        expected_head: Option<String>,
+        #[arg(long)]
+        probe: Option<PathBuf>,
+        #[arg(long)]
+        skip_rust_setup: bool,
+        #[arg(long, default_value_t = 900)]
+        timeout: u64,
+    },
+}
+
+#[derive(clap::Subcommand)]
+pub enum MigrationCmd {
+    /// Export the frozen source contract at a Git ref
+    Inventory {
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
+        #[arg(long, default_value = migration::evidence::DEFAULT_INVENTORY_BASE)]
+        git_ref: String,
+    },
+    /// Summarize historical baseline CSV tables
+    Report {
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
+    },
+    /// Verify sanitized MCI-03 live, billing, telemetry, and pin evidence
+    EvidenceReport {
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
+    },
+    /// Emit the 19-row MCI-07 checks catalog
+    ChecksCatalog {
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
+    },
+    /// Verify MCI-07 actions-to-tix conversion keeps 19 rows missing with 0 unrunnable locks
+    ChecksVerifyConversion {
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
+    },
+    /// Evaluate GitHub or Tix admission semantics on an event JSON file
+    ChecksEvaluate {
+        #[arg(long)]
+        system: String,
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
+        #[arg(long)]
+        event: PathBuf,
+    },
+    /// Compare Actions suite.log/result.md/artifact parity against a Tix archive
+    ChecksCompareLogs {
+        #[arg(long)]
+        input: PathBuf,
+    },
+    /// Generate MCI-08 prepare/preview actions-to-tix policy
+    PrepareProfile {
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Inspect, convert, or verify MCI-09 release.yml profile
+    PublishProfile {
+        action: String,
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
+        #[arg(long)]
+        work_dir: Option<PathBuf>,
+    },
+    /// Run MCI-11 combined workflow conversion check
+    ParityVerifyAll {
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
+    },
+    /// Run MCI-11 side-by-side glob/admission parity checks
+    ParitySideBySide {
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
+    },
+    /// Run MCI-11 deterministic zero-gap rollback rehearsal
+    ParityRehearseRollback {
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
+        #[arg(long)]
+        expected_sha: Option<String>,
+        #[arg(long = "missing-asset")]
+        missing_assets: Vec<String>,
+        #[arg(long = "already-uploaded")]
+        already_uploaded: Vec<String>,
+        #[arg(long, default_value = "partial_draft")]
+        remote_state: String,
+    },
+    /// Reconcile unsigned listener shadow event and cost JSONL files
+    Observations {
+        inventory: PathBuf,
+        snapshot: PathBuf,
+        inventory_sha256: String,
+    },
+    /// Freeze claimed attempts for one isolated Tix shadow request
+    ClaimsFreeze {
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        ticket: String,
+        #[arg(long)]
+        request: String,
+        #[arg(long, default_value_t = 50)]
+        page_size: usize,
+        #[arg(long)]
+        output: Option<PathBuf>,
+        #[arg(long)]
+        tix_bin: Option<PathBuf>,
+        #[arg(long)]
+        http_base_url: Option<String>,
+    },
+    /// Expand a GitHub Actions matrix JSON file
+    ExpandMatrix {
+        #[arg(long)]
+        input: PathBuf,
+    },
+    /// Classify a GitHub Actions job JSON file (baseline.py)
+    ClassifyJob {
+        #[arg(long)]
+        input: PathBuf,
+    },
+    /// Compute median/p95/max distribution over a JSON array of integer seconds
+    Distribution {
+        #[arg(long)]
+        input: PathBuf,
     },
 }
 
@@ -390,51 +934,8 @@ impl CiOpsCommand {
                 let snap = event::build_snapshot(&pin_v, &plan_v).map_err(map_err)?;
                 print_json(&json!({ "snapshot": snap, "checks": ids }))
             }
-            Self::Shadow(ShadowCmd::EvaluateGate {
-                input,
-                min_pass_rate,
-            }) => {
-                let val = read_json(input)?;
-                let checks = val
-                    .as_array()
-                    .ok_or_else(|| (2, "shadow input must be a JSON array".to_owned()))?;
-                print_json(&event::evaluate_shadow_gate(checks, *min_pass_rate))
-            }
-            Self::Release(cmd) => match cmd {
-                ReleaseCmd::Bump { version, messages } => {
-                    let parsed = release::parse_release_tag(&format!(
-                        "v{}",
-                        version.trim_start_matches('v')
-                    ))
-                    .ok_or_else(|| (2, "invalid semantic version".to_owned()))?;
-                    let next = release::bump(parsed, messages);
-                    print_json(&json!({
-                        "previous": format!("v{parsed}"),
-                        "next": format!("v{next}"),
-                        "major": next.major,
-                        "minor": next.minor,
-                        "patch": next.patch,
-                    }))
-                }
-                ReleaseCmd::PrepareSelfCheck {
-                    mode,
-                    phase_release_label,
-                } => print_json(
-                    &release::prepare_self_check(mode, *phase_release_label).map_err(map_err)?,
-                ),
-                ReleaseCmd::PublishSelfCheck { mode } => {
-                    print_json(&release::publish_self_check(mode).map_err(map_err)?)
-                }
-                ReleaseCmd::VerifyDepInfo {
-                    repo_root,
-                    dep_file,
-                    inputs,
-                } => {
-                    let refs: Vec<&str> = inputs.iter().map(String::as_str).collect();
-                    release::verify_repo_dep_info(repo_root, dep_file, &refs).map_err(map_err)?;
-                    print_json(&json!({ "ok": true }))
-                }
-            },
+            Self::Shadow(cmd) => execute_shadow_cmd(cmd),
+            Self::Release(cmd) => execute_release_cmd(cmd.as_ref()),
             Self::Convert(args) => {
                 let (repo_path, workflows, policy, out, verify) = match &args.command {
                     Some(ConvertCmd::Preview {
@@ -484,21 +985,8 @@ impl CiOpsCommand {
                 .map_err(map_err)?;
                 print_json(&res)
             }
-            Self::Images(cmd) => match cmd {
-                ImagesCmd::ValidatePins { file } => {
-                    let pins = images::validate_dockerfile_pins(file).map_err(map_err)?;
-                    print_json(&json!({ "ok": true, "pins": pins }))
-                }
-                ImagesCmd::Policy => {
-                    print!("{}", schemas::IMAGE_POLICY_JSON);
-                    Ok(())
-                }
-                ImagesCmd::EvaluateTrigger { admission, event } => {
-                    let adm = read_json(admission)?;
-                    let ev = read_json(event)?;
-                    print_json(&images::evaluate_trigger(&adm, &ev))
-                }
-            },
+            Self::Images(cmd) => execute_images_cmd(cmd),
+            Self::Migration(cmd) => execute_migration_cmd(cmd),
             Self::Bridge(cmd) => match cmd {
                 BridgeCmd::Conformance => {
                     let mut reports = Vec::new();
@@ -1458,6 +1946,1817 @@ fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
     }
 }
 
+fn validate_github_base_url(raw: &str) -> Result<String, (u8, String)> {
+    let parsed = Url::parse(raw).map_err(|_| (2, "invalid GitHub API base URL".to_owned()))?;
+    let is_loopback = parsed.scheme() == "http"
+        && matches!(
+            parsed.host_str(),
+            Some("127.0.0.1") | Some("::1") | Some("[::1]")
+        );
+    if (parsed.scheme() != "https" && !is_loopback) || parsed.host_str().is_none() {
+        return Err((
+            2,
+            "GitHub API base URL must be https:// or loopback http://".to_owned(),
+        ));
+    }
+    Ok(raw.trim_end_matches('/').to_owned())
+}
+
+fn parse_next_link(header: &str) -> Option<String> {
+    for part in header.split(',') {
+        let segs: Vec<&str> = part.split(';').map(str::trim).collect();
+        if segs.len() >= 2
+            && segs[0].starts_with('<')
+            && segs[0].ends_with('>')
+            && segs[1..].contains(&"rel=\"next\"")
+        {
+            return Some(segs[0][1..segs[0].len() - 1].to_owned());
+        }
+    }
+    None
+}
+
+fn validate_same_origin(next_url: &str, api_base: &str) -> CiResult<String> {
+    let base = Url::parse(api_base)
+        .map_err(|_| CiOpsError::new("refused", "invalid GitHub API base URL"))?;
+    let next = Url::parse(next_url)
+        .map_err(|_| CiOpsError::new("refused", "invalid pagination next URL"))?;
+    if !next.username().is_empty() || next.password().is_some() {
+        return Err(CiOpsError::new(
+            "refused",
+            "pagination next URL must not contain userinfo",
+        ));
+    }
+    if next.scheme() != base.scheme()
+        || next.host_str() != base.host_str()
+        || next.port_or_known_default() != base.port_or_known_default()
+    {
+        return Err(CiOpsError::new(
+            "refused",
+            "pagination next URL origin mismatch",
+        ));
+    }
+    let mut rebuilt = format!("{}{}", api_base.trim_end_matches('/'), next.path());
+    if let Some(q) = next.query() {
+        rebuilt.push('?');
+        rebuilt.push_str(q);
+    }
+    Ok(rebuilt)
+}
+
+fn validate_trusted_tix_and_origin(
+    tix: &Path,
+    origin: &str,
+    allow_loopback: bool,
+) -> Result<(), (u8, String)> {
+    if !tix.is_absolute() {
+        return Err((2, "--tix path must be absolute".to_owned()));
+    }
+    let parsed = Url::parse(origin).map_err(|_| (2, "invalid --origin URL".to_owned()))?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| (2, "--origin URL must include a host".to_owned()))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err((2, "--origin URL must not contain userinfo".to_owned()));
+    }
+    if parsed.query().is_some()
+        || parsed.fragment().is_some()
+        || (parsed.path() != "/" && !parsed.path().is_empty())
+    {
+        return Err((
+            2,
+            "--origin URL must contain only scheme, host, and optional port".to_owned(),
+        ));
+    }
+    let is_loopback = parsed.scheme() == "http" && matches!(host, "127.0.0.1" | "::1" | "[::1]");
+    let allowed = parsed.scheme() == "https" || (allow_loopback && is_loopback);
+    if !allowed {
+        let msg = if allow_loopback {
+            "--origin must use https:// or loopback http://"
+        } else {
+            "--origin must use https://"
+        };
+        return Err((2, msg.to_owned()));
+    }
+    Ok(())
+}
+
+fn parse_required_string_list(val: &Value, field: &str) -> Result<Vec<String>, (u8, String)> {
+    let arr = val
+        .get(field)
+        .and_then(Value::as_array)
+        .ok_or_else(|| (2, format!("missing or invalid {field} array")))?;
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let s = item
+            .as_str()
+            .ok_or_else(|| (2, format!("{field} entries must be strings")))?;
+        out.push(s.to_owned());
+    }
+    Ok(out)
+}
+
+fn check_tix_output_complete(out: &tixology_ci_ops::process::ProcessOutput) -> CiResult<()> {
+    if out.status != 0 || out.timed_out {
+        return Err(CiOpsError::new("refused", "tix ci subprocess failed"));
+    }
+    if out.truncated {
+        return Err(CiOpsError::new(
+            "refused",
+            "tix ci subprocess output was truncated",
+        ));
+    }
+    Ok(())
+}
+
+fn github_agent(follow_redirects: bool) -> ureq::Agent {
+    let mut builder = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(60)))
+        .http_status_as_error(false);
+    if !follow_redirects {
+        builder = builder.max_redirects(0);
+    }
+    ureq::Agent::new_with_config(builder.build())
+}
+
+fn github_transfer_agent(follow_redirects: bool) -> ureq::Agent {
+    let mut builder = ureq::Agent::config_builder()
+        .timeout_global(None)
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_send_request(Some(Duration::from_secs(30)))
+        .timeout_send_body(Some(Duration::from_secs(300)))
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .timeout_recv_body(Some(Duration::from_secs(300)))
+        .http_status_as_error(false);
+    if !follow_redirects {
+        builder = builder.max_redirects(0);
+    }
+    ureq::Agent::new_with_config(builder.build())
+}
+
+struct UreqGithubCheckApi {
+    agent: ureq::Agent,
+    api_base: String,
+    repo: String,
+    token: Zeroizing<String>,
+}
+
+impl UreqGithubCheckApi {
+    fn new(api_base: String, repo: String, token: Zeroizing<String>) -> Self {
+        Self {
+            agent: github_agent(false),
+            api_base,
+            repo,
+            token,
+        }
+    }
+}
+
+impl event::GithubApi for UreqGithubCheckApi {
+    fn get(&mut self, path: &str) -> CiResult<Value> {
+        let url = format!("{}/repos/{}/{path}", self.api_base, self.repo);
+        let mut resp = self
+            .agent
+            .get(&url)
+            .header("Authorization", &format!("Bearer {}", *self.token))
+            .header("User-Agent", "tix-shadow")
+            .header("Accept", "application/vnd.github+json")
+            .call()
+            .map_err(|_| CiOpsError::new("refused", "GitHub GET failed"))?;
+        if resp.status().as_u16() != 200 {
+            return Err(CiOpsError::new("refused", "GitHub GET non-200"));
+        }
+        let raw = resp
+            .body_mut()
+            .with_config()
+            .limit(4 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|_| CiOpsError::new("refused", "GitHub GET body failed"))?;
+        let text = std::str::from_utf8(&raw)
+            .map_err(|_| CiOpsError::new("refused", "GitHub response not UTF-8"))?;
+        parse_unique_json(text)
+    }
+}
+
+impl event::GithubCheckApi for UreqGithubCheckApi {
+    fn post(&mut self, path: &str, body: &Value) -> CiResult<Value> {
+        let url = format!("{}/repos/{}/{path}", self.api_base, self.repo);
+        let payload = serde_json::to_vec(body)?;
+        let mut resp = self
+            .agent
+            .post(&url)
+            .header("Authorization", &format!("Bearer {}", *self.token))
+            .header("User-Agent", "tix-shadow")
+            .header("Accept", "application/vnd.github+json")
+            .header("Content-Type", "application/json")
+            .send(&payload)
+            .map_err(|_| CiOpsError::new("refused", "GitHub POST failed"))?;
+        if resp.status().as_u16() != 201 {
+            return Err(CiOpsError::new("refused", "GitHub POST non-201"));
+        }
+        let raw = resp
+            .body_mut()
+            .with_config()
+            .limit(4 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|_| CiOpsError::new("refused", "GitHub POST body failed"))?;
+        let text = std::str::from_utf8(&raw)
+            .map_err(|_| CiOpsError::new("refused", "GitHub POST response not UTF-8"))?;
+        parse_unique_json(text)
+    }
+}
+
+struct UreqPrepareGithubApi {
+    agent: ureq::Agent,
+    api_base: String,
+    repo: String,
+    token: Zeroizing<String>,
+}
+
+impl UreqPrepareGithubApi {
+    fn new(api_base: String, repo: String, token: Zeroizing<String>) -> Self {
+        Self {
+            agent: github_agent(false),
+            api_base,
+            repo,
+            token,
+        }
+    }
+}
+
+impl PrepareGithubApi for UreqPrepareGithubApi {
+    fn call(
+        &mut self,
+        path: &str,
+        body: Option<&Value>,
+        method: &str,
+        allow_404: bool,
+        allow_422: bool,
+    ) -> CiResult<Option<Value>> {
+        release_prepare::validate_prepare_request(method, path, body)?;
+        let url = if path.is_empty() {
+            format!("{}/repos/{}", self.api_base, self.repo)
+        } else {
+            format!("{}/repos/{}/{path}", self.api_base, self.repo)
+        };
+        let mut resp = match method {
+            "GET" => self
+                .agent
+                .get(&url)
+                .header("Authorization", &format!("Bearer {}", *self.token))
+                .header("User-Agent", "tix-release-prepare")
+                .header("Accept", "application/vnd.github+json")
+                .call()
+                .map_err(|_| CiOpsError::new("refused", "prepare GET failed"))?,
+            "POST" => {
+                let bytes = body
+                    .map(serde_json::to_vec)
+                    .transpose()?
+                    .unwrap_or_default();
+                self.agent
+                    .post(&url)
+                    .header("Authorization", &format!("Bearer {}", *self.token))
+                    .header("User-Agent", "tix-release-prepare")
+                    .header("Accept", "application/vnd.github+json")
+                    .header("Content-Type", "application/json")
+                    .send(&bytes)
+                    .map_err(|_| CiOpsError::new("refused", "prepare POST failed"))?
+            }
+            _ => return Err(CiOpsError::new("refused", "unsupported method")),
+        };
+        let status = resp.status().as_u16();
+        if status == 404 && allow_404 {
+            return Ok(None);
+        }
+        if status == 422 && allow_422 {
+            return Ok(None);
+        }
+        let ok = if method == "GET" {
+            status == 200
+        } else {
+            status == 200 || status == 201
+        };
+        if !ok {
+            return Err(CiOpsError::new(
+                "refused",
+                format!("prepare {method} {path} returned HTTP {status}"),
+            ));
+        }
+        let raw = resp
+            .body_mut()
+            .with_config()
+            .limit(4 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|_| CiOpsError::new("refused", "prepare body read failed"))?;
+        let text = std::str::from_utf8(&raw)
+            .map_err(|_| CiOpsError::new("refused", "prepare response not UTF-8"))?;
+        Ok(Some(parse_unique_json(text)?))
+    }
+}
+
+struct UreqReleaseGithubClient {
+    agent: ureq::Agent,
+    transfer_agent: ureq::Agent,
+    api_base: String,
+    upload_base: String,
+    repo: String,
+    token: Option<Zeroizing<String>>,
+}
+
+impl UreqReleaseGithubClient {
+    fn new(
+        api_base: String,
+        upload_base: String,
+        repo: String,
+        token: Option<Zeroizing<String>>,
+    ) -> Self {
+        Self {
+            agent: github_agent(false),
+            transfer_agent: github_transfer_agent(false),
+            api_base,
+            upload_base,
+            repo,
+            token,
+        }
+    }
+
+    fn request_full(&self, url: &str) -> CiResult<(u16, Option<String>, Vec<u8>)> {
+        let mut req = self
+            .agent
+            .get(url)
+            .header("User-Agent", "tix-release-publish")
+            .header("Accept", "application/vnd.github+json");
+        if let Some(tok) = &self.token {
+            req = req.header("Authorization", &format!("Bearer {}", **tok));
+        }
+        let mut resp = req
+            .call()
+            .map_err(|_| CiOpsError::new("refused", "release GET failed"))?;
+        let status = resp.status().as_u16();
+        let link = resp
+            .headers()
+            .get("link")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let raw = resp
+            .body_mut()
+            .with_config()
+            .limit(16 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|_| CiOpsError::new("refused", "release GET body failed"))?;
+        Ok((status, link, raw))
+    }
+}
+
+impl ReleaseGithubClient for UreqReleaseGithubClient {
+    fn get_repo(&mut self) -> CiResult<Value> {
+        let url = format!("{}/repos/{}", self.api_base, self.repo);
+        let (status, _, raw) = self.request_full(&url)?;
+        if status != 200 {
+            return Err(CiOpsError::new(
+                "refused",
+                format!("get_repo HTTP {status}"),
+            ));
+        }
+        parse_unique_json(
+            std::str::from_utf8(&raw).map_err(|_| CiOpsError::new("refused", "utf8"))?,
+        )
+    }
+
+    fn get_json(&mut self, path: &str) -> CiResult<Value> {
+        let url = format!("{}/repos/{}/{path}", self.api_base, self.repo);
+        let (status, _, raw) = self.request_full(&url)?;
+        if status != 200 {
+            return Err(CiOpsError::new(
+                "refused",
+                format!("GET {path} HTTP {status}"),
+            ));
+        }
+        parse_unique_json(
+            std::str::from_utf8(&raw).map_err(|_| CiOpsError::new("refused", "utf8"))?,
+        )
+    }
+
+    fn get_paginated(&mut self, path: &str) -> CiResult<Vec<Value>> {
+        let sep = if path.contains('?') { '&' } else { '?' };
+        let mut next_url = Some(format!(
+            "{}/repos/{}/{path}{sep}per_page=100",
+            self.api_base, self.repo
+        ));
+        let mut items = Vec::new();
+        let mut seen_pages = BTreeSet::new();
+        let mut pages = 0usize;
+        while let Some(url) = next_url.take() {
+            let safe_url = validate_same_origin(&url, &self.api_base)?;
+            if !seen_pages.insert(safe_url.clone()) {
+                return Err(CiOpsError::new(
+                    "refused",
+                    "release pagination cycle detected",
+                ));
+            }
+            pages += 1;
+            if pages > 100 {
+                return Err(CiOpsError::new(
+                    "refused",
+                    "release pagination limit exceeded",
+                ));
+            }
+            let (status, link, raw) = self.request_full(&safe_url)?;
+            if status != 200 {
+                return Err(CiOpsError::new(
+                    "refused",
+                    format!("GET page HTTP {status}"),
+                ));
+            }
+            let val = parse_unique_json(
+                std::str::from_utf8(&raw).map_err(|_| CiOpsError::new("refused", "utf8"))?,
+            )?;
+            let batch = val
+                .as_array()
+                .ok_or_else(|| CiOpsError::new("refused", "expected paginated array"))?;
+            items.extend(batch.iter().cloned());
+            if let Some(l) = link
+                && let Some(raw_next) = parse_next_link(&l)
+            {
+                next_url = Some(validate_same_origin(&raw_next, &self.api_base)?);
+            }
+        }
+        Ok(items)
+    }
+
+    fn post_json(&mut self, path: &str, body: &Value) -> CiResult<Value> {
+        if !matches!(path, "git/tags" | "git/refs" | "releases") {
+            return Err(CiOpsError::new("refused", format!("POST {path} refused")));
+        }
+        let url = format!("{}/repos/{}/{path}", self.api_base, self.repo);
+        let bytes = serde_json::to_vec(body)?;
+        let mut req = self
+            .agent
+            .post(&url)
+            .header("User-Agent", "tix-release-publish")
+            .header("Accept", "application/vnd.github+json")
+            .header("Content-Type", "application/json");
+        if let Some(tok) = &self.token {
+            req = req.header("Authorization", &format!("Bearer {}", **tok));
+        }
+        let mut resp = req
+            .send(&bytes)
+            .map_err(|_| CiOpsError::new("refused", "release POST failed"))?;
+        let status = resp.status().as_u16();
+        if status != 200 && status != 201 {
+            return Err(CiOpsError::new(
+                "refused",
+                format!("POST {path} HTTP {status}"),
+            ));
+        }
+        let raw = resp
+            .body_mut()
+            .with_config()
+            .limit(16 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|_| CiOpsError::new("refused", "POST body failed"))?;
+        parse_unique_json(
+            std::str::from_utf8(&raw).map_err(|_| CiOpsError::new("refused", "utf8"))?,
+        )
+    }
+
+    fn patch_release(&mut self, release_id: i64, body: &Value) -> CiResult<Value> {
+        let url = format!(
+            "{}/repos/{}/releases/{release_id}",
+            self.api_base, self.repo
+        );
+        let bytes = serde_json::to_vec(body)?;
+        let mut req = self
+            .agent
+            .patch(&url)
+            .header("User-Agent", "tix-release-publish")
+            .header("Accept", "application/vnd.github+json")
+            .header("Content-Type", "application/json");
+        if let Some(tok) = &self.token {
+            req = req.header("Authorization", &format!("Bearer {}", **tok));
+        }
+        let mut resp = req
+            .send(&bytes)
+            .map_err(|_| CiOpsError::new("refused", "release PATCH failed"))?;
+        if resp.status().as_u16() != 200 {
+            return Err(CiOpsError::new("refused", "release PATCH non-200"));
+        }
+        let raw = resp
+            .body_mut()
+            .with_config()
+            .limit(16 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|_| CiOpsError::new("refused", "PATCH body failed"))?;
+        parse_unique_json(
+            std::str::from_utf8(&raw).map_err(|_| CiOpsError::new("refused", "utf8"))?,
+        )
+    }
+
+    fn upload_asset(&mut self, release_id: i64, name: &str, file_path: &Path) -> CiResult<Value> {
+        let encoded_name: String = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("name", name)
+            .finish();
+        let url = format!(
+            "{}/repos/{}/releases/{release_id}/assets?{encoded_name}",
+            self.upload_base, self.repo
+        );
+        let bytes = read_bounded_file(
+            file_path,
+            release_publish::MAX_ASSET_BYTES as usize,
+            "asset",
+        )
+        .map_err(|(_, m)| CiOpsError::new("refused", m))?;
+        let mut req = self
+            .transfer_agent
+            .post(&url)
+            .header("User-Agent", "tix-release-publish")
+            .header("Accept", "application/vnd.github+json")
+            .header("Content-Type", "application/octet-stream");
+        if let Some(tok) = &self.token {
+            req = req.header("Authorization", &format!("Bearer {}", **tok));
+        }
+        let mut resp = req
+            .send(&bytes)
+            .map_err(|_| CiOpsError::new("refused", "asset upload failed"))?;
+        let status = resp.status().as_u16();
+        if status != 200 && status != 201 {
+            return Err(CiOpsError::new("refused", format!("upload HTTP {status}")));
+        }
+        let raw = resp
+            .body_mut()
+            .with_config()
+            .limit(4 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(|_| CiOpsError::new("refused", "upload response read failed"))?;
+        parse_unique_json(
+            std::str::from_utf8(&raw).map_err(|_| CiOpsError::new("refused", "utf8"))?,
+        )
+    }
+
+    fn download_asset(&mut self, asset_id: i64, dest: &Path) -> CiResult<()> {
+        let url = format!(
+            "{}/repos/{}/releases/assets/{asset_id}",
+            self.api_base, self.repo
+        );
+        let mut req = self
+            .transfer_agent
+            .get(&url)
+            .header("User-Agent", "tix-release-publish")
+            .header("Accept", "application/octet-stream");
+        if let Some(tok) = &self.token {
+            req = req.header("Authorization", &format!("Bearer {}", **tok));
+        }
+        let mut resp = req
+            .call()
+            .map_err(|_| CiOpsError::new("refused", "asset download failed"))?;
+        let status = resp.status().as_u16();
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let loc = resp
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| CiOpsError::new("refused", "redirect missing location"))?;
+            validate_github_base_url(loc).map_err(|(_, m)| CiOpsError::new("refused", m))?;
+            // Single-hop redirect strictly stripping Authorization header.
+            let mut r2 = self
+                .transfer_agent
+                .get(loc)
+                .header("User-Agent", "tix-release-publish")
+                .header("Accept", "application/octet-stream")
+                .call()
+                .map_err(|_| CiOpsError::new("refused", "redirected download failed"))?;
+            if r2.status().as_u16() != 200 {
+                return Err(CiOpsError::new("refused", "redirected download non-200"));
+            }
+            let bytes = r2
+                .body_mut()
+                .with_config()
+                .limit(release_publish::MAX_ASSET_BYTES)
+                .read_to_vec()
+                .map_err(|_| CiOpsError::new("refused", "redirected body read failed"))?;
+            fs::write(dest, bytes)?;
+            return Ok(());
+        }
+        if status != 200 {
+            return Err(CiOpsError::new(
+                "refused",
+                format!("asset download HTTP {status}"),
+            ));
+        }
+        let bytes = resp
+            .body_mut()
+            .with_config()
+            .limit(release_publish::MAX_ASSET_BYTES)
+            .read_to_vec()
+            .map_err(|_| CiOpsError::new("refused", "asset body read failed"))?;
+        fs::write(dest, bytes)?;
+        Ok(())
+    }
+}
+
+struct SubprocessTixShadowRunner {
+    tix: PathBuf,
+    origin: String,
+    profile: Option<String>,
+}
+
+impl SubprocessTixShadowRunner {
+    fn base_args(&self, project: &str, args: &[String]) -> Vec<String> {
+        let mut full = vec!["--origin".into(), self.origin.clone()];
+        if let Some(p) = &self.profile {
+            full.push("--profile".into());
+            full.push(p.clone());
+        }
+        full.push("--project".into());
+        full.push(project.to_owned());
+        full.push("ci".into());
+        full.extend(args.iter().cloned());
+        full
+    }
+
+    fn filtered_env() -> BTreeMap<String, String> {
+        let mut env = BTreeMap::new();
+        for k in ["HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME"] {
+            if let Ok(v) = std::env::var(k) {
+                env.insert(k.to_owned(), v);
+            }
+        }
+        env.insert("PATH".into(), "/usr/bin:/bin".to_owned());
+        env
+    }
+}
+
+impl event::TixShadowRunner for SubprocessTixShadowRunner {
+    fn run_ci_json(&mut self, project: &str, args: &[String], cwd: &Path) -> CiResult<Value> {
+        let full = self.base_args(project, args);
+        let env = Self::filtered_env();
+        let out = run_with_deadline(
+            self.tix.to_string_lossy().as_ref(),
+            &full,
+            &ProcessOptions {
+                cwd: Some(cwd),
+                env: Some(&env),
+                clear_env: true,
+                timeout: Duration::from_secs(120),
+                ..Default::default()
+            },
+            None,
+        )?;
+        check_tix_output_complete(&out)?;
+        let text = std::str::from_utf8(&out.stdout)
+            .map_err(|_| CiOpsError::new("refused", "tix ci output not UTF-8"))?;
+        parse_unique_json(text)
+    }
+
+    fn run_ci_logs_raw(&mut self, project: &str, args: &[String], cwd: &Path) -> CiResult<Vec<u8>> {
+        let full = self.base_args(project, args);
+        let env = Self::filtered_env();
+        let out = run_with_deadline(
+            self.tix.to_string_lossy().as_ref(),
+            &full,
+            &ProcessOptions {
+                cwd: Some(cwd),
+                env: Some(&env),
+                clear_env: true,
+                timeout: Duration::from_secs(120),
+                ..Default::default()
+            },
+            None,
+        )?;
+        check_tix_output_complete(&out)?;
+        if String::from_utf8_lossy(&out.stderr).contains("archive is incomplete") {
+            return Err(CiOpsError::new("refused", "archive is incomplete"));
+        }
+        Ok(out.stdout)
+    }
+}
+
+struct SubprocessTixCiClient {
+    runner: SubprocessTixShadowRunner,
+    project: String,
+    cwd: PathBuf,
+}
+
+impl event::TixCiClient for SubprocessTixCiClient {
+    fn request_ci(&mut self, args: &[String]) -> CiResult<Value> {
+        use event::TixShadowRunner;
+        self.runner.run_ci_json(&self.project, args, &self.cwd)
+    }
+}
+
+fn read_token_file(path: &Path) -> Result<Zeroizing<String>, (u8, String)> {
+    let raw = open_private_read(path, 4096).map_err(map_err)?;
+    let s = std::str::from_utf8(&raw)
+        .map_err(|_| (2, "token file must be ASCII/UTF-8".to_owned()))?
+        .trim()
+        .to_owned();
+    if s.is_empty() || !s.is_ascii() {
+        return Err((2, "token file is empty or non-ASCII".to_owned()));
+    }
+    Ok(Zeroizing::new(s))
+}
+
+fn execute_shadow_cmd(cmd: &ShadowCmd) -> Result<(), (u8, String)> {
+    match cmd {
+        ShadowCmd::EvaluateGate {
+            input,
+            min_pass_rate,
+        } => {
+            let val = read_json(input)?;
+            let checks = val
+                .as_array()
+                .ok_or_else(|| (2, "shadow input must be a JSON array".to_owned()))?;
+            print_json(&event::evaluate_shadow_gate(checks, *min_pass_rate))
+        }
+        ShadowCmd::ValidateIdentities { input } => {
+            let val = read_json(input)?;
+            let req = val["required_checks"]
+                .as_array()
+                .ok_or_else(|| (2, "missing required_checks array".to_owned()))?;
+            let existing = parse_required_string_list(&val, "existing_check_names")?;
+            let protected = parse_required_string_list(&val, "protected_contexts")?;
+            event::validate_identities(req, &existing, &protected).map_err(map_err)?;
+            print_json(&json!({ "ok": true }))
+        }
+        ShadowCmd::ValidateGatePin { pin } => {
+            let val = read_json(pin)?;
+            event::validate_gate_pin(&val).map_err(map_err)?;
+            print_json(
+                &json!({ "ok": true, "identity": event::gate_identity(&val).map_err(map_err)? }),
+            )
+        }
+        ShadowCmd::EvaluatePools { input } => {
+            let val = read_json(input)?;
+            let pin = &val["pin"];
+            let pools = val["pools"]
+                .as_object()
+                .ok_or_else(|| (2, "missing pools object".to_owned()))?;
+            let res = event::evaluate_pools(pin, &mut |pid| {
+                pools
+                    .get(pid)
+                    .cloned()
+                    .ok_or_else(|| CiOpsError::new("refused", format!("missing pool {pid}")))
+            })
+            .map_err(map_err)?;
+            print_json(&res)
+        }
+        ShadowCmd::VerifyPool {
+            pool,
+            trust_dir,
+            tix,
+            origin,
+            profile,
+        } => {
+            validate_trusted_tix_and_origin(tix, origin, false)?;
+            let pool_v = read_json(pool)?;
+            let mut runner = SubprocessTixShadowRunner {
+                tix: tix.clone(),
+                origin: origin.clone(),
+                profile: profile.clone(),
+            };
+            let out = event::verify_pool(&pool_v, trust_dir, &mut runner, now_unix_ms())
+                .map_err(map_err)?;
+            print_json(&out)
+        }
+        ShadowCmd::VerifyAttempt {
+            pin,
+            trust,
+            tix,
+            origin,
+            profile,
+        } => {
+            validate_trusted_tix_and_origin(tix, origin, false)?;
+            let pin_v = read_json(pin)?;
+            let mut runner = SubprocessTixShadowRunner {
+                tix: tix.clone(),
+                origin: origin.clone(),
+                profile: profile.clone(),
+            };
+            let outcome = event::verify_attempt(&pin_v, trust, &mut runner, now_unix_ms())
+                .map_err(map_err)?;
+            print_json(&json!({ "outcome": outcome }))
+        }
+        ShadowCmd::PublishGate {
+            state,
+            tix,
+            origin,
+            profile,
+            publish,
+            api_base,
+        } => {
+            validate_trusted_tix_and_origin(tix, origin, false)?;
+            let state_abs = state
+                .canonicalize()
+                .map_err(|_| (2, "invalid state dir".to_owned()))?;
+            ensure_private_dir(&state_abs).map_err(map_err)?;
+            let gate_raw =
+                open_private_read(&state_abs.join("gate.json"), 1024 * 1024).map_err(map_err)?;
+            let pin: Value = parse_unique_json(
+                std::str::from_utf8(&gate_raw)
+                    .map_err(|_| (2, "invalid gate.json utf8".to_owned()))?,
+            )
+            .map_err(map_err)?;
+            event::validate_gate_pin(&pin).map_err(map_err)?;
+            let mut runner = SubprocessTixShadowRunner {
+                tix: tix.clone(),
+                origin: origin.clone(),
+                profile: profile.clone(),
+            };
+            let pool_list = pin["pools"].as_array().cloned().unwrap_or_default();
+            let now_ms = now_unix_ms();
+            let mut verifier = |pid: &str| {
+                let p = pool_list
+                    .iter()
+                    .find(|x| x["pool_id"].as_str() == Some(pid))
+                    .ok_or_else(|| CiOpsError::new("refused", "pool not found"))?;
+                event::verify_pool(p, &state_abs, &mut runner, now_ms)
+            };
+            if let Some(tok_path) = publish {
+                let base = validate_github_base_url(api_base)?;
+                let token = read_token_file(tok_path)?;
+                let repo = pin["repository"].as_str().unwrap_or("").to_owned();
+                let mut gh = UreqGithubCheckApi::new(base, repo, token);
+                let id = event::publish_gate(&pin, &mut verifier, &mut gh, &state_abs, &[])
+                    .map_err(map_err)?;
+                print_json(&json!({ "check_run_id": id }))
+            } else {
+                let ev = event::evaluate_pools(&pin, &mut verifier).map_err(map_err)?;
+                print_json(&ev)
+            }
+        }
+    }
+}
+
+fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
+    match cmd {
+        ReleaseCmd::Bump { version, messages } => {
+            let parsed =
+                release::parse_release_tag(&format!("v{}", version.trim_start_matches('v')))
+                    .ok_or_else(|| (2, "invalid semantic version".to_owned()))?;
+            let next = release::bump(parsed, messages);
+            print_json(&json!({
+                "previous": format!("v{parsed}"),
+                "next": format!("v{next}"),
+                "major": next.major,
+                "minor": next.minor,
+                "patch": next.patch,
+            }))
+        }
+        ReleaseCmd::PrepareSelfCheck {
+            mode,
+            phase_release_label,
+            repo_root,
+        } => {
+            let root = repo_root
+                .clone()
+                .unwrap_or_else(release_prepare::default_repo_root);
+            let label = match phase_release_label.as_deref() {
+                None => None,
+                Some("true") => Some(true),
+                Some("false") => Some(false),
+                Some(_) => {
+                    return Err((2, "--phase-release-label must be true or false".to_owned()));
+                }
+            };
+            print_json(&release_prepare::prepare_self_check(&root, mode, label).map_err(map_err)?)
+        }
+        ReleaseCmd::PublishSelfCheck { mode, repo_root } => {
+            let root = repo_root
+                .clone()
+                .unwrap_or_else(release_prepare::default_repo_root);
+            print_json(&release_publish::publish_self_check(&root, mode).map_err(map_err)?)
+        }
+        ReleaseCmd::VerifyDepInfo {
+            repo_root,
+            dep_file,
+            inputs,
+        } => {
+            let refs: Vec<&str> = inputs.iter().map(String::as_str).collect();
+            release::verify_repo_dep_info(repo_root, dep_file, &refs).map_err(map_err)?;
+            print_json(&json!({ "ok": true }))
+        }
+        ReleaseCmd::ComputeNotes {
+            repo,
+            base,
+            releases,
+            repo_dir,
+            allow_existing_tag,
+        } => {
+            let rels_v = read_json(releases)?;
+            let rels = rels_v
+                .as_array()
+                .ok_or_else(|| (2, "releases must be a JSON array".to_owned()))?;
+            let out =
+                release_prepare::compute_notes(repo, base, rels, repo_dir, !*allow_existing_tag)
+                    .map_err(map_err)?;
+            print_json(&out)
+        }
+        ReleaseCmd::ComputeTreeSha {
+            repo_dir,
+            base,
+            notes_path,
+            notes_file,
+        } => {
+            let bytes =
+                fs::read(notes_file).map_err(|_| (2, "cannot read notes file".to_owned()))?;
+            let (blob_sha, tree_sha) =
+                release_prepare::compute_tree_sha(repo_dir, base, notes_path, &bytes)
+                    .map_err(map_err)?;
+            print_json(&json!({ "blob_sha": blob_sha, "tree_sha": tree_sha }))
+        }
+        ReleaseCmd::VerifyPreview {
+            repo,
+            base,
+            tip,
+            pull,
+            releases,
+            live_main,
+            repo_dir,
+            working_tree,
+        } => {
+            let pull_v = read_json(pull)?;
+            let rels_v = read_json(releases)?;
+            let rels = rels_v
+                .as_array()
+                .ok_or_else(|| (2, "releases must be a JSON array".to_owned()))?;
+            let out = release_prepare::validate_preview_offline(
+                repo,
+                base,
+                tip,
+                &pull_v,
+                rels,
+                repo_dir,
+                live_main.as_deref(),
+                working_tree.as_deref(),
+            )
+            .map_err(map_err)?;
+            print_json(&out)
+        }
+        ReleaseCmd::Prepare {
+            state,
+            repo_dir,
+            api_base,
+        } => {
+            let state_abs = state
+                .canonicalize()
+                .map_err(|_| (2, "invalid state dir".to_owned()))?;
+            let _lock = flock_dir_exclusive(&state_abs).map_err(map_err)?;
+            let pin_raw =
+                open_private_read(&state_abs.join("prepare.json"), 1024 * 1024).map_err(map_err)?;
+            let pin = parse_unique_json(
+                std::str::from_utf8(&pin_raw).map_err(|_| (2, "invalid utf8".to_owned()))?,
+            )
+            .map_err(map_err)?;
+            let base = validate_github_base_url(api_base)?;
+            let token = read_token_file(&state_abs.join("github.token"))?;
+            let repo = pin["repository"].as_str().unwrap_or("").to_owned();
+            let mut gh = UreqPrepareGithubApi::new(base, repo, token);
+            let out = release_prepare::prepare_release_with_clock(
+                &pin,
+                repo_dir,
+                &mut gh,
+                &state_abs,
+                &now_unix_secs,
+            )
+            .map_err(map_err)?;
+            print_json(&out)
+        }
+        ReleaseCmd::AdmitPreview {
+            state,
+            tix,
+            profile,
+            origin,
+            api_base,
+        } => {
+            validate_trusted_tix_and_origin(tix, origin, false)?;
+            let state_abs = state
+                .canonicalize()
+                .map_err(|_| (2, "invalid state dir".to_owned()))?;
+            let _lock = flock_dir_exclusive(&state_abs).map_err(map_err)?;
+            let pin_raw = open_private_read(&state_abs.join("admission.json"), 1024 * 1024)
+                .map_err(map_err)?;
+            let plan_raw =
+                open_private_read(&state_abs.join("plan.json"), 1024 * 1024).map_err(map_err)?;
+            let pin = parse_unique_json(
+                std::str::from_utf8(&pin_raw).map_err(|_| (2, "utf8".to_owned()))?,
+            )
+            .map_err(map_err)?;
+            let plan = parse_unique_json(
+                std::str::from_utf8(&plan_raw).map_err(|_| (2, "utf8".to_owned()))?,
+            )
+            .map_err(map_err)?;
+            let secret = open_private_read(&state_abs.join("hook.key"), 4096).map_err(map_err)?;
+            let token = read_token_file(&state_abs.join("github.token"))?;
+            let base = validate_github_base_url(api_base)?;
+            let repo = plan["repository"].as_str().unwrap_or("").to_owned();
+            let project = pin["project"].as_str().unwrap_or("").to_owned();
+            let mut stdin_buf = Vec::new();
+            std::io::stdin()
+                .take((event::MAX_EVENT_BODY_BYTES + 128) as u64)
+                .read_to_end(&mut stdin_buf)
+                .map_err(|_| (2, "failed reading stdin".to_owned()))?;
+            let nl = stdin_buf
+                .iter()
+                .position(|&b| b == b'\n')
+                .ok_or_else(|| (2, "missing signature line".to_owned()))?;
+            let sig = std::str::from_utf8(&stdin_buf[..nl])
+                .map_err(|_| (2, "signature line not UTF-8".to_owned()))?;
+            let body = &stdin_buf[nl + 1..];
+            if !verify_webhook_signature(&secret, body, sig) {
+                return Err((2, "webhook signature mismatch".to_owned()));
+            }
+            let mut gh = UreqPrepareGithubApi::new(base, repo, token);
+            let mut client = SubprocessTixCiClient {
+                runner: SubprocessTixShadowRunner {
+                    tix: tix.clone(),
+                    origin: origin.clone(),
+                    profile: profile.clone(),
+                },
+                project,
+                cwd: state_abs,
+            };
+            let out = release_prepare::admit_preview_with_clock(
+                &pin,
+                &plan,
+                &secret,
+                sig,
+                body,
+                &mut gh,
+                &mut client,
+                &now_unix_secs,
+            )
+            .map_err(map_err)?;
+            print_json(&out)
+        }
+        ReleaseCmd::SupersedePreview {
+            state,
+            request_id,
+            tix,
+            profile,
+            origin,
+            api_base,
+        } => {
+            validate_trusted_tix_and_origin(tix, origin, false)?;
+            let state_abs = state
+                .canonicalize()
+                .map_err(|_| (2, "invalid state dir".to_owned()))?;
+            let _lock = flock_dir_exclusive(&state_abs).map_err(map_err)?;
+            let pin_raw = open_private_read(&state_abs.join("admission.json"), 1024 * 1024)
+                .map_err(map_err)?;
+            let plan_raw =
+                open_private_read(&state_abs.join("plan.json"), 1024 * 1024).map_err(map_err)?;
+            let pin = parse_unique_json(
+                std::str::from_utf8(&pin_raw).map_err(|_| (2, "utf8".to_owned()))?,
+            )
+            .map_err(map_err)?;
+            let plan = parse_unique_json(
+                std::str::from_utf8(&plan_raw).map_err(|_| (2, "utf8".to_owned()))?,
+            )
+            .map_err(map_err)?;
+            let token = read_token_file(&state_abs.join("github.token"))?;
+            let base = validate_github_base_url(api_base)?;
+            let repo = plan["repository"].as_str().unwrap_or("").to_owned();
+            let project = pin["project"].as_str().unwrap_or("").to_owned();
+            let mut gh = UreqPrepareGithubApi::new(base, repo, token);
+            let mut client = SubprocessTixCiClient {
+                runner: SubprocessTixShadowRunner {
+                    tix: tix.clone(),
+                    origin: origin.clone(),
+                    profile: profile.clone(),
+                },
+                project,
+                cwd: state_abs,
+            };
+            let cancelled = release_prepare::supersede_preview_with_clock(
+                &pin,
+                &plan,
+                request_id,
+                &mut gh,
+                &mut client,
+                &now_unix_secs,
+            )
+            .map_err(map_err)?;
+            print_json(&json!({ "request_id": request_id, "cancelled": cancelled }))
+        }
+        ReleaseCmd::ReportPreview {
+            state,
+            tix,
+            profile,
+            origin,
+            repo_dir,
+            api_base,
+        } => {
+            validate_trusted_tix_and_origin(tix, origin, false)?;
+            let state_abs = state
+                .canonicalize()
+                .map_err(|_| (2, "invalid state dir".to_owned()))?;
+            let _lock = flock_dir_exclusive(&state_abs).map_err(map_err)?;
+            let pin_raw =
+                open_private_read(&state_abs.join("pin.json"), 1024 * 1024).map_err(map_err)?;
+            let pin = parse_unique_json(
+                std::str::from_utf8(&pin_raw).map_err(|_| (2, "utf8".to_owned()))?,
+            )
+            .map_err(map_err)?;
+            let token = read_token_file(&state_abs.join("github.token"))?;
+            let base = validate_github_base_url(api_base)?;
+            let repo = pin["repository"].as_str().unwrap_or("").to_owned();
+            let mut gh = UreqPrepareGithubApi::new(base, repo, token);
+            let mut runner = SubprocessTixShadowRunner {
+                tix: tix.clone(),
+                origin: origin.clone(),
+                profile: profile.clone(),
+            };
+            let trust_path = state_abs.join("trust.json");
+            let id = release_prepare::report_preview(
+                &pin,
+                &mut || event::verify_attempt(&pin, &trust_path, &mut runner, now_unix_ms()),
+                &mut gh,
+                &state_abs,
+                repo_dir,
+            )
+            .map_err(map_err)?;
+            print_json(&json!({ "check_run_id": id }))
+        }
+        ReleaseCmd::BuildTarget {
+            target,
+            tag,
+            repo_dir,
+            out_dir,
+            target_dir,
+        } => {
+            let out = release_publish::build_target(
+                target,
+                tag,
+                repo_dir,
+                out_dir,
+                target_dir.as_deref(),
+            )
+            .map_err(map_err)?;
+            print_json(&out)
+        }
+        ReleaseCmd::BundlePlugin {
+            tag,
+            commit,
+            repo_dir,
+            out_dir,
+        } => {
+            let out =
+                release_publish::bundle_plugin(tag, commit, repo_dir, out_dir).map_err(map_err)?;
+            print_json(&out)
+        }
+        ReleaseCmd::InventoryAssets {
+            assets_dir,
+            include_statement,
+        } => {
+            let rows = release_publish::inventory_assets(assets_dir, *include_statement)
+                .map_err(map_err)?;
+            print_json(&Value::Array(rows))
+        }
+        ReleaseCmd::SignTag {
+            tag,
+            commit,
+            tagger_name,
+            tagger_email,
+            timestamp,
+            message,
+            key,
+        } => {
+            let payload = release_publish::build_tag_payload(
+                tag,
+                commit,
+                tagger_name,
+                tagger_email,
+                *timestamp,
+                message,
+            )
+            .map_err(map_err)?;
+            let sig = release_publish::sign_tag_payload(&payload, key).map_err(map_err)?;
+            print_json(&json!({
+                "payload": String::from_utf8_lossy(&payload),
+                "signature": sig,
+            }))
+        }
+        ReleaseCmd::VerifyTag {
+            payload,
+            signature,
+            allowed_signers,
+            tag,
+            commit,
+            principal,
+        } => {
+            let p_bytes = fs::read(payload).map_err(|_| (2, "cannot read payload".to_owned()))?;
+            let sig = fs::read_to_string(signature)
+                .map_err(|_| (2, "cannot read signature".to_owned()))?;
+            let signers = fs::read_to_string(allowed_signers)
+                .map_err(|_| (2, "cannot read allowed_signers".to_owned()))?;
+            let headers = release_publish::verify_tag_signature(
+                &p_bytes, &sig, &signers, tag, commit, principal,
+            )
+            .map_err(map_err)?;
+            print_json(&json!({ "ok": true, "headers": headers }))
+        }
+        ReleaseCmd::VerifyTixEvidence {
+            evidence,
+            assets_dir,
+            tix,
+            origin,
+            profile,
+        } => {
+            validate_trusted_tix_and_origin(tix, origin, true)?;
+            let mut runner = SubprocessTixShadowRunner {
+                tix: tix.clone(),
+                origin: origin.clone(),
+                profile: profile.clone(),
+            };
+            let orig = release_publish::verify_tix_evidence(
+                evidence,
+                assets_dir,
+                &mut runner,
+                now_unix_ms(),
+            )
+            .map_err(map_err)?;
+            print_json(&orig)
+        }
+        ReleaseCmd::ArchiveEvidence {
+            evidence,
+            assets_dir,
+            archive_dir,
+            tix,
+            origin,
+            profile,
+        } => {
+            validate_trusted_tix_and_origin(tix, origin, true)?;
+            let mut runner = SubprocessTixShadowRunner {
+                tix: tix.clone(),
+                origin: origin.clone(),
+                profile: profile.clone(),
+            };
+            let orig = release_publish::verify_tix_evidence(
+                evidence,
+                assets_dir,
+                &mut runner,
+                now_unix_ms(),
+            )
+            .map_err(map_err)?;
+            let runs_len = orig["runs"].as_array().map(Vec::len).unwrap_or(0);
+            let digest =
+                release_publish::archive_private_original(archive_dir, &orig).map_err(map_err)?;
+            print_json(&json!({
+                "status": "archived",
+                "original_sha256": digest,
+                "runs": runs_len,
+            }))
+        }
+        ReleaseCmd::ExportStatement {
+            tag,
+            commit,
+            repository,
+            assets_dir,
+            pin,
+            out_dir,
+            archive_dir,
+            issuer,
+            key,
+            withhold_public_export,
+        } => {
+            let out = release_publish::export_public_statement(
+                tag,
+                commit,
+                repository,
+                assets_dir,
+                pin,
+                out_dir,
+                archive_dir,
+                issuer,
+                key,
+                None,
+                *withhold_public_export,
+            )
+            .map_err(map_err)?;
+            print_json(&out)
+        }
+        ReleaseCmd::Publish {
+            repository,
+            repository_id,
+            tag,
+            commit,
+            pull,
+            notes,
+            assets_dir,
+            statement_dir,
+            pin,
+            state_dir,
+            token_file,
+            api_base,
+            upload_base,
+            publisher_id,
+            publisher_login,
+            tag_key,
+            allowed_signers,
+            tag_principal,
+            tagger_name,
+            tagger_email,
+            tag_timestamp,
+            mode,
+            repo_dir,
+        } => {
+            release_publish::assert_publication_target(repository, *repository_id, mode)
+                .map_err(map_err)?;
+            let token = read_token_file(token_file)?;
+            let ab = validate_github_base_url(api_base)?;
+            let ub = validate_github_base_url(upload_base)?;
+            let mut client = UreqReleaseGithubClient::new(ab, ub, repository.clone(), Some(token));
+            let state_abs = state_dir
+                .canonicalize()
+                .map_err(|_| (2, "invalid state_dir".to_owned()))?;
+            let params = PublishParams {
+                repository,
+                repository_id: *repository_id,
+                tag,
+                commit,
+                pull: *pull,
+                notes_path: notes,
+                assets_dir,
+                statement_dir,
+                pin_path: pin,
+                state_dir: &state_abs,
+                expected_publisher_id: *publisher_id,
+                expected_publisher_login: publisher_login,
+                tag_key_path: tag_key,
+                allowed_signers_path: allowed_signers,
+                tag_principal,
+                tagger_name,
+                tagger_email,
+                tag_timestamp: *tag_timestamp,
+                mode,
+                repo_dir: repo_dir.as_deref(),
+                interrupt_after: None,
+            };
+            let out = release_publish::publish_release(&params, &mut client).map_err(map_err)?;
+            print_json(&out)
+        }
+        ReleaseCmd::VerifyRelease {
+            repository,
+            repository_id,
+            tag,
+            commit,
+            pin,
+            allowed_signers,
+            tag_principal,
+            publisher_id,
+            publisher_login,
+            token_file,
+            api_base,
+            tix_archive,
+            repo_dir,
+        } => {
+            let token = token_file.as_deref().map(read_token_file).transpose()?;
+            let ab = validate_github_base_url(api_base)?;
+            let mut client =
+                UreqReleaseGithubClient::new(ab.clone(), ab, repository.clone(), token);
+            let params = VerifyReleaseParams {
+                repository,
+                repository_id: *repository_id,
+                tag,
+                commit,
+                pin_path: pin,
+                allowed_signers_path: allowed_signers,
+                tag_principal,
+                expected_publisher_id: *publisher_id,
+                expected_publisher_login: publisher_login,
+                tix_archive_dir: tix_archive.as_deref(),
+                repo_dir: repo_dir.as_deref(),
+            };
+            let out = release_publish::verify_release(&params, &mut client).map_err(map_err)?;
+            print_json(&out)
+        }
+        ReleaseCmd::AssertTarget {
+            repository,
+            repository_id,
+            mode,
+        } => {
+            release_publish::assert_publication_target(repository, *repository_id, mode)
+                .map_err(map_err)?;
+            print_json(&json!({ "ok": true }))
+        }
+    }
+}
+
+fn execute_images_cmd(cmd: &ImagesCmd) -> Result<(), (u8, String)> {
+    match cmd {
+        ImagesCmd::ValidatePins { file } => {
+            let pins = images::validate_dockerfile_pins(file).map_err(map_err)?;
+            print_json(&json!({ "ok": true, "pins": pins }))
+        }
+        ImagesCmd::RecipeSha256 { file } => {
+            let sha = images::validate_dockerfile_recipe_sha256(file).map_err(map_err)?;
+            print_json(&json!({ "ok": true, "recipe_sha256": sha }))
+        }
+        ImagesCmd::Policy => {
+            print!("{}", schemas::IMAGE_POLICY_JSON);
+            Ok(())
+        }
+        ImagesCmd::EvaluateTrigger {
+            admission,
+            event,
+            workflow_index,
+        } => {
+            let adm_all = read_json(admission)?;
+            let adm = match workflow_index {
+                Some(idx) => adm_all
+                    .get(idx.as_str())
+                    .ok_or_else(|| (2, format!("missing workflow_index {idx}")))?,
+                None => &adm_all,
+            };
+            let ev = read_json(event)?;
+            print_json(&images::evaluate_trigger(adm, &ev))
+        }
+        ImagesCmd::AssertShadowTarget { target } => {
+            let host = images::assert_shadow_target(target).map_err(map_err)?;
+            print_json(&json!({ "ok": true, "host": host }))
+        }
+        ImagesCmd::Convert {
+            repo_root,
+            work_dir,
+            shadow_repo,
+            expected_head,
+        } => {
+            let out = images::convert_and_verify(
+                repo_root,
+                work_dir,
+                shadow_repo,
+                expected_head.as_deref(),
+            )
+            .map_err(map_err)?;
+            print_json(&json!({
+                "source": out["plan"]["source"],
+                "digest": out["plan"]["digest"],
+                "missing": out["plan"]["missing"],
+                "profiles": out["plan"]["profiles"],
+                "out": out["out"],
+            }))
+        }
+        ImagesCmd::ImagePipeline {
+            arch,
+            phase,
+            recipe,
+            shadow_repo,
+            runner_temp,
+            actor,
+            expected_digest,
+        } => {
+            let temp = runner_temp
+                .clone()
+                .or_else(|| std::env::var_os("RUNNER_TEMP").map(PathBuf::from))
+                .unwrap_or_else(std::env::temp_dir);
+            let token = std::env::var("SHADOW_TOKEN").unwrap_or_default();
+            let params = images::ImagePipelineParams {
+                arch,
+                recipe,
+                shadow_repo,
+                runner_temp: &temp,
+                actor,
+                token: &token,
+                phase,
+                expected_digest: expected_digest.as_deref(),
+            };
+            let out = images::run_image_pipeline(&params, None).map_err(map_err)?;
+            print_json(&out)?;
+            if out["outcome"].as_str() == Some("passed") {
+                Ok(())
+            } else {
+                Err((1, "image pipeline failed".to_owned()))
+            }
+        }
+        ImagesCmd::ImageMatrix {
+            recipe,
+            shadow_repo,
+            runner_temp,
+            actor,
+            arches,
+            previous,
+        } => {
+            let temp = runner_temp
+                .clone()
+                .or_else(|| std::env::var_os("RUNNER_TEMP").map(PathBuf::from))
+                .unwrap_or_else(std::env::temp_dir);
+            let token = std::env::var("SHADOW_TOKEN").unwrap_or_default();
+            let prev = previous.as_ref().map(read_json).transpose()?;
+            let only = (!arches.is_empty()).then_some(arches.as_slice());
+            let out = images::run_image_matrix(
+                recipe,
+                shadow_repo,
+                &temp,
+                actor,
+                &token,
+                only,
+                prev.as_ref(),
+                &mut |p| images::run_image_pipeline(p, None),
+            )
+            .map_err(map_err)?;
+            print_json(&out)?;
+            if out["outcome"].as_str() == Some("passed") {
+                Ok(())
+            } else {
+                Err((1, "image matrix failed".to_owned()))
+            }
+        }
+        ImagesCmd::QualifyMacos {
+            repo_root,
+            expected_head,
+            probe,
+            skip_rust_setup,
+            timeout,
+        } => {
+            let out = images::qualify_macos(
+                repo_root,
+                expected_head.as_deref(),
+                probe.as_deref(),
+                Some(!*skip_rust_setup),
+                Duration::from_secs(*timeout),
+                None,
+            )
+            .map_err(map_err)?;
+            print_json(&out)?;
+            if out["outcome"].as_str() == Some("passed") {
+                Ok(())
+            } else {
+                Err((1, "macOS qualification failed".to_owned()))
+            }
+        }
+    }
+}
+
+fn execute_migration_cmd(cmd: &MigrationCmd) -> Result<(), (u8, String)> {
+    match cmd {
+        MigrationCmd::Inventory { repo_root, git_ref } => {
+            let out = migration::evidence::source_inventory(repo_root, git_ref).map_err(map_err)?;
+            print_json(&out)
+        }
+        MigrationCmd::Report { repo_root } => {
+            let out = migration::evidence::historical_report(repo_root).map_err(map_err)?;
+            print_json(&out)
+        }
+        MigrationCmd::EvidenceReport { repo_root } => {
+            let out = migration::evidence::evidence_report(repo_root).map_err(map_err)?;
+            print_json(&out)
+        }
+        MigrationCmd::ChecksCatalog { repo_root } => {
+            let out = migration::checks::build_catalog(repo_root).map_err(map_err)?;
+            print_json(&out)
+        }
+        MigrationCmd::ChecksVerifyConversion { repo_root } => {
+            let out = migration::checks::verify_conversion(repo_root).map_err(map_err)?;
+            print_json(&out)
+        }
+        MigrationCmd::ChecksEvaluate {
+            system,
+            repo_root,
+            event,
+        } => {
+            let ev = read_json(event)?;
+            let out =
+                migration::checks::evaluate_admission(system, repo_root, &ev).map_err(map_err)?;
+            print_json(&out)
+        }
+        MigrationCmd::ChecksCompareLogs { input } => {
+            let v = read_json(input)?;
+            let tail: Option<Vec<String>> = v.get("error_tail").and_then(|t| {
+                t.as_array().map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_owned))
+                        .collect()
+                })
+            });
+            let out = migration::checks::compare_logs_and_artifacts(
+                v["suite"].as_str().unwrap_or(""),
+                v["revision"].as_str().unwrap_or(""),
+                v["attempt"].as_i64().unwrap_or(1),
+                v["outcome"].as_str().unwrap_or(""),
+                v["github_log"].as_str().unwrap_or("").as_bytes(),
+                v["github_result_md"].as_str().unwrap_or("").as_bytes(),
+                v["artifact_name"].as_str().unwrap_or(""),
+                v["retention_days"].as_i64().unwrap_or(30),
+                v["artifact_suite_log"].as_str().unwrap_or("").as_bytes(),
+                v["artifact_result_md"].as_str().unwrap_or("").as_bytes(),
+                v["tix_archive_complete"].as_bool().unwrap_or(false),
+                v["tix_archive_sha256"].as_str().unwrap_or(""),
+                v["tix_archive_bytes"].as_str().unwrap_or("").as_bytes(),
+                tail.as_deref(),
+            )
+            .map_err(map_err)?;
+            print_json(&out)
+        }
+        MigrationCmd::PrepareProfile { repo_root, out } => {
+            let pol = migration::profiles::prepare_build_policy(repo_root).map_err(map_err)?;
+            if let Some(dest) = out {
+                fs::write(
+                    dest,
+                    format!("{}\n", serde_json::to_string_pretty(&pol).unwrap()),
+                )
+                .map_err(|_| (2, "cannot write prepare policy".to_owned()))?;
+                print_json(&json!({ "ok": true, "out": dest }))
+            } else {
+                print_json(&pol)
+            }
+        }
+        MigrationCmd::PublishProfile {
+            action,
+            repo_root,
+            work_dir,
+        } => {
+            let out = match action.as_str() {
+                "catalog" => {
+                    migration::profiles::publish_build_catalog(repo_root).map_err(map_err)?
+                }
+                "convert" => {
+                    let wd = work_dir
+                        .as_deref()
+                        .ok_or_else(|| (2, "--work-dir required for convert".to_owned()))?;
+                    migration::profiles::publish_run_conversion(repo_root, wd).map_err(map_err)?
+                }
+                "verify-conversion" => {
+                    migration::profiles::publish_verify_conversion(repo_root).map_err(map_err)?
+                }
+                other => return Err((2, format!("unknown publish-profile action: {other}"))),
+            };
+            print_json(&out)
+        }
+        MigrationCmd::ParityVerifyAll { repo_root } => {
+            let out = migration::parity::verify_all_workflows(repo_root).map_err(map_err)?;
+            print_json(&out)
+        }
+        MigrationCmd::ParitySideBySide { repo_root } => {
+            let out = migration::parity::evaluate_side_by_side(repo_root).map_err(map_err)?;
+            print_json(&out)
+        }
+        MigrationCmd::ParityRehearseRollback {
+            repo_root,
+            expected_sha,
+            missing_assets,
+            already_uploaded,
+            remote_state,
+        } => {
+            let missing = (!missing_assets.is_empty()).then_some(missing_assets.as_slice());
+            let out = migration::parity::rehearse_rollback(
+                repo_root,
+                expected_sha.as_deref(),
+                missing,
+                already_uploaded,
+                remote_state,
+            )
+            .map_err(map_err)?;
+            print_json(&out)
+        }
+        MigrationCmd::Observations {
+            inventory,
+            snapshot,
+            inventory_sha256,
+        } => {
+            let inv_raw =
+                fs::read(inventory).map_err(|_| (2, "cannot read inventory".to_owned()))?;
+            if sha256_hex(&inv_raw) != *inventory_sha256 {
+                return Err((2, "inventory SHA-256 mismatch".to_owned()));
+            }
+            let ev_raw = fs::read_to_string(snapshot.join("shadow-events.jsonl"))
+                .map_err(|_| (2, "cannot read shadow-events.jsonl".to_owned()))?;
+            let cost_raw = fs::read_to_string(snapshot.join("shadow-costs.jsonl"))
+                .map_err(|_| (2, "cannot read shadow-costs.jsonl".to_owned()))?;
+            let inv_s =
+                String::from_utf8(inv_raw).map_err(|_| (2, "inventory not utf8".to_owned()))?;
+            let inv_lines: Vec<&str> = inv_s.lines().collect();
+            let ev_lines: Vec<&str> = ev_raw.lines().collect();
+            let cost_lines: Vec<&str> = cost_raw.lines().collect();
+            let out =
+                migration::shadow_audit::reconcile_observations(&inv_lines, &ev_lines, &cost_lines)
+                    .map_err(map_err)?;
+            print_json(&out)
+        }
+        MigrationCmd::ClaimsFreeze {
+            project,
+            ticket,
+            request,
+            page_size,
+            output,
+            tix_bin,
+            http_base_url,
+        } => {
+            let source_count =
+                usize::from(tix_bin.is_some()) + usize::from(http_base_url.is_some());
+            if source_count > 1 {
+                return Err((
+                    2,
+                    "pass at most one of --tix-bin or --http-base-url".to_owned(),
+                ));
+            }
+            let pins = if let Some(raw_base) = http_base_url {
+                let base = validate_github_base_url(raw_base)?;
+                let agent = github_agent(false);
+                let mut getter = |route: &str| -> Result<Value, CiOpsError> {
+                    let url = format!("{base}{route}");
+                    let mut resp = agent
+                        .get(&url)
+                        .call()
+                        .map_err(|e| CiOpsError::new("refused", format!("GET failed: {e}")))?;
+                    if resp.status().as_u16() != 200 {
+                        return Err(CiOpsError::new(
+                            "refused",
+                            format!("GET {route} returned HTTP {}", resp.status().as_u16()),
+                        ));
+                    }
+                    let text = resp.body_mut().read_to_string().map_err(|e| {
+                        CiOpsError::new("refused", format!("body read failed: {e}"))
+                    })?;
+                    parse_unique_json(&text)
+                };
+                migration::shadow_audit::collect_claims(
+                    &mut getter,
+                    project,
+                    ticket,
+                    request,
+                    *page_size,
+                )
+                .map_err(map_err)?
+            } else {
+                let bin = match tix_bin {
+                    Some(p) => p.clone(),
+                    None => std::env::current_exe()
+                        .map_err(|e| (2, format!("cannot locate current executable: {e}")))?,
+                };
+                let mut getter = |route: &str| -> Result<Value, CiOpsError> {
+                    let args = vec![
+                        "--project".to_owned(),
+                        project.clone(),
+                        "request".to_owned(),
+                        "GET".to_owned(),
+                        route.to_owned(),
+                    ];
+                    let out = run_with_deadline(
+                        bin.to_string_lossy().as_ref(),
+                        &args,
+                        &ProcessOptions {
+                            timeout: Duration::from_secs(120),
+                            max_output_bytes: 16 * 1024 * 1024,
+                            ..Default::default()
+                        },
+                        None,
+                    )?;
+                    if out.status != 0 || out.timed_out || out.truncated {
+                        return Err(CiOpsError::new(
+                            "refused",
+                            format!("tix request GET {route} exited {}", out.status),
+                        ));
+                    }
+                    let text = std::str::from_utf8(&out.stdout)
+                        .map_err(|_| CiOpsError::new("refused", "response not utf8"))?;
+                    parse_unique_json(text)
+                };
+                migration::shadow_audit::collect_claims(
+                    &mut getter,
+                    project,
+                    ticket,
+                    request,
+                    *page_size,
+                )
+                .map_err(map_err)?
+            };
+            let digest = if let Some(out_path) = output {
+                Some(migration::shadow_audit::publish_claims(out_path, &pins).map_err(map_err)?)
+            } else {
+                None
+            };
+            let pin_strs: Vec<String> = pins
+                .into_iter()
+                .map(|b| String::from_utf8(b).map_err(|_| (2, "pin not utf8".to_owned())))
+                .collect::<Result<Vec<_>, _>>()?;
+            print_json(&json!({
+                "pins": pin_strs,
+                "sha256": digest,
+            }))
+        }
+        MigrationCmd::ExpandMatrix { input } => {
+            let v = read_json(input)?;
+            let out = migration::evidence::expand_matrix(&v).map_err(map_err)?;
+            print_json(&Value::Array(out))
+        }
+        MigrationCmd::ClassifyJob { input } => {
+            let v = read_json(input)?;
+            let out = migration::evidence::classify_job_row(&v).map_err(map_err)?;
+            print_json(&out)
+        }
+        MigrationCmd::Distribution { input } => {
+            let v = read_json(input)?;
+            let vals: Vec<i64> = v
+                .as_array()
+                .ok_or_else(|| (2, "input must be JSON array".to_owned()))?
+                .iter()
+                .filter_map(Value::as_i64)
+                .collect();
+            print_json(&migration::evidence::distribution(&vals))
+        }
+    }
+}
+
 #[allow(dead_code)]
 fn _unused_semver_check(s: SemVer) -> String {
     s.to_string()
@@ -1690,5 +3989,226 @@ mod tests {
         p2.teardown_by_id(&handle.handle_id).unwrap();
         assert_eq!(shared.0.lock().unwrap().0.len(), 0);
         assert_eq!(shared.0.lock().unwrap().1.len(), 1);
+    }
+
+    #[test]
+    fn get_paginated_refuses_cross_origin_next_link_without_leaking_token() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        let evil_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let evil_port = evil_listener.local_addr().unwrap().port();
+        evil_listener.set_nonblocking(true).unwrap();
+        let evil_hit = Arc::new(AtomicBool::new(false));
+        let evil_hit_bg = evil_hit.clone();
+        let evil_done = Arc::new(AtomicBool::new(false));
+        let evil_done_bg = evil_done.clone();
+        let evil_thread = std::thread::spawn(move || {
+            while !evil_done_bg.load(Ordering::Relaxed) {
+                match evil_listener.accept() {
+                    Ok((mut s, _)) => {
+                        evil_hit_bg.store(true, Ordering::SeqCst);
+                        let mut buf = [0u8; 4096];
+                        let _ = s.read(&mut buf);
+                        let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n[]");
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let api_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let api_port = api_listener.local_addr().unwrap().port();
+        let api_thread = std::thread::spawn(move || {
+            let (mut s, _) = api_listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nLink: <http://127.0.0.1:{evil_port}/steal>; rel=\"next\"\r\nContent-Length: 10\r\n\r\n[{{\"id\":1}}]"
+            );
+            let _ = s.write_all(resp.as_bytes());
+        });
+
+        let api_base = format!("http://127.0.0.1:{api_port}");
+        let mut client = UreqReleaseGithubClient::new(
+            api_base.clone(),
+            api_base,
+            "org/repo".into(),
+            Some(Zeroizing::new("FAKE-TOKEN-123".into())),
+        );
+        let res = client.get_paginated("releases");
+        let _ = api_thread.join();
+        evil_done.store(true, Ordering::SeqCst);
+        let _ = evil_thread.join();
+
+        assert!(res.is_err(), "cross-origin next link must be refused");
+        assert!(
+            !evil_hit.load(Ordering::SeqCst),
+            "cross-origin server must NOT be contacted or receive Bearer token"
+        );
+    }
+
+    #[test]
+    fn shadow_runner_filtered_env_strips_secret_key_and_fixes_path() {
+        let env = SubprocessTixShadowRunner::filtered_env();
+        assert!(
+            !env.contains_key("TIXOLOGY_SECRET_KEY"),
+            "TIXOLOGY_SECRET_KEY must never be forwarded"
+        );
+        assert_eq!(
+            env.get("PATH").map(String::as_str),
+            Some("/usr/bin:/bin"),
+            "PATH must be fixed sanitized /usr/bin:/bin"
+        );
+    }
+
+    #[test]
+    fn get_paginated_allows_same_origin_and_refuses_cycle() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let t = std::thread::spawn(move || {
+            let (mut s1, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = s1.read(&mut buf);
+            let r1 = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nLink: <http://127.0.0.1:{port}/repos/org/repo/releases?page=2>; rel=\"next\"\r\nContent-Length: 10\r\n\r\n[{{\"id\":1}}]"
+            );
+            let _ = s1.write_all(r1.as_bytes());
+            let (mut s2, _) = listener.accept().unwrap();
+            let _ = s2.read(&mut buf);
+            let r2 = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: 10\r\n\r\n[{\"id\":2}]";
+            let _ = s2.write_all(r2.as_bytes());
+        });
+
+        let api_base = format!("http://127.0.0.1:{port}");
+        let mut client = UreqReleaseGithubClient::new(
+            api_base.clone(),
+            api_base,
+            "org/repo".into(),
+            Some(Zeroizing::new("TOKEN".into())),
+        );
+        let items = client.get_paginated("releases").unwrap();
+        let _ = t.join();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["id"], json!(1));
+        assert_eq!(items[1]["id"], json!(2));
+    }
+
+    #[test]
+    fn validate_trusted_tix_and_origin_enforces_abs_path_and_scheme() {
+        assert!(
+            validate_trusted_tix_and_origin(Path::new("tix"), "https://tix.example", false)
+                .is_err()
+        );
+        assert!(
+            validate_trusted_tix_and_origin(Path::new("/bin/tix"), "http://tix.example", false)
+                .is_err()
+        );
+        assert!(
+            validate_trusted_tix_and_origin(Path::new("/bin/tix"), "http://tix.example", true)
+                .is_err()
+        );
+        assert!(
+            validate_trusted_tix_and_origin(Path::new("/bin/tix"), "http://127.0.0.1:8080", false)
+                .is_err()
+        );
+        assert!(
+            validate_trusted_tix_and_origin(Path::new("/bin/tix"), "http://127.0.0.1:8080", true)
+                .is_ok()
+        );
+        assert!(
+            validate_trusted_tix_and_origin(
+                Path::new("/bin/tix"),
+                "https://tix.example:8443",
+                false
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_trusted_tix_and_origin(
+                Path::new("/bin/tix"),
+                "https://user:pass@tix.example",
+                false
+            )
+            .is_err()
+        );
+        assert!(
+            validate_trusted_tix_and_origin(
+                Path::new("/bin/tix"),
+                "https://tix.example/extra",
+                false
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn parse_required_string_list_fails_closed() {
+        assert!(parse_required_string_list(&json!({}), "existing_check_names").is_err());
+        assert!(
+            parse_required_string_list(
+                &json!({"existing_check_names": null}),
+                "existing_check_names"
+            )
+            .is_err()
+        );
+        assert!(
+            parse_required_string_list(
+                &json!({"existing_check_names": "Phase checks / smoke"}),
+                "existing_check_names"
+            )
+            .is_err()
+        );
+        assert!(
+            parse_required_string_list(
+                &json!({"existing_check_names": ["ok", 42]}),
+                "existing_check_names"
+            )
+            .is_err()
+        );
+        assert_eq!(
+            parse_required_string_list(
+                &json!({"existing_check_names": ["a", "b"]}),
+                "existing_check_names"
+            )
+            .unwrap(),
+            vec!["a".to_owned(), "b".to_owned()]
+        );
+    }
+
+    #[test]
+    fn check_tix_output_complete_refuses_truncated_output() {
+        use tixology_ci_ops::process::ProcessOutput;
+        let trunc = ProcessOutput {
+            status: 0,
+            stdout: b"partial".to_vec(),
+            stderr: Vec::new(),
+            timed_out: false,
+            cancelled: false,
+            truncated: true,
+        };
+        assert_eq!(
+            check_tix_output_complete(&trunc).unwrap_err().code,
+            "refused"
+        );
+        let ok = ProcessOutput {
+            status: 0,
+            stdout: b"full".to_vec(),
+            stderr: Vec::new(),
+            timed_out: false,
+            cancelled: false,
+            truncated: false,
+        };
+        assert!(check_tix_output_complete(&ok).is_ok());
     }
 }

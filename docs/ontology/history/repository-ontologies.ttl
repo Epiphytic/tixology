@@ -1740,7 +1740,9 @@ tx:history tx:includes tx:projectStatusDashboardAndSkillChange .
 
 tx:projectStatusDashboardAndSkillChange a tx:PullRequest ;
     tx:number 804 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:2384cfb04e7b5501945a5d6fdb7ac486f28d74db ;
+    tx:mergedAt "2026-12-25T12:55:09Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/804> ;
     rdfs:label "feat(dashboard-web): add per-project status dashboard and dedicated read-only skill" ;
     tx:workItem "plan-c5f1fdee83f5277436affa8b0bb8d092aba335438fbc5ece93cd2d9dd62aded2" ;
@@ -1800,3 +1802,46 @@ tx:separateStatusWasmAndRedactOutOfScopeDeps a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/status.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dashboard_access.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/bundle_dashboard.py> .
+
+tx:history tx:includes tx:pcr01ReleaseShadowCiCliChange .
+
+tx:pcr01ReleaseShadowCiCliChange a tx:PullRequest ;
+    tx:number 805 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/805> ;
+    rdfs:label "feat(ci-ops): add hardened Rust CLI release/shadow/CI-migration commands (pcr-01)" ;
+    tx:workItem "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df" ;
+    tx:phase "python-cli-parity-retirement" ;
+    tx:follows tx:projectStatusDashboardAndSkillChange ;
+    tx:affects tx:ciOpsAndEventBridges,
+        tx:cli,
+        tx:rustCliPlatformArchitecture,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #803 (pcr-02) to merged at commit fa707e7a6d641208b151b0c0de4738ce9522425f (2026-12-25T12:19:01Z) preserving all tix ci convert code and docs, and reconcile PR #804 (project-status-dashboard) to merged at commit 2384cfb04e7b5501945a5d6fdb7ac486f28d74db (2026-12-25T12:55:09Z). Land Option A honest surgical hardening on pcr-01: keep all 14 Python scripts, 14 docs/ci-migration/test_*.py suites, 5 QA host drivers, 9 docs/ci-migration/*.md runbooks, schemas/ci-migration/v1/{prepare,publish}-profile.json, crates/code-search/tests/search.rs, and existing ontology links untouched from fa707e7a (0 newly retired scripts). Ship hardened Rust modules crates/ci-ops/src/{release_prepare,release_publish}.rs and crates/ci-ops/src/migration/{checks,evidence,parity,profiles,shadow_audit}.rs exposed via tix ci, fixing every security and correctness finding from adversarial review v1: same-origin + cycle-checked Link rel=\"next\" validation in UreqReleaseGithubClient::get_paginated (preventing Bearer token leaks to cross-origin hosts), fail-closed head_repo_id/base_repo_id and valid --system checks in checks-evaluate, absolute --tix path + https (loopback-only for evidence) + fixed PATH=/usr/bin:/bin + stripped TIXOLOGY_SECRET_KEY in SubprocessTixShadowRunner, out.truncated refusal in run_ci_json and run_ci_logs_raw, real event::inspect_dispatch delegation in supersede_preview, fail-closed validate-identities string lists, fail-closed evaluate-trigger ref_guard, clock-callback mid-operation expiry rechecks in release_prepare, non-blocking LOCK_NB directory locks (flock_dir_exclusive_nonblocking) in release_publish, empty-file refusal in read_regular, per-phase transfer timeouts for asset upload/download, and removal of --interrupt-after and --responses-file test hooks from production CLI flags. Defer retirement of the 14 cross-imported scripts and convert.py, completion of the 5 incomplete migration drivers (full 80-row checks catalog, 16x8 parity matrix, evidence exporters, buildx provisioning and SIGTERM cancellation), and digest-pinned container tix binary installation to follow-up ticket pcr-05-ci-migration-drivers. Update qa/test_pcr01_differential.py for real side-by-side Python-vs-Rust differential checks with strict no-PATH-fallback binary resolution and loopback HTTP server claims freezing. Zero Cargo.lock changes. This entry also covers its own ontology maintenance edit reconciling against GitHub: confirming PR #803 and PR #804 are already recorded as merged with zero other open PR entries in docs/ontology/history/*.ttl, upgrading this stable IRI from tx:Change to tx:PullRequest to associate open PR #805 (no merge commit or merge time recorded yet), correcting the docs/ci-migration/test_*.py suite count from 13 to 14, confirming docs/ontology/specification/repository-ontologies.ttl still applies without behavior change in this ontology commit, and recording Claude Opus 5.6 auto-mode v2 VERDICT: APPROVE at 32244dd38e2f3a265495a22e5ca5e93022337ad4 (rebased cleanly onto 2384cfb0 as d1070fd1961b49c53231014d65e611782a6515bc) plus post-rebase verification results." ;
+    tx:verification "Claude Opus 5.6 auto-mode v2 review on PR #805 (pcr-01) at 32244dd38e2f3a265495a22e5ca5e93022337ad4 (rebased cleanly onto 2384cfb04e7b5501945a5d6fdb7ac486f28d74db as d1070fd1961b49c53231014d65e611782a6515bc): VERDICT: APPROVE. Post-rebase verification: qa --test repository_ontology 8 passed, 1 ignored; qa --test python_migration_inventory 3/3; Lean 4.36.0 workflow-lean verify-ontology-drift --require-plugin-skills --require-enabled-registered exit 0 (611 capabilities, 11 agent-turn skills); qa/test_ci_qualification.py 1/1." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/805>,
+        commit:32244dd38e2f3a265495a22e5ca5e93022337ad4,
+        commit:d1070fd1961b49c53231014d65e611782a6515bc,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_prepare.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_publish.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/migration/checks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/migration/profiles.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/images.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/process.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/event.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_ops_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_pcr01_differential.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/repository-ontologies.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/repository-ontologies.ttl> .
+
+tx:retainFourteenScriptsAndDeferDriversToPcr05 a tx:Decision ;
+    rdfs:label "Retain all 14 Python scripts and defer incomplete migration drivers and container tix pinning to pcr-05" ;
+    tx:recordedIn tx:pcr01ReleaseShadowCiCliChange ;
+    tx:affects tx:ciOpsAndEventBridges,
+        tx:rustCliPlatformArchitecture,
+        tx:repositoryOntologies ;
+    rdfs:comment "Supersedes the premature retirement in pcr-01 v1 (709638c5). Retain all 14 Python scripts, their 14 unit suites, 5 QA host drivers, 9 runbooks, and schemas/ci-migration/v1/{prepare,publish}-profile.json intact alongside the hardened Rust CLI commands (pcr-01 Option A). Track full parity for the 5 incomplete migration drivers (80-row checks catalog, 16x8 parity matrix, evidence exporters, buildx provisioning and SIGTERM cancellation), digest-pinned container tix installation, and retirement of the 14 scripts plus convert.py in follow-up ticket pcr-05-ci-migration-drivers." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_pcr01_differential.py> .

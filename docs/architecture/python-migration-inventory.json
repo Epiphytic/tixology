@@ -74,6 +74,11 @@
       {
         "slug": "pcr-04-cloud-sandbox-cli-wrappers",
         "ticket_id": "plan-124a60c12ca8e1246519d8afab7dd3fe050527aee53efd3c1918fed7de1ec852"
+      },
+      {
+        "slug": "pcr-05-ci-migration-drivers",
+        "ticket_id": "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/",
+        "depends_on": "pcr-01-release-shadow-ci-cli"
       }
     ]
   },
@@ -505,9 +510,9 @@
       "classification": "modular-rust-crate",
       "target": "crates/ci-ops",
       "owner_task": "RCP-08",
-      "rationale": "CI phase release preparation and preview validator; migrate to crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df).",
-      "follow_up_task": "pcr-01-release-shadow-ci-cli",
-      "follow_up_ticket": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df"
+      "rationale": "CI phase release preparation and preview validator; migrate to crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers.",
+      "follow_up_task": "pcr-05-ci-migration-drivers",
+      "follow_up_ticket": "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/"
     },
     {
       "path": ".github/scripts/tix_release_publish.py",
@@ -516,9 +521,9 @@
       "classification": "modular-rust-crate",
       "target": "crates/ci-ops",
       "owner_task": "RCP-08",
-      "rationale": "CI release build, native provenance, and publication orchestrator; migrate to crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df).",
-      "follow_up_task": "pcr-01-release-shadow-ci-cli",
-      "follow_up_ticket": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df"
+      "rationale": "CI release build, native provenance, and publication orchestrator; migrate to crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers.",
+      "follow_up_task": "pcr-05-ci-migration-drivers",
+      "follow_up_ticket": "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/"
     },
     {
       "path": ".github/scripts/tix_shadow.py",
@@ -538,9 +543,9 @@
       "classification": "modular-rust-crate",
       "target": "crates/ci-ops",
       "owner_task": "RCP-08",
-      "rationale": "Fail-closed neutral shadow gate aggregator; migrate to crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df).",
-      "follow_up_task": "pcr-01-release-shadow-ci-cli",
-      "follow_up_ticket": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df"
+      "rationale": "Fail-closed neutral shadow gate aggregator; migrate to crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers.",
+      "follow_up_task": "pcr-05-ci-migration-drivers",
+      "follow_up_ticket": "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/"
     },
     {
       "path": "crates/agent-session/tests/fixtures/native.py",
@@ -1164,9 +1169,9 @@
       "classification": "modular-rust-crate",
       "target": "crates/ci-ops",
       "owner_task": "RCP-08",
-      "rationale": "Imported by docs/ci-migration/evidence.py (assigned to crates/ci-ops); migrate baseline timing collection logic into crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df).",
-      "follow_up_task": "pcr-01-release-shadow-ci-cli",
-      "follow_up_ticket": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df"
+      "rationale": "Imported by docs/ci-migration/evidence.py (assigned to crates/ci-ops); migrate baseline timing collection logic into crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers.",
+      "follow_up_task": "pcr-05-ci-migration-drivers",
+      "follow_up_ticket": "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/"
     },
     {
       "path": "docs/ci-migration/checks.py",
@@ -1175,9 +1180,9 @@
       "classification": "modular-rust-crate",
       "target": "crates/ci-ops + schemas/ci-migration/v1/checks-catalog.json",
       "owner_task": "RCP-08",
-      "rationale": "Runs converter verification, digest-tampering tests, and GitHub/Tix admission comparisons; migrate executable checks into crates/ci-ops and externalize catalog data to schemas/ci-migration/v1/checks-catalog.json. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df).",
-      "follow_up_task": "pcr-01-release-shadow-ci-cli",
-      "follow_up_ticket": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df"
+      "rationale": "Runs converter verification, digest-tampering tests, and GitHub/Tix admission comparisons; migrate executable checks into crates/ci-ops and externalize catalog data to schemas/ci-migration/v1/checks-catalog.json. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers.",
+      "follow_up_task": "pcr-05-ci-migration-drivers",
+      "follow_up_ticket": "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/"
     },
     {
       "path": "docs/ci-migration/claims.py",
@@ -1186,9 +1191,9 @@
       "classification": "test-only-harness",
       "target": "docs/ci-migration/ (retained pending pcr-01 parity)",
       "owner_task": "RCP-11",
-      "rationale": "Test-only shadow-trial claim snapshot helper; not production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df).",
-      "follow_up_task": "pcr-01-release-shadow-ci-cli",
-      "follow_up_ticket": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df"
+      "rationale": "Test-only shadow-trial claim snapshot helper; not production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers.",
+      "follow_up_task": "pcr-05-ci-migration-drivers",
+      "follow_up_ticket": "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/"
     },
     {
       "path": "docs/ci-migration/evidence.py",
@@ -1197,9 +1202,9 @@
       "classification": "modular-rust-crate",
       "target": "crates/ci-ops",
       "owner_task": "RCP-08",
-      "rationale": "Collects and verifies sanitized live, telemetry, billing, and pin evidence; migrate to crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df).",
-      "follow_up_task": "pcr-01-release-shadow-ci-cli",
-      "follow_up_ticket": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df"
+      "rationale": "Collects and verifies sanitized live, telemetry, billing, and pin evidence; migrate to crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers.",
+      "follow_up_task": "pcr-05-ci-migration-drivers",
+      "follow_up_ticket": "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/"
     },
     {
       "path": "docs/ci-migration/images.py",
@@ -1208,9 +1213,9 @@
       "classification": "modular-rust-crate",
       "target": "crates/ci-ops + schemas/ci-migration/v1/image-policy.json",
       "owner_task": "RCP-08",
-      "rationale": "Runs image builds, cancels process groups, and downloads buildx; migrate build pipeline execution to crates/ci-ops and externalize declarative image policy data to schemas/ci-migration/v1/image-policy.json. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df).",
-      "follow_up_task": "pcr-01-release-shadow-ci-cli",
-      "follow_up_ticket": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df"
+      "rationale": "Runs image builds, cancels process groups, and downloads buildx; migrate build pipeline execution to crates/ci-ops and externalize declarative image policy data to schemas/ci-migration/v1/image-policy.json. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers.",
+      "follow_up_task": "pcr-05-ci-migration-drivers",
+      "follow_up_ticket": "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/"
     },
     {
       "path": "docs/ci-migration/inventory.py",
@@ -1219,9 +1224,9 @@
       "classification": "modular-rust-crate",
       "target": "crates/ci-ops + schemas/ci-migration/v1/source-contract.json",
       "owner_task": "RCP-08",
-      "rationale": "Reads Git trees and blobs, expands matrices, and rejects removed jobs; migrate executable inventory logic into crates/ci-ops and externalize contract data to schemas/ci-migration/v1/source-contract.json. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df).",
-      "follow_up_task": "pcr-01-release-shadow-ci-cli",
-      "follow_up_ticket": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df"
+      "rationale": "Reads Git trees and blobs, expands matrices, and rejects removed jobs; migrate executable inventory logic into crates/ci-ops and externalize contract data to schemas/ci-migration/v1/source-contract.json. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers.",
+      "follow_up_task": "pcr-05-ci-migration-drivers",
+      "follow_up_ticket": "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/"
     },
     {
       "path": "docs/ci-migration/observations.py",
@@ -1230,9 +1235,9 @@
       "classification": "test-only-harness",
       "target": "docs/ci-migration/ (retained pending pcr-01 parity)",
       "owner_task": "RCP-11",
-      "rationale": "Test-only unsigned listener sample reconciler for shadow trials; not production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df).",
-      "follow_up_task": "pcr-01-release-shadow-ci-cli",
-      "follow_up_ticket": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df"
+      "rationale": "Test-only unsigned listener sample reconciler for shadow trials; not production runtime. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers.",
+      "follow_up_task": "pcr-05-ci-migration-drivers",
+      "follow_up_ticket": "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/"
     },
     {
       "path": "docs/ci-migration/parity.py",
@@ -1241,9 +1246,9 @@
       "classification": "modular-rust-crate",
       "target": "crates/ci-ops",
       "owner_task": "RCP-08",
-      "rationale": "Runs side-by-side workflow conversion parity and rollback rehearsal; migrate to crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df).",
-      "follow_up_task": "pcr-01-release-shadow-ci-cli",
-      "follow_up_ticket": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df"
+      "rationale": "Runs side-by-side workflow conversion parity and rollback rehearsal; migrate to crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers.",
+      "follow_up_task": "pcr-05-ci-migration-drivers",
+      "follow_up_ticket": "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/"
     },
     {
       "path": "docs/ci-migration/prepare_profile.py",
@@ -1252,9 +1257,9 @@
       "classification": "modular-rust-crate",
       "target": "crates/ci-ops + schemas/ci-migration/v1/prepare-profile.json",
       "owner_task": "RCP-08",
-      "rationale": "Runs subprocess discovery (discover_rows) and generates policies (build_policy); migrate executable generation into crates/ci-ops and externalize profile data to schemas/ci-migration/v1/prepare-profile.json. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df).",
-      "follow_up_task": "pcr-01-release-shadow-ci-cli",
-      "follow_up_ticket": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df"
+      "rationale": "Runs subprocess discovery (discover_rows) and generates policies (build_policy); migrate executable generation into crates/ci-ops and externalize profile data to schemas/ci-migration/v1/prepare-profile.json. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers.",
+      "follow_up_task": "pcr-05-ci-migration-drivers",
+      "follow_up_ticket": "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/"
     },
     {
       "path": "docs/ci-migration/publish_profile.py",
@@ -1263,9 +1268,9 @@
       "classification": "modular-rust-crate",
       "target": "crates/ci-ops + schemas/ci-migration/v1/publish-profile.json",
       "owner_task": "RCP-08",
-      "rationale": "Checks idempotency and digests and invokes tix workflow validate; migrate executable publication logic into crates/ci-ops and externalize profile data to schemas/ci-migration/v1/publish-profile.json. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df).",
-      "follow_up_task": "pcr-01-release-shadow-ci-cli",
-      "follow_up_ticket": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df"
+      "rationale": "Checks idempotency and digests and invokes tix workflow validate; migrate executable publication logic into crates/ci-ops and externalize profile data to schemas/ci-migration/v1/publish-profile.json. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers.",
+      "follow_up_task": "pcr-05-ci-migration-drivers",
+      "follow_up_ticket": "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/"
     },
     {
       "path": "docs/ci-migration/report.py",
@@ -1274,9 +1279,9 @@
       "classification": "modular-rust-crate",
       "target": "crates/ci-ops",
       "owner_task": "RCP-08",
-      "rationale": "Imported by docs/ci-migration/evidence.py (assigned to crates/ci-ops); migrate shadow-trial summary reporting into crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df).",
-      "follow_up_task": "pcr-01-release-shadow-ci-cli",
-      "follow_up_ticket": "plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df"
+      "rationale": "Imported by docs/ci-migration/evidence.py (assigned to crates/ci-ops); migrate shadow-trial summary reporting into crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers.",
+      "follow_up_task": "pcr-05-ci-migration-drivers",
+      "follow_up_ticket": "/task/python-cli-parity-retirement/pcr-05-ci-migration-drivers/"
     },
     {
       "path": "docs/ci-migration/test_baseline.py",
