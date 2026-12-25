@@ -39,6 +39,43 @@ pub struct SchemaTypeContract {
     pub json_type: &'static str,
     pub minimum: Option<i64>,
     pub maximum: Option<i64>,
+    pub exclusive_minimum: Option<i64>,
+    pub exclusive_maximum: Option<i64>,
+}
+
+impl SchemaTypeContract {
+    pub const fn typed(path: &'static str, json_type: &'static str) -> Self {
+        Self {
+            path,
+            json_type,
+            minimum: None,
+            maximum: None,
+            exclusive_minimum: None,
+            exclusive_maximum: None,
+        }
+    }
+
+    pub const fn int_range(path: &'static str, min: i64, max: i64) -> Self {
+        Self {
+            path,
+            json_type: "integer",
+            minimum: Some(min),
+            maximum: Some(max),
+            exclusive_minimum: None,
+            exclusive_maximum: None,
+        }
+    }
+
+    pub const fn num_gt_max(path: &'static str, ex_min: i64, max: i64) -> Self {
+        Self {
+            path,
+            json_type: "number",
+            minimum: None,
+            maximum: Some(max),
+            exclusive_minimum: Some(ex_min),
+            exclusive_maximum: None,
+        }
+    }
 }
 
 pub const CENTRAL_CONFIG_OBJECTS: &[SchemaObjectContract] = &[
@@ -303,48 +340,112 @@ pub const CENTRAL_CONFIG_CONSTS: &[SchemaConstContract] = &[
 ];
 
 pub const CENTRAL_CONFIG_TYPES: &[SchemaTypeContract] = &[
-    SchemaTypeContract {
-        path: "agents.default_count",
-        json_type: "integer",
-        minimum: Some(1),
-        maximum: Some(64),
-    },
-    SchemaTypeContract {
-        path: "agents.max_count",
-        json_type: "integer",
-        minimum: Some(1),
-        maximum: Some(64),
-    },
-    SchemaTypeContract {
-        path: "sandboxes.devcontainer.cpus",
-        json_type: "number",
-        minimum: None,
-        maximum: Some(128),
-    },
-    SchemaTypeContract {
-        path: "sandboxes.devcontainer.pids_limit",
-        json_type: "integer",
-        minimum: Some(1),
-        maximum: Some(65536),
-    },
-    SchemaTypeContract {
-        path: "listeners.ci.max_slots",
-        json_type: "integer",
-        minimum: Some(1),
-        maximum: Some(64),
-    },
-    SchemaTypeContract {
-        path: "pool.builder_capacity",
-        json_type: "integer",
-        minimum: Some(1),
-        maximum: Some(64),
-    },
-    SchemaTypeContract {
-        path: "search.telemetry.max_events",
-        json_type: "integer",
-        minimum: Some(1),
-        maximum: Some(100_000),
-    },
+    SchemaTypeContract::typed("agents", "object"),
+    SchemaTypeContract::typed("agents.default_harness", "string"),
+    SchemaTypeContract::int_range("agents.default_count", 1, 64),
+    SchemaTypeContract::int_range("agents.max_count", 1, 64),
+    SchemaTypeContract::typed("agents.default_orchestrator", "string"),
+    SchemaTypeContract::typed("agents.profiles", "object"),
+    SchemaTypeContract::typed("agents.profiles.*.harness", "string"),
+    SchemaTypeContract::typed("agents.profiles.*.model", "string"),
+    SchemaTypeContract::typed("agents.profiles.*.args", "array"),
+    SchemaTypeContract::typed("agents.profiles.*.orchestrator", "string"),
+    SchemaTypeContract::int_range("agents.profiles.*.count", 1, 64),
+    SchemaTypeContract::typed("agents.profiles.*.placement", "string"),
+    SchemaTypeContract::typed("agents.profiles.*.cloud_profile", "string"),
+    SchemaTypeContract::typed("agents.profiles.*.sandbox_profile", "string"),
+    SchemaTypeContract::typed("agents.profiles.*.preset", "string"),
+    SchemaTypeContract::typed("agents.presets", "object"),
+    SchemaTypeContract::typed("agents.presets.*.harness", "string"),
+    SchemaTypeContract::typed("agents.presets.*.model", "string"),
+    SchemaTypeContract::typed("agents.presets.*.args", "array"),
+    SchemaTypeContract::typed("agents.presets.*.description", "string"),
+    SchemaTypeContract::typed("placement", "object"),
+    SchemaTypeContract::typed("placement.default", "string"),
+    SchemaTypeContract::typed("placement.allowed", "array"),
+    SchemaTypeContract::typed("placement.local_allowed_providers", "array"),
+    SchemaTypeContract::typed("clouds", "object"),
+    SchemaTypeContract::typed("clouds.gcp", "object"),
+    SchemaTypeContract::typed("clouds.gcp.enabled", "boolean"),
+    SchemaTypeContract::typed("clouds.gcp.project_id", "string"),
+    SchemaTypeContract::typed("clouds.gcp.region", "string"),
+    SchemaTypeContract::typed("clouds.gcp.zone", "string"),
+    SchemaTypeContract::typed("clouds.gcp.connection", "string"),
+    SchemaTypeContract::typed("clouds.gcp.secret_ref", "string"),
+    SchemaTypeContract::typed("clouds.gcp.profiles", "object"),
+    SchemaTypeContract::typed("clouds.gcp.profiles.*.project_id", "string"),
+    SchemaTypeContract::typed("clouds.gcp.profiles.*.region", "string"),
+    SchemaTypeContract::typed("clouds.gcp.profiles.*.zone", "string"),
+    SchemaTypeContract::typed("clouds.gcp.profiles.*.connection", "string"),
+    SchemaTypeContract::typed("clouds.gcp.profiles.*.secret_ref", "string"),
+    SchemaTypeContract::typed("clouds.cloudflare", "object"),
+    SchemaTypeContract::typed("clouds.cloudflare.enabled", "boolean"),
+    SchemaTypeContract::typed("clouds.cloudflare.account_ref", "string"),
+    SchemaTypeContract::typed("clouds.cloudflare.worker_name", "string"),
+    SchemaTypeContract::typed("clouds.cloudflare.profiles", "object"),
+    SchemaTypeContract::typed("clouds.cloudflare.profiles.*.account_ref", "string"),
+    SchemaTypeContract::typed("clouds.cloudflare.profiles.*.worker_name", "string"),
+    SchemaTypeContract::typed("sandboxes", "object"),
+    SchemaTypeContract::typed("sandboxes.devcontainer", "object"),
+    SchemaTypeContract::typed("sandboxes.devcontainer.image_digest", "string"),
+    SchemaTypeContract::typed("sandboxes.devcontainer.network", "string"),
+    SchemaTypeContract::typed("sandboxes.devcontainer.memory", "string"),
+    SchemaTypeContract::num_gt_max("sandboxes.devcontainer.cpus", 0, 128),
+    SchemaTypeContract::int_range("sandboxes.devcontainer.pids_limit", 1, 65536),
+    SchemaTypeContract::typed("sandboxes.devcontainer.profiles", "object"),
+    SchemaTypeContract::typed("sandboxes.devcontainer.profiles.*.image_digest", "string"),
+    SchemaTypeContract::typed("sandboxes.devcontainer.profiles.*.network", "string"),
+    SchemaTypeContract::typed("sandboxes.devcontainer.profiles.*.memory", "string"),
+    SchemaTypeContract::num_gt_max("sandboxes.devcontainer.profiles.*.cpus", 0, 128),
+    SchemaTypeContract::int_range("sandboxes.devcontainer.profiles.*.pids_limit", 1, 65536),
+    SchemaTypeContract::typed("sandboxes.localvm", "object"),
+    SchemaTypeContract::typed("sandboxes.localvm.profile", "string"),
+    SchemaTypeContract::typed("sandboxes.localvm.profiles", "object"),
+    SchemaTypeContract::typed("sandboxes.localvm.profiles.*.profile", "string"),
+    SchemaTypeContract::typed("sandboxes.kubernetes", "object"),
+    SchemaTypeContract::typed("sandboxes.kubernetes.namespace", "string"),
+    SchemaTypeContract::typed("sandboxes.kubernetes.context", "string"),
+    SchemaTypeContract::typed("sandboxes.kubernetes.profiles", "object"),
+    SchemaTypeContract::typed("sandboxes.kubernetes.profiles.*.namespace", "string"),
+    SchemaTypeContract::typed("sandboxes.kubernetes.profiles.*.context", "string"),
+    SchemaTypeContract::typed("listeners", "object"),
+    SchemaTypeContract::typed("listeners.ci", "object"),
+    SchemaTypeContract::typed("listeners.ci.enabled", "boolean"),
+    SchemaTypeContract::int_range("listeners.ci.max_slots", 1, 64),
+    SchemaTypeContract::typed("listeners.ci.placement", "string"),
+    SchemaTypeContract::typed("listeners.ci.harness", "string"),
+    SchemaTypeContract::typed("listeners.ci.orchestrator", "string"),
+    SchemaTypeContract::typed("listeners.ci.signer_ref", "string"),
+    SchemaTypeContract::typed("listeners.review", "object"),
+    SchemaTypeContract::typed("listeners.review.enabled", "boolean"),
+    SchemaTypeContract::typed("listeners.review.harness", "string"),
+    SchemaTypeContract::typed("listeners.review.mode", "string"),
+    SchemaTypeContract::typed("listeners.review.placement", "string"),
+    SchemaTypeContract::typed("listeners.review.signer_ref", "string"),
+    SchemaTypeContract::typed("listeners.review.model", "string"),
+    SchemaTypeContract::typed("listeners.review.args", "array"),
+    SchemaTypeContract::int_range("listeners.review.max_slots", 1, 64),
+    SchemaTypeContract::typed("plugins", "object"),
+    SchemaTypeContract::typed("plugins.enabled", "array"),
+    SchemaTypeContract::typed("plugins.settings", "object"),
+    SchemaTypeContract::typed("pool", "object"),
+    SchemaTypeContract::int_range("pool.builder_capacity", 1, 64),
+    SchemaTypeContract::typed("pool.require_private_slot_mode", "boolean"),
+    SchemaTypeContract::typed("search", "object"),
+    SchemaTypeContract::typed("search.telemetry", "object"),
+    SchemaTypeContract::typed("search.telemetry.enabled", "boolean"),
+    SchemaTypeContract::int_range("search.telemetry.max_events", 1, 100_000),
+    SchemaTypeContract::int_range("search.telemetry.max_bytes", 1024, 104_857_600),
+    SchemaTypeContract::int_range("search.telemetry.top_k_logged", 1, 100),
+    SchemaTypeContract::int_range("search.telemetry.refinement_window_secs", 1, 3600),
+    SchemaTypeContract::typed("search.improver", "object"),
+    SchemaTypeContract::typed("search.improver.enabled", "boolean"),
+    SchemaTypeContract::int_range("search.improver.interval_seconds", 60, 604_800),
+    SchemaTypeContract::int_range("search.improver.no_improvement_threshold", 1, 100),
+    SchemaTypeContract::typed("search.improver.benchmark_json_path", "string"),
+    SchemaTypeContract::typed("search.improver.benchmark_md_path", "string"),
+    SchemaTypeContract::int_range("search.improver.min_telemetry_events", 1, 100_000),
+    SchemaTypeContract::int_range("search.improver.max_tickets_per_run", 1, 20),
 ];
 
 #[cfg(test)]
@@ -584,5 +685,30 @@ mod tests {
                 obj.path
             );
         }
+    }
+
+    #[test]
+    fn every_central_config_object_property_has_type_or_const_contract() {
+        let covered: BTreeSet<&str> = CENTRAL_CONFIG_TYPES
+            .iter()
+            .map(|t| t.path)
+            .chain(CENTRAL_CONFIG_CONSTS.iter().map(|c| c.path))
+            .collect();
+        let mut expected = BTreeSet::new();
+        for obj in CENTRAL_CONFIG_OBJECTS {
+            for prop in obj.properties {
+                let full = if obj.path.is_empty() {
+                    (*prop).to_owned()
+                } else {
+                    format!("{}.{prop}", obj.path)
+                };
+                assert!(
+                    covered.contains(full.as_str()),
+                    "missing CENTRAL_CONFIG_TYPES/CONSTS entry for '{full}'"
+                );
+                expected.insert(full);
+            }
+        }
+        assert_eq!(covered.len(), expected.len(), "stale extra contract entry");
     }
 }

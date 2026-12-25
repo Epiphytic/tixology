@@ -130,54 +130,41 @@ pub const PLUGIN_MANIFEST_CONSTS: &[SchemaConstContract] = &[SchemaConstContract
 }];
 
 pub const PLUGIN_MANIFEST_TYPES: &[SchemaTypeContract] = &[
-    SchemaTypeContract {
-        path: "id",
-        json_type: "string",
-        minimum: None,
-        maximum: None,
-    },
-    SchemaTypeContract {
-        path: "version",
-        json_type: "string",
-        minimum: None,
-        maximum: None,
-    },
-    SchemaTypeContract {
-        path: "permissions.process_exec",
-        json_type: "boolean",
-        minimum: None,
-        maximum: None,
-    },
-    SchemaTypeContract {
-        path: "config.secret_refs[].required",
-        json_type: "boolean",
-        minimum: None,
-        maximum: None,
-    },
-    SchemaTypeContract {
-        path: "lifecycle.preflight_timeout_seconds",
-        json_type: "integer",
-        minimum: Some(1),
-        maximum: Some(300),
-    },
-    SchemaTypeContract {
-        path: "lifecycle.shutdown_timeout_seconds",
-        json_type: "integer",
-        minimum: Some(1),
-        maximum: Some(300),
-    },
-    SchemaTypeContract {
-        path: "lifecycle.supports_replay_idempotency",
-        json_type: "boolean",
-        minimum: None,
-        maximum: None,
-    },
-    SchemaTypeContract {
-        path: "lifecycle.supports_health_check",
-        json_type: "boolean",
-        minimum: None,
-        maximum: None,
-    },
+    SchemaTypeContract::typed("id", "string"),
+    SchemaTypeContract::typed("kind", "string"),
+    SchemaTypeContract::typed("version", "string"),
+    SchemaTypeContract::typed("display_name", "string"),
+    SchemaTypeContract::typed("description", "string"),
+    SchemaTypeContract::typed("entrypoint", "object"),
+    SchemaTypeContract::typed("entrypoint.crate", "string"),
+    SchemaTypeContract::typed("entrypoint.symbol", "string"),
+    SchemaTypeContract::typed("entrypoint.execution_mode", "string"),
+    SchemaTypeContract::typed("platforms", "array"),
+    SchemaTypeContract::typed("capabilities", "array"),
+    SchemaTypeContract::typed("permissions", "object"),
+    SchemaTypeContract::typed("permissions.filesystem", "string"),
+    SchemaTypeContract::typed("permissions.network", "string"),
+    SchemaTypeContract::typed("permissions.process_exec", "boolean"),
+    SchemaTypeContract::typed("permissions.env_read", "array"),
+    SchemaTypeContract::typed("permissions.secret_scopes", "array"),
+    SchemaTypeContract::typed("config", "object"),
+    SchemaTypeContract::typed("config.section", "string"),
+    SchemaTypeContract::typed("config.required_keys", "array"),
+    SchemaTypeContract::typed("config.optional_keys", "array"),
+    SchemaTypeContract::typed("config.secret_refs", "array"),
+    SchemaTypeContract::typed("config.secret_refs[].config_key", "string"),
+    SchemaTypeContract::typed("config.secret_refs[].required", "boolean"),
+    SchemaTypeContract::typed("config.secret_refs[].default_ref", "string"),
+    SchemaTypeContract::typed("config.schema_path", "string"),
+    SchemaTypeContract::typed("lifecycle", "object"),
+    SchemaTypeContract::int_range("lifecycle.preflight_timeout_seconds", 1, 300),
+    SchemaTypeContract::int_range("lifecycle.shutdown_timeout_seconds", 1, 300),
+    SchemaTypeContract::typed("lifecycle.supports_replay_idempotency", "boolean"),
+    SchemaTypeContract::typed("lifecycle.supports_health_check", "boolean"),
+    SchemaTypeContract::typed("skill_path", "string"),
+    SchemaTypeContract::typed("mappings_dir", "string"),
+    SchemaTypeContract::typed("conformance_dir", "string"),
+    SchemaTypeContract::typed("ontology_capabilities", "array"),
 ];
 
 #[cfg(test)]
@@ -449,5 +436,30 @@ mod tests {
             };
             assert_eq!(seen, expected, "enum contract mismatch for {}", e.name);
         }
+    }
+
+    #[test]
+    fn every_plugin_manifest_object_property_has_type_or_const_contract() {
+        let covered: BTreeSet<&str> = PLUGIN_MANIFEST_TYPES
+            .iter()
+            .map(|t| t.path)
+            .chain(PLUGIN_MANIFEST_CONSTS.iter().map(|c| c.path))
+            .collect();
+        let mut expected = BTreeSet::new();
+        for obj in PLUGIN_MANIFEST_OBJECTS {
+            for prop in obj.properties {
+                let full = if obj.path.is_empty() {
+                    (*prop).to_owned()
+                } else {
+                    format!("{}.{prop}", obj.path)
+                };
+                assert!(
+                    covered.contains(full.as_str()),
+                    "missing PLUGIN_MANIFEST_TYPES/CONSTS entry for '{full}'"
+                );
+                expected.insert(full);
+            }
+        }
+        assert_eq!(covered.len(), expected.len(), "stale extra contract entry");
     }
 }
