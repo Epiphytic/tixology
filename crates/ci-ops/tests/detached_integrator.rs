@@ -1316,6 +1316,148 @@ fn b2_b3_squash_merge_onto_moved_base_requires_broker_confirmation_and_ancestry(
         "N1: tampered Python whitespace/dedent MUST be rejected by merge-tree verification"
     );
 
+    // S2 + S3: Clean 2-parent merge commit passes (including directory rename under
+    // `merge.directoryRenames=false`); tampered 2-parent merge commit (with dedented
+    // line and extra backdoor.sh) MUST be rejected!
+    let m2_tmp = tempfile::tempdir().unwrap();
+    let m2_origin = m2_tmp.path().join("origin.git");
+    let m2_work = m2_tmp.path().join("work");
+    let m2_local = m2_tmp.path().join("local");
+    fs::create_dir(&m2_origin).unwrap();
+    git(&m2_origin, &["init", "--bare", "-q", "-b", "main"]);
+    git(
+        m2_tmp.path(),
+        &[
+            "clone",
+            "-q",
+            m2_origin.to_str().unwrap(),
+            m2_work.to_str().unwrap(),
+        ],
+    );
+    fs::create_dir_all(m2_work.join("dir_old")).unwrap();
+    fs::write(m2_work.join("dir_old/a.py"), "if ok:\n    run()\n").unwrap();
+    git(&m2_work, &["add", "."]);
+    git(&m2_work, &["commit", "-q", "-m", "base dir"]);
+    git(&m2_work, &["push", "-q", "origin", "main"]);
+    git(
+        m2_tmp.path(),
+        &[
+            "clone",
+            "-q",
+            m2_origin.to_str().unwrap(),
+            m2_local.to_str().unwrap(),
+        ],
+    );
+    // Feature branch edits `dir_old/a.py` and adds `dir_old/b.py`.
+    git(&m2_work, &["checkout", "-q", "-b", "m2-feat"]);
+    fs::write(
+        m2_work.join("dir_old/a.py"),
+        "if ok:\n    run()\n    log()\n",
+    )
+    .unwrap();
+    fs::write(m2_work.join("dir_old/b.py"), "x = 1\n").unwrap();
+    git(&m2_work, &["add", "."]);
+    git(&m2_work, &["commit", "-q", "-m", "m2 feat"]);
+    let m2_head = git(&m2_work, &["rev-parse", "HEAD"]);
+    git(&m2_work, &["push", "-q", "origin", "m2-feat"]);
+    // Main renames `dir_old` -> `dir_new`.
+    git(&m2_work, &["checkout", "-q", "main"]);
+    git(&m2_work, &["mv", "dir_old", "dir_new"]);
+    git(&m2_work, &["commit", "-q", "-m", "rename dir"]);
+    let m2_pre = git(&m2_work, &["rev-parse", "HEAD"]);
+    // Clean 2-parent merge with explicit `-c merge.renames=true -c merge.directoryRenames=false`.
+    git(
+        &m2_work,
+        &[
+            "-c",
+            "merge.renames=true",
+            "-c",
+            "merge.directoryRenames=false",
+            "merge",
+            "--no-ff",
+            "-q",
+            "-m",
+            "clean merge",
+            "m2-feat",
+        ],
+    );
+    let m2_clean = git(&m2_work, &["rev-parse", "HEAD"]);
+    git(&m2_work, &["push", "-q", "origin", "main"]);
+    let m2_verifier = LocalReadOnlyGitVerifier {
+        repo_path: m2_local,
+    };
+    m2_verifier.fetch_base("origin/main").unwrap();
+    assert_eq!(
+        m2_verifier
+            .verify_landing_with_broker_and_pre_base(&m2_head, &m2_clean, "origin/main", None, None)
+            .unwrap(),
+        "merge parent"
+    );
+
+    // Tampered 2-parent merge commit with second parent == m2_head, dedented log(), and backdoor.sh.
+    let m2t_tmp = tempfile::tempdir().unwrap();
+    let m2t_origin = m2t_tmp.path().join("origin.git");
+    let m2t_work = m2t_tmp.path().join("work");
+    let m2t_local = m2t_tmp.path().join("local");
+    fs::create_dir(&m2t_origin).unwrap();
+    git(&m2t_origin, &["init", "--bare", "-q", "-b", "main"]);
+    git(
+        m2t_tmp.path(),
+        &[
+            "clone",
+            "-q",
+            m2t_origin.to_str().unwrap(),
+            m2t_work.to_str().unwrap(),
+        ],
+    );
+    fs::write(m2t_work.join("app.py"), "if ok:\n    run()\n").unwrap();
+    git(&m2t_work, &["add", "."]);
+    git(&m2t_work, &["commit", "-q", "-m", "base"]);
+    git(&m2t_work, &["push", "-q", "origin", "main"]);
+    git(
+        m2t_tmp.path(),
+        &[
+            "clone",
+            "-q",
+            m2t_origin.to_str().unwrap(),
+            m2t_local.to_str().unwrap(),
+        ],
+    );
+    git(&m2t_work, &["checkout", "-q", "-b", "feat"]);
+    fs::write(m2t_work.join("app.py"), "if ok:\n    run()\n    log()\n").unwrap();
+    git(&m2t_work, &["add", "."]);
+    git(&m2t_work, &["commit", "-q", "-m", "feat"]);
+    let m2t_head = git(&m2t_work, &["rev-parse", "HEAD"]);
+    git(&m2t_work, &["push", "-q", "origin", "feat"]);
+    git(&m2t_work, &["checkout", "-q", "main"]);
+    git(
+        &m2t_work,
+        &["merge", "--no-ff", "--no-commit", "-q", "feat"],
+    );
+    fs::write(m2t_work.join("app.py"), "if ok:\n    run()\nlog()\n").unwrap();
+    fs::write(m2t_work.join("backdoor.sh"), "#!/bin/sh\necho pwn\n").unwrap();
+    git(&m2t_work, &["add", "."]);
+    git(&m2t_work, &["commit", "-q", "-m", "evil merge"]);
+    let m2t_evil = git(&m2t_work, &["rev-parse", "HEAD"]);
+    git(&m2t_work, &["push", "-q", "origin", "main"]);
+    let _ = m2_pre;
+    let m2t_verifier = LocalReadOnlyGitVerifier {
+        repo_path: m2t_local,
+    };
+    m2t_verifier.fetch_base("origin/main").unwrap();
+    assert!(
+        m2t_verifier
+            .verify_landing_with_broker_and_pre_base(
+                &m2t_head,
+                &m2t_evil,
+                "origin/main",
+                None,
+                None
+            )
+            .is_err(),
+        "S2: tampered 2-parent merge commit with dedent + backdoor.sh MUST be rejected"
+    );
+
     // Wrong head_sha in broker status must be rejected.
     let bad = MergeBrokerStatus {
         merged: true,
@@ -1967,6 +2109,76 @@ fn r1_r2_r10_non_fatal_ontology_error_pre_merge_status_adoption_and_bare_base_re
     assert_eq!(err_rebase.code, "unsupported_merge_strategy");
     assert_eq!(merger.merge_calls, 0);
     cfg.merge_strategy = "squash".into();
+
+    // S1: Force-pushed/pruned PR head MUST emit AcceptanceInvalidated WITHOUT calling fetch_commit!
+    struct NoFetchPrunedMerger {
+        moved_head: String,
+    }
+    impl IntegratorMergeClient for NoFetchPrunedMerger {
+        fn fetch_base(&mut self, _b: &str) -> CiResult<()> {
+            Ok(())
+        }
+        fn fetch_commit(&mut self, _b: &str, _c: &str) -> CiResult<()> {
+            Err(CiOpsError::new(
+                "landing_verification_failed",
+                "S1 violation: fetch_commit must not run before PR head comparison",
+            ))
+        }
+        fn inspect_pr_head_and_checks(&self, _pr: u32) -> CiResult<CiStatusReport> {
+            Ok(CiStatusReport {
+                head: self.moved_head.clone(),
+                state: CiCheckState::Passed,
+                required_checks: vec!["ci".into()],
+                failed_checks: vec![],
+            })
+        }
+        fn merge_head_conditional(&mut self, _pr: u32, _h: &str, _s: &str) -> CiResult<String> {
+            panic!("must not merge moved PR head");
+        }
+        fn verify_merge_on_base(&self, _a: &str, _m: &str, _b: &str) -> CiResult<String> {
+            panic!("must not verify moved PR head");
+        }
+    }
+    let mut s1_store = MemStore::default();
+    let mut s1_server = MockServer {
+        review: json!({
+            "task_id": "t-r1", "handoff_operation_id": "h-r1",
+            "owner": b_pk, "reviewer": r_pk, "revision": 1,
+            "artifact_head": head, "state": "accepted",
+            "protocol": "detached-review-v1", "supported": true,
+        }),
+        receipts: BTreeMap::new(),
+        dependents: vec![],
+        closeout_calls: 0,
+        invalidate_calls: 0,
+        retire_calls: 0,
+        resume_calls: 0,
+    };
+    let mut s1_merger = NoFetchPrunedMerger {
+        moved_head: "e".repeat(40),
+    };
+    let s1_out = run_detached_integrator_tick(IntegratorTickParams {
+        config: &cfg,
+        grants: &grants,
+        integrator_pubkey: &i_pk,
+        item: &item,
+        store: &mut s1_store,
+        server: &mut s1_server,
+        merger: &mut s1_merger,
+        ontology: &mut ont,
+        cleanup: &mut cleanup,
+        now_secs: 1005,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: None,
+        trusted_release_agent_pubkey: None,
+        cancelled: None,
+    })
+    .unwrap();
+    assert!(
+        matches!(s1_out, IntegratorOutcome::AcceptanceInvalidated { .. }),
+        "S1: pruned old PR head must cleanly invalidate acceptance, got {s1_out:?}"
+    );
+    assert_eq!(s1_server.invalidate_calls, 1);
 
     // R1 + R2: Already-merged status adopted without calling merge; failing ontology
     // publish happens AFTER handoff+cleanup and does NOT fail the tick!

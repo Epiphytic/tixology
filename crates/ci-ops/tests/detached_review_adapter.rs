@@ -890,6 +890,43 @@ fn r4_r13_cancellation_aborts_before_decide_and_nested_scratch_rejected_before_a
     assert!(!repo.path().join("scratch-new").exists());
     drop(_cwd_guard);
 
+    // Lexical `..` normalization: `nope/../<repo>/new` (where `nope` does not exist)
+    // must ALSO fail BEFORE acquire!
+    let repo_name = repo.path().file_name().unwrap().to_owned();
+    let repo_parent = repo.path().parent().unwrap();
+    let dotdot_scratch = repo_parent
+        .join("nope")
+        .join("..")
+        .join(repo_name)
+        .join("new");
+    let err_dd = run_detached_review_tick(DetachedReviewTickParams {
+        project: "tixology".into(),
+        repository: "epiphytic/tixology".into(),
+        base_branch: base.clone(),
+        pr_number: 811,
+        resolved: resolved_cfg(),
+        reviewer_pubkey: rev_pk.clone(),
+        listener_secret_hex: rev_sec.clone(),
+        harness: &harness,
+        harness_preflight_ctx: preflight_ctx(),
+        runner: &runner,
+        server: &mut server,
+        source_repo: repo.path().to_path_buf(),
+        scratch_root: dotdot_scratch,
+        instructions: "Review diff carefully".into(),
+        lease_seconds: 900,
+        timeout: Duration::from_secs(30),
+        redaction_literals: vec![],
+        now_secs: 1000,
+        cancelled: None,
+    })
+    .unwrap_err();
+    assert_eq!(err_dd.code, "non_disposable_checkout");
+    assert_eq!(
+        server.acquires, 0,
+        "must not acquire lease for lexically nested `..` scratch_root"
+    );
+
     // R4: Cancellation after runner completes must abort as review_cancelled WITHOUT deciding!
     let mut cancel_now = || true;
     let out = run_detached_review_tick(DetachedReviewTickParams {

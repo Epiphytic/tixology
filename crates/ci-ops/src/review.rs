@@ -2294,19 +2294,36 @@ fn redact_feedback_text(text: &str, literals: &[Vec<u8>]) -> String {
     out.chars().take(4096).collect()
 }
 
+fn normalize_lexical(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(comp.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 fn check_scratch_outside_source(source_repo: &Path, scratch_root: &Path) -> CiResult<()> {
     let src_canon = source_repo
         .canonicalize()
         .map_err(|_| CiOpsError::new("refused", "source repo path cannot be canonicalized"))?;
-    // N4: Resolve relative scratch_root against cwd BEFORE walking to the nearest
-    // existing ancestor so relative paths like `scratch-new` inside `source_repo`
-    // are rejected before lease acquisition.
+    // N4: Resolve relative scratch_root against cwd and lexically normalize `.`/`..`
+    // BEFORE walking to the nearest existing ancestor so paths like `nope/../repo/new`
+    // or relative `scratch-new` are rejected before lease acquisition.
     let abs_scratch = if scratch_root.is_absolute() {
-        scratch_root.to_path_buf()
+        normalize_lexical(scratch_root)
     } else {
-        std::env::current_dir()
-            .map_err(|_| CiOpsError::new("io_error", "cannot resolve current working directory"))?
-            .join(scratch_root)
+        let base = std::env::current_dir()
+            .map_err(|_| CiOpsError::new("io_error", "cannot resolve current working directory"))?;
+        normalize_lexical(&base.join(scratch_root))
     };
     let mut probe = abs_scratch.clone();
     let mut suffix = Vec::new();
@@ -2329,6 +2346,7 @@ fn check_scratch_outside_source(source_repo: &Path, scratch_root: &Path) -> CiRe
     for part in suffix.into_iter().rev() {
         resolved.push(part);
     }
+    let resolved = normalize_lexical(&resolved);
     if resolved == src_canon || resolved.starts_with(&src_canon) {
         return Err(CiOpsError::new(
             "non_disposable_checkout",

@@ -616,37 +616,57 @@ impl LocalReadOnlyGitVerifier {
         }
         // N1: Ensure artifact_head is available locally so every landing check can inspect it.
         self.fetch_commit(base_branch, artifact_head)?;
-        // Exact tree equality (squash merge onto unmoved base) or ancestry (FF / merge commit).
         let art_tree = self.git(&[
             "rev-parse",
             "--verify",
             &format!("{artifact_head}^{{tree}}"),
         ])?;
         let mrg_tree = self.git(&["rev-parse", "--verify", &format!("{merge_commit}^{{tree}}")])?;
+        let parents_line = self.git(&["rev-list", "--parents", "-n", "1", merge_commit])?;
+        let parents: Vec<&str> = parents_line.split_whitespace().skip(1).collect();
+
+        // S2 / S3: For 2-parent merge commits, verify exact tree equivalence with
+        // `git -c merge.renames=true -c merge.directoryRenames=false merge-tree --write-tree <p1> <artifact_head>`
+        // BEFORE any `is_ancestor` fast path so a tampered 2-parent merge commit (with
+        // dedented code or extra files) is ALWAYS rejected!
+        if parents.len() == 2 && parents[1] == artifact_head {
+            let merged_tree = self.git(&[
+                "-c",
+                "merge.renames=true",
+                "-c",
+                "merge.directoryRenames=false",
+                "merge-tree",
+                "--write-tree",
+                parents[0],
+                artifact_head,
+            ])?;
+            if merged_tree != mrg_tree {
+                return Err(CiOpsError::new(
+                    "landing_verification_failed",
+                    "tampered 2-parent merge commit tree does not match clean merge-tree output",
+                ));
+            }
+            return Ok("merge parent".to_owned());
+        }
+
+        // Exact tree equality (squash merge onto unmoved base / FF) or 1-parent ancestry.
         if art_tree == mrg_tree {
             return Ok("identical tree".to_owned());
         }
-        if self
-            .git(&["merge-base", "--is-ancestor", artifact_head, merge_commit])
-            .is_ok()
+        if parents.len() < 2
+            && self
+                .git(&["merge-base", "--is-ancestor", artifact_head, merge_commit])
+                .is_ok()
         {
             return Ok("ancestor".to_owned());
         }
-        // N1: For a moved-base merge or squash commit, require exact broker confirmation
-        // AND exact tree equivalence via Git 3-way merge (`git merge-tree --write-tree`),
-        // which handles moved nearby context lines cleanly while rejecting whitespace/dedent
-        // tampering, forged old base commits, and unrelated commits.
+        // N1 / S3: For a moved-base squash commit (or non-matching merge), require exact
+        // broker confirmation AND exact tree equivalence via deterministic `merge-tree`.
         if let Some(status) = broker
             && status.merged
             && status.head_sha == artifact_head
             && status.merge_commit.as_deref() == Some(merge_commit)
         {
-            // Check 2-parent merge commit with exact second parent == artifact_head.
-            let parents_line = self.git(&["rev-list", "--parents", "-n", "1", merge_commit])?;
-            let parents: Vec<&str> = parents_line.split_whitespace().skip(1).collect();
-            if parents.len() == 2 && parents[1] == artifact_head {
-                return Ok("merge parent".to_owned());
-            }
             if parents.is_empty() {
                 return Err(CiOpsError::new(
                     "landing_verification_failed",
@@ -654,8 +674,16 @@ impl LocalReadOnlyGitVerifier {
                 ));
             }
             let first_parent = parents[0];
-            let merged_tree =
-                self.git(&["merge-tree", "--write-tree", first_parent, artifact_head])?;
+            let merged_tree = self.git(&[
+                "-c",
+                "merge.renames=true",
+                "-c",
+                "merge.directoryRenames=false",
+                "merge-tree",
+                "--write-tree",
+                first_parent,
+                artifact_head,
+            ])?;
             if merged_tree != mrg_tree {
                 return Err(CiOpsError::new(
                     "landing_verification_failed",
@@ -1325,13 +1353,6 @@ pub fn run_detached_integrator_tick(
     // R10 / N5: Require an explicit remote-prefixed base_branch (reject bare "main"
     // AND 40-hex SHAs, which never advance) BEFORE reserving or merging.
     let _ = validate_remote_base_branch(&params.config.base_branch)?;
-    // N1 (1c): Refuse unsupported multi-commit `rebase` strategy before reserving/merging.
-    if params.config.merge_strategy == "rebase" {
-        return Err(CiOpsError::new(
-            "unsupported_merge_strategy",
-            "merge_strategy 'rebase' is not supported for automated landing verification; use 'squash' or 'merge'",
-        ));
-    }
 
     let key = IntegratorKey {
         task_id: item.task_id.clone(),
@@ -1479,9 +1500,6 @@ pub fn run_detached_integrator_tick(
                 existing.clone()
             } else {
                 params.merger.fetch_base(&params.config.base_branch)?;
-                params
-                    .merger
-                    .fetch_commit(&params.config.base_branch, &item.artifact_head)?;
                 if steps.pre_merge_base_tip.is_none()
                     && let Some(tip) = params.merger.resolve_base_tip(&params.config.base_branch)?
                 {
@@ -1497,6 +1515,9 @@ pub fn run_detached_integrator_tick(
                     steps.merged_commit = Some(mc.clone());
                     steps.merge_recorded = true;
                     params.store.save_steps(&key, &steps, params.now_secs)?;
+                    params
+                        .merger
+                        .fetch_commit(&params.config.base_branch, &item.artifact_head)?;
                     let _ = params.merger.verify_merge_on_base_with_broker(
                         &item.artifact_head,
                         mc,
@@ -1525,6 +1546,17 @@ pub fn run_detached_integrator_tick(
                             failed_checks: pr_status.failed_checks,
                         });
                     }
+                    // Refuse unsupported `rebase` only when about to perform a fresh merge.
+                    if params.config.merge_strategy == "rebase" {
+                        return Err(CiOpsError::new(
+                            "unsupported_merge_strategy",
+                            "merge_strategy 'rebase' is not supported for automated landing verification; use 'squash' or 'merge'",
+                        ));
+                    }
+                    // S1: Fetch artifact_head AFTER confirming PR head has not moved.
+                    params
+                        .merger
+                        .fetch_commit(&params.config.base_branch, &item.artifact_head)?;
                     check_cancelled(&mut params.cancelled, "release-notes merge")?;
                     let (merged, broker_status) =
                         params.merger.merge_head_conditional_with_status(
@@ -1909,9 +1941,6 @@ pub fn run_detached_integrator_tick(
             (existing_merge.clone(), rel)
         } else {
             params.merger.fetch_base(&params.config.base_branch)?;
-            params
-                .merger
-                .fetch_commit(&params.config.base_branch, &item.artifact_head)?;
             if steps.pre_merge_base_tip.is_none()
                 && let Some(tip) = params.merger.resolve_base_tip(&params.config.base_branch)?
             {
@@ -1927,6 +1956,9 @@ pub fn run_detached_integrator_tick(
                 steps.merged_commit = Some(mc.clone());
                 steps.merge_recorded = true;
                 params.store.save_steps(&key, &steps, params.now_secs)?;
+                params
+                    .merger
+                    .fetch_commit(&params.config.base_branch, &item.artifact_head)?;
                 let rel = params.merger.verify_merge_on_base_with_broker(
                     &item.artifact_head,
                     mc,
@@ -2008,6 +2040,18 @@ pub fn run_detached_integrator_tick(
                         failed_checks: pr_status.failed_checks,
                     });
                 }
+                // Refuse unsupported `rebase` only when about to perform a fresh merge.
+                if params.config.merge_strategy == "rebase" {
+                    return Err(CiOpsError::new(
+                        "unsupported_merge_strategy",
+                        "merge_strategy 'rebase' is not supported for automated landing verification; use 'squash' or 'merge'",
+                    ));
+                }
+                // S1: Fetch artifact_head AFTER confirming PR head has not moved so a
+                // force-pushed/pruned PR head cleanly triggers invalidate_acceptance!
+                params
+                    .merger
+                    .fetch_commit(&params.config.base_branch, &item.artifact_head)?;
                 check_cancelled(&mut params.cancelled, "PR merge")?;
                 let (merged, broker_status) = params.merger.merge_head_conditional_with_status(
                     item.pr_number,
@@ -2085,12 +2129,9 @@ pub fn run_detached_integrator_tick(
             params.store.save_steps(&key, &steps, params.now_secs)?;
         }
 
-        // Verify downstream dependent ticket unlocks via POST /graph/dependencies (B7).
-        let unlocked = verify_dependents_unlocked(params.server, &item.task_id)?;
-
         // R1: Emit RevocationHandoff (or explicit direct revoke) and run strictly
-        // contained cleanup BEFORE optional ontology publication so another PR landing
-        // on origin/main can never block handoff or credential cleanup!
+        // contained cleanup BEFORE optional ontology publication and informational
+        // downstream unlock query so nothing blocks handoff or credential cleanup!
         let (builder_revoked, revocation_handoff) = handle_builder_revocation(
             params.config,
             params.execute_direct_revoke,
@@ -2117,6 +2158,14 @@ pub fn run_detached_integrator_tick(
             steps.cleanup_recorded = true;
             params.store.save_steps(&key, &steps, params.now_secs)?;
         }
+
+        // Verify downstream dependent ticket unlocks via POST /graph/dependencies (B7, N3)
+        // AFTER handoff and cleanup so transport errors never strand revocation/cleanup.
+        let unlocked = match verify_dependents_unlocked(params.server, &item.task_id) {
+            Ok(list) => list,
+            Err(err) if err.code == "downstream_still_blocked" => return Err(err),
+            Err(_) => Vec::new(),
+        };
 
         // S1 & S2 & R1: Optional post-merge ontology batch publication runs AFTER
         // closeout, revocation handoff, and cleanup. Any failure (e.g. `main_moved`)
