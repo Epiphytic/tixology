@@ -2219,6 +2219,24 @@ impl RetryStateStore for DurableRetryLedgerStore {
             .map_err(|e| CiOpsError::new("ledger_error", e.to_string()))
     }
 
+    fn record_pushed_head(
+        &self,
+        key: &RetryAttemptKey,
+        pushed_head: &str,
+        now_secs: u64,
+    ) -> CiResult<()> {
+        self.0
+            .record_pushed_head(&Self::to_attempt_key(key), pushed_head, now_secs)
+            .map_err(|e| CiOpsError::new("ledger_error", e.to_string()))
+    }
+
+    fn pushed_head(&self, key: &RetryAttemptKey) -> Option<String> {
+        self.0
+            .pushed_head(&Self::to_attempt_key(key))
+            .ok()
+            .flatten()
+    }
+
     fn complete(&self, key: &RetryAttemptKey, action: &str, now_secs: u64) -> CiResult<()> {
         self.0
             .complete(
@@ -2405,8 +2423,66 @@ impl HttpPrBrokerClient {
         env.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
         env.insert("GIT_CONFIG_GLOBAL".into(), "/dev/null".into());
 
-        // Prefer incremental bundle <initial>..<head> when initial_head is a strict
-        // ancestor; otherwise bundle the full history at HEAD so it is always self-contained.
+        // SF5: Ensure the preserved `rf/*` branch points at the exact verified `head`
+        // (even if the fixer committed on detached HEAD or switched branches).
+        let target_ref = if let Some(ref created_branch) = wt.created_branch {
+            if !created_branch.starts_with("rf/") {
+                return Err(CiOpsError::new(
+                    "invalid_input",
+                    "created worktree branch must be scoped to rf/",
+                ));
+            }
+            let full_ref = format!("refs/heads/{created_branch}");
+            let cur = run_with_deadline(
+                "git",
+                &["rev-parse".into(), "--verify".into(), full_ref.clone()],
+                &ProcessOptions {
+                    cwd: Some(&wt.path),
+                    env: Some(&env),
+                    clear_env: true,
+                    stdin: None,
+                    timeout: Duration::from_secs(15),
+                    cancel_grace: Duration::from_secs(5),
+                    max_output_bytes: 16 * 1024,
+                },
+                None,
+            )?;
+            let cur_sha = String::from_utf8_lossy(&cur.stdout).trim().to_owned();
+            if cur.status != 0 || cur_sha != head {
+                let upd = run_with_deadline(
+                    "git",
+                    &[
+                        "branch".into(),
+                        "-f".into(),
+                        created_branch.clone(),
+                        head.to_owned(),
+                    ],
+                    &ProcessOptions {
+                        cwd: Some(&wt.path),
+                        env: Some(&env),
+                        clear_env: true,
+                        stdin: None,
+                        timeout: Duration::from_secs(15),
+                        cancel_grace: Duration::from_secs(5),
+                        max_output_bytes: 16 * 1024,
+                    },
+                    None,
+                )?;
+                if upd.status != 0 {
+                    return Err(CiOpsError::new(
+                        "git_failed",
+                        format!("failed to update '{created_branch}' to verified HEAD {head}"),
+                    ));
+                }
+            }
+            full_ref
+        } else {
+            "HEAD".to_owned()
+        };
+
+        // SF3: prefer incremental bundle <initial>..<head>; if rewritten (amend/rebase),
+        // bundle from git merge-base <initial> <head> so the bundle stays small even on
+        // large repos; fall back to full HEAD only if there is no common ancestor.
         let mut args = vec!["bundle".into(), "create".into(), bundle_str.to_owned()];
         let is_ancestor = run_with_deadline(
             "git",
@@ -2430,13 +2506,36 @@ impl HttpPrBrokerClient {
         .ok()
         .is_some_and(|o| o.status == 0 && wt.initial_head != head);
         if is_ancestor {
-            if let Some(ref created_branch) = wt.created_branch {
-                args.push(format!("{}..{created_branch}", wt.initial_head));
-            } else {
-                args.push(format!("{}..HEAD", wt.initial_head));
-            }
+            args.push(format!("{}..{target_ref}", wt.initial_head));
         } else {
-            args.push("HEAD".into());
+            let merge_base = run_with_deadline(
+                "git",
+                &[
+                    "merge-base".into(),
+                    wt.initial_head.clone(),
+                    head.to_owned(),
+                ],
+                &ProcessOptions {
+                    cwd: Some(&wt.path),
+                    env: Some(&env),
+                    clear_env: true,
+                    stdin: None,
+                    timeout: Duration::from_secs(30),
+                    cancel_grace: Duration::from_secs(5),
+                    max_output_bytes: 16 * 1024,
+                },
+                None,
+            )
+            .ok()
+            .and_then(|o| {
+                let s = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+                (o.status == 0 && !s.is_empty() && s != head).then_some(s)
+            });
+            if let Some(mb) = merge_base {
+                args.push(format!("{mb}..{target_ref}"));
+            } else {
+                args.push(target_ref);
+            }
         }
         let create_out = run_with_deadline(
             "git",
@@ -6872,5 +6971,98 @@ mod tests {
         let unconf_ledger =
             tixology_agentd::review_fix::RetryLedger::open(&unconf_state_dir, 3).unwrap();
         assert_eq!(unconf_ledger.summary().unwrap().total_records, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sf3_sf5_bundle_handles_amend_via_merge_base_and_detached_head() {
+        use std::process::Command;
+        use tixology_ci_ops::review_fix::WorktreeManager;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = tmp.path().join("origin.git");
+        let repo = tmp.path().join("repo");
+        fs::create_dir(&bare).unwrap();
+        let git = |dir: &Path, args: &[&str]| -> String {
+            let out = Command::new("git")
+                .current_dir(dir)
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+
+        git(&bare, &["init", "--bare", "-b", "main"]);
+        git(
+            tmp.path(),
+            &["clone", bare.to_str().unwrap(), repo.to_str().unwrap()],
+        );
+        fs::write(repo.join("base.txt"), "base\n").unwrap();
+        git(&repo, &["add", "base.txt"]);
+        git(&repo, &["commit", "-m", "base"]);
+        git(&repo, &["push", "-u", "origin", "main"]);
+        git(&repo, &["checkout", "-b", "feat"]);
+        fs::write(repo.join("feat.txt"), "v1\n").unwrap();
+        git(&repo, &["add", "feat.txt"]);
+        git(&repo, &["commit", "-m", "feat"]);
+        let initial_head = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["push", "origin", "feat"]);
+
+        let wt_mgr = LocalGitWorktreeManager::new(repo.clone(), tmp.path().join("wt")).unwrap();
+
+        // SF3: Amended commit (initial_head is NOT an ancestor of amended_head)
+        // must produce an incremental merge-base bundle that verifies in bare origin!
+        let wt_amend = wt_mgr
+            .create_worktree("t-amend", &initial_head, "feat")
+            .unwrap();
+        fs::write(wt_amend.path.join("feat.txt"), "v2-amended\n").unwrap();
+        git(&wt_amend.path, &["add", "feat.txt"]);
+        git(&wt_amend.path, &["commit", "--amend", "-m", "feat amended"]);
+        let amended_head = git(&wt_amend.path, &["rev-parse", "HEAD"]);
+        let amend_bundle =
+            HttpPrBrokerClient::create_verified_bundle(&wt_amend, &amended_head).unwrap();
+        assert!(amend_bundle.len() < 16 * 1024 * 1024);
+        let bpath = tmp.path().join("amend.bundle");
+        fs::write(&bpath, &amend_bundle).unwrap();
+        git(&bare, &["bundle", "verify", bpath.to_str().unwrap()]);
+        wt_mgr.cleanup_worktree(&wt_amend).unwrap();
+
+        // SF5: Detached HEAD commit must sync refs/heads/rf/* before bundling so
+        // the preserved branch ref always contains the fix commit!
+        let wt_det = wt_mgr
+            .create_worktree("t-det", &initial_head, "feat")
+            .unwrap();
+        let rf_branch = wt_det.created_branch.clone().unwrap();
+        git(&wt_det.path, &["checkout", "--detach"]);
+        fs::write(wt_det.path.join("detached.txt"), "fix\n").unwrap();
+        git(&wt_det.path, &["add", "detached.txt"]);
+        git(&wt_det.path, &["commit", "-m", "detached fix"]);
+        let det_head = git(&wt_det.path, &["rev-parse", "HEAD"]);
+        assert_ne!(
+            git(&repo, &["rev-parse", &format!("refs/heads/{rf_branch}")]),
+            det_head
+        );
+        let det_bundle = HttpPrBrokerClient::create_verified_bundle(&wt_det, &det_head).unwrap();
+        assert_eq!(
+            git(&repo, &["rev-parse", &format!("refs/heads/{rf_branch}")]),
+            det_head
+        );
+        let dpath = tmp.path().join("det.bundle");
+        fs::write(&dpath, &det_bundle).unwrap();
+        git(&bare, &["bundle", "verify", dpath.to_str().unwrap()]);
+        wt_mgr.cleanup_worktree(&wt_det).unwrap();
     }
 }

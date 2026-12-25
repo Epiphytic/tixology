@@ -823,6 +823,7 @@ pub fn render_review_fix_prompt(
         .map_err(|_| CiOpsError::new("invalid_input", "prompt payload not UTF-8"))?;
     let prompt = format!(
         "Apply minimal, scoped fixes for the structured review findings in JSON below. \
+         Edit the repository and leave your changes ready (or committed) for verification. \
          Reconcile docs/ontology/{{specification,history}}/ as Git edits (spec proposals only; never history SUGGEST). \
          Do not self-approve or merge.\n{canonical}"
     );
@@ -1078,6 +1079,17 @@ pub trait RetryStateStore {
     fn release_in_flight(&self, _key: &RetryAttemptKey, _now_secs: u64) -> CiResult<()> {
         Ok(())
     }
+    fn record_pushed_head(
+        &self,
+        _key: &RetryAttemptKey,
+        _pushed_head: &str,
+        _now_secs: u64,
+    ) -> CiResult<()> {
+        Ok(())
+    }
+    fn pushed_head(&self, _key: &RetryAttemptKey) -> Option<String> {
+        None
+    }
     fn complete(&self, key: &RetryAttemptKey, action: &str, now_secs: u64) -> CiResult<()>;
     fn record_failure(&self, key: &RetryAttemptKey, code: &str, now_secs: u64) -> CiResult<()>;
     fn attempts_used(&self, task_id: &str) -> u32;
@@ -1095,6 +1107,7 @@ struct MemAttemptEntry {
     attempt: u32,
     bucket: RetryBucket,
     state: MemAttemptState,
+    pushed_head: Option<String>,
 }
 
 type RetryCountersMap = BTreeMap<(String, RetryBucket), u32>;
@@ -1144,6 +1157,7 @@ impl RetryStateStore for InMemoryRetryStore {
                         });
                     }
                     let next = used + 1;
+                    let prev_pushed = entry.pushed_head.clone();
                     st.0.insert((key.task_id.clone(), bucket), next);
                     st.1.insert(
                         key.clone(),
@@ -1151,6 +1165,7 @@ impl RetryStateStore for InMemoryRetryStore {
                             attempt: next,
                             bucket,
                             state: MemAttemptState::InFlight,
+                            pushed_head: prev_pushed,
                         },
                     );
                     Ok(RetryReservation::Reserved { attempt: next })
@@ -1171,6 +1186,7 @@ impl RetryStateStore for InMemoryRetryStore {
                 attempt: next,
                 bucket,
                 state: MemAttemptState::InFlight,
+                pushed_head: None,
             },
         );
         Ok(RetryReservation::Reserved { attempt: next })
@@ -1197,6 +1213,27 @@ impl RetryStateStore for InMemoryRetryStore {
             }
         }
         Ok(())
+    }
+
+    fn record_pushed_head(
+        &self,
+        key: &RetryAttemptKey,
+        pushed_head: &str,
+        _now_secs: u64,
+    ) -> CiResult<()> {
+        let mut st = self.state.borrow_mut();
+        if let Some(entry) = st.1.get_mut(key) {
+            entry.pushed_head = Some(pushed_head.to_owned());
+        }
+        Ok(())
+    }
+
+    fn pushed_head(&self, key: &RetryAttemptKey) -> Option<String> {
+        self.state
+            .borrow()
+            .1
+            .get(key)
+            .and_then(|e| e.pushed_head.clone())
     }
 
     fn complete(&self, key: &RetryAttemptKey, action: &str, _now_secs: u64) -> CiResult<()> {
@@ -1349,6 +1386,69 @@ fn run_request_changes(
         let _ = retries.record_failure(key, &e.code, item.now_secs);
         return Err(e);
     }
+    // SF4: if a previous attempt already received broker confirmation for a push,
+    // resume directly from PR upsert without re-running the fixer or re-pushing.
+    if let Some(already_pushed) = retries.pushed_head(key) {
+        if let Err(e) = check_cancelled(cancelled, "PR upsert") {
+            let _ = retries.record_failure(key, &e.code, item.now_secs);
+            return Err(e);
+        }
+        let pr = match broker.upsert_pr(
+            item,
+            &item.branch,
+            &already_pushed,
+            &format!("fix({}): address review findings", item.snapshot.task_id),
+            "Resumed PR upsert for previously pushed review-fix commit.",
+        ) {
+            Ok(pr) => pr,
+            Err(e) => {
+                let _ = retries.record_failure(key, &e.code, item.now_secs);
+                return Err(e);
+            }
+        };
+        if pr.head != already_pushed {
+            let err = CiOpsError::new(
+                "pr_head_mismatch",
+                "broker returned PR head different from pushed fix commit",
+            );
+            let _ = retries.record_failure(key, &err.code, item.now_secs);
+            return Err(err);
+        }
+        if let Some(expected_pr) = item.pr_number
+            && pr.pr_number != expected_pr
+        {
+            let err = CiOpsError::new(
+                "pr_number_mismatch",
+                "broker returned PR number different from expected verdict PR",
+            );
+            let _ = retries.record_failure(key, &err.code, item.now_secs);
+            return Err(err);
+        }
+        if let Err(e) = check_cancelled(cancelled, "review resubmission") {
+            let _ = retries.record_failure(key, &e.code, item.now_secs);
+            return Err(e);
+        }
+        let resubmit_op = match handoff.resubmit_for_review(
+            &item.snapshot.task_id,
+            &item.handoff_operation_id,
+            &already_pushed,
+            &format!("review-fix attempt {attempt} resumed after confirmed push"),
+        ) {
+            Ok(op) => op,
+            Err(e) => {
+                let _ = retries.record_failure(key, &e.code, item.now_secs);
+                return Err(e);
+            }
+        };
+        retries.complete(key, "resubmitted_for_review", item.now_secs)?;
+        return Ok(ReviewFixOutcome::ResubmittedForReview {
+            attempt,
+            new_head_sha: already_pushed,
+            pr_number: pr.pr_number,
+            resubmit_operation_id: resubmit_op,
+            worktree_cleaned: true,
+        });
+    }
     let prompt = match render_review_fix_prompt(item, record, &ctx.redaction_literals) {
         Ok(p) => p,
         Err(e) => {
@@ -1420,10 +1520,20 @@ fn run_request_changes(
         }
         check_cancelled(cancelled, "branch push")?;
         if let Err(e) = broker.push_branch(wt, &item.branch, &verified_head) {
-            // NB2: keep durable local rf/* branch ref so the unpushed commit is never lost.
+            // NB2 + N3: keep durable local rf/* branch ref and report its name.
+            let msg = match wt.created_branch {
+                Some(ref b) => format!("{} (preserved local ref '{b}')", e.message),
+                None => e.message,
+            };
             guard.preserve_branch();
-            return Err(e);
+            return Err(CiOpsError {
+                code: e.code,
+                message: msg,
+                retryable: e.retryable,
+            });
         }
+        // SF4: persist confirmed pushed head immediately so post-push retries resume here.
+        retries.record_pushed_head(key, &verified_head, item.now_secs)?;
         check_cancelled(cancelled, "PR upsert")?;
         let pr = broker.upsert_pr(
             item,
@@ -1512,6 +1622,69 @@ pub fn run_approved_delivery_prep(
         let _ = retries.record_failure(key, &e.code, item.now_secs);
         return Err(e);
     }
+    // SF4: if a previous attempt already received broker confirmation for a push,
+    // resume directly from PR upsert without re-running the fixer or re-pushing.
+    if let Some(already_pushed) = retries.pushed_head(key) {
+        if let Err(e) = check_cancelled(cancelled, "PR upsert") {
+            let _ = retries.record_failure(key, &e.code, item.now_secs);
+            return Err(e);
+        }
+        let pr = match broker.upsert_pr(
+            item,
+            &item.branch,
+            &already_pushed,
+            &format!("fix({}): address review findings", item.snapshot.task_id),
+            "Resumed PR upsert for previously pushed review-fix commit.",
+        ) {
+            Ok(pr) => pr,
+            Err(e) => {
+                let _ = retries.record_failure(key, &e.code, item.now_secs);
+                return Err(e);
+            }
+        };
+        if pr.head != already_pushed {
+            let err = CiOpsError::new(
+                "pr_head_mismatch",
+                "broker returned PR head different from pushed fix commit",
+            );
+            let _ = retries.record_failure(key, &err.code, item.now_secs);
+            return Err(err);
+        }
+        if let Some(expected_pr) = item.pr_number
+            && pr.pr_number != expected_pr
+        {
+            let err = CiOpsError::new(
+                "pr_number_mismatch",
+                "broker returned PR number different from expected verdict PR",
+            );
+            let _ = retries.record_failure(key, &err.code, item.now_secs);
+            return Err(err);
+        }
+        if let Err(e) = check_cancelled(cancelled, "review resubmission") {
+            let _ = retries.record_failure(key, &e.code, item.now_secs);
+            return Err(e);
+        }
+        let resubmit_op = match handoff.resubmit_for_review(
+            &item.snapshot.task_id,
+            &item.handoff_operation_id,
+            &already_pushed,
+            &format!("review-fix attempt {attempt} resumed after confirmed push"),
+        ) {
+            Ok(op) => op,
+            Err(e) => {
+                let _ = retries.record_failure(key, &e.code, item.now_secs);
+                return Err(e);
+            }
+        };
+        retries.complete(key, "resubmitted_for_review", item.now_secs)?;
+        return Ok(ReviewFixOutcome::ResubmittedForReview {
+            attempt,
+            new_head_sha: already_pushed,
+            pr_number: pr.pr_number,
+            resubmit_operation_id: resubmit_op,
+            worktree_cleaned: true,
+        });
+    }
     let wt = match wt_mgr.create_worktree(&item.snapshot.task_id, &item.artifact_head, &item.branch)
     {
         Ok(wt) => wt,
@@ -1573,9 +1746,18 @@ pub fn run_approved_delivery_prep(
 
         check_cancelled(cancelled, "branch push")?;
         if let Err(e) = broker.push_branch(wt, &item.branch, &verified_head) {
+            let msg = match wt.created_branch {
+                Some(ref b) => format!("{} (preserved local ref '{b}')", e.message),
+                None => e.message,
+            };
             guard.preserve_branch();
-            return Err(e);
+            return Err(CiOpsError {
+                code: e.code,
+                message: msg,
+                retryable: e.retryable,
+            });
         }
+        retries.record_pushed_head(key, &verified_head, item.now_secs)?;
         check_cancelled(cancelled, "PR upsert")?;
         let pr = broker.upsert_pr(
             item,
@@ -1998,6 +2180,15 @@ impl LocalGitWorktreeManager {
             protected_branches.insert(name.to_owned());
         }
         protected_branches.insert(Self::normalize_branch_key(base_branch));
+        // N1: also protect the short branch name after any `<remote>/` prefix
+        // (e.g. `upstream/develop` protects `develop` and `refs/heads/develop`).
+        if !base_branch.starts_with("refs/heads/")
+            && !base_branch.starts_with("heads/")
+            && !base_branch.starts_with("refs/remotes/")
+            && let Some((_, short)) = base_branch.split_once('/')
+        {
+            protected_branches.insert(short.to_ascii_lowercase());
+        }
         Ok(Self {
             repo_root: canonical,
             worktree_root: wt_root,
@@ -2383,7 +2574,80 @@ impl FixExecutor for ProcessFixExecutor {
                 "failed to read worktree HEAD after fix execution",
             ));
         }
-        let new_head = String::from_utf8_lossy(&rev_out.stdout).trim().to_owned();
+        let mut new_head = String::from_utf8_lossy(&rev_out.stdout).trim().to_owned();
+        // SF2: if the fixer left uncommitted edits without moving HEAD (e.g. Codex
+        // workspace-write sandbox where linked .git/worktrees/* is read-only),
+        // stage and commit them cleanly here.
+        if new_head == wt.initial_head {
+            let status_out = run_with_deadline(
+                "git",
+                &["status".into(), "--porcelain".into()],
+                &rev_opts,
+                None,
+            )?;
+            if status_out.status == 0
+                && !String::from_utf8_lossy(&status_out.stdout)
+                    .trim()
+                    .is_empty()
+            {
+                let mut commit_env = env.clone();
+                commit_env.insert("GIT_AUTHOR_NAME".into(), "tix-review-fix".into());
+                commit_env.insert(
+                    "GIT_AUTHOR_EMAIL".into(),
+                    "review-fix@tixology.invalid".into(),
+                );
+                commit_env.insert("GIT_COMMITTER_NAME".into(), "tix-review-fix".into());
+                commit_env.insert(
+                    "GIT_COMMITTER_EMAIL".into(),
+                    "review-fix@tixology.invalid".into(),
+                );
+                let commit_opts = ProcessOptions {
+                    cwd: Some(&wt.path),
+                    env: Some(&commit_env),
+                    clear_env: true,
+                    stdin: None,
+                    timeout: Duration::from_secs(30),
+                    cancel_grace: Duration::from_secs(5),
+                    max_output_bytes: 64 * 1024,
+                };
+                let add_out =
+                    run_with_deadline("git", &["add".into(), "-A".into()], &commit_opts, None)?;
+                if add_out.status != 0 {
+                    return Err(CiOpsError::new(
+                        "git_failed",
+                        "failed to stage uncommitted review-fix edits",
+                    ));
+                }
+                let commit_out = run_with_deadline(
+                    "git",
+                    &[
+                        "-c".into(),
+                        "commit.gpgsign=false".into(),
+                        "commit".into(),
+                        "-m".into(),
+                        "fix(review-fix): address review findings".into(),
+                    ],
+                    &commit_opts,
+                    None,
+                )?;
+                if commit_out.status != 0 {
+                    return Err(CiOpsError::new(
+                        "git_failed",
+                        "failed to commit uncommitted review-fix edits",
+                    ));
+                }
+                let head_after = run_with_deadline("git", &rev_args, &rev_opts, None)?;
+                if head_after.status != 0 {
+                    return Err(CiOpsError::new(
+                        "git_failed",
+                        "failed to read worktree HEAD after committing review-fix edits",
+                    ));
+                }
+                new_head = String::from_utf8_lossy(&head_after.stdout)
+                    .trim()
+                    .to_owned();
+            }
+        }
         let summary = redact_text(
             &String::from_utf8_lossy(&out.stdout),
             &self.redaction_literals,

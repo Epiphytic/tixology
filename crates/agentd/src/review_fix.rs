@@ -31,6 +31,12 @@ const LOCK_FILE: &str = "review-fix-ledger.lock";
 const PENDING_FILE: &str = ".review-fix-ledger.json.pending";
 const MAX_LEDGER_BYTES: usize = 2 * 1024 * 1024;
 
+fn real_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
 fn current_hostname() -> String {
     let mut buf = [0u8; 256];
     // SAFETY: buf is a valid writable buffer of size buf.len().
@@ -251,6 +257,8 @@ pub struct AttemptRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pushed_head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<RecordedOutcome>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_code: Option<String>,
@@ -457,6 +465,7 @@ impl RetryLedger {
                         }
                         let next_attempt = used + 1;
                         counters.insert(key.task_id.clone(), next_attempt);
+                        let prev_pushed = existing.pushed_head.clone();
                         state.records.insert(
                             digest,
                             AttemptRecord {
@@ -465,9 +474,10 @@ impl RetryLedger {
                                 bucket,
                                 state: AttemptState::InFlight,
                                 updated_at: now_secs,
-                                started_at: Some(now_secs),
+                                started_at: Some(real_now_secs()),
                                 owner_pid: Some(std::process::id()),
                                 owner_host: Some(current_hostname()),
+                                pushed_head: prev_pushed,
                                 outcome: None,
                                 failure_code: None,
                             },
@@ -502,9 +512,10 @@ impl RetryLedger {
                     bucket,
                     state: AttemptState::InFlight,
                     updated_at: now_secs,
-                    started_at: Some(now_secs),
+                    started_at: Some(real_now_secs()),
                     owner_pid: Some(std::process::id()),
                     owner_host: Some(current_hostname()),
+                    pushed_head: None,
                     outcome: None,
                     failure_code: None,
                 },
@@ -606,10 +617,49 @@ impl RetryLedger {
         })
     }
 
+    /// Record a broker-confirmed pushed commit SHA on an attempt so retries
+    /// after a post-push failure (e.g. PR upsert 503) resume without re-pushing.
+    pub fn record_pushed_head(
+        &self,
+        key: &AttemptKey,
+        pushed_head: &str,
+        now_secs: u64,
+    ) -> Result<()> {
+        key.validate()?;
+        if !hex_digest(pushed_head, 40) {
+            return Err("invalid pushed_head SHA".into());
+        }
+        let digest = key.digest();
+        self.with_lock(|state| {
+            let record = state
+                .records
+                .get_mut(&digest)
+                .ok_or("unknown review-fix attempt")?;
+            record.pushed_head = Some(pushed_head.to_owned());
+            record.updated_at = now_secs;
+            Ok(((), true))
+        })
+    }
+
+    pub fn pushed_head(&self, key: &AttemptKey) -> Result<Option<String>> {
+        key.validate()?;
+        let digest = key.digest();
+        self.with_lock(|state| {
+            Ok((
+                state
+                    .records
+                    .get(&digest)
+                    .and_then(|r| r.pushed_head.clone()),
+                false,
+            ))
+        })
+    }
+
     /// Mark orphaned `InFlight` attempts as `Failed` after a crash WITHOUT
     /// resetting `task_attempts`, so crashes can never bypass `max_retries`.
-    /// Only reclaims an entry when its local owner PID is dead (`ESRCH`) OR
-    /// its lease TTL (`DEFAULT_ABANDONED_TTL_SECS`) has expired.
+    /// For entries owned by a local PID on this host, ONLY reclaims when the
+    /// PID is dead (`ESRCH`) — never reclaims a live local tick regardless of TTL.
+    /// TTL expiry is used only when the owner host differs or PID is unknown.
     pub fn recover_abandoned(&self, now_secs: u64) -> Result<usize> {
         self.recover_abandoned_with_ttl(now_secs, DEFAULT_ABANDONED_TTL_SECS)
     }
@@ -622,15 +672,16 @@ impl RetryLedger {
                 if record.state != AttemptState::InFlight {
                     continue;
                 }
-                let started = record.started_at.unwrap_or(record.updated_at);
-                let ttl_expired = now_secs.saturating_sub(started) >= ttl_secs;
-                let owner_dead = match (record.owner_host.as_deref(), record.owner_pid) {
+                let should_reclaim = match (record.owner_host.as_deref(), record.owner_pid) {
                     (Some(owner_host), Some(pid)) if owner_host == host => {
                         pid_is_definitely_dead(pid)
                     }
-                    _ => false,
+                    _ => {
+                        let started = record.started_at.unwrap_or(record.updated_at);
+                        now_secs.saturating_sub(started) >= ttl_secs
+                    }
                 };
-                if owner_dead || ttl_expired {
+                if should_reclaim {
                     record.state = AttemptState::Failed;
                     record.updated_at = now_secs;
                     record.failure_code = Some("abandoned_after_crash".to_owned());

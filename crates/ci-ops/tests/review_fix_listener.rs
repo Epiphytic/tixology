@@ -1760,6 +1760,25 @@ fn b7_b8_s6_worktree_protects_branches_fetches_origin_and_classifies_missing_ref
         );
     }
 
+    // N1: `upstream/develop` must protect `develop` and `refs/heads/develop`,
+    // while allowing a feature branch like `fix/develop`.
+    let mgr_up = LocalGitWorktreeManager::with_base_branch(
+        repo.clone(),
+        root.path().join("wt-up"),
+        "upstream/develop",
+    )
+    .unwrap();
+    for bad in ["develop", "refs/heads/develop", "upstream/develop"] {
+        assert!(
+            mgr_up.create_worktree("t-up", &feat_head, bad).is_err(),
+            "base branch alias {bad} must be refused"
+        );
+    }
+    let wt_fix_dev = mgr_up
+        .create_worktree("t-fix-dev", &feat_head, "fix/develop")
+        .expect("fix/develop must remain allowed");
+    mgr_up.cleanup_worktree(&wt_fix_dev).unwrap();
+
     // B7: existing feat branch with unpushed commit is NOT reset or deleted!
     let wt = mgr
         .create_worktree("t-feat", &feat_head, "feat")
@@ -2068,5 +2087,229 @@ fn s1_s2_s8_panic_cleanup_redaction_cancellation_and_pr_head_check() {
     assert!(
         !p_redact.contains("_LONG"),
         "longest-first / zero-width / file+code redaction failed: {p_redact}"
+    );
+}
+
+#[test]
+fn sf2_sf4_n3_dirty_edit_autocommit_post_push_resume_and_preserved_branch_msg() {
+    use std::os::unix::fs::PermissionsExt;
+    use tixology_ci_ops::review_fix::ProcessFixExecutor;
+
+    // SF2: ProcessFixExecutor commits uncommitted edits made by a workspace-write fixer.
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-b", "main"]);
+    fs::write(repo.join("a.txt"), "v1\n").unwrap();
+    git(&repo, &["add", "a.txt"]);
+    git(&repo, &["commit", "-m", "init"]);
+    let init_head = git(&repo, &["rev-parse", "HEAD"]);
+
+    let mgr = LocalGitWorktreeManager::new(repo.clone(), root.path().join("wt")).unwrap();
+    let wt = mgr.create_worktree("t-sf2", &init_head, "feat").unwrap();
+
+    let dirty_script = root.path().join("dirty-fixer.sh");
+    fs::write(
+        &dirty_script,
+        "#!/bin/sh\nset -e\ncat >/dev/null\necho v2 >> a.txt\n",
+    )
+    .unwrap();
+    fs::set_permissions(&dirty_script, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let exec = ProcessFixExecutor {
+        executable_override: Some(dirty_script.to_str().unwrap().to_owned()),
+        timeout: std::time::Duration::from_secs(15),
+        redaction_literals: Vec::new(),
+        extra_env: BTreeMap::new(),
+    };
+    let harness = make_harness("codex");
+    let plan = harness
+        .launch_command(&TurnLaunchSpec {
+            delivery_id: "d-sf2".into(),
+            revision: 1,
+            role: "review-fixer".into(),
+            model: "default".into(),
+            args: Vec::new(),
+            workspace_path: wt.path.to_string_lossy().into_owned(),
+            env_refs: BTreeMap::new(),
+        })
+        .unwrap();
+    let applied = exec
+        .apply_fix(&plan, &wt, "edit a.txt", &mut || false)
+        .expect("dirty uncommitted edit must be auto-committed");
+    assert_ne!(applied.new_head, init_head);
+    assert_eq!(mgr.verify_clean_head(&wt).unwrap(), applied.new_head);
+    mgr.cleanup_worktree(&wt).unwrap();
+
+    // SF4: Push succeeds, PR upsert returns 503 once; retry skips fixer & push and resumes!
+    let old_head = "b".repeat(40);
+    let new_head = "c".repeat(40);
+    let rec = make_record(Verdict::ChangesRequested, &old_head, "task-sf4", Vec::new());
+    let env = sign_review_record_deterministic(&reviewer_secret(), &rec).unwrap();
+    let item = sample_item(
+        "task-sf4",
+        &old_head,
+        env,
+        Some(RequeueReason::ChangesRequested),
+        None,
+    );
+    struct FlakyUpsertBroker {
+        pushes: Cell<usize>,
+        upserts: Cell<usize>,
+    }
+    impl PrBrokerClient for FlakyUpsertBroker {
+        fn push_branch(&self, _wt: &WorktreeHandle, _branch: &str, _head: &str) -> CiResult<()> {
+            self.pushes.set(self.pushes.get() + 1);
+            Ok(())
+        }
+        fn upsert_pr(
+            &self,
+            _item: &ReviewFixWorkItem,
+            _branch: &str,
+            head: &str,
+            _title: &str,
+            _body: &str,
+        ) -> CiResult<PrUpsertResult> {
+            let n = self.upserts.get() + 1;
+            self.upserts.set(n);
+            if n == 1 {
+                return Err(CiOpsError::retryable("disconnected", "HTTP 503"));
+            }
+            Ok(PrUpsertResult {
+                pr_number: 42,
+                url: "https://github.com/Epiphytic/tixology/pull/42".into(),
+                head: head.to_owned(),
+            })
+        }
+        fn check_required_ci(&self, _pr_number: u32, _head: &str) -> CiResult<CiStatusReport> {
+            unreachable!()
+        }
+    }
+    let ctx = base_ctx(3);
+    let grants = valid_aaf01_grants();
+    let wt_stub = StubWorktree::new(&new_head);
+    let fixer = StubFixer {
+        result: RefCell::new(Ok(FixApplyResult {
+            new_head: new_head.clone(),
+            summary: "ok".into(),
+        })),
+        calls: Cell::new(0),
+    };
+    let onto = StubOntology::passing();
+    let verifier = StubVerifier {
+        result: RefCell::new(Ok(VerificationOutcome {
+            passed: true,
+            summary: "ok".into(),
+        })),
+        calls: Cell::new(0),
+    };
+    let broker = FlakyUpsertBroker {
+        pushes: Cell::new(0),
+        upserts: Cell::new(0),
+    };
+    let handoff = StubHandoff::new();
+    let retries = InMemoryRetryStore::new(3);
+
+    let err1 = run_review_fix_tick(
+        &ctx,
+        &harness,
+        &grants,
+        &item,
+        &wt_stub,
+        &fixer,
+        &onto,
+        &verifier,
+        &broker,
+        &handoff,
+        &retries,
+        &mut || false,
+    )
+    .unwrap_err();
+    assert_eq!(err1.code, "disconnected");
+    assert_eq!(broker.pushes.get(), 1);
+    assert_eq!(fixer.calls.get(), 1);
+
+    let ok2 = run_review_fix_tick(
+        &ctx,
+        &harness,
+        &grants,
+        &item,
+        &wt_stub,
+        &fixer,
+        &onto,
+        &verifier,
+        &broker,
+        &handoff,
+        &retries,
+        &mut || false,
+    )
+    .expect("retry after post-push 503 must resume and succeed");
+    assert!(matches!(
+        ok2,
+        ReviewFixOutcome::ResubmittedForReview {
+            ref new_head_sha,
+            ..
+        } if new_head_sha == &new_head
+    ));
+    assert_eq!(
+        broker.pushes.get(),
+        1,
+        "must NOT re-push already-pushed head"
+    );
+    assert_eq!(
+        fixer.calls.get(),
+        1,
+        "must NOT re-run fixer on post-push resume"
+    );
+    assert_eq!(broker.upserts.get(), 2);
+
+    // N3: push failure error names the preserved rf/* branch.
+    struct FailingPushBroker;
+    impl PrBrokerClient for FailingPushBroker {
+        fn push_branch(&self, _wt: &WorktreeHandle, _branch: &str, _head: &str) -> CiResult<()> {
+            Err(CiOpsError::new("push_unconfirmed", "rejected"))
+        }
+        fn upsert_pr(
+            &self,
+            _item: &ReviewFixWorkItem,
+            _branch: &str,
+            _head: &str,
+            _title: &str,
+            _body: &str,
+        ) -> CiResult<PrUpsertResult> {
+            unreachable!()
+        }
+        fn check_required_ci(&self, _pr_number: u32, _head: &str) -> CiResult<CiStatusReport> {
+            unreachable!()
+        }
+    }
+    let rec_n3 = make_record(Verdict::ChangesRequested, &old_head, "task-n3", Vec::new());
+    let env_n3 = sign_review_record_deterministic(&reviewer_secret(), &rec_n3).unwrap();
+    let item_n3 = sample_item(
+        "task-n3",
+        &old_head,
+        env_n3,
+        Some(RequeueReason::ChangesRequested),
+        None,
+    );
+    let push_err = run_review_fix_tick(
+        &ctx,
+        &harness,
+        &grants,
+        &item_n3,
+        &wt_stub,
+        &fixer,
+        &onto,
+        &verifier,
+        &FailingPushBroker,
+        &handoff,
+        &InMemoryRetryStore::new(3),
+        &mut || false,
+    )
+    .unwrap_err();
+    assert!(
+        push_err.message.contains("rf/stub-task-n3"),
+        "expected preserved rf/* branch name in push error, got: {}",
+        push_err.message
     );
 }

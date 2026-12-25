@@ -175,9 +175,23 @@ fn retry_ledger_enforces_private_perms_idempotency_caps_and_crash_recovery() {
     };
     assert_eq!(a1, 1);
 
-    // NS3: Live PID within TTL must NOT be reclaimed by recover_abandoned.
-    assert_eq!(ledger.recover_abandoned(110).unwrap(), 0);
-    // Expired TTL DOES reclaim the abandoned attempt WITHOUT resetting retry counter.
+    // SF1: Live local PID must NEVER be reclaimed even when work-item now_secs is
+    // far in the past and elapsed time exceeds TTL.
+    let real_now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    assert_eq!(ledger.recover_abandoned(real_now + 10_000).unwrap(), 0);
+
+    // Remote host entry whose TTL has expired IS reclaimed without resetting retry count.
+    let mut val: serde_json::Value =
+        serde_json::from_slice(&fs::read(&state_path).unwrap()).unwrap();
+    for rec in val["records"].as_object_mut().unwrap().values_mut() {
+        rec["owner_host"] = serde_json::json!("other-host.invalid");
+        rec["started_at"] = serde_json::json!(100);
+    }
+    fs::write(&state_path, serde_json::to_vec(&val).unwrap()).unwrap();
+    fs::set_permissions(&state_path, fs::Permissions::from_mode(0o600)).unwrap();
     let recovered = ledger
         .recover_abandoned(100 + tixology_agentd::review_fix::DEFAULT_ABANDONED_TTL_SECS)
         .unwrap();
