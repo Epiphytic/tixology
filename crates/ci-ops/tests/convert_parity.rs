@@ -823,6 +823,10 @@ fn unicode_controls_case_folding_and_char_word_boundary_match_python() {
         (format!("\u{017f}ghp_{}", "a".repeat(16)), false),
         // Non-ASCII word char before sk- must satisfy char-based \b (not UTF-8 byte boundary).
         (format!("\u{00e9}sk-{sk_tail}"), false),
+        // Rust char::is_alphanumeric() includes Mn/Mc/So codepoints that Python \w excludes.
+        (format!("\u{0345}sk-{sk_tail}"), true),
+        (format!("\u{093e}sk-{sk_tail}"), true),
+        (format!("\u{24b6}sk-{sk_tail}"), true),
         // Lookbehind (?<![a-z0-9]) still allows non-ASCII letter before ghp_.
         (format!("\u{00e9}ghp_{}", "a".repeat(16)), true),
     ] {

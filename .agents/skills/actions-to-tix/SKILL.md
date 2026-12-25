@@ -152,8 +152,8 @@ whole candidate digest produced by the same converter. Approval digests bind
 source paths and bytes, parser version, converter and renderer bytes, map,
 workflow and profiles, so a digest issued by `scripts/convert.py` cannot be
 verified by `tix ci convert`. Verification regenerates and compares every file
-and refuses additions or symlinked output paths (including trailing `/` and
-`/.` forms). Repeating an identical conversion leaves existing files
+and refuses additions or output paths whose final component is a symlink
+(including trailing `/` and `/.` forms). Repeating an identical conversion leaves existing files
 untouched. Keep changed versions in separate directories. To roll back, restore
 the previous frozen input, tool and policy and verify the previous directory
 against its recorded approval. Leave live Actions and release authority
