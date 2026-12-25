@@ -79,28 +79,182 @@ fn read_workflow_bounded(path: &Path) -> CiResult<String> {
         .map_err(|_| CiOpsError::new("invalid_yaml", "workflow file is not valid UTF-8"))
 }
 
-fn has_yaml_anchor_or_alias_token(value: &str) -> bool {
-    let trimmed = value.trim();
-    if trimmed.is_empty() || trimmed.starts_with('"') || trimmed.starts_with('\'') {
-        return false;
-    }
-    if let Some(first) = trimmed.chars().next()
-        && (first == '&' || first == '*')
-    {
-        let rest = &trimmed[1..];
-        let name: String = rest
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
-            .collect();
-        if !name.is_empty() {
-            let after = &rest[name.len()..];
-            if after.is_empty() || after.starts_with(char::is_whitespace) || after.starts_with('#')
-            {
-                return true;
+fn is_block_scalar_indicator(val: &str) -> bool {
+    let v = val.split('#').next().unwrap_or(val).trim();
+    matches!(v, "|" | "|-" | "|+" | ">" | ">-" | ">+")
+}
+
+/// Scan a non-quoted, non-block-scalar YAML line segment for forbidden anchors (`&name`),
+/// aliases (`*name`), tags (`!tag` / `!!type`), or merge keys (`<<`), including inside
+/// flow collections (`{...}`, `[...]`).
+fn validate_yaml_constructs_in_segment(seg: &str) -> CiResult<()> {
+    let bytes = seg.as_bytes();
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if in_single {
+            if ch == b'\'' {
+                in_single = false;
             }
+            i += 1;
+            continue;
+        }
+        if in_double {
+            if ch == b'\\' {
+                i += 2;
+                continue;
+            }
+            if ch == b'"' {
+                in_double = false;
+            }
+            i += 1;
+            continue;
+        }
+        match ch {
+            b'#' if i == 0 || bytes[i - 1].is_ascii_whitespace() => break,
+            b'\'' => {
+                in_single = true;
+                i += 1;
+            }
+            b'"' => {
+                in_double = true;
+                i += 1;
+            }
+            b'<' if bytes.get(i + 1) == Some(&b'<') => {
+                let prev_ok = i == 0 || matches!(bytes[i - 1], b' ' | b'\t' | b'{' | b',' | b'-');
+                let next_ok = bytes
+                    .get(i + 2)
+                    .is_some_and(|&n| n == b':' || n.is_ascii_whitespace());
+                if prev_ok && next_ok {
+                    return Err(CiOpsError::new(
+                        "invalid_yaml",
+                        "YAML merge keys ('<<') are forbidden",
+                    ));
+                }
+                i += 1;
+            }
+            b'&' | b'*' => {
+                let prev_ok = i == 0
+                    || matches!(
+                        bytes[i - 1],
+                        b' ' | b'\t' | b':' | b'-' | b'[' | b'{' | b','
+                    );
+                let mut j = i + 1;
+                while j < bytes.len()
+                    && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_' || bytes[j] == b'-')
+                {
+                    j += 1;
+                }
+                let next_ok = j > i + 1
+                    && (j == bytes.len()
+                        || matches!(bytes[j], b' ' | b'\t' | b',' | b']' | b'}' | b':' | b'#'));
+                if prev_ok && next_ok {
+                    return Err(CiOpsError::new(
+                        "invalid_yaml",
+                        "YAML anchors and aliases are forbidden",
+                    ));
+                }
+                i += 1;
+            }
+            b'!' => {
+                let prev_ok = i == 0
+                    || matches!(
+                        bytes[i - 1],
+                        b' ' | b'\t' | b':' | b'-' | b'[' | b'{' | b','
+                    );
+                if prev_ok {
+                    let mut j = i + 1;
+                    if bytes.get(j) == Some(&b'!') {
+                        j += 1;
+                    }
+                    if j < bytes.len()
+                        && (bytes[j].is_ascii_alphanumeric()
+                            || bytes[j] == b'_'
+                            || bytes[j] == b'<')
+                    {
+                        return Err(CiOpsError::new(
+                            "invalid_yaml",
+                            "YAML explicit tags are forbidden",
+                        ));
+                    }
+                }
+                i += 1;
+            }
+            _ => i += 1,
         }
     }
-    false
+    Ok(())
+}
+
+/// Check flow mappings (`{k: v, ...}`) for duplicate keys and nested flow `jobs:` entries.
+fn validate_flow_mapping_keys(seg: &str) -> CiResult<Vec<(String, String)>> {
+    let mut entries = Vec::new();
+    let trimmed = seg.trim();
+    if !trimmed.starts_with('{') || !trimmed.ends_with('}') {
+        return Ok(entries);
+    }
+    let inner = &trimmed[1..trimmed.len() - 1];
+    let mut depth = 0i32;
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut start = 0usize;
+    let bytes = inner.as_bytes();
+    let mut parts = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let ch = bytes[i];
+        if in_single {
+            if ch == b'\'' {
+                in_single = false;
+            }
+        } else if in_double {
+            if ch == b'\\' {
+                i += 1;
+            } else if ch == b'"' {
+                in_double = false;
+            }
+        } else {
+            match ch {
+                b'\'' => in_single = true,
+                b'"' => in_double = true,
+                b'{' | b'[' => depth += 1,
+                b'}' | b']' => depth -= 1,
+                b',' if depth == 0 => {
+                    parts.push(&inner[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    if start < inner.len() {
+        parts.push(&inner[start..]);
+    }
+    let mut seen = BTreeSet::new();
+    for part in parts {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        if let Some((k, v)) = p.split_once(':') {
+            let key = k.trim().trim_matches('"').trim_matches('\'').to_owned();
+            if !seen.insert(key.clone()) {
+                return Err(CiOpsError::new(
+                    "invalid_yaml",
+                    format!("duplicate key '{key}' in flow mapping"),
+                ));
+            }
+            let val = v.trim();
+            if val.starts_with('{') && val.ends_with('}') {
+                let _ = validate_flow_mapping_keys(val)?;
+            }
+            entries.push((key, val.to_owned()));
+        }
+    }
+    Ok(entries)
 }
 
 fn parse_needs_list(val: &str) -> Vec<String> {
@@ -121,7 +275,9 @@ fn parse_needs_list(val: &str) -> Vec<String> {
 /// Minimal indentation-based YAML subset parser covering top-level keys,
 /// nested mappings, `jobs:` entries, `uses:`, `runs-on:`, `timeout-minutes:`,
 /// and `strategy: matrix:` lists found in `.github/workflows/*.yml`.
-/// Rejects YAML anchors, aliases, merge keys, duplicate keys, and unknown `needs` targets.
+/// Rejects YAML tags, anchors, aliases, merge keys, duplicate keys at every
+/// nesting level (including flow mappings), and unknown `needs` targets,
+/// while allowing literal text inside block scalars (`|` / `>`).
 pub fn parse_workflow_yaml_summary(path: &str, text: &str) -> CiResult<Value> {
     if text.len() > MAX_WORKFLOW_BYTES {
         return Err(CiOpsError::new(
@@ -131,40 +287,48 @@ pub fn parse_workflow_yaml_summary(path: &str, text: &str) -> CiResult<Value> {
     }
     let mut jobs: Vec<(String, Map<String, Value>)> = Vec::new();
     let mut job_needs: Vec<(String, Vec<String>)> = Vec::new();
-    let mut seen_top_keys: BTreeSet<String> = BTreeSet::new();
     let mut seen_job_ids: BTreeSet<String> = BTreeSet::new();
-    let mut seen_job_prop_keys: BTreeSet<String> = BTreeSet::new();
+    // Stack of (indent, is_seq_item_scope, seen_keys) to detect duplicate keys at every nesting level.
+    let mut key_scopes: Vec<(usize, bool, BTreeSet<String>)> = Vec::new();
+    let mut block_scalar_indent: Option<usize> = None;
     let mut in_jobs = false;
     let mut in_needs_seq: Option<(usize, String)> = None;
     let mut jobs_indent: Option<usize> = None;
     let mut current_job_indent: Option<usize> = None;
-    let mut current_job_prop_indent: Option<usize> = None;
     let mut current_job: Option<(String, Map<String, Value>)> = None;
     let mut obligations: Vec<String> = Vec::new();
 
     for raw_line in text.lines() {
         let trimmed_end = raw_line.trim_end();
         let trimmed = trimmed_end.trim_start();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
+        if trimmed.is_empty() {
             continue;
         }
         let indent = trimmed_end.len() - trimmed.len();
-        if trimmed.starts_with("<<:") || trimmed == "<<" {
-            return Err(CiOpsError::new(
-                "invalid_yaml",
-                "YAML merge keys ('<<') are forbidden",
-            ));
+        // Skip literal contents inside block scalars (`|`, `>`).
+        if let Some(bs_indent) = block_scalar_indent {
+            if indent > bs_indent {
+                continue;
+            }
+            block_scalar_indent = None;
         }
-        if let Some(after_dash) = trimmed.strip_prefix("- ")
-            && has_yaml_anchor_or_alias_token(after_dash)
-        {
-            return Err(CiOpsError::new(
-                "invalid_yaml",
-                "YAML anchors and aliases are forbidden",
-            ));
+        if trimmed.starts_with('#') {
+            continue;
         }
-        if let Some((needs_indent, ref jid)) = in_needs_seq {
-            if indent >= needs_indent && trimmed.starts_with('-') {
+        validate_yaml_constructs_in_segment(trimmed)?;
+
+        let is_seq_item = trimmed.starts_with("- ") || trimmed == "-";
+        if is_seq_item {
+            while let Some(&(top_indent, top_is_seq, _)) = key_scopes.last() {
+                if top_indent > indent || (top_indent == indent && top_is_seq) {
+                    key_scopes.pop();
+                } else {
+                    break;
+                }
+            }
+            if let Some((needs_indent, ref jid)) = in_needs_seq
+                && indent >= needs_indent
+            {
                 let item = trimmed
                     .trim_start_matches('-')
                     .split('#')
@@ -178,34 +342,88 @@ pub fn parse_workflow_yaml_summary(path: &str, text: &str) -> CiResult<Value> {
                 }
                 continue;
             }
-            if indent <= needs_indent && !trimmed.starts_with('-') {
-                in_needs_seq = None;
+            let after_dash = trimmed.strip_prefix('-').unwrap_or("").trim();
+            if let Some((k, v)) = after_dash.split_once(':') {
+                let key = k.trim().trim_matches('"').trim_matches('\'').to_owned();
+                let mut scope_set = BTreeSet::new();
+                scope_set.insert(key);
+                let item_key_indent = indent + 2;
+                key_scopes.push((item_key_indent, true, scope_set));
+                let val = v.trim();
+                if is_block_scalar_indicator(val) {
+                    block_scalar_indent = Some(indent);
+                } else if val.starts_with('{') && val.ends_with('}') {
+                    let _ = validate_flow_mapping_keys(val)?;
+                }
+            }
+            continue;
+        }
+
+        if let Some((needs_indent, _)) = in_needs_seq
+            && indent <= needs_indent
+        {
+            in_needs_seq = None;
+        }
+
+        // Maintain mapping key scopes for duplicate-key detection at every nesting level.
+        while let Some(&(top_indent, _, _)) = key_scopes.last() {
+            if top_indent > indent {
+                key_scopes.pop();
+            } else {
+                break;
             }
         }
-        if let Some((_, val)) = trimmed.split_once(':')
-            && has_yaml_anchor_or_alias_token(val)
-        {
-            return Err(CiOpsError::new(
-                "invalid_yaml",
-                "YAML anchors and aliases are forbidden",
-            ));
+        if let Some((k, v)) = trimmed.split_once(':') {
+            let key = k.trim().trim_matches('"').trim_matches('\'').to_owned();
+            let val = v.trim();
+            if let Some((top_indent, _, seen)) = key_scopes.last_mut()
+                && *top_indent == indent
+            {
+                if !seen.insert(key.clone()) {
+                    return Err(CiOpsError::new(
+                        "invalid_yaml",
+                        format!("duplicate YAML key: {key}"),
+                    ));
+                }
+            } else {
+                let mut seen = BTreeSet::new();
+                seen.insert(key.clone());
+                key_scopes.push((indent, false, seen));
+            }
+            if is_block_scalar_indicator(val) {
+                block_scalar_indent = Some(indent);
+            } else if val.starts_with('{') && val.ends_with('}') {
+                let flow_entries = validate_flow_mapping_keys(val)?;
+                if indent == 0 && key == "jobs" {
+                    for (jid, jval) in flow_entries {
+                        if !seen_job_ids.insert(jid.clone()) {
+                            return Err(CiOpsError::new(
+                                "invalid_yaml",
+                                format!("duplicate job key in workflow: {jid}"),
+                            ));
+                        }
+                        if jval.starts_with('{') && jval.ends_with('}') {
+                            for (pk, pv) in validate_flow_mapping_keys(&jval)? {
+                                if pk == "needs" {
+                                    job_needs.push((jid.clone(), parse_needs_list(&pv)));
+                                }
+                            }
+                        }
+                        jobs.push((jid, Map::new()));
+                    }
+                    continue;
+                }
+            }
         }
+
         if indent == 0 {
             if let Some(job) = current_job.take() {
                 jobs.push(job);
             }
             current_job_indent = None;
-            current_job_prop_indent = None;
-            seen_job_prop_keys.clear();
             in_needs_seq = None;
             if let Some((k, _)) = trimmed.split_once(':') {
                 let key = k.trim().trim_matches('"').trim_matches('\'').to_owned();
-                if !seen_top_keys.insert(key.clone()) {
-                    return Err(CiOpsError::new(
-                        "invalid_yaml",
-                        format!("duplicate top-level YAML key: {key}"),
-                    ));
-                }
                 if key == "jobs" {
                     in_jobs = true;
                     jobs_indent = None;
@@ -224,24 +442,11 @@ pub fn parse_workflow_yaml_summary(path: &str, text: &str) -> CiResult<Value> {
             if let Some(job) = current_job.take() {
                 jobs.push(job);
             }
-            current_job_prop_indent = None;
-            seen_job_prop_keys.clear();
             in_needs_seq = None;
-            if let Some((key, val)) = trimmed.split_once(':') {
-                if has_yaml_anchor_or_alias_token(val) {
-                    return Err(CiOpsError::new(
-                        "invalid_yaml",
-                        "YAML anchors and aliases are forbidden",
-                    ));
-                }
+            if let Some((key, _)) = trimmed.split_once(':') {
                 let job_id = key.trim().trim_matches('"').trim_matches('\'').to_owned();
                 if !job_id.is_empty() {
-                    if !seen_job_ids.insert(job_id.clone()) {
-                        return Err(CiOpsError::new(
-                            "invalid_yaml",
-                            format!("duplicate job key in workflow: {job_id}"),
-                        ));
-                    }
+                    seen_job_ids.insert(job_id.clone());
                     current_job_indent = Some(indent);
                     current_job = Some((job_id, Map::new()));
                 }
@@ -249,40 +454,27 @@ pub fn parse_workflow_yaml_summary(path: &str, text: &str) -> CiResult<Value> {
         } else if let Some(cj_indent) = current_job_indent
             && indent > cj_indent
             && let Some((ref job_id, ref mut meta)) = current_job
+            && let Some((k, v)) = trimmed.split_once(':')
         {
-            if trimmed.starts_with('-') {
-                continue;
-            }
-            if let Some((k, v)) = trimmed.split_once(':') {
-                let key = k.trim().trim_matches('"').trim_matches('\'');
-                let prop_indent = *current_job_prop_indent.get_or_insert(indent);
-                if indent == prop_indent {
-                    if !seen_job_prop_keys.insert(key.to_owned()) {
-                        return Err(CiOpsError::new(
-                            "invalid_yaml",
-                            format!("duplicate key '{key}' in job '{job_id}'"),
-                        ));
-                    }
-                    let val = v.trim();
-                    if key == "needs" {
-                        let parsed = parse_needs_list(val);
-                        if parsed.is_empty() {
-                            in_needs_seq = Some((indent, job_id.clone()));
-                        } else {
-                            job_needs.push((job_id.clone(), parsed));
-                        }
-                    }
-                    if matches!(
-                        key,
-                        "runs-on" | "uses" | "container" | "timeout-minutes" | "name"
-                    ) && !meta.contains_key(key)
-                    {
-                        meta.insert(key.to_owned(), Value::String(val.to_owned()));
-                    }
-                    if key == "uses" && !val.starts_with("./") {
-                        meta.insert("external_action".into(), Value::Bool(true));
-                    }
+            let key = k.trim().trim_matches('"').trim_matches('\'');
+            let val = v.trim();
+            if key == "needs" {
+                let parsed = parse_needs_list(val);
+                if parsed.is_empty() {
+                    in_needs_seq = Some((indent, job_id.clone()));
+                } else {
+                    job_needs.push((job_id.clone(), parsed));
                 }
+            }
+            if matches!(
+                key,
+                "runs-on" | "uses" | "container" | "timeout-minutes" | "name"
+            ) && !meta.contains_key(key)
+            {
+                meta.insert(key.to_owned(), Value::String(val.to_owned()));
+            }
+            if key == "uses" && !val.starts_with("./") {
+                meta.insert("external_action".into(), Value::Bool(true));
             }
         }
     }

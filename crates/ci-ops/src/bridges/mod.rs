@@ -5,7 +5,7 @@ pub mod beads_sync;
 pub mod github_events;
 pub mod queue_watcher;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::Value;
 use tixology_config_core::validate::has_errors;
@@ -59,6 +59,7 @@ pub(crate) struct BridgeLifecycleState {
     pending_fault: ConformanceFault,
     effects: usize,
     seen_deliveries: BTreeMap<String, (String, BridgeDisposition)>,
+    seen_order: VecDeque<String>,
     last_checkpoint: Option<String>,
     active_handles: usize,
 }
@@ -76,6 +77,7 @@ impl Default for BridgeLifecycleState {
             pending_fault: ConformanceFault::None,
             effects: 0,
             seen_deliveries: BTreeMap::new(),
+            seen_order: VecDeque::new(),
             last_checkpoint: None,
             active_handles: 0,
         }
@@ -350,13 +352,6 @@ impl BridgeLifecycleState {
             dup.effects_applied = 0;
             return Ok(Some(dup));
         }
-        if self.seen_deliveries.len() >= MAX_SEEN_DELIVERIES {
-            return Err(PluginError::retryable(
-                PluginErrorKind::Lifecycle,
-                "dedup_capacity_exceeded",
-                "bridge delivery deduplication table is full",
-            ));
-        }
         self.active_handles += 1;
         Ok(None)
     }
@@ -380,6 +375,17 @@ impl BridgeLifecycleState {
             checkpoint: Some(checkpoint),
             effects_applied,
         };
+        // Maintain a bounded FIFO deduplication window of MAX_SEEN_DELIVERIES entries.
+        if !self.seen_deliveries.contains_key(&event.delivery_id) {
+            while self.seen_deliveries.len() >= MAX_SEEN_DELIVERIES {
+                if let Some(oldest) = self.seen_order.pop_front() {
+                    self.seen_deliveries.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+            self.seen_order.push_back(event.delivery_id.clone());
+        }
         self.seen_deliveries.insert(
             event.delivery_id.clone(),
             (event.payload_digest.clone(), disp.clone()),

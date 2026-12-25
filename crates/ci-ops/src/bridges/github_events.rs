@@ -29,11 +29,16 @@ pub fn register_github_events_plugin(registry: &mut PluginRegistry) -> Result<()
     registry.register(manifest, Some(schema))
 }
 
+pub type ClockFn = Box<dyn Fn() -> i64 + Send + Sync>;
+
 pub struct GithubEventsBridge {
     manifest: PluginManifest,
     schema: serde_json::Value,
     state: Mutex<BridgeLifecycleState>,
     webhook_secret: Option<Vec<u8>>,
+    clock: Option<ClockFn>,
+    github_api: Option<Box<dyn event::GithubApi + Send + Sync>>,
+    tix_client: Option<Box<dyn event::TixCiClient + Send + Sync>>,
 }
 
 impl std::fmt::Debug for GithubEventsBridge {
@@ -53,11 +58,29 @@ impl GithubEventsBridge {
             schema,
             state: Mutex::new(BridgeLifecycleState::default()),
             webhook_secret: None,
+            clock: None,
+            github_api: None,
+            tix_client: None,
         })
     }
 
     pub fn with_webhook_secret(mut self, secret: Vec<u8>) -> Self {
         self.webhook_secret = Some(secret);
+        self
+    }
+
+    pub fn with_clock(mut self, clock: ClockFn) -> Self {
+        self.clock = Some(clock);
+        self
+    }
+
+    pub fn with_backends(
+        mut self,
+        github_api: Box<dyn event::GithubApi + Send + Sync>,
+        tix_client: Box<dyn event::TixCiClient + Send + Sync>,
+    ) -> Self {
+        self.github_api = Some(github_api);
+        self.tix_client = Some(tix_client);
         self
     }
 
@@ -70,6 +93,13 @@ impl GithubEventsBridge {
 
     pub fn verify_config_digest(&self, expected: &str) -> Result<(), PluginError> {
         self.lock_state()?.verify_config_digest(expected)
+    }
+
+    fn now_secs(&self) -> i64 {
+        self.clock
+            .as_ref()
+            .map(|c| c())
+            .unwrap_or_else(now_unix_secs)
     }
 
     fn lock_state(&self) -> Result<std::sync::MutexGuard<'_, BridgeLifecycleState>, PluginError> {
@@ -90,54 +120,69 @@ impl GithubEventsBridge {
         PluginError::new(kind, err.code, err.message)
     }
 
-    fn verify_and_apply(&self, payload: &Value) -> Result<usize, PluginError> {
-        let obj = payload.as_object().ok_or_else(|| {
+    fn verify_and_apply(&mut self, payload: &Value) -> Result<usize, PluginError> {
+        // Always require a loaded webhook secret and authenticate the exact raw_body.
+        let secret = self.webhook_secret.as_deref().ok_or_else(|| {
+            PluginError::new(
+                PluginErrorKind::MissingSecretRef,
+                "secret_required",
+                "github-events bridge requires a configured webhook secret before ingest",
+            )
+        })?;
+        let env_obj = payload.as_object().ok_or_else(|| {
             PluginError::new(
                 PluginErrorKind::InvalidConfig,
                 "invalid_event_payload",
-                "github-events payload must be a JSON object",
+                "github-events payload must be a JSON object with signature and raw_body",
             )
         })?;
-        // Require HMAC-SHA256 verification whenever a secret is configured or signature fields appear.
-        if let Some(secret) = &self.webhook_secret {
-            let sig = obj
-                .get("signature")
-                .and_then(Value::as_str)
-                .ok_or_else(|| {
-                    PluginError::new(
-                        PluginErrorKind::PermissionDenied,
-                        "missing_signature",
-                        "webhook signature required when webhook_secret is configured",
-                    )
-                })?;
-            let raw_body = obj.get("raw_body").and_then(Value::as_str).ok_or_else(|| {
+        let sig = env_obj
+            .get("signature")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
+                PluginError::new(
+                    PluginErrorKind::PermissionDenied,
+                    "missing_signature",
+                    "webhook signature is required",
+                )
+            })?;
+        let raw_body = env_obj
+            .get("raw_body")
+            .and_then(Value::as_str)
+            .ok_or_else(|| {
                 PluginError::new(
                     PluginErrorKind::PermissionDenied,
                     "missing_raw_body",
-                    "raw_body required for webhook signature verification",
+                    "raw_body is required for webhook signature verification",
                 )
             })?;
-            if !verify_webhook_signature(secret, raw_body.as_bytes(), sig) {
-                return Err(PluginError::new(
-                    PluginErrorKind::PermissionDenied,
-                    "invalid_signature",
-                    "webhook HMAC-SHA256 signature verification failed",
-                ));
-            }
-        } else if obj.contains_key("signature") || obj.contains_key("raw_body") {
+        if !verify_webhook_signature(secret, raw_body.as_bytes(), sig) {
             return Err(PluginError::new(
                 PluginErrorKind::PermissionDenied,
-                "webhook_secret_missing",
-                "signature provided but no webhook secret is configured on bridge",
+                "invalid_signature",
+                "webhook HMAC-SHA256 signature verification failed",
             ));
         }
 
+        // Parse the event strictly from the HMAC-verified raw_body (never unauthenticated outer fields).
+        let verified: Value = serde_json::from_str(raw_body).map_err(|_| {
+            PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_event_body",
+                "HMAC-verified raw_body is not valid JSON",
+            )
+        })?;
+        let obj = verified.as_object().ok_or_else(|| {
+            PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_event_body",
+                "HMAC-verified raw_body must be a JSON object",
+            )
+        })?;
+        let now = self.now_secs();
+
         let mut applied = 0usize;
         if let (Some(pin), Some(plan)) = (obj.get("pin"), obj.get("plan")) {
-            let now = obj
-                .get("now_secs")
-                .and_then(Value::as_i64)
-                .unwrap_or_else(now_unix_secs);
             event::validate_approved(pin, plan, now).map_err(Self::map_ci_err)?;
             applied += 1;
         }
@@ -170,88 +215,25 @@ impl GithubEventsBridge {
                         "supersede_stale requires request_id",
                     )
                 })?;
-            let now = obj
-                .get("now_secs")
-                .and_then(Value::as_i64)
-                .unwrap_or_else(now_unix_secs);
-            struct MapGithub {
-                responses: serde_json::Map<String, Value>,
-            }
-            impl event::GithubApi for MapGithub {
-                fn get(&mut self, path: &str) -> crate::error::CiResult<Value> {
-                    self.responses
-                        .get(path)
-                        .cloned()
-                        .ok_or_else(|| CiOpsError::new("not_found", "github response missing"))
-                }
-            }
-            struct MapClient {
-                views: serde_json::Map<String, Value>,
-            }
-            impl event::TixCiClient for MapClient {
-                fn request_ci(&mut self, args: &[String]) -> crate::error::CiResult<Value> {
-                    match args.first().map(String::as_str) {
-                        Some("inspect") => {
-                            let req_id = args.get(2).map(String::as_str).unwrap_or("");
-                            self.views
-                                .get(req_id)
-                                .cloned()
-                                .ok_or_else(|| CiOpsError::new("not_found", "request not found"))
-                        }
-                        Some("supersede") => {
-                            let req_id = args.get(2).map(String::as_str).unwrap_or("");
-                            let entry = self
-                                .views
-                                .get_mut(req_id)
-                                .ok_or_else(|| CiOpsError::new("not_found", "request not found"))?;
-                            if let Some(dispatch) =
-                                entry.get_mut("dispatch").and_then(Value::as_object_mut)
-                            {
-                                dispatch.insert("state".into(), Value::String("superseded".into()));
-                                dispatch
-                                    .insert("superseded_at".into(), Value::from(now_unix_secs()));
-                            }
-                            Ok(entry.clone())
-                        }
-                        _ => Err(CiOpsError::new("invalid_input", "unsupported ci command")),
-                    }
-                }
-            }
-            let gh_responses = obj
-                .get("github_responses")
-                .and_then(Value::as_object)
-                .cloned()
-                .ok_or_else(|| {
-                    PluginError::new(
-                        PluginErrorKind::InvalidConfig,
-                        "missing_github_responses",
-                        "supersede_stale requires github_responses map",
-                    )
-                })?;
-            let views = obj
-                .get("requests")
-                .and_then(Value::as_object)
-                .cloned()
-                .ok_or_else(|| {
-                    PluginError::new(
-                        PluginErrorKind::InvalidConfig,
-                        "missing_requests",
-                        "supersede_stale requires requests map",
-                    )
-                })?;
-            let mut gh = MapGithub {
-                responses: gh_responses,
+            let (Some(gh), Some(client)) = (
+                self.github_api.as_deref_mut(),
+                self.tix_client.as_deref_mut(),
+            ) else {
+                return Err(PluginError::new(
+                    PluginErrorKind::Lifecycle,
+                    "unsupported",
+                    "supersede_stale requires injected GitHub API and Tix CI client backends",
+                ));
             };
-            let mut client = MapClient { views };
-            let superseded = event::supersede_stale(pin, plan, key, &mut gh, &mut client, now)
+            let superseded = event::supersede_stale(pin, plan, key, gh, client, now)
                 .map_err(Self::map_ci_err)?;
-            applied += superseded.len().max(1);
+            applied += superseded.len();
         }
         if applied == 0 {
             return Err(PluginError::new(
                 PluginErrorKind::InvalidConfig,
                 "invalid_event_payload",
-                "github-events payload lacks executable event fields (pin+plan, target+pr, or supersede_stale)",
+                "verified webhook body lacks executable event fields (pin+plan, target+pr, or supersede_stale)",
             ));
         }
         Ok(applied)
@@ -291,14 +273,18 @@ impl TixPlugin for GithubEventsBridge {
 
 impl BridgePlugin for GithubEventsBridge {
     fn ingest(&mut self, event_env: &BridgeEnvelope) -> Result<BridgeDisposition, PluginError> {
-        let mut st = self.lock_state()?;
-        if let Some(dup) = st.guard_ingest(event_env)? {
-            return Ok(dup);
+        {
+            let mut st = self.lock_state()?;
+            if let Some(dup) = st.guard_ingest(event_env)? {
+                return Ok(dup);
+            }
         }
         let effects = match self.verify_and_apply(&event_env.payload) {
             Ok(n) => n,
             Err(err) => {
-                st.abort_ingest();
+                if let Ok(mut st) = self.lock_state() {
+                    st.abort_ingest();
+                }
                 return Err(err);
             }
         };
@@ -309,6 +295,7 @@ impl BridgePlugin for GithubEventsBridge {
             )
             .as_bytes(),
         );
+        let mut st = self.lock_state()?;
         Ok(st.record_accepted(event_env, cp, effects))
     }
 

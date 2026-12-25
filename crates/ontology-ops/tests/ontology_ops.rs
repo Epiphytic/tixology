@@ -540,4 +540,45 @@ fn ontology_ops_regression_tests_for_imports_blanks_shards_safety_and_deadlines(
     .unwrap();
     assert!(t0.elapsed() < Duration::from_secs(3));
     assert!(String::from_utf8_lossy(&out.stdout).contains("ok"));
+
+    // 6. RDFLib-exact canonical hashes for RDF list (1 2 3), symmetric bnodes, and tab literal.
+    assert_eq!(
+        sha256_hex(&publish::canonical_graph_bytes(b"<urn:s> <urn:p> ( 1 2 3 ) .\n").unwrap()),
+        "a5c2cfb27c17b01f440f8b71c694fa04225ba9b0902de497e9cc165fa614529a"
+    );
+    assert_eq!(
+        sha256_hex(
+            &publish::canonical_graph_bytes(b"_:a <urn:r> _:b . _:b <urn:r> _:a .\n").unwrap()
+        ),
+        "e2147f1666eb57609ae4c5ea920dbfae90941c5cc5a8aa4b0dc8a1e7a510fce2"
+    );
+    assert_eq!(
+        sha256_hex(&publish::canonical_graph_bytes(b"<urn:s> <urn:p> \"a\\tb\" .\n").unwrap()),
+        "f9e1ed47ecc228dfc0ab5aa49613633bf7ce698d01e240d4a0ff71d6386b1295"
+    );
+
+    // 7. Reachable owl:imports closure: missing imported module fails; orphan module is excluded.
+    let mut missing_imp = BTreeMap::new();
+    missing_imp.insert(
+        "docs/ontology/specification.ttl".to_owned(),
+        b"<urn:s> <http://www.w3.org/2002/07/owl#imports> <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/missing.ttl> .\n".to_vec(),
+    );
+    assert!(sync::compute_source_manifest_for_family("specification", &missing_imp).is_err());
+
+    let root_only = b"<urn:s> <urn:p> \"root\" .\n".to_vec();
+    let mut with_orphan = BTreeMap::new();
+    with_orphan.insert(
+        "docs/ontology/specification.ttl".to_owned(),
+        root_only.clone(),
+    );
+    with_orphan.insert(
+        "docs/ontology/specification/orphan.ttl".to_owned(),
+        b"<urn:orphan> <urn:p> \"ignored\" .\n".to_vec(),
+    );
+    let mut without_orphan = BTreeMap::new();
+    without_orphan.insert("docs/ontology/specification.ttl".to_owned(), root_only);
+    let mo = sync::compute_source_manifest_for_family("specification", &with_orphan).unwrap();
+    let mb = sync::compute_source_manifest_for_family("specification", &without_orphan).unwrap();
+    assert_eq!(mo.manifest_sha256, mb.manifest_sha256);
+    assert_eq!(mo.graph_sha256, mb.graph_sha256);
 }

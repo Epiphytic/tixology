@@ -173,35 +173,60 @@ pub fn run_with_deadline(
     let deadline = Instant::now() + opts.timeout;
     let mut timed_out = false;
     let mut was_cancelled = false;
-    let exit_status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {
-                if let Some(check) = cancelled.as_mut()
-                    && check()
-                {
-                    was_cancelled = true;
-                    kill_process_group(pgid);
-                    break child.wait()?;
-                }
-                if Instant::now() >= deadline {
-                    timed_out = true;
-                    kill_process_group(pgid);
-                    break child.wait()?;
-                }
-                thread::sleep(Duration::from_millis(5));
-            }
-            Err(err) => {
+    let mut leader_reaped = false;
+    let mut reaped_status = None;
+    loop {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let wait_rc = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pgid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        if wait_rc == 0 {
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            let exited_pid = unsafe { info.si_pid() };
+            #[cfg(not(any(target_os = "linux", target_os = "android")))]
+            let exited_pid = info.si_pid;
+            if exited_pid == pgid {
+                // Kill lingering grandchildren while leader PID/PGID is still un-reaped (prevents PGID reuse).
                 kill_process_group(pgid);
-                let _ = child.wait();
-                return Err(err.into());
+                break;
+            }
+        } else {
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() != Some(libc::EINTR) {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        reaped_status = Some(status);
+                        leader_reaped = true;
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        kill_process_group(pgid);
+                        let _ = child.wait();
+                        return Err(e.into());
+                    }
+                }
             }
         }
-    };
-
-    // Always kill lingering grandchildren in the process group after leader exit
-    // so pipe-holding descendants cannot hang draining past the deadline.
-    kill_process_group(pgid);
+        if let Some(check) = cancelled.as_mut()
+            && check()
+        {
+            was_cancelled = true;
+            kill_process_group(pgid);
+            break;
+        }
+        if Instant::now() >= deadline {
+            timed_out = true;
+            kill_process_group(pgid);
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
 
     let drain_deadline = if timed_out || was_cancelled {
         Instant::now() + Duration::from_millis(250)
@@ -228,6 +253,12 @@ pub fn run_with_deadline(
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
+
+    let exit_status = if leader_reaped {
+        reaped_status.unwrap()
+    } else {
+        child.wait()?
+    };
 
     let (out_bytes, out_trunc) = out_acc.lock().map(|g| g.clone()).unwrap_or_default();
     let (err_bytes, err_trunc) = err_acc.lock().map(|g| g.clone()).unwrap_or_default();

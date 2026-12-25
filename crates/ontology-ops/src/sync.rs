@@ -107,26 +107,43 @@ pub struct SourceManifest {
     pub graph_sha256: String,
 }
 
-/// Compute manifest and canonical graph digests for a map of `rel_path -> raw_bytes`,
-/// matching Python `repository_ontology_sync.py:source_manifest` wire encoding and
-/// per-module blank-node scoping.
-pub fn compute_source_manifest(
+const OWL_IMPORTS_IRI: &str = "http://www.w3.org/2002/07/owl#imports";
+const REPOSITORY_PREFIX: &str = "https://github.com/Epiphytic/tixology/blob/main/";
+const ONTOLOGY_DIR: &str = "docs/ontology/";
+
+fn is_valid_module_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    name.ends_with(".ttl")
+        && bytes.len() >= 5
+        && (bytes[0].is_ascii_alphanumeric() || bytes[0] == b'_' || bytes[0] == b'-')
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'.' | b'-'))
+}
+
+fn collect_reachable_closure(
+    family: &str,
     files: &BTreeMap<String, Vec<u8>>,
-) -> OntologyResult<SourceManifest> {
-    let mut sorted_paths: Vec<&String> = files.keys().collect();
-    sorted_paths.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+) -> OntologyResult<(Vec<String>, Vec<Triple>)> {
+    validate_family(family)?;
+    let root = format!("{ONTOLOGY_DIR}{family}.ttl");
+    let prefix = format!("{ONTOLOGY_DIR}{family}/");
+    let import_prefix = format!("{REPOSITORY_PREFIX}{prefix}");
 
-    let mut wire = Vec::new();
-    wire.extend_from_slice(MANIFEST_PROFILE.as_bytes());
-    wire.push(b'\n');
-    wire.extend_from_slice(&(sorted_paths.len() as u32).to_be_bytes());
-
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut pending: Vec<String> = vec![root];
     let mut all_triples: Vec<Triple> = Vec::new();
     let mut seen_triples: BTreeSet<(String, String, String)> = BTreeSet::new();
     let mut total_bytes = 0usize;
+    let mut module_idx = 0usize;
 
-    for (idx, path) in sorted_paths.into_iter().enumerate() {
-        let bytes = &files[path];
+    while let Some(mod_path) = pending.pop() {
+        if !seen.insert(mod_path.clone()) {
+            continue;
+        }
+        let bytes = files.get(&mod_path).ok_or_else(|| {
+            OntologyOpsError::source_not_found(format!("missing_ontology_module: {mod_path}"))
+        })?;
         total_bytes = total_bytes
             .checked_add(bytes.len())
             .ok_or_else(|| OntologyOpsError::new("invalid_input", "ontology size overflow"))?;
@@ -136,23 +153,40 @@ pub fn compute_source_manifest(
                 "ontology exceeds the raw input limit",
             ));
         }
-        let path_bytes = path.as_bytes();
-        wire.extend_from_slice(&(path_bytes.len() as u32).to_be_bytes());
-        wire.extend_from_slice(path_bytes);
-        let file_digest = Sha256::digest(bytes);
-        wire.extend_from_slice(&file_digest);
-
-        let scope_idx = idx + 1;
+        module_idx += 1;
+        let mut imports: BTreeSet<String> = BTreeSet::new();
         for triple in parse_turtle_triples(bytes)? {
+            if triple.predicate.as_str() == OWL_IMPORTS_IRI {
+                let Term::NamedNode(target) = &triple.object else {
+                    return Err(OntologyOpsError::new(
+                        "invalid_input",
+                        format!("invalid_ontology_import: {mod_path}"),
+                    ));
+                };
+                let target_str = target.as_str();
+                let Some(name) = target_str.strip_prefix(&import_prefix) else {
+                    return Err(OntologyOpsError::new(
+                        "invalid_input",
+                        format!("invalid_ontology_import: {mod_path} ({target_str})"),
+                    ));
+                };
+                if family == "vocabulary" || !is_valid_module_name(name) {
+                    return Err(OntologyOpsError::new(
+                        "invalid_input",
+                        format!("invalid_ontology_import: {mod_path} ({target_str})"),
+                    ));
+                }
+                imports.insert(format!("{prefix}{name}"));
+            }
             let s = match triple.subject {
                 NamedOrBlankNode::BlankNode(b) => NamedOrBlankNode::BlankNode(
-                    BlankNode::new_unchecked(format!("m{scope_idx}_{}", b.as_str())),
+                    BlankNode::new_unchecked(format!("m{module_idx}_{}", b.as_str())),
                 ),
                 other => other,
             };
             let o = match triple.object {
                 Term::BlankNode(b) => Term::BlankNode(BlankNode::new_unchecked(format!(
-                    "m{scope_idx}_{}",
+                    "m{module_idx}_{}",
                     b.as_str()
                 ))),
                 other => other,
@@ -167,8 +201,36 @@ pub fn compute_source_manifest(
                 all_triples.push(scoped);
             }
         }
+        for imp in imports.into_iter().rev() {
+            pending.push(imp);
+        }
     }
 
+    let mut reachable: Vec<String> = seen.into_iter().collect();
+    reachable.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    Ok((reachable, all_triples))
+}
+
+/// Compute manifest and canonical graph digests for the reachable `owl:imports`
+/// closure of `family`, matching Python `repository_ontology_sync.py:source_manifest`.
+/// Fails with `missing_ontology_module` when the root or any imported module is
+/// missing, and excludes unimported orphan modules from both digests.
+pub fn compute_source_manifest_for_family(
+    family: &str,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> OntologyResult<SourceManifest> {
+    let (reachable, all_triples) = collect_reachable_closure(family, files)?;
+    let mut wire = Vec::new();
+    wire.extend_from_slice(MANIFEST_PROFILE.as_bytes());
+    wire.push(b'\n');
+    wire.extend_from_slice(&(reachable.len() as u32).to_be_bytes());
+    for path in &reachable {
+        let bytes = &files[path];
+        let path_bytes = path.as_bytes();
+        wire.extend_from_slice(&(path_bytes.len() as u32).to_be_bytes());
+        wire.extend_from_slice(path_bytes);
+        wire.extend_from_slice(&Sha256::digest(bytes));
+    }
     let graph_bytes = canonical_triples_bytes(&all_triples)?;
     Ok(SourceManifest {
         manifest_profile: MANIFEST_PROFILE.into(),
@@ -176,6 +238,24 @@ pub fn compute_source_manifest(
         graph_profile: GRAPH_PROFILE.into(),
         graph_sha256: sha256_hex(&graph_bytes),
     })
+}
+
+/// Compute manifest and canonical graph digests for a map of `rel_path -> raw_bytes`,
+/// matching Python `repository_ontology_sync.py:source_manifest` wire encoding and
+/// per-module blank-node scoping. Infers the ontology family from the root file when
+/// present so reachable `owl:imports` closure is enforced automatically.
+pub fn compute_source_manifest(
+    files: &BTreeMap<String, Vec<u8>>,
+) -> OntologyResult<SourceManifest> {
+    for family in ALLOWED_FAMILIES {
+        let root = format!("{ONTOLOGY_DIR}{family}.ttl");
+        if files.contains_key(&root) {
+            return compute_source_manifest_for_family(family, files);
+        }
+    }
+    Err(OntologyOpsError::source_not_found(
+        "missing_ontology_module: no known root ontology file found",
+    ))
 }
 
 pub fn read_worktree_snapshot(

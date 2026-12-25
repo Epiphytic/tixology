@@ -280,17 +280,32 @@ class Rcp08ParityTests(unittest.TestCase):
             self.assertEqual(r1["manifest_sha256"], expected_manifest_sha)
             self.assertEqual(r1["graph_sha256"], expected_graph_sha)
 
-            # Also compare directly against rdflib/repository_ontology_sync.py if installed.
-            try:
-                sys.path.insert(0, str(ROOT / "deploy/cloudflare"))
-                sys.path.insert(0, str(ROOT / "integrations/agent-turn/scripts"))
-                import repository_ontology_sync as ros
-            except ImportError:
-                ros = None
-            if ros is not None:
-                py_m = ros.source_manifest("specification", {rel: spec_bytes})
-                self.assertEqual(r1["manifest_sha256"], py_m.manifest_sha256)
-                self.assertEqual(r1["graph_sha256"], py_m.graph_sha256)
+            # RDFLib-exact parity for RDF list (1 2 3), symmetric blank nodes, and tab literal.
+            for name, body, want_graph_sha in [
+                ("list", b"<urn:s> <urn:p> ( 1 2 3 ) .\n", "a5c2cfb27c17b01f440f8b71c694fa04225ba9b0902de497e9cc165fa614529a"),
+                ("sym", b"_:a <urn:r> _:b . _:b <urn:r> _:a .\n", "e2147f1666eb57609ae4c5ea920dbfae90941c5cc5a8aa4b0dc8a1e7a510fce2"),
+                ("tab", b'<urn:s> <urn:p> "a\\tb" .\n', "f9e1ed47ecc228dfc0ab5aa49613633bf7ce698d01e240d4a0ff71d6386b1295"),
+            ]:
+                (tmp / rel).write_bytes(body)
+                got = run_json([self.tix, "ontology", "digest", "--repo", str(tmp), "--family", "specification"])
+                self.assertEqual(got["graph_sha256"], want_graph_sha, f"mismatch for {name}")
+
+            # Orphan unimported module is excluded; missing imported module fails closed.
+            (tmp / "docs/ontology/specification").mkdir(exist_ok=True)
+            (tmp / rel).write_bytes(spec_bytes)
+            (tmp / "docs/ontology/specification/orphan.ttl").write_bytes(b'<urn:o> <urn:p> "orphan" .\n')
+            with_orphan = run_json([self.tix, "ontology", "digest", "--repo", str(tmp), "--family", "specification"])
+            self.assertEqual(with_orphan["manifest_sha256"], expected_manifest_sha)
+            self.assertEqual(with_orphan["graph_sha256"], expected_graph_sha)
+
+            (tmp / rel).write_bytes(
+                b'<urn:s> <http://www.w3.org/2002/07/owl#imports> <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/missing.ttl> .\n'
+            )
+            miss_proc = subprocess.run(
+                [self.tix, "ontology", "digest", "--repo", str(tmp), "--family", "specification"],
+                text=True, capture_output=True, check=False,
+            )
+            self.assertNotEqual(miss_proc.returncode, 0)
 
     def test_pool_supervision_scheduler_guard_unsorted_and_unicode_plugin_parity(self):
         sys.path.insert(0, str(ROOT / "deploy/hourly-build-check"))

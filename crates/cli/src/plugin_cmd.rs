@@ -513,8 +513,9 @@ mod tests {
     #[test]
     fn builtin_cloud_and_sandbox_plugins_validate_and_resolve() {
         let mut registry = PluginRegistry::new();
-        register_builtin_plugins(&mut registry)
-            .expect("all twelve built-in harness, cloud, sandbox, and bridge plugins must register");
+        register_builtin_plugins(&mut registry).expect(
+            "all twelve built-in harness, cloud, sandbox, and bridge plugins must register",
+        );
         assert_eq!(registry.len(), 12);
 
         let config_path = repo_root().join(".tixology/config.toml");

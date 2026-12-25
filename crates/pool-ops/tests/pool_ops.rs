@@ -338,4 +338,106 @@ fn supervision_and_workflow_reconcile_sqlite_ledger_resume_cleanly() {
     .unwrap();
     assert!(t0.elapsed() < std::time::Duration::from_secs(3));
     assert!(String::from_utf8_lossy(&out.stdout).contains("ok"));
+
+    // Duplicate `current` key in scheduler-owner.json MUST fail closed!
+    let dup_pool = tmp.path().canonicalize().unwrap().join("dup-pool");
+    let dup_slot = dup_pool.join("slot-2");
+    let dup_anchors = dup_pool.join("scheduler-anchors");
+    fs::create_dir_all(&dup_slot).unwrap();
+    fs::create_dir_all(&dup_anchors).unwrap();
+    fs::set_permissions(&dup_slot, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&dup_anchors, fs::Permissions::from_mode(0o700)).unwrap();
+    let raw_good = r#"{"value":{"epoch":1},"authorization":{"sig":"ab"}}"#;
+    let mut dh = Sha256::new();
+    dh.update(b"tixology/agent-pool/scheduler-anchor/v1\0");
+    dh.update(raw_good.as_bytes());
+    let d_anchor = json!({ "epoch": 1, "owner": "guardian", "digest": hex::encode(dh.finalize()) });
+    write_0600(
+        &dup_anchors.join("slot-2.json"),
+        &serde_json::to_vec(&d_anchor).unwrap(),
+    );
+    write_0600(
+        &dup_slot.join("guardian-owner.json"),
+        &serde_json::to_vec(&d_anchor).unwrap(),
+    );
+    write_0600(
+        &dup_slot.join("scheduler-owner.json"),
+        format!(r#"{{"current":{raw_good},"current":{{"value":"EVIL"}},"staged":null}}"#)
+            .as_bytes(),
+    );
+    assert!(!scheduler_guard::guardian_owns(&dup_slot));
+
+    // Malformed supervision snapshots fail closed.
+    let base_snap = json!({
+        "configured_slots": ["slot-1"],
+        "sampled_at": 1000.0,
+        "slots": [],
+    });
+    assert!(
+        supervision::assess(
+            &json!({ "configured_slots": ["slot-1"], "slots": [] }),
+            None
+        )
+        .is_err()
+    );
+    let mut bad_rq = base_snap.clone();
+    bad_rq["role_queues"] = json!([{ "role": "builder", "visible_count": "0", "has_more": false }]);
+    assert!(supervision::assess(&bad_rq, Some(1000.0)).is_err());
+    bad_rq["role_queues"] = json!([{ "role": "builder", "visible_count": 0, "has_more": 0 }]);
+    assert!(supervision::assess(&bad_rq, Some(1000.0)).is_err());
+    bad_rq["role_queues"] = json!([{ "visible_count": 0, "has_more": false }]);
+    assert!(supervision::assess(&bad_rq, Some(1000.0)).is_err());
+    let mut bad_ri = base_snap.clone();
+    bad_ri["role_issues"] = json!("not-an-array");
+    assert!(supervision::assess(&bad_ri, Some(1000.0)).is_err());
+
+    // Backoff attempt does NOT increment on skipped poll before retry_after, and healthy->unresolved kicks immediately.
+    let bdir = tmp.path().join("sup-backoff");
+    fs::create_dir(&bdir).unwrap();
+    fs::set_permissions(&bdir, fs::Permissions::from_mode(0o700)).unwrap();
+    let bad_snap = json!({
+        "configured_slots": ["slot-1"],
+        "sampled_at": 1000.0,
+        "slots": [],
+        "queue": { "state": "unknown" },
+    });
+    let c1 = supervision::run_cycle(&bdir, &bad_snap, 1000.0).unwrap();
+    assert_eq!(c1["attempt"], 1);
+    assert!(!c1["due_kicks"].as_array().unwrap().is_empty());
+    let c2 = supervision::run_cycle(&bdir, &bad_snap, 1010.0).unwrap();
+    assert_eq!(c2["attempt"], 1, "skipped poll must not increment attempt");
+    assert!(c2["due_kicks"].as_array().unwrap().is_empty());
+
+    // Simulate healthy state with a far-future retry_after -> transitioning to unresolved MUST kick immediately.
+    let healthy_state = json!({
+        "state": "queue_complete",
+        "verification_version": supervision::VERIFICATION_VERSION,
+        "sampled_at": 1000.0,
+        "retry_after": 99999.0,
+        "attempt": 1,
+        "issues": [],
+    });
+    write_0600(
+        &bdir.join("supervisor-state.json"),
+        &serde_json::to_vec(&healthy_state).unwrap(),
+    );
+    let c3 = supervision::run_cycle(&bdir, &bad_snap, 1050.0).unwrap();
+    assert!(!c3["due_kicks"].as_array().unwrap().is_empty());
+
+    // Forged held-alias ledger fails rollout_and_custody::preflight_pool.
+    let fpool = tmp.path().canonicalize().unwrap().join("forged-pool");
+    fs::create_dir_all(fpool.join("slot-1")).unwrap();
+    fs::set_permissions(&fpool, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(fpool.join("slot-1"), fs::Permissions::from_mode(0o700)).unwrap();
+    write_0600(
+        &fpool.join(held_alias_policy::LEDGER_FILE),
+        format!(r#"{{"approval":"{}","phase":"installed"}}"#, "a".repeat(64)).as_bytes(),
+    );
+    let rep = rollout_and_custody::preflight_pool(&fpool).unwrap();
+    assert!(!rep.ready);
+    assert!(
+        rep.checks
+            .iter()
+            .any(|c| c.name == "held_alias_ledger" && !c.passed)
+    );
 }

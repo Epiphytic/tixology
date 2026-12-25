@@ -470,4 +470,132 @@ fn schemas_release_bump_convert_and_image_policy_work() {
     let too_many: Vec<Vec<u8>> = (0..65).map(|i| format!("sec-{i}").into_bytes()).collect();
     let mut noop = |_: &Value| Ok(json!({}));
     assert!(Archive::new(&offer["assignment"], too_many, &mut noop).is_err());
+
+    // YAML v2 hardening: block scalar `run: |` allows literal `x: *foo`, while
+    // tags, flow-collection anchors/dups, and nested duplicate keys are rejected.
+    assert!(
+        convert::parse_workflow_yaml_summary(
+            "ok.yml",
+            "name: OK\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          echo \"x: *foo\"\n"
+        )
+        .is_ok()
+    );
+    assert!(
+        convert::parse_workflow_yaml_summary(
+            "tag.yml",
+            "name: !!str bad\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n"
+        )
+        .is_err()
+    );
+    assert!(
+        convert::parse_workflow_yaml_summary(
+            "flow.yml",
+            "name: Flow\non: push\njobs: {a: {needs: nope}, a: {}}\n"
+        )
+        .is_err()
+    );
+    assert!(
+        convert::parse_workflow_yaml_summary(
+            "envdup.yml",
+            "name: Dup\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    env:\n      FOO: 1\n      FOO: 2\n"
+        )
+        .is_err()
+    );
+
+    // Transient current() poll error MUST abort tick() with Err, never signing cancelled.
+    struct ErrPollHost {
+        inner: MockHost,
+    }
+    impl DriverHost for ErrPollHost {
+        fn context(&self) -> &HostContext {
+            self.inner.context()
+        }
+        fn ready(&mut self) -> CiResult<Value> {
+            self.inner.ready()
+        }
+        fn source(&mut self, offer: &Value) -> CiResult<(PathBuf, PathBuf, String, Value)> {
+            self.inner.source(offer)
+        }
+        fn sign_assignment(&mut self, offer: &Value) -> CiResult<Value> {
+            self.inner.sign_assignment(offer)
+        }
+        fn claim(&mut self, signed: &Value) -> CiResult<Value> {
+            self.inner.claim(signed)
+        }
+        fn reserve(&mut self, signed: &Value) -> CiResult<()> {
+            self.inner.reserve(signed)
+        }
+        fn running(&mut self, assignment: &Value) -> CiResult<()> {
+            self.inner.running(assignment)
+        }
+        fn fail(&mut self, assignment: &Value) -> CiResult<()> {
+            self.inner.fail(assignment)
+        }
+        fn finish(&mut self, assignment: &Value) -> CiResult<()> {
+            self.inner.finish(assignment)
+        }
+        fn current(&self, _offer: &Value) -> CiResult<bool> {
+            Err(tixology_ci_ops::CiOpsError::retryable(
+                "disconnected",
+                "transient poll error",
+            ))
+        }
+        fn terminal(&mut self, assignment: &Value, request: &Value) -> CiResult<bool> {
+            self.inner.terminal(assignment, request)
+        }
+        fn post_log(&self, body: &Value) -> CiResult<Value> {
+            self.inner.post_log(body)
+        }
+        fn seal(&mut self, _offer: &Value, _result: &Value, _proof: &Value) -> CiResult<Value> {
+            panic!("must never seal a cancelled receipt on transient current() error")
+        }
+        fn submit(&mut self, receipt: &Value) -> CiResult<Value> {
+            self.inner.submit(receipt)
+        }
+        fn recover_guest(&mut self, run: &str, image: &str, cid: &str) -> CiResult<()> {
+            self.inner.recover_guest(run, image, cid)
+        }
+        fn run_check(
+            &self,
+            offer: &Value,
+            binding: &Value,
+            archive: &mut Archive<'_>,
+            cancelled: &mut dyn FnMut() -> bool,
+            record_guest: &mut dyn FnMut(&str, &str, &str) -> CiResult<()>,
+        ) -> CiResult<RunOutcome> {
+            self.inner
+                .run_check(offer, binding, archive, cancelled, record_guest)
+        }
+    }
+    let poll_tmp = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(poll_tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let p_src = poll_tmp.path().join("src");
+    let p_bundle = poll_tmp.path().join("bundle");
+    fs::create_dir(&p_src).unwrap();
+    fs::create_dir(&p_bundle).unwrap();
+    let (p_ctx, p_offer) = sample_offer();
+    let mut err_host = ErrPollHost {
+        inner: MockHost {
+            ctx: p_ctx,
+            offer: p_offer,
+            source_dir: p_src,
+            bundle_dir: p_bundle,
+            attempt_path: poll_tmp.path().join("attempt.json"),
+            logs: RefCell::new(Vec::new()),
+            finished: false,
+            submitted: Vec::new(),
+            recovered: Vec::new(),
+            fail_submit_once: false,
+            is_cancelled: false,
+            updated_cancelled: false,
+            saw_guest_persisted_during_run: RefCell::new(false),
+        },
+    };
+    let poll_err = driver::tick(poll_tmp.path(), &mut err_host, false)
+        .expect_err("transient current() error must fail tick");
+    assert_eq!(poll_err.code, "disconnected");
 }

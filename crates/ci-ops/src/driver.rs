@@ -3,7 +3,7 @@
 //! and private shadow timing logs. Mirrors `.devcontainer/tix-ci/{driver,runner,shadow}.py`.
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
@@ -638,6 +638,7 @@ pub fn tick(
 
     let next_poll = Cell::new(Instant::now());
     let exhausted = Cell::new(false);
+    let poll_error: RefCell<Option<CiOpsError>> = RefCell::new(None);
     let literals = host.redaction_literals(&offer);
     let expected_run = a.get("run").and_then(Value::as_str).unwrap_or("");
     let expected_image = expected_image_id
@@ -667,7 +668,12 @@ pub fn tick(
                     next_poll.set(now + Duration::from_secs(1));
                     false
                 }
-                Ok(false) | Err(_) => true,
+                Ok(false) => true,
+                Err(err) => {
+                    // Never turn a transient current() poll error into a signed cancelled receipt.
+                    *poll_error.borrow_mut() = Some(err);
+                    true
+                }
             }
         };
         let mut record_guest = |run: &str, image: &str, cid: &str| -> CiResult<()> {
@@ -689,6 +695,9 @@ pub fn tick(
             &mut cancelled,
             &mut record_guest,
         )?;
+        if let Some(err) = poll_error.borrow_mut().take() {
+            return Err(err);
+        }
         if exhausted.get() && out.result == "cancelled" {
             out.result = "timeout".to_owned();
         }

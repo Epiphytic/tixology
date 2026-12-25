@@ -68,8 +68,22 @@ fn make_fixture(
     }
 }
 
-fn gh_payload() -> Value {
+const TEST_WEBHOOK_SECRET: &[u8] = b"0123456789abcdef0123456789abcdef";
+
+fn sign_gh_payload(event: Value) -> Value {
+    let raw_body = serde_json::to_string(&event).unwrap();
+    let sig = format!(
+        "sha256={}",
+        hmac_sha256_hex(TEST_WEBHOOK_SECRET, raw_body.as_bytes())
+    );
     json!({
+        "raw_body": raw_body,
+        "signature": sig,
+    })
+}
+
+fn gh_payload() -> Value {
+    sign_gh_payload(json!({
         "target": {
             "pr": 1,
             "repository_id": 42,
@@ -83,41 +97,98 @@ fn gh_payload() -> Value {
             "head": { "sha": "b".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
             "base": { "sha": "a".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
         }
-    })
+    }))
 }
 
-fn beads_payload() -> Value {
-    let origin = "https://tix.dev.epiphytic.org";
-    let project = "tixology";
+struct TestBeadsBackend {
+    export: Value,
+    statuses: BTreeMap<String, Value>,
+    issues: BTreeMap<String, Value>,
+}
+
+impl beads_sync::BeadsBackend for TestBeadsBackend {
+    fn tix(&mut self, args: &[String], _body: Option<&Value>) -> tixology_ci_ops::CiResult<Value> {
+        match args.first().map(String::as_str) {
+            Some("export") => Ok(self.export.clone()),
+            Some("status") => {
+                let task = args.get(2).map(String::as_str).unwrap_or("");
+                self.statuses
+                    .get(task)
+                    .cloned()
+                    .ok_or_else(|| tixology_ci_ops::CiOpsError::new("not_found", "task missing"))
+            }
+            _ => Err(tixology_ci_ops::CiOpsError::new(
+                "invalid_input",
+                "unsupported tix op",
+            )),
+        }
+    }
+    fn bd(&mut self, args: &[String]) -> tixology_ci_ops::CiResult<Value> {
+        match args.first().map(String::as_str) {
+            Some("list") | Some("show") => {
+                Ok(Value::Array(self.issues.values().cloned().collect()))
+            }
+            Some("create") => {
+                let mut id = String::new();
+                let mut title = String::new();
+                let mut ext = String::new();
+                for a in &args[1..] {
+                    if let Some(v) = a.strip_prefix("--id=") {
+                        id = v.to_owned();
+                    } else if let Some(v) = a.strip_prefix("--title=") {
+                        title = v.to_owned();
+                    } else if let Some(v) = a.strip_prefix("--external-ref=") {
+                        ext = v.to_owned();
+                    }
+                }
+                let row = json!({
+                    "id": id,
+                    "title": title,
+                    "status": "open",
+                    "external_ref": ext,
+                });
+                self.issues.insert(id, row.clone());
+                Ok(row)
+            }
+            Some("update") => Ok(json!({ "updated": true })),
+            _ => Err(tixology_ci_ops::CiOpsError::new(
+                "invalid_input",
+                "unsupported bd op",
+            )),
+        }
+    }
+}
+
+fn beads_backend() -> Box<TestBeadsBackend> {
     let task = "conf-t1";
-    let identity =
-        beads_sync::beads_digest(b"tixology:mirror:beads:v1\0", &[origin, project, task]);
-    let issue_id = format!("tix-{}", &identity[..32]);
-    json!({
-        "config": {
-            "origin": origin,
-            "project": project,
-            "scope": "/task/conf/",
-            "tracker": "/tmp/tracker",
-            "prefix": "tix",
-        },
-        "check_only": true,
-        "export": {
+    let mut statuses = BTreeMap::new();
+    statuses.insert(
+        task.to_owned(),
+        json!({ "id": task, "path": "/task/conf/conf-t1/", "status": "open" }),
+    );
+    Box::new(TestBeadsBackend {
+        export: json!({
             "@graph": [{
                 "urn:tixology:vocab:id": [task],
                 "urn:tixology:vocab:path": ["/task/conf/conf-t1/"],
                 "urn:tixology:vocab:title": ["Conf task"],
             }]
+        }),
+        statuses,
+        issues: BTreeMap::new(),
+    })
+}
+
+fn beads_payload() -> Value {
+    json!({
+        "config": {
+            "origin": "https://tix.dev.epiphytic.org",
+            "project": "tixology",
+            "scope": "/task/conf/",
+            "tracker": "/tmp/tracker",
+            "prefix": "tix",
         },
-        "statuses": {
-            "conf-t1": { "id": task, "path": "/task/conf/conf-t1/", "status": "open" }
-        },
-        "issues": [{
-            "id": issue_id,
-            "title": "Conf task",
-            "status": "open",
-            "external_ref": format!("tixology:{identity}"),
-        }]
+        "check_only": false,
     })
 }
 
@@ -145,7 +216,9 @@ fn all_three_bridge_plugins_pass_8_scenario_sdk_conformance() {
     register_all_bridge_plugins(&mut registry).expect("register all bridge plugins");
     assert_eq!(registry.len(), 3);
 
-    let mut gh = GithubEventsBridge::new().expect("github-events");
+    let mut gh = GithubEventsBridge::new()
+        .expect("github-events")
+        .with_webhook_secret(TEST_WEBHOOK_SECRET.to_vec());
     let gh_fix = make_fixture(
         &gh,
         "webhook_secret_ref",
@@ -156,7 +229,9 @@ fn all_three_bridge_plugins_pass_8_scenario_sdk_conformance() {
     assert_eq!(gh_rep.results.len(), 8);
     assert_conformance_passed(&gh_rep).expect("github-events conformance");
 
-    let mut beads = BeadsSyncBridge::new().expect("beads-sync");
+    let mut beads = BeadsSyncBridge::new()
+        .expect("beads-sync")
+        .with_backend(beads_backend());
     let beads_fix = make_fixture(
         &beads,
         "signer_ref",
@@ -181,7 +256,9 @@ fn all_three_bridge_plugins_pass_8_scenario_sdk_conformance() {
 
 #[test]
 fn bridges_refuse_before_preflight_on_stale_revision_and_after_shutdown() {
-    let mut gh = GithubEventsBridge::new().expect("github-events");
+    let mut gh = GithubEventsBridge::new()
+        .expect("github-events")
+        .with_webhook_secret(TEST_WEBHOOK_SECRET.to_vec());
     let fix = make_fixture(
         &gh,
         "webhook_secret_ref",
@@ -225,7 +302,7 @@ fn bridges_refuse_before_preflight_on_stale_revision_and_after_shutdown() {
     assert_eq!(dup.effects_applied, 0);
 
     // Reused delivery_id with different payload_digest MUST fail closed as conflict.
-    let alt_payload = json!({
+    let alt_payload = sign_gh_payload(json!({
         "target": {
             "pr": 2,
             "repository_id": 42,
@@ -239,7 +316,7 @@ fn bridges_refuse_before_preflight_on_stale_revision_and_after_shutdown() {
             "head": { "sha": "b".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
             "base": { "sha": "a".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
         }
-    });
+    }));
     let conflict = BridgeEnvelope {
         delivery_id: fix.envelope.delivery_id.clone(),
         revision: 7,
@@ -266,20 +343,56 @@ fn bridges_refuse_before_preflight_on_stale_revision_and_after_shutdown() {
 
 #[test]
 fn github_bridge_enforces_webhook_hmac_and_beads_uses_show_for_comma_ids() {
-    let secret = b"0123456789abcdef0123456789abcdef".to_vec();
+    // 1. Refuse ingest when no webhook secret is loaded.
+    let mut gh_no_secret = GithubEventsBridge::new().expect("github-events");
+    let no_sec_fix = make_fixture(
+        &gh_no_secret,
+        "webhook_secret_ref",
+        "secret://bridges/github-events/webhook",
+        gh_payload(),
+    );
+    gh_no_secret
+        .preflight(&no_sec_fix.preflight_context)
+        .unwrap();
+    let err = gh_no_secret
+        .ingest(&no_sec_fix.envelope)
+        .expect_err("must refuse without webhook secret");
+    assert_eq!(err.code, "secret_required");
+
+    // 2. Refuse invalid signature and never trust unauthenticated outer fields.
+    let secret = TEST_WEBHOOK_SECRET.to_vec();
     let mut gh = GithubEventsBridge::new()
         .expect("github-events")
-        .with_webhook_secret(secret.clone());
-    let mut base_payload = gh_payload();
-    let raw_body = r#"{"action":"synchronize"}"#;
+        .with_webhook_secret(secret.clone())
+        .with_clock(Box::new(|| 1_800_000_000));
+    let event_body = json!({
+        "target": {
+            "pr": 1,
+            "repository_id": 42,
+            "repository": "Epiphytic/tixology",
+            "head": "b".repeat(40),
+            "base": "a".repeat(40),
+        },
+        "pr": {
+            "number": 1,
+            "state": "open",
+            "head": { "sha": "b".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
+            "base": { "sha": "a".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
+        }
+    });
+    let raw_body = serde_json::to_string(&event_body).unwrap();
     let sig = format!("sha256={}", hmac_sha256_hex(&secret, raw_body.as_bytes()));
-    base_payload["raw_body"] = Value::String(raw_body.into());
-    base_payload["signature"] = Value::String("sha256=deadbeef".into());
+    let bad_payload = json!({
+        "raw_body": raw_body,
+        "signature": "sha256=deadbeef",
+        "target": event_body["target"],
+        "pr": event_body["pr"],
+    });
     let fix = make_fixture(
         &gh,
         "webhook_secret_ref",
         "secret://bridges/github-events/webhook",
-        base_payload.clone(),
+        bad_payload,
     );
     gh.preflight(&fix.preflight_context).unwrap();
     let err = gh
@@ -287,18 +400,87 @@ fn github_bridge_enforces_webhook_hmac_and_beads_uses_show_for_comma_ids() {
         .expect_err("invalid signature must fail");
     assert_eq!(err.code, "invalid_signature");
 
-    base_payload["signature"] = Value::String(sig);
+    // 3. Valid signed body succeeds; sender now_secs cannot bypass expired pin check.
+    let good_payload = json!({ "raw_body": raw_body, "signature": sig });
     let good_env = BridgeEnvelope {
         delivery_id: "signed-1".into(),
         revision: 7,
         source: "github-events".into(),
         event_type: "delivery".into(),
         sequence: 2,
-        payload_digest: sha256_hex(&serde_json::to_vec(&base_payload).unwrap()),
-        payload: base_payload,
+        payload_digest: sha256_hex(&serde_json::to_vec(&good_payload).unwrap()),
+        payload: good_payload,
     };
     let ok = gh.ingest(&good_env).expect("valid signature must pass");
     assert_eq!(ok.status, BridgeStatus::Accepted);
+
+    let plan = json!({
+        "repository": "Epiphytic/tixology",
+        "head": "b".repeat(40),
+        "tree": "c".repeat(40),
+        "checks": [{ "check_id": "unit", "kind": "command" }],
+        "execution": { "approval": "op-sig-1" },
+        "execution_sha256": "d".repeat(64),
+        "policy_sha256": "e".repeat(64),
+    });
+    let pin = json!({
+        "project": "tixology",
+        "ticket": "task-1",
+        "revision": 1,
+        "plan_sha256": canonical_json_sha256(&plan).unwrap(),
+        "repository_id": 42,
+        "pr": 1,
+        "base": "a".repeat(40),
+        "expires_at": 1_799_999_999,
+    });
+    let expired_payload = sign_gh_payload(json!({
+        "pin": pin,
+        "plan": plan,
+        "now_secs": 1_000_000_000,
+    }));
+    let expired_env = BridgeEnvelope {
+        delivery_id: "expired-pin-1".into(),
+        revision: 7,
+        source: "github-events".into(),
+        event_type: "delivery".into(),
+        sequence: 3,
+        payload_digest: sha256_hex(&serde_json::to_vec(&expired_payload).unwrap()),
+        payload: expired_payload,
+    };
+    assert!(
+        gh.ingest(&expired_env).is_err(),
+        "sender now_secs must not override bridge clock for expired pin"
+    );
+
+    // 4. Beads sync without injected backend refuses cleanly; already-current returns 0 effects.
+    let mut bd_no_be = BeadsSyncBridge::new().expect("beads-sync");
+    let bd_fix = make_fixture(
+        &bd_no_be,
+        "signer_ref",
+        "secret://bridges/beads-sync/signer",
+        beads_payload(),
+    );
+    bd_no_be.preflight(&bd_fix.preflight_context).unwrap();
+    assert_eq!(
+        bd_no_be.ingest(&bd_fix.envelope).unwrap_err().code,
+        "unsupported"
+    );
+
+    let mut bd_live = BeadsSyncBridge::new()
+        .expect("beads-sync")
+        .with_backend(beads_backend());
+    bd_live.preflight(&bd_fix.preflight_context).unwrap();
+    let d1 = bd_live.ingest(&bd_fix.envelope).unwrap();
+    assert_eq!(d1.effects_applied, 1);
+    let second_env = BridgeEnvelope {
+        delivery_id: "beads-second-poll".into(),
+        ..bd_fix.envelope.clone()
+    };
+    let d2 = bd_live.ingest(&second_env).unwrap();
+    assert_eq!(
+        d2.effects_applied, 0,
+        "already-current issue must report 0 effects"
+    );
 
     // Beads sync per-ID `bd show` fallback when imported issue ID contains a comma.
     let cfg = BeadsSyncConfig {

@@ -254,7 +254,7 @@ pub fn guardian_owns(slot: &Path) -> bool {
     let Ok(raw_state_str) = std::str::from_utf8(&raw_state) else {
         return false;
     };
-    let Ok(record) = serde_json::from_str::<Value>(raw_state_str) else {
+    let Ok(record) = tixology_turn_policy::parse_unique_json(raw_state_str) else {
         return false;
     };
     let Some(rec_obj) = record.as_object() else {

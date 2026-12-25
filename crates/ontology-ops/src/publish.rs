@@ -53,7 +53,7 @@ fn format_nt_term(term: &Term) -> String {
                     '"' => escaped.push_str("\\\""),
                     '\n' => escaped.push_str("\\n"),
                     '\r' => escaped.push_str("\\r"),
-                    '\t' => escaped.push_str("\\t"),
+                    '\t' => escaped.push_str("\\u0009"),
                     c if (c as u32) < 0x20 => {
                         escaped.push_str(&format!("\\u{:04x}", c as u32));
                     }
@@ -177,133 +177,323 @@ fn scope_blanks(triples: &[Triple], prefix: &str) -> Vec<Triple> {
         .collect()
 }
 
-fn canonicalize_blank_component(comp: &[Triple]) -> OntologyResult<Vec<Triple>> {
-    let mut blank_set: BTreeSet<String> = BTreeSet::new();
-    for t in comp {
-        blank_set.extend(triple_blanks(t));
+/// Exact arbitrary-precision unsigned integer addition (little-endian base 2^64)
+/// for RDFLib `Color.hash_color()` parity.
+fn biguint_add_be32(acc: &mut Vec<u64>, be_bytes: &[u8; 32]) {
+    let mut limbs = [0u64; 4];
+    for (i, chunk) in be_bytes.chunks_exact(8).enumerate() {
+        limbs[3 - i] = u64::from_be_bytes(chunk.try_into().unwrap());
     }
-    let blanks: Vec<String> = blank_set.into_iter().collect();
-    if blanks.len() > MAX_COMPONENT_BLANKS {
+    if acc.len() < 4 {
+        acc.resize(4, 0);
+    }
+    let mut carry = 0u128;
+    for i in 0..acc.len() {
+        let add = if i < 4 { limbs[i] as u128 } else { 0 };
+        let sum = acc[i] as u128 + add + carry;
+        acc[i] = sum as u64;
+        carry = sum >> 64;
+    }
+    if carry > 0 {
+        acc.push(carry as u64);
+    }
+}
+
+fn biguint_to_hex(acc: &[u64]) -> String {
+    let mut top = acc.len();
+    while top > 0 && acc[top - 1] == 0 {
+        top -= 1;
+    }
+    if top == 0 {
+        return "0".to_owned();
+    }
+    let mut out = format!("{:x}", acc[top - 1]);
+    for i in (0..top - 1).rev() {
+        out.push_str(&format!("{:016x}", acc[i]));
+    }
+    out
+}
+
+fn rdflib_hash_str(s: &str) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let d = Sha256::digest(s.as_bytes());
+    let mut out = [0u8; 32];
+    out.copy_from_slice(&d);
+    out
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RdfColorKind {
+    Fixed(String),
+    Tuple(Vec<String>),
+}
+
+#[derive(Clone, Debug)]
+struct RdfColor {
+    nodes: Vec<String>,
+    kind: RdfColorKind,
+}
+
+impl RdfColor {
+    fn hash_color(&self) -> String {
+        match &self.kind {
+            RdfColorKind::Fixed(s) => s.clone(),
+            RdfColorKind::Tuple(items) => {
+                let mut acc = Vec::new();
+                for item in items {
+                    let h = rdflib_hash_str(item);
+                    biguint_add_be32(&mut acc, &h);
+                }
+                biguint_to_hex(&acc)
+            }
+        }
+    }
+
+    fn key(&self) -> (usize, String) {
+        (self.nodes.len(), self.hash_color())
+    }
+
+    fn discrete(&self) -> bool {
+        self.nodes.len() == 1
+    }
+
+    fn is_bnode_color(&self) -> bool {
+        matches!(self.kind, RdfColorKind::Tuple(_))
+    }
+
+    fn distinguish(&self, w: &RdfColor, comp: &[Triple]) -> Vec<RdfColor> {
+        let w_hash = w.hash_color();
+        let w_nodes: BTreeSet<&str> = w.nodes.iter().map(String::as_str).collect();
+        let mut by_hash: BTreeMap<String, RdfColor> = BTreeMap::new();
+        for n in &self.nodes {
+            let mut new_items = match &self.kind {
+                RdfColorKind::Tuple(items) => items.clone(),
+                RdfColorKind::Fixed(_) => Vec::new(),
+            };
+            for node in &w_nodes {
+                for t in comp {
+                    let s_key = match &t.subject {
+                        NamedOrBlankNode::BlankNode(b) => format!("_:{}", b.as_str()),
+                        NamedOrBlankNode::NamedNode(nn) => format!("<{}>", nn.as_str()),
+                    };
+                    let o_key = format_nt_term(&t.object);
+                    let p_n3 = format!("<{}>", t.predicate.as_str());
+                    if s_key == *n && o_key == *node {
+                        new_items.push(format!("1 {p_n3} {w_hash}"));
+                    }
+                    if s_key == *node && o_key == *n {
+                        new_items.push(format!("{w_hash} {p_n3} 3"));
+                    }
+                }
+            }
+            let cand = RdfColor {
+                nodes: Vec::new(),
+                kind: RdfColorKind::Tuple(new_items),
+            };
+            let h = cand.hash_color();
+            let entry = by_hash.entry(h).or_insert(cand);
+            entry.nodes.push(n.clone());
+        }
+        by_hash.into_values().collect()
+    }
+}
+
+fn rdflib_discrete(coloring: &[RdfColor]) -> bool {
+    coloring.iter().all(RdfColor::discrete)
+}
+
+fn rdflib_refine(
+    mut coloring: Vec<RdfColor>,
+    mut sequence: Vec<RdfColor>,
+    comp: &[Triple],
+) -> Vec<RdfColor> {
+    sequence.sort_by_key(|x| std::cmp::Reverse(x.key()));
+    while let Some(w) = sequence.pop() {
+        if rdflib_discrete(&coloring) {
+            break;
+        }
+        let snapshot = coloring.clone();
+        for c in snapshot {
+            if c.nodes.len() > 1 || c.is_bnode_color() {
+                let mut dist = c.distinguish(&w, comp);
+                dist.sort_by_key(|x| std::cmp::Reverse(x.key()));
+                if let Some(pos) = coloring
+                    .iter()
+                    .position(|x| x.nodes == c.nodes && x.kind == c.kind)
+                {
+                    coloring.remove(pos);
+                }
+                coloring.extend(dist.clone());
+                if let Some(si) = sequence
+                    .iter()
+                    .position(|x| x.nodes == c.nodes && x.kind == c.kind)
+                {
+                    let tail = sequence.split_off(si + 1);
+                    sequence.pop();
+                    sequence.extend(dist);
+                    sequence.extend(tail);
+                } else {
+                    let mut next_seq = if dist.len() > 1 {
+                        dist[1..].to_vec()
+                    } else {
+                        Vec::new()
+                    };
+                    next_seq.extend(sequence);
+                    sequence = next_seq;
+                }
+            }
+        }
+    }
+    let mut combined: Vec<RdfColor> = Vec::new();
+    let mut idx_by_hash: BTreeMap<String, usize> = BTreeMap::new();
+    for c in coloring {
+        let h = c.hash_color();
+        if let Some(&idx) = idx_by_hash.get(&h) {
+            combined[idx].nodes.extend(c.nodes);
+        } else {
+            idx_by_hash.insert(h, combined.len());
+            combined.push(c);
+        }
+    }
+    combined
+}
+
+fn rdflib_individuate(color: &mut RdfColor, individual: &str) -> RdfColor {
+    let mut new_items = match &color.kind {
+        RdfColorKind::Tuple(items) => items.clone(),
+        RdfColorKind::Fixed(_) => Vec::new(),
+    };
+    new_items.push(format!("{}", color.nodes.len()));
+    if let Some(pos) = color.nodes.iter().position(|n| n == individual) {
+        color.nodes.remove(pos);
+    }
+    RdfColor {
+        nodes: vec![individual.to_owned()],
+        kind: RdfColorKind::Tuple(new_items),
+    }
+}
+
+fn rdflib_traces(coloring: &[RdfColor], comp: &[Triple]) -> Vec<RdfColor> {
+    if rdflib_discrete(coloring) {
+        return coloring.to_vec();
+    }
+    let mut best: Vec<Vec<RdfColor>> = Vec::new();
+    let mut best_score: Option<Vec<(usize, String)>> = None;
+    for (ci, c) in coloring.iter().enumerate() {
+        if c.discrete() {
+            continue;
+        }
+        for candidate in &c.nodes {
+            let mut copy = coloring.to_vec();
+            let new_color = rdflib_individuate(&mut copy[ci], candidate);
+            copy.push(new_color.clone());
+            let refined = rdflib_refine(copy, vec![new_color], comp);
+            let score: Vec<(usize, String)> = refined.iter().map(RdfColor::key).collect();
+            match &best_score {
+                None => {
+                    best_score = Some(score);
+                    best = vec![refined];
+                }
+                Some(prev) if score > *prev => {
+                    best_score = Some(score);
+                    best = vec![refined];
+                }
+                Some(prev) if score == *prev => {
+                    best.push(refined);
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    if let Some(d) = best.iter().find(|x| rdflib_discrete(x)) {
+        return d.clone();
+    }
+    let mut chosen = best[0].clone();
+    for b in best {
+        let next = rdflib_traces(&b, comp);
+        if rdflib_discrete(&next) {
+            chosen = next;
+            break;
+        }
+    }
+    chosen
+}
+
+/// Canonicalize a blank-node connected component matching Python
+/// `rdflib.compare.to_canonical_graph` + `publish_ontology.py:scope_blanks(..., "b")`.
+fn canonicalize_blank_component(comp: &[Triple]) -> OntologyResult<Vec<Triple>> {
+    let mut bnodes: BTreeSet<String> = BTreeSet::new();
+    let mut others: BTreeSet<String> = BTreeSet::new();
+    for t in comp {
+        let s_n3 = match &t.subject {
+            NamedOrBlankNode::BlankNode(b) => format!("_:{}", b.as_str()),
+            NamedOrBlankNode::NamedNode(nn) => format!("<{}>", nn.as_str()),
+        };
+        let o_n3 = format_nt_term(&t.object);
+        let p_n3 = format!("<{}>", t.predicate.as_str());
+        if matches!(t.subject, NamedOrBlankNode::BlankNode(_)) {
+            bnodes.insert(s_n3);
+        } else {
+            others.insert(s_n3);
+        }
+        others.insert(p_n3);
+        if matches!(t.object, Term::BlankNode(_)) {
+            bnodes.insert(o_n3);
+        } else {
+            others.insert(o_n3);
+        }
+    }
+    if bnodes.len() > MAX_COMPONENT_BLANKS {
         return Err(OntologyOpsError::new(
             "canonicalization_limit",
             "blank-node component exceeds the canonicalization limit",
         ));
     }
-    // Build initial structural signatures to partition blanks into refined color classes.
-    let mut sigs: BTreeMap<String, Vec<String>> =
-        blanks.iter().map(|b| (b.clone(), Vec::new())).collect();
-    for t in comp {
-        if let NamedOrBlankNode::BlankNode(sb) = &t.subject {
-            let o_sig = match &t.object {
-                Term::BlankNode(_) => "_:B".to_owned(),
-                other => format_nt_term(other),
+    let mut initial = Vec::with_capacity(1 + others.len());
+    initial.push(RdfColor {
+        nodes: bnodes.into_iter().collect(),
+        kind: RdfColorKind::Tuple(Vec::new()),
+    });
+    for x in others {
+        initial.push(RdfColor {
+            nodes: vec![x.clone()],
+            kind: RdfColorKind::Fixed(x),
+        });
+    }
+    let seq = initial.clone();
+    let mut coloring = rdflib_refine(initial, seq, comp);
+    if !rdflib_discrete(&coloring) {
+        coloring = rdflib_traces(&coloring, comp);
+    }
+    let mut cb_labels: BTreeMap<String, String> = BTreeMap::new();
+    for c in coloring {
+        if c.is_bnode_color()
+            && let Some(node) = c.nodes.first()
+        {
+            cb_labels.insert(node.clone(), format!("cb{}", c.hash_color()));
+        }
+    }
+    let mapped: Vec<Triple> = comp
+        .iter()
+        .map(|t| {
+            let s = match &t.subject {
+                NamedOrBlankNode::BlankNode(b) => {
+                    let key = format!("_:{}", b.as_str());
+                    NamedOrBlankNode::BlankNode(BlankNode::new_unchecked(cb_labels[&key].clone()))
+                }
+                other => other.clone(),
             };
-            sigs.get_mut(sb.as_str()).unwrap().push(format!(
-                "S:<{}>:{}",
-                t.predicate.as_str(),
-                o_sig
-            ));
-        }
-        if let Term::BlankNode(ob) = &t.object {
-            let s_sig = match &t.subject {
-                NamedOrBlankNode::BlankNode(_) => "_:B".to_owned(),
-                NamedOrBlankNode::NamedNode(n) => format!("<{}>", n.as_str()),
+            let o = match &t.object {
+                Term::BlankNode(b) => {
+                    let key = format!("_:{}", b.as_str());
+                    Term::BlankNode(BlankNode::new_unchecked(cb_labels[&key].clone()))
+                }
+                other => other.clone(),
             };
-            sigs.get_mut(ob.as_str()).unwrap().push(format!(
-                "O:{}:<{}>",
-                s_sig,
-                t.predicate.as_str()
-            ));
-        }
-    }
-    for v in sigs.values_mut() {
-        v.sort();
-    }
-    let mut classes_map: BTreeMap<Vec<String>, Vec<String>> = BTreeMap::new();
-    for (b, s) in sigs {
-        classes_map.entry(s).or_default().push(b);
-    }
-    let mut classes: Vec<Vec<String>> = classes_map.into_values().collect();
-    for c in &mut classes {
-        c.sort();
-    }
-
-    // Backtrack permutations within each color class to pick the lexicographically
-    // minimum canonical N-Triples serialization (exact isomorphism canonical form).
-    struct CanonSearch<'a> {
-        classes: &'a [Vec<String>],
-        comp: &'a [Triple],
-        current: Vec<String>,
-        best_lines: Option<Vec<String>>,
-        best_triples: Option<Vec<Triple>>,
-    }
-
-    impl CanonSearch<'_> {
-        fn search(&mut self, class_idx: usize) {
-            if class_idx == self.classes.len() {
-                let map: BTreeMap<&str, BlankNode> = self
-                    .current
-                    .iter()
-                    .enumerate()
-                    .map(|(i, label)| (label.as_str(), BlankNode::new_unchecked(format!("b{i}"))))
-                    .collect();
-                let mut mapped = Vec::with_capacity(self.comp.len());
-                let mut lines = Vec::with_capacity(self.comp.len());
-                for t in self.comp {
-                    let s = match &t.subject {
-                        NamedOrBlankNode::BlankNode(b) => {
-                            NamedOrBlankNode::BlankNode(map[b.as_str()].clone())
-                        }
-                        other => other.clone(),
-                    };
-                    let o = match &t.object {
-                        Term::BlankNode(b) => Term::BlankNode(map[b.as_str()].clone()),
-                        other => other.clone(),
-                    };
-                    let mt = Triple::new(s, t.predicate.clone(), o);
-                    lines.push(format_nt_statement(&mt));
-                    mapped.push(mt);
-                }
-                lines.sort();
-                if self.best_lines.as_ref().is_none_or(|prev| lines < *prev) {
-                    self.best_lines = Some(lines);
-                    self.best_triples = Some(mapped);
-                }
-                return;
-            }
-            let cls = &self.classes[class_idx];
-            let mut used = vec![false; cls.len()];
-            self.permute(class_idx, 0, &mut used);
-        }
-
-        fn permute(&mut self, class_idx: usize, pos: usize, used: &mut [bool]) {
-            let len = self.classes[class_idx].len();
-            if pos == len {
-                self.search(class_idx + 1);
-                return;
-            }
-            for i in 0..len {
-                if used[i] {
-                    continue;
-                }
-                used[i] = true;
-                self.current.push(self.classes[class_idx][i].clone());
-                self.permute(class_idx, pos + 1, used);
-                self.current.pop();
-                used[i] = false;
-            }
-        }
-    }
-
-    let mut state = CanonSearch {
-        classes: &classes,
-        comp,
-        current: Vec::with_capacity(blanks.len()),
-        best_lines: None,
-        best_triples: None,
-    };
-    state.search(0);
-    Ok(state.best_triples.unwrap_or_default())
+            Triple::new(s, t.predicate.clone(), o)
+        })
+        .collect();
+    Ok(scope_blanks(&mapped, "b"))
 }
 
 /// Produce deterministic canonical N-Triples bytes for a slice of triples,
@@ -354,8 +544,11 @@ pub fn canonical_triples_bytes(triples: &[Triple]) -> OntologyResult<Vec<u8>> {
     }
 
     canonical_components.sort_by(|a, b| a.0.cmp(&b.0));
-    for (comp_idx, (_, canon)) in canonical_components.into_iter().enumerate() {
-        let scoped = scope_blanks(&canon, &format!("c{comp_idx}b"));
+    for (comp_idx, (raw_comp, _)) in canonical_components.into_iter().enumerate() {
+        // Match publish_ontology.py:92: history_graph(raw) re-numbers blanks in parse order
+        // of the sorted canonical component N-Triples before applying the c{i}b prefix.
+        let reparsed = parse_turtle_triples(&raw_comp)?;
+        let scoped = scope_blanks(&reparsed, &format!("c{comp_idx}b"));
         for t in scoped {
             ground_lines.push(format_nt_statement(&t));
         }

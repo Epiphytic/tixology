@@ -10,9 +10,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     error::{PoolOpsError, PoolResult},
-    fs_and_proc::{
-        atomic_write_private, flock_exclusive_nonblocking, now_unix_secs, read_private_json,
-    },
+    fs_and_proc::{atomic_write_private, flock_exclusive_nonblocking, read_private_json},
 };
 
 pub const LEASE_MARGIN_SECS: f64 = 45.0;
@@ -239,10 +237,75 @@ pub fn assess(snapshot: &Value, now_opt: Option<f64>) -> PoolResult<Value> {
         .get("slots")
         .and_then(Value::as_array)
         .ok_or_else(|| PoolOpsError::new("invalid_input", "snapshot missing slots array"))?;
-    let sampled_at = finite_time(snapshot.get("sampled_at"))
-        .or(now_opt)
-        .unwrap_or_else(now_unix_secs);
+    let sampled_at = finite_time(snapshot.get("sampled_at")).ok_or_else(|| {
+        PoolOpsError::new("invalid_input", "snapshot missing valid finite sampled_at")
+    })?;
     let now = now_opt.unwrap_or(sampled_at);
+    if let Some(q) = snapshot.get("queue")
+        && !q.is_object()
+    {
+        return Err(PoolOpsError::new(
+            "invalid_input",
+            "snapshot queue must be an object",
+        ));
+    }
+    if let Some(ri) = snapshot.get("role_issues") {
+        let arr = ri.as_array().ok_or_else(|| {
+            PoolOpsError::new("invalid_input", "snapshot role_issues must be an array")
+        })?;
+        if !arr
+            .iter()
+            .all(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+        {
+            return Err(PoolOpsError::new(
+                "invalid_input",
+                "snapshot role_issues entries must be non-empty strings",
+            ));
+        }
+    }
+    if let Some(rq) = snapshot.get("role_queues") {
+        let arr = rq.as_array().ok_or_else(|| {
+            PoolOpsError::new("invalid_input", "snapshot role_queues must be an array")
+        })?;
+        for page in arr {
+            let obj = page.as_object().ok_or_else(|| {
+                PoolOpsError::new("invalid_input", "role_queues entry must be an object")
+            })?;
+            let role_ok = obj
+                .get("role")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty());
+            let count_ok = obj.get("visible_count").is_some_and(Value::is_u64);
+            let more_ok = obj.get("has_more").is_some_and(Value::is_boolean);
+            if !role_ok || !count_ok || !more_ok {
+                return Err(PoolOpsError::new(
+                    "invalid_input",
+                    "role_queues entry requires non-empty string role, non-negative integer visible_count, and boolean has_more",
+                ));
+            }
+        }
+    }
+    for row in all_slots {
+        if let Some(ac) = row.get("active_claim")
+            && !ac.is_boolean()
+        {
+            return Err(PoolOpsError::new(
+                "invalid_input",
+                "slot active_claim must be a boolean",
+            ));
+        }
+        if let Some(oa) = row.get("other_active") {
+            let arr = oa.as_array().ok_or_else(|| {
+                PoolOpsError::new("invalid_input", "slot other_active must be an array")
+            })?;
+            if !arr.iter().all(Value::is_string) {
+                return Err(PoolOpsError::new(
+                    "invalid_input",
+                    "slot other_active entries must be strings",
+                ));
+            }
+        }
+    }
 
     let roster_set: BTreeSet<&str> = roster.iter().map(String::as_str).collect();
     let rows: Vec<&Value> = all_slots
@@ -663,22 +726,51 @@ pub fn run_cycle(state_dir: &Path, snapshot: &Value, now: f64) -> PoolResult<Val
         .unwrap_or_default();
     let assessed = assess(snapshot, Some(now))?;
     let mut reconciled = reconcile(&prior_issues, snapshot, assessed);
-    let attempts = if reconciled["state"] == "unresolved" {
-        prior.get("attempt").and_then(Value::as_u64).unwrap_or(0) as usize + 1
-    } else {
-        1
-    };
-    let retry_after = prior
+    let prior_state = prior.get("state").and_then(Value::as_str).unwrap_or("");
+    let prior_ver = prior
+        .get("verification_version")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let prior_sampled = prior
+        .get("sampled_at")
+        .and_then(Value::as_f64)
+        .unwrap_or(f64::INFINITY);
+    let prior_attempt = prior.get("attempt").and_then(Value::as_u64).unwrap_or(0) as usize;
+    let prior_retry_after = prior
         .get("retry_after")
         .and_then(Value::as_f64)
         .unwrap_or(0.0);
-    let due = reconciled["state"] == "unresolved" && now >= retry_after;
-    reconciled["attempt"] = json!(attempts);
-    reconciled["retry_after"] = json!(if due {
-        now + backoff_seconds(attempts - 1)
+
+    let healthy_now = matches!(
+        reconciled["state"].as_str(),
+        Some("productive" | "queue_complete")
+    );
+    let prior_healthy = matches!(prior_state, "productive" | "queue_complete");
+    let new_shortfall = prior_healthy && !healthy_now;
+    let kick_due = prior_ver != VERIFICATION_VERSION
+        || prior_sampled > now
+        || if prior_healthy {
+            ((prior_sampled as i64) / 3600) < ((now as i64) / 3600)
+        } else {
+            now >= prior_retry_after
+        };
+    let due = if healthy_now {
+        false
     } else {
-        retry_after
-    });
+        new_shortfall || kick_due
+    };
+    let (attempts, retry_after) = if due {
+        let next_attempt = if reconciled["state"] == "unresolved" {
+            prior_attempt + 1
+        } else {
+            1
+        };
+        (next_attempt, now + backoff_seconds(next_attempt - 1))
+    } else {
+        (prior_attempt, prior_retry_after)
+    };
+    reconciled["attempt"] = json!(attempts);
+    reconciled["retry_after"] = json!(retry_after);
     reconciled["due_kicks"] = if due {
         reconciled["issues"].clone()
     } else {

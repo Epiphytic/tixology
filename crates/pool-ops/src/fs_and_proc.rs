@@ -275,20 +275,52 @@ pub fn run_with_deadline(
     );
     let deadline = Instant::now() + timeout;
     let mut timed_out = false;
-    let status = loop {
-        match child.try_wait()? {
-            Some(s) => break s,
-            None => {
-                if Instant::now() >= deadline {
-                    timed_out = true;
-                    kill_process_group(pgid);
-                    break child.wait()?;
+    let mut leader_reaped = false;
+    let mut reaped_status = None;
+    loop {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        let wait_rc = unsafe {
+            libc::waitid(
+                libc::P_PID,
+                pgid as libc::id_t,
+                &mut info,
+                libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+            )
+        };
+        if wait_rc == 0 {
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            let exited_pid = unsafe { info.si_pid() };
+            #[cfg(not(any(target_os = "linux", target_os = "android")))]
+            let exited_pid = info.si_pid;
+            if exited_pid == pgid {
+                kill_process_group(pgid);
+                break;
+            }
+        } else {
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() != Some(libc::EINTR) {
+                match child.try_wait() {
+                    Ok(Some(s)) => {
+                        reaped_status = Some(s);
+                        leader_reaped = true;
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        kill_process_group(pgid);
+                        let _ = child.wait();
+                        return Err(e.into());
+                    }
                 }
-                thread::sleep(Duration::from_millis(5));
             }
         }
-    };
-    kill_process_group(pgid);
+        if Instant::now() >= deadline {
+            timed_out = true;
+            kill_process_group(pgid);
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
     let drain_deadline = if timed_out {
         Instant::now() + Duration::from_millis(250)
     } else {
@@ -310,6 +342,11 @@ pub fn run_with_deadline(
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
+    let status = if leader_reaped {
+        reaped_status.unwrap()
+    } else {
+        child.wait()?
+    };
     Ok(ProcessOutput {
         status: status.code().unwrap_or(-1),
         stdout: out_acc.lock().map(|g| g.clone()).unwrap_or_default(),

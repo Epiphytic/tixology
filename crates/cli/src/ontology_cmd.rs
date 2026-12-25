@@ -156,7 +156,8 @@ impl OntologyCommand {
             }
             Self::Digest { repo, family } => {
                 let snap = sync::read_worktree_snapshot(repo, family).map_err(map_err)?;
-                let manifest = sync::compute_source_manifest(&snap).map_err(map_err)?;
+                let manifest =
+                    sync::compute_source_manifest_for_family(family, &snap).map_err(map_err)?;
                 let val = serde_json::to_value(manifest)
                     .map_err(|_| (1, "serialization failed".to_owned()))?;
                 print_json(&val)

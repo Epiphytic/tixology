@@ -324,8 +324,11 @@ impl CiOpsCommand {
                 BridgeCmd::Conformance => {
                     let mut reports = Vec::new();
 
-                    let mut gh = GithubEventsBridge::new().map_err(|e| (1, e.to_string()))?;
-                    let gh_payload = json!({
+                    let gh_secret = b"0123456789abcdef0123456789abcdef".to_vec();
+                    let mut gh = GithubEventsBridge::new()
+                        .map_err(|e| (1, e.to_string()))?
+                        .with_webhook_secret(gh_secret.clone());
+                    let gh_event = json!({
                         "target": {
                             "pr": 1,
                             "repository_id": 42,
@@ -340,6 +343,15 @@ impl CiOpsCommand {
                             "base": { "sha": "a".repeat(40), "repo": { "id": 42, "full_name": "Epiphytic/tixology" } },
                         }
                     });
+                    let raw_body = serde_json::to_string(&gh_event).unwrap();
+                    let sig = format!(
+                        "sha256={}",
+                        tixology_ci_ops::process::hmac_sha256_hex(&gh_secret, raw_body.as_bytes())
+                    );
+                    let gh_payload = json!({
+                        "raw_body": raw_body,
+                        "signature": sig,
+                    });
                     let gh_fix = make_conformance_fixture(
                         &gh,
                         "webhook_secret_ref",
@@ -350,15 +362,92 @@ impl CiOpsCommand {
                     assert_conformance_passed(&gh_rep).map_err(|e| (1, e.to_string()))?;
                     reports.push(gh_rep);
 
-                    let mut bd = BeadsSyncBridge::new().map_err(|e| (1, e.to_string()))?;
+                    struct InMemoryBeadsBackend {
+                        export: Value,
+                        statuses: BTreeMap<String, Value>,
+                        issues: BTreeMap<String, Value>,
+                    }
+                    impl beads_sync::BeadsBackend for InMemoryBeadsBackend {
+                        fn tix(
+                            &mut self,
+                            args: &[String],
+                            _body: Option<&Value>,
+                        ) -> tixology_ci_ops::CiResult<Value> {
+                            match args.first().map(String::as_str) {
+                                Some("export") => Ok(self.export.clone()),
+                                Some("status") => {
+                                    let task = args.get(2).map(String::as_str).unwrap_or("");
+                                    self.statuses.get(task).cloned().ok_or_else(|| {
+                                        tixology_ci_ops::CiOpsError::new(
+                                            "not_found",
+                                            "task missing",
+                                        )
+                                    })
+                                }
+                                _ => Err(tixology_ci_ops::CiOpsError::new(
+                                    "invalid_input",
+                                    "unsupported tix op",
+                                )),
+                            }
+                        }
+                        fn bd(&mut self, args: &[String]) -> tixology_ci_ops::CiResult<Value> {
+                            match args.first().map(String::as_str) {
+                                Some("list") | Some("show") => {
+                                    Ok(Value::Array(self.issues.values().cloned().collect()))
+                                }
+                                Some("create") => {
+                                    let mut id = String::new();
+                                    let mut title = String::new();
+                                    let mut ext = String::new();
+                                    for a in &args[1..] {
+                                        if let Some(v) = a.strip_prefix("--id=") {
+                                            id = v.to_owned();
+                                        } else if let Some(v) = a.strip_prefix("--title=") {
+                                            title = v.to_owned();
+                                        } else if let Some(v) = a.strip_prefix("--external-ref=") {
+                                            ext = v.to_owned();
+                                        }
+                                    }
+                                    let row = json!({
+                                        "id": id,
+                                        "title": title,
+                                        "status": "open",
+                                        "external_ref": ext,
+                                    });
+                                    self.issues.insert(id, row.clone());
+                                    Ok(row)
+                                }
+                                Some("update") => Ok(json!({ "updated": true })),
+                                _ => Err(tixology_ci_ops::CiOpsError::new(
+                                    "invalid_input",
+                                    "unsupported bd op",
+                                )),
+                            }
+                        }
+                    }
+
                     let bd_origin = "https://tix.dev.epiphytic.org";
                     let bd_project = "tixology";
                     let bd_task = "conf-t1";
-                    let bd_identity = beads_sync::beads_digest(
-                        b"tixology:mirror:beads:v1\0",
-                        &[bd_origin, bd_project, bd_task],
+                    let mut statuses = BTreeMap::new();
+                    statuses.insert(
+                        bd_task.to_owned(),
+                        json!({ "id": bd_task, "path": "/task/conf/conf-t1/", "status": "open" }),
                     );
-                    let bd_issue_id = format!("tix-{}", &bd_identity[..32]);
+                    let bd_backend = InMemoryBeadsBackend {
+                        export: json!({
+                            "@graph": [{
+                                "urn:tixology:vocab:id": [bd_task],
+                                "urn:tixology:vocab:path": ["/task/conf/conf-t1/"],
+                                "urn:tixology:vocab:title": ["Conf task"],
+                            }]
+                        }),
+                        statuses,
+                        issues: BTreeMap::new(),
+                    };
+                    let mut bd = BeadsSyncBridge::new()
+                        .map_err(|e| (1, e.to_string()))?
+                        .with_backend(Box::new(bd_backend));
                     let bd_payload = json!({
                         "config": {
                             "origin": bd_origin,
@@ -367,23 +456,7 @@ impl CiOpsCommand {
                             "tracker": "/tmp/tracker",
                             "prefix": "tix",
                         },
-                        "check_only": true,
-                        "export": {
-                            "@graph": [{
-                                "urn:tixology:vocab:id": [bd_task],
-                                "urn:tixology:vocab:path": ["/task/conf/conf-t1/"],
-                                "urn:tixology:vocab:title": ["Conf task"],
-                            }]
-                        },
-                        "statuses": {
-                            "conf-t1": { "id": bd_task, "path": "/task/conf/conf-t1/", "status": "open" }
-                        },
-                        "issues": [{
-                            "id": bd_issue_id,
-                            "title": "Conf task",
-                            "status": "open",
-                            "external_ref": format!("tixology:{bd_identity}"),
-                        }]
+                        "check_only": false,
                     });
                     let bd_fix = make_conformance_fixture(
                         &bd,

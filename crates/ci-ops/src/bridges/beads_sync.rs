@@ -421,16 +421,24 @@ pub fn poll_with_backends(
     }))
 }
 
+/// Abstract backend pair for `BeadsSyncBridge::ingest` so no fake callbacks exist.
+pub trait BeadsBackend: Send + Sync {
+    fn tix(&mut self, args: &[String], body: Option<&Value>) -> CiResult<Value>;
+    fn bd(&mut self, args: &[String]) -> CiResult<Value>;
+}
+
 pub struct BeadsSyncBridge {
     manifest: PluginManifest,
     schema: Value,
     state: Mutex<BridgeLifecycleState>,
+    backend: Option<Box<dyn BeadsBackend>>,
 }
 
 impl std::fmt::Debug for BeadsSyncBridge {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("BeadsSyncBridge")
             .field("id", &self.manifest.id)
+            .field("has_backend", &self.backend.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -442,7 +450,13 @@ impl BeadsSyncBridge {
             manifest,
             schema,
             state: Mutex::new(BridgeLifecycleState::default()),
+            backend: None,
         })
+    }
+
+    pub fn with_backend(mut self, backend: Box<dyn BeadsBackend>) -> Self {
+        self.backend = Some(backend);
+        self
     }
 
     fn lock_state(&self) -> Result<std::sync::MutexGuard<'_, BridgeLifecycleState>, PluginError> {
@@ -489,9 +503,11 @@ impl TixPlugin for BeadsSyncBridge {
 
 impl BridgePlugin for BeadsSyncBridge {
     fn ingest(&mut self, event: &BridgeEnvelope) -> Result<BridgeDisposition, PluginError> {
-        let mut st = self.lock_state()?;
-        if let Some(dup) = st.guard_ingest(event)? {
-            return Ok(dup);
+        {
+            let mut st = self.lock_state()?;
+            if let Some(dup) = st.guard_ingest(event)? {
+                return Ok(dup);
+            }
         }
         let res = (|| -> Result<usize, PluginError> {
             let obj = event.payload.as_object().ok_or_else(|| {
@@ -515,48 +531,23 @@ impl BridgePlugin for BeadsSyncBridge {
                     "invalid beads-sync config",
                 )
             })?;
-            let export = obj.get("export").cloned().ok_or_else(|| {
-                PluginError::new(
-                    PluginErrorKind::InvalidConfig,
-                    "missing_beads_export",
-                    "beads-sync payload requires export snapshot",
-                )
-            })?;
-            let statuses = obj
-                .get("statuses")
-                .and_then(Value::as_object)
-                .cloned()
-                .unwrap_or_default();
-            let issues = obj
-                .get("issues")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
             let check_only = obj
                 .get("check_only")
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
+            let Some(backend) = self.backend.as_deref_mut() else {
+                return Err(PluginError::new(
+                    PluginErrorKind::Lifecycle,
+                    "unsupported",
+                    "beads-sync ingest requires an injected real tix/bd backend",
+                ));
+            };
+            let backend_cell = std::cell::RefCell::new(backend);
             let report = poll_with_backends(
                 &cfg,
                 check_only,
-                |args, _| {
-                    if args.first().map(String::as_str) == Some("export") {
-                        Ok(export.clone())
-                    } else if args.first().map(String::as_str) == Some("status") {
-                        let task = args.get(2).map(String::as_str).unwrap_or("");
-                        statuses
-                            .get(task)
-                            .cloned()
-                            .ok_or_else(|| CiOpsError::new("not_found", "task status missing"))
-                    } else {
-                        Err(CiOpsError::new("invalid_input", "unsupported tix call"))
-                    }
-                },
-                |args| match args.first().map(String::as_str) {
-                    Some("list") | Some("show") => Ok(Value::Array(issues.clone())),
-                    Some("create") | Some("update") => Ok(json!({ "ok": true })),
-                    _ => Err(CiOpsError::new("invalid_input", "unsupported bd call")),
-                },
+                |args, body| backend_cell.borrow_mut().tix(args, body),
+                |args| backend_cell.borrow_mut().bd(args),
             )
             .map_err(|e| PluginError::new(PluginErrorKind::InvalidConfig, e.code, e.message))?;
             if report.get("failed").and_then(Value::as_u64).unwrap_or(0) > 0 {
@@ -566,15 +557,15 @@ impl BridgePlugin for BeadsSyncBridge {
                     "one or more beads-sync items failed reconciliation",
                 ));
             }
-            let applied = (report["updated"].as_u64().unwrap_or(0)
-                + report["pending"].as_u64().unwrap_or(0)
-                + report["current"].as_u64().unwrap_or(0)) as usize;
-            Ok(applied)
+            // Count ONLY confirmed mutations applied to the tracker (0 when already current / check_only).
+            Ok(report["updated"].as_u64().unwrap_or(0) as usize)
         })();
         let effects = match res {
             Ok(n) => n,
             Err(err) => {
-                st.abort_ingest();
+                if let Ok(mut st) = self.lock_state() {
+                    st.abort_ingest();
+                }
                 return Err(err);
             }
         };
@@ -585,6 +576,7 @@ impl BridgePlugin for BeadsSyncBridge {
             )
             .as_bytes(),
         );
+        let mut st = self.lock_state()?;
         Ok(st.record_accepted(event, cp, effects))
     }
 
