@@ -354,11 +354,13 @@ tx:rustCliPlatformArchitecture a tx:Capability ;
 
 tx:centralConfigurationSchema a tx:Capability ;
     rdfs:label "Central configuration schema, precedence merge, and shared WASM validator" ;
-    rdfs:comment "Layer 1 crate crates/config-core governs agent counts, arguments, orchestrators, placement, cloud connections, GCP projects, sandbox profiles, listener settings, plugins, pool capacity, and .tixology/code-search.json compatibility. External Draft 2020-12 schemas live under schemas/central-config/v1/, schemas/harness-mappings/v1/ (agy, claude, codex, opencode), and schemas/profiles/v1/. Merge precedence runs schema default < .tixology/config.toml < 0600 host overlay (~/.config/tixology/config.toml) < CLI flag with leaf-path provenance, strict unknown-field and duplicate-key rejection, secret:// reference hygiene, fail-closed local placement admission, and canonical SHA-256 projection. Shared 64 KiB JSON envelopes compile with default = [] for wasm32-unknown-unknown in crates/dashboard-web (platform feature) and natively in crates/cli (tix config)." ;
+    rdfs:comment "Layer 1 crate crates/config-core (default = []) governs agent counts, arguments, orchestrators, placement, cloud connections, GCP projects, sandbox profiles, listener settings, plugins, pool capacity, and .tixology/code-search.json compatibility. External Draft 2020-12 schemas live under schemas/central-config/v1/, schemas/harness-mappings/v1/ (agy, claude, codex, opencode), and schemas/profiles/v1/. Merge precedence runs schema default < .tixology/config.toml < 0600 host overlay (~/.config/tixology/config.toml) < CLI flag with leaf-path provenance, required schema_version in repository config (missing_schema_version), strict unknown-field and duplicate-key rejection, fail-closed local placement admission, and canonical SHA-256 projection. Error redaction and secret hygiene use sanitize_serde_error with rfind(\", expected \") to avoid echoing raw input values, plus boundary-aware token-prefix, URL userinfo, sensitive-key, flag/assignment, split-array flag (check_secret_hygiene_args), and *_ref secret:// validation. Native loading (--features native) uses bounded O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC reads, enforces regular-file/owner/0600 checks on host overlays, and fails closed on non-NotFound optional overlay errors. Preset and cloud/sandbox profile resolution checks both inline config entries and external runtime-profiles.json; single-file WASM validation downgrades unresolved preset/cloud/sandbox references to warnings when external profiles are absent, while CLI validation without schemas/ rejects unresolved presets as errors when inline agents.presets is non-empty (warnings otherwise). Shared JSON envelopes enforce <= 64 KiB (MAX_WASM_PAYLOAD_BYTES) and cap error diagnostics at MAX_WASM_DIAGNOSTICS = 64 with diagnostics_truncated warning and UTF-8-safe message fallback, compiled for wasm32-unknown-unknown in crates/dashboard-web (platform feature) and natively in crates/cli (tix config). Makefile runs crates/config-core unit and --features native tests/clippy plus wasm32-unknown-unknown checks for crates/config-core and crates/dashboard-web (--no-default-features --features platform)." ;
     tx:partOf tx:rustCliPlatformArchitecture ;
     rdfs:seeAlso tx:cli,
         tx:portableDashboardBrowserClient ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/error.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/parse.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/model.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/validate.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/merge.rs>,
@@ -373,7 +375,8 @@ tx:centralConfigurationSchema a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/schemas/central-config/v1/schema.json>,
         <https://github.com/Epiphytic/tixology/blob/main/schemas/harness-mappings/v1/schema.json>,
         <https://github.com/Epiphytic/tixology/blob/main/schemas/profiles/v1/schema.json>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/configuration.md> ;
+        <https://github.com/Epiphytic/tixology/blob/main/docs/configuration.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/tests/config_validation.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/tests/parity.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_ci_qualification.py>,
