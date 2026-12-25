@@ -4,7 +4,7 @@
   "task_id": "plan-4cd6aca7e14b79220e0e013de0cb09503f1815f5dc6a832155ba3784e9c6d626",
   "summary": {
     "total_files": 172,
-    "total_lines": 51316,
+    "total_lines": 51349,
     "by_classification": {
       "modular-rust-crate": 117,
       "test-only-harness": 49,
@@ -1357,7 +1357,7 @@
     {
       "path": "docs/ci-migration/test_event.py",
       "directory_group": "docs/ci-migration",
-      "lines": 536,
+      "lines": 546,
       "classification": "test-only-harness",
       "target": "crates/ci-ops tests (retained pending full Rust parity)",
       "owner_task": "RCP-11",
@@ -1379,7 +1379,7 @@
     {
       "path": "docs/ci-migration/test_prepare_preview.py",
       "directory_group": "docs/ci-migration",
-      "lines": 1752,
+      "lines": 1775,
       "classification": "test-only-harness",
       "target": "crates/ci-ops tests (retained pending full Rust parity)",
       "owner_task": "RCP-11",
