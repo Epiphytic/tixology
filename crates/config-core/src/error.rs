@@ -109,31 +109,31 @@ pub fn sanitize_serde_error(err: &serde_json::Error) -> String {
         return format!("duplicate field {rest}");
     }
     if msg.starts_with("unknown field ") {
-        if let Some(idx) = msg.find(", expected ") {
+        if let Some(idx) = msg.rfind(", expected ") {
             return format!("unknown field (expected {})", &msg[idx + 11..]);
         }
         return "unknown field".to_owned();
     }
     if msg.starts_with("unknown variant ") {
-        if let Some(idx) = msg.find(", expected ") {
+        if let Some(idx) = msg.rfind(", expected ") {
             return format!("unknown variant (expected {})", &msg[idx + 11..]);
         }
         return "unknown variant".to_owned();
     }
     if msg.starts_with("invalid type:") {
-        if let Some(idx) = msg.find(", expected ") {
+        if let Some(idx) = msg.rfind(", expected ") {
             return format!("invalid value type (expected {})", &msg[idx + 11..]);
         }
         return "invalid value type".to_owned();
     }
     if msg.starts_with("invalid value:") {
-        if let Some(idx) = msg.find(", expected ") {
+        if let Some(idx) = msg.rfind(", expected ") {
             return format!("invalid value (expected {})", &msg[idx + 11..]);
         }
         return "invalid value".to_owned();
     }
     if msg.starts_with("invalid length ") {
-        if let Some(idx) = msg.find(", expected ") {
+        if let Some(idx) = msg.rfind(", expected ") {
             return format!("invalid length (expected {})", &msg[idx + 11..]);
         }
         return "invalid length".to_owned();

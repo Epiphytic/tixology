@@ -190,6 +190,19 @@ fn validate_with_optional_externals(
                 effective_schemas_dir.display()
             ),
         ));
+    } else {
+        let mut ext_diags = validate_config_with_externals(&resolved.config, None, &[]);
+        if has_errors(&ext_diags) {
+            resolved.diagnostics.append(&mut ext_diags);
+            resolved.diagnostics.sort();
+            return Err(ConfigError::with_diagnostics(
+                "validation_error",
+                "central configuration failed preset/profile validation",
+                resolved.diagnostics,
+            ));
+        }
+        resolved.diagnostics.append(&mut ext_diags);
+        resolved.diagnostics.sort();
     }
 
     Ok(project_resolved_config(&resolved))
@@ -530,5 +543,30 @@ mod tests {
                 .contains("profiles/v1")
         );
         assert!(schema_by_kind("unknown").is_err());
+    }
+
+    #[test]
+    fn cli_without_schemas_dir_rejects_unknown_inline_preset() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg_path = tmp.path().join("config.toml");
+        let base = include_str!("../../../.tixology/config.toml");
+        let with_typo = format!(
+            "{base}\n[agents.presets.good]\nharness = \"codex\"\nmodel = \"gpt-5\"\n[agents.profiles.worker]\nharness = \"codex\"\nmodel = \"gpt-5\"\norchestrator = \"local\"\nplacement = \"local\"\npreset = \"typo\"\n"
+        );
+        std::fs::write(&cfg_path, with_typo).unwrap();
+
+        let err = validate_with_optional_externals(
+            tmp.path(),
+            Some(&cfg_path),
+            None,
+            true,
+            None,
+            &CliOverrides::default(),
+        )
+        .unwrap_err();
+        assert!(
+            err.diagnostics.iter().any(|d| d.code == "unknown_preset"),
+            "expected unknown_preset diagnostic, got {err:?}"
+        );
     }
 }

@@ -163,3 +163,21 @@ fn wasm_error_output_capped_at_64_kib() {
         "expected diagnostics_truncated entry"
     );
 }
+
+#[test]
+fn wasm_validate_emits_warning_for_unresolved_preset_without_externals() {
+    let base = include_str!("../../../.tixology/config.toml");
+    let toml = format!(
+        "{base}\n[agents.profiles.worker]\nharness = \"codex\"\nmodel = \"gpt-5\"\norchestrator = \"local\"\nplacement = \"local\"\npreset = \"typo\"\n"
+    );
+    let out = validate_central_config_json(&toml);
+    let parsed: Value = serde_json::from_str(&out).expect("output must be valid JSON");
+    assert_eq!(parsed["ok"], true, "{out}");
+    let diags = parsed["diagnostics"].as_array().expect("diagnostics array");
+    assert!(
+        diags
+            .iter()
+            .any(|d| d["code"] == "unknown_preset" && d["severity"] == "warning"),
+        "expected warning-level unknown_preset diagnostic, got: {diags:?}"
+    );
+}

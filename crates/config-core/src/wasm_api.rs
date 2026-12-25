@@ -158,7 +158,21 @@ pub fn validate_central_config_json(toml_input: &str) -> String {
         return err_json(&err);
     }
     match resolve_central_config(Some(toml_input), None, &CliOverrides::default()) {
-        Ok(resolved) => {
+        Ok(mut resolved) => {
+            // Single-file WASM validation has no external runtime-profiles.json,
+            // so emit unresolved preset/profile references as warnings rather than false errors.
+            let mut ext_diags = crate::validate_config_with_externals(&resolved.config, None, &[]);
+            for diag in &mut ext_diags {
+                if matches!(
+                    diag.code.as_str(),
+                    "unknown_preset" | "unknown_cloud_profile" | "unknown_sandbox_profile"
+                ) && diag.severity == crate::DiagnosticSeverity::Error
+                {
+                    diag.severity = crate::DiagnosticSeverity::Warning;
+                }
+            }
+            resolved.diagnostics.append(&mut ext_diags);
+            resolved.diagnostics.sort();
             let projection = project_resolved_config(&resolved);
             ok_json(&projection, &resolved.diagnostics)
         }

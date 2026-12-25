@@ -384,7 +384,12 @@ fn check_secret_hygiene_value_inner(
             }
         }
         Value::Array(items) => {
+            let mut skip_next = false;
             for (idx, item) in items.iter().enumerate() {
+                if skip_next {
+                    skip_next = false;
+                    continue;
+                }
                 check_secret_hygiene_value_inner(
                     &format!("{path}[{idx}]"),
                     item,
@@ -392,6 +397,20 @@ fn check_secret_hygiene_value_inner(
                     in_sensitive,
                     out,
                 );
+                if let Value::String(flag) = item
+                    && flag.starts_with('-')
+                    && !flag.contains('=')
+                    && is_sensitive_key_name(flag)
+                    && let Some(Value::String(next)) = items.get(idx + 1)
+                    && !validate_secret_ref(next)
+                {
+                    out.push(ConfigDiagnostic::error(
+                        "inline_secret_forbidden",
+                        format!("{path}[{}]", idx + 1),
+                        INLINE_SECRET_ERR_MSG,
+                    ));
+                    skip_next = true;
+                }
             }
         }
         Value::Object(map) => {

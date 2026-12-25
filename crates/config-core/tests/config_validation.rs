@@ -350,6 +350,8 @@ fn no_secret_echo_in_any_error_envelope() {
         "schema_version = \"sk-REALSECRET\"\n",
         "schema_version = 1\n\"hunter2-REALSECRET\" = 1\n",
         "schema_version = 1\n[agents]\ndefault_count = \"hunter2-REALSECRET\"\n",
+        "schema_version = 1\n[agents]\ndefault_count = \"x, expected hunter2-REALSECRET\"\n",
+        "schema_version = 1\n\"x, expected sk-REALSECRET\" = 1\n",
         "schema_version = 1\n[clouds.gcp]\nenabled = false\nproject_id = \"placeholder-project\"\nregion = \"us-central1\"\nsecret_ref = \"hunter2-REALSECRET\"\n",
         "schema_version = 1\n[clouds.cloudflare]\nenabled = true\naccount_ref = \"sk-REALSECRET\"\n",
         "schema_version = 1\n[listeners.review]\nenabled = true\nharness = \"claude\"\nmode = \"auto\"\nplacement = \"local\"\nsigner_ref = \"secret://roles/reviewer\"\nargs = [\"--password=hunter2-REALSECRET\", \"ghp_REALSECRET\"]\n",
@@ -536,6 +538,20 @@ fn secret_detector_boundaries_prefixes_userinfo_sensitive_keys_and_refs() {
             diags.iter().any(|d| d.code == "inline_secret_forbidden"),
             "expected rejection for args {:?}, got {diags:?}",
             cfg.listeners.review.args
+        );
+    }
+
+    // Split flag/value secrets inside plugin settings arrays must be rejected.
+    {
+        let mut cfg = CentralConfig::default();
+        cfg.plugins.settings.entry("x".into()).or_default().insert(
+            "args".into(),
+            serde_json::json!(["--password", "hunter2SECRET"]),
+        );
+        let diags = validate_central_config(&cfg);
+        assert!(
+            diags.iter().any(|d| d.code == "inline_secret_forbidden"),
+            "expected inline_secret_forbidden for plugin settings split flag/value, got {diags:?}"
         );
     }
 
