@@ -708,6 +708,7 @@ tx:unifiedReviewListener a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/main/.tixology/config.toml> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/checks/tests.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-devcontainer/tests/conformance.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/review_listener.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_rcp13_review_listener_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_ci_qualification.py>,
