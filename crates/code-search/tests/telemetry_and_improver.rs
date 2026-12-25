@@ -254,6 +254,25 @@ fn sanitize_query_and_path_block_all_b1_secret_and_private_path_vectors() {
         ("password：hunter2pass", "hunter2pass"),
         ("password=[REDACTED_SECRET]&hunter2pass", "hunter2pass"),
         ("password=[REDACTED_SECRET];hunter2pass", "hunter2pass"),
+        // Claude v5 regressions & escaped-separator token/path vectors:
+        ("\\token=hunter2pass", "hunter2pass"),
+        ("C:\\cfg\\token=hunter2pass", "hunter2pass"),
+        ("\\\\token=hunter2pass", "hunter2pass"),
+        ("x-bearer hunter2pass", "hunter2pass"),
+        ("auth.bearer hunter2pass", "hunter2pass"),
+        (
+            "{\"log\":\"A=1\\nghp_abcdefghijklmnopqrstuvwxyz0123456789\"}",
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        ),
+        (
+            "{\"log\":\"x\\nAKIAIOSFODNN7EXAMPLE\"}",
+            "AKIAIOSFODNN7EXAMPLE",
+        ),
+        (
+            "{\"log\":\"x\\neyJhbGciOi.eyJzdWIiOi.SflKxwRJSM\"}",
+            "eyJhbGciOi.eyJzdWIiOi.SflKxwRJSM",
+        ),
+        ("{\"p\":\"x\\n/etc/secretfile\"}", "/etc/secretfile"),
     ];
     for (raw, forbidden) in secret_cases {
         let out = sanitize_query(raw);

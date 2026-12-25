@@ -1088,6 +1088,18 @@ fn parse_secret_delimiter(delim_slice: &str, key_str: &str) -> (Option<usize>, b
     (None, false)
 }
 
+fn is_escape_separator(s: &str, at: usize) -> bool {
+    let b = s.as_bytes();
+    if b[at] != b'\\' || !matches!(b.get(at + 1), Some(b'n' | b'r' | b't' | b'0')) {
+        return false;
+    }
+    let rest = &s[at + 1..];
+    let end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.')))
+        .unwrap_or(rest.len());
+    !is_secret_key_name_raw(&rest[..end])
+}
+
 fn scrub_key_values_and_auth(input: &str, allow_url_markers: bool) -> Result<(String, bool), ()> {
     let mut out = String::with_capacity(input.len());
     let changed = false;
@@ -1102,11 +1114,8 @@ fn scrub_key_values_and_auth(input: &str, allow_url_markers: bool) -> Result<(St
             continue;
         }
 
-        // Treat literal `\n`, `\r`, `\t`, `\0` escapes as separators so keys after them are matched cleanly.
-        if bytes[i] == b'\\'
-            && i + 1 < bytes.len()
-            && matches!(bytes[i + 1], b'n' | b'r' | b't' | b'0')
-        {
+        // Treat literal `\n`, `\r`, `\t`, `\0` escapes as separators unless followed by a secret key like `\token=`.
+        if is_escape_separator(input, i) {
             out.push_str(&input[i..i + 2]);
             i += 2;
             continue;
@@ -1116,10 +1125,7 @@ fn scrub_key_values_and_auth(input: &str, allow_url_markers: bool) -> Result<(St
         if is_key_boundary_before(input, i) {
             let mut key_pos = i;
             while key_pos < bytes.len() && is_key_wrapper_byte(bytes[key_pos]) {
-                if bytes[key_pos] == b'\\'
-                    && key_pos + 1 < bytes.len()
-                    && matches!(bytes[key_pos + 1], b'n' | b'r' | b't' | b'0')
-                {
+                if is_escape_separator(input, key_pos) {
                     break;
                 }
                 key_pos += 1;
@@ -1143,15 +1149,14 @@ fn scrub_key_values_and_auth(input: &str, allow_url_markers: bool) -> Result<(St
                 let key_str = &input[key_start..key_end];
                 let mut after_key = key_end;
                 while after_key < bytes.len() && is_key_wrapper_byte(bytes[after_key]) {
-                    if bytes[after_key] == b'\\'
-                        && after_key + 1 < bytes.len()
-                        && matches!(bytes[after_key + 1], b'n' | b'r' | b't' | b'0')
-                    {
+                    if is_escape_separator(input, after_key) {
                         break;
                     }
                     after_key += 1;
                 }
-                if key_str.eq_ignore_ascii_case("bearer")
+                if split_key_words(key_str)
+                    .last()
+                    .is_some_and(|w| w == "bearer")
                     && let Some(ws_len) = input[after_key..]
                         .find(|c: char| !c.is_whitespace())
                         .filter(|&n| n > 0)
@@ -1257,7 +1262,7 @@ fn is_token_span_char(b: u8) -> bool {
 /// If a secret token starts at `start` (which must be at a non-alphanumeric boundary),
 /// return the exclusive end byte offset of the token span.
 fn match_token_span(s: &str, start: usize) -> Option<usize> {
-    if !is_non_alnum_boundary_before(s, start) {
+    if !is_key_boundary_before(s, start) {
         return None;
     }
     let slice = &s[start..];
@@ -1349,7 +1354,7 @@ fn scrub_token_spans(input: &str) -> (String, bool) {
 }
 
 fn match_private_path_span(s: &str, start: usize) -> Option<usize> {
-    if !is_non_alnum_boundary_before(s, start) {
+    if !is_key_boundary_before(s, start) {
         return None;
     }
     let slice = &s[start..];
