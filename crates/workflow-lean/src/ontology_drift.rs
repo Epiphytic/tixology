@@ -14,14 +14,26 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tixology_config_core::{
-    CENTRAL_CONFIG_SCHEMA_JSON, CliOverrides, resolve_central_config, validate_central_config,
-    validate_config_with_externals, validate_harness_mapping_json, validate_runtime_profiles_json,
+    CliOverrides,
+    native::{
+        check_optional_relative_member, read_bounded_relative_file,
+        read_bounded_relative_file_with_limit,
+    },
+    parse::{parse_json_unique, parse_toml_to_value},
+    resolve_central_config,
+    schema_contract::{
+        CENTRAL_CONFIG_CONSTS, CENTRAL_CONFIG_ENUMS, CENTRAL_CONFIG_OBJECTS, SchemaEnumContract,
+        SchemaObjectContract,
+    },
+    validate_central_config, validate_config_with_externals, validate_harness_mapping_json,
+    validate_runtime_profiles_json,
 };
 use tixology_plugin_sdk::{
-    PLUGIN_MANIFEST_SCHEMA_JSON,
     manifest::{PluginKind as SdkPluginKind, parse_manifest_toml},
     native::load_registry_from_dir,
-    validate::is_safe_relative_path,
+    schema_contract::{PLUGIN_MANIFEST_CONSTS, PLUGIN_MANIFEST_ENUMS, PLUGIN_MANIFEST_OBJECTS},
+    schema_subset::validate_plugin_schema,
+    validate::{VALID_CONFIG_ROOTS, is_safe_relative_path},
 };
 
 const NS: &str = "urn:tixology:repo:";
@@ -29,7 +41,12 @@ const BLOB: &str = "https://github.com/Epiphytic/tixology/blob/main/";
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const OWL_IMPORTS: &str = "http://www.w3.org/2002/07/owl#imports";
 const STATEMENT_BUDGET_LIMIT: usize = 20_480;
-const GENERATOR_VERSION: u32 = 1;
+const GENERATOR_VERSION: u32 = 2;
+const MAX_SOURCE_TEXT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_WALK_DEPTH: usize = 16;
+const MAX_WALK_FILES: usize = 2048;
+const TEMPLATE_PLACEHOLDER_CRATE: &str = "tixology-plugin-example";
+const TEMPLATE_PLACEHOLDER_SYMBOL: &str = "register_plugin";
 const DRIFT_MODEL_LEAN: &[u8] = include_bytes!("../lean/OntologyDrift.lean");
 const DRIFT_PROOF_LEAN: &[u8] = include_bytes!("../lean/OntologyDriftProof.lean");
 const TOOLCHAIN: &str = include_str!("../lean/lean-toolchain");
@@ -133,8 +150,11 @@ pub struct CapabilityEntry {
 pub struct PluginEntry {
     pub id: String,
     pub kind: PluginKind,
+    pub kind_valid: bool,
     pub is_template: bool,
     pub manifest_valid: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub manifest_error: Option<String>,
     pub registered_in_rust: bool,
     pub config_section: String,
     pub config_section_segments: Vec<String>,
@@ -149,6 +169,7 @@ pub struct PluginEntry {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HookManifestEntry {
+    pub manifest_path: String,
     pub event_name: String,
     pub has_scripts: bool,
     pub all_scripts_exist: bool,
@@ -157,6 +178,7 @@ pub struct HookManifestEntry {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HarnessMappingEntry {
     pub harness_id: String,
+    pub hook_manifest_path: String,
     pub valid: bool,
     pub events: Vec<String>,
 }
@@ -203,6 +225,7 @@ struct DriftManifest {
     generator_version: u32,
     lean_toolchain: String,
     policy: DriftPolicy,
+    input_hashes: BTreeMap<String, String>,
     snapshot_ir_sha256: String,
     generated_lean_sha256: String,
     model_lean_sha256: String,
@@ -240,13 +263,16 @@ pub fn render_bundle(repo_root: &Path, policy: DriftPolicy) -> io::Result<DriftB
         ))
     })?;
 
-    let (schemas, enabled_plugins, mut warnings) = load_schema_registry(&root)?;
-    let (hooks, hook_symbols) = load_hooks(&root)?;
-    let harness_mappings = load_harness_mappings(&root)?;
-    let agent_turn_skills = load_agent_turn_skills(&root)?;
-    let code_links_raw = load_code_links(&root)?;
-    let crate_names = scan_crate_names(&root);
-    let (plugins, plugin_symbols, mut plugin_warnings) = load_plugins(&root, policy, &crate_names)?;
+    let mut input_hashes = BTreeMap::new();
+    let (schemas, enabled_plugins, mut warnings) = load_schema_registry(&root, &mut input_hashes)?;
+    let (hooks, hook_symbols, mut hook_warnings) = load_hooks(&root, &mut input_hashes)?;
+    warnings.append(&mut hook_warnings);
+    let harness_mappings = load_harness_mappings(&root, &mut input_hashes)?;
+    let agent_turn_skills = load_agent_turn_skills(&root, &mut input_hashes)?;
+    let code_links_raw = load_code_links(&root, &mut input_hashes)?;
+    let crate_names = scan_crate_names(&root)?;
+    let (plugins, plugin_symbols, mut plugin_warnings) =
+        load_plugins(&root, policy, &crate_names, &mut input_hashes)?;
     warnings.append(&mut plugin_warnings);
 
     let plugin_ontology_caps: BTreeSet<String> = plugins
@@ -263,6 +289,7 @@ pub fn render_bundle(repo_root: &Path, policy: DriftPolicy) -> io::Result<DriftB
         &crate_names,
         &plugin_ontology_caps,
         &code_link_caps,
+        &mut input_hashes,
     )?;
 
     let mut needed_crates: BTreeSet<String> = BTreeSet::new();
@@ -275,7 +302,8 @@ pub fn render_bundle(repo_root: &Path, policy: DriftPolicy) -> io::Result<DriftB
             }
         }
     }
-    let rust_module_symbols = scan_rust_module_symbols(&root, &crate_names, &needed_crates);
+    let rust_module_symbols =
+        scan_rust_module_symbols(&root, &crate_names, &needed_crates, &mut input_hashes)?;
 
     let mut registered_symbols: BTreeSet<String> = BTreeSet::new();
     registered_symbols.extend(hook_symbols);
@@ -289,7 +317,13 @@ pub fn render_bundle(repo_root: &Path, policy: DriftPolicy) -> io::Result<DriftB
             .entrypoint_ref
             .strip_prefix("rust_symbol:")
             .and_then(|rest| rest.split_once("::"))
-            && crate_has_pub_symbol(&root, &crate_names, crate_name, symbol_name)
+            && crate_has_pub_symbol(
+                &root,
+                &crate_names,
+                crate_name,
+                symbol_name,
+                &mut input_hashes,
+            )?
         {
             registered_symbols.insert(plugin.entrypoint_ref.clone());
             plugin.entrypoint_registered = true;
@@ -325,10 +359,11 @@ pub fn render_bundle(repo_root: &Path, policy: DriftPolicy) -> io::Result<DriftB
     );
 
     let manifest_obj = DriftManifest {
-        schema_version: 1,
+        schema_version: 2,
         generator_version: GENERATOR_VERSION,
         lean_toolchain: TOOLCHAIN.trim_end().to_owned(),
         policy,
+        input_hashes,
         snapshot_ir_sha256: sha256_hex(snapshot_ir.as_bytes()),
         generated_lean_sha256: sha256_hex(lean.as_bytes()),
         model_lean_sha256: sha256_hex(DRIFT_MODEL_LEAN),
@@ -358,6 +393,36 @@ pub fn render_bundle(repo_root: &Path, policy: DriftPolicy) -> io::Result<DriftB
         diagnostics,
         warnings,
     })
+}
+
+pub fn verify_bundle_dir(bundle: &DriftBundle, bundle_dir: &Path) -> io::Result<()> {
+    let meta = fs::symlink_metadata(bundle_dir).map_err(|err| {
+        io::Error::other(format!(
+            "cannot inspect exported bundle directory '{}': {err}",
+            bundle_dir.display()
+        ))
+    })?;
+    if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
+        return Err(io::Error::other(format!(
+            "exported bundle path '{}' must be a real directory",
+            bundle_dir.display()
+        )));
+    }
+    for (name, expected) in [
+        ("GeneratedDrift.lean", bundle.lean.as_str()),
+        ("drift-manifest.json", bundle.manifest.as_str()),
+    ] {
+        let actual = read_non_symlink_text_capped(bundle_dir, name, MAX_SOURCE_TEXT_BYTES)
+            .map_err(|err| {
+                io::Error::other(format!("exported bundle file '{name}' invalid: {err}"))
+            })?;
+        if actual != expected {
+            return Err(io::Error::other(format!(
+                "exported bundle file '{name}' does not match regenerated ontology drift bundle (tampered or stale)"
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub fn write_bundle(bundle: &DriftBundle, output: &Path) -> io::Result<()> {
@@ -423,7 +488,11 @@ pub fn diagnose_snapshot(policy: &DriftPolicy, snap: &DriftSnapshot) -> Vec<Drif
 
     let registered: BTreeSet<&str> = snap.registered_symbols.iter().map(String::as_str).collect();
     let cap_ids: BTreeSet<&str> = snap.capabilities.iter().map(|c| c.id.as_str()).collect();
-    let hook_events: BTreeSet<&str> = snap.hooks.iter().map(|h| h.event_name.as_str()).collect();
+    let hook_events: BTreeSet<(&str, &str)> = snap
+        .hooks
+        .iter()
+        .map(|h| (h.manifest_path.as_str(), h.event_name.as_str()))
+        .collect();
     let plugin_ids: BTreeSet<&str> = snap
         .plugins
         .iter()
@@ -492,11 +561,11 @@ pub fn diagnose_snapshot(policy: &DriftPolicy, snap: &DriftSnapshot) -> Vec<Drif
 
     for p in &snap.plugins {
         if !p.manifest_valid {
-            out.push(diag(
-                "invalid_plugin_manifest",
-                &p.id,
-                "plugin manifest failed schema or SDK validation",
-            ));
+            let detail = p
+                .manifest_error
+                .as_deref()
+                .unwrap_or("plugin manifest failed schema or SDK validation");
+            out.push(diag("invalid_plugin_manifest", &p.id, detail));
         }
         if !p.registered_in_rust {
             out.push(diag(
@@ -505,12 +574,12 @@ pub fn diagnose_snapshot(policy: &DriftPolicy, snap: &DriftSnapshot) -> Vec<Drif
                 "plugin failed registration in tixology-plugin-sdk PluginRegistry",
             ));
         }
-        if !r.plugin_kinds.contains(&p.kind) {
-            out.push(diag(
-                "unsupported_plugin_kind",
-                &p.id,
-                "plugin kind is not listed in schemas/plugin-manifest/v1/schema.json",
-            ));
+        if !p.kind_valid || !r.plugin_kinds.contains(&p.kind) {
+            let detail = p
+                .manifest_error
+                .as_deref()
+                .unwrap_or("plugin kind is not listed in schemas/plugin-manifest/v1/schema.json");
+            out.push(diag("unsupported_plugin_kind", &p.id, detail));
         }
         if !check_config_section_valid(r, &p.config_section_segments) {
             out.push(diag(
@@ -596,11 +665,14 @@ pub fn diagnose_snapshot(policy: &DriftPolicy, snap: &DriftSnapshot) -> Vec<Drif
             ));
         }
         for ev in &m.events {
-            if !hook_events.contains(ev.as_str()) {
+            if !hook_events.contains(&(m.hook_manifest_path.as_str(), ev.as_str())) {
                 out.push(diag(
                     "unregistered_hook_event",
                     &m.harness_id,
-                    format!("harness mapping event '{ev}' is not registered in hook manifests"),
+                    format!(
+                        "harness mapping event '{ev}' is not registered in '{}'",
+                        m.hook_manifest_path
+                    ),
                 ));
             }
         }
@@ -670,24 +742,35 @@ fn check_plugin_config_key(r: &SchemaRegistry, p: &PluginEntry, key: &[String]) 
     }
 }
 
-fn read_non_symlink_text(root: &Path, rel: &str) -> io::Result<String> {
-    let rel_path = Path::new(rel);
-    for ancestor in rel_path.ancestors() {
-        if ancestor.as_os_str().is_empty() {
-            continue;
-        }
-        let full = root.join(ancestor);
-        let meta =
-            fs::symlink_metadata(&full).map_err(|err| io::Error::other(format!("{rel}: {err}")))?;
-        if meta.file_type().is_symlink() {
-            return Err(io::Error::other(format!("{rel}: symbolic link refused")));
-        }
-    }
-    let full = root.join(rel_path);
-    if !full.is_file() {
-        return Err(io::Error::other(format!("{rel}: expected a regular file")));
-    }
-    fs::read_to_string(full)
+fn record_input_hash(input_hashes: &mut BTreeMap<String, String>, rel: &str, text: &str) {
+    let normalized = rel.replace('\\', "/");
+    input_hashes.insert(normalized, sha256_hex(text.as_bytes()));
+}
+
+fn read_bounded_config_text(
+    root: &Path,
+    rel: &str,
+    input_hashes: &mut BTreeMap<String, String>,
+) -> io::Result<String> {
+    let text = read_bounded_relative_file(root, rel, false)
+        .map_err(|err| io::Error::other(format!("{rel}: {}: {}", err.code, err.message)))?;
+    record_input_hash(input_hashes, rel, &text);
+    Ok(text)
+}
+
+fn read_non_symlink_text_capped(root: &Path, rel: &str, max_bytes: usize) -> io::Result<String> {
+    read_bounded_relative_file_with_limit(root, rel, false, max_bytes)
+        .map_err(|err| io::Error::other(format!("{rel}: {}: {}", err.code, err.message)))
+}
+
+fn read_source_text_hashed(
+    root: &Path,
+    rel: &str,
+    input_hashes: &mut BTreeMap<String, String>,
+) -> io::Result<String> {
+    let text = read_non_symlink_text_capped(root, rel, MAX_SOURCE_TEXT_BYTES)?;
+    record_input_hash(input_hashes, rel, &text);
+    Ok(text)
 }
 
 fn is_non_symlink_regular_file(root: &Path, rel: &str) -> bool {
@@ -725,22 +808,323 @@ fn is_non_symlink_dir(root: &Path, rel: &str) -> bool {
     fs::symlink_metadata(root.join(rel_path)).is_ok_and(|meta| meta.file_type().is_dir())
 }
 
-fn load_schema_registry(root: &Path) -> io::Result<(SchemaRegistry, Vec<String>, Vec<String>)> {
+fn resolve_schema_node<'a>(
+    root: &'a Value,
+    mut node: &'a Value,
+    visited: &mut BTreeSet<String>,
+) -> Option<&'a Value> {
+    let defs = root.get("$defs").and_then(Value::as_object);
+    loop {
+        let Some(ref_str) = node.get("$ref").and_then(Value::as_str) else {
+            return Some(node);
+        };
+        let def_name = ref_str.strip_prefix("#/$defs/")?;
+        if !visited.insert(def_name.to_owned()) {
+            return None;
+        }
+        node = defs?.get(def_name)?;
+    }
+}
+
+fn schema_node_at<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut current = root;
+    if path.is_empty() {
+        let mut visited = BTreeSet::new();
+        return resolve_schema_node(root, current, &mut visited);
+    }
+    for segment in path.split('.') {
+        let mut visited = BTreeSet::new();
+        current = resolve_schema_node(root, current, &mut visited)?;
+        if let Some(def_name) = segment.strip_prefix("$defs/") {
+            current = root.get("$defs")?.get(def_name)?;
+            continue;
+        }
+        if segment == "*" {
+            current = current.get("additionalProperties")?;
+            continue;
+        }
+        if let Some(array_key) = segment.strip_suffix("[]") {
+            let prop = current.get("properties")?.get(array_key)?;
+            let mut v2 = BTreeSet::new();
+            let resolved_prop = resolve_schema_node(root, prop, &mut v2)?;
+            current = resolved_prop.get("items")?;
+            continue;
+        }
+        current = current.get("properties")?.get(segment)?;
+    }
+    let mut visited = BTreeSet::new();
+    resolve_schema_node(root, current, &mut visited)
+}
+
+fn check_object_contract(root: &Value, contract: &SchemaObjectContract) -> bool {
+    let Some(node) = schema_node_at(root, contract.path) else {
+        return false;
+    };
+    let actual_props: BTreeSet<&str> = match node.get("properties").and_then(Value::as_object) {
+        Some(map) => map.keys().map(String::as_str).collect(),
+        None => return false,
+    };
+    let expected_props: BTreeSet<&str> = contract.properties.iter().copied().collect();
+    if actual_props != expected_props {
+        return false;
+    }
+    let actual_req: BTreeSet<&str> = match node.get("required") {
+        Some(Value::Array(arr)) => {
+            let mut set = BTreeSet::new();
+            for item in arr {
+                let Some(s) = item.as_str() else {
+                    return false;
+                };
+                set.insert(s);
+            }
+            set
+        }
+        Some(_) => return false,
+        None => BTreeSet::new(),
+    };
+    let expected_req: BTreeSet<&str> = contract.required.iter().copied().collect();
+    actual_req == expected_req
+}
+
+fn check_enum_contract(root: &Value, contract: &SchemaEnumContract) -> bool {
+    let node = if let Some(def_name) = contract.name.strip_prefix("$defs/") {
+        root.get("$defs").and_then(|d| d.get(def_name))
+    } else {
+        schema_node_at(root, contract.name)
+    };
+    let Some(arr) = node.and_then(|n| n.get("enum")).and_then(Value::as_array) else {
+        return false;
+    };
+    let mut actual = BTreeSet::new();
+    for item in arr {
+        let Some(s) = item.as_str() else {
+            return false;
+        };
+        actual.insert(s);
+    }
+    let expected: BTreeSet<&str> = contract.values.iter().copied().collect();
+    actual == expected
+}
+
+fn check_central_schema_parity(central_json: &Value) -> bool {
+    if central_json
+        .get("additionalProperties")
+        .and_then(Value::as_bool)
+        != Some(false)
+    {
+        return false;
+    }
+    CENTRAL_CONFIG_OBJECTS
+        .iter()
+        .all(|c| check_object_contract(central_json, c))
+        && CENTRAL_CONFIG_ENUMS
+            .iter()
+            .all(|e| check_enum_contract(central_json, e))
+        && CENTRAL_CONFIG_CONSTS.iter().all(|c| {
+            schema_node_at(central_json, c.path)
+                .and_then(|n| n.get("const"))
+                .and_then(Value::as_u64)
+                == Some(c.value)
+        })
+}
+
+fn check_plugin_schema_parity(plugin_json: &Value, manifest_section_prefixes: &[String]) -> bool {
+    if plugin_json
+        .get("additionalProperties")
+        .and_then(Value::as_bool)
+        != Some(false)
+    {
+        return false;
+    }
+    let actual_roots: BTreeSet<&str> = manifest_section_prefixes
+        .iter()
+        .map(String::as_str)
+        .collect();
+    let expected_roots: BTreeSet<&str> = VALID_CONFIG_ROOTS.iter().copied().collect();
+    actual_roots == expected_roots
+        && PLUGIN_MANIFEST_OBJECTS
+            .iter()
+            .all(|c| check_object_contract(plugin_json, c))
+        && PLUGIN_MANIFEST_ENUMS
+            .iter()
+            .all(|e| check_enum_contract(plugin_json, e))
+        && PLUGIN_MANIFEST_CONSTS.iter().all(|c| {
+            schema_node_at(plugin_json, c.path)
+                .and_then(|n| n.get("const"))
+                .and_then(Value::as_u64)
+                == Some(c.value)
+        })
+}
+
+fn json_matches_schema_type(value: &Value, expected: &str) -> bool {
+    match expected {
+        "object" => value.is_object(),
+        "array" => value.is_array(),
+        "string" => value.is_string(),
+        "boolean" => value.is_boolean(),
+        "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
+        "number" => value.is_number(),
+        "null" => value.is_null(),
+        _ => false,
+    }
+}
+
+fn validate_value_against_json_schema(
+    root_schema: &Value,
+    schema: &Value,
+    value: &Value,
+    path: &str,
+    enforce_required: bool,
+    errors: &mut Vec<String>,
+) {
+    let mut visited = BTreeSet::new();
+    let Some(node) = resolve_schema_node(root_schema, schema, &mut visited) else {
+        errors.push(format!("{path}: unresolvable schema reference"));
+        return;
+    };
+    if let Some(const_val) = node.get("const")
+        && value != const_val
+    {
+        errors.push(format!("{path}: value does not match const {const_val}"));
+    }
+    if let Some(enum_vals) = node.get("enum").and_then(Value::as_array)
+        && !enum_vals.contains(value)
+    {
+        errors.push(format!("{path}: value is not in schema enum"));
+    }
+    if let Some(expected_type) = node.get("type").and_then(Value::as_str)
+        && !json_matches_schema_type(value, expected_type)
+    {
+        errors.push(format!("{path}: expected JSON type '{expected_type}'"));
+        return;
+    }
+    match value {
+        Value::Object(map) => {
+            let props = node.get("properties").and_then(Value::as_object);
+            if enforce_required
+                && let Some(req_arr) = node.get("required").and_then(Value::as_array)
+            {
+                for req in req_arr.iter().filter_map(Value::as_str) {
+                    if !map.contains_key(req) {
+                        errors.push(format!("{path}: missing required key '{req}'"));
+                    }
+                }
+            }
+            let add_props = node.get("additionalProperties");
+            for (k, v) in map {
+                let child_path = if path.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{path}.{k}")
+                };
+                if let Some(prop_schema) = props.and_then(|p| p.get(k)) {
+                    validate_value_against_json_schema(
+                        root_schema,
+                        prop_schema,
+                        v,
+                        &child_path,
+                        enforce_required,
+                        errors,
+                    );
+                } else {
+                    match add_props {
+                        Some(Value::Bool(false)) => {
+                            errors.push(format!("{child_path}: unknown key rejected by schema"));
+                        }
+                        Some(Value::Object(_)) => {
+                            if let Some(ap_schema) = add_props {
+                                validate_value_against_json_schema(
+                                    root_schema,
+                                    ap_schema,
+                                    v,
+                                    &child_path,
+                                    enforce_required,
+                                    errors,
+                                );
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Value::Array(items) => {
+            if let Some(min_items) = node.get("minItems").and_then(Value::as_u64)
+                && (items.len() as u64) < min_items
+            {
+                errors.push(format!("{path}: fewer than {min_items} items"));
+            }
+            if node.get("uniqueItems").and_then(Value::as_bool) == Some(true) {
+                let mut seen = Vec::new();
+                for item in items {
+                    if seen.contains(&item) {
+                        errors.push(format!("{path}: duplicate array item"));
+                        break;
+                    }
+                    seen.push(item);
+                }
+            }
+            if let Some(item_schema) = node.get("items") {
+                for (idx, item) in items.iter().enumerate() {
+                    validate_value_against_json_schema(
+                        root_schema,
+                        item_schema,
+                        item,
+                        &format!("{path}[{idx}]"),
+                        enforce_required,
+                        errors,
+                    );
+                }
+            }
+        }
+        Value::String(s) => {
+            let len = s.chars().count() as u64;
+            if let Some(min_len) = node.get("minLength").and_then(Value::as_u64)
+                && len < min_len
+            {
+                errors.push(format!("{path}: string shorter than {min_len}"));
+            }
+            if let Some(max_len) = node.get("maxLength").and_then(Value::as_u64)
+                && len > max_len
+            {
+                errors.push(format!("{path}: string longer than {max_len}"));
+            }
+        }
+        Value::Number(n) => {
+            if let Some(f) = n.as_f64() {
+                if let Some(min) = node.get("minimum").and_then(Value::as_f64)
+                    && f < min
+                {
+                    errors.push(format!("{path}: number below minimum {min}"));
+                }
+                if let Some(ex_min) = node.get("exclusiveMinimum").and_then(Value::as_f64)
+                    && f <= ex_min
+                {
+                    errors.push(format!("{path}: number must be greater than {ex_min}"));
+                }
+                if let Some(max) = node.get("maximum").and_then(Value::as_f64)
+                    && f > max
+                {
+                    errors.push(format!("{path}: number exceeds maximum {max}"));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn load_schema_registry(
+    root: &Path,
+    input_hashes: &mut BTreeMap<String, String>,
+) -> io::Result<(SchemaRegistry, Vec<String>, Vec<String>)> {
     let mut warnings = Vec::new();
     let central_rel = "schemas/central-config/v1/schema.json";
     let plugin_rel = "schemas/plugin-manifest/v1/schema.json";
-    let central_raw = read_non_symlink_text(root, central_rel)?;
-    let plugin_raw = read_non_symlink_text(root, plugin_rel)?;
+    let central_raw = read_bounded_config_text(root, central_rel, input_hashes)?;
+    let plugin_raw = read_bounded_config_text(root, plugin_rel, input_hashes)?;
 
     let central_json: Value = serde_json::from_str(&central_raw).map_err(io::Error::other)?;
     let plugin_json: Value = serde_json::from_str(&plugin_raw).map_err(io::Error::other)?;
-    let embedded_central: Value =
-        serde_json::from_str(CENTRAL_CONFIG_SCHEMA_JSON).map_err(io::Error::other)?;
-    let embedded_plugin: Value =
-        serde_json::from_str(PLUGIN_MANIFEST_SCHEMA_JSON).map_err(io::Error::other)?;
-
-    let central_schema_matches_rust = central_json == embedded_central;
-    let plugin_schema_matches_rust = plugin_json == embedded_plugin;
 
     let mut top_sections = BTreeSet::new();
     let mut concrete_paths = BTreeSet::new();
@@ -802,26 +1186,80 @@ fn load_schema_registry(root: &Path) -> io::Result<(SchemaRegistry, Vec<String>,
         .map(extract_section_prefixes)
         .unwrap_or_default();
 
+    let central_schema_matches_rust = check_central_schema_parity(&central_json);
+    let plugin_schema_matches_rust =
+        check_plugin_schema_parity(&plugin_json, &manifest_section_prefixes);
+
     let config_rel = ".tixology/config.toml";
     let mut enabled_plugins = Vec::new();
-    let central_config_valid = match read_non_symlink_text(root, config_rel) {
-        Ok(raw) => match resolve_central_config(Some(&raw), None, &CliOverrides::default()) {
-            Ok(resolved) => {
-                enabled_plugins = resolved
-                    .config
-                    .plugins
-                    .enabled
-                    .iter()
-                    .cloned()
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect();
-                let mut ok =
-                    !tixology_config_core::has_errors(&validate_central_config(&resolved.config));
-                let profiles_rel = "schemas/profiles/v1/runtime-profiles.json";
-                if is_non_symlink_regular_file(root, profiles_rel) {
-                    if let Ok(profiles_raw) = read_non_symlink_text(root, profiles_rel) {
-                        match validate_runtime_profiles_json(&profiles_raw) {
+    let central_config_valid = match read_bounded_config_text(root, config_rel, input_hashes) {
+        Ok(raw) => {
+            let mut ok = true;
+            // Validate raw TOML keys/types directly against the checked-in JSON schema.
+            match parse_toml_to_value(&raw) {
+                Ok(raw_val) => {
+                    let mut raw_schema_errs = Vec::new();
+                    validate_value_against_json_schema(
+                        &central_json,
+                        &central_json,
+                        &raw_val,
+                        "",
+                        false,
+                        &mut raw_schema_errs,
+                    );
+                    if !raw_schema_errs.is_empty() {
+                        warnings.push(format!(
+                            "central config JSON schema mismatch: {}",
+                            raw_schema_errs[0]
+                        ));
+                        ok = false;
+                    }
+                }
+                Err(err) => {
+                    warnings.push(format!("central config TOML parse failure: {}", err.code));
+                    ok = false;
+                }
+            }
+            match resolve_central_config(Some(&raw), None, &CliOverrides::default()) {
+                Ok(resolved) => {
+                    enabled_plugins = resolved
+                        .config
+                        .plugins
+                        .enabled
+                        .iter()
+                        .cloned()
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect();
+                    if tixology_config_core::has_errors(&validate_central_config(&resolved.config))
+                    {
+                        ok = false;
+                    }
+                    // Validate the effective merged config strictly (including required keys).
+                    match serde_json::to_value(&resolved.config) {
+                        Ok(effective_val) => {
+                            let mut eff_schema_errs = Vec::new();
+                            validate_value_against_json_schema(
+                                &central_json,
+                                &central_json,
+                                &effective_val,
+                                "",
+                                true,
+                                &mut eff_schema_errs,
+                            );
+                            if !eff_schema_errs.is_empty() {
+                                warnings.push(format!(
+                                    "effective central config JSON schema mismatch: {}",
+                                    eff_schema_errs[0]
+                                ));
+                                ok = false;
+                            }
+                        }
+                        Err(_) => ok = false,
+                    }
+                    let profiles_rel = "schemas/profiles/v1/runtime-profiles.json";
+                    match read_bounded_config_text(root, profiles_rel, input_hashes) {
+                        Ok(profiles_raw) => match validate_runtime_profiles_json(&profiles_raw) {
                             Ok(profiles) => {
                                 let ext_diags = validate_config_with_externals(
                                     &resolved.config,
@@ -832,20 +1270,33 @@ fn load_schema_registry(root: &Path) -> io::Result<(SchemaRegistry, Vec<String>,
                                     ok = false;
                                 }
                             }
-                            Err(_) => ok = false,
+                            Err(err) => {
+                                warnings.push(format!(
+                                    "invalid runtime profiles ({profiles_rel}): {}",
+                                    err.code
+                                ));
+                                ok = false;
+                            }
+                        },
+                        Err(err) => {
+                            warnings.push(format!(
+                                "missing or unreadable runtime profiles ({profiles_rel}): {err}"
+                            ));
+                            ok = false;
                         }
-                    } else {
-                        ok = false;
                     }
+                    ok
                 }
-                ok
+                Err(err) => {
+                    warnings.push(format!("central config parse failure: {}", err.code));
+                    false
+                }
             }
-            Err(err) => {
-                warnings.push(format!("central config parse failure: {}", err.code));
-                false
-            }
-        },
-        Err(_) => false,
+        }
+        Err(err) => {
+            warnings.push(format!("missing or unreadable central config: {err}"));
+            false
+        }
     };
 
     Ok((
@@ -931,7 +1382,11 @@ fn extract_section_prefixes(pattern: &str) -> Vec<String> {
         .collect()
 }
 
-fn read_ontology_family(root: &Path, family: &str) -> io::Result<Vec<Triple>> {
+fn read_ontology_family(
+    root: &Path,
+    family: &str,
+    input_hashes: &mut BTreeMap<String, String>,
+) -> io::Result<Vec<Triple>> {
     let prefix = format!("docs/ontology/{family}");
     let mut pending = vec![format!("{prefix}.ttl")];
     let mut seen = BTreeSet::new();
@@ -942,7 +1397,7 @@ fn read_ontology_family(root: &Path, family: &str) -> io::Result<Vec<Triple>> {
         if !seen.insert(rel.clone()) {
             continue;
         }
-        let raw = read_non_symlink_text(root, &rel)?;
+        let raw = read_source_text_hashed(root, &rel, input_hashes)?;
         let mut triples = TurtleParser::new()
             .for_slice(raw.as_bytes())
             .collect::<Result<Vec<_>, _>>()
@@ -996,10 +1451,11 @@ fn load_ontology_summary_and_capabilities(
     crate_names: &BTreeMap<String, String>,
     plugin_ontology_caps: &BTreeSet<String>,
     code_link_caps: &BTreeSet<String>,
+    input_hashes: &mut BTreeMap<String, String>,
 ) -> io::Result<(OntologySummary, Vec<CapabilityEntry>)> {
-    let vocab_triples = read_ontology_family(root, "vocabulary")?;
-    let spec_triples = read_ontology_family(root, "specification")?;
-    let hist_triples = read_ontology_family(root, "history")?;
+    let vocab_triples = read_ontology_family(root, "vocabulary", input_hashes)?;
+    let spec_triples = read_ontology_family(root, "specification", input_hashes)?;
+    let hist_triples = read_ontology_family(root, "history", input_hashes)?;
 
     let vocab_unique: HashSet<&Triple> = vocab_triples.iter().collect();
     let spec_unique: HashSet<&Triple> = spec_triples.iter().collect();
@@ -1090,6 +1546,8 @@ fn load_ontology_summary_and_capabilities(
 
     let mut capability_count = 0usize;
     let mut cap_parents: BTreeMap<String, bool> = BTreeMap::new();
+    let mut cap_has_any_impl: BTreeMap<String, bool> = BTreeMap::new();
+    let mut cap_has_any_ver: BTreeMap<String, bool> = BTreeMap::new();
     let mut cap_impls: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut cap_vers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
@@ -1100,6 +1558,8 @@ fn load_ontology_summary_and_capabilities(
             capability_count += 1;
             let tx_id = format!("tx:{local}");
             cap_parents.entry(tx_id.clone()).or_insert(false);
+            cap_has_any_impl.entry(tx_id.clone()).or_insert(false);
+            cap_has_any_ver.entry(tx_id.clone()).or_insert(false);
             cap_impls.entry(tx_id.clone()).or_default();
             cap_vers.entry(tx_id).or_default();
         }
@@ -1121,6 +1581,7 @@ fn load_ontology_summary_and_capabilities(
                 cap_parents.insert(tx_id, true);
             }
             Some("implementedBy") => {
+                cap_has_any_impl.insert(tx_id.clone(), true);
                 if let Term::NamedNode(obj) = &t.object
                     && let Some(rest) = obj.as_str().strip_prefix(BLOB)
                 {
@@ -1129,6 +1590,7 @@ fn load_ontology_summary_and_capabilities(
                 }
             }
             Some("verifiedBy") => {
+                cap_has_any_ver.insert(tx_id.clone(), true);
                 if let Term::NamedNode(obj) = &t.object
                     && let Some(rest) = obj.as_str().strip_prefix(BLOB)
                 {
@@ -1142,9 +1604,24 @@ fn load_ontology_summary_and_capabilities(
 
     let mut capabilities = Vec::new();
     for (tx_id, has_parent) in cap_parents {
+        let has_any_impl = cap_has_any_impl.remove(&tx_id).unwrap_or(false);
+        let has_any_ver = cap_has_any_ver.remove(&tx_id).unwrap_or(false);
         let impl_set = cap_impls.remove(&tx_id).unwrap_or_default();
         let ver_set = cap_vers.remove(&tx_id).unwrap_or_default();
-        let touches_scope = impl_set.iter().any(|p| is_tracked_capability_path(p))
+
+        let all_implemented_exist = impl_set
+            .iter()
+            .all(|p| is_non_symlink_regular_file(root, p));
+        let all_verified_exist = ver_set.iter().all(|p| is_non_symlink_regular_file(root, p));
+        let structurally_complete = has_parent
+            && has_any_impl
+            && has_any_ver
+            && all_implemented_exist
+            && all_verified_exist;
+
+        // Every incomplete capability stays in scope so stripping links can never hide it.
+        let touches_scope = !structurally_complete
+            || impl_set.iter().any(|p| is_tracked_capability_path(p))
             || plugin_ontology_caps.contains(&tx_id)
             || code_link_caps.contains(&tx_id);
         if !touches_scope {
@@ -1153,11 +1630,6 @@ fn load_ontology_summary_and_capabilities(
 
         let linked_to_plugin_or_hook = impl_set.iter().any(|p| is_plugin_or_hook_path(p))
             || plugin_ontology_caps.contains(&tx_id);
-
-        let all_implemented_exist = impl_set
-            .iter()
-            .all(|p| is_non_symlink_regular_file(root, p));
-        let all_verified_exist = ver_set.iter().all(|p| is_non_symlink_regular_file(root, p));
 
         let mut expected_symbols = BTreeSet::new();
         if linked_to_plugin_or_hook {
@@ -1254,30 +1726,31 @@ fn derive_expected_symbol(path: &str, crate_names: &BTreeMap<String, String>) ->
     None
 }
 
-fn scan_crate_names(root: &Path) -> BTreeMap<String, String> {
+fn scan_crate_names(root: &Path) -> io::Result<BTreeMap<String, String>> {
     let mut names = BTreeMap::new();
     let crates_dir = root.join("crates");
-    let Ok(entries) = fs::read_dir(&crates_dir) else {
-        return names;
-    };
+    if !is_non_symlink_dir(root, "crates") {
+        return Ok(names);
+    }
+    let entries = fs::read_dir(&crates_dir)?;
     for entry in entries.flatten() {
         let Ok(meta) = fs::symlink_metadata(entry.path()) else {
             continue;
         };
-        if !meta.file_type().is_dir() {
+        if meta.file_type().is_symlink() || !meta.file_type().is_dir() {
             continue;
         }
         let Some(dir_name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
         let rel = format!("crates/{dir_name}/Cargo.toml");
-        if let Ok(raw) = read_non_symlink_text(root, &rel)
+        if let Ok(raw) = read_bounded_relative_file(root, &rel, false)
             && let Some(pkg_name) = parse_cargo_package_name(&raw)
         {
             names.insert(dir_name, pkg_name);
         }
     }
-    names
+    Ok(names)
 }
 
 fn parse_cargo_package_name(raw: &str) -> Option<String> {
@@ -1305,7 +1778,8 @@ fn scan_rust_module_symbols(
     root: &Path,
     crate_names: &BTreeMap<String, String>,
     needed_crates: &BTreeSet<String>,
-) -> BTreeSet<String> {
+    input_hashes: &mut BTreeMap<String, String>,
+) -> io::Result<BTreeSet<String>> {
     let mut symbols = BTreeSet::new();
     for crate_dir in needed_crates {
         let rel_src = format!("crates/{crate_dir}/src");
@@ -1320,19 +1794,35 @@ fn scan_rust_module_symbols(
         walk_rs_files(
             &root.join(&rel_src),
             &root.join(format!("crates/{crate_dir}")),
+            0,
             &mut files,
-        );
+        )?;
         for rel_file in files {
-            symbols.insert(format!("rust_module:{pkg}::{rel_file}"));
+            let repo_rel = format!("crates/{crate_dir}/{rel_file}");
+            let source = read_source_text_hashed(root, &repo_rel, input_hashes)?;
+            let is_lib_root = rel_file == "src/lib.rs";
+            let (items, has_glob) = extract_items(&source, !is_lib_root);
+            if !items.is_empty() || has_glob {
+                symbols.insert(format!("rust_module:{pkg}::{rel_file}"));
+            }
         }
     }
-    symbols
+    Ok(symbols)
 }
 
-fn walk_rs_files(dir: &Path, crate_root: &Path, out: &mut Vec<String>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
+fn walk_rs_files(
+    dir: &Path,
+    base_root: &Path,
+    depth: usize,
+    out: &mut Vec<String>,
+) -> io::Result<()> {
+    if depth > MAX_WALK_DEPTH {
+        return Err(io::Error::other(format!(
+            "Rust source walk exceeded maximum depth {MAX_WALK_DEPTH} at '{}'",
+            dir.display()
+        )));
+    }
+    let entries = fs::read_dir(dir)?;
     let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
     paths.sort();
     for path in paths {
@@ -1343,15 +1833,22 @@ fn walk_rs_files(dir: &Path, crate_root: &Path, out: &mut Vec<String>) {
             continue;
         }
         if meta.file_type().is_dir() {
-            walk_rs_files(&path, crate_root, out);
+            walk_rs_files(&path, base_root, depth + 1, out)?;
         } else if meta.file_type().is_file()
             && path.extension().and_then(|e| e.to_str()) == Some("rs")
-            && let Ok(rel) = path.strip_prefix(crate_root)
+            && let Ok(rel) = path.strip_prefix(base_root)
             && let Some(rel_str) = rel.to_str()
         {
+            if out.len() >= MAX_WALK_FILES {
+                return Err(io::Error::other(format!(
+                    "Rust source walk exceeded maximum file count {MAX_WALK_FILES} at '{}'",
+                    base_root.display()
+                )));
+            }
             out.push(rel_str.replace('\\', "/"));
         }
     }
+    Ok(())
 }
 
 fn crate_has_pub_symbol(
@@ -1359,111 +1856,711 @@ fn crate_has_pub_symbol(
     crate_names: &BTreeMap<String, String>,
     target_crate: &str,
     target_symbol: &str,
-) -> bool {
+    input_hashes: &mut BTreeMap<String, String>,
+) -> io::Result<bool> {
     let Some((dir_name, _)) = crate_names
         .iter()
         .find(|(_, name)| name.as_str() == target_crate)
     else {
-        return false;
+        return Ok(false);
     };
     let rel_src = format!("crates/{dir_name}/src");
     if !is_non_symlink_dir(root, &rel_src) {
-        return false;
+        return Ok(false);
     }
     let mut files = Vec::new();
-    walk_rs_files(&root.join(&rel_src), root, &mut files);
+    walk_rs_files(&root.join(&rel_src), root, 0, &mut files)?;
     for rel_file in files {
-        let Ok(source) = read_non_symlink_text(root, &rel_file) else {
-            continue;
-        };
+        let source = read_source_text_hashed(root, &rel_file, input_hashes)?;
         if source_defines_pub_symbol(&source, target_symbol) {
-            return true;
+            return Ok(true);
         }
     }
-    false
+    Ok(false)
 }
 
 fn source_defines_pub_symbol(source: &str, target: &str) -> bool {
-    let mut in_block_comment = false;
-    for line in source.lines() {
-        let mut trimmed = line.trim();
-        if in_block_comment {
-            if let Some(end) = trimmed.find("*/") {
-                trimmed = trimmed[end + 2..].trim();
-                in_block_comment = false;
-            } else {
+    let (items, _has_glob) = extract_items(source, false);
+    items.contains(target)
+}
+
+/// Strips Rust line/block comments (nested), string/byte/raw string literals,
+/// and character literals while preserving newlines and structural punctuation.
+fn strip_comments_and_strings(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+
+    while i < len {
+        let b = bytes[i];
+        // Line comment
+        if b == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
+            i += 2;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            continue;
+        }
+        // Nested block comment
+        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            i += 2;
+            let mut depth = 1usize;
+            while i < len && depth > 0 {
+                if bytes[i] == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'*' && i + 1 < len && bytes[i + 1] == b'/' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    if bytes[i] == b'\n' {
+                        out.push('\n');
+                    }
+                    i += 1;
+                }
+            }
+            out.push(' ');
+            continue;
+        }
+        // Raw string literal: r"...", r#"..."#, br"...", br#"..."#, cr"..."
+        let is_raw_start = (b == b'r'
+            && (i == 0 || !is_ident_continue(bytes[i - 1]))
+            && i + 1 < len
+            && (bytes[i + 1] == b'"' || bytes[i + 1] == b'#'))
+            || ((b == b'b' || b == b'c')
+                && (i == 0 || !is_ident_continue(bytes[i - 1]))
+                && i + 2 < len
+                && bytes[i + 1] == b'r'
+                && (bytes[i + 2] == b'"' || bytes[i + 2] == b'#'));
+        if is_raw_start {
+            let mut j = if b == b'r' { i + 1 } else { i + 2 };
+            let mut hashes = 0usize;
+            while j < len && bytes[j] == b'#' {
+                hashes += 1;
+                j += 1;
+            }
+            if j < len && bytes[j] == b'"' {
+                j += 1;
+                while j < len {
+                    if bytes[j] == b'"' {
+                        let mut matched = 0usize;
+                        while matched < hashes
+                            && j + 1 + matched < len
+                            && bytes[j + 1 + matched] == b'#'
+                        {
+                            matched += 1;
+                        }
+                        if matched == hashes {
+                            j += 1 + hashes;
+                            break;
+                        }
+                    }
+                    if bytes[j] == b'\n' {
+                        out.push('\n');
+                    }
+                    j += 1;
+                }
+                i = j;
+                out.push(' ');
                 continue;
             }
         }
-        if trimmed.starts_with("//") {
+        // Byte/normal string literal
+        let is_str_start = b == b'"'
+            || ((b == b'b' || b == b'c')
+                && (i == 0 || !is_ident_continue(bytes[i - 1]))
+                && i + 1 < len
+                && bytes[i + 1] == b'"');
+        if is_str_start {
+            i = if b == b'"' { i + 1 } else { i + 2 };
+            while i < len {
+                if bytes[i] == b'\\' && i + 1 < len {
+                    if bytes[i + 1] == b'\n' {
+                        out.push('\n');
+                    }
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    i += 1;
+                    break;
+                }
+                if bytes[i] == b'\n' {
+                    out.push('\n');
+                }
+                i += 1;
+            }
+            out.push(' ');
             continue;
         }
-        if let Some(start) = trimmed.find("/*") {
-            if !trimmed[start + 2..].contains("*/") {
-                in_block_comment = true;
-            }
-            trimmed = trimmed[..start].trim();
-        }
-        for kw in [
-            "pub fn ",
-            "pub struct ",
-            "pub enum ",
-            "pub trait ",
-            "pub const ",
-        ] {
-            if let Some(rest) = trimmed.strip_prefix(kw) {
-                let ident: String = rest
-                    .chars()
-                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                    .collect();
-                if ident == target {
-                    return true;
+        // Character literal (distinguish from lifetime 'a)
+        if b == b'\'' {
+            if i + 2 < len && bytes[i + 1] == b'\\' {
+                let mut j = i + 2;
+                while j < len && j <= i + 10 && bytes[j] != b'\'' && bytes[j] != b'\n' {
+                    j += 1;
                 }
+                if j < len && bytes[j] == b'\'' {
+                    i = j + 1;
+                    out.push(' ');
+                    continue;
+                }
+            } else if i + 2 < len && bytes[i + 2] == b'\'' && bytes[i + 1] != b'\n' {
+                i += 3;
+                out.push(' ');
+                continue;
+            }
+        }
+        let ch = source[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn is_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_'
+}
+
+fn is_ident_continue(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Tok {
+    Ident(String),
+    Punct(char),
+}
+
+fn tokenize_rust(cleaned: &str) -> Vec<Tok> {
+    let bytes = cleaned.as_bytes();
+    let len = bytes.len();
+    let mut toks = Vec::new();
+    let mut i = 0;
+    while i < len {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if is_ident_start(b) {
+            let start = i;
+            i += 1;
+            while i < len && is_ident_continue(bytes[i]) {
+                i += 1;
+            }
+            toks.push(Tok::Ident(cleaned[start..i].to_owned()));
+            continue;
+        }
+        let ch = cleaned[i..].chars().next().unwrap();
+        toks.push(Tok::Punct(ch));
+        i += ch.len_utf8();
+    }
+    toks
+}
+
+fn attr_is_cfg_test(attr_toks: &[Tok]) -> bool {
+    // Expect `[cfg(...)]`
+    if attr_toks.len() < 4 {
+        return false;
+    }
+    let Some(Tok::Ident(head)) = attr_toks.first() else {
+        return false;
+    };
+    if head != "cfg" || attr_toks.get(1) != Some(&Tok::Punct('(')) {
+        return false;
+    }
+    cfg_expr_requires_test(&attr_toks[2..attr_toks.len().saturating_sub(1)])
+}
+
+fn cfg_expr_requires_test(toks: &[Tok]) -> bool {
+    match toks {
+        [Tok::Ident(id)] => id == "test",
+        [Tok::Ident(op), Tok::Punct('('), rest @ .., Tok::Punct(')')] if op == "all" => {
+            split_top_level_commas(rest)
+                .into_iter()
+                .any(cfg_expr_requires_test)
+        }
+        [Tok::Ident(op), Tok::Punct('('), rest @ .., Tok::Punct(')')] if op == "any" => {
+            let parts = split_top_level_commas(rest);
+            !parts.is_empty() && parts.into_iter().all(cfg_expr_requires_test)
+        }
+        _ => false,
+    }
+}
+
+fn split_top_level_commas(toks: &[Tok]) -> Vec<&[Tok]> {
+    let mut parts = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (idx, tok) in toks.iter().enumerate() {
+        match tok {
+            Tok::Punct('(' | '[' | '{') => depth += 1,
+            Tok::Punct(')' | ']' | '}') => depth = depth.saturating_sub(1),
+            Tok::Punct(',') if depth == 0 => {
+                parts.push(&toks[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    if start < toks.len() {
+        parts.push(&toks[start..]);
+    }
+    parts
+}
+
+fn find_matching_delim(toks: &[Tok], open_idx: usize, open: char, close: char) -> Option<usize> {
+    let mut depth = 0usize;
+    for (idx, tok) in toks.iter().enumerate().skip(open_idx) {
+        if *tok == Tok::Punct(open) {
+            depth += 1;
+        } else if *tok == Tok::Punct(close) {
+            depth -= 1;
+            if depth == 0 {
+                return Some(idx);
             }
         }
     }
-    false
+    None
+}
+
+fn skip_item(toks: &[Tok], mut idx: usize) -> usize {
+    while idx < toks.len() {
+        match toks[idx] {
+            Tok::Punct(';') => return idx + 1,
+            Tok::Punct('{') => {
+                return find_matching_delim(toks, idx, '{', '}').map_or(toks.len(), |end| end + 1);
+            }
+            Tok::Punct('(') => {
+                idx = find_matching_delim(toks, idx, '(', ')').map_or(toks.len(), |end| end + 1);
+            }
+            Tok::Punct('[') => {
+                idx = find_matching_delim(toks, idx, '[', ']').map_or(toks.len(), |end| end + 1);
+            }
+            _ => idx += 1,
+        }
+    }
+    toks.len()
+}
+
+fn parse_use_tree(toks: &[Tok], items: &mut BTreeSet<String>, has_glob: &mut bool) {
+    for part in split_top_level_commas(toks) {
+        if part.is_empty() {
+            continue;
+        }
+        // Strip leading `::`
+        let part =
+            if part.first() == Some(&Tok::Punct(':')) && part.get(1) == Some(&Tok::Punct(':')) {
+                &part[2..]
+            } else {
+                part
+            };
+        if let Some(brace_idx) = part.iter().position(|t| *t == Tok::Punct('{')) {
+            if let Some(close_idx) = find_matching_delim(part, brace_idx, '{', '}') {
+                parse_use_tree(&part[brace_idx + 1..close_idx], items, has_glob);
+            }
+            continue;
+        }
+        if part.last() == Some(&Tok::Punct('*')) {
+            *has_glob = true;
+            continue;
+        }
+        if part.len() >= 2
+            && let Some(Tok::Ident(kw)) = part.get(part.len() - 2)
+            && kw == "as"
+            && let Some(Tok::Ident(alias)) = part.last()
+        {
+            if alias != "_" {
+                items.insert(alias.clone());
+            }
+            continue;
+        }
+        if let Some(Tok::Ident(name)) = part.last()
+            && !matches!(name.as_str(), "self" | "super" | "crate")
+        {
+            items.insert(name.clone());
+        }
+    }
+}
+
+fn extract_items(source: &str, include_restricted_pub: bool) -> (BTreeSet<String>, bool) {
+    let cleaned = strip_comments_and_strings(source);
+    let toks = tokenize_rust(&cleaned);
+    let mut items = BTreeSet::new();
+    let mut has_glob = false;
+    extract_module_items(&toks, include_restricted_pub, &mut items, &mut has_glob);
+    (items, has_glob)
+}
+
+fn extract_module_items(
+    toks: &[Tok],
+    include_restricted_pub: bool,
+    items: &mut BTreeSet<String>,
+    has_glob: &mut bool,
+) {
+    let mut i = 0usize;
+    let mut pending_cfg_test = false;
+
+    while i < toks.len() {
+        // Attributes: #[...] or #![...]
+        if toks[i] == Tok::Punct('#') {
+            let is_inner = toks.get(i + 1) == Some(&Tok::Punct('!'));
+            let bracket_idx = if is_inner { i + 2 } else { i + 1 };
+            if toks.get(bracket_idx) == Some(&Tok::Punct('['))
+                && let Some(close) = find_matching_delim(toks, bracket_idx, '[', ']')
+            {
+                if !is_inner && attr_is_cfg_test(&toks[bracket_idx + 1..close]) {
+                    pending_cfg_test = true;
+                }
+                i = close + 1;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+
+        if toks[i] == Tok::Punct(';') {
+            pending_cfg_test = false;
+            i += 1;
+            continue;
+        }
+
+        // Skip entire item/module annotated with #[cfg(test)].
+        if pending_cfg_test {
+            pending_cfg_test = false;
+            i = skip_item(toks, i);
+            continue;
+        }
+
+        // `pub` visibility
+        if let Tok::Ident(word) = &toks[i]
+            && word == "pub"
+        {
+            let mut j = i + 1;
+            let mut is_restricted = false;
+            if toks.get(j) == Some(&Tok::Punct('('))
+                && let Some(close) = find_matching_delim(toks, j, '(', ')')
+            {
+                is_restricted = true;
+                j = close + 1;
+            }
+            let vis_ok = !is_restricted || include_restricted_pub;
+
+            // Optional modifiers before `fn`
+            while let Some(Tok::Ident(mod_kw)) = toks.get(j) {
+                if matches!(mod_kw.as_str(), "async" | "const" | "unsafe")
+                    && matches!(toks.get(j + 1), Some(Tok::Ident(next)) if next == "fn")
+                {
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+
+            if let Some(Tok::Ident(kind)) = toks.get(j) {
+                match kind.as_str() {
+                    "use" => {
+                        let start = j + 1;
+                        let end = toks[start..]
+                            .iter()
+                            .position(|t| *t == Tok::Punct(';'))
+                            .map_or(toks.len(), |off| start + off);
+                        if vis_ok {
+                            parse_use_tree(&toks[start..end], items, has_glob);
+                        }
+                        i = (end + 1).min(toks.len());
+                        continue;
+                    }
+                    "mod" => {
+                        if let Some(Tok::Ident(name)) = toks.get(j + 1) {
+                            if vis_ok {
+                                items.insert(name.clone());
+                            }
+                            if toks.get(j + 2) == Some(&Tok::Punct('{'))
+                                && let Some(close) = find_matching_delim(toks, j + 2, '{', '}')
+                            {
+                                extract_module_items(
+                                    &toks[j + 3..close],
+                                    include_restricted_pub,
+                                    items,
+                                    has_glob,
+                                );
+                                i = close + 1;
+                                continue;
+                            }
+                        }
+                        i = skip_item(toks, j);
+                        continue;
+                    }
+                    "fn" | "struct" | "enum" | "trait" | "const" | "static" | "type" => {
+                        if let Some(Tok::Ident(name)) = toks.get(j + 1)
+                            && vis_ok
+                        {
+                            items.insert(name.clone());
+                        }
+                        i = skip_item(toks, j);
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // Non-pub `mod foo { ... }` may contain `pub` items inside (e.g., dashboard-web/src/lib.rs).
+        if let Tok::Ident(word) = &toks[i]
+            && word == "mod"
+            && let Some(Tok::Ident(_name)) = toks.get(i + 1)
+            && toks.get(i + 2) == Some(&Tok::Punct('{'))
+            && let Some(close) = find_matching_delim(toks, i + 2, '{', '}')
+        {
+            extract_module_items(&toks[i + 3..close], include_restricted_pub, items, has_glob);
+            i = close + 1;
+            continue;
+        }
+
+        // Skip fn / impl / trait / struct / enum bodies so inner items are ignored.
+        i = skip_item(toks, i);
+    }
+}
+
+fn make_invalid_plugin_entry(
+    id: String,
+    kind: PluginKind,
+    kind_valid: bool,
+    is_template: bool,
+    error: String,
+    skill_file_present: bool,
+    entrypoint_ref: String,
+) -> PluginEntry {
+    PluginEntry {
+        id,
+        kind,
+        kind_valid,
+        is_template,
+        manifest_valid: false,
+        manifest_error: Some(error),
+        registered_in_rust: false,
+        config_section: String::new(),
+        config_section_segments: Vec::new(),
+        referenced_keys: Vec::new(),
+        plugin_schema_keys: Vec::new(),
+        skill_declared: false,
+        skill_file_present,
+        entrypoint_ref,
+        entrypoint_registered: false,
+        ontology_capabilities: Vec::new(),
+    }
 }
 
 fn load_plugins(
     root: &Path,
     policy: DriftPolicy,
     crate_names: &BTreeMap<String, String>,
+    input_hashes: &mut BTreeMap<String, String>,
 ) -> io::Result<(Vec<PluginEntry>, BTreeSet<String>, Vec<String>)> {
     let mut entries = Vec::new();
     let mut symbols = BTreeSet::new();
     let mut warnings = Vec::new();
+    let mut per_plugin_errors = false;
 
-    if !is_non_symlink_dir(root, "plugins") {
+    let plugins_path = root.join("plugins");
+    let plugins_meta = match fs::symlink_metadata(&plugins_path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            return Ok((entries, symbols, warnings));
+        }
+        Err(err) => {
+            return Err(io::Error::other(format!("plugins: {err}")));
+        }
+    };
+    if plugins_meta.file_type().is_symlink() {
+        entries.push(make_invalid_plugin_entry(
+            "plugins".to_owned(),
+            PluginKind::Harness,
+            true,
+            false,
+            "unsafe_symlink: refusing to follow symlink 'plugins'".to_owned(),
+            false,
+            "rust_symbol:unknown::symlink".to_owned(),
+        ));
+        return Ok((entries, symbols, warnings));
+    }
+    if !plugins_meta.file_type().is_dir() {
+        entries.push(make_invalid_plugin_entry(
+            "plugins".to_owned(),
+            PluginKind::Harness,
+            true,
+            false,
+            "invalid_file_type: 'plugins' must be a directory".to_owned(),
+            false,
+            "rust_symbol:unknown::invalid".to_owned(),
+        ));
         return Ok((entries, symbols, warnings));
     }
 
-    let sdk_registry = load_registry_from_dir(&root.join("plugins")).ok();
+    let mut top_names: Vec<String> = fs::read_dir(&plugins_path)?
+        .flatten()
+        .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    top_names.sort();
 
-    if is_non_symlink_dir(root, "plugins/_template") {
-        let (entry, plugin_syms, mut warns) = inspect_plugin_dir(
-            root,
-            "plugins/_template",
-            PluginKind::Harness,
-            true,
-            policy,
-            sdk_registry.as_ref(),
-            crate_names,
-        );
-        symbols.extend(plugin_syms);
-        warnings.append(&mut warns);
-        entries.push(entry);
-    }
+    let mut sdk_registry = tixology_plugin_sdk::PluginRegistry::new();
 
-    for (dir_name, expected_kind) in KIND_DIRS {
-        let rel_kind = format!("plugins/{dir_name}");
-        if !is_non_symlink_dir(root, &rel_kind) {
+    for top in top_names {
+        let rel_top = format!("plugins/{top}");
+        let top_meta = match fs::symlink_metadata(root.join(&rel_top)) {
+            Ok(m) => m,
+            Err(err) => {
+                per_plugin_errors = true;
+                entries.push(make_invalid_plugin_entry(
+                    top.clone(),
+                    PluginKind::Harness,
+                    true,
+                    top == "_template",
+                    format!("io_error: {rel_top}: {err}"),
+                    false,
+                    "rust_symbol:unknown::io_error".to_owned(),
+                ));
+                continue;
+            }
+        };
+
+        if top == "_template" {
+            if top_meta.file_type().is_symlink() {
+                per_plugin_errors = true;
+                entries.push(make_invalid_plugin_entry(
+                    "_template".to_owned(),
+                    PluginKind::Harness,
+                    true,
+                    true,
+                    "unsafe_symlink: refusing to follow symlink 'plugins/_template'".to_owned(),
+                    false,
+                    "rust_symbol:unknown::symlink".to_owned(),
+                ));
+            } else if top_meta.file_type().is_dir() {
+                let (entry, plugin_syms, mut warns) = inspect_plugin_dir(
+                    root,
+                    "plugins/_template",
+                    PluginKind::Harness,
+                    true,
+                    policy,
+                    &mut sdk_registry,
+                    crate_names,
+                    input_hashes,
+                );
+                if !entry.manifest_valid || !entry.registered_in_rust {
+                    per_plugin_errors = true;
+                }
+                symbols.extend(plugin_syms);
+                warnings.append(&mut warns);
+                entries.push(entry);
+            } else {
+                per_plugin_errors = true;
+                entries.push(make_invalid_plugin_entry(
+                    "_template".to_owned(),
+                    PluginKind::Harness,
+                    true,
+                    true,
+                    "invalid_file_type: 'plugins/_template' must be a directory".to_owned(),
+                    false,
+                    "rust_symbol:unknown::invalid".to_owned(),
+                ));
+            }
             continue;
         }
-        let Ok(read_dir) = fs::read_dir(root.join(&rel_kind)) else {
+
+        let Some((_, expected_kind)) = KIND_DIRS.iter().find(|(dir, _)| *dir == top) else {
+            per_plugin_errors = true;
+            if top_meta.file_type().is_symlink() {
+                entries.push(make_invalid_plugin_entry(
+                    top.clone(),
+                    PluginKind::Harness,
+                    false,
+                    false,
+                    format!(
+                        "unsafe_symlink: unknown plugin kind directory '{rel_top}' is a symlink"
+                    ),
+                    false,
+                    "rust_symbol:unknown::symlink".to_owned(),
+                ));
+            } else if top_meta.file_type().is_dir() {
+                let mut sub_names: Vec<String> = fs::read_dir(root.join(&rel_top))
+                    .ok()
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter_map(|e| e.file_name().to_str().map(str::to_owned))
+                    .filter(|n| !n.starts_with('.'))
+                    .collect();
+                sub_names.sort();
+                if sub_names.is_empty() {
+                    entries.push(make_invalid_plugin_entry(
+                        top.clone(),
+                        PluginKind::Harness,
+                        false,
+                        false,
+                        format!("unknown_plugin_kind: unsupported directory '{rel_top}'"),
+                        false,
+                        "rust_symbol:unknown::unsupported_kind".to_owned(),
+                    ));
+                } else {
+                    for sub in sub_names {
+                        entries.push(make_invalid_plugin_entry(
+                            format!("{top}/{sub}"),
+                            PluginKind::Harness,
+                            false,
+                            false,
+                            format!("unknown_plugin_kind: unsupported plugin directory '{rel_top}/{sub}'"),
+                            false,
+                            "rust_symbol:unknown::unsupported_kind".to_owned(),
+                        ));
+                    }
+                }
+            } else {
+                entries.push(make_invalid_plugin_entry(
+                    top.clone(),
+                    PluginKind::Harness,
+                    false,
+                    false,
+                    format!("unknown_plugin_kind: unexpected entry '{rel_top}' under plugins/"),
+                    false,
+                    "rust_symbol:unknown::unsupported_kind".to_owned(),
+                ));
+            }
             continue;
         };
-        let mut children: Vec<String> = read_dir
+
+        if top_meta.file_type().is_symlink() {
+            per_plugin_errors = true;
+            entries.push(make_invalid_plugin_entry(
+                top.clone(),
+                *expected_kind,
+                true,
+                false,
+                format!("unsafe_symlink: refusing to follow symlink '{rel_top}'"),
+                false,
+                "rust_symbol:unknown::symlink".to_owned(),
+            ));
+            continue;
+        }
+        if !top_meta.file_type().is_dir() {
+            per_plugin_errors = true;
+            entries.push(make_invalid_plugin_entry(
+                top.clone(),
+                *expected_kind,
+                true,
+                false,
+                format!("invalid_file_type: '{rel_top}' must be a directory"),
+                false,
+                "rust_symbol:unknown::invalid".to_owned(),
+            ));
+            continue;
+        }
+
+        let mut children: Vec<String> = fs::read_dir(root.join(&rel_top))?
             .flatten()
             .filter_map(|e| e.file_name().to_str().map(str::to_owned))
             .filter(|name| !name.starts_with('.') && name != "_template")
@@ -1471,23 +2568,84 @@ fn load_plugins(
         children.sort();
 
         for folder in children {
-            let rel_plugin = format!("{rel_kind}/{folder}");
-            if !is_non_symlink_dir(root, &rel_plugin) {
+            let rel_plugin = format!("{rel_top}/{folder}");
+            let child_meta = match fs::symlink_metadata(root.join(&rel_plugin)) {
+                Ok(m) => m,
+                Err(err) => {
+                    per_plugin_errors = true;
+                    entries.push(make_invalid_plugin_entry(
+                        folder,
+                        *expected_kind,
+                        true,
+                        false,
+                        format!("io_error: {rel_plugin}: {err}"),
+                        false,
+                        "rust_symbol:unknown::io_error".to_owned(),
+                    ));
+                    continue;
+                }
+            };
+            if child_meta.file_type().is_symlink() {
+                per_plugin_errors = true;
+                entries.push(make_invalid_plugin_entry(
+                    folder,
+                    *expected_kind,
+                    true,
+                    false,
+                    format!("unsafe_symlink: refusing to follow symlink '{rel_plugin}'"),
+                    false,
+                    "rust_symbol:unknown::symlink".to_owned(),
+                ));
                 continue;
             }
+            if !child_meta.file_type().is_dir() {
+                per_plugin_errors = true;
+                entries.push(make_invalid_plugin_entry(
+                    folder,
+                    *expected_kind,
+                    true,
+                    false,
+                    format!("invalid_file_type: '{rel_plugin}' must be a directory"),
+                    false,
+                    "rust_symbol:unknown::invalid".to_owned(),
+                ));
+                continue;
+            }
+
             let (entry, plugin_syms, mut warns) = inspect_plugin_dir(
                 root,
                 &rel_plugin,
-                expected_kind,
+                *expected_kind,
                 false,
                 policy,
-                sdk_registry.as_ref(),
+                &mut sdk_registry,
                 crate_names,
+                input_hashes,
             );
+            if !entry.manifest_valid || !entry.registered_in_rust {
+                per_plugin_errors = true;
+            }
             symbols.extend(plugin_syms);
             warnings.append(&mut warns);
             entries.push(entry);
         }
+    }
+
+    // Cross-check the SDK directory loader when all individual entries loaded cleanly.
+    if !per_plugin_errors && let Err(err) = load_registry_from_dir(&plugins_path) {
+        warnings.push(format!(
+            "SDK plugin registry loader rejected plugins/: {}: {}",
+            err.code, err.message
+        ));
+        entries.push(make_invalid_plugin_entry(
+            "plugins".to_owned(),
+            PluginKind::Harness,
+            true,
+            false,
+            format!("{}: {}", err.code, err.message),
+            false,
+            "rust_symbol:unknown::sdk_load_error".to_owned(),
+        ));
     }
 
     entries.sort_by(|a, b| (a.id.as_str(), a.is_template).cmp(&(b.id.as_str(), b.is_template)));
@@ -1501,8 +2659,9 @@ fn inspect_plugin_dir(
     expected_kind: PluginKind,
     is_template: bool,
     policy: DriftPolicy,
-    sdk_registry: Option<&tixology_plugin_sdk::PluginRegistry>,
+    sdk_registry: &mut tixology_plugin_sdk::PluginRegistry,
     crate_names: &BTreeMap<String, String>,
+    input_hashes: &mut BTreeMap<String, String>,
 ) -> (PluginEntry, Vec<String>, Vec<String>) {
     let mut warnings = Vec::new();
     let folder = Path::new(rel_dir)
@@ -1511,29 +2670,19 @@ fn inspect_plugin_dir(
         .unwrap_or(rel_dir)
         .to_owned();
     let manifest_rel = format!("{rel_dir}/plugin.toml");
-    let raw = match read_non_symlink_text(root, &manifest_rel) {
+    let raw = match read_bounded_config_text(root, &manifest_rel, input_hashes) {
         Ok(text) => text,
-        Err(_) => {
+        Err(err) => {
             return (
-                PluginEntry {
-                    id: folder,
-                    kind: expected_kind,
+                make_invalid_plugin_entry(
+                    folder,
+                    expected_kind,
+                    true,
                     is_template,
-                    manifest_valid: false,
-                    registered_in_rust: false,
-                    config_section: String::new(),
-                    config_section_segments: Vec::new(),
-                    referenced_keys: Vec::new(),
-                    plugin_schema_keys: Vec::new(),
-                    skill_declared: false,
-                    skill_file_present: is_non_symlink_regular_file(
-                        root,
-                        &format!("{rel_dir}/SKILL.md"),
-                    ),
-                    entrypoint_ref: "rust_symbol:unknown::missing".to_owned(),
-                    entrypoint_registered: false,
-                    ontology_capabilities: Vec::new(),
-                },
+                    format!("{err}"),
+                    is_non_symlink_regular_file(root, &format!("{rel_dir}/SKILL.md")),
+                    "rust_symbol:unknown::missing".to_owned(),
+                ),
                 Vec::new(),
                 warnings,
             );
@@ -1542,27 +2691,17 @@ fn inspect_plugin_dir(
 
     let manifest = match parse_manifest_toml(&raw) {
         Ok(m) => m,
-        Err(_) => {
+        Err(err) => {
             return (
-                PluginEntry {
-                    id: folder,
-                    kind: expected_kind,
+                make_invalid_plugin_entry(
+                    folder,
+                    expected_kind,
+                    true,
                     is_template,
-                    manifest_valid: false,
-                    registered_in_rust: false,
-                    config_section: String::new(),
-                    config_section_segments: Vec::new(),
-                    referenced_keys: Vec::new(),
-                    plugin_schema_keys: Vec::new(),
-                    skill_declared: false,
-                    skill_file_present: is_non_symlink_regular_file(
-                        root,
-                        &format!("{rel_dir}/SKILL.md"),
-                    ),
-                    entrypoint_ref: "rust_symbol:unknown::invalid".to_owned(),
-                    entrypoint_registered: false,
-                    ontology_capabilities: Vec::new(),
-                },
+                    format!("{}: {}", err.code, err.message),
+                    is_non_symlink_regular_file(root, &format!("{rel_dir}/SKILL.md")),
+                    "rust_symbol:unknown::invalid".to_owned(),
+                ),
                 Vec::new(),
                 warnings,
             );
@@ -1572,24 +2711,99 @@ fn inspect_plugin_dir(
     let kind = PluginKind::from_sdk(manifest.kind);
     let kind_matches_dir = is_template || kind == expected_kind;
     let id_matches_dir = is_template || manifest.id == folder;
-    let manifest_valid = kind_matches_dir && id_matches_dir;
+    let mut manifest_error: Option<String> = None;
+    let mut manifest_valid = kind_matches_dir && id_matches_dir;
+    if !kind_matches_dir {
+        manifest_error = Some(format!(
+            "plugin_kind_directory_mismatch: manifest kind '{}' does not match directory",
+            manifest.kind
+        ));
+    } else if !id_matches_dir {
+        manifest_error = Some(format!(
+            "plugin_id_directory_mismatch: manifest id '{}' does not match folder '{folder}'",
+            manifest.id
+        ));
+    }
 
-    let registered_in_rust = if is_template {
-        let schema_ok = match &manifest.config.schema_path {
-            Some(rel) => {
-                is_safe_relative_path(rel)
-                    && is_non_symlink_regular_file(root, &format!("{rel_dir}/{rel}"))
+    let plugin_abs = root.join(rel_dir);
+    for optional_rel in [
+        &manifest.skill_path,
+        &manifest.mappings_dir,
+        &manifest.conformance_dir,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Err(err) = check_optional_relative_member(&plugin_abs, optional_rel) {
+            manifest_valid = false;
+            manifest_error.get_or_insert_with(|| format!("{}: {}", err.code, err.message));
+        }
+    }
+
+    let mut plugin_schema_keys = BTreeSet::new();
+    let mut schema_val: Option<Value> = None;
+    let mut schema_ok = true;
+    if let Some(schema_rel) = &manifest.config.schema_path {
+        if !is_safe_relative_path(schema_rel) {
+            schema_ok = false;
+            manifest_valid = false;
+            manifest_error
+                .get_or_insert_with(|| "invalid_relative_path: config.schema_path".to_owned());
+        } else {
+            let full_rel = format!("{rel_dir}/{schema_rel}");
+            match read_bounded_config_text(root, &full_rel, input_hashes) {
+                Ok(schema_raw) => match parse_json_unique(&schema_raw) {
+                    Ok(val) => match validate_plugin_schema(&val) {
+                        Ok(()) => {
+                            collect_plugin_schema_keys(
+                                &val,
+                                &mut Vec::new(),
+                                &mut plugin_schema_keys,
+                            );
+                            schema_val = Some(val);
+                        }
+                        Err(err) => {
+                            schema_ok = false;
+                            manifest_valid = false;
+                            manifest_error
+                                .get_or_insert_with(|| format!("{}: {}", err.code, err.message));
+                        }
+                    },
+                    Err(err) => {
+                        schema_ok = false;
+                        manifest_valid = false;
+                        manifest_error
+                            .get_or_insert_with(|| format!("{}: {}", err.code, err.message));
+                    }
+                },
+                Err(err) => {
+                    schema_ok = false;
+                    manifest_valid = false;
+                    manifest_error.get_or_insert_with(|| format!("missing_plugin_schema: {err}"));
+                }
             }
-            None => true,
-        };
+        }
+    }
+
+    let registered_in_rust = if !manifest_valid || !schema_ok {
+        false
+    } else if is_template {
         let mut temp = tixology_plugin_sdk::PluginRegistry::new();
-        let schema_val = manifest.config.schema_path.as_ref().and_then(|rel| {
-            let text = read_non_symlink_text(root, &format!("{rel_dir}/{rel}")).ok()?;
-            serde_json::from_str(&text).ok()
-        });
-        manifest_valid && schema_ok && temp.register(manifest.clone(), schema_val).is_ok()
+        match temp.register(manifest.clone(), schema_val) {
+            Ok(()) => true,
+            Err(err) => {
+                manifest_error.get_or_insert_with(|| format!("{}: {}", err.code, err.message));
+                false
+            }
+        }
     } else {
-        sdk_registry.and_then(|reg| reg.get(&manifest.id)).is_some()
+        match sdk_registry.register(manifest.clone(), schema_val) {
+            Ok(()) => true,
+            Err(err) => {
+                manifest_error.get_or_insert_with(|| format!("{}: {}", err.code, err.message));
+                false
+            }
+        }
     };
 
     let mut referenced_keys: BTreeSet<Vec<String>> = BTreeSet::new();
@@ -1605,20 +2819,20 @@ fn inspect_plugin_dir(
         referenced_keys.insert(split_dot(&binding.config_key));
     }
 
-    let mut plugin_schema_keys = BTreeSet::new();
-    if let Some(schema_rel) = &manifest.config.schema_path
-        && is_safe_relative_path(schema_rel)
-        && let Ok(schema_raw) = read_non_symlink_text(root, &format!("{rel_dir}/{schema_rel}"))
-        && let Ok(schema_json) = serde_json::from_str::<Value>(&schema_raw)
-    {
-        collect_plugin_schema_keys(&schema_json, &mut Vec::new(), &mut plugin_schema_keys);
-    }
-
     let skill_declared = manifest.skill_path.is_some();
     let skill_file_present = match &manifest.skill_path {
         Some(rel) => {
-            is_safe_relative_path(rel)
-                && is_non_symlink_regular_file(root, &format!("{rel_dir}/{rel}"))
+            if is_safe_relative_path(rel) {
+                let skill_rel = format!("{rel_dir}/{rel}");
+                if let Ok(text) = read_source_text_hashed(root, &skill_rel, input_hashes) {
+                    let _ = text;
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
         }
         None => is_non_symlink_regular_file(root, &format!("{rel_dir}/SKILL.md")),
     };
@@ -1636,8 +2850,11 @@ fn inspect_plugin_dir(
     let symbol_in_workspace = crate_names
         .values()
         .any(|name| name == &manifest.entrypoint.crate_name);
-    let entrypoint_registered = if is_template && !symbol_in_workspace {
-        // The _template scaffold uses a placeholder crate name (`tixology-plugin-example`).
+    let is_pinned_template_placeholder = is_template
+        && manifest.entrypoint.crate_name == TEMPLATE_PLACEHOLDER_CRATE
+        && manifest.entrypoint.symbol == TEMPLATE_PLACEHOLDER_SYMBOL
+        && !symbol_in_workspace;
+    let entrypoint_registered = if is_pinned_template_placeholder {
         true
     } else {
         crate_has_pub_symbol(
@@ -1645,7 +2862,9 @@ fn inspect_plugin_dir(
             crate_names,
             &manifest.entrypoint.crate_name,
             &manifest.entrypoint.symbol,
+            input_hashes,
         )
+        .unwrap_or(false)
     };
 
     let mut plugin_symbols = Vec::new();
@@ -1655,8 +2874,7 @@ fn inspect_plugin_dir(
         } else {
             format!("plugin:{}", manifest.id)
         });
-        if is_template && !symbol_in_workspace {
-            // Register the template's placeholder entrypoint symbol explicitly so the model stays sound.
+        if is_pinned_template_placeholder {
             plugin_symbols.push(entrypoint_ref.clone());
         }
     }
@@ -1671,8 +2889,10 @@ fn inspect_plugin_dir(
         PluginEntry {
             id: manifest.id,
             kind,
+            kind_valid: true,
             is_template,
             manifest_valid,
+            manifest_error,
             registered_in_rust,
             config_section: manifest.config.section,
             config_section_segments,
@@ -1705,21 +2925,46 @@ fn collect_plugin_schema_keys(
     }
 }
 
-fn load_hooks(root: &Path) -> io::Result<(Vec<HookManifestEntry>, BTreeSet<String>)> {
-    let mut events: BTreeMap<String, (bool, bool)> = BTreeMap::new();
+fn harness_hook_manifest_path(harness_id: &str) -> &'static str {
+    match harness_id {
+        "agy" => "integrations/agent-turn/hooks.json",
+        "claude" | "codex" | "opencode" => "integrations/agent-turn/hooks/hooks.json",
+        _ => "",
+    }
+}
+
+fn load_hooks(
+    root: &Path,
+    input_hashes: &mut BTreeMap<String, String>,
+) -> io::Result<(Vec<HookManifestEntry>, BTreeSet<String>, Vec<String>)> {
+    let mut events: BTreeMap<(String, String), (bool, bool)> = BTreeMap::new();
     let mut symbols = BTreeSet::new();
+    let mut warnings = Vec::new();
 
     for (rel, wrapper_key) in [
         ("integrations/agent-turn/hooks/hooks.json", "hooks"),
         ("integrations/agent-turn/hooks.json", "tixology-turn"),
     ] {
-        let Ok(raw) = read_non_symlink_text(root, rel) else {
-            continue;
+        let raw = match read_bounded_config_text(root, rel, input_hashes) {
+            Ok(text) => text,
+            Err(err) => {
+                warnings.push(format!(
+                    "missing or unreadable hook manifest '{rel}': {err}"
+                ));
+                continue;
+            }
         };
-        let Ok(json) = serde_json::from_str::<Value>(&raw) else {
-            continue;
+        let json: Value = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(err) => {
+                warnings.push(format!("invalid JSON in hook manifest '{rel}': {err}"));
+                continue;
+            }
         };
         let Some(table) = json.get(wrapper_key).and_then(Value::as_object) else {
+            warnings.push(format!(
+                "hook manifest '{rel}' is missing wrapper object '{wrapper_key}'"
+            ));
             continue;
         };
         let mut manifest_ok = !table.is_empty();
@@ -1728,13 +2973,21 @@ fn load_hooks(root: &Path) -> io::Result<(Vec<HookManifestEntry>, BTreeSet<Strin
             collect_hook_commands(handlers, &mut scripts);
             let has_scripts = !scripts.is_empty();
             let all_exist = scripts.iter().all(|cmd| {
-                extract_hook_script_path(cmd)
-                    .is_some_and(|script_rel| is_non_symlink_regular_file(root, &script_rel))
+                extract_hook_script_path(cmd).is_some_and(|script_rel| {
+                    if let Ok(text) = read_source_text_hashed(root, &script_rel, input_hashes) {
+                        let _ = text;
+                        true
+                    } else {
+                        false
+                    }
+                })
             });
             if !has_scripts || !all_exist {
                 manifest_ok = false;
             }
-            let entry = events.entry(event_name.clone()).or_insert((false, true));
+            let entry = events
+                .entry((rel.to_owned(), event_name.clone()))
+                .or_insert((false, true));
             entry.0 |= has_scripts;
             entry.1 &= all_exist;
         }
@@ -1746,14 +2999,15 @@ fn load_hooks(root: &Path) -> io::Result<(Vec<HookManifestEntry>, BTreeSet<Strin
     let hooks = events
         .into_iter()
         .map(
-            |(event_name, (has_scripts, all_scripts_exist))| HookManifestEntry {
+            |((manifest_path, event_name), (has_scripts, all_scripts_exist))| HookManifestEntry {
+                manifest_path,
                 event_name,
                 has_scripts,
                 all_scripts_exist,
             },
         )
         .collect();
-    Ok((hooks, symbols))
+    Ok((hooks, symbols, warnings))
 }
 
 fn collect_hook_commands(value: &Value, out: &mut Vec<String>) {
@@ -1799,7 +3053,10 @@ fn extract_hook_script_path(command: &str) -> Option<String> {
     None
 }
 
-fn load_harness_mappings(root: &Path) -> io::Result<Vec<HarnessMappingEntry>> {
+fn load_harness_mappings(
+    root: &Path,
+    input_hashes: &mut BTreeMap<String, String>,
+) -> io::Result<Vec<HarnessMappingEntry>> {
     let rel_dir = "schemas/harness-mappings/v1";
     if !is_non_symlink_dir(root, rel_dir) {
         return Ok(Vec::new());
@@ -1815,8 +3072,9 @@ fn load_harness_mappings(root: &Path) -> io::Result<Vec<HarnessMappingEntry>> {
     for file in files {
         let rel = format!("{rel_dir}/{file}");
         let fallback_id = file.trim_end_matches(".json").to_owned();
-        let Ok(raw) = read_non_symlink_text(root, &rel) else {
+        let Ok(raw) = read_bounded_config_text(root, &rel, input_hashes) else {
             mappings.push(HarnessMappingEntry {
+                hook_manifest_path: harness_hook_manifest_path(&fallback_id).to_owned(),
                 harness_id: fallback_id,
                 valid: false,
                 events: Vec::new(),
@@ -1833,6 +3091,7 @@ fn load_harness_mappings(root: &Path) -> io::Result<Vec<HarnessMappingEntry>> {
                     .into_iter()
                     .collect();
                 mappings.push(HarnessMappingEntry {
+                    hook_manifest_path: harness_hook_manifest_path(&parsed.harness_id).to_owned(),
                     harness_id: parsed.harness_id,
                     valid: true,
                     events,
@@ -1851,6 +3110,7 @@ fn load_harness_mappings(root: &Path) -> io::Result<Vec<HarnessMappingEntry>> {
                     })
                     .unwrap_or_default();
                 mappings.push(HarnessMappingEntry {
+                    hook_manifest_path: harness_hook_manifest_path(&fallback_id).to_owned(),
                     harness_id: fallback_id,
                     valid: false,
                     events,
@@ -1862,7 +3122,10 @@ fn load_harness_mappings(root: &Path) -> io::Result<Vec<HarnessMappingEntry>> {
     Ok(mappings)
 }
 
-fn load_agent_turn_skills(root: &Path) -> io::Result<Vec<AgentTurnSkillEntry>> {
+fn load_agent_turn_skills(
+    root: &Path,
+    input_hashes: &mut BTreeMap<String, String>,
+) -> io::Result<Vec<AgentTurnSkillEntry>> {
     let rel_dir = "integrations/agent-turn/skills";
     if !is_non_symlink_dir(root, rel_dir) {
         return Ok(Vec::new());
@@ -1880,8 +3143,8 @@ fn load_agent_turn_skills(root: &Path) -> io::Result<Vec<AgentTurnSkillEntry>> {
         if !is_non_symlink_dir(root, &skill_dir_rel) {
             continue;
         }
-        let skill_file_present =
-            is_non_symlink_regular_file(root, &format!("{skill_dir_rel}/SKILL.md"));
+        let skill_md_rel = format!("{skill_dir_rel}/SKILL.md");
+        let skill_file_present = read_source_text_hashed(root, &skill_md_rel, input_hashes).is_ok();
         skills.push(AgentTurnSkillEntry {
             name,
             skill_file_present,
@@ -1890,12 +3153,12 @@ fn load_agent_turn_skills(root: &Path) -> io::Result<Vec<AgentTurnSkillEntry>> {
     Ok(skills)
 }
 
-fn load_code_links(root: &Path) -> io::Result<Vec<CodeLinkEntry>> {
+fn load_code_links(
+    root: &Path,
+    input_hashes: &mut BTreeMap<String, String>,
+) -> io::Result<Vec<CodeLinkEntry>> {
     let rel = "docs/ontology/code-links.json";
-    if !is_non_symlink_regular_file(root, rel) {
-        return Ok(Vec::new());
-    }
-    let raw = read_non_symlink_text(root, rel)?;
+    let raw = read_bounded_config_text(root, rel, input_hashes)?;
     let parsed: CodeLinksFile = serde_json::from_str(&raw).map_err(io::Error::other)?;
     let mut entries: Vec<CodeLinkEntry> = parsed
         .mappings
@@ -2018,9 +3281,10 @@ fn render_snapshot_lean(snap: &DriftSnapshot) -> String {
         .iter()
         .map(|p| {
             format!(
-                "      {{ id := {}, kind := {}, isTemplate := {}, manifestValid := {}, registeredInRust := {}, configSection := {}, configSectionSegments := {}, referencedKeys := {}, pluginSchemaKeys := {}, skillDeclared := {}, skillFilePresent := {}, entrypointRef := {}, entrypointRegistered := {}, ontologyCapabilities := {} }}",
+                "      {{ id := {}, kind := {}, kindValid := {}, isTemplate := {}, manifestValid := {}, registeredInRust := {}, configSection := {}, configSectionSegments := {}, referencedKeys := {}, pluginSchemaKeys := {}, skillDeclared := {}, skillFilePresent := {}, entrypointRef := {}, entrypointRegistered := {}, ontologyCapabilities := {} }}",
                 lean_str(&p.id),
                 p.kind.lean_ctor(),
+                lean_bool(p.kind_valid),
                 lean_bool(p.is_template),
                 lean_bool(p.manifest_valid),
                 lean_bool(p.registered_in_rust),
@@ -2042,7 +3306,8 @@ fn render_snapshot_lean(snap: &DriftSnapshot) -> String {
         .iter()
         .map(|h| {
             format!(
-                "      {{ eventName := {}, hasScripts := {}, allScriptsExist := {} }}",
+                "      {{ manifestPath := {}, eventName := {}, hasScripts := {}, allScriptsExist := {} }}",
+                lean_str(&h.manifest_path),
                 lean_str(&h.event_name),
                 lean_bool(h.has_scripts),
                 lean_bool(h.all_scripts_exist),
@@ -2055,8 +3320,9 @@ fn render_snapshot_lean(snap: &DriftSnapshot) -> String {
         .iter()
         .map(|m| {
             format!(
-                "      {{ harnessId := {}, valid := {}, events := {} }}",
+                "      {{ harnessId := {}, hookManifestPath := {}, valid := {}, events := {} }}",
                 lean_str(&m.harness_id),
+                lean_str(&m.hook_manifest_path),
                 lean_bool(m.valid),
                 lean_str_list(&m.events),
             )
@@ -2129,6 +3395,8 @@ fn render_snapshot_lean(snap: &DriftSnapshot) -> String {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use tixology_config_core::CENTRAL_CONFIG_SCHEMA_JSON;
+    use tixology_plugin_sdk::PLUGIN_MANIFEST_SCHEMA_JSON;
 
     struct FixtureRepo(PathBuf);
 
@@ -2251,6 +3519,16 @@ supports_health_check = true
   "hooks": {
     "SessionStart": [{ "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.py\"" }] }],
     "Stop": [{ "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.py\"" }] }]
+  }
+}
+"#,
+            );
+            repo.write(
+                "integrations/agent-turn/hooks.json",
+                r#"{
+  "tixology-turn": {
+    "SessionStart": [{ "type": "command", "command": "./scripts/hook.py" }],
+    "Stop": [{ "type": "command", "command": "./scripts/hook.py" }]
   }
 }
 "#,
@@ -2463,13 +3741,39 @@ supports_health_check = true
             "{d:?}"
         );
 
-        // 7. Schema-vs-Rust parity mismatch.
-        let bad_schema = FixtureRepo::new_minimal();
-        let schema = fs::read_to_string(bad_schema.0.join("schemas/central-config/v1/schema.json"))
+        // 7. Schema-vs-Rust parity mismatch (renaming pids_limit in central schema
+        //    AND renaming supports_health_check in plugin schema).
+        let bad_central_schema = FixtureRepo::new_minimal();
+        let schema = fs::read_to_string(
+            bad_central_schema
+                .0
+                .join("schemas/central-config/v1/schema.json"),
+        )
+        .unwrap()
+        .replace("\"pids_limit\"", "\"pid_limit\"");
+        bad_central_schema.write("schemas/central-config/v1/schema.json", &schema);
+        let d = render_bundle(&bad_central_schema.0, DriftPolicy::default())
             .unwrap()
-            .replace("\"Tixology Central Configuration v1\"", "\"Drifted Title\"");
-        bad_schema.write("schemas/central-config/v1/schema.json", &schema);
-        let d = render_bundle(&bad_schema.0, DriftPolicy::default())
+            .diagnostics;
+        assert!(
+            d.iter().any(|e| e.code == "schema_parity_mismatch"),
+            "{d:?}"
+        );
+        assert!(
+            d.iter().any(|e| e.code == "central_config_invalid"),
+            "expected .tixology/config.toml using pids_limit to fail JSON schema validation: {d:?}"
+        );
+
+        let bad_plugin_schema = FixtureRepo::new_minimal();
+        let p_schema = fs::read_to_string(
+            bad_plugin_schema
+                .0
+                .join("schemas/plugin-manifest/v1/schema.json"),
+        )
+        .unwrap()
+        .replace("\"supports_health_check\"", "\"health_check\"");
+        bad_plugin_schema.write("schemas/plugin-manifest/v1/schema.json", &p_schema);
+        let d = render_bundle(&bad_plugin_schema.0, DriftPolicy::default())
             .unwrap()
             .diagnostics;
         assert!(
@@ -2492,5 +3796,245 @@ supports_health_check = true
             d.iter().any(|e| e.code == "missing_agent_turn_skill"),
             "{d:?}"
         );
+
+        // 9. Per-harness hook manifest scoping: removing Stop from hooks.json
+        //    must fail agy even when hooks/hooks.json still defines Stop.
+        let missing_agy_hook = FixtureRepo::new_minimal();
+        missing_agy_hook.write(
+            "integrations/agent-turn/hooks.json",
+            r#"{
+  "tixology-turn": {
+    "SessionStart": [{ "type": "command", "command": "./scripts/hook.py" }]
+  }
+}
+"#,
+        );
+        let d = render_bundle(&missing_agy_hook.0, DriftPolicy::default())
+            .unwrap()
+            .diagnostics;
+        assert!(
+            d.iter()
+                .any(|e| e.code == "unregistered_hook_event" && e.subject == "agy"),
+            "{d:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn plugin_directory_symlinks_unknown_kinds_and_isolated_malformed_plugins() {
+        // Symlinked plugin directory fails with unsafe_symlink detail.
+        let sym_repo = FixtureRepo::new_minimal();
+        let target = sym_repo.0.join("outside-plugin");
+        fs::create_dir_all(&target).unwrap();
+        std::os::unix::fs::symlink(&target, sym_repo.0.join("plugins/harness/evil")).unwrap();
+        let d = render_bundle(&sym_repo.0, DriftPolicy::default())
+            .unwrap()
+            .diagnostics;
+        assert!(
+            d.iter().any(|e| e.code == "invalid_plugin_manifest"
+                && e.subject == "evil"
+                && e.detail.contains("unsafe_symlink")),
+            "{d:?}"
+        );
+
+        // Unknown plugin kind directory fails with unsupported_plugin_kind.
+        let unknown_kind = FixtureRepo::new_minimal();
+        unknown_kind.write("plugins/widgets/foo/plugin.toml", "broken = true\n");
+        let d = render_bundle(&unknown_kind.0, DriftPolicy::default())
+            .unwrap()
+            .diagnostics;
+        assert!(
+            d.iter()
+                .any(|e| e.code == "unsupported_plugin_kind" && e.subject == "widgets/foo"),
+            "{d:?}"
+        );
+
+        // One malformed plugin must NOT cause valid sibling 'demo' to report unregistered_plugin.
+        let malformed_sibling = FixtureRepo::new_minimal();
+        malformed_sibling.write("plugins/harness/broken/plugin.toml", "not valid toml = [\n");
+        let d = render_bundle(&malformed_sibling.0, DriftPolicy::default())
+            .unwrap()
+            .diagnostics;
+        assert!(
+            d.iter()
+                .any(|e| e.code == "invalid_plugin_manifest" && e.subject == "broken"),
+            "{d:?}"
+        );
+        assert!(
+            !d.iter()
+                .any(|e| e.code == "unregistered_plugin" && e.subject == "demo"),
+            "valid sibling plugin must not suffer spurious unregistered_plugin: {d:?}"
+        );
+    }
+
+    #[test]
+    fn stripping_all_implemented_by_links_fails_completeness_instead_of_dropping_scope() {
+        let stripped = FixtureRepo::new_minimal();
+        stripped.write(
+            "docs/ontology/specification.ttl",
+            r#"@prefix tx: <urn:tixology:repo:> .
+tx:specification a tx:Specification .
+tx:demoCap a tx:Capability ;
+    tx:partOf tx:specification ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/demo/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/demo/schema.json> .
+tx:leanOntologyDriftGate a tx:Capability ;
+    tx:partOf tx:specification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/demo/schema.json> .
+"#,
+        );
+        let d = render_bundle(&stripped.0, DriftPolicy::default())
+            .unwrap()
+            .diagnostics;
+        assert!(
+            d.iter()
+                .any(|e| e.code == "incomplete_capability"
+                    && e.subject == "tx:leanOntologyDriftGate"),
+            "{d:?}"
+        );
+    }
+
+    #[test]
+    fn rust_symbol_and_module_scanning_rejects_decoys_and_empty_lib_and_accepts_async_and_reexport()
+    {
+        // Decoy pub fn inside raw string, comment, and #[cfg(test)] must be rejected.
+        let decoy = r##"
+// pub fn register_demo() {}
+/* pub fn register_demo() {} */
+pub const RAW: &str = r#"pub fn register_demo() {}"#;
+pub const LIT: &str = "pub fn register_demo() {}";
+#[cfg(test)]
+mod tests {
+    pub fn register_demo() {}
+}
+#[cfg(test)]
+pub fn register_demo() {}
+"##;
+        assert!(!source_defines_pub_symbol(decoy, "register_demo"));
+
+        // Valid `pub async fn` and `pub use` re-exports must be accepted.
+        assert!(source_defines_pub_symbol(
+            "pub async fn register_demo() {}\n",
+            "register_demo"
+        ));
+        assert!(source_defines_pub_symbol(
+            "pub use inner::register_demo;\n",
+            "register_demo"
+        ));
+        assert!(source_defines_pub_symbol(
+            "pub use inner::{other, orig as register_demo};\n",
+            "register_demo"
+        ));
+        // pub(crate) is NOT publicly exported.
+        assert!(!source_defines_pub_symbol(
+            "pub(crate) fn register_demo() {}\n",
+            "register_demo"
+        ));
+
+        // Emptying a linked crate's src/lib.rs must fail rust_module symbol check.
+        let empty_lib = FixtureRepo::new_minimal();
+        empty_lib.write(
+            "docs/ontology/specification.ttl",
+            r#"@prefix tx: <urn:tixology:repo:> .
+tx:specification a tx:Specification .
+tx:demoCap a tx:Capability ;
+    tx:partOf tx:specification ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/demo/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/demo/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/demo/schema.json> .
+"#,
+        );
+        empty_lib.write("crates/demo/src/lib.rs", "// emptied file\n");
+        let d = render_bundle(&empty_lib.0, DriftPolicy::default())
+            .unwrap()
+            .diagnostics;
+        assert!(
+            d.iter()
+                .any(|e| e.code == "unregistered_implementation_symbol"
+                    && e.detail
+                        .contains("rust_module:tixology-plugin-demo::src/lib.rs")),
+            "{d:?}"
+        );
+    }
+
+    #[test]
+    fn missing_inputs_and_unpinned_template_placeholder_fail() {
+        // Missing code-links.json must error instead of returning clean.
+        let no_links = FixtureRepo::new_minimal();
+        fs::remove_file(no_links.0.join("docs/ontology/code-links.json")).unwrap();
+        assert!(render_bundle(&no_links.0, DriftPolicy::default()).is_err());
+
+        // Missing runtime-profiles.json must fail central_config_valid.
+        let no_profiles = FixtureRepo::new_minimal();
+        fs::remove_file(
+            no_profiles
+                .0
+                .join("schemas/profiles/v1/runtime-profiles.json"),
+        )
+        .unwrap();
+        let d = render_bundle(&no_profiles.0, DriftPolicy::default())
+            .unwrap()
+            .diagnostics;
+        assert!(
+            d.iter().any(|e| e.code == "central_config_invalid"),
+            "{d:?}"
+        );
+
+        // Template with a non-pinned nonexistent crate must fail entrypoint check.
+        let bad_template = FixtureRepo::new_minimal();
+        let tmpl = include_str!("../../../plugins/_template/plugin.toml")
+            .replace("tixology-plugin-example", "tixology-plugin-bogus")
+            .replace("tx:unifiedPluginArchitectureSdk", "tx:demoCap");
+        bad_template.write("plugins/_template/plugin.toml", &tmpl);
+        bad_template.write(
+            "plugins/_template/schema.json",
+            include_str!("../../../plugins/_template/schema.json"),
+        );
+        bad_template.write(
+            "plugins/_template/SKILL.md",
+            include_str!("../../../plugins/_template/SKILL.md"),
+        );
+        let d = render_bundle(&bad_template.0, DriftPolicy::default())
+            .unwrap()
+            .diagnostics;
+        assert!(
+            d.iter()
+                .any(|e| e.code == "unregistered_implementation_symbol"
+                    && e.subject == "example-plugin"),
+            "{d:?}"
+        );
+    }
+
+    #[test]
+    fn manifest_records_input_hashes_and_bundle_verification_detects_tampering() {
+        let repo = FixtureRepo::new_minimal();
+        let bundle = render_bundle(&repo.0, DriftPolicy::default()).unwrap();
+        let manifest: Value = serde_json::from_str(&bundle.manifest).unwrap();
+        let hashes = manifest["input_hashes"].as_object().unwrap();
+        for required in [
+            "schemas/central-config/v1/schema.json",
+            "schemas/plugin-manifest/v1/schema.json",
+            "schemas/profiles/v1/runtime-profiles.json",
+            ".tixology/config.toml",
+            "docs/ontology/code-links.json",
+            "integrations/agent-turn/hooks.json",
+            "integrations/agent-turn/hooks/hooks.json",
+        ] {
+            assert!(
+                hashes.contains_key(required),
+                "missing input hash for {required}: {:?}",
+                hashes.keys().collect::<Vec<_>>()
+            );
+        }
+
+        let out_dir = repo.0.join("exported-bundle");
+        write_bundle(&bundle, &out_dir).unwrap();
+        verify_bundle_dir(&bundle, &out_dir).unwrap();
+
+        let tampered = fs::read_to_string(out_dir.join("GeneratedDrift.lean")).unwrap() + "\n";
+        fs::write(out_dir.join("GeneratedDrift.lean"), tampered).unwrap();
+        assert!(verify_bundle_dir(&bundle, &out_dir).is_err());
     }
 }

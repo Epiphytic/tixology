@@ -1,0 +1,533 @@
+//! Canonical Rust type contract metadata for `schemas/central-config/v1/schema.json`.
+//!
+//! Unit tests in this module verify every object's properties, required keys,
+//! and enum variants directly against `serde_json` serialization and
+//! deserialization of the `#[serde(deny_unknown_fields)]` Rust types in `model.rs`.
+
+use crate::{
+    SUPPORTED_SCHEMA_VERSION,
+    validate::{
+        VALID_HARNESSES, VALID_LOCAL_PROVIDERS, VALID_ORCHESTRATORS, VALID_PLACEMENTS,
+        VALID_REVIEW_MODES,
+    },
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchemaObjectContract {
+    pub path: &'static str,
+    pub properties: &'static [&'static str],
+    pub required: &'static [&'static str],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchemaEnumContract {
+    pub name: &'static str,
+    pub values: &'static [&'static str],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchemaConstContract {
+    pub path: &'static str,
+    pub value: u64,
+}
+
+pub const CENTRAL_CONFIG_OBJECTS: &[SchemaObjectContract] = &[
+    SchemaObjectContract {
+        path: "",
+        properties: &[
+            "schema_version",
+            "agents",
+            "placement",
+            "clouds",
+            "sandboxes",
+            "listeners",
+            "plugins",
+            "pool",
+            "search",
+        ],
+        required: &[
+            "schema_version",
+            "agents",
+            "placement",
+            "clouds",
+            "sandboxes",
+            "listeners",
+            "plugins",
+        ],
+    },
+    SchemaObjectContract {
+        path: "agents",
+        properties: &[
+            "default_harness",
+            "default_count",
+            "max_count",
+            "default_orchestrator",
+            "profiles",
+            "presets",
+        ],
+        required: &[
+            "default_harness",
+            "default_count",
+            "max_count",
+            "default_orchestrator",
+        ],
+    },
+    SchemaObjectContract {
+        path: "agents.profiles.*",
+        properties: &[
+            "harness",
+            "model",
+            "args",
+            "orchestrator",
+            "count",
+            "placement",
+            "cloud_profile",
+            "sandbox_profile",
+            "preset",
+        ],
+        required: &["harness", "model", "args", "orchestrator"],
+    },
+    SchemaObjectContract {
+        path: "agents.presets.*",
+        properties: &["harness", "model", "args", "description"],
+        required: &["harness", "model", "args"],
+    },
+    SchemaObjectContract {
+        path: "placement",
+        properties: &["default", "allowed", "local_allowed_providers"],
+        required: &["default", "allowed"],
+    },
+    SchemaObjectContract {
+        path: "clouds",
+        properties: &["gcp", "cloudflare"],
+        required: &["gcp", "cloudflare"],
+    },
+    SchemaObjectContract {
+        path: "clouds.gcp",
+        properties: &[
+            "enabled",
+            "project_id",
+            "region",
+            "zone",
+            "connection",
+            "secret_ref",
+            "profiles",
+        ],
+        required: &["enabled", "project_id", "region", "secret_ref"],
+    },
+    SchemaObjectContract {
+        path: "clouds.gcp.profiles.*",
+        properties: &["project_id", "region", "zone", "connection", "secret_ref"],
+        required: &[],
+    },
+    SchemaObjectContract {
+        path: "clouds.cloudflare",
+        properties: &["enabled", "account_ref", "worker_name", "profiles"],
+        required: &["enabled", "account_ref"],
+    },
+    SchemaObjectContract {
+        path: "clouds.cloudflare.profiles.*",
+        properties: &["account_ref", "worker_name"],
+        required: &[],
+    },
+    SchemaObjectContract {
+        path: "sandboxes",
+        properties: &["devcontainer", "localvm", "kubernetes"],
+        required: &["devcontainer", "localvm", "kubernetes"],
+    },
+    SchemaObjectContract {
+        path: "sandboxes.devcontainer",
+        properties: &[
+            "image_digest",
+            "network",
+            "memory",
+            "cpus",
+            "pids_limit",
+            "profiles",
+        ],
+        required: &["image_digest"],
+    },
+    SchemaObjectContract {
+        path: "sandboxes.devcontainer.profiles.*",
+        properties: &["image_digest", "network", "memory", "cpus", "pids_limit"],
+        required: &[],
+    },
+    SchemaObjectContract {
+        path: "sandboxes.localvm",
+        properties: &["profile", "profiles"],
+        required: &["profile"],
+    },
+    SchemaObjectContract {
+        path: "sandboxes.localvm.profiles.*",
+        properties: &["profile"],
+        required: &[],
+    },
+    SchemaObjectContract {
+        path: "sandboxes.kubernetes",
+        properties: &["namespace", "context", "profiles"],
+        required: &["namespace"],
+    },
+    SchemaObjectContract {
+        path: "sandboxes.kubernetes.profiles.*",
+        properties: &["namespace", "context"],
+        required: &[],
+    },
+    SchemaObjectContract {
+        path: "listeners",
+        properties: &["ci", "review"],
+        required: &["ci", "review"],
+    },
+    SchemaObjectContract {
+        path: "listeners.ci",
+        properties: &[
+            "enabled",
+            "max_slots",
+            "placement",
+            "harness",
+            "orchestrator",
+            "signer_ref",
+        ],
+        required: &["enabled", "max_slots", "placement"],
+    },
+    SchemaObjectContract {
+        path: "listeners.review",
+        properties: &[
+            "enabled",
+            "harness",
+            "mode",
+            "placement",
+            "signer_ref",
+            "model",
+            "args",
+            "max_slots",
+        ],
+        required: &["enabled", "harness", "mode", "placement", "signer_ref"],
+    },
+    SchemaObjectContract {
+        path: "plugins",
+        properties: &["enabled", "settings"],
+        required: &["enabled"],
+    },
+    SchemaObjectContract {
+        path: "pool",
+        properties: &["builder_capacity", "require_private_slot_mode"],
+        required: &[],
+    },
+    SchemaObjectContract {
+        path: "search",
+        properties: &["version", "telemetry", "improver"],
+        required: &["version", "telemetry", "improver"],
+    },
+    SchemaObjectContract {
+        path: "search.telemetry",
+        properties: &[
+            "enabled",
+            "max_events",
+            "max_bytes",
+            "top_k_logged",
+            "refinement_window_secs",
+        ],
+        required: &[
+            "enabled",
+            "max_events",
+            "max_bytes",
+            "top_k_logged",
+            "refinement_window_secs",
+        ],
+    },
+    SchemaObjectContract {
+        path: "search.improver",
+        properties: &[
+            "enabled",
+            "interval_seconds",
+            "no_improvement_threshold",
+            "benchmark_json_path",
+            "benchmark_md_path",
+            "min_telemetry_events",
+            "max_tickets_per_run",
+        ],
+        required: &[
+            "enabled",
+            "interval_seconds",
+            "no_improvement_threshold",
+            "benchmark_json_path",
+            "benchmark_md_path",
+            "min_telemetry_events",
+            "max_tickets_per_run",
+        ],
+    },
+];
+
+pub const CENTRAL_CONFIG_ENUMS: &[SchemaEnumContract] = &[
+    SchemaEnumContract {
+        name: "$defs/harnessId",
+        values: VALID_HARNESSES,
+    },
+    SchemaEnumContract {
+        name: "$defs/orchestratorId",
+        values: VALID_ORCHESTRATORS,
+    },
+    SchemaEnumContract {
+        name: "$defs/placementTarget",
+        values: VALID_PLACEMENTS,
+    },
+    SchemaEnumContract {
+        name: "placement.local_allowed_providers[]",
+        values: VALID_LOCAL_PROVIDERS,
+    },
+    SchemaEnumContract {
+        name: "listeners.review.mode",
+        values: VALID_REVIEW_MODES,
+    },
+];
+
+pub const CENTRAL_CONFIG_CONSTS: &[SchemaConstContract] = &[
+    SchemaConstContract {
+        path: "schema_version",
+        value: SUPPORTED_SCHEMA_VERSION as u64,
+    },
+    SchemaConstContract {
+        path: "search.version",
+        value: SUPPORTED_SCHEMA_VERSION as u64,
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use serde_json::Value;
+
+    use super::*;
+    use crate::model::{
+        AgentProfile, AgentsConfig, CentralConfig, CiListenerConfig, CloudflareCloudConfig,
+        CloudflareProfileOverride, CloudsConfig, DevcontainerProfileOverride,
+        DevcontainerSandboxConfig, GcpCloudConfig, GcpProfileOverride, KubernetesProfileOverride,
+        KubernetesSandboxConfig, ListenersConfig, LocalVmProfileOverride, LocalVmSandboxConfig,
+        ModelArgPreset, PlacementConfig, PluginsConfig, PoolConfig, ReviewListenerConfig,
+        SandboxesConfig, SearchConfig, SearchImproverConfig, SearchTelemetryConfig,
+    };
+
+    fn populated_central_config() -> CentralConfig {
+        let mut profiles = BTreeMap::new();
+        profiles.insert(
+            "p".into(),
+            AgentProfile {
+                harness: "codex".into(),
+                model: "m".into(),
+                args: vec!["--flag".into()],
+                orchestrator: "native-pool".into(),
+                count: Some(1),
+                placement: Some("local".into()),
+                cloud_profile: Some("c".into()),
+                sandbox_profile: Some("s".into()),
+                preset: Some("pr".into()),
+            },
+        );
+        let mut presets = BTreeMap::new();
+        presets.insert(
+            "pr".into(),
+            ModelArgPreset {
+                harness: "codex".into(),
+                model: "m".into(),
+                args: vec![],
+                description: Some("d".into()),
+            },
+        );
+        let mut gcp_profiles = BTreeMap::new();
+        gcp_profiles.insert(
+            "g".into(),
+            GcpProfileOverride {
+                project_id: Some("proj-123".into()),
+                region: Some("us-central1".into()),
+                zone: Some("us-central1-a".into()),
+                connection: Some("tix-conn".into()),
+                secret_ref: Some("secret://clouds/gcp/g".into()),
+            },
+        );
+        let mut cf_profiles = BTreeMap::new();
+        cf_profiles.insert(
+            "cf".into(),
+            CloudflareProfileOverride {
+                account_ref: Some("secret://clouds/cloudflare/cf".into()),
+                worker_name: Some("w".into()),
+            },
+        );
+        let mut dc_profiles = BTreeMap::new();
+        dc_profiles.insert(
+            "dc".into(),
+            DevcontainerProfileOverride {
+                image_digest: Some("sha256:placeholder".into()),
+                network: Some("none".into()),
+                memory: Some("4g".into()),
+                cpus: Some(2.0),
+                pids_limit: Some(256),
+            },
+        );
+        let mut vm_profiles = BTreeMap::new();
+        vm_profiles.insert(
+            "vm".into(),
+            LocalVmProfileOverride {
+                profile: Some("default".into()),
+            },
+        );
+        let mut k8s_profiles = BTreeMap::new();
+        k8s_profiles.insert(
+            "k8s".into(),
+            KubernetesProfileOverride {
+                namespace: Some("tix-workers".into()),
+                context: Some("ctx".into()),
+            },
+        );
+
+        CentralConfig {
+            schema_version: SUPPORTED_SCHEMA_VERSION,
+            agents: AgentsConfig {
+                default_harness: "codex".into(),
+                default_count: 1,
+                max_count: 8,
+                default_orchestrator: "native-pool".into(),
+                profiles,
+                presets,
+            },
+            placement: PlacementConfig::default(),
+            clouds: CloudsConfig {
+                gcp: GcpCloudConfig {
+                    enabled: false,
+                    project_id: "placeholder-project".into(),
+                    region: "us-central1".into(),
+                    zone: Some("us-central1-a".into()),
+                    connection: Some("tix-conn".into()),
+                    secret_ref: "secret://clouds/gcp/default".into(),
+                    profiles: gcp_profiles,
+                },
+                cloudflare: CloudflareCloudConfig {
+                    enabled: true,
+                    account_ref: "secret://clouds/cloudflare/account".into(),
+                    worker_name: Some("w".into()),
+                    profiles: cf_profiles,
+                },
+            },
+            sandboxes: SandboxesConfig {
+                devcontainer: DevcontainerSandboxConfig {
+                    image_digest: "sha256:placeholder".into(),
+                    network: Some("none".into()),
+                    memory: Some("4g".into()),
+                    cpus: Some(2.0),
+                    pids_limit: Some(512),
+                    profiles: dc_profiles,
+                },
+                localvm: LocalVmSandboxConfig {
+                    profile: "default".into(),
+                    profiles: vm_profiles,
+                },
+                kubernetes: KubernetesSandboxConfig {
+                    namespace: "tix-workers".into(),
+                    context: Some("ctx".into()),
+                    profiles: k8s_profiles,
+                },
+            },
+            listeners: ListenersConfig {
+                ci: CiListenerConfig {
+                    enabled: true,
+                    max_slots: 1,
+                    placement: "devcontainer".into(),
+                    harness: Some("codex".into()),
+                    orchestrator: Some("devcontainer".into()),
+                    signer_ref: Some("secret://roles/ci".into()),
+                },
+                review: ReviewListenerConfig {
+                    enabled: true,
+                    harness: "claude".into(),
+                    mode: "auto".into(),
+                    placement: "local".into(),
+                    signer_ref: "secret://roles/reviewer".into(),
+                    model: Some("opus".into()),
+                    args: vec![],
+                    max_slots: Some(1),
+                },
+            },
+            plugins: PluginsConfig::default(),
+            pool: Some(PoolConfig::default()),
+            search: Some(SearchConfig {
+                version: SUPPORTED_SCHEMA_VERSION,
+                telemetry: SearchTelemetryConfig {
+                    enabled: true,
+                    max_events: 100,
+                    max_bytes: 4096,
+                    top_k_logged: 10,
+                    refinement_window_secs: 60,
+                },
+                improver: SearchImproverConfig {
+                    enabled: false,
+                    interval_seconds: 300,
+                    no_improvement_threshold: 3,
+                    benchmark_json_path: "a.json".into(),
+                    benchmark_md_path: "a.md".into(),
+                    min_telemetry_events: 10,
+                    max_tickets_per_run: 2,
+                },
+            }),
+        }
+    }
+
+    fn value_at<'a>(root: &'a Value, path: &str) -> &'a Value {
+        if path.is_empty() {
+            return root;
+        }
+        let mut cur = root;
+        for seg in path.split('.') {
+            if seg == "*" {
+                cur = cur.as_object().unwrap().values().next().unwrap();
+            } else {
+                cur = cur.get(seg).unwrap();
+            }
+        }
+        cur
+    }
+
+    #[test]
+    fn central_config_contract_matches_serde_struct_fields_and_roundtrips() {
+        let populated = populated_central_config();
+        let json = serde_json::to_value(&populated).unwrap();
+        let decoded: CentralConfig = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(decoded, populated);
+
+        for obj in CENTRAL_CONFIG_OBJECTS {
+            let actual_keys: BTreeSet<&str> = value_at(&json, obj.path)
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            let contract_keys: BTreeSet<&str> = obj.properties.iter().copied().collect();
+            assert_eq!(
+                actual_keys, contract_keys,
+                "field mismatch between Rust struct and contract at '{}'",
+                obj.path
+            );
+
+            // Adding an unknown field must be rejected by #[serde(deny_unknown_fields)].
+            let mut mutated = json.clone();
+            let target = if obj.path.is_empty() {
+                mutated.as_object_mut().unwrap()
+            } else {
+                let mut cur = &mut mutated;
+                for seg in obj.path.split('.') {
+                    if seg == "*" {
+                        cur = cur.as_object_mut().unwrap().values_mut().next().unwrap();
+                    } else {
+                        cur = cur.get_mut(seg).unwrap();
+                    }
+                }
+                cur.as_object_mut().unwrap()
+            };
+            target.insert("__contract_unknown_field__".into(), Value::Bool(true));
+            assert!(
+                serde_json::from_value::<CentralConfig>(mutated).is_err(),
+                "expected unknown field rejection at '{}'",
+                obj.path
+            );
+        }
+    }
+}

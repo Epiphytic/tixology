@@ -246,6 +246,7 @@ pub fn verify_agent_knowledge(lean: &Path) -> io::Result<()> {
 pub fn verify_ontology_drift(
     repo_root: &Path,
     policy: crate::ontology_drift::DriftPolicy,
+    bundle_dir: Option<&Path>,
     lean: &Path,
 ) -> io::Result<()> {
     let toolchain = Toolchain::open(lean)?;
@@ -272,6 +273,9 @@ pub fn verify_ontology_drift(
     )?;
 
     let bundle = crate::ontology_drift::render_bundle(repo_root, policy)?;
+    if let Some(exported_dir) = bundle_dir {
+        crate::ontology_drift::verify_bundle_dir(&bundle, exported_dir)?;
+    }
     toolchain.compile(cwd, "GeneratedDrift", bundle.lean.as_bytes())?;
 
     let certificate = r#"import OntologyDrift

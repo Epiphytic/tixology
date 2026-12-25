@@ -175,9 +175,9 @@ theorem unregisteredHookEventFailsGate (policy : DriftPolicy) (snap : DriftSnaps
     (m : HarnessMappingEntry) (ev : String)
     (hMapMem : m ∈ snap.harnessMappings)
     (hEvMem : ev ∈ m.events)
-    (hUnreg : snap.hooks.any (fun h => h.eventName == ev) = false) :
+    (hUnreg : snap.hooks.any (fun h => h.manifestPath == m.hookManifestPath && h.eventName == ev) = false) :
     checkSnapshot policy snap = false := by
-  have hEvents := all_eq_false_of_mem (p := fun e => hasHook snap.hooks e) hEvMem (by
+  have hEvents := all_eq_false_of_mem (p := fun e => hasHook snap.hooks m.hookManifestPath e) hEvMem (by
     simpa [hasHook] using hUnreg)
   have hMap : checkHarnessMapping snap.hooks m = false := by
     simp [checkHarnessMapping, hEvents]

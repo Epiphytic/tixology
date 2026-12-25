@@ -159,16 +159,33 @@ esac
             "schemas/central-config/v1/schema.json",
             "schemas/plugin-manifest/v1/schema.json",
             "integrations/agent-turn/hooks.json",
+            "integrations/agent-turn/scripts/turn-update.py",
         ):
             with self.subTest(path=path):
                 self.assertTrue(triggers_pr(path))
                 self.assertIn("crates/workflow-lean/Cargo.toml", select([path])["rust"].split())
+        # Deleting an ontology-evidence file must trigger the drift gate even when
+        # modifying an existing representative doc does not.
+        import pr_smoke
+        evidence_sample = next(iter(sorted(p for p in pr_smoke._ontology_evidence_paths() if p.startswith("qa/") and p.endswith(".py"))))
+        orig_is_file = Path.is_file
+        def fake_is_file(self):
+            if self == pr_smoke.REPO_ROOT / evidence_sample:
+                return False
+            return orig_is_file(self)
+        from unittest.mock import patch
+        with patch.object(Path, "is_file", fake_is_file):
+            self.assertIn("crates/workflow-lean/Cargo.toml", select([evidence_sample])["rust"].split())
         for crate in ("config-core", "plugin-sdk"):
             with self.subTest(crate=crate):
                 self.assertEqual(
                     select([f"crates/{crate}/src/lib.rs"])["rust"].split(),
                     [f"crates/{crate}/Cargo.toml", "crates/workflow-lean/Cargo.toml"],
                 )
+        self.assertIn(
+            "crates/workflow-lean/Cargo.toml",
+            select(["crates/plugin-harness-demo/src/lib.rs"])["rust"].split(),
+        )
         steps = workflow("phase-checks.yml")["jobs"]["smoke"]["steps"]
         drift = next(step for step in steps if step.get("name") == "Check ontology-to-code drift IR without Lean")
         self.assertEqual(drift["if"], "contains(steps.changed.outputs.rust, 'crates/workflow-lean/Cargo.toml')")

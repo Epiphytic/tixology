@@ -142,6 +142,16 @@ supports_health_check = true
 "#,
         );
         repo.write(
+            "integrations/agent-turn/hooks.json",
+            r#"{
+  "tixology-turn": {
+    "SessionStart": [{ "type": "command", "command": "./scripts/hook.py" }],
+    "Stop": [{ "type": "command", "command": "./scripts/hook.py" }]
+  }
+}
+"#,
+        );
+        repo.write(
             "integrations/agent-turn/skills/demo/SKILL.md",
             "# Agent Skill\n",
         );
@@ -257,6 +267,11 @@ fn assert_drift_failure(output: Output, expected_code: &str) {
         stderr.contains("Lean kernel:"),
         "expected Lean kernel rejection alongside Rust diagnostic in stderr:\n{stderr}"
     );
+    assert!(
+        stderr.contains("Tactic `decide` proved that the proposition")
+            && stderr.contains("is false"),
+        "expected exact Lean decide refutation in stderr:\n{stderr}"
+    );
 }
 
 #[test]
@@ -300,6 +315,56 @@ fn live_repository_ontology_drift_proofs_and_snapshot_replay_in_lean_kernel() {
             "{name} must be byte-for-byte deterministic"
         );
     }
+
+    let manifest_json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(out1.join("drift-manifest.json")).unwrap())
+            .unwrap();
+    let input_hashes = manifest_json["input_hashes"]
+        .as_object()
+        .expect("drift-manifest.json must record input_hashes");
+    assert!(
+        input_hashes.contains_key("schemas/central-config/v1/schema.json")
+            && input_hashes.contains_key("schemas/plugin-manifest/v1/schema.json")
+            && input_hashes.contains_key(".tixology/config.toml")
+            && input_hashes.contains_key("docs/ontology/code-links.json"),
+        "missing expected input hashes: {:?}",
+        input_hashes.keys().collect::<Vec<_>>()
+    );
+
+    assert_success(run_bin(&[
+        "verify-ontology-drift",
+        "--repo",
+        root.to_str().unwrap(),
+        "--bundle",
+        out1.to_str().unwrap(),
+        "--lean",
+        lean.to_str().unwrap(),
+    ]));
+
+    let tampered_path = out2.join("GeneratedDrift.lean");
+    fs::write(
+        &tampered_path,
+        format!(
+            "{}-- tampered\n",
+            fs::read_to_string(&tampered_path).unwrap()
+        ),
+    )
+    .unwrap();
+    let tampered = run_bin(&[
+        "verify-ontology-drift",
+        "--repo",
+        root.to_str().unwrap(),
+        "--bundle",
+        out2.to_str().unwrap(),
+        "--lean",
+        lean.to_str().unwrap(),
+    ]);
+    assert!(!tampered.status.success(), "tampered bundle must fail");
+    assert!(
+        String::from_utf8_lossy(&tampered.stderr).contains("tampered or stale"),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&tampered.stderr)
+    );
 }
 
 #[test]
@@ -375,12 +440,67 @@ fn simulated_drifts_fail_deterministically_in_lean_kernel() {
     let bad_symbol = Scratch::minimal_repo("bad-symbol");
     bad_symbol.write("crates/demo/src/lib.rs", "pub fn renamed_demo() {}\n");
 
+    let bad_central_schema = Scratch::minimal_repo("bad-central-schema");
+    let schema = fs::read_to_string(
+        bad_central_schema
+            .0
+            .join("schemas/central-config/v1/schema.json"),
+    )
+    .unwrap()
+    .replace("\"pids_limit\"", "\"pid_limit\"");
+    bad_central_schema.write("schemas/central-config/v1/schema.json", &schema);
+
+    let bad_plugin_schema = Scratch::minimal_repo("bad-plugin-schema");
+    let p_schema = fs::read_to_string(
+        bad_plugin_schema
+            .0
+            .join("schemas/plugin-manifest/v1/schema.json"),
+    )
+    .unwrap()
+    .replace("\"supports_health_check\"", "\"health_check\"");
+    bad_plugin_schema.write("schemas/plugin-manifest/v1/schema.json", &p_schema);
+
+    let missing_agy_hook = Scratch::minimal_repo("missing-agy-hook");
+    missing_agy_hook.write(
+        "integrations/agent-turn/hooks.json",
+        r#"{
+  "tixology-turn": {
+    "SessionStart": [{ "type": "command", "command": "./scripts/hook.py" }]
+  }
+}
+"#,
+    );
+
+    let unknown_kind = Scratch::minimal_repo("unknown-kind");
+    unknown_kind.write("plugins/widgets/foo/plugin.toml", "broken = true\n");
+
+    let stripped_cap = Scratch::minimal_repo("stripped-cap");
+    stripped_cap.write(
+        "docs/ontology/specification.ttl",
+        r#"@prefix tx: <urn:tixology:repo:> .
+tx:specification a tx:Specification .
+tx:demoCap a tx:Capability ;
+    tx:partOf tx:specification ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/demo/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/hooks/hooks.json> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/demo/schema.json> .
+tx:leanOntologyDriftGate a tx:Capability ;
+    tx:partOf tx:specification ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/demo/schema.json> .
+"#,
+    );
+
     let cases = [
         (&missing_skill.0, "missing_plugin_skill"),
         (&bad_config.0, "mismatched_config_field"),
         (&bad_hook.0, "unregistered_hook_event"),
         (&bad_cap.0, "unregistered_capability"),
         (&bad_symbol.0, "unregistered_implementation_symbol"),
+        (&bad_central_schema.0, "schema_parity_mismatch"),
+        (&bad_plugin_schema.0, "schema_parity_mismatch"),
+        (&missing_agy_hook.0, "unregistered_hook_event"),
+        (&unknown_kind.0, "unsupported_plugin_kind"),
+        (&stripped_cap.0, "incomplete_capability"),
     ];
 
     std::thread::scope(|scope| {

@@ -69,6 +69,7 @@ structure CapabilityEntry where
 structure PluginEntry where
   id : String
   kind : PluginKind
+  kindValid : Bool := true
   isTemplate : Bool
   manifestValid : Bool
   registeredInRust : Bool
@@ -84,6 +85,7 @@ structure PluginEntry where
   deriving BEq, DecidableEq, Repr
 
 structure HookManifestEntry where
+  manifestPath : String
   eventName : String
   hasScripts : Bool
   allScriptsExist : Bool
@@ -91,6 +93,7 @@ structure HookManifestEntry where
 
 structure HarnessMappingEntry where
   harnessId : String
+  hookManifestPath : String
   valid : Bool
   events : List String
   deriving BEq, DecidableEq, Repr
@@ -196,8 +199,8 @@ def checkPluginSkill (policy : DriftPolicy) (p : PluginEntry) : Bool :=
 def hasCapability (capabilities : List CapabilityEntry) (cid : String) : Bool :=
   capabilities.any (fun c => c.id == cid)
 
-def hasHook (hooks : List HookManifestEntry) (eventName : String) : Bool :=
-  hooks.any (fun h => h.eventName == eventName)
+def hasHook (hooks : List HookManifestEntry) (manifestPath eventName : String) : Bool :=
+  hooks.any (fun h => h.manifestPath == manifestPath && h.eventName == eventName)
 
 def hasPlugin (plugins : List PluginEntry) (pluginId : String) : Bool :=
   plugins.any (fun p => !p.isTemplate && p.id == pluginId && p.registeredInRust)
@@ -244,7 +247,7 @@ def diagnosePlugin
     (p : PluginEntry) : List DriftError :=
   (if p.manifestValid then [] else [.invalidPluginManifest p.id]) ++
   (if p.registeredInRust then [] else [.unregisteredPlugin p.id]) ++
-  (if schemas.pluginKinds.contains p.kind then [] else [.unsupportedPluginKind p.id]) ++
+  (if p.kindValid && schemas.pluginKinds.contains p.kind then [] else [.unsupportedPluginKind p.id]) ++
   (if checkConfigSectionValid schemas p.configSectionSegments then []
    else [.mismatchedConfigSection p.id p.configSection]) ++
   (p.referencedKeys.flatMap fun keySegs =>
@@ -265,7 +268,7 @@ def checkPlugin
     (p : PluginEntry) : Bool :=
   p.manifestValid &&
   p.registeredInRust &&
-  schemas.pluginKinds.contains p.kind &&
+  p.kindValid && schemas.pluginKinds.contains p.kind &&
   checkConfigSectionValid schemas p.configSectionSegments &&
   p.referencedKeys.all (fun keySegs => checkPluginConfigKey schemas p keySegs) &&
   checkPluginSkill policy p &&
@@ -298,12 +301,12 @@ def diagnoseHarnessMapping
     (m : HarnessMappingEntry) : List DriftError :=
   (if m.valid then [] else [.invalidHarnessMapping m.harnessId]) ++
   (m.events.flatMap fun ev =>
-    if hasHook hooks ev then [] else [.unregisteredHookEvent m.harnessId ev])
+    if hasHook hooks m.hookManifestPath ev then [] else [.unregisteredHookEvent m.harnessId ev])
 
 def checkHarnessMapping
     (hooks : List HookManifestEntry)
     (m : HarnessMappingEntry) : Bool :=
-  m.valid && m.events.all (fun ev => hasHook hooks ev)
+  m.valid && m.events.all (fun ev => hasHook hooks m.hookManifestPath ev)
 
 def diagnoseHarnessCoverage
     (harnessIds : List String)

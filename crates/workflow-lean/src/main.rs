@@ -22,17 +22,22 @@ fn usage() -> io::Error {
          workflow-lean {qualify,verify-qualification} PACKAGE.ttl OUTPUT_DIR --lean ABSOLUTE_LEAN\n       \
          workflow-lean {verify-quality,verify-budget,verify-ratchet,verify-agent-knowledge,verify-graph-safety} --lean ABSOLUTE_LEAN\n       \
          workflow-lean export-ontology-drift [--repo REPO_ROOT] [--require-plugin-skills] [--require-enabled-registered] --out NEW_OUTPUT_DIR\n       \
-         workflow-lean verify-ontology-drift [--repo REPO_ROOT] [--require-plugin-skills] [--require-enabled-registered] --lean ABSOLUTE_LEAN",
+         workflow-lean verify-ontology-drift [--repo REPO_ROOT] [--require-plugin-skills] [--require-enabled-registered] [--bundle EXPORTED_DIR] --lean ABSOLUTE_LEAN",
     )
 }
 
-fn parse_drift_args(
-    args: &[std::ffi::OsString],
-    require_lean: bool,
-) -> io::Result<(PathBuf, ontology_drift::DriftPolicy, Option<PathBuf>)> {
+struct DriftArgs {
+    repo_root: PathBuf,
+    policy: ontology_drift::DriftPolicy,
+    target: PathBuf,
+    bundle_dir: Option<PathBuf>,
+}
+
+fn parse_drift_args(args: &[std::ffi::OsString], require_lean: bool) -> io::Result<DriftArgs> {
     let mut repo_root = PathBuf::from(".");
     let mut policy = ontology_drift::DriftPolicy::default();
     let mut target: Option<PathBuf> = None;
+    let mut bundle_dir: Option<PathBuf> = None;
     let mut idx = 0;
     while idx < args.len() {
         let flag = args[idx].to_str().ok_or_else(usage)?;
@@ -48,6 +53,11 @@ fn parse_drift_args(
             "--require-enabled-registered" => {
                 policy.require_enabled_plugins_registered = true;
             }
+            "--bundle" if require_lean => {
+                idx += 1;
+                let value = args.get(idx).ok_or_else(usage)?;
+                bundle_dir = Some(PathBuf::from(value));
+            }
             "--lean" if require_lean => {
                 idx += 1;
                 let value = args.get(idx).ok_or_else(usage)?;
@@ -62,30 +72,36 @@ fn parse_drift_args(
         }
         idx += 1;
     }
-    if target.is_none() {
+    let Some(target) = target else {
         return Err(usage());
-    }
-    Ok((repo_root, policy, target))
+    };
+    Ok(DriftArgs {
+        repo_root,
+        policy,
+        target,
+        bundle_dir,
+    })
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<_> = env::args_os().skip(1).collect();
     if let Some(first) = arguments.first().and_then(|s| s.to_str()) {
         if first == "export-ontology-drift" {
-            let (repo_root, policy, out) = parse_drift_args(&arguments[1..], false)?;
-            let bundle = ontology_drift::render_bundle(&repo_root, policy)?;
-            ontology_drift::write_bundle(&bundle, out.as_deref().unwrap())?;
+            let parsed = parse_drift_args(&arguments[1..], false)?;
+            let bundle = ontology_drift::render_bundle(&parsed.repo_root, parsed.policy)?;
+            ontology_drift::write_bundle(&bundle, &parsed.target)?;
             for warning in &bundle.warnings {
                 eprintln!("warning: {warning}");
             }
             return Ok(());
         }
         if first == "verify-ontology-drift" {
-            let (repo_root, policy, lean) = parse_drift_args(&arguments[1..], true)?;
+            let parsed = parse_drift_args(&arguments[1..], true)?;
             return Ok(qualification::verify_ontology_drift(
-                &repo_root,
-                policy,
-                lean.as_deref().unwrap(),
+                &parsed.repo_root,
+                parsed.policy,
+                parsed.bundle_dir.as_deref(),
+                &parsed.target,
             )?);
         }
     }

@@ -12,6 +12,7 @@ pub mod model;
 pub mod parse;
 pub mod placement;
 pub mod projection;
+pub mod schema_contract;
 pub mod validate;
 pub mod wasm_api;
 
