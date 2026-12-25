@@ -54,9 +54,8 @@ pub enum CiOpsCommand {
     /// Release version bump, dep-info check, and offline self-checks
     #[command(subcommand)]
     Release(ReleaseCmd),
-    /// Frozen GitHub Actions workflow conversion preview
-    #[command(subcommand)]
-    Convert(ConvertCmd),
+    /// Frozen GitHub Actions workflow conversion and deterministic verification
+    Convert(ConvertArgs),
     /// Container image policy and pin verification
     #[command(subcommand)]
     Images(ImagesCmd),
@@ -215,14 +214,49 @@ pub enum ReleaseCmd {
     },
 }
 
+#[derive(clap::Args)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct ConvertArgs {
+    /// Source repository root to convert (defaults to --repo or '.')
+    #[arg(value_name = "ROOT")]
+    pub root: Option<PathBuf>,
+    /// Source repository root (alias for positional ROOT)
+    #[arg(long)]
+    pub repo: Option<PathBuf>,
+    /// Convert only the named workflow file under .github/workflows/ (repeatable)
+    #[arg(long = "workflow")]
+    pub workflows: Vec<String>,
+    /// Separate trusted policy JSON outside the source repository
+    #[arg(long)]
+    pub policy: Option<PathBuf>,
+    /// Output directory outside the source repository
+    #[arg(long)]
+    pub out: Option<PathBuf>,
+    /// Verify output directory against an independently approved candidate digest
+    #[arg(long)]
+    pub verify: Option<String>,
+    #[command(subcommand)]
+    pub command: Option<ConvertCmd>,
+}
+
 #[derive(clap::Subcommand)]
 pub enum ConvertCmd {
     /// Generate a read-only deterministic conversion preview for workflows
     Preview {
         #[arg(long, default_value = ".")]
         repo: PathBuf,
+        /// Convert only the named workflow file under .github/workflows/ (repeatable)
+        #[arg(long = "workflow")]
+        workflows: Vec<String>,
+        /// Separate trusted policy JSON outside the source repository
         #[arg(long)]
-        workflow: Option<String>,
+        policy: Option<PathBuf>,
+        /// Output directory outside the source repository
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Verify output directory against an independently approved candidate digest
+        #[arg(long)]
+        verify: Option<String>,
     },
 }
 
@@ -401,9 +435,54 @@ impl CiOpsCommand {
                     print_json(&json!({ "ok": true }))
                 }
             },
-            Self::Convert(ConvertCmd::Preview { repo, workflow }) => {
-                let out = convert::preview_workflows(repo, workflow.as_deref()).map_err(map_err)?;
-                print_json(&out)
+            Self::Convert(args) => {
+                let (repo_path, workflows, policy, out, verify) = match &args.command {
+                    Some(ConvertCmd::Preview {
+                        repo,
+                        workflows,
+                        policy,
+                        out,
+                        verify,
+                    }) => (repo.as_path(), workflows, policy, out, verify),
+                    None => {
+                        let repo_path = match (&args.root, &args.repo) {
+                            (Some(_), Some(_)) => {
+                                return Err((
+                                    2,
+                                    "Conversion refused. Check source or policy path.".to_owned(),
+                                ));
+                            }
+                            (Some(r), None) => r.as_path(),
+                            (None, Some(r)) => r.as_path(),
+                            (None, None) => Path::new("."),
+                        };
+                        (
+                            repo_path,
+                            &args.workflows,
+                            &args.policy,
+                            &args.out,
+                            &args.verify,
+                        )
+                    }
+                };
+                let wf_slice = if workflows.is_empty() {
+                    None
+                } else {
+                    Some(workflows.as_slice())
+                };
+                let opts = convert::ConvertOptions {
+                    workflows: wf_slice,
+                    policy: policy.as_deref(),
+                    out: out.as_deref(),
+                    verify: verify.as_deref(),
+                };
+                let res = convert::convert_workflows_with_validator(repo_path, &opts, |ttl| {
+                    tixology_workflow::Package::parse_turtle(ttl)
+                        .map(|_| ())
+                        .map_err(|_| "invalid generated workflow Turtle".to_owned())
+                })
+                .map_err(map_err)?;
+                print_json(&res)
             }
             Self::Images(cmd) => match cmd {
                 ImagesCmd::ValidatePins { file } => {

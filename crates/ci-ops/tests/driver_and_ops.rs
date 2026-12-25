@@ -363,7 +363,7 @@ fn schemas_release_bump_convert_and_image_policy_work() {
     fs::create_dir_all(&wf_dir).unwrap();
     fs::write(
         wf_dir.join("ci.yml"),
-        "name: CI\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n",
+        "name: CI\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cargo test --frozen\n",
     )
     .unwrap();
     let preview = convert::preview_workflows(tmp.path(), None).unwrap();

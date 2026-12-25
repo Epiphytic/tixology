@@ -1658,7 +1658,9 @@ tx:history tx:includes tx:rcp12OntologyLeanFinalAuditChange .
 
 tx:rcp12OntologyLeanFinalAuditChange a tx:PullRequest ;
     tx:number 802 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:46ccb23b7d375947a5e970731ed18a824f114abb ;
+    tx:mergedAt "2026-12-25T11:21:05Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/802> ;
     rdfs:label "docs(platform): reconcile ontologies, pass Lean drift audit, and close out rust-cli-platform-v2 (RCP-12)" ;
     tx:workItem "plan-c5d0fd01c39c40a324cf8509cf7af5461841e643b38f644b1baf142f470a314c" ;
@@ -1688,3 +1690,46 @@ tx:rcp12OntologyLeanFinalAuditChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.json>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.md>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md> .
+
+tx:history tx:includes tx:pcr02ActionsConverterCliParityChange .
+
+tx:pcr02ActionsConverterCliParityChange a tx:PullRequest ;
+    tx:number 803 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/803> ;
+    rdfs:label "feat(ci-ops): bring tix ci convert to differential parity with convert.py (pcr-02)" ;
+    tx:workItem "plan-7272ef804636db74bcbcca9bebbb5c7e6335e427b713213eaa11c7f5308f3e50" ;
+    tx:phase "python-cli-parity-retirement" ;
+    tx:follows tx:rcp12OntologyLeanFinalAuditChange ;
+    tx:affects tx:ciOpsAndEventBridges,
+        tx:parallelPhaseChecks,
+        tx:cli,
+        tx:rustCliPlatformArchitecture,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #802 (RCP-12) to merged at commit 46ccb23b7d375947a5e970731ed18a824f114abb (2026-12-25T11:21:05Z) closing rust-cli-platform-v2 (13/13 completed). Implement actions-to-tix differential parity in crates/ci-ops/src/ci_lock.rs, crates/ci-ops/src/convert.rs, and crates/cli/src/ci_ops_cmd.rs: strict unsafe-libyaml 0.2.11 event parser (512 KiB/file, 4 MiB total, 128 files, 20,000 nodes, depth 40, no anchors/tags/aliases/merge/duplicate keys), Cartesian matrix expansion with exclude-before-include and 256-row cap (36 rows vs 17 previously), transitive local reusable workflows and composite actions, fixed review diagnostics without source scalar leakage, container/host/image-builder profile and admission.json rendering matching ci_lock.py and convert.py byte-for-byte, repeated --workflow plus --policy/--out/--verify flags, backwards-compatible preview subcommand, and in-process workflow.ttl validation via tixology_workflow::Package::parse_turtle. Address all v1 and v2 Claude Opus 5.6 review findings: normalize --out and resolve_path paths via Path::components().collect() so live and dangling symlink leaves with trailing / or /. are rejected on both write and --verify; embed exact Unicode 16.0.0 Cc/Cf/Cn/Co range table (737 ranges), NON_PY_WORD_ALPHABETIC exclusion table (273 ranges, matching Python 3.14.5 \\w across all 1,112,064 non-surrogate code points), Python re.I ASCII folding (U+0130/U+0131 -> i, U+212A -> k, U+017F -> s), and character-based \\b in contains_credential; refuse non-scalar uses, composite runs.uses, run, and timeout-minutes nodes; flag expressions in matrix axis keys as unsupported-matrix; and exclude hidden .yml/.yaml dotfiles during directory scan (matching pathlib.Path.suffix). Update .agents/skills/actions-to-tix/SKILL.md to document converter-bound approval digests, final-component symlink refusal, and minor unsafe-libyaml vs PyYAML edge-case caveats, and update docs/architecture/python-migration-inventory.{json,md} plus docs/ontology/ while keeping convert.py and test_convert.py intact for the 7 docs/ci-migration/ callers owned by pcr-01. Zero Cargo.toml/Cargo.lock changes and zero docs/ci-migration/ or .github/scripts/ changes. This entry also covers its own ontology maintenance edit reconciling against GitHub: confirming PR #802 is already recorded as merged with zero other open PR entries in docs/ontology/history/, upgrading this stable IRI from tx:Change to tx:PullRequest to associate open PR #803 (no merge commit or merge time recorded yet), confirming docs/ontology/specification/{ci-verification,repository-ontologies}.ttl still apply without behavior change, and recording the Claude Opus 5.6 auto-mode v3 approval and qa/test_ci_qualification.py 1/1 verification at 56321f69db8e4c1e290b855613cc96b3857ed2e5." ;
+    tx:verification "Claude Opus 5.6 auto-mode v3 review on PR #803 (pcr-02) at 56321f69db8e4c1e290b855613cc96b3857ed2e5: VERDICT: APPROVE (0 mismatches across 1,112,064 non-surrogate code points, 28 templates, 500,000 random strings, 35/35 symlink path forms, 176/177 generated workflows, and full repository match). qa/test_ci_qualification.py 1/1 OK. Repository differential parity verified against .agents/skills/actions-to-tix/scripts/convert.py on base 46ccb23b7d375947a5e970731ed18a824f114abb (semantic plan, profile/admission bytes, and safety refusals; approval digests bind converter/renderer/parser identity and unsafe-libyaml may differ from PyYAML on rare low-level YAML edge cases): 10 files, 17 jobs, 36 rows, 33 missing, source 4fd9a8ea6c6b1975e61440b1dfe70eaab9cd0c2ceb563722413152bd0f92dded, waves [[0,1,4,5,6,7,8,9,10,11,15,16],[2,3],[12],[13],[14]]. Suites after v2 review fix: ci-ops convert_parity 10/10 (incl. U+0345, U+093E, U+24B6, U+00E9 \\b parity), bridge_conformance 5/5, driver_and_ops 2/2; cli ci_convert_parity 6/6 (byte-for-byte identical ci.lock.json, devcontainer.json, host.lock.json, builder.lock.json, source.json, admission.json, and matching profile digests, plus symlink --out trailing / and /., non-scalar nodes, and matrix key expr parity); qa repository_ontology 8 passed, 1 ignored; qa python_migration_inventory 3/3; Lean 4.36.0 verify-ontology-drift exit 0; legacy test_convert.py 10/10 and docs/ci-migration test_images.py 22/22." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/803>,
+        commit:56321f69db8e4c1e290b855613cc96b3857ed2e5,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/ci_lock.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/convert.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/convert_parity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/driver_and_ops.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_ops_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/ci_convert_parity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/repository-ontologies.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/ci-verification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/repository-ontologies.ttl> .
+
+tx:retainConvertPyPendingPcr01Callers a tx:Decision ;
+    rdfs:label "Retain convert.py and test_convert.py until pcr-01 migrates docs/ci-migration/ callers" ;
+    tx:recordedIn tx:pcr02ActionsConverterCliParityChange ;
+    tx:affects tx:ciOpsAndEventBridges,
+        tx:parallelPhaseChecks,
+        tx:repositoryOntologies ;
+    rdfs:comment "Although native tix ci convert achieves verified differential parity (semantic plan, profile/admission bytes, and safety refusals) with .agents/skills/actions-to-tix/scripts/convert.py, seven active scripts and tests under docs/ci-migration/ (checks.py, images.py, parity.py, prepare_profile.py, publish_profile.py, test_checks.py, test_prepare_preview.py) invoke scripts/convert.py directly and belong to pcr-01-release-shadow-ci-cli. Keep convert.py and test_convert.py on disk until pcr-01 ports or retires those callers so no surviving caller breaks." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/ci_convert_parity.rs> .
