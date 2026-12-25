@@ -693,7 +693,128 @@ else:
         assert r_cm.returncode == 1, f"expected exit 1 on stale-claim comments, got {r_cm.returncode} out={r_cm.stdout} err={r_cm.stderr}"
         print("PASS: comments --assigned-hook surfaces stale-claim error")
 
-    print("ALL 22 RCP-05 differential parity checks passed!")
+        # 23. v3 #2: comments --assigned-hook exits 0 with {} when tix exits 3
+        fix_c3 = make_fixture(tmp / "comments-exit3")
+        exit3_bin = fix_c3["state"] / "exit3-tix"
+        exit3_bin.write_text("#!/bin/sh\nexit 3\n")
+        exit3_bin.chmod(0o700)
+        act_c3 = json.loads(fix_c3["act_path"].read_text())
+        act_c3["binary"] = str(exit3_bin)
+        fix_c3["act_path"].write_text(json.dumps(act_c3))
+        c3_env = dict(fix_c3["env"], TIXOLOGY_TURN_BINARY=str(exit3_bin))
+        evt_c3 = json.dumps({"hook_event_name": "PostToolUse", "session_id": fix_c3["session"]}).encode()
+        r_c3 = run_cmd([tix_bin, "turn", "update", "comments", "--assigned-hook", "--harness", "claude"], evt_c3, fix_c3["ws"], c3_env)
+        assert r_c3.returncode == 0 and json.loads(r_c3.stdout) == {}, f"comments exit 3 failed: rc={r_c3.returncode} out={r_c3.stdout} err={r_c3.stderr}"
+        print("PASS: comments --assigned-hook returns {} exit 0 when tix exits 3")
+
+        # 24. v3 #1: real Python activity.Outbox flush (32-hex worktree/cursor, 409 retry, 2s cap)
+        sys.path.insert(0, str(SCRIPTS))
+        import activity as py_activity
+
+        fix_ac = make_fixture(tmp / "activity-flush")
+        xdg_ac = fix_ac["state"] / "xdg"
+        outbox_dir = xdg_ac / "tixology" / "action-outbox"
+        outbox_dir.mkdir(parents=True, mode=0o700)
+        wt_id = "ab" * 16  # 32 hex chars!
+        ob = py_activity.Outbox(outbox_dir, wt_id)
+        run_id = ob.begin("http://127.0.0.1:9", "3" * 64, "tixology", "task-1", "1" * 64, "claude_code")
+        ob.record(run_id, [("command", {"cmd": "echo hi"})], int(time.time()))
+
+        ac_bin = fix_ac["state"] / "ac-tix"
+        ac_mode = fix_ac["state"] / "ac-mode"
+        ac_mode.write_text("ok")
+        ac_bin.write_text(
+            f"""#!/usr/bin/env python3
+import json, sys, time
+args = sys.argv[1:]
+while args and args[0] in ("--origin", "--project"):
+    args = args[2:]
+mode = open({str(ac_mode)!r}).read().strip()
+if args[:1] == ["pubkey"]:
+    print("3" * 64)
+elif args[:1] == ["status"]:
+    print(open({str(fix_ac['status_file'])!r}).read(), end="")
+elif args[:2] == ["request", "GET"]:
+    print(open({str(fix_ac['linked_file'])!r}).read(), end="")
+elif args[:2] == ["request", "POST"] and "/actions/runs" in args[2]:
+    body = json.loads(sys.stdin.read())
+    print(json.dumps({{"binding": body}}))
+elif args[:2] == ["request", "POST"] and "/actions" in args[2]:
+    body = json.loads(sys.stdin.read())
+    if mode == "consumed":
+        sys.stderr.write("tix: HTTP 409 Conflict\\n" + json.dumps({{"code": "action_signed_event_consumed"}}) + "\\n")
+        sys.exit(1)
+    elif mode == "slow":
+        time.sleep(5)
+    print(json.dumps({{"receipts": [{{"event_id": e["event_id"], "cursor": "cd" * 16}} for e in body["events"]]}}))
+elif args[:1] == ["turn-update"]:
+    sys.stdin.read()
+    print(json.dumps({{"ok": True}}))
+else:
+    print(json.dumps({{"ok": True}}))
+"""
+        )
+        ac_bin.chmod(0o700)
+        act_ac = json.loads(fix_ac["act_path"].read_text())
+        act_ac["binary"] = str(ac_bin)
+        fix_ac["act_path"].write_text(json.dumps(act_ac))
+        ac_env = dict(
+            fix_ac["env"],
+            XDG_STATE_HOME=str(xdg_ac),
+            TIXOLOGY_TURN_BINARY=str(ac_bin),
+            TIXOLOGY_SESSION_SOCKET="/tmp/dummy.sock",
+            TIXOLOGY_SESSION_CAPABILITY="c" * 32,
+            TIXOLOGY_ACTIVITY_RUN=run_id,
+            TIXOLOGY_ACTIVITY_WORKTREE=wt_id,
+            TIXOLOGY_TURN_STATE="completed",
+            TIXOLOGY_TURN_REVISION="1",
+        )
+        # (a) 409 action_signed_event_consumed keeps event pending (not undelivered)
+        ac_mode.write_text("consumed")
+        evt_ac = json.dumps({"hook_event_name": "Stop", "session_id": fix_ac["session"], "prompt_id": "p-ac1"}).encode()
+        r_ac1 = run_cmd([tix_bin, "turn", "update", "stop", "--assigned-hook", "--harness", "claude"], evt_ac, fix_ac["ws"], ac_env)
+        assert r_ac1.returncode == 0, r_ac1.stderr.decode()
+        dels1 = ob.deliveries(run_id)
+        assert dels1[0][1] == "accepted" and dels1[1][1] == "pending" and dels1[1][2] == "action_signed_event_consumed", f"unexpected 409 delivery: {dels1}"
+
+        # (b) slow POST hits 2s flush cap without killing turn-update
+        fix_ac2 = make_fixture(tmp / "activity-flush-slow")
+        act_ac2 = json.loads(fix_ac2["act_path"].read_text())
+        act_ac2["binary"] = str(ac_bin)
+        fix_ac2["act_path"].write_text(json.dumps(act_ac2))
+        ac_env2 = dict(ac_env, **{
+            "TIXOLOGY_TURN_BINDING": str(fix_ac2["bp"]),
+            "TIXOLOGY_CLAIM_CONTEXT": str(fix_ac2["ctx"]),
+            "TIXOLOGY_HOOK_ACTIVATION": str(fix_ac2["act_path"]),
+            "TIXOLOGY_INTAKE_SNAPSHOT": json.loads(fix_ac2["act_path"].read_text())["intake_snapshot"],
+        })
+        ac_mode.write_text("slow")
+        t0 = time.monotonic()
+        evt_ac2 = json.dumps({"hook_event_name": "Stop", "session_id": fix_ac2["session"], "prompt_id": "p-ac2"}).encode()
+        r_ac2 = run_cmd([tix_bin, "turn", "update", "stop", "--assigned-hook", "--harness", "claude"], evt_ac2, fix_ac2["ws"], ac_env2)
+        elapsed_ac = time.monotonic() - t0
+        assert r_ac2.returncode == 0 and 1.5 <= elapsed_ac < 4.0, f"slow activity flush cap failed: rc={r_ac2.returncode} elapsed={elapsed_ac:.2f}s"
+
+        # (c) normal delivery with 32-hex cursor succeeds
+        fix_ac3 = make_fixture(tmp / "activity-flush-ok")
+        act_ac3 = json.loads(fix_ac3["act_path"].read_text())
+        act_ac3["binary"] = str(ac_bin)
+        fix_ac3["act_path"].write_text(json.dumps(act_ac3))
+        ac_env3 = dict(ac_env, **{
+            "TIXOLOGY_TURN_BINDING": str(fix_ac3["bp"]),
+            "TIXOLOGY_CLAIM_CONTEXT": str(fix_ac3["ctx"]),
+            "TIXOLOGY_HOOK_ACTIVATION": str(fix_ac3["act_path"]),
+            "TIXOLOGY_INTAKE_SNAPSHOT": json.loads(fix_ac3["act_path"].read_text())["intake_snapshot"],
+        })
+        ac_mode.write_text("ok")
+        evt_ac3 = json.dumps({"hook_event_name": "Stop", "session_id": fix_ac3["session"], "prompt_id": "p-ac3"}).encode()
+        r_ac3 = run_cmd([tix_bin, "turn", "update", "stop", "--assigned-hook", "--harness", "claude"], evt_ac3, fix_ac3["ws"], ac_env3)
+        assert r_ac3.returncode == 0, r_ac3.stderr.decode()
+        dels3 = ob.deliveries(run_id)
+        assert all(d[1] == "accepted" for d in dels3), f"expected all accepted with 32-hex cursor: {dels3}"
+        print(f"PASS: real Python Outbox flush (32-hex IDs/cursors, 409 pending, {elapsed_ac:.2f}s cap)")
+
+    print("ALL 24 RCP-05 differential parity checks passed!")
 
 
 def main():

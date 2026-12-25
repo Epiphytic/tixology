@@ -663,9 +663,15 @@ pub fn signed_read(
     };
     let output = run_command_with_deadline(&mut cmd, body_bytes.as_deref(), deadline)?;
     if !output.status.success() {
-        return Err(TurnRuntimeError::new(
+        let code = output
+            .status
+            .code()
+            .and_then(|c| u8::try_from(c).ok())
+            .unwrap_or(1);
+        return Err(TurnRuntimeError::with_exit(
             "signed_read_failed",
             "signed read failed",
+            code,
         ));
     }
     Ok(serde_json::from_slice(&output.stdout)?)

@@ -76,9 +76,11 @@ pub(crate) fn notification_state_dir(env_map: &HashMap<String, String>) -> Optio
 /// Shared SQLite delivery ledger matching `notification_delivery.py`.
 pub(crate) struct DeliveryLedger {
     conn: Connection,
+    max_pages: i64,
 }
 
 const MAX_LEDGER_DB_BYTES: i64 = 16 * 1024 * 1024;
+const RETIREMENT_RESERVE_PAGES: i64 = 4;
 pub(crate) const COMMIT_FEED_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS commits (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT NOT NULL, oid TEXT NOT NULL,
@@ -111,8 +113,20 @@ pub(crate) fn open_commit_feed(state_dir: &Path) -> RuntimeResult<Connection> {
     Ok(conn)
 }
 
+fn canonical_existing_ancestor(path: &Path) -> Option<PathBuf> {
+    let mut cur = path;
+    loop {
+        if let Ok(c) = fs::canonicalize(cur) {
+            return Some(c);
+        }
+        cur = cur.parent()?;
+    }
+}
+
 fn ensure_outside_git(directory: &Path, workspace: Option<&Path>) -> RuntimeResult<()> {
-    let dir_canon = fs::canonicalize(directory)?;
+    let dir_canon = canonical_existing_ancestor(directory).ok_or_else(|| {
+        TurnRuntimeError::new("invalid_state_dir", "notification state directory invalid")
+    })?;
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .and_then(|h| fs::canonicalize(h).ok());
@@ -171,13 +185,14 @@ impl DeliveryLedger {
                 "notification state requires a private absolute directory",
             ));
         }
+        // Check outside-Git BEFORE creating any directories!
+        ensure_outside_git(state_dir, workspace)?;
         if !state_dir.exists() {
             fs::create_dir_all(state_dir)?;
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(state_dir, fs::Permissions::from_mode(0o700))?;
         }
         ensure_private_dir(state_dir)?;
-        ensure_outside_git(state_dir, workspace)?;
         let path = state_dir.join("ledger.sqlite3");
         touch_private(&path)?;
         let conn = Connection::open(&path)?;
@@ -210,7 +225,28 @@ impl DeliveryLedger {
                  audience_id TEXT PRIMARY KEY
              ) WITHOUT ROWID;"
         ))?;
-        Ok(Self { conn })
+        Ok(Self { conn, max_pages })
+    }
+
+    fn used_pages(&self) -> RuntimeResult<i64> {
+        let count: i64 = self.conn.query_row("PRAGMA page_count", [], |r| r.get(0))?;
+        let free: i64 = self
+            .conn
+            .query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
+        Ok(count.saturating_sub(free))
+    }
+
+    fn commit_within_reserve(&self, before: i64) -> RuntimeResult<()> {
+        let after = self.used_pages()?;
+        if after > before && after > self.max_pages.saturating_sub(RETIREMENT_RESERVE_PAGES) {
+            let _ = self.conn.execute_batch("ROLLBACK;");
+            return Err(TurnRuntimeError::new(
+                "ledger_full",
+                "notification ledger full; retire an ended audience",
+            ));
+        }
+        self.conn.execute_batch("COMMIT;")?;
+        Ok(())
     }
 
     fn now_secs() -> f64 {
@@ -284,6 +320,7 @@ impl DeliveryLedger {
         }
         let stream_id = notification_key(&json!(["stream", stream_key]));
         self.conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let before = self.used_pages()?;
         let retired: bool = self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM notification_retired WHERE audience_id = ?1)",
             params![audience_id],
@@ -309,7 +346,7 @@ impl DeliveryLedger {
                 params![audience_id, stream_id, position],
             )?;
         }
-        self.conn.execute_batch("COMMIT;")?;
+        self.commit_within_reserve(before)?;
         Ok(true)
     }
 
@@ -344,8 +381,9 @@ impl DeliveryLedger {
     ) -> RuntimeResult<bool> {
         let attribution = notification_key(&json!(["origin", origin, editor]));
         self.conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let before = self.used_pages()?;
         let ok = self.seen_origin(audience_id, change_id, &attribution)?;
-        self.conn.execute_batch("COMMIT;")?;
+        self.commit_within_reserve(before)?;
         Ok(ok && audience_session != origin && editor != Some(audience_session))
     }
 
@@ -396,9 +434,10 @@ impl DeliveryLedger {
         let now = Self::now_secs();
         let deadline = now + ACCESS_SECONDS;
         self.conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let before = self.used_pages()?;
         if !self.seen_origin(audience_id, change_id, &attribution)? {
             // Commit so the attribution = NULL conflict marker persists (matching Python).
-            self.conn.execute_batch("COMMIT;")?;
+            self.commit_within_reserve(before)?;
             return Ok(None);
         }
         let reserved: Option<String> = self
@@ -414,12 +453,13 @@ impl DeliveryLedger {
                 |r| r.get(0),
             )
             .optional()?;
-        self.conn.execute_batch("COMMIT;")?;
+        self.commit_within_reserve(before)?;
         let Some(receipt) = reserved else {
             return Ok(None);
         };
         let allowed = authorize(deadline);
         self.conn.execute_batch("BEGIN IMMEDIATE;")?;
+        let before_finish = self.used_pages()?;
         let now_after = Self::now_secs();
         if allowed && now_after < deadline {
             let offered: Option<String> = self
@@ -434,7 +474,7 @@ impl DeliveryLedger {
                     |r| r.get(0),
                 )
                 .optional()?;
-            self.conn.execute_batch("COMMIT;")?;
+            self.commit_within_reserve(before_finish)?;
             return Ok(offered);
         }
         self.conn.execute(
@@ -442,7 +482,7 @@ impl DeliveryLedger {
              WHERE token = ?2 AND state = 'checking'",
             params![now_after + RETRY_SECONDS, receipt],
         )?;
-        self.conn.execute_batch("COMMIT;")?;
+        self.commit_within_reserve(before_finish)?;
         Ok(None)
     }
 

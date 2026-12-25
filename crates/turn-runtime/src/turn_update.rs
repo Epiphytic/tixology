@@ -7,8 +7,11 @@
 use std::{
     collections::HashMap,
     fs::{self, OpenOptions},
-    io::{BufRead, BufReader},
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    io::{BufRead, BufReader, Read},
+    os::unix::{
+        fs::{MetadataExt, OpenOptionsExt},
+        net::UnixStream,
+    },
     path::{Path, PathBuf},
     process::Command,
     thread,
@@ -20,7 +23,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tixology_config_core::HarnessMapping;
 use tixology_turn_policy::{
-    execution_brief::{is_lower_hex_40, is_lower_hex_64},
+    execution_brief::{is_lower_hex_32, is_lower_hex_40, is_lower_hex_64},
     parse_unique_json, python_json_compact_ascii, python_json_dumps,
 };
 
@@ -1064,11 +1067,94 @@ fn activity_receipt_matches(receipt: &Value, payload: &Value) -> bool {
             r.get("event_id") == e.get("event_id")
                 && r.get("cursor")
                     .and_then(Value::as_str)
-                    .is_some_and(is_lower_hex_64)
+                    .is_some_and(is_lower_hex_32)
         })
 }
 
-fn flush_bound_activity(binary: &str, env_map: &HashMap<String, String>, deadline: Instant) {
+fn verify_private_file(path: &Path) -> RuntimeResult<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| TurnRuntimeError::new("invalid_path", "private file has no parent"))?;
+    ensure_private_dir(parent)?;
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.file_type().is_file()
+        || meta.uid() != crate::fs_private::current_uid()
+        || meta.mode() & 0o077 != 0
+    {
+        return Err(TurnRuntimeError::new(
+            "insecure_file",
+            "activity outbox file is not private and user-owned",
+        ));
+    }
+    Ok(())
+}
+
+fn request_file_watcher_flush(path: Option<&str>, deadline: Instant) -> Option<bool> {
+    let sock_path = path.filter(|s| !s.is_empty())?;
+    let cap = deadline.min(Instant::now() + Duration::from_millis(1600));
+    let rem = cap.saturating_duration_since(Instant::now());
+    if rem.is_zero() {
+        return None;
+    }
+    let mut stream = UnixStream::connect(sock_path).ok()?;
+    let read_rem = cap
+        .saturating_duration_since(Instant::now())
+        .max(Duration::from_millis(1));
+    stream.set_read_timeout(Some(read_rem)).ok()?;
+    let mut buf = [0u8; 1];
+    if stream.read(&mut buf).ok()? != 1 {
+        return None;
+    }
+    match buf[0] {
+        b'1' => Some(true),
+        b'0' => Some(false),
+        _ => None,
+    }
+}
+
+fn record_activity_gap(conn: &Connection, run_id: &str) {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let body = json!({
+        "count": 1,
+        "reason": "unavailable",
+        "from": now,
+        "to": now,
+    });
+    let _ = conn.execute(
+        "INSERT INTO queue (run, kind, body, observed_at) VALUES (?1, 'coverage_gap', ?2, ?3)",
+        params![run_id, body.to_string(), now],
+    );
+}
+
+fn parse_activity_service_code(stderr: &str) -> Option<(String, String)> {
+    let mut lines = stderr.lines();
+    let status_line = lines.find(|l| l.contains("HTTP "))?;
+    let http_code = status_line
+        .split("HTTP ")
+        .nth(1)
+        .and_then(|s| s.get(..3))
+        .filter(|s| s.len() == 3 && s.bytes().all(|b| b.is_ascii_digit()))?
+        .to_string();
+    let rest: String = lines.collect::<Vec<_>>().join("\n");
+    let code = serde_json::from_str::<Value>(&rest)
+        .ok()
+        .and_then(|v| v.get("code").and_then(Value::as_str).map(ToOwned::to_owned))
+        .filter(|c| {
+            c.strip_prefix("action_").is_some_and(|r| {
+                !r.is_empty()
+                    && r.len() <= 50
+                    && r.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+            })
+        })
+        .unwrap_or_else(|| format!("http_{http_code}"));
+    Some((http_code, code))
+}
+
+fn flush_bound_activity(binary: &str, env_map: &HashMap<String, String>, outer_deadline: Instant) {
+    let deadline = outer_deadline.min(Instant::now() + Duration::from_secs(2));
     let has_session = env_map
         .get("TIXOLOGY_SESSION_SOCKET")
         .is_some_and(|s| !s.is_empty())
@@ -1081,7 +1167,7 @@ fn flush_bound_activity(binary: &str, env_map: &HashMap<String, String>, deadlin
             .filter(|s| !s.is_empty()),
         env_map
             .get("TIXOLOGY_ACTIVITY_WORKTREE")
-            .filter(|s| is_lower_hex_64(s)),
+            .filter(|s| is_lower_hex_32(s)),
     ) else {
         return;
     };
@@ -1108,6 +1194,7 @@ fn flush_bound_activity(binary: &str, env_map: &HashMap<String, String>, deadlin
         return;
     }
     let result = (|| -> RuntimeResult<()> {
+        verify_private_file(&db_path)?;
         let conn = Connection::open(&db_path)?;
         conn.busy_timeout(Duration::from_millis(100))?;
         let target: Option<(String, String, String)> = conn
@@ -1131,14 +1218,17 @@ fn flush_bound_activity(binary: &str, env_map: &HashMap<String, String>, deadlin
         if !pub_out.status.success() || String::from_utf8_lossy(&pub_out.stdout).trim() != signer {
             return Ok(());
         }
+        if let Some(control) = env_map.get("TIXOLOGY_ACTIVITY_CONTROL") {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            let fence_dl = deadline
+                .checked_sub((rem / 3).min(Duration::from_millis(500)))
+                .unwrap_or(deadline);
+            if request_file_watcher_flush(Some(control.as_str()), fence_dl).is_none() {
+                record_activity_gap(&conn, run_id);
+            }
+        }
         let act_lock_path = db_path.with_extension("lock");
-        let lock_file = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(&act_lock_path)?;
+        let lock_file = crate::fs_private::open_private_rw(&act_lock_path)?;
         let rem = deadline.saturating_duration_since(Instant::now());
         if flock_exclusive_timeout(&lock_file, rem).is_err() {
             return Ok(());
@@ -1198,19 +1288,16 @@ fn flush_bound_activity(binary: &str, env_map: &HashMap<String, String>, deadlin
                     }
                     Ok(out) => {
                         let stderr = String::from_utf8_lossy(&out.stderr);
-                        if let Some(status_line) = stderr.lines().find(|l| l.contains("HTTP ")) {
-                            let code = status_line
-                                .split("HTTP ")
-                                .nth(1)
-                                .and_then(|s| s.get(..3))
-                                .unwrap_or("");
-                            if matches!(code, "408" | "425" | "429") {
-                                ("pending", Some(format!("http_{code}")))
+                        if let Some((http_code, code)) = parse_activity_service_code(&stderr) {
+                            if code == "action_signed_event_consumed"
+                                || matches!(http_code.as_str(), "408" | "425" | "429")
+                            {
+                                ("pending", Some(code))
                             } else if matches!(
-                                code,
+                                http_code.as_str(),
                                 "400" | "403" | "404" | "409" | "410" | "413" | "422"
                             ) {
-                                ("undelivered", Some(format!("http_{code}")))
+                                ("undelivered", Some(code))
                             } else {
                                 (
                                     "pending",
