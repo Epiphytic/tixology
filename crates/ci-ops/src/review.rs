@@ -26,8 +26,9 @@ use tixology_identity::{
     evidence::checks::{
         self, MAX_REVIEW_FINDINGS, MAX_REVIEW_RECORD_FINDINGS_BYTES, MAX_REVIEW_SUMMARY_BYTES,
         Request as CheckRequest, ReviewFinding, ReviewFindingSeverity, ReviewInvocationMetadata,
-        ReviewRecord, Statement as CheckStatement, Verdict, is_safe_relative_finding_path,
-        sign_review_record_deterministic, sign_run_deterministic,
+        ReviewRecord, Statement as CheckStatement, Verdict, decode_canonical_bip340_pubkey,
+        is_safe_relative_finding_path, sign_review_record_deterministic, sign_run_deterministic,
+        verify_review_record,
     },
     managed_authority::{self, Permission, Request as AuthorityRequest},
 };
@@ -553,6 +554,193 @@ pub fn verify_git_workspace(
     Ok(actual_head)
 }
 
+/// Verify that `workspace` is a disposable detached-HEAD checkout distinct from
+/// `source_repo` (never reviewing in-place on a builder or primary checkout),
+/// with clean tree and exact `expected_head`/`expected_tree`.
+pub fn verify_disposable_git_workspace(
+    workspace: &Path,
+    source_repo: &Path,
+    expected_head: &str,
+    expected_tree: &str,
+) -> CiResult<String> {
+    let ws_canon = workspace
+        .canonicalize()
+        .map_err(|_| CiOpsError::new("refused", "review workspace path cannot be canonicalized"))?;
+    let src_canon = source_repo
+        .canonicalize()
+        .map_err(|_| CiOpsError::new("refused", "source repo path cannot be canonicalized"))?;
+    if ws_canon == src_canon || ws_canon.starts_with(&src_canon) {
+        return Err(CiOpsError::new(
+            "non_disposable_checkout",
+            "reviewer must run in a disposable checkout distinct from and outside the source/builder repository",
+        ));
+    }
+    let sym = run_git_query(&ws_canon, &["symbolic-ref", "-q", "HEAD"]);
+    if sym.is_ok() {
+        return Err(CiOpsError::new(
+            "non_disposable_checkout",
+            "disposable review checkout must be on a detached HEAD",
+        ));
+    }
+    verify_git_workspace(&ws_canon, expected_head, expected_tree)
+}
+
+/// RAII-guarded disposable detached-HEAD Git worktree created for one review run
+/// and torn down unconditionally on completion, error, or drop.
+pub struct DisposableReviewCheckout {
+    source_repo: PathBuf,
+    worktree_path: PathBuf,
+    expected_head: String,
+    expected_tree: String,
+    cleaned: bool,
+}
+
+impl DisposableReviewCheckout {
+    pub fn create(
+        source_repo: &Path,
+        scratch_root: &Path,
+        expected_head: &str,
+        expected_tree: &str,
+    ) -> CiResult<Self> {
+        let src_canon = source_repo
+            .canonicalize()
+            .map_err(|_| CiOpsError::new("refused", "source repo path cannot be canonicalized"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+            if !scratch_root.exists() {
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(scratch_root)
+                    .map_err(|_| {
+                        CiOpsError::new("io_error", "cannot create disposable review scratch root")
+                    })?;
+                let _ =
+                    std::fs::set_permissions(scratch_root, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+        #[cfg(not(unix))]
+        std::fs::create_dir_all(scratch_root).map_err(|_| {
+            CiOpsError::new("io_error", "cannot create disposable review scratch root")
+        })?;
+        let root_canon = scratch_root
+            .canonicalize()
+            .map_err(|_| CiOpsError::new("io_error", "cannot canonicalize scratch root"))?;
+        if root_canon == src_canon || root_canon.starts_with(&src_canon) {
+            return Err(CiOpsError::new(
+                "non_disposable_checkout",
+                "disposable review scratch root must not be inside the source/builder repository",
+            ));
+        }
+        let unique = format!("tix-disposable-review-{}", uuid::Uuid::new_v4().simple());
+        let wt_path = root_canon.join(unique);
+        let mut env = minimal_env();
+        env.insert("GIT_NO_REPLACE_OBJECTS".to_owned(), "1".to_owned());
+        env.insert("GIT_GRAFT_FILE".to_owned(), "/dev/null".to_owned());
+        let args = vec![
+            "worktree".to_owned(),
+            "add".to_owned(),
+            "--detach".to_owned(),
+            wt_path.to_string_lossy().into_owned(),
+            expected_head.to_owned(),
+        ];
+        let opts = ProcessOptions {
+            cwd: Some(&src_canon),
+            env: Some(&env),
+            clear_env: true,
+            stdin: None,
+            timeout: Duration::from_secs(30),
+            cancel_grace: Duration::ZERO,
+            max_output_bytes: MAX_GIT_QUERY_BYTES,
+        };
+        let out = run_with_deadline("git", &args, &opts, None)?;
+        if out.timed_out || out.cancelled || out.status != 0 {
+            let _ = std::fs::remove_dir_all(&wt_path);
+            return Err(CiOpsError::new(
+                "refused",
+                "failed to create disposable review worktree",
+            ));
+        }
+        let checkout = Self {
+            source_repo: src_canon,
+            worktree_path: wt_path,
+            expected_head: expected_head.to_owned(),
+            expected_tree: expected_tree.to_owned(),
+            cleaned: false,
+        };
+        verify_disposable_git_workspace(
+            &checkout.worktree_path,
+            &checkout.source_repo,
+            expected_head,
+            expected_tree,
+        )?;
+        Ok(checkout)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.worktree_path
+    }
+
+    pub fn verify_unmodified(&self) -> CiResult<()> {
+        verify_disposable_git_workspace(
+            &self.worktree_path,
+            &self.source_repo,
+            &self.expected_head,
+            &self.expected_tree,
+        )?;
+        Ok(())
+    }
+
+    pub fn cleanup(mut self) -> CiResult<()> {
+        self.teardown_inner()
+    }
+
+    fn teardown_inner(&mut self) -> CiResult<()> {
+        if self.cleaned {
+            return Ok(());
+        }
+        self.cleaned = true;
+        let mut env = minimal_env();
+        env.insert("GIT_DISCOVERY_ACROSS_FILESYSTEM".to_owned(), "0".to_owned());
+        let wt_str = self.worktree_path.to_string_lossy().into_owned();
+        let rm_args = vec![
+            "worktree".to_owned(),
+            "remove".to_owned(),
+            "--force".to_owned(),
+            wt_str,
+        ];
+        let opts = ProcessOptions {
+            cwd: Some(&self.source_repo),
+            env: Some(&env),
+            clear_env: true,
+            stdin: None,
+            timeout: Duration::from_secs(30),
+            cancel_grace: Duration::ZERO,
+            max_output_bytes: MAX_GIT_QUERY_BYTES,
+        };
+        let _ = run_with_deadline("git", &rm_args, &opts, None);
+        if self.worktree_path.exists() {
+            let _ = std::fs::remove_dir_all(&self.worktree_path);
+        }
+        let prune_args = vec!["worktree".to_owned(), "prune".to_owned()];
+        let _ = run_with_deadline("git", &prune_args, &opts, None);
+        if self.worktree_path.exists() {
+            return Err(CiOpsError::new(
+                "cleanup_failed",
+                "disposable review checkout directory still exists after teardown",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Drop for DisposableReviewCheckout {
+    fn drop(&mut self) {
+        let _ = self.teardown_inner();
+    }
+}
+
 /// Strictly parse and validate structured JSON output from a review harness.
 pub fn parse_and_validate_review_output(
     stdout: &[u8],
@@ -945,6 +1133,7 @@ pub struct PluginReviewDriverHost<'a> {
     server: &'a mut dyn CiServerClient,
     runner: &'a dyn ReviewCommandRunner,
     workspace_path: PathBuf,
+    disposable_source_repo: Option<PathBuf>,
     diff_bytes: Vec<u8>,
     instructions: String,
     prompt_metadata: Value,
@@ -1033,6 +1222,7 @@ impl<'a> PluginReviewDriverHost<'a> {
             server: params.server,
             runner: params.runner,
             workspace_path: params.workspace_path,
+            disposable_source_repo: None,
             diff_bytes: params.diff_bytes,
             instructions: params.instructions,
             prompt_metadata: params.prompt_metadata,
@@ -1052,6 +1242,13 @@ impl<'a> PluginReviewDriverHost<'a> {
 
     pub fn take_artifacts(&self) -> Option<ReviewTickArtifacts> {
         self.last_artifacts.borrow_mut().take()
+    }
+
+    /// Enforce that `workspace_path` is a disposable detached-HEAD checkout
+    /// distinct from `source_repo` during `qualify()`.
+    pub fn with_disposable_source_repo(mut self, source_repo: PathBuf) -> Self {
+        self.disposable_source_repo = Some(source_repo);
+        self
     }
 
     fn rendered_prompt(&self) -> CiResult<String> {
@@ -1499,7 +1696,11 @@ impl DriverHost for PluginReviewDriverHost<'_> {
         let req_tree = offer["request"]["tree"]
             .as_str()
             .ok_or_else(|| CiOpsError::new("refused", "missing request tree"))?;
-        let verified_head = verify_git_workspace(&self.workspace_path, req_head, req_tree)?;
+        let verified_head = if let Some(ref src_repo) = self.disposable_source_repo {
+            verify_disposable_git_workspace(&self.workspace_path, src_repo, req_head, req_tree)?
+        } else {
+            verify_git_workspace(&self.workspace_path, req_head, req_tree)?
+        };
         *self.verified_source_commit.borrow_mut() = Some(verified_head.clone());
         let diff_sha = sha256_hex(&self.diff_bytes);
         if check.get("diff_sha256").and_then(Value::as_str) != Some(diff_sha.as_str()) {
@@ -1991,3 +2192,543 @@ impl DriverHost for PluginReviewDriverHost<'_> {
 /// Silence unused import warning for `checks` module re-export checks.
 #[allow(dead_code)]
 fn _check_reexports(_: &checks::ReviewRecord) {}
+
+/// Server transport trait for the `detached-review-v1` acquire/decision adapter
+/// (AAF-01 Section 3.2 / AAF-03).
+pub trait DetachedReviewServerClient {
+    fn queue(&mut self, after: Option<&str>) -> CiResult<Value>;
+    fn inspect(&self, task_id: &str) -> CiResult<Value>;
+    fn acquire(&mut self, task_id: &str, body: &Value) -> CiResult<Value>;
+    fn decide(&mut self, task_id: &str, body: &Value) -> CiResult<Value>;
+    fn inspect_receipt(&self, task_id: &str, operation_id: &str) -> CiResult<Value>;
+}
+
+pub struct DetachedReviewTickParams<'a> {
+    pub project: String,
+    pub repository: String,
+    pub base_branch: String,
+    pub pr_number: u32,
+    pub resolved: ResolvedReviewConfig,
+    pub reviewer_pubkey: String,
+    pub listener_secret_hex: String,
+    pub harness: &'a dyn HarnessPlugin,
+    pub harness_preflight_ctx: PreflightContext,
+    pub runner: &'a dyn ReviewCommandRunner,
+    pub server: &'a mut dyn DetachedReviewServerClient,
+    pub source_repo: PathBuf,
+    pub scratch_root: PathBuf,
+    pub instructions: String,
+    pub lease_seconds: i64,
+    pub timeout: Duration,
+    pub redaction_literals: Vec<Vec<u8>>,
+    pub now_secs: u64,
+    /// Optional cancellation callback wired to `SignalCancelGuard` (`R4`).
+    pub cancelled: Option<&'a mut dyn FnMut() -> bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum DetachedReviewTickOutcome {
+    Idle,
+    Decided {
+        task_id: String,
+        handoff_operation_id: String,
+        decision: String,
+        decision_operation_id: String,
+        record_sha256: String,
+        signed_review_envelope: String,
+        disposable_cleaned: bool,
+    },
+    Inconclusive {
+        task_id: String,
+        handoff_operation_id: String,
+        reason: String,
+        disposable_cleaned: bool,
+    },
+}
+
+fn compute_git_diff_bytes(repo: &Path, base: &str, head: &str) -> CiResult<Vec<u8>> {
+    let mut env = minimal_env();
+    env.insert("GIT_NO_REPLACE_OBJECTS".to_owned(), "1".to_owned());
+    env.insert("GIT_GRAFT_FILE".to_owned(), "/dev/null".to_owned());
+    let range = format!("{base}...{head}");
+    let args = vec!["diff".to_owned(), "--no-color".to_owned(), range];
+    let opts = ProcessOptions {
+        cwd: Some(repo),
+        env: Some(&env),
+        clear_env: true,
+        stdin: None,
+        timeout: Duration::from_secs(30),
+        cancel_grace: Duration::ZERO,
+        max_output_bytes: MAX_REVIEW_DIFF_BYTES,
+    };
+    let out = run_with_deadline("git", &args, &opts, None)?;
+    if out.timed_out || out.cancelled || out.status != 0 {
+        return Err(CiOpsError::new(
+            "refused",
+            "git diff failed while preparing detached review",
+        ));
+    }
+    if out.stdout.is_empty() {
+        return Ok(b"(empty diff)\n".to_vec());
+    }
+    Ok(out.stdout)
+}
+
+fn resolve_git_tree_sha(repo: &Path, commit: &str) -> CiResult<String> {
+    run_git_query(
+        repo,
+        &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
+    )
+}
+
+fn redact_feedback_text(text: &str, literals: &[Vec<u8>]) -> String {
+    let mut out = text.to_owned();
+    for lit in literals {
+        if let Ok(s) = std::str::from_utf8(lit)
+            && !s.is_empty()
+        {
+            out = out.replace(s, "[REDACTED]");
+        }
+    }
+    out.chars().take(4096).collect()
+}
+
+fn resolve_path_preserving_symlinks(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                out.push(comp.as_os_str());
+            }
+            Component::Normal(seg) => {
+                out.push(seg);
+                if let Ok(c) = out.canonicalize() {
+                    out = c;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn check_scratch_outside_source(source_repo: &Path, scratch_root: &Path) -> CiResult<()> {
+    let src_canon = source_repo
+        .canonicalize()
+        .map_err(|_| CiOpsError::new("refused", "source repo path cannot be canonicalized"))?;
+    // N1: Absolutize relative paths against cwd and resolve symlinks component-by-component
+    // BEFORE handling `..` so both `<ext>/link/../new` (where link -> <repo>/sub) and
+    // `nope/../<repo>/new` are rejected prior to lease acquisition.
+    let abs_scratch = if scratch_root.is_absolute() {
+        scratch_root.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|_| CiOpsError::new("io_error", "cannot resolve current working directory"))?
+            .join(scratch_root)
+    };
+    let resolved = resolve_path_preserving_symlinks(&abs_scratch);
+    if resolved == src_canon || resolved.starts_with(&src_canon) {
+        return Err(CiOpsError::new(
+            "non_disposable_checkout",
+            "disposable review scratch root must not be inside the source/builder repository",
+        ));
+    }
+    Ok(())
+}
+
+/// Execute one `detached-review-v1` acquire/review/decision cycle reusing the
+/// unified RCP-13 reviewer engine (`PluginReviewDriverHost` harness/prompt/output/
+/// DSSE signing primitives) inside an enforced disposable detached-HEAD checkout.
+pub fn run_detached_review_tick(
+    mut params: DetachedReviewTickParams<'_>,
+) -> CiResult<DetachedReviewTickOutcome> {
+    let listener_secret = Zeroizing::new(std::mem::take(&mut params.listener_secret_hex));
+    let reviewer_bytes = decode_canonical_bip340_pubkey(&params.reviewer_pubkey).map_err(|_| {
+        CiOpsError::new(
+            "invalid_pubkey",
+            "reviewer_pubkey must be a canonical lowercase 64-hex BIP-340 key or lowercase npub1",
+        )
+    })?;
+    let reviewer_hex = hex::encode(reviewer_bytes);
+
+    let queue_resp = params.server.queue(None)?;
+    let Some(reviews) = queue_resp.get("reviews").and_then(Value::as_array) else {
+        return Err(CiOpsError::new(
+            "invalid_response",
+            "detached review queue response missing reviews array",
+        ));
+    };
+
+    let candidate = reviews.iter().find(|row| {
+        let state = row.get("state").and_then(Value::as_str);
+        let expired = row
+            .get("review_expires_at")
+            .and_then(Value::as_i64)
+            .is_some_and(|exp| exp <= params.now_secs as i64);
+        matches!(state, Some("awaiting_review")) || (matches!(state, Some("reviewing")) && expired)
+    });
+    let Some(item) = candidate else {
+        return Ok(DetachedReviewTickOutcome::Idle);
+    };
+
+    let task_id = item["task_id"]
+        .as_str()
+        .ok_or_else(|| CiOpsError::new("invalid_response", "queue row missing task_id"))?
+        .to_owned();
+    let handoff_op = item["handoff_operation_id"]
+        .as_str()
+        .ok_or_else(|| {
+            CiOpsError::new("invalid_response", "queue row missing handoff_operation_id")
+        })?
+        .to_owned();
+    let owner_str = item["owner"]
+        .as_str()
+        .ok_or_else(|| CiOpsError::new("invalid_response", "queue row missing owner"))?;
+    let owner_bytes = decode_canonical_bip340_pubkey(owner_str).map_err(|_| {
+        CiOpsError::new(
+            "invalid_pubkey",
+            "queue row owner is not a canonical BIP-340 public key",
+        )
+    })?;
+    if owner_bytes == reviewer_bytes {
+        return Err(CiOpsError::new(
+            "forbidden_self_review",
+            "independent reviewer cannot review a handoff owned by the same signer",
+        ));
+    }
+    let artifact_head = item["artifact_head"]
+        .as_str()
+        .ok_or_else(|| CiOpsError::new("invalid_response", "queue row missing artifact_head"))?
+        .to_owned();
+    let revision = item["revision"]
+        .as_i64()
+        .and_then(|v| i32::try_from(v).ok())
+        .ok_or_else(|| CiOpsError::new("invalid_response", "queue row missing valid revision"))?;
+
+    if params.resolved.harness != params.harness.manifest().id {
+        return Err(CiOpsError::new(
+            "invalid_config",
+            "injected harness plugin does not match resolved review harness",
+        ));
+    }
+    let report = params
+        .harness
+        .preflight(&params.harness_preflight_ctx)
+        .map_err(|e| CiOpsError::new("preflight_failed", e.message))?;
+    check_preflight_ready("harness", report.ready)?;
+    let exe = params
+        .harness_preflight_ctx
+        .config
+        .values
+        .get("executable")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| params.harness.event_mapping().executable.as_str());
+    let (obs_harness, obs_version) = params
+        .runner
+        .probe_version(exe, Duration::from_secs(10).min(params.timeout))?;
+    if let Some(ref banner_id) = obs_harness
+        && banner_id != &params.resolved.harness
+    {
+        return Err(CiOpsError::new(
+            "preflight_failed",
+            format!(
+                "CLI --version banner identified harness '{banner_id}', expected '{}'",
+                params.resolved.harness
+            ),
+        ));
+    }
+
+    // R13: Validate scratch_root is outside source_repo BEFORE acquiring any lease
+    // or creating the directory.
+    check_scratch_outside_source(&params.source_repo, &params.scratch_root)?;
+
+    // B6: Fresh per-attempt operation_id so post-expiry re-acquisition receives a
+    // fresh review_generation instead of replaying an expired lease receipt.
+    let attempt_nonce = uuid::Uuid::new_v4().simple().to_string();
+    let acq_op = format!(
+        "dr-acq-{}-{}",
+        &sha256_hex(format!("{task_id}:{handoff_op}:{reviewer_hex}").as_bytes())[..16],
+        &attempt_nonce[..16]
+    );
+    let acquired = params.server.acquire(
+        &task_id,
+        &json!({
+            "handoff_operation_id": handoff_op,
+            "operation_id": acq_op,
+            "lease_seconds": params.lease_seconds,
+        }),
+    )?;
+    let review_generation = acquired["review_generation"]
+        .as_str()
+        .ok_or_else(|| {
+            CiOpsError::new(
+                "invalid_response",
+                "acquire response missing review_generation",
+            )
+        })?
+        .to_owned();
+
+    let expected_tree = resolve_git_tree_sha(&params.source_repo, &artifact_head)?;
+    let resolved_base_sha = run_git_query(
+        &params.source_repo,
+        &[
+            "rev-parse",
+            "--verify",
+            &format!("{}^{{commit}}", params.base_branch),
+        ],
+    )?;
+    let checkout = DisposableReviewCheckout::create(
+        &params.source_repo,
+        &params.scratch_root,
+        &artifact_head,
+        &expected_tree,
+    )?;
+
+    let mut redaction_literals = params.redaction_literals;
+    if !listener_secret.is_empty() {
+        redaction_literals.push(listener_secret.as_bytes().to_vec());
+    }
+
+    let run_result = (|| -> CiResult<(ProcessOutput, LaunchPlan, Vec<u8>, String)> {
+        let diff_bytes =
+            compute_git_diff_bytes(checkout.path(), &params.base_branch, &artifact_head)?;
+        let metadata = json!({
+            "protocol": "detached-review-v1",
+            "task_id": task_id,
+            "handoff_operation_id": handoff_op,
+            "revision": revision,
+            "artifact_head": artifact_head,
+            "base": params.base_branch,
+            "pr": params.pr_number,
+        });
+        let prompt = render_review_prompt(&params.instructions, &diff_bytes, &metadata)?;
+        let launch_spec = TurnLaunchSpec {
+            delivery_id: acq_op.clone(),
+            revision: u64::try_from(revision)
+                .map_err(|_| CiOpsError::new("invalid_input", "revision must be non-negative"))?,
+            role: "reviewer".to_owned(),
+            model: params.resolved.model.clone(),
+            args: params.resolved.args.clone(),
+            workspace_path: checkout.path().to_string_lossy().into_owned(),
+            env_refs: BTreeMap::new(),
+        };
+        let plan = params
+            .harness
+            .launch_command(&launch_spec)
+            .map_err(|e| CiOpsError::new("launch_failed", e.message))?;
+        let mut default_cancel = || false;
+        let cancel_cb: &mut dyn FnMut() -> bool = match params.cancelled.as_deref_mut() {
+            Some(cb) => cb,
+            None => &mut default_cancel,
+        };
+        let out = params.runner.run(
+            &plan,
+            checkout.path(),
+            prompt.as_bytes(),
+            params.timeout,
+            cancel_cb,
+        )?;
+        // Enforce that the review harness never mutated the disposable checkout.
+        checkout.verify_unmodified()?;
+        Ok((out, plan, diff_bytes, prompt))
+    })();
+
+    let cleanup_res = checkout.cleanup();
+    let disposable_cleaned = cleanup_res.is_ok();
+    cleanup_res?;
+
+    let (output, plan, diff_bytes, prompt) = run_result?;
+    let post_run_cancelled = params.cancelled.as_deref_mut().is_some_and(|cb| cb());
+    if post_run_cancelled
+        || output.cancelled
+        || output.timed_out
+        || output.truncated
+        || output.status != 0
+    {
+        return Ok(DetachedReviewTickOutcome::Inconclusive {
+            task_id,
+            handoff_operation_id: handoff_op,
+            reason: if output.timed_out {
+                "review_timeout".to_owned()
+            } else if post_run_cancelled || output.cancelled {
+                "review_cancelled".to_owned()
+            } else if output.truncated {
+                "output_truncated".to_owned()
+            } else {
+                "harness_nonzero_exit".to_owned()
+            },
+            disposable_cleaned,
+        });
+    }
+
+    let parsed = parse_and_validate_review_output(&output.stdout, &redaction_literals)?;
+    if let Some(ref reported) = parsed.model
+        && !model_matches_pinned(&params.resolved.model, reported)
+    {
+        return Err(CiOpsError::new(
+            "refused",
+            format!(
+                "reported model does not match pinned model '{}'",
+                params.resolved.model
+            ),
+        ));
+    }
+
+    if parsed.verdict == Verdict::Inconclusive {
+        return Ok(DetachedReviewTickOutcome::Inconclusive {
+            task_id,
+            handoff_operation_id: handoff_op,
+            reason: "verdict_inconclusive".to_owned(),
+            disposable_cleaned,
+        });
+    }
+
+    let blocking = parsed
+        .findings
+        .iter()
+        .filter(|f| f.severity == ReviewFindingSeverity::Blocking)
+        .count() as u64;
+    let advisory = parsed
+        .findings
+        .iter()
+        .filter(|f| f.severity == ReviewFindingSeverity::Advisory)
+        .count() as u64;
+    if parsed.verdict == Verdict::Approved && blocking > 0 {
+        return Err(CiOpsError::new(
+            "refused",
+            "approved verdict is forbidden when blocking findings are present",
+        ));
+    }
+
+    let manifest = params.harness.manifest();
+    let launch_digest = canonical_json_sha256(&json!({
+        "executable": plan.executable,
+        "args": plan.args,
+        "env_refs": plan.env_refs,
+        "digest_sha256": plan.digest_sha256,
+    }))?;
+    let harness_cfg_digest = config_digest_for_ctx(&params.harness_preflight_ctx)?;
+    let request_sha = canonical_json_sha256(&json!({
+        "protocol": "detached-review-v1",
+        "task_id": task_id,
+        "handoff_operation_id": handoff_op,
+        "revision": revision,
+        "artifact_head": artifact_head,
+    }))?;
+    let mut record = ReviewRecord {
+        schema_version: 1,
+        project: params.project.clone(),
+        ticket: task_id.clone(),
+        revision,
+        request_id: handoff_op.clone(),
+        request_sha256: request_sha,
+        check_id: "detached-review-v1".to_owned(),
+        run_id: acq_op.clone(),
+        attempt: 1,
+        repository: params.repository.clone(),
+        pr: i32::try_from(params.pr_number)
+            .map_err(|_| CiOpsError::new("invalid_input", "PR number overflows i32"))?,
+        base: resolved_base_sha,
+        head: artifact_head.clone(),
+        diff_sha256: sha256_hex(&diff_bytes),
+        prompt_sha256: sha256_hex(prompt.as_bytes()),
+        verdict: parsed.verdict,
+        summary: parsed.summary.clone(),
+        blocking,
+        advisory,
+        findings: parsed.findings.clone(),
+        invocation: ReviewInvocationMetadata {
+            plugin_id: manifest.id.clone(),
+            plugin_kind: "harness".to_owned(),
+            plugin_version: manifest.version.clone(),
+            config_digest: harness_cfg_digest,
+            harness: manifest.id.clone(),
+            harness_version: obs_version,
+            model: params.resolved.model.clone(),
+            reported_model: parsed.model.clone(),
+            mode: params.resolved.mode.clone(),
+            placement: params.resolved.placement.clone(),
+            executable: plan.executable,
+            args: plan.args,
+            launch_plan_digest: launch_digest,
+            source_commit: artifact_head.clone(),
+            placement_plugin_id: None,
+            placement_plugin_version: None,
+            placement_config_digest: None,
+            placement_endpoint: None,
+        },
+    };
+    record.canonicalize();
+    let record_sha256 = record
+        .digest()
+        .map_err(|_| CiOpsError::new("refused", "review record failed validation"))?;
+    let signed_bytes = sign_review_record_deterministic(&listener_secret, &record)
+        .map_err(|_| CiOpsError::new("refused", "failed to sign detached review record"))?;
+    // Self-verify signed DSSE envelope before committing decision.
+    verify_review_record(&signed_bytes, &reviewer_hex).map_err(|_| {
+        CiOpsError::new(
+            "invalid_signature",
+            "signed review record failed self-verify",
+        )
+    })?;
+    let signed_env = String::from_utf8(signed_bytes)
+        .map_err(|_| CiOpsError::new("invalid_json", "signed review envelope is not UTF-8"))?;
+
+    let (decision, feedback) = match parsed.verdict {
+        Verdict::Approved => ("accepted", None),
+        Verdict::ChangesRequested => {
+            let fb = serde_json::to_string(&json!({
+                "summary": redact_feedback_text(&parsed.summary, &redaction_literals),
+                "findings": parsed.findings,
+            }))?;
+            (
+                "changes_requested",
+                Some(redact_feedback_text(&fb, &redaction_literals)),
+            )
+        }
+        Verdict::Inconclusive | Verdict::ExecutionFailure => {
+            unreachable!("handled before signing")
+        }
+    };
+    let dec_op = format!(
+        "dr-dec-{}",
+        &sha256_hex(format!("{task_id}:{handoff_op}:{review_generation}:{decision}").as_bytes())
+            [..24]
+    );
+    let mut dec_body = json!({
+        "handoff_operation_id": handoff_op,
+        "operation_id": dec_op,
+        "review_generation": review_generation,
+        "decision": decision,
+        "evidence": format!("DSSE ReviewRecord {record_sha256}: {}", parsed.summary),
+    });
+    if let Some(fb) = feedback {
+        dec_body["builder_feedback"] = json!(fb);
+    }
+    let _ = params.server.decide(&task_id, &dec_body)?;
+    let receipt = params.server.inspect_receipt(&task_id, &dec_op)?;
+    if receipt["task_id"] != task_id
+        || receipt["handoff_operation_id"] != handoff_op
+        || receipt["decision"] != decision
+        || receipt["reviewer"] != reviewer_hex
+    {
+        return Err(CiOpsError::new(
+            "receipt_mismatch",
+            "detached review decision receipt failed verification",
+        ));
+    }
+    Ok(DetachedReviewTickOutcome::Decided {
+        task_id,
+        handoff_operation_id: handoff_op,
+        decision: decision.to_owned(),
+        decision_operation_id: dec_op,
+        record_sha256,
+        signed_review_envelope: signed_env,
+        disposable_cleaned,
+    })
+}

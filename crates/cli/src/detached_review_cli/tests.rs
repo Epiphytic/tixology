@@ -311,3 +311,73 @@ fn git_replacement_requires_exact_tree_and_ancestry_to_the_trusted_ref() {
     assert!(verify_git_replacement(repo, "main", &landed, &"c".repeat(40)).is_err());
     assert!(verify_git_replacement(repo, "main", &unlanded, &tree).is_err());
 }
+
+#[test]
+fn invalidate_acceptance_enforces_three_party_separation_and_verifies_receipt() {
+    let builder = principal(1);
+    let reviewer = principal(2);
+    let integrator = principal(3);
+    let head = "a".repeat(40);
+    let observed = "b".repeat(40);
+    let args = InvalidateAcceptanceArgs {
+        id: "task".into(),
+        handoff_operation_id: "handoff".into(),
+        operation_id: "invalidate-1".into(),
+        artifact_head: head.clone(),
+        evidence: "PR head moved after rebase".into(),
+        observed_head: Some(observed.clone()),
+    };
+    let current = json!({
+        "task_id": "task",
+        "handoff_operation_id": "handoff",
+        "state": "accepted",
+        "requeue_reason": null,
+        "owner": builder,
+        "reviewer": reviewer,
+        "artifact_head": head,
+        "revision": 1,
+    });
+    // Builder and reviewer must be rejected before POST.
+    for actor in [&builder, &reviewer] {
+        let err = args
+            .invalidate(actor, |_| success(current.clone()))
+            .unwrap_err();
+        assert!(err.1.to_string().contains("independent"), "{}", err.1);
+    }
+    // Independent integrator succeeds and verifies receipt fields.
+    let expected_receipt = json!({
+        "task_id": "task",
+        "handoff_operation_id": "handoff",
+        "operation_id": "invalidate-1",
+        "state": "requeued",
+        "requeue_reason": "acceptance_invalidated",
+        "owner": builder,
+        "reviewer": reviewer,
+        "artifact_head": head,
+        "invalidation_actor": integrator,
+        "invalidation_evidence": "PR head moved after rebase",
+        "observed_head": observed,
+    });
+    let mut responses = VecDeque::from([
+        ("GET", "/tasks/task/detached-review", success(current)),
+        (
+            "POST",
+            "/tasks/task/detached-review/invalidate-acceptance",
+            success(expected_receipt.clone()),
+        ),
+        (
+            "GET",
+            "/tasks/task/detached-review/receipts/invalidate-1",
+            success(expected_receipt.clone()),
+        ),
+    ]);
+    let got = args
+        .invalidate(&integrator, |req| {
+            let (method, route, reply) = responses.pop_front().unwrap();
+            assert_eq!(req.method.as_str(), method);
+            assert_eq!(req.route, route);
+            reply
+        })
+        .unwrap();
+    assert_eq!(got, expected_receipt);
+}

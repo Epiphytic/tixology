@@ -22,6 +22,53 @@ pub const VALID_ORCHESTRATORS: &[&str] = &[
 pub const VALID_PLACEMENTS: &[&str] = &["local", "devcontainer", "localvm", "kubernetes", "gcp"];
 pub const VALID_LOCAL_PROVIDERS: &[&str] = &["codex", "claude", "antigravity"];
 pub const VALID_REVIEW_MODES: &[&str] = &["auto", "manual", "dry-run"];
+pub const VALID_MERGE_STRATEGIES: &[&str] = &["squash", "merge", "rebase"];
+
+/// Fleet role signer prefixes that Detached-Review Integrator must never reuse (AAF-01 Section 3.4).
+pub const FORBIDDEN_DETACHED_INTEGRATOR_SIGNER_PREFIXES: &[&str] = &[
+    "secret://roles/builder",
+    "secret://roles/reviewer",
+    "secret://roles/review-fixer",
+    "secret://roles/review_fixer",
+    "secret://roles/release-agent",
+    "secret://roles/release_agent",
+    "secret://roles/release",
+    "secret://roles/fleet-orchestrator",
+    "secret://roles/fleet_orchestrator",
+    "secret://roles/orchestrator",
+    "secret://roles/agent-doctor",
+    "secret://roles/agent_doctor",
+    "secret://roles/doctor",
+    "secret://roles/ci",
+    "secret://roles/ci-worker",
+    "secret://roles/ci_worker",
+];
+
+pub fn is_allowed_detached_integrator_signer_ref(signer_ref: &str) -> bool {
+    if signer_ref == "secret://roles/detached-integrator" {
+        return true;
+    }
+    if let Some(slot) = signer_ref.strip_prefix("secret://roles/detached-integrator/") {
+        return !slot.is_empty() && !slot.contains('/') && is_valid_identifier(slot);
+    }
+    false
+}
+
+pub fn is_forbidden_detached_integrator_signer_ref(signer_ref: &str) -> bool {
+    let lower = signer_ref.to_ascii_lowercase();
+    if FORBIDDEN_DETACHED_INTEGRATOR_SIGNER_PREFIXES
+        .iter()
+        .any(|prefix| {
+            lower == *prefix
+                || lower
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+    {
+        return true;
+    }
+    !is_allowed_detached_integrator_signer_ref(signer_ref)
+}
 
 /// Fleet role signer prefixes that Review-Fix must never reuse (AAF-01 Section 3.3).
 pub const FORBIDDEN_REVIEW_FIX_SIGNER_PREFIXES: &[&str] = &[
@@ -1410,6 +1457,96 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
             );
         }
         check_secret_hygiene_args("listeners.review_fix.args", &rf.args, &mut diags);
+    }
+
+    // Listeners: Detached-Review Integrator (AAF-03)
+    if let Some(ref di) = config.listeners.detached_integrator {
+        if !allowed_set.contains(di.placement.as_str()) {
+            diags.push(ConfigDiagnostic::error(
+                "disallowed_placement",
+                "listeners.detached_integrator.placement",
+                "listeners.detached_integrator.placement is not in placement.allowed",
+            ));
+        }
+        check_secret_ref_field(
+            "listeners.detached_integrator.signer_ref",
+            &di.signer_ref,
+            &mut diags,
+        );
+        if di.signer_ref == config.listeners.review.signer_ref
+            || config
+                .listeners
+                .ci
+                .signer_ref
+                .as_deref()
+                .is_some_and(|ci_sr| ci_sr == di.signer_ref)
+            || config
+                .listeners
+                .review_fix
+                .as_ref()
+                .is_some_and(|rf| rf.signer_ref == di.signer_ref)
+        {
+            diags.push(ConfigDiagnostic::error(
+                "duplicate_listener_signer_ref",
+                "listeners.detached_integrator.signer_ref",
+                "listeners.detached_integrator.signer_ref must be disjoint from other listener signer_refs",
+            ));
+        } else if is_forbidden_detached_integrator_signer_ref(&di.signer_ref) {
+            diags.push(ConfigDiagnostic::error(
+                "forbidden_listener_signer_ref",
+                "listeners.detached_integrator.signer_ref",
+                "listeners.detached_integrator.signer_ref must not reuse another autonomous fleet role signer",
+            ));
+        }
+        if let Some(slots) = di.max_slots
+            && (slots == 0 || slots > 64)
+        {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_max_slots",
+                "listeners.detached_integrator.max_slots",
+                format!(
+                    "listeners.detached_integrator.max_slots must be within 1..=64, got {slots}"
+                ),
+            ));
+        }
+        if di.max_retries == 0 || di.max_retries > 16 {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_max_retries",
+                "listeners.detached_integrator.max_retries",
+                format!(
+                    "listeners.detached_integrator.max_retries must be within 1..=16, got {}",
+                    di.max_retries
+                ),
+            ));
+        }
+        if !is_valid_git_ref(&di.base_branch) {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_git_ref",
+                "listeners.detached_integrator.base_branch",
+                "listeners.detached_integrator.base_branch must be a safe git ref (1..=128 bytes)",
+            ));
+        }
+        if !VALID_MERGE_STRATEGIES.contains(&di.merge_strategy.as_str()) {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_merge_strategy",
+                "listeners.detached_integrator.merge_strategy",
+                "listeners.detached_integrator.merge_strategy must be squash, merge, or rebase",
+            ));
+        }
+        if let Some(ref endpoint) = di.merge_endpoint {
+            check_secret_hygiene_string(
+                "listeners.detached_integrator.merge_endpoint",
+                endpoint,
+                &mut diags,
+            );
+            if !is_valid_broker_endpoint(endpoint) {
+                diags.push(ConfigDiagnostic::error(
+                    "invalid_broker_endpoint",
+                    "listeners.detached_integrator.merge_endpoint",
+                    "merge_endpoint must use public https://, loopback http://, or unix:// without userinfo, query, or fragment",
+                ));
+            }
+        }
     }
 
     // Plugins

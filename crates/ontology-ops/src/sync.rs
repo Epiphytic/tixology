@@ -121,7 +121,7 @@ fn is_valid_module_name(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'_' | b'.' | b'-'))
 }
 
-fn collect_reachable_closure(
+pub(crate) fn collect_reachable_closure(
     family: &str,
     files: &BTreeMap<String, Vec<u8>>,
 ) -> OntologyResult<(Vec<String>, Vec<Triple>)> {

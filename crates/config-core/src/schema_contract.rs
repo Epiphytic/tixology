@@ -9,8 +9,8 @@
 use crate::{
     SUPPORTED_SCHEMA_VERSION,
     validate::{
-        VALID_HARNESSES, VALID_LOCAL_PROVIDERS, VALID_ORCHESTRATORS, VALID_PLACEMENTS,
-        VALID_REVIEW_MODES,
+        VALID_HARNESSES, VALID_LOCAL_PROVIDERS, VALID_MERGE_STRATEGIES, VALID_ORCHESTRATORS,
+        VALID_PLACEMENTS, VALID_REVIEW_MODES,
     },
 };
 
@@ -221,7 +221,7 @@ pub const CENTRAL_CONFIG_OBJECTS: &[SchemaObjectContract] = &[
     },
     SchemaObjectContract {
         path: "listeners",
-        properties: &["ci", "review", "review_fix"],
+        properties: &["ci", "review", "review_fix", "detached_integrator"],
         required: &["ci", "review"],
     },
     SchemaObjectContract {
@@ -265,6 +265,22 @@ pub const CENTRAL_CONFIG_OBJECTS: &[SchemaObjectContract] = &[
             "broker_endpoint",
         ],
         required: &["enabled", "harness", "placement", "signer_ref"],
+    },
+    SchemaObjectContract {
+        path: "listeners.detached_integrator",
+        properties: &[
+            "enabled",
+            "placement",
+            "signer_ref",
+            "max_slots",
+            "max_retries",
+            "base_branch",
+            "merge_strategy",
+            "publish_ontology_on_merge",
+            "revoke_builder_on_closeout",
+            "merge_endpoint",
+        ],
+        required: &["enabled", "placement", "signer_ref"],
     },
     SchemaObjectContract {
         path: "plugins",
@@ -341,6 +357,10 @@ pub const CENTRAL_CONFIG_ENUMS: &[SchemaEnumContract] = &[
     SchemaEnumContract {
         name: "listeners.review.mode",
         values: VALID_REVIEW_MODES,
+    },
+    SchemaEnumContract {
+        name: "listeners.detached_integrator.merge_strategy",
+        values: VALID_MERGE_STRATEGIES,
     },
 ];
 
@@ -452,6 +472,23 @@ pub const CENTRAL_CONFIG_TYPES: &[SchemaTypeContract] = &[
     SchemaTypeContract::int_range("listeners.review_fix.max_retries", 1, 16),
     SchemaTypeContract::typed("listeners.review_fix.base_branch", "string"),
     SchemaTypeContract::typed("listeners.review_fix.broker_endpoint", "string"),
+    SchemaTypeContract::typed("listeners.detached_integrator", "object"),
+    SchemaTypeContract::typed("listeners.detached_integrator.enabled", "boolean"),
+    SchemaTypeContract::typed("listeners.detached_integrator.placement", "string"),
+    SchemaTypeContract::typed("listeners.detached_integrator.signer_ref", "string"),
+    SchemaTypeContract::int_range("listeners.detached_integrator.max_slots", 1, 64),
+    SchemaTypeContract::int_range("listeners.detached_integrator.max_retries", 1, 16),
+    SchemaTypeContract::typed("listeners.detached_integrator.base_branch", "string"),
+    SchemaTypeContract::typed("listeners.detached_integrator.merge_strategy", "string"),
+    SchemaTypeContract::typed(
+        "listeners.detached_integrator.publish_ontology_on_merge",
+        "boolean",
+    ),
+    SchemaTypeContract::typed(
+        "listeners.detached_integrator.revoke_builder_on_closeout",
+        "boolean",
+    ),
+    SchemaTypeContract::typed("listeners.detached_integrator.merge_endpoint", "string"),
     SchemaTypeContract::typed("plugins", "object"),
     SchemaTypeContract::typed("plugins.enabled", "array"),
     SchemaTypeContract::typed("plugins.settings", "object"),
@@ -484,12 +521,12 @@ mod tests {
     use super::*;
     use crate::model::{
         AgentProfile, AgentsConfig, CentralConfig, CiListenerConfig, CloudflareCloudConfig,
-        CloudflareProfileOverride, CloudsConfig, DevcontainerProfileOverride,
-        DevcontainerSandboxConfig, GcpCloudConfig, GcpProfileOverride, KubernetesProfileOverride,
-        KubernetesSandboxConfig, ListenersConfig, LocalVmProfileOverride, LocalVmSandboxConfig,
-        ModelArgPreset, PlacementConfig, PluginsConfig, PoolConfig, ReviewFixListenerConfig,
-        ReviewListenerConfig, SandboxesConfig, SearchConfig, SearchImproverConfig,
-        SearchTelemetryConfig,
+        CloudflareProfileOverride, CloudsConfig, DetachedIntegratorListenerConfig,
+        DevcontainerProfileOverride, DevcontainerSandboxConfig, GcpCloudConfig, GcpProfileOverride,
+        KubernetesProfileOverride, KubernetesSandboxConfig, ListenersConfig,
+        LocalVmProfileOverride, LocalVmSandboxConfig, ModelArgPreset, PlacementConfig,
+        PluginsConfig, PoolConfig, ReviewFixListenerConfig, ReviewListenerConfig, SandboxesConfig,
+        SearchConfig, SearchImproverConfig, SearchTelemetryConfig,
     };
 
     fn populated_central_config() -> CentralConfig {
@@ -641,6 +678,18 @@ mod tests {
                     max_retries: 3,
                     base_branch: "origin/main".into(),
                     broker_endpoint: Some("https://broker.example/rpc".into()),
+                }),
+                detached_integrator: Some(DetachedIntegratorListenerConfig {
+                    enabled: true,
+                    placement: "local".into(),
+                    signer_ref: "secret://roles/detached-integrator".into(),
+                    max_slots: Some(1),
+                    max_retries: 3,
+                    base_branch: "origin/main".into(),
+                    merge_strategy: "squash".into(),
+                    publish_ontology_on_merge: true,
+                    revoke_builder_on_closeout: true,
+                    merge_endpoint: Some("https://merge.example/rpc".into()),
                 }),
             },
             plugins: PluginsConfig::default(),

@@ -320,6 +320,8 @@ pub struct ListenersConfig {
     pub review: ReviewListenerConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_fix: Option<ReviewFixListenerConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detached_integrator: Option<DetachedIntegratorListenerConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -422,6 +424,57 @@ impl Default for ReviewFixListenerConfig {
             max_retries: default_review_fix_max_retries(),
             base_branch: default_review_fix_base_branch(),
             broker_endpoint: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DetachedIntegratorListenerConfig {
+    pub enabled: bool,
+    pub placement: String,
+    pub signer_ref: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_slots: Option<u32>,
+    #[serde(default = "default_detached_integrator_max_retries")]
+    pub max_retries: u32,
+    #[serde(default = "default_detached_integrator_base_branch")]
+    pub base_branch: String,
+    #[serde(default = "default_detached_integrator_merge_strategy")]
+    pub merge_strategy: String,
+    #[serde(default = "default_true")]
+    pub publish_ontology_on_merge: bool,
+    #[serde(default = "default_true")]
+    pub revoke_builder_on_closeout: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merge_endpoint: Option<String>,
+}
+
+fn default_detached_integrator_max_retries() -> u32 {
+    3
+}
+
+fn default_detached_integrator_base_branch() -> String {
+    "origin/main".into()
+}
+
+fn default_detached_integrator_merge_strategy() -> String {
+    "squash".into()
+}
+
+impl Default for DetachedIntegratorListenerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            placement: "local".into(),
+            signer_ref: "secret://roles/detached-integrator".into(),
+            max_slots: Some(1),
+            max_retries: default_detached_integrator_max_retries(),
+            base_branch: default_detached_integrator_base_branch(),
+            merge_strategy: default_detached_integrator_merge_strategy(),
+            publish_ontology_on_merge: true,
+            revoke_builder_on_closeout: true,
+            merge_endpoint: None,
         }
     }
 }

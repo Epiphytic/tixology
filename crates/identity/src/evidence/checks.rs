@@ -261,6 +261,58 @@ pub fn decode_canonical_bip340_pubkey(value: &str) -> Result<[u8; 32], Error> {
     }
 }
 
+pub type ThreePartyPubkeys = ([u8; 32], [u8; 32], [u8; 32]);
+
+/// Enforce strict three-party cryptographic separation across builder,
+/// accepting reviewer, and closeout integrator using canonical 32-byte BIP-340
+/// key decoding (catching hex vs `npub1` aliases).
+pub fn assert_three_party_separation_canonical(
+    builder_pubkey: &str,
+    reviewer_pubkey: &str,
+    integrator_pubkey: &str,
+) -> std::result::Result<ThreePartyPubkeys, (&'static str, String)> {
+    let builder = decode_canonical_bip340_pubkey(builder_pubkey).map_err(|_| {
+        (
+            "invalid_pubkey",
+            "builder_pubkey must be a canonical lowercase 64-hex BIP-340 key or lowercase npub1"
+                .into(),
+        )
+    })?;
+    let reviewer = decode_canonical_bip340_pubkey(reviewer_pubkey).map_err(|_| {
+        (
+            "invalid_pubkey",
+            "reviewer_pubkey must be a canonical lowercase 64-hex BIP-340 key or lowercase npub1"
+                .into(),
+        )
+    })?;
+    let integrator = decode_canonical_bip340_pubkey(integrator_pubkey).map_err(|_| {
+        (
+            "invalid_pubkey",
+            "integrator_pubkey must be a canonical lowercase 64-hex BIP-340 key or lowercase npub1"
+                .into(),
+        )
+    })?;
+    if builder == reviewer {
+        return Err((
+            "forbidden_self_approve",
+            "accepting reviewer must differ from builder".into(),
+        ));
+    }
+    if integrator == builder {
+        return Err((
+            "forbidden_self_closeout",
+            "closeout integrator must differ from builder".into(),
+        ));
+    }
+    if integrator == reviewer {
+        return Err((
+            "forbidden_self_closeout",
+            "closeout integrator must differ from accepting reviewer".into(),
+        ));
+    }
+    Ok((builder, reviewer, integrator))
+}
+
 fn timestamp(value: &str) -> Result<u64, Error> {
     if value.len() != 20 || !value.ends_with('Z') || value.as_bytes()[10] != b'T' {
         return Err(Error::Validity);

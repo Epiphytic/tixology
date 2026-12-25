@@ -2,6 +2,7 @@ pub mod ci_listener;
 pub mod ci_review;
 mod daemon;
 pub mod daemon_cli;
+pub mod detached_integrator;
 mod files;
 mod lifecycle;
 mod manager;

@@ -16,7 +16,7 @@ use crate::{
 };
 
 const CURRENT: &str = "SELECT task_id, operation_id AS handoff_operation_id, owner, claim_id,
-    generation, revision, artifact_head, evidence, state, next_owner, reviewer,
+    generation, revision, artifact_head, evidence, state, requeue_reason, next_owner, reviewer,
     review_generation, review_expires_at, merge_commit FROM task_detached_review";
 const BUSY: &str = "state IN ('awaiting_review', 'reviewing', 'held', 'accepted')";
 
@@ -89,6 +89,16 @@ struct Resume {
     handoff_operation_id: String,
     operation_id: String,
     evidence: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InvalidateAcceptance {
+    handoff_operation_id: String,
+    operation_id: String,
+    artifact_head: String,
+    evidence: String,
+    observed_head: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -198,7 +208,12 @@ impl Operation<'_> {
         row["next_actions"] = match row["state"].as_str() {
             Some("held") if row["supported"] == true => json!(["resume"]),
             Some("accepted") if row["supported"] == true => {
-                json!(["closeout", "retire-authorize", "retire"])
+                json!([
+                    "closeout",
+                    "invalidate-acceptance",
+                    "retire-authorize",
+                    "retire"
+                ])
             }
             _ => json!([]),
         };
@@ -315,7 +330,7 @@ impl Operation<'_> {
         }
         let mut rows = self.query(
             "SELECT r.task_id, r.path, r.operation_id AS handoff_operation_id, r.owner, r.claim_id,
-                    r.generation, r.revision, r.artifact_head, r.state, r.next_owner, r.reviewer,
+                    r.generation, r.revision, r.artifact_head, r.state, r.requeue_reason, r.next_owner, r.reviewer,
                     r.review_generation, r.review_expires_at, r.merge_commit
              FROM json_each(?3) scope
              CROSS JOIN task_detached_review r INDEXED BY task_detached_review_queue
@@ -367,7 +382,7 @@ impl Operation<'_> {
         let action = match row["action"].as_str() {
             Some("submit" | "hold") => CLAIM,
             Some("acquire" | "decision" | RECOVERY_APPROVAL | disposition::AUTHORIZE) => APPROVE,
-            Some("resume" | "closeout" | disposition::RETIRE) => WRITE,
+            Some("resume" | "invalidate-acceptance" | "closeout" | disposition::RETIRE) => WRITE,
             _ => return Err(Failure::internal()),
         };
         if !self.permitted_for(&self.req.principal, "task", &node.path, action)? {
@@ -734,12 +749,12 @@ impl Operation<'_> {
         }
         self.query(
             "INSERT INTO task_detached_review
-             (task_id,operation_id,owner,claim_id,generation,revision,artifact_head,evidence,state,next_owner,path,state_since)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+             (task_id,operation_id,owner,claim_id,generation,revision,artifact_head,evidence,state,requeue_reason,next_owner,path,state_since)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,NULL,?10,?11,?12)
              ON CONFLICT(task_id) DO UPDATE SET operation_id=excluded.operation_id,
              owner=excluded.owner, claim_id=excluded.claim_id, generation=excluded.generation,
              revision=excluded.revision, artifact_head=excluded.artifact_head, evidence=excluded.evidence,
-             state=excluded.state, next_owner=excluded.next_owner, path=excluded.path, state_since=excluded.state_since,
+             state=excluded.state, requeue_reason=NULL, next_owner=excluded.next_owner, path=excluded.path, state_since=excluded.state_since,
              reviewer=NULL, review_generation=NULL, review_expires_at=NULL, merge_commit=NULL",
             &[json!(id),json!(input.operation_id),json!(self.req.principal),json!(input.claim_id),
               json!(input.generation),json!(input.revision),json!(input.artifact_head),
@@ -864,7 +879,7 @@ impl Operation<'_> {
             .checked_add(input.lease_seconds)
             .ok_or_else(Failure::internal)?;
         self.query(
-            "UPDATE task_detached_review SET state='reviewing', reviewer=?2,
+            "UPDATE task_detached_review SET state='reviewing', requeue_reason=NULL, reviewer=?2,
               review_generation=lower(hex(randomblob(32))), review_expires_at=?3, state_since=?4 WHERE task_id=?1",
             &[json!(id), json!(self.req.principal), json!(expiry), json!(self.req.now)],
         )?;
@@ -931,10 +946,20 @@ impl Operation<'_> {
                 input.policy_evidence.as_ref(),
             )?;
         }
+        let requeue_reason = if state == "requeued" {
+            Some("changes_requested")
+        } else {
+            None
+        };
         self.detached_watch(id)?;
         self.query(
-            "UPDATE task_detached_review SET state=?2, state_since=?3 WHERE task_id=?1",
-            &[json!(id), json!(state), json!(self.req.now)],
+            "UPDATE task_detached_review SET state=?2, requeue_reason=?3, state_since=?4 WHERE task_id=?1",
+            &[
+                json!(id),
+                json!(state),
+                json!(requeue_reason),
+                json!(self.req.now),
+            ],
         )?;
         if state == "requeued" {
             self.enqueue_detached_rebuild(id)?;
@@ -988,7 +1013,7 @@ impl Operation<'_> {
         }
         self.detached_watch(id)?;
         self.query(
-            "UPDATE task_detached_review SET state='requeued', state_since=?2 WHERE task_id=?1",
+            "UPDATE task_detached_review SET state='requeued', requeue_reason='resumed', state_since=?2 WHERE task_id=?1",
             &[json!(id), json!(self.req.now)],
         )?;
         self.enqueue_detached_rebuild(id)?;
@@ -998,6 +1023,87 @@ impl Operation<'_> {
         reply["coordinator_recovery"] = json!(recovery);
         self.attach_latest_handoff(id, None, &mut reply)?;
         self.save_detached_receipt(id, &input.operation_id, "resume", &exact, reply)
+    }
+
+    pub(super) fn invalidate_acceptance_and_requeue(&self, id: &str) -> Result<Value, Failure> {
+        let node = self.detached_node(id, WRITE)?;
+        self.require_unprotected_workflow(id)?;
+        let input: InvalidateAcceptance = self.parse()?;
+        evidence(&input.evidence)?;
+        validate_revision(&input.artifact_head)?;
+        if let Some(obs) = &input.observed_head {
+            validate_revision(obs)?;
+            if obs == &input.artifact_head {
+                return Err(Failure::bad_request(
+                    "observed head matches accepted artifact head",
+                ));
+            }
+        }
+        let exact = match &input.observed_head {
+            Some(obs) => json!([
+                input.handoff_operation_id,
+                input.artifact_head,
+                input.evidence,
+                obs
+            ]),
+            None => json!([
+                input.handoff_operation_id,
+                input.artifact_head,
+                input.evidence
+            ]),
+        };
+        if let Some(reply) =
+            self.detached_replay(id, &input.operation_id, "invalidate-acceptance", &exact)?
+        {
+            return Ok(reply);
+        }
+        let row = self.detached_target(id, &input.handoff_operation_id)?;
+        if row["owner"] == self.req.principal || row["reviewer"] == self.req.principal {
+            return Err(Failure::forbidden());
+        }
+        let open = !self
+            .query(
+                "SELECT 1 FROM nodes WHERE id=?1 AND task_open=1",
+                &[json!(id)],
+            )?
+            .is_empty();
+        if !open
+            || row["state"] != "accepted"
+            || row["artifact_head"] != input.artifact_head
+            || self.active_work_lease(id)?.is_some()
+            || self.workflow_pin(id)?.is_some()
+            || self.task_state(id)?.completed_at.is_some()
+        {
+            return Err(conflict(
+                "no matching open accepted detached artifact to invalidate",
+            ));
+        }
+        let revision = integer(&row, "revision")?;
+        self.check_detached_work_revision(id, revision)?;
+        if !self.permitted("task", &node.path, READ)? {
+            return Err(not_found());
+        }
+        self.detached_watch(id)?;
+        // Keep task_open = 1 and keep reviewer/review_generation populated per AAF-01 Section 3.3/3.4.
+        self.query(
+            "UPDATE task_detached_review SET state='requeued', requeue_reason='acceptance_invalidated', state_since=?2 WHERE task_id=?1",
+            &[json!(id), json!(self.req.now)],
+        )?;
+        self.enqueue_detached_rebuild(id)?;
+        let mut reply = self.detached_current(id)?;
+        reply["operation_id"] = json!(input.operation_id);
+        reply["invalidation_actor"] = json!(self.req.principal);
+        reply["invalidation_evidence"] = json!(input.evidence);
+        if let Some(obs) = &input.observed_head {
+            reply["observed_head"] = json!(obs);
+        }
+        self.save_detached_receipt(
+            id,
+            &input.operation_id,
+            "invalidate-acceptance",
+            &exact,
+            reply,
+        )
     }
 
     pub(super) fn close_detached_review(&self, id: &str) -> Result<Value, Failure> {
@@ -1047,7 +1153,7 @@ impl Operation<'_> {
         )?;
         self.mark_task_completed(id, &node)?;
         self.query(
-            "UPDATE task_detached_review SET state='completed', merge_commit=?2, state_since=?3 WHERE task_id=?1",
+            "UPDATE task_detached_review SET state='completed', merge_commit=?2, requeue_reason=NULL, state_since=?3 WHERE task_id=?1",
             &[json!(id), json!(input.merge_commit), json!(self.req.now)],
         )?;
         let mut reply = self.detached_current(id)?;

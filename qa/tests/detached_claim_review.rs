@@ -993,3 +993,143 @@ fn lifecycle_evidence_survives_detached_handoff_and_exact_closeout() {
         200,
     );
 }
+
+#[test]
+fn requeue_reason_and_invalidate_acceptance_preserve_open_task_and_three_party_separation() {
+    let p = setup();
+    // Add a dependent task so we confirm invalidate-acceptance keeps dependents feasible.
+    p.check(
+        1,
+        "POST",
+        "/edges",
+        Some(json!({"from_id":"successor","to_id":"reviewed","kind":"depends_on"})),
+        201,
+    );
+
+    // 1. Submit -> changes_requested sets requeue_reason = "changes_requested".
+    let lease1 = claim(&p);
+    let sub1 = request(&p, 2, "submit", submit(&lease1, "rr-sub-1"), 200);
+    assert_eq!(sub1["requeue_reason"], Value::Null);
+    let acq1 = request(
+        &p,
+        3,
+        "acquire",
+        json!({"handoff_operation_id":"rr-sub-1","operation_id":"rr-acq-1","lease_seconds":900}),
+        200,
+    );
+    let dec1 = request(
+        &p,
+        3,
+        "decision",
+        json!({
+            "handoff_operation_id":"rr-sub-1","operation_id":"rr-dec-1",
+            "review_generation":acq1["review_generation"],"decision":"changes_requested",
+            "evidence":"Need fix","builder_feedback":"Fix test assertion"
+        }),
+        200,
+    );
+    assert_eq!(dec1["state"], "requeued");
+    assert_eq!(dec1["requeue_reason"], "changes_requested");
+    assert_eq!(
+        p.check(1, "GET", REVIEW, None, 200)["requeue_reason"],
+        "changes_requested"
+    );
+
+    // 2. Re-claim -> hold -> resume sets requeue_reason = "resumed".
+    let lease2 = claim(&p);
+    let hold = request(
+        &p,
+        2,
+        "hold",
+        json!({
+            "token":lease2["token"],"claim_id":lease2["claim_id"],"generation":lease2["generation"],
+            "revision":lease2["revision"],"operation_id":"rr-hold-1",
+            "next_owner":pubkey(4),"evidence":"Waiting on dependency"
+        }),
+        200,
+    );
+    assert_eq!(hold["requeue_reason"], Value::Null);
+    let resumed = request(
+        &p,
+        4,
+        "resume",
+        json!({"handoff_operation_id":"rr-hold-1","operation_id":"rr-res-1","evidence":"Dependency ready"}),
+        200,
+    );
+    assert_eq!(resumed["state"], "requeued");
+    assert_eq!(resumed["requeue_reason"], "resumed");
+
+    // 3. Re-claim -> submit (clears requeue_reason) -> accept -> invalidate-acceptance.
+    let lease3 = claim(&p);
+    let sub2 = request(&p, 2, "submit", submit(&lease3, "rr-sub-2"), 200);
+    assert_eq!(sub2["requeue_reason"], Value::Null);
+    let acq2 = request(
+        &p,
+        3,
+        "acquire",
+        json!({"handoff_operation_id":"rr-sub-2","operation_id":"rr-acq-2","lease_seconds":900}),
+        200,
+    );
+    let dec2 = request(
+        &p,
+        3,
+        "decision",
+        json!({
+            "handoff_operation_id":"rr-sub-2","operation_id":"rr-dec-2",
+            "review_generation":acq2["review_generation"],"decision":"accepted",
+            "evidence":"Approved exact head"
+        }),
+        200,
+    );
+    assert_eq!(dec2["state"], "accepted");
+    assert_eq!(dec2["requeue_reason"], Value::Null);
+    let inspected = p.check(4, "GET", REVIEW, None, 200);
+    assert!(
+        inspected["next_actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a == "invalidate-acceptance")
+    );
+
+    let inv_body = json!({
+        "handoff_operation_id":"rr-sub-2","operation_id":"rr-inv-1",
+        "artifact_head":HEAD,"observed_head":MERGE,"evidence":"Rebase moved PR head"
+    });
+    // Builder (2) and reviewer (3) must be denied with 403.
+    request(&p, 2, "invalidate-acceptance", inv_body.clone(), 403);
+    request(&p, 3, "invalidate-acceptance", inv_body.clone(), 403);
+
+    // Same observed_head == artifact_head is rejected with 400.
+    let mut bad_obs = inv_body.clone();
+    bad_obs["observed_head"] = json!(HEAD);
+    request(&p, 4, "invalidate-acceptance", bad_obs, 400);
+
+    // Wrong artifact_head is rejected with 409.
+    let mut bad_head = inv_body.clone();
+    bad_head["operation_id"] = json!("rr-inv-bad");
+    bad_head["artifact_head"] = json!("dddddddddddddddddddddddddddddddddddddddd");
+    request(&p, 4, "invalidate-acceptance", bad_head, 409);
+
+    // Independent integrator (4) succeeds, keeps task_open = 1 and reviewer populated!
+    let inv = request(&p, 4, "invalidate-acceptance", inv_body.clone(), 200);
+    assert_eq!(inv["state"], "requeued");
+    assert_eq!(inv["requeue_reason"], "acceptance_invalidated");
+    assert_eq!(inv["reviewer"], pubkey(3));
+    assert_eq!(inv["invalidation_actor"], pubkey(4));
+    assert_eq!(inv["observed_head"], MERGE);
+
+    // Idempotent replay returns identical receipt.
+    assert_eq!(request(&p, 4, "invalidate-acceptance", inv_body, 200), inv);
+    assert_eq!(
+        p.check(4, "GET", &format!("{REVIEW}/receipts/rr-inv-1"), None, 200),
+        inv
+    );
+
+    // Task remains open and claimable; dependent remains open/feasible.
+    let status = p.check(1, "GET", &format!("{TASK}/status"), None, 200);
+    assert_ne!(status["status"], "completed");
+    let lease4 = claim(&p);
+    let sub3 = request(&p, 2, "submit", submit(&lease4, "rr-sub-3"), 200);
+    assert_eq!(sub3["requeue_reason"], Value::Null);
+}

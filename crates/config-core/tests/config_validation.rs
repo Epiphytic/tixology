@@ -1257,3 +1257,90 @@ args = ["--token", "ghp_SHOULD_FAIL_INLINE_12345"]
     // N3: Default ReviewFixListenerConfig must be disabled (enabled = false)
     assert!(!tixology_config_core::ReviewFixListenerConfig::default().enabled);
 }
+
+#[test]
+fn validates_detached_integrator_listener_separation_and_bounds() {
+    let valid_toml = r#"
+schema_version = 1
+[listeners.detached_integrator]
+enabled = true
+placement = "local"
+signer_ref = "secret://roles/detached-integrator"
+max_slots = 1
+max_retries = 3
+base_branch = "origin/main"
+merge_strategy = "squash"
+publish_ontology_on_merge = true
+revoke_builder_on_closeout = true
+merge_endpoint = "https://merge.example/rpc"
+"#;
+    let resolved = resolve_central_config(Some(valid_toml), None, &CliOverrides::default())
+        .expect("valid detached_integrator config must succeed");
+    assert!(
+        resolved
+            .config
+            .listeners
+            .detached_integrator
+            .unwrap()
+            .enabled
+    );
+
+    // Default must be disabled.
+    assert!(!tixology_config_core::DetachedIntegratorListenerConfig::default().enabled);
+
+    // Reusing reviewer or review-fixer signer_ref must fail.
+    for bad_sr in [
+        "secret://roles/reviewer",
+        "secret://roles/review-fixer",
+        "secret://roles/builder/slot-1",
+        "secret://roles/release-agent",
+        "secret://roles/fleet-orchestrator",
+        "secret://roles/agent-doctor",
+    ] {
+        let toml = format!(
+            "schema_version = 1\n[listeners.review_fix]\nenabled = true\nharness = \"codex\"\nplacement = \"local\"\nsigner_ref = \"secret://roles/review-fixer\"\n[listeners.detached_integrator]\nenabled = true\nplacement = \"local\"\nsigner_ref = {bad_sr:?}\n"
+        );
+        let err = resolve_central_config(Some(&toml), None, &CliOverrides::default())
+            .expect_err("reused role signer_ref must fail");
+        assert!(
+            err.diagnostics.iter().any(|d| {
+                d.code == "duplicate_listener_signer_ref"
+                    || d.code == "forbidden_listener_signer_ref"
+            }),
+            "unexpected diagnostics for {bad_sr}: {:?}",
+            err.diagnostics
+        );
+    }
+
+    // Invalid merge_strategy must fail.
+    let bad_strategy = r#"
+schema_version = 1
+[listeners.detached_integrator]
+enabled = true
+placement = "local"
+signer_ref = "secret://roles/detached-integrator"
+merge_strategy = "fast-forward"
+"#;
+    let err = resolve_central_config(Some(bad_strategy), None, &CliOverrides::default())
+        .expect_err("invalid merge_strategy must fail");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "invalid_merge_strategy")
+    );
+}
+
+#[test]
+fn schema_json_defaults_listener_enabled_to_false_for_review_fix_and_detached_integrator() {
+    let raw = include_str!("../../../schemas/central-config/v1/schema.json");
+    let schema: serde_json::Value = serde_json::from_str(raw).expect("valid schema.json");
+    for listener in ["review_fix", "detached_integrator"] {
+        let default = &schema["properties"]["listeners"]["properties"][listener]["properties"]["enabled"]
+            ["default"];
+        assert_eq!(
+            default,
+            &serde_json::Value::Bool(false),
+            "listeners.{listener}.enabled schema default must be false to match Rust defaults"
+        );
+    }
+}
