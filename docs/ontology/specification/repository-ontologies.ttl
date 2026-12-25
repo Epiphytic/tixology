@@ -93,6 +93,7 @@ tx:repositoryOntologies a tx:Capability ;
     rdfs:comment "Ontology work follows the repository cleanup instructions. Remove temporary worktrees and scratch artifacts when their last user finishes. Check them for uncommitted work and current or scheduled users, keep required evidence, and record any paths still in use together with their cleanup owners.\n\nThe checked-in Turtle graphs link delivered capabilities to code, tests, PRs and decisions through stable IRIs. AGENTS.md requires a subagent to reconcile both graphs on every update, validate evidence and submit verified changes in a PR unless directed otherwise. For the tixology project on tix.dev.epiphytic.org, agents use the signed dev service for context and track all epics, phases and tasks in Tix alone. Publish merged vocabulary and specification to /spec/repository/ and immutable history snapshots to /history/repository/. The publisher checks signed commitments. Recover a pending history snapshot through the history publisher if main advances. Compare the exported and checked-in graphs in a separate readback. During parallel delivery, an independent reviewer resolves worker proposals for the main project ontology and reports their dispositions to the coordinator.\n\nThe publisher also checks the signed single-part commitment of legacy inline vocabulary. A matching commitment keeps the original vocabulary version.\n\nUse ASD-STE100 for project documentation. The main README introduces Tixology to people. The ontology README describes how agents use the project graphs.\n\nThe code ontology plan separates the original proposal from dated implementation evidence. Preserve the proposal digest and check the status links, staged opt-in, current search guidance and pinned performance figures. The reviewed checkout generates code modules locally. A local staged check requires the generated files in the Git index.\n\nRCP-01 ratified the Python-to-Rust migration inventory and modular Rust/WASM/plugin architecture in docs/architecture/rust-cli-platform-v2.md (tx:rustCliPlatformArchitecture). RCP-01 through RCP-13 are shipped, with RCP-12 completing the final ontology reconciliation, strict Lean 4 drift audit, and phase closeout in docs/architecture/rust-cli-platform-v2.md. Delivered work covers external versioned schemas, central configuration, uniform plugins (harnesses, clouds, sandboxes, event bridges), standardized ASD-STE100 SKILL.md skills for all 12 built-in plugins plus plugins/_template/, Lean 4 drift proofs in crates/workflow-lean, shared WASM crates between crates/cli and crates/dashboard-web, and the unified reviewer listener. Follow-up phase python-cli-parity-retirement (pcr-01..04) tracks 100 of the 209 remaining tracked non-QA Python entries for full Rust CLI parity and retirement." ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/blob/main/docs/plans/rust-cli-platform-phase.json>,
         tx:rustCliPlatformArchitecture,
+        tx:autonomousAgentFleetArchitecture,
         tx:repositoryOntologyPatchPlanning ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/README.md>,
@@ -748,3 +749,26 @@ tx:unifiedReviewListener a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_rcp13_review_listener_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_ci_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py> .
+
+tx:autonomousAgentFleetArchitecture a tx:Capability ;
+    rdfs:label "Ratified autonomous agent fleet role architecture, cryptographic separation boundaries, and Rust crate reuse map" ;
+    rdfs:comment "Ratify the autonomous-agent-fleet-v2 architecture (AAF-01) in docs/architecture/autonomous-agent-fleet-v2.md on top of commit 307e6aa36bbf76106de3bc593b5e3f1617f05d7a. Define seven autonomous roles: Builder, Independent Reviewer, Review-Fix/PR/Ontology/Merge/Cleanup Agent, Detached-Review Integrator, Isolated Release Agent, Fleet Orchestrator, and Agent Doctor. Restrict the interactive controlling session strictly to ticket/ontology ingestion, AGENTS.md, and policy governance. Assign each role a disjoint BIP-340 Nostr signer (secret://roles/...) with least-privilege Tix project grants and managed authority. Isolate the Release Agent on a dedicated host or egress-fenced namespace limited to epiphytic/tixology and Tix verification endpoints, with an isolated release tag signing key. Reuse the unified RCP-13 reviewer engine in crates/ci-ops/src/review.rs on crates/ci-ops/src/driver.rs instead of creating a duplicate crates/reviewer crate. Run the Agent Doctor on an hourly cadence plus a deterministic-state backstop to classify external_failure vs harness_bug and self-file redacted investigations. Map all 44 required rust-cli-platform-v2 crates (including supporting agent-* crates) plus root tixology with explicit Reuse as-is, Extend, and Replace decisions. Require zero reliance on Python scripts slated for retirement in pcr-04 or pcr-05, and define waves AAF-01 through AAF-07." ;
+    tx:partOf tx:repositoryOntologies ;
+    rdfs:seeAlso tx:rustCliPlatformArchitecture,
+        tx:centralConfigurationSchema,
+        tx:unifiedPluginArchitectureSdk,
+        tx:unifiedHarnessPlugins,
+        tx:cloudAndSandboxPlugins,
+        tx:agentTurnRustRuntime,
+        tx:ciOpsAndEventBridges,
+        tx:ontologyOpsRuntime,
+        tx:poolOpsSupervision,
+        tx:unifiedReviewListener,
+        tx:repositoryCodeSearch,
+        tx:cli,
+        tx:portableDashboardBrowserClient,
+        tx:workflowPluginQualification,
+        tx:workflowLeanSelectorModel ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/autonomous-agent-fleet-v2.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/autonomous_agent_fleet_architecture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .

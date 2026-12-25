@@ -1852,7 +1852,9 @@ tx:history tx:includes tx:pcr03NativePoolHourlyCliParityChange .
 
 tx:pcr03NativePoolHourlyCliParityChange a tx:PullRequest ;
     tx:number 806 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:307e6aa36bbf76106de3bc593b5e3f1617f05d7a ;
+    tx:mergedAt "2026-12-25T13:18:01Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/806> ;
     rdfs:label "feat(pool-ops): implement native-pool and hourly Rust CLI parity and retire 6 scripts (pcr-03)" ;
     tx:workItem "plan-0e8ebb13e791d2582e0cf3dce829fae89daa883c08ea4692d5e28112da8a5742" ;
@@ -1904,3 +1906,29 @@ tx:retireVerifiedPoolOpsScriptsKeepExternalPatchCallers a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.json>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/pool_cli_parity.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_rcp08_parity.py> .
+
+tx:history tx:includes tx:aaf01FleetArchitectureChange .
+
+tx:aaf01FleetArchitectureChange a tx:Change ;
+    rdfs:label "docs(architecture): define autonomous fleet role architecture, separation boundaries, and Rust reuse map (AAF-01)" ;
+    tx:workItem "plan-3bb78f8fc793bdb9af05d08bb6ee30f95dc1f177ede69f4066cb44593ed70b76" ;
+    tx:phase "autonomous-agent-fleet-v2" ;
+    tx:follows tx:pcr03NativePoolHourlyCliParityChange ;
+    tx:affects tx:autonomousAgentFleetArchitecture,
+        tx:rustCliPlatformArchitecture,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #806 (pcr-03) as merged at commit 307e6aa36bbf76106de3bc593b5e3f1617f05d7a (2026-12-25T13:18:01Z); zero open PR entries remain in docs/ontology/history/*.ttl. Add docs/architecture/autonomous-agent-fleet-v2.md specifying the seven autonomous fleet roles, controlling-session allowlist and denylist, disjoint BIP-340 signer boundaries, least-privilege Tix grants, Isolated Release Agent network/host isolation, unified RCP-13 reviewer reuse in crates/ci-ops/src/review.rs (no duplicate crates/reviewer crate), Agent Doctor hourly and deterministic-state backstop classifying external_failure vs harness_bug, the 44-crate rust-cli-platform-v2 reuse map (plus root tixology) with Reuse as-is/Extend/Replace decisions, zero reliance on pcr-04/pcr-05 retiring Python scripts, and waves AAF-01 through AAF-07. Add qa/tests/autonomous_agent_fleet_architecture.rs with three std-only conformance tests (3 passed, 0 failed). Make zero Cargo.toml or Cargo.lock changes. This entry also covers its own ontology maintenance edits in docs/ontology/specification/repository-ontologies.ttl and docs/ontology/history/repository-ontologies.ttl (no PR number yet)." ;
+    tx:verification "cargo fmt --manifest-path qa/Cargo.toml -- --check passed; cargo clippy --locked --manifest-path qa/Cargo.toml --test autonomous_agent_fleet_architecture -- -D warnings passed; cargo test --locked --manifest-path qa/Cargo.toml --test autonomous_agent_fleet_architecture 3/3 (after observing expected 0/3 TDD failure before authoring the doc); --test python_migration_inventory 3/3; --test repository_ontology 8 passed, 1 ignored; Lean 4.36.0 workflow-lean verify-ontology-drift --require-plugin-skills --require-enabled-registered exit 0 (10 theorems, 612 capabilities, 45 tracked, 13 plugins, 10 hook events, 4 harness mappings, 11 agent-turn skills, 8 code links); zero Cargo.toml or Cargo.lock diff." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/autonomous-agent-fleet-v2.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/autonomous_agent_fleet_architecture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/repository-ontologies.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/repository-ontologies.ttl> .
+
+tx:separateFleetSignersAndReuseRustPlatformCrates a tx:Decision ;
+    rdfs:label "Enforce disjoint BIP-340 role signers, restrict controlling session to ingestion and policy, and extend rust-cli-platform-v2 crates" ;
+    tx:recordedIn tx:aaf01FleetArchitectureChange ;
+    tx:affects tx:autonomousAgentFleetArchitecture,
+        tx:rustCliPlatformArchitecture ;
+    rdfs:comment "Assign each of the seven autonomous roles a distinct BIP-340 Nostr signer with least-privilege grants, and isolate the Release Agent host, egress, and tag signing key from all delivery roles. Keep the interactive controlling session limited to ticket/ontology ingestion, AGENTS.md, and policy decisions. Reuse the existing RCP-13 reviewer in crates/ci-ops/src/review.rs and extend shipped rust-cli-platform-v2 crates rather than creating duplicate crates or depending on Python scripts slated for retirement in pcr-04 or pcr-05." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/autonomous-agent-fleet-v2.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/autonomous_agent_fleet_architecture.rs> .
