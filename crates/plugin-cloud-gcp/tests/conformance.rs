@@ -309,7 +309,7 @@ fn gcp_plugin_enforces_preflight_enablement_capabilities_and_wires_session() {
         "unsupported_capability"
     );
 
-    // Disabled GCP plugin must refuse placement.
+    // Disabled GCP plugin must refuse placement AND apply_effect.
     let disabled = GcpResolvedConfig {
         enabled: false,
         project_id: "placeholder-project".to_owned(),
@@ -321,7 +321,7 @@ fn gcp_plugin_enforces_preflight_enablement_capabilities_and_wires_session() {
             plugin_id: m.id.clone(),
             platform: PluginPlatform::Macos,
             expected_revision: 1,
-            available_secrets: available,
+            available_secrets: available.clone(),
             granted_permissions: m.permissions.clone(),
             config: disabled.to_plugin_config(1, m.permissions.clone()),
         })
@@ -330,6 +330,56 @@ fn gcp_plugin_enforces_preflight_enablement_capabilities_and_wires_session() {
     assert_eq!(
         dis_plugin.resolve_placement(&dis_req).unwrap_err().code,
         "plugin_disabled"
+    );
+
+    let dummy_effect = EffectRequest {
+        fence: Fence {
+            project: "tixology".to_owned(),
+            provider: "gcp".to_owned(),
+            generation: 1,
+            shortage: "s1".to_owned(),
+            definition: [0; 32],
+            token: [1; 32],
+            host_key: "h1".to_owned(),
+        },
+        effect: Effect::Create { units: 2 },
+        operation: "op-1".to_owned(),
+        resource: None,
+        inspection: None,
+        now_ms: 1_700_000_000_000,
+        timeout: Duration::from_secs(2),
+    };
+    assert_eq!(
+        dis_plugin.apply_effect(&dummy_effect).unwrap_err().code,
+        "plugin_disabled"
+    );
+
+    // Mismatched project config must block apply_effect too.
+    let other_cfg = GcpResolvedConfig {
+        project_id: "tix-other-proj".to_owned(),
+        ..resolved.clone()
+    };
+    plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 3,
+            available_secrets: available,
+            granted_permissions: m.permissions.clone(),
+            config: other_cfg.to_plugin_config(3, m.permissions.clone()),
+        })
+        .unwrap();
+    assert_eq!(
+        plugin.apply_effect(&dummy_effect).unwrap_err().code,
+        "gcp_session_config_mismatch"
+    );
+
+    // Stopped plugin must block apply_effect.
+    let mut stopped_plugin = plugin;
+    stopped_plugin.shutdown().unwrap();
+    assert_eq!(
+        stopped_plugin.apply_effect(&dummy_effect).unwrap_err().code,
+        "plugin_stopped"
     );
 }
 

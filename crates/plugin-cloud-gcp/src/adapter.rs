@@ -345,18 +345,23 @@ impl GcpPlugin {
         Ok(session.accepts(request))
     }
 
-    /// Delegate a fenced `EffectRequest` apply directly to the bound
-    /// `tixology-agent-cloud` session.
-    pub fn apply_effect(
+    fn check_ready_for_effect(
         &self,
-        request: &EffectRequest,
-    ) -> Result<Option<Observation>, PluginError> {
-        let mut st = self.state.borrow_mut();
+        st: &GcpState,
+        revision: Option<u64>,
+    ) -> Result<(), PluginError> {
+        if st.health == HealthState::Stopped {
+            return Err(PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "plugin_stopped",
+                "GCP plugin is stopped",
+            ));
+        }
         if !st.preflight_done {
             return Err(PluginError::new(
                 PluginErrorKind::PreflightFailed,
                 "preflight_required",
-                "GCP plugin requires preflight before applying effects",
+                "GCP plugin requires preflight before resolving placement or applying effects",
             ));
         }
         if !st.enabled {
@@ -366,6 +371,46 @@ impl GcpPlugin {
                 "GCP plugin is disabled in central configuration",
             ));
         }
+        if st.project_id == PLACEHOLDER_PROJECT_ID {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "placeholder_gcp_project_id",
+                "clouds.gcp.project_id must not be the placeholder value when resolving placement",
+            ));
+        }
+        if let Some(req_rev) = revision
+            && req_rev != st.revision
+        {
+            return Err(PluginError::new(
+                PluginErrorKind::StaleRevision,
+                "stale_revision",
+                "request revision does not match active GCP revision",
+            ));
+        }
+        if let Some(session) = &st.session
+            && (session.project_id() != st.project_id
+                || session.region() != st.region
+                || st.zone.as_deref() != Some(session.zone()))
+        {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "gcp_session_config_mismatch",
+                "bound GcpComputeSession does not match active central configuration",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Delegate a fenced `EffectRequest` apply directly to the bound
+    /// `tixology-agent-cloud` session after enforcing the same readiness,
+    /// enablement, stopped, placeholder, and config-match checks as
+    /// `resolve_placement`.
+    pub fn apply_effect(
+        &self,
+        request: &EffectRequest,
+    ) -> Result<Option<Observation>, PluginError> {
+        let mut st = self.state.borrow_mut();
+        self.check_ready_for_effect(&st, None)?;
         let session = st.session.as_mut().ok_or_else(|| {
             PluginError::new(
                 PluginErrorKind::Lifecycle,
@@ -622,41 +667,7 @@ impl TixPlugin for GcpPlugin {
 impl CloudPlugin for GcpPlugin {
     fn resolve_placement(&self, req: &PlacementRequest) -> Result<PlacementSpec, PluginError> {
         let mut st = self.state.borrow_mut();
-        if st.health == HealthState::Stopped {
-            return Err(PluginError::new(
-                PluginErrorKind::Lifecycle,
-                "plugin_stopped",
-                "GCP plugin is stopped",
-            ));
-        }
-        if !st.preflight_done {
-            return Err(PluginError::new(
-                PluginErrorKind::PreflightFailed,
-                "preflight_required",
-                "GCP plugin requires preflight before resolving placement",
-            ));
-        }
-        if !st.enabled {
-            return Err(PluginError::new(
-                PluginErrorKind::PermissionDenied,
-                "plugin_disabled",
-                "GCP plugin is disabled in central configuration",
-            ));
-        }
-        if st.project_id == PLACEHOLDER_PROJECT_ID {
-            return Err(PluginError::new(
-                PluginErrorKind::InvalidConfig,
-                "placeholder_gcp_project_id",
-                "clouds.gcp.project_id must not be the placeholder value when resolving placement",
-            ));
-        }
-        if req.revision != st.revision {
-            return Err(PluginError::new(
-                PluginErrorKind::StaleRevision,
-                "stale_revision",
-                "placement request revision does not match active GCP revision",
-            ));
-        }
+        self.check_ready_for_effect(&st, Some(req.revision))?;
         if req.target_placement != "gcp" {
             return Err(PluginError::new(
                 PluginErrorKind::InvalidConfig,
@@ -677,17 +688,6 @@ impl CloudPlugin for GcpPlugin {
                     "requested capability is not provided by GCP plugin or bound session",
                 ));
             }
-        }
-        if let Some(session) = &st.session
-            && (session.project_id() != st.project_id
-                || session.region() != st.region
-                || st.zone.as_deref() != Some(session.zone()))
-        {
-            return Err(PluginError::new(
-                PluginErrorKind::InvalidConfig,
-                "gcp_session_config_mismatch",
-                "bound GcpComputeSession does not match active central configuration",
-            ));
         }
         for sr in &req.secret_refs {
             if !self

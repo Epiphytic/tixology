@@ -7,7 +7,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tixology_config_core::{model::CentralConfig, placement::resolve_effective_placement};
-use tixology_plugin_sdk::{PluginConfig, PluginError, PluginErrorKind, PluginPermissions};
+use tixology_plugin_sdk::{
+    PluginConfig, PluginError, PluginErrorKind, PluginPermissions, manifest::NetworkPermission,
+};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DevcontainerResolvedConfig {
@@ -161,6 +163,17 @@ pub fn validate_resource_limits(cfg: &DevcontainerResolvedConfig) -> Result<(), 
         ));
     }
     Ok(())
+}
+
+/// Check whether a Podman network mode is allowed under the effective
+/// `NetworkPermission`. Only `Outbound` permits `bridge`, `bridge:<name>`,
+/// `pasta`, or `slirp4netns`; `None` and `Loopback` restrict containers to
+/// `--network=none` so declared permissions match runtime isolation.
+pub fn network_mode_allowed_for_permission(network: &str, permission: NetworkPermission) -> bool {
+    match permission {
+        NetworkPermission::None | NetworkPermission::Loopback => network == "none",
+        NetworkPermission::Outbound => is_valid_network_mode(network),
+    }
 }
 
 pub fn validate_devcontainer_fields(values: &Map<String, Value>) -> Result<(), PluginError> {

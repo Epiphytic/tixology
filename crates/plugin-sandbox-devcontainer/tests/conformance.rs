@@ -286,11 +286,12 @@ fn launch_receipt_subscription_and_prebuild_helpers() {
     );
     assert!(validate_rust_module_path("crates/plugin-sdk/src/lib.rs").is_ok());
     assert!(validate_rust_module_path("crates/../etc/passwd").is_err());
-    // Exact Python parity for json.dumps(["tixology", "task-1"]).
+    // Exact Python parity for json.dumps(["tixology", "task-1"]) and non-ASCII ensure_ascii=True.
     assert_eq!(
         compute_task_slot_offset("tixology", "task-1"),
         16779046119550337
     );
+    assert_eq!(compute_task_slot_offset("é", "t"), 5713488680113058);
 
     // CI profile forces --network=none even if config sets bridge.
     let bridge_cfg = DevcontainerResolvedConfig {
@@ -404,8 +405,11 @@ struct FlakyPodmanBackend {
     containers: BTreeSet<String>,
     fail_remove_ids: BTreeSet<String>,
     short_id: Option<String>,
+    timeout_next_create: bool,
+    reconcile_returns: Option<String>,
     remove_attempts: Vec<String>,
     exec_timeouts: Vec<u32>,
+    started_argvs: Vec<Vec<String>>,
 }
 
 impl tixology_plugin_sandbox_devcontainer::PodmanBackend for FlakyPodmanBackend {
@@ -413,14 +417,30 @@ impl tixology_plugin_sandbox_devcontainer::PodmanBackend for FlakyPodmanBackend 
         &mut self,
         operation_id: &str,
         _image_id: &str,
-        _argv: &[String],
+        argv: &[String],
     ) -> Result<String, tixology_plugin_sdk::PluginError> {
+        self.started_argvs.push(argv.to_vec());
+        if self.timeout_next_create {
+            self.timeout_next_create = false;
+            return Err(tixology_plugin_sdk::PluginError::retryable(
+                tixology_plugin_sdk::PluginErrorKind::Timeout,
+                "podman_timeout",
+                "simulated lost reply",
+            ));
+        }
         let cid = self
             .short_id
             .take()
             .unwrap_or_else(|| format!("{operation_id:0>32}"));
         self.containers.insert(cid.clone());
         Ok(cid)
+    }
+
+    fn reconcile_create(
+        &mut self,
+        _operation_id: &str,
+    ) -> Result<Option<String>, tixology_plugin_sdk::PluginError> {
+        Ok(self.reconcile_returns.take())
     }
 
     fn exec_in_container(
@@ -632,4 +652,311 @@ fn negative_conformance_revision_pinning_cleanup_isolation_timeout_and_secrets()
     assert_eq!(plugin.leaked_resources(), 1);
     assert_eq!(plugin.backend().containers.len(), 1);
     let _ = id1;
+}
+
+#[test]
+fn devcontainer_v2_preflight_network_revision_replay_and_reconcile() {
+    use tixology_plugin_sdk::{
+        ConformanceHooks, PluginPermissions, SandboxPlugin, TixPlugin, manifest::NetworkPermission,
+    };
+
+    let m = manifest();
+
+    // Missing resource limits must fail preflight (not return ready=true).
+    let no_limits = DevcontainerResolvedConfig {
+        image_digest: format!("sha256:{TEST_IMAGE}"),
+        network: Some("none".to_owned()),
+        memory: None,
+        cpus: Some(2.0),
+        pids_limit: Some(128),
+        profile: None,
+    };
+    let p_nolim =
+        DevcontainerPlugin::new(no_limits.clone(), FlakyPodmanBackend::default()).unwrap();
+    assert_eq!(
+        p_nolim
+            .preflight(&PreflightContext {
+                plugin_id: m.id.clone(),
+                platform: PluginPlatform::Macos,
+                expected_revision: 1,
+                available_secrets: BTreeSet::new(),
+                granted_permissions: m.permissions.clone(),
+                config: no_limits.to_plugin_config(1, m.permissions.clone()),
+            })
+            .unwrap_err()
+            .code,
+        "missing_resource_limit"
+    );
+
+    // Bridge network exceeds manifest's loopback permission.
+    let bridge_cfg = DevcontainerResolvedConfig {
+        network: Some("bridge".to_owned()),
+        ..sample_resolved()
+    };
+    let p_bridge =
+        DevcontainerPlugin::new(bridge_cfg.clone(), FlakyPodmanBackend::default()).unwrap();
+    assert_eq!(
+        p_bridge
+            .preflight(&PreflightContext {
+                plugin_id: m.id.clone(),
+                platform: PluginPlatform::Macos,
+                expected_revision: 1,
+                available_secrets: BTreeSet::new(),
+                granted_permissions: m.permissions.clone(),
+                config: bridge_cfg.to_plugin_config(1, m.permissions.clone()),
+            })
+            .unwrap_err()
+            .code,
+        "network_permission_exceeded"
+    );
+
+    // Revision moving 9 -> 10: replay of old op rejected, old handle still tears down cleanly.
+    let rev9 = sample_resolved();
+    let mut plugin = DevcontainerPlugin::new(rev9.clone(), FlakyPodmanBackend::default()).unwrap();
+    plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 9,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: m.permissions.clone(),
+            config: rev9.to_plugin_config(9, m.permissions.clone()),
+        })
+        .unwrap();
+    let spec9 = SandboxSpec {
+        operation_id: "oprev9".to_owned(),
+        revision: 9,
+        profile: "default".to_owned(),
+        image_digest: rev9.image_digest.clone(),
+        workspace_path: "/tmp/work".to_owned(),
+        requested_permissions: PluginPermissions {
+            network: NetworkPermission::None,
+            ..m.permissions.clone()
+        },
+        secret_refs: Vec::new(),
+    };
+    let h9 = plugin.prepare(&spec9).unwrap();
+
+    let rev10_img = format!("sha256:{}", "c".repeat(64));
+    let rev10 = DevcontainerResolvedConfig {
+        image_digest: rev10_img.clone(),
+        ..rev9.clone()
+    };
+    plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 10,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: m.permissions.clone(),
+            config: rev10.to_plugin_config(10, m.permissions.clone()),
+        })
+        .unwrap();
+    let spec10_same_op = SandboxSpec {
+        revision: 10,
+        image_digest: rev10_img.clone(),
+        ..spec9.clone()
+    };
+    assert_eq!(
+        plugin.prepare(&spec10_same_op).unwrap_err().code,
+        "stale_revision"
+    );
+    // Old handle from rev 9 MUST still tear down cleanly.
+    plugin.teardown(&h9).unwrap();
+    assert_eq!(plugin.leaked_resources(), 0);
+
+    // Timed-out create reconciles orphan and removes it (or reports leak if removal fails).
+    let orphan_id = "f".repeat(32);
+    plugin.backend_mut().containers.insert(orphan_id.clone());
+    plugin.backend_mut().timeout_next_create = true;
+    plugin.backend_mut().reconcile_returns = Some(orphan_id.clone());
+    let spec_orphan = SandboxSpec {
+        operation_id: "op-orphan".to_owned(),
+        revision: 10,
+        image_digest: rev10_img.clone(),
+        ..spec9.clone()
+    };
+    assert_eq!(
+        plugin.prepare(&spec_orphan).unwrap_err().code,
+        "podman_timeout"
+    );
+    assert!(
+        plugin.backend().remove_attempts.contains(&orphan_id),
+        "reconciled orphan must be removed"
+    );
+    assert_eq!(plugin.leaked_resources(), 0);
+
+    // Malformed backend ID with failing cleanup reports leak instead of swallowing error.
+    let bad_id = "bad!id".to_owned();
+    plugin.backend_mut().short_id = Some(bad_id.clone());
+    plugin.backend_mut().fail_remove_ids.insert(bad_id);
+    assert_eq!(
+        plugin.prepare(&spec_orphan).unwrap_err().code,
+        "invalid_container_id_leak"
+    );
+    assert_eq!(plugin.leaked_resources(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn system_podman_backend_fake_cli_exec_large_output_timeout_and_reconcile() {
+    use std::os::unix::fs::PermissionsExt;
+    use tixology_plugin_sandbox_devcontainer::{PodmanBackend, SystemPodmanBackend};
+    use tixology_plugin_sdk::{ConformanceHooks, SandboxPlugin, TixPlugin};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let args_log = tmp.path().join("args.log");
+    let exec_count_file = tmp.path().join("exec.count");
+    let fake_podman = tmp.path().join("podman");
+    let script = format!(
+        r#"#!/bin/sh
+echo "$@" >> "{args_log}"
+cmd="$1"
+shift
+case "$cmd" in
+  run)
+    echo "abcdef0123456789abcdef0123456789"
+    ;;
+  inspect)
+    echo "abcdef0123456789abcdef0123456789"
+    ;;
+  rm)
+    exit 0
+    ;;
+  exec)
+    cid="$1"
+    shift
+    echo "EXEC_FIRST=$1" >> "{args_log}"
+    count=0
+    [ -f "{exec_count_file}" ] && count=$(cat "{exec_count_file}")
+    echo $((count + 1)) > "{exec_count_file}"
+    if [ "$1" = "bigout" ]; then
+      # 200 KB output to ensure concurrent draining avoids pipe deadlock
+      awk 'BEGIN {{ for (i=0; i<2048; i++) print "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678" }}'
+    elif [ "$1" = "slowgrandchild" ]; then
+      # Grandchild holds stdout open past parent timeout
+      (sleep 4) &
+      sleep 4
+    fi
+    ;;
+esac
+"#,
+        args_log = args_log.display(),
+        exec_count_file = exec_count_file.display(),
+    );
+    std::fs::write(&fake_podman, script).unwrap();
+    let mut perms = std::fs::metadata(&fake_podman).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&fake_podman, perms).unwrap();
+
+    let old_path = std::env::var_os("PATH").unwrap_or_default();
+    let mut new_path = std::ffi::OsString::from(tmp.path());
+    new_path.push(":");
+    new_path.push(&old_path);
+    // SAFETY: single test owns PATH override for the duration of this test.
+    unsafe { std::env::set_var("PATH", &new_path) };
+
+    let m = manifest();
+    let resolved = sample_resolved();
+    let backend = SystemPodmanBackend::default()
+        .with_run_timeout_secs(5)
+        .unwrap();
+    let mut plugin = DevcontainerPlugin::new(resolved.clone(), backend).unwrap();
+    plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 1,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: m.permissions.clone(),
+            config: resolved.to_plugin_config(1, m.permissions.clone()),
+        })
+        .unwrap();
+    let spec = SandboxSpec {
+        operation_id: "fake-op-1".to_owned(),
+        revision: 1,
+        profile: "default".to_owned(),
+        image_digest: resolved.image_digest.clone(),
+        workspace_path: "/tmp/work".to_owned(),
+        requested_permissions: m.permissions.clone(),
+        secret_refs: Vec::new(),
+    };
+    let h = plugin.prepare(&spec).unwrap();
+
+    // 200 KB output must succeed without hanging.
+    let big_cmd = CommandSpec {
+        command_id: "big-1".to_owned(),
+        revision: 1,
+        argv: vec!["bigout".to_owned()],
+        timeout_seconds: 5,
+    };
+    plugin.exec(&h, &big_cmd).unwrap();
+    let logged = std::fs::read_to_string(&args_log).unwrap();
+    assert!(
+        logged.contains("--name=tix-"),
+        "expected deterministic name in run args: {logged}"
+    );
+    assert!(
+        logged.contains("--label=tixology.operation=tix-"),
+        "expected operation label in run args: {logged}"
+    );
+    assert!(
+        logged.contains("EXEC_FIRST=bigout"),
+        "podman exec must NOT insert '--' before argv: {logged}"
+    );
+    assert!(
+        !logged.contains("EXEC_FIRST=--"),
+        "podman exec inserted '--': {logged}"
+    );
+
+    // Timeout with pipe-holding grandchild must return promptly as non-retryable exec_outcome_unknown
+    // and refuse blind retry.
+    let slow_cmd = CommandSpec {
+        command_id: "slow-1".to_owned(),
+        revision: 1,
+        argv: vec!["slowgrandchild".to_owned()],
+        timeout_seconds: 1,
+    };
+    let start = std::time::Instant::now();
+    let err = plugin.exec(&h, &slow_cmd).unwrap_err();
+    let elapsed = start.elapsed();
+    assert_eq!(err.code, "exec_outcome_unknown");
+    assert!(!err.retryable);
+    assert!(elapsed.as_secs() < 3, "timeout took too long: {elapsed:?}");
+
+    let count_before_retry: usize = std::fs::read_to_string(&exec_count_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        plugin.exec(&h, &slow_cmd).unwrap_err().code,
+        "exec_outcome_unknown"
+    );
+    let count_after_retry: usize = std::fs::read_to_string(&exec_count_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        count_before_retry, count_after_retry,
+        "blind retry must not re-run command"
+    );
+
+    // Reconcile finds container via inspect.
+    assert_eq!(
+        plugin
+            .backend_mut()
+            .reconcile_create("fake-op-1")
+            .unwrap()
+            .as_deref(),
+        Some("abcdef0123456789abcdef0123456789")
+    );
+    // Remove accepts flag-safe malformed ID.
+    plugin.backend_mut().remove_container("bad!id").unwrap();
+
+    plugin.teardown(&h).unwrap();
+    assert_eq!(plugin.leaked_resources(), 0);
+
+    unsafe { std::env::set_var("PATH", old_path) };
 }

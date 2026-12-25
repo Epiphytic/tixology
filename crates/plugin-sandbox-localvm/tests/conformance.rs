@@ -333,6 +333,311 @@ fn localvm_negative_conformance_revision_pinning_cleanup_isolation_and_timeout()
     assert_eq!(plugin.leaked_resources(), 1);
 }
 
+#[derive(Clone, Default)]
+struct StubHypervisorState {
+    guests: std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, Guest>>>,
+    create_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    drop_next_create_reply: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+struct StubHypervisor {
+    state: StubHypervisorState,
+}
+
+impl Hypervisor for StubHypervisor {
+    fn create(
+        &mut self,
+        request: &tixology_agent_localvm::Boot<'_>,
+        _deadline: Instant,
+    ) -> Option<VmObservation> {
+        self.state
+            .create_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let id = format!("guest-{}", request.token);
+        let guest = Guest {
+            identity: tixology_agent_localvm::Identity {
+                host: request.host.to_owned(),
+                owner: request.owner.clone(),
+                id: id.clone(),
+                create_token: request.token.to_owned(),
+                overlay: request.overlay.clone(),
+            },
+            isolation: request.isolation.clone(),
+            boot_ready: true,
+            drained: false,
+        };
+        self.state
+            .guests
+            .lock()
+            .unwrap()
+            .insert(id.clone(), guest.clone());
+        if self
+            .state
+            .drop_next_create_reply
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return None;
+        }
+        Some(VmObservation {
+            lookup: Lookup {
+                host: request.host.to_owned(),
+                owner: request.owner.clone(),
+                key: tixology_agent_localvm::Key::CreateToken(request.token.to_owned()),
+                operation: request.token.to_owned(),
+                query: tixology_agent_localvm::Query::Settle,
+            },
+            evidence: tixology_agent_localvm::Evidence::Guest(Box::new(guest)),
+        })
+    }
+
+    fn lookup(&mut self, request: &Lookup, _deadline: Instant) -> Option<VmObservation> {
+        let map = self.state.guests.lock().unwrap();
+        let found = match &request.key {
+            tixology_agent_localvm::Key::CreateToken(tok) => map
+                .values()
+                .find(|g| g.identity.create_token == *tok)
+                .cloned(),
+            tixology_agent_localvm::Key::Guest(id) => map.get(id).cloned(),
+        };
+        let evidence = match found {
+            Some(g) => tixology_agent_localvm::Evidence::Guest(Box::new(g)),
+            None => tixology_agent_localvm::Evidence::Disposed,
+        };
+        Some(VmObservation {
+            lookup: request.clone(),
+            evidence,
+        })
+    }
+
+    fn dispose(
+        &mut self,
+        expected: &Guest,
+        operation: &str,
+        _deadline: Instant,
+    ) -> Option<VmObservation> {
+        self.state
+            .guests
+            .lock()
+            .unwrap()
+            .remove(&expected.identity.id);
+        Some(VmObservation {
+            lookup: Lookup {
+                host: expected.identity.host.clone(),
+                owner: expected.identity.owner.clone(),
+                key: tixology_agent_localvm::Key::Guest(expected.identity.id.clone()),
+                operation: operation.to_owned(),
+                query: tixology_agent_localvm::Query::Settle,
+            },
+            evidence: tixology_agent_localvm::Evidence::Disposed,
+        })
+    }
+}
+
+struct StubGuestExec {
+    state: StubHypervisorState,
+    drained: Vec<String>,
+}
+
+impl tixology_plugin_sandbox_localvm::LocalVmGuestExec for StubGuestExec {
+    fn exec_guest(
+        &mut self,
+        _guest_id: &str,
+        command_id: &str,
+        argv: &[String],
+        _timeout_seconds: u32,
+    ) -> Result<tixology_plugin_sandbox_localvm::LocalVmExecOutput, tixology_plugin_sdk::PluginError>
+    {
+        Ok(tixology_plugin_sandbox_localvm::LocalVmExecOutput {
+            exit_code: 0,
+            stdout: format!("{command_id}:{}", argv.join(" ")).into_bytes(),
+            stderr: Vec::new(),
+        })
+    }
+
+    fn drain_guest(
+        &mut self,
+        guest_id: &str,
+        _timeout_seconds: u32,
+    ) -> Result<(), tixology_plugin_sdk::PluginError> {
+        self.drained.push(guest_id.to_owned());
+        if let Some(g) = self.state.guests.lock().unwrap().get_mut(guest_id) {
+            g.drained = true;
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn localvm_session_backend_end_to_end_prepare_drain_mismatch_reconcile_and_clock() {
+    use sha2::{Digest, Sha256};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    };
+    use tixology_plugin_sandbox_localvm::LocalVmSessionBackend;
+    use tixology_plugin_sdk::{ConformanceHooks, SandboxPlugin, TixPlugin};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let img_path = tmp.path().canonicalize().unwrap().join("base.qcow2");
+    let img_bytes = b"fake-localvm-image-bytes";
+    std::fs::write(&img_path, img_bytes).unwrap();
+    let img_sha: [u8; 32] = Sha256::digest(img_bytes).into();
+    let img_digest = format!("sha256:{}", hex::encode(img_sha));
+
+    let cfg = LocalVmResolvedConfig {
+        profile: "pinned".to_owned(),
+        selected_profile_key: None,
+    };
+    let params = LocalVmWorkloadParams {
+        host: "mac-studio-01".to_owned(),
+        image: img_path,
+        image_sha256: img_sha,
+        export_root: None,
+        mounts: Vec::new(),
+        network: Network::Disconnected,
+        disk_mib: 8192,
+        memory_mib: 2048,
+        vcpus: 2,
+        capabilities: BTreeSet::new(),
+        cost: 1,
+        max_cost: 4,
+        max_concurrency: 2,
+        provision_until_ms: 1_700_000_010_000,
+        guest_expiry_ms: 1_700_000_020_000,
+    };
+
+    let state = StubHypervisorState::default();
+    let clock_val = Arc::new(AtomicU64::new(1_700_000_000_000));
+    let clock_ref = clock_val.clone();
+    let session = LocalVmSession::open(
+        &cfg,
+        &params,
+        StubHypervisor {
+            state: state.clone(),
+        },
+    )
+    .unwrap();
+    let backend = LocalVmSessionBackend::with_clock(
+        session,
+        StubGuestExec {
+            state: state.clone(),
+            drained: Vec::new(),
+        },
+        "tixology".to_owned(),
+        "host-key-1".to_owned(),
+        1,
+        Arc::new(move || clock_ref.load(Ordering::SeqCst)),
+    );
+    let mut plugin = LocalVmPlugin::new(cfg.clone(), backend).unwrap();
+    let m = manifest();
+    plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 1,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: m.permissions.clone(),
+            config: cfg.to_plugin_config(1, m.permissions.clone()),
+        })
+        .unwrap();
+
+    let spec = SandboxSpec {
+        operation_id: "e2e-vm-0123456789".to_owned(),
+        revision: 1,
+        profile: "pinned".to_owned(),
+        image_digest: img_digest.clone(),
+        workspace_path: "/tmp/work".to_owned(),
+        requested_permissions: m.permissions.clone(),
+        secret_refs: Vec::new(),
+    };
+
+    // Mismatched image digest must fail closed with ZERO hypervisor create calls.
+    let mut wrong_img = spec.clone();
+    wrong_img.image_digest = format!("sha256:{}", "2".repeat(64));
+    assert_eq!(
+        plugin.prepare(&wrong_img).unwrap_err().code,
+        "image_digest_mismatch"
+    );
+    assert_eq!(state.create_calls.load(Ordering::SeqCst), 0);
+
+    // End-to-end prepare -> exec -> drain -> teardown succeeds with 0 leaks.
+    let handle = plugin.prepare(&spec).unwrap();
+    assert_eq!(state.create_calls.load(Ordering::SeqCst), 1);
+    let receipt = plugin
+        .exec(
+            &handle,
+            &CommandSpec {
+                command_id: "c-e2e".to_owned(),
+                revision: 1,
+                argv: vec!["uname".to_owned()],
+                timeout_seconds: 10,
+            },
+        )
+        .unwrap();
+    assert_eq!(receipt.exit_code, 0);
+    plugin.teardown(&handle).unwrap();
+    assert_eq!(plugin.leaked_resources(), 0);
+    assert!(state.guests.lock().unwrap().is_empty());
+
+    // Lost create reply reconciles and disposes the orphaned guest.
+    state.drop_next_create_reply.store(true, Ordering::SeqCst);
+    let lost_spec = SandboxSpec {
+        operation_id: "e2e-lost-01234567".to_owned(),
+        ..spec.clone()
+    };
+    assert_eq!(
+        plugin.prepare(&lost_spec).unwrap_err().code,
+        "localvm_create_failed"
+    );
+    assert!(state.guests.lock().unwrap().is_empty());
+    assert_eq!(plugin.leaked_resources(), 0);
+
+    // Revision advancing 1 -> 2 rejects replay of old op while allowing teardown of old handle.
+    let h_rev1 = plugin
+        .prepare(&SandboxSpec {
+            operation_id: "e2e-rev-01234567".to_owned(),
+            ..spec.clone()
+        })
+        .unwrap();
+    plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 2,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: m.permissions.clone(),
+            config: cfg.to_plugin_config(2, m.permissions.clone()),
+        })
+        .unwrap();
+    assert_eq!(
+        plugin
+            .prepare(&SandboxSpec {
+                operation_id: "e2e-rev-01234567".to_owned(),
+                revision: 2,
+                ..spec.clone()
+            })
+            .unwrap_err()
+            .code,
+        "stale_revision"
+    );
+    plugin.teardown(&h_rev1).unwrap();
+    assert_eq!(plugin.leaked_resources(), 0);
+
+    // Advancing injected clock past provision_until_ms rejects new creates.
+    clock_val.store(1_700_000_015_000, Ordering::SeqCst);
+    assert_eq!(
+        plugin
+            .prepare(&SandboxSpec {
+                operation_id: "e2e-late-01234567".to_owned(),
+                revision: 2,
+                ..spec
+            })
+            .unwrap_err()
+            .code,
+        "localvm_request_rejected"
+    );
+}
+
 #[test]
 fn registry_validates_localvm_plugin_against_repository_central_config() {
     let mut registry = PluginRegistry::new();

@@ -4,7 +4,8 @@
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
-    time::Duration,
+    sync::Arc,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use serde_json::Value;
@@ -129,6 +130,16 @@ pub fn build_kubernetes_definition(
 pub struct KubernetesSession<A: KubernetesApi, S: ScopeApi> {
     inner: Kubernetes<A, S>,
     config_digest: String,
+    namespace: String,
+    image_digest: String,
+}
+
+fn extract_image_digest(image: &str) -> String {
+    if let Some((_, digest)) = image.rsplit_once('@') {
+        digest.to_owned()
+    } else {
+        image.to_owned()
+    }
 }
 
 impl<A: KubernetesApi, S: ScopeApi> KubernetesSession<A, S> {
@@ -139,6 +150,7 @@ impl<A: KubernetesApi, S: ScopeApi> KubernetesSession<A, S> {
         scopes: S,
     ) -> Result<Self, PluginError> {
         let def = build_kubernetes_definition(cfg, params)?;
+        let image_digest = extract_image_digest(&def.image);
         let pin = def.digest().map_err(|_| {
             PluginError::new(
                 PluginErrorKind::InvalidConfig,
@@ -160,7 +172,17 @@ impl<A: KubernetesApi, S: ScopeApi> KubernetesSession<A, S> {
         Ok(Self {
             inner,
             config_digest,
+            namespace: cfg.namespace.clone(),
+            image_digest,
         })
+    }
+
+    pub fn namespace(&self) -> &str {
+        &self.namespace
+    }
+
+    pub fn image_digest(&self) -> &str {
+        &self.image_digest
     }
 
     pub fn provider_name(&self) -> &str {
@@ -218,12 +240,22 @@ pub struct KubernetesExecOutput {
 }
 
 pub trait KubernetesSandboxBackend {
+    fn expected_image_digest(&self) -> Option<&str> {
+        None
+    }
+    fn expected_namespace(&self) -> Option<&str> {
+        None
+    }
     fn create_pod(
         &mut self,
         operation_id: &str,
         namespace: &str,
         image_digest: &str,
     ) -> Result<String, PluginError>;
+    /// Reconcile an uncertain pod create by observing `operation_id`.
+    fn reconcile_create(&mut self, _operation_id: &str) -> Result<Option<String>, PluginError> {
+        Ok(None)
+    }
     fn exec_pod(
         &mut self,
         pod_uid: &str,
@@ -234,8 +266,9 @@ pub trait KubernetesSandboxBackend {
     fn delete_pod(&mut self, pod_uid: &str) -> Result<(), PluginError>;
 }
 
-/// Pod command transport composed alongside `KubernetesSession<A, S>` when
-/// executing inside a worker pod managed by `tixology-agent-kubernetes`.
+/// Pod command, stop, and scope-revocation transport composed alongside
+/// `KubernetesSession<A, S>` when executing inside a worker pod managed by
+/// `tixology-agent-kubernetes`.
 pub trait KubernetesPodExec {
     fn exec_pod(
         &mut self,
@@ -244,10 +277,31 @@ pub trait KubernetesPodExec {
         argv: &[String],
         timeout_seconds: u32,
     ) -> Result<KubernetesExecOutput, PluginError>;
+    /// Stop execution inside the pod before `agent-kubernetes` deletion checks
+    /// `pod.execution_stopped` and `Terminated`/`Evicted`.
+    fn stop_pod(&mut self, _pod_uid: &str, _timeout_seconds: u32) -> Result<(), PluginError> {
+        Ok(())
+    }
+    /// Revoke the pod's broker scope before `agent-kubernetes` deletion checks
+    /// `ScopeState::Revoked`.
+    fn revoke_pod_scope(
+        &mut self,
+        _pod_uid: &str,
+        _timeout_seconds: u32,
+    ) -> Result<(), PluginError> {
+        Ok(())
+    }
 }
 
-/// Real `KubernetesSandboxBackend` routing pod lifecycle (`create`/`delete`)
-/// directly through `KubernetesSession<A, S>`
+fn system_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
+/// Real `KubernetesSandboxBackend` routing pod lifecycle (`create`/`observe`/
+/// `stop`/`revoke`/`delete`) directly through `KubernetesSession<A, S>`
 /// (`tixology-agent-kubernetes::Kubernetes<A, S>` +
 /// `tixology-agent-provider::Adapter`).
 pub struct KubernetesSessionBackend<A: KubernetesApi, S: ScopeApi, E: KubernetesPodExec> {
@@ -256,8 +310,9 @@ pub struct KubernetesSessionBackend<A: KubernetesApi, S: ScopeApi, E: Kubernetes
     project: String,
     host_key: String,
     generation: u64,
-    now_ms: u64,
+    clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     pods: BTreeMap<String, (Fence, Resource)>,
+    pending_ops: BTreeMap<String, Fence>,
 }
 
 impl<A: KubernetesApi, S: ScopeApi, E: KubernetesPodExec> KubernetesSessionBackend<A, S, E> {
@@ -267,7 +322,24 @@ impl<A: KubernetesApi, S: ScopeApi, E: KubernetesPodExec> KubernetesSessionBacke
         project: String,
         host_key: String,
         generation: u64,
-        now_ms: u64,
+    ) -> Self {
+        Self::with_clock(
+            session,
+            pod_exec,
+            project,
+            host_key,
+            generation,
+            Arc::new(system_now_ms),
+        )
+    }
+
+    pub fn with_clock(
+        session: KubernetesSession<A, S>,
+        pod_exec: E,
+        project: String,
+        host_key: String,
+        generation: u64,
+        clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     ) -> Self {
         Self {
             session,
@@ -275,8 +347,9 @@ impl<A: KubernetesApi, S: ScopeApi, E: KubernetesPodExec> KubernetesSessionBacke
             project,
             host_key,
             generation,
-            now_ms,
+            clock,
             pods: BTreeMap::new(),
+            pending_ops: BTreeMap::new(),
         }
     }
 
@@ -286,6 +359,10 @@ impl<A: KubernetesApi, S: ScopeApi, E: KubernetesPodExec> KubernetesSessionBacke
 
     pub fn active_count(&self) -> usize {
         self.pods.len()
+    }
+
+    fn now_ms(&self) -> u64 {
+        (self.clock)()
     }
 
     fn operation_digest(operation_id: &str) -> String {
@@ -318,12 +395,34 @@ impl<A: KubernetesApi, S: ScopeApi, E: KubernetesPodExec> KubernetesSessionBacke
 impl<A: KubernetesApi, S: ScopeApi, E: KubernetesPodExec> KubernetesSandboxBackend
     for KubernetesSessionBackend<A, S, E>
 {
+    fn expected_image_digest(&self) -> Option<&str> {
+        Some(self.session.image_digest())
+    }
+
+    fn expected_namespace(&self) -> Option<&str> {
+        Some(self.session.namespace())
+    }
+
     fn create_pod(
         &mut self,
         operation_id: &str,
-        _namespace: &str,
-        _image_digest: &str,
+        namespace: &str,
+        image_digest: &str,
     ) -> Result<String, PluginError> {
+        if namespace != self.session.namespace() {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "namespace_mismatch",
+                "requested kubernetes namespace does not match bound session definition",
+            ));
+        }
+        if image_digest != self.session.image_digest() {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "image_digest_mismatch",
+                "requested kubernetes image_digest does not match bound session definition",
+            ));
+        }
         let fence = self.make_fence(operation_id);
         let op_hex = Self::operation_digest(operation_id);
         let req = EffectRequest {
@@ -332,7 +431,7 @@ impl<A: KubernetesApi, S: ScopeApi, E: KubernetesPodExec> KubernetesSandboxBacke
             operation: op_hex,
             resource: None,
             inspection: None,
-            now_ms: self.now_ms,
+            now_ms: self.now_ms(),
             timeout: Duration::from_secs(5),
         };
         if !self.session.accepts(&req) {
@@ -342,17 +441,20 @@ impl<A: KubernetesApi, S: ScopeApi, E: KubernetesPodExec> KubernetesSandboxBacke
                 "agent-kubernetes session rejected create EffectRequest",
             ));
         }
-        let obs = self.session.apply(&req).ok_or_else(|| {
-            PluginError::new(
-                PluginErrorKind::Lifecycle,
+        self.pending_ops
+            .insert(operation_id.to_owned(), fence.clone());
+        let Some(obs) = self.session.apply(&req) else {
+            return Err(PluginError::retryable(
+                PluginErrorKind::Timeout,
                 "kubernetes_create_failed",
                 "agent-kubernetes API did not return a create observation",
-            )
-        })?;
+            ));
+        };
         let resource = match obs.presence {
             tixology_agent_provider::Presence::Present(r)
             | tixology_agent_provider::Presence::Drained(r) => r,
             tixology_agent_provider::Presence::Absent => {
+                self.pending_ops.remove(operation_id);
                 return Err(PluginError::new(
                     PluginErrorKind::Lifecycle,
                     "kubernetes_create_missing_resource",
@@ -361,8 +463,47 @@ impl<A: KubernetesApi, S: ScopeApi, E: KubernetesPodExec> KubernetesSandboxBacke
             }
         };
         let uid = resource.id.clone();
+        self.pending_ops.remove(operation_id);
         self.pods.insert(uid.clone(), (fence, resource));
         Ok(uid)
+    }
+
+    fn reconcile_create(&mut self, operation_id: &str) -> Result<Option<String>, PluginError> {
+        let fence = self
+            .pending_ops
+            .get(operation_id)
+            .cloned()
+            .unwrap_or_else(|| self.make_fence(operation_id));
+        let op_hex = Self::operation_digest(operation_id);
+        let req = EffectRequest {
+            fence: fence.clone(),
+            effect: Effect::Create { units: 1 },
+            operation: op_hex,
+            resource: None,
+            inspection: None,
+            now_ms: self.now_ms(),
+            timeout: Duration::from_secs(5),
+        };
+        let Some(obs) = self.session.observe(&req) else {
+            return Err(PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "kubernetes_reconcile_failed",
+                "agent-kubernetes observe did not return a definitive state",
+            ));
+        };
+        match obs.presence {
+            tixology_agent_provider::Presence::Present(r)
+            | tixology_agent_provider::Presence::Drained(r) => {
+                let uid = r.id.clone();
+                self.pending_ops.remove(operation_id);
+                self.pods.insert(uid.clone(), (fence, r));
+                Ok(Some(uid))
+            }
+            tixology_agent_provider::Presence::Absent => {
+                self.pending_ops.remove(operation_id);
+                Ok(None)
+            }
+        }
     }
 
     fn exec_pod(
@@ -391,6 +532,8 @@ impl<A: KubernetesApi, S: ScopeApi, E: KubernetesPodExec> KubernetesSandboxBacke
                 "kubernetes worker pod is not active",
             ));
         };
+        self.pod_exec.stop_pod(pod_uid, 30)?;
+        self.pod_exec.revoke_pod_scope(pod_uid, 30)?;
         let op_hex = Self::operation_digest(&format!("delete-{pod_uid}"));
         let req = EffectRequest {
             fence,
@@ -398,7 +541,7 @@ impl<A: KubernetesApi, S: ScopeApi, E: KubernetesPodExec> KubernetesSandboxBacke
             operation: op_hex,
             resource: Some(resource),
             inspection: None,
-            now_ms: self.now_ms,
+            now_ms: self.now_ms(),
             timeout: Duration::from_secs(5),
         };
         if !self.session.accepts(&req) {
@@ -496,6 +639,14 @@ impl KubernetesSandboxBackend for MockKubernetesSandboxBackend {
 }
 
 #[derive(Clone)]
+struct ActivePod {
+    handle: SandboxHandle,
+    pod_uid: String,
+    image_digest: String,
+    profile: String,
+}
+
+#[derive(Clone)]
 struct ApprovedState {
     revision: u64,
     namespace: String,
@@ -514,8 +665,10 @@ pub struct KubernetesPlugin<B: KubernetesSandboxBackend> {
     approved: RefCell<Option<ApprovedState>>,
     pending_fault: ConformanceFault,
     effects: usize,
-    handles: BTreeMap<String, (SandboxHandle, String)>,
+    handles: BTreeMap<String, ActivePod>,
+    uncertain_creates: BTreeSet<String>,
     exec_cache: BTreeMap<(String, String), (Vec<String>, ExecReceipt)>,
+    unknown_execs: BTreeSet<(String, String)>,
     config_digest: String,
 }
 
@@ -551,7 +704,9 @@ impl<B: KubernetesSandboxBackend> KubernetesPlugin<B> {
             pending_fault: ConformanceFault::None,
             effects: 0,
             handles: BTreeMap::new(),
+            uncertain_creates: BTreeSet::new(),
             exec_cache: BTreeMap::new(),
+            unknown_execs: BTreeSet::new(),
             config_digest,
         })
     }
@@ -741,7 +896,13 @@ impl<B: KubernetesSandboxBackend> TixPlugin for KubernetesPlugin<B> {
         let entries: Vec<(String, String, String)> = self
             .handles
             .iter()
-            .map(|(op_id, (h, uid))| (op_id.clone(), h.handle_id.clone(), uid.clone()))
+            .map(|(op_id, active)| {
+                (
+                    op_id.clone(),
+                    active.handle.handle_id.clone(),
+                    active.pod_uid.clone(),
+                )
+            })
             .collect();
         let mut errors = Vec::new();
         for (op_id, handle_id, uid) in entries {
@@ -749,9 +910,29 @@ impl<B: KubernetesSandboxBackend> TixPlugin for KubernetesPlugin<B> {
                 Ok(()) => {
                     self.handles.remove(&op_id);
                     self.exec_cache.retain(|(hid, _), _| hid != &handle_id);
+                    self.unknown_execs.retain(|(hid, _)| hid != &handle_id);
                 }
                 Err(err) => {
                     errors.push(format!("{op_id}: {}", err.code));
+                }
+            }
+        }
+        let uncertain: Vec<String> = self.uncertain_creates.iter().cloned().collect();
+        for op_id in uncertain {
+            match self.backend.reconcile_create(&op_id) {
+                Ok(Some(uid)) => match self.backend.delete_pod(&uid) {
+                    Ok(()) => {
+                        self.uncertain_creates.remove(&op_id);
+                    }
+                    Err(err) => {
+                        errors.push(format!("{op_id} (reconciled): {}", err.code));
+                    }
+                },
+                Ok(None) => {
+                    self.uncertain_creates.remove(&op_id);
+                }
+                Err(err) => {
+                    errors.push(format!("{op_id} (reconcile): {}", err.code));
                 }
             }
         }
@@ -808,6 +989,24 @@ impl<B: KubernetesSandboxBackend> SandboxPlugin for KubernetesPlugin<B> {
                 "kubernetes image_digest must be a valid sha256:<64-hex> digest",
             ));
         }
+        if let Some(expected_ns) = self.backend.expected_namespace()
+            && approved.namespace != expected_ns
+        {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "namespace_mismatch",
+                "approved kubernetes namespace does not match bound session definition",
+            ));
+        }
+        if let Some(expected_img) = self.backend.expected_image_digest()
+            && spec.image_digest != expected_img
+        {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "image_digest_mismatch",
+                "requested kubernetes image_digest does not match bound session definition",
+            ));
+        }
         if !permissions_within(&spec.requested_permissions, &self.manifest.permissions)
             || !permissions_within(&spec.requested_permissions, &approved.granted_permissions)
         {
@@ -849,17 +1048,97 @@ impl<B: KubernetesSandboxBackend> SandboxPlugin for KubernetesPlugin<B> {
 
         self.take_fault()?;
 
-        if let Some((existing, _)) = self.handles.get(&spec.operation_id) {
-            let mut replayed = existing.clone();
+        if let Some(existing) = self.handles.get(&spec.operation_id) {
+            if existing.handle.revision != spec.revision {
+                return Err(PluginError::new(
+                    PluginErrorKind::StaleRevision,
+                    "stale_revision",
+                    "existing kubernetes pod for operation_id was created at a different revision",
+                ));
+            }
+            if existing.image_digest != spec.image_digest || existing.profile != spec.profile {
+                return Err(PluginError::new(
+                    PluginErrorKind::InvalidConfig,
+                    "sandbox_spec_mismatch",
+                    "existing kubernetes pod for operation_id does not match requested image or profile",
+                ));
+            }
+            let mut replayed = existing.handle.clone();
             replayed.replayed = true;
             return Ok(replayed);
         }
 
-        let pod_uid =
-            self.backend
-                .create_pod(&spec.operation_id, &approved.namespace, &spec.image_digest)?;
+        if self.uncertain_creates.contains(&spec.operation_id) {
+            match self.backend.reconcile_create(&spec.operation_id) {
+                Ok(Some(uid)) => {
+                    if self.backend.delete_pod(&uid).is_ok() {
+                        self.uncertain_creates.remove(&spec.operation_id);
+                    } else {
+                        return Err(PluginError::new(
+                            PluginErrorKind::Lifecycle,
+                            "create_outcome_unknown",
+                            "orphaned pod from prior failed create could not be deleted",
+                        ));
+                    }
+                }
+                Ok(None) => {
+                    self.uncertain_creates.remove(&spec.operation_id);
+                }
+                Err(_) => {
+                    return Err(PluginError::new(
+                        PluginErrorKind::Lifecycle,
+                        "create_outcome_unknown",
+                        "prior create outcome is still unknown and could not be reconciled",
+                    ));
+                }
+            }
+        }
+
+        let pod_uid = match self.backend.create_pod(
+            &spec.operation_id,
+            &approved.namespace,
+            &spec.image_digest,
+        ) {
+            Ok(uid) => uid,
+            Err(orig_err) => {
+                if orig_err.retryable || orig_err.kind == PluginErrorKind::Timeout {
+                    match self.backend.reconcile_create(&spec.operation_id) {
+                        Ok(Some(uid)) => {
+                            if self.backend.delete_pod(&uid).is_err() {
+                                self.uncertain_creates.insert(spec.operation_id.clone());
+                                return Err(PluginError::new(
+                                    PluginErrorKind::Lifecycle,
+                                    "create_outcome_unknown",
+                                    "timed-out create started a pod that could not be deleted",
+                                ));
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(_) => {
+                            self.uncertain_creates.insert(spec.operation_id.clone());
+                            return Err(PluginError::new(
+                                PluginErrorKind::Lifecycle,
+                                "create_outcome_unknown",
+                                "timed-out create could not be reconciled; pod state is unknown",
+                            ));
+                        }
+                    }
+                }
+                return Err(orig_err);
+            }
+        };
         if !is_valid_backend_id(&pod_uid) {
-            let _ = self.backend.delete_pod(&pod_uid);
+            if let Err(cleanup_err) = self.backend.delete_pod(&pod_uid) {
+                self.uncertain_creates.insert(spec.operation_id.clone());
+                return Err(PluginError::new(
+                    PluginErrorKind::Lifecycle,
+                    "invalid_pod_uid_leak",
+                    format!(
+                        "backend returned a malformed pod UID and cleanup failed: {}",
+                        cleanup_err.code
+                    ),
+                ));
+            }
             return Err(PluginError::new(
                 PluginErrorKind::Lifecycle,
                 "invalid_pod_uid",
@@ -873,8 +1152,15 @@ impl<B: KubernetesSandboxBackend> SandboxPlugin for KubernetesPlugin<B> {
             revision: spec.revision,
             replayed: false,
         };
-        self.handles
-            .insert(spec.operation_id.clone(), (handle.clone(), pod_uid));
+        self.handles.insert(
+            spec.operation_id.clone(),
+            ActivePod {
+                handle: handle.clone(),
+                pod_uid,
+                image_digest: spec.image_digest.clone(),
+                profile: spec.profile.clone(),
+            },
+        );
         self.effects += 1;
         Ok(handle)
     }
@@ -899,20 +1185,27 @@ impl<B: KubernetesSandboxBackend> SandboxPlugin for KubernetesPlugin<B> {
                 "command timeout_seconds must be greater than zero",
             ));
         }
-        let (_, pod_uid) = self
+        let pod_uid = self
             .handles
             .get(&handle.operation_id)
-            .filter(|(h, _)| h.handle_id == handle.handle_id)
+            .filter(|a| a.handle.handle_id == handle.handle_id)
+            .map(|a| a.pod_uid.clone())
             .ok_or_else(|| {
                 PluginError::new(
                     PluginErrorKind::NotFound,
                     "invalid_sandbox_handle",
                     "kubernetes handle is unknown or already deleted",
                 )
-            })?
-            .clone();
+            })?;
 
         let cache_key = (handle.handle_id.clone(), cmd.command_id.clone());
+        if self.unknown_execs.contains(&cache_key) {
+            return Err(PluginError::new(
+                PluginErrorKind::Timeout,
+                "exec_outcome_unknown",
+                "prior execution of command_id timed out; outcome is unknown so blind retry is refused",
+            ));
+        }
         if let Some((cached_argv, existing)) = self.exec_cache.get(&cache_key) {
             if cached_argv != &cmd.argv {
                 return Err(PluginError::new(
@@ -926,8 +1219,20 @@ impl<B: KubernetesSandboxBackend> SandboxPlugin for KubernetesPlugin<B> {
             return Ok(replayed);
         }
         let output =
-            self.backend
-                .exec_pod(&pod_uid, &cmd.command_id, &cmd.argv, cmd.timeout_seconds)?;
+            match self
+                .backend
+                .exec_pod(&pod_uid, &cmd.command_id, &cmd.argv, cmd.timeout_seconds)
+            {
+                Ok(out) => out,
+                Err(err) => {
+                    if err.code == "exec_outcome_unknown"
+                        || (err.kind == PluginErrorKind::Timeout && !err.retryable)
+                    {
+                        self.unknown_execs.insert(cache_key);
+                    }
+                    return Err(err);
+                }
+            };
         let receipt = ExecReceipt {
             command_id: cmd.command_id.clone(),
             exit_code: output.exit_code,
@@ -941,9 +1246,15 @@ impl<B: KubernetesSandboxBackend> SandboxPlugin for KubernetesPlugin<B> {
     }
 
     fn teardown(&mut self, handle: &SandboxHandle) -> Result<(), PluginError> {
-        let _approved = self.require_approved(handle.revision)?;
-        let (existing_id, pod_uid) = match self.handles.get(&handle.operation_id) {
-            Some((existing, uid)) => (existing.handle_id.clone(), uid.clone()),
+        if self.approved.borrow().is_none() {
+            return Err(PluginError::new(
+                PluginErrorKind::PreflightFailed,
+                "preflight_required",
+                "kubernetes plugin requires preflight before teardown",
+            ));
+        }
+        let (existing_handle, pod_uid) = match self.handles.get(&handle.operation_id) {
+            Some(active) => (active.handle.clone(), active.pod_uid.clone()),
             None => {
                 return Err(PluginError::new(
                     PluginErrorKind::NotFound,
@@ -952,17 +1263,26 @@ impl<B: KubernetesSandboxBackend> SandboxPlugin for KubernetesPlugin<B> {
                 ));
             }
         };
-        if existing_id != handle.handle_id {
+        if existing_handle.handle_id != handle.handle_id {
             return Err(PluginError::new(
                 PluginErrorKind::InvalidConfig,
                 "sandbox_handle_mismatch",
                 "kubernetes handle ID does not match active operation",
             ));
         }
+        if handle.revision != existing_handle.revision {
+            return Err(PluginError::new(
+                PluginErrorKind::StaleRevision,
+                "stale_revision",
+                "teardown handle revision does not match the handle's recorded revision",
+            ));
+        }
         self.backend.delete_pod(&pod_uid)?;
         self.handles.remove(&handle.operation_id);
         self.exec_cache
             .retain(|(hid, _), _| hid != &handle.handle_id);
+        self.unknown_execs
+            .retain(|(hid, _)| hid != &handle.handle_id);
         Ok(())
     }
 }
@@ -977,6 +1297,6 @@ impl<B: KubernetesSandboxBackend> ConformanceHooks for KubernetesPlugin<B> {
     }
 
     fn leaked_resources(&self) -> usize {
-        self.handles.len()
+        self.handles.len() + self.uncertain_creates.len()
     }
 }

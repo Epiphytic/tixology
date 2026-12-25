@@ -180,11 +180,42 @@ pub fn public_reason(raw: &str) -> &str {
     }
 }
 
+fn encode_json_ensure_ascii(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", c as u32));
+            }
+            c if c.is_ascii() => out.push(c),
+            c => {
+                let mut buf = [0u16; 2];
+                for unit in c.encode_utf16(&mut buf) {
+                    out.push_str(&format!("\\u{unit:04x}"));
+                }
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
 pub fn compute_task_slot_offset(tenant: &str, task: &str) -> u64 {
-    // Match Python's default json.dumps([tenant, task]) separators (", ", ": ").
-    let tenant_json = serde_json::to_string(tenant).unwrap_or_default();
-    let task_json = serde_json::to_string(task).unwrap_or_default();
-    let encoded = format!("[{tenant_json}, {task_json}]");
+    // Match Python's default json.dumps([tenant, task], ensure_ascii=True)
+    // separators (", ", ": ").
+    let encoded = format!(
+        "[{}, {}]",
+        encode_json_ensure_ascii(tenant),
+        encode_json_ensure_ascii(task)
+    );
     let digest = Sha256::digest(encoded.as_bytes());
     let mut bytes = [0u8; 8];
     bytes[1..8].copy_from_slice(&digest[..7]);

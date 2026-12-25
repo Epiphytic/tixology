@@ -5,6 +5,7 @@ use std::{
     collections::BTreeSet,
     io::Read,
     process::{Command, Stdio},
+    sync::mpsc,
     time::{Duration, Instant},
 };
 
@@ -189,6 +190,11 @@ pub trait PodmanBackend {
         image_id: &str,
         argv: &[String],
     ) -> Result<String, PluginError>;
+    /// Reconcile an uncertain create by looking up the deterministic container
+    /// name/label associated with `operation_id`.
+    fn reconcile_create(&mut self, _operation_id: &str) -> Result<Option<String>, PluginError> {
+        Ok(None)
+    }
     fn exec_in_container(
         &mut self,
         container_id: &str,
@@ -199,14 +205,59 @@ pub trait PodmanBackend {
     fn remove_container(&mut self, container_id: &str) -> Result<(), PluginError>;
 }
 
-const MAX_OUTPUT_BYTES: u64 = 1024 * 1024;
+const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 const DEFAULT_PODMAN_TIMEOUT_SECS: u32 = 60;
+const PIPE_JOIN_GRACE: Duration = Duration::from_millis(250);
+
+/// Deterministic, DNS-safe container name derived from `operation_id`.
+pub fn container_name_for_operation(operation_id: &str) -> String {
+    let digest = hex::encode(
+        Sha256::new()
+            .chain_update(b"tixology/podman/container-name/v1\0")
+            .chain_update(operation_id.as_bytes())
+            .finalize(),
+    );
+    format!("tix-{}", &digest[..24])
+}
+
+fn spawn_pipe_drainer<R: Read + Send + 'static>(mut reader: R) -> mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let mut chunk = [0u8; 8192];
+        loop {
+            match reader.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if kept.len() < MAX_OUTPUT_BYTES {
+                        let remaining = MAX_OUTPUT_BYTES - kept.len();
+                        kept.extend_from_slice(&chunk[..n.min(remaining)]);
+                    }
+                    // Continue draining past the cap so the child never blocks on a full pipe.
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = tx.send(kept);
+    });
+    rx
+}
+
+fn is_safe_podman_remove_id(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('-')
+        && id
+            .bytes()
+            .all(|b| !b.is_ascii_control() && !b.is_ascii_whitespace())
+}
 
 /// Real Podman CLI backend invoking `podman` directly via `std::process::Command`
-/// with strict argument vectors (no shell) and bounded timeout enforcement.
+/// with strict argument vectors (no shell), concurrent pipe draining, and
+/// bounded timeout enforcement.
 #[derive(Debug, Clone, Default)]
 pub struct SystemPodmanBackend {
     connection: Option<String>,
+    run_timeout_secs: Option<u32>,
 }
 
 impl SystemPodmanBackend {
@@ -224,7 +275,22 @@ impl SystemPodmanBackend {
                 "Podman connection name contains invalid characters",
             ));
         }
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            run_timeout_secs: None,
+        })
+    }
+
+    pub fn with_run_timeout_secs(mut self, timeout_secs: u32) -> Result<Self, PluginError> {
+        if timeout_secs == 0 {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_timeout",
+                "Podman run timeout must be greater than zero",
+            ));
+        }
+        self.run_timeout_secs = Some(timeout_secs);
+        Ok(self)
     }
 
     fn base_command(&self) -> Command {
@@ -257,6 +323,10 @@ impl SystemPodmanBackend {
                 format!("failed to spawn podman for {op_name}: {err}"),
             )
         })?;
+        // Drain stdout and stderr concurrently so large output never deadlocks on a full pipe.
+        let stdout_rx = child.stdout.take().map(spawn_pipe_drainer);
+        let stderr_rx = child.stderr.take().map(spawn_pipe_drainer);
+
         let deadline = Instant::now() + Duration::from_secs(u64::from(timeout_seconds));
         let status = loop {
             match child.try_wait() {
@@ -265,11 +335,18 @@ impl SystemPodmanBackend {
                     if Instant::now() >= deadline {
                         let _ = child.kill();
                         let _ = child.wait();
-                        return Err(PluginError::retryable(
-                            PluginErrorKind::Timeout,
-                            "podman_timeout",
-                            format!("podman {op_name} timed out after {timeout_seconds}s"),
-                        ));
+                        let code = if op_name == "exec" {
+                            "exec_outcome_unknown"
+                        } else {
+                            "podman_timeout"
+                        };
+                        return Err(PluginError {
+                            code: code.to_owned(),
+                            kind: PluginErrorKind::Timeout,
+                            retryable: op_name != "exec",
+                            message: format!("podman {op_name} timed out after {timeout_seconds}s"),
+                            diagnostics: Vec::new(),
+                        });
                     }
                     std::thread::sleep(Duration::from_millis(10));
                 }
@@ -285,14 +362,13 @@ impl SystemPodmanBackend {
             }
         };
 
-        let mut stdout = Vec::new();
-        if let Some(out) = child.stdout.take() {
-            let _ = out.take(MAX_OUTPUT_BYTES).read_to_end(&mut stdout);
-        }
-        let mut stderr = Vec::new();
-        if let Some(err) = child.stderr.take() {
-            let _ = err.take(MAX_OUTPUT_BYTES).read_to_end(&mut stderr);
-        }
+        // Never hang indefinitely waiting for a leftover grandchild holding stdout/stderr open.
+        let stdout = stdout_rx
+            .and_then(|rx| rx.recv_timeout(PIPE_JOIN_GRACE).ok())
+            .unwrap_or_default();
+        let stderr = stderr_rx
+            .and_then(|rx| rx.recv_timeout(PIPE_JOIN_GRACE).ok())
+            .unwrap_or_default();
         Ok(BackendExecOutput {
             exit_code: status.code().unwrap_or(-1),
             stdout,
@@ -304,7 +380,7 @@ impl SystemPodmanBackend {
 impl PodmanBackend for SystemPodmanBackend {
     fn start_container(
         &mut self,
-        _operation_id: &str,
+        operation_id: &str,
         image_id: &str,
         argv: &[String],
     ) -> Result<String, PluginError> {
@@ -318,9 +394,19 @@ impl PodmanBackend for SystemPodmanBackend {
                 "container start argv must begin with ['podman', 'run', ...]",
             ));
         }
+        let det_name = container_name_for_operation(operation_id);
         let mut cmd = self.base_command();
-        cmd.args(&argv[1..]);
-        let output = Self::run_with_timeout(cmd, DEFAULT_PODMAN_TIMEOUT_SECS, "run")?;
+        cmd.arg("run");
+        if !argv
+            .iter()
+            .any(|a| a == "--name" || a.starts_with("--name="))
+        {
+            cmd.arg(format!("--name={det_name}"));
+        }
+        cmd.arg(format!("--label=tixology.operation={det_name}"));
+        cmd.args(&argv[2..]);
+        let run_timeout = self.run_timeout_secs.unwrap_or(DEFAULT_PODMAN_TIMEOUT_SECS);
+        let output = Self::run_with_timeout(cmd, run_timeout, "run")?;
         if output.exit_code != 0 {
             let detail = String::from_utf8_lossy(&output.stderr);
             return Err(PluginError::new(
@@ -342,6 +428,37 @@ impl PodmanBackend for SystemPodmanBackend {
             ));
         }
         Ok(cid)
+    }
+
+    fn reconcile_create(&mut self, operation_id: &str) -> Result<Option<String>, PluginError> {
+        let det_name = container_name_for_operation(operation_id);
+        let mut cmd = self.base_command();
+        cmd.args(["inspect", "--format", "{{.Id}}", &det_name]);
+        let output = Self::run_with_timeout(cmd, 15, "inspect")?;
+        if output.exit_code == 0 {
+            let cid = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            if cid.is_empty() {
+                return Ok(None);
+            }
+            return Ok(Some(cid));
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr).to_ascii_lowercase();
+        if stderr.contains("no such container")
+            || stderr.contains("no such object")
+            || stderr.contains("not found")
+        {
+            Ok(None)
+        } else {
+            Err(PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "podman_reconcile_failed",
+                format!(
+                    "podman inspect exited with status {}: {}",
+                    output.exit_code,
+                    stderr.trim()
+                ),
+            ))
+        }
     }
 
     fn exec_in_container(
@@ -368,20 +485,19 @@ impl PodmanBackend for SystemPodmanBackend {
                 "exec argv must not be empty",
             ));
         }
+        // Podman stops parsing flags at the container ID; passing `--` would
+        // execute a literal program named `--`.
         let mut cmd = self.base_command();
-        cmd.arg("exec").arg(container_id).arg("--").args(argv);
+        cmd.arg("exec").arg(container_id).args(argv);
         Self::run_with_timeout(cmd, timeout_seconds, "exec")
     }
 
     fn remove_container(&mut self, container_id: &str) -> Result<(), PluginError> {
-        if container_id.is_empty()
-            || container_id.starts_with('-')
-            || !container_id.bytes().all(|b| b.is_ascii_alphanumeric())
-        {
+        if !is_safe_podman_remove_id(container_id) {
             return Err(PluginError::new(
                 PluginErrorKind::InvalidConfig,
                 "invalid_container_id",
-                "container ID must be non-empty ASCII alphanumeric",
+                "container ID is unsafe to pass to podman rm",
             ));
         }
         let mut cmd = self.base_command();

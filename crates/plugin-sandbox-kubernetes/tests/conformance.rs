@@ -124,7 +124,7 @@ context = "gke-staging"
 
     let params = KubernetesWorkloadParams {
         project: "tixology".to_owned(),
-        operator: "a".repeat(64),
+        operator: "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798".to_owned(),
         cluster: "cluster-1".to_owned(),
         worker_account: "tix-worker".to_owned(),
         controller_account: "tix-controller".to_owned(),
@@ -347,6 +347,386 @@ fn kubernetes_negative_conformance_revision_pinning_cleanup_isolation_and_timeou
     assert_eq!(plugin.shutdown().unwrap_err().code, "shutdown_incomplete");
     assert!(plugin.backend().delete_attempts.contains(&id2));
     assert_eq!(plugin.leaked_resources(), 1);
+}
+
+#[derive(Clone, Default)]
+struct StubK8sState {
+    pods: std::sync::Arc<
+        std::sync::Mutex<std::collections::BTreeMap<String, tixology_agent_kubernetes::Pod>>,
+    >,
+    scopes: std::sync::Arc<
+        std::sync::Mutex<std::collections::BTreeMap<String, tixology_agent_kubernetes::ScopeState>>,
+    >,
+    create_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    drop_next_create_reply: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+struct StubK8sApi {
+    cluster: String,
+    state: StubK8sState,
+}
+
+impl KubernetesApi for StubK8sApi {
+    fn cluster(&self) -> &str {
+        &self.cluster
+    }
+
+    fn create(&mut self, request: &CreatePod, _deadline: Instant) -> Option<K8sSnapshot> {
+        self.state
+            .create_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let uid = format!("pod-{}", &request.lookup.operation[..24]);
+        let pod = tixology_agent_kubernetes::Pod {
+            worker: Worker {
+                address: request.lookup.address.clone(),
+                owner: request.lookup.owner.clone(),
+                uid: uid.clone(),
+                units: request.lookup.units,
+            },
+            create_operation: request.lookup.operation.clone(),
+            resource_version: "1".to_owned(),
+            status: tixology_agent_kubernetes::PodStatus::Ready,
+            execution_stopped: false,
+            manifest: request.manifest.clone(),
+        };
+        self.state
+            .pods
+            .lock()
+            .unwrap()
+            .insert(uid.clone(), pod.clone());
+        self.state.scopes.lock().unwrap().insert(
+            uid,
+            tixology_agent_kubernetes::ScopeState::Enabled {
+                grant: "grant-1".to_owned(),
+                expires_at: 2_000_000_000_000,
+                claim: None,
+            },
+        );
+        if self
+            .state
+            .drop_next_create_reply
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return None;
+        }
+        Some(K8sSnapshot {
+            lookup: request.lookup.clone(),
+            evidence: tixology_agent_kubernetes::Evidence::Pod(Box::new(pod)),
+        })
+    }
+
+    fn lookup(&mut self, request: &Lookup, _deadline: Instant) -> Option<K8sSnapshot> {
+        let pods = self.state.pods.lock().unwrap();
+        let found = if let Some(uid) = &request.uid {
+            pods.get(uid).cloned()
+        } else {
+            pods.values()
+                .find(|p| p.create_operation == request.operation)
+                .cloned()
+        };
+        let evidence = match found {
+            Some(p) => tixology_agent_kubernetes::Evidence::Pod(Box::new(p)),
+            None => match &request.uid {
+                Some(uid) => tixology_agent_kubernetes::Evidence::Gone { uid: uid.clone() },
+                None => tixology_agent_kubernetes::Evidence::NeverCreated,
+            },
+        };
+        Some(K8sSnapshot {
+            lookup: request.clone(),
+            evidence,
+        })
+    }
+
+    fn delete(&mut self, request: &DeletePod, _deadline: Instant) -> Option<K8sSnapshot> {
+        self.state.pods.lock().unwrap().remove(&request.uid);
+        Some(K8sSnapshot {
+            lookup: request.lookup.clone(),
+            evidence: tixology_agent_kubernetes::Evidence::Gone {
+                uid: request.uid.clone(),
+            },
+        })
+    }
+}
+
+struct StubScopeApi {
+    state: StubK8sState,
+}
+
+impl ScopeApi for StubScopeApi {
+    fn inspect(&mut self, worker: &Worker, _deadline: Instant) -> Option<ScopeEvidence> {
+        let state = self
+            .state
+            .scopes
+            .lock()
+            .unwrap()
+            .get(&worker.uid)
+            .cloned()
+            .unwrap_or(tixology_agent_kubernetes::ScopeState::Revoked);
+        Some(ScopeEvidence {
+            worker: worker.clone(),
+            state,
+        })
+    }
+
+    fn revoke(&mut self, request: &Revoke, _deadline: Instant) -> Option<ScopeEvidence> {
+        self.state.scopes.lock().unwrap().insert(
+            request.retirement.worker.uid.clone(),
+            tixology_agent_kubernetes::ScopeState::Revoked,
+        );
+        Some(ScopeEvidence {
+            worker: request.retirement.worker.clone(),
+            state: tixology_agent_kubernetes::ScopeState::Revoked,
+        })
+    }
+}
+
+struct StubPodExec {
+    state: StubK8sState,
+}
+
+impl tixology_plugin_sandbox_kubernetes::KubernetesPodExec for StubPodExec {
+    fn exec_pod(
+        &mut self,
+        _pod_uid: &str,
+        command_id: &str,
+        argv: &[String],
+        _timeout_seconds: u32,
+    ) -> Result<
+        tixology_plugin_sandbox_kubernetes::KubernetesExecOutput,
+        tixology_plugin_sdk::PluginError,
+    > {
+        Ok(tixology_plugin_sandbox_kubernetes::KubernetesExecOutput {
+            exit_code: 0,
+            stdout: format!("{command_id}:{}", argv.join(" ")).into_bytes(),
+            stderr: Vec::new(),
+        })
+    }
+
+    fn stop_pod(
+        &mut self,
+        pod_uid: &str,
+        _timeout_seconds: u32,
+    ) -> Result<(), tixology_plugin_sdk::PluginError> {
+        if let Some(pod) = self.state.pods.lock().unwrap().get_mut(pod_uid) {
+            pod.execution_stopped = true;
+            pod.status = tixology_agent_kubernetes::PodStatus::Terminated;
+        }
+        Ok(())
+    }
+
+    fn revoke_pod_scope(
+        &mut self,
+        pod_uid: &str,
+        _timeout_seconds: u32,
+    ) -> Result<(), tixology_plugin_sdk::PluginError> {
+        self.state.scopes.lock().unwrap().insert(
+            pod_uid.to_owned(),
+            tixology_agent_kubernetes::ScopeState::Revoked,
+        );
+        Ok(())
+    }
+}
+
+#[test]
+fn kubernetes_session_backend_end_to_end_stop_revoke_mismatch_reconcile_and_clock() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    };
+    use tixology_plugin_sandbox_kubernetes::KubernetesSessionBackend;
+    use tixology_plugin_sdk::{ConformanceHooks, SandboxPlugin, TixPlugin};
+
+    let img_digest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let cfg = KubernetesResolvedConfig {
+        namespace: "tix-workers".to_owned(),
+        context: Some("dev-cluster".to_owned()),
+        profile: None,
+    };
+    let params = KubernetesWorkloadParams {
+        project: "tixology".to_owned(),
+        operator: "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798".to_owned(),
+        cluster: "cluster-1".to_owned(),
+        worker_account: "tix-worker".to_owned(),
+        controller_account: "tix-controller".to_owned(),
+        image: format!("ghcr.io/epiphytic/tix-worker@{img_digest}"),
+        cpu_millis_per_unit: 1000,
+        memory_mib_per_unit: 1024,
+        storage_mib_per_unit: 2048,
+        max_units: 4,
+        max_concurrency: 2,
+        unit_cost: 5,
+        max_cost: 20,
+        max_active_seconds: 1800,
+        provision_until_ms: 1_700_000_010_000,
+        capabilities: BTreeSet::new(),
+    };
+
+    let state = StubK8sState::default();
+    let clock_val = Arc::new(AtomicU64::new(1_700_000_000_000));
+    let clock_ref = clock_val.clone();
+    let session = KubernetesSession::new(
+        &cfg,
+        &params,
+        StubK8sApi {
+            cluster: "cluster-1".to_owned(),
+            state: state.clone(),
+        },
+        StubScopeApi {
+            state: state.clone(),
+        },
+    )
+    .unwrap();
+    let backend = KubernetesSessionBackend::with_clock(
+        session,
+        StubPodExec {
+            state: state.clone(),
+        },
+        "tixology".to_owned(),
+        "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5".to_owned(),
+        1,
+        Arc::new(move || clock_ref.load(Ordering::SeqCst)),
+    );
+    let mut plugin = KubernetesPlugin::new(cfg.clone(), backend).unwrap();
+    let m = manifest();
+
+    // Namespace mismatch fails closed with zero API calls.
+    let wrong_ns = KubernetesResolvedConfig {
+        namespace: "ns-b".to_owned(),
+        ..cfg.clone()
+    };
+    plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 1,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: m.permissions.clone(),
+            config: wrong_ns.to_plugin_config(1, m.permissions.clone()),
+        })
+        .unwrap();
+    let spec = SandboxSpec {
+        operation_id: "e2e-k8s-01".to_owned(),
+        revision: 1,
+        profile: "default".to_owned(),
+        image_digest: img_digest.to_owned(),
+        workspace_path: "/work".to_owned(),
+        requested_permissions: m.permissions.clone(),
+        secret_refs: Vec::new(),
+    };
+    assert_eq!(
+        plugin.prepare(&spec).unwrap_err().code,
+        "namespace_mismatch"
+    );
+    assert_eq!(state.create_calls.load(Ordering::SeqCst), 0);
+
+    // Preflight with matching namespace; image mismatch fails closed.
+    plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 2,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: m.permissions.clone(),
+            config: cfg.to_plugin_config(2, m.permissions.clone()),
+        })
+        .unwrap();
+    let spec = SandboxSpec {
+        revision: 2,
+        ..spec
+    };
+    assert_eq!(
+        plugin
+            .prepare(&SandboxSpec {
+                image_digest: format!("sha256:{}", "2".repeat(64)),
+                ..spec.clone()
+            })
+            .unwrap_err()
+            .code,
+        "image_digest_mismatch"
+    );
+    assert_eq!(state.create_calls.load(Ordering::SeqCst), 0);
+
+    // End-to-end prepare -> exec -> stop -> revoke -> delete succeeds with 0 leaks.
+    let h = plugin.prepare(&spec).unwrap();
+    assert_eq!(state.create_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        plugin
+            .exec(
+                &h,
+                &CommandSpec {
+                    command_id: "cmd-1".to_owned(),
+                    revision: 2,
+                    argv: vec!["cargo".to_owned()],
+                    timeout_seconds: 10,
+                },
+            )
+            .unwrap()
+            .exit_code,
+        0
+    );
+    plugin.teardown(&h).unwrap();
+    assert_eq!(plugin.leaked_resources(), 0);
+    assert!(state.pods.lock().unwrap().is_empty());
+
+    // Lost create reply reconciles and deletes orphan pod.
+    state.drop_next_create_reply.store(true, Ordering::SeqCst);
+    assert_eq!(
+        plugin
+            .prepare(&SandboxSpec {
+                operation_id: "e2e-k8s-lost".to_owned(),
+                ..spec.clone()
+            })
+            .unwrap_err()
+            .code,
+        "kubernetes_create_failed"
+    );
+    assert!(state.pods.lock().unwrap().is_empty());
+    assert_eq!(plugin.leaked_resources(), 0);
+
+    // Revision advancing 2 -> 3 rejects replay while old handle still tears down cleanly.
+    let h_rev2 = plugin
+        .prepare(&SandboxSpec {
+            operation_id: "e2e-k8s-rev".to_owned(),
+            ..spec.clone()
+        })
+        .unwrap();
+    plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 3,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: m.permissions.clone(),
+            config: cfg.to_plugin_config(3, m.permissions.clone()),
+        })
+        .unwrap();
+    assert_eq!(
+        plugin
+            .prepare(&SandboxSpec {
+                operation_id: "e2e-k8s-rev".to_owned(),
+                revision: 3,
+                ..spec.clone()
+            })
+            .unwrap_err()
+            .code,
+        "stale_revision"
+    );
+    plugin.teardown(&h_rev2).unwrap();
+    assert_eq!(plugin.leaked_resources(), 0);
+
+    // Advancing injected clock past provision_until_ms rejects new creates.
+    clock_val.store(1_700_000_015_000, Ordering::SeqCst);
+    assert_eq!(
+        plugin
+            .prepare(&SandboxSpec {
+                operation_id: "e2e-k8s-late".to_owned(),
+                revision: 3,
+                ..spec
+            })
+            .unwrap_err()
+            .code,
+        "kubernetes_request_rejected"
+    );
 }
 
 #[test]
