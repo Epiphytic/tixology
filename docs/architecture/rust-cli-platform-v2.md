@@ -21,7 +21,7 @@ In `RCP-11`, **1** Python script with verified full Rust CLI parity (`integratio
 | `external-schema-config` | 0 | 0 | Pure versioned JSON or TOML schema data (no Python file is data-only; executable files pair schemas under `modular-rust-crate`) |
 | `test-only-harness` | 64 | 64 | Tests, fixtures, vector generators, and offline checks (never production runtime) |
 
-The planned phase definitions live in [rust-cli-platform-phase.json](../plans/rust-cli-platform-phase.json) (which covers `RCP-01`..`RCP-12`); `RCP-13` is tracked separately as ticket `plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33`.
+The phase definitions are recorded in [rust-cli-platform-phase.json](../plans/rust-cli-platform-phase.json) (covering `RCP-01`..`RCP-12`); `RCP-13` was tracked separately as ticket `plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33`.
 `RCP-01` through `RCP-13` are shipped. `RCP-12` completes the final ontology reconciliation, Lean 4 drift audit, and phase closeout.
 
 ## 2. Four-layer crate architecture
@@ -71,7 +71,7 @@ flowchart TD
   - `crates/ci-ops` (`RCP-08`): CI driver, shadow gates, release preparation/publication, `actions-to-tix` conversion, image build pipeline, baseline/report evidence helpers, bridge plugins, and unified listener engine (`RCP-13`).
   - `crates/ontology-ops` (`RCP-08`): batch Dev publication, signed RDF transport, worktree/Git ontology IO, ontology merge preview, and sync client.
   - `crates/pool-ops` (`RCP-08`): native pool supervision, slot admission (`builder_roster`), alias policy enforcement (`held_alias_policy`), custody fence qualification (`slot2_qualification`), hourly observer checks, rollout, standby workers, and custody installers.
-- Rule: Compose existing `crates/agent-*` crates behind Layer 3 plugin traits rather than rewriting them. Evaluate overlapping helper crates for consolidation in `RCP-11`.
+- Rule: Compose existing `crates/agent-*` crates behind Layer 3 plugin traits rather than rewriting them. Overlapping helper-crate consolidation was not performed in `RCP-11` and remains a deferred follow-up (separate from `pcr-01`..`pcr-04`, which track Python CLI parity and retirement).
 
 ### Layer 3: Uniform plugin adapter crates
 

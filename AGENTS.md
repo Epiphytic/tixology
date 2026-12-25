@@ -326,10 +326,11 @@ transition. The planned work is in
 - Maintain Lean 4 proofs and conformance tests in `crates/workflow-lean` to
   detect drift between the ontology and the implementation.
 
-Until RCP-02 (central configuration), RCP-03 (shared plugin manifest), and
-RCP-04 (Lean drift proofs) ship, follow these interim rules:
+RCP-01 through RCP-13 (including central configuration, shared plugin
+manifests, and Lean 4 drift proofs) are shipped. Continue to follow these
+rules:
 
 - Do not add new runtime Python scripts when a Rust crate can do the work.
 - Do not add new scattered environment variables or host-specific hook paths.
-- Keep new schemas, plugin files, and ontology updates aligned with the planned
+- Keep new schemas, plugin files, and ontology updates aligned with the shipped
   layout.
