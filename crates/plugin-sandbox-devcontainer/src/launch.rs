@@ -5,7 +5,11 @@ use std::{
     collections::BTreeSet,
     io::Read,
     process::{Command, Stdio},
-    sync::mpsc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -220,27 +224,62 @@ pub fn container_name_for_operation(operation_id: &str) -> String {
     format!("tix-{}", &digest[..24])
 }
 
-fn spawn_pipe_drainer<R: Read + Send + 'static>(mut reader: R) -> mpsc::Receiver<Vec<u8>> {
-    let (tx, rx) = mpsc::channel();
+#[derive(Debug, Default)]
+struct PipeCapture {
+    bytes: Mutex<Vec<u8>>,
+    truncated: AtomicBool,
+}
+
+fn spawn_pipe_drainer<R: Read + Send + 'static>(
+    mut reader: R,
+) -> (Arc<PipeCapture>, mpsc::Receiver<()>) {
+    let capture = Arc::new(PipeCapture::default());
+    let writer = capture.clone();
+    let (done_tx, done_rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let mut kept = Vec::new();
         let mut chunk = [0u8; 8192];
         loop {
             match reader.read(&mut chunk) {
                 Ok(0) => break,
                 Ok(n) => {
-                    if kept.len() < MAX_OUTPUT_BYTES {
-                        let remaining = MAX_OUTPUT_BYTES - kept.len();
-                        kept.extend_from_slice(&chunk[..n.min(remaining)]);
+                    let mut buf = writer.bytes.lock().unwrap_or_else(|e| e.into_inner());
+                    if buf.len() < MAX_OUTPUT_BYTES {
+                        let remaining = MAX_OUTPUT_BYTES - buf.len();
+                        buf.extend_from_slice(&chunk[..n.min(remaining)]);
+                        if n > remaining {
+                            writer.truncated.store(true, Ordering::Release);
+                        }
+                    } else {
+                        writer.truncated.store(true, Ordering::Release);
                     }
                     // Continue draining past the cap so the child never blocks on a full pipe.
                 }
                 Err(_) => break,
             }
         }
-        let _ = tx.send(kept);
+        let _ = done_tx.send(());
     });
-    rx
+    (capture, done_rx)
+}
+
+fn collect_pipe(pipe: Option<(Arc<PipeCapture>, mpsc::Receiver<()>)>) -> (Vec<u8>, bool) {
+    let Some((capture, done_rx)) = pipe else {
+        return (Vec::new(), false);
+    };
+    let still_open = done_rx.recv_timeout(PIPE_JOIN_GRACE).is_err();
+    let mut bytes = capture
+        .bytes
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    let mut truncated = capture.truncated.load(Ordering::Acquire);
+    if still_open {
+        truncated = true;
+        if bytes.is_empty() {
+            bytes.shrink_to_fit();
+        }
+    }
+    (bytes, truncated)
 }
 
 fn is_safe_podman_remove_id(id: &str) -> bool {
@@ -362,13 +401,10 @@ impl SystemPodmanBackend {
             }
         };
 
-        // Never hang indefinitely waiting for a leftover grandchild holding stdout/stderr open.
-        let stdout = stdout_rx
-            .and_then(|rx| rx.recv_timeout(PIPE_JOIN_GRACE).ok())
-            .unwrap_or_default();
-        let stderr = stderr_rx
-            .and_then(|rx| rx.recv_timeout(PIPE_JOIN_GRACE).ok())
-            .unwrap_or_default();
+        // Never hang indefinitely waiting for a leftover grandchild holding stdout/stderr open,
+        // and preserve bytes already read before the grace window expired.
+        let (stdout, _stdout_truncated) = collect_pipe(stdout_rx);
+        let (stderr, _stderr_truncated) = collect_pipe(stderr_rx);
         Ok(BackendExecOutput {
             exit_code: status.code().unwrap_or(-1),
             stdout,
@@ -421,10 +457,10 @@ impl PodmanBackend for SystemPodmanBackend {
         }
         let cid = String::from_utf8_lossy(&output.stdout).trim().to_owned();
         if cid.is_empty() {
-            return Err(PluginError::new(
+            return Err(PluginError::retryable(
                 PluginErrorKind::Lifecycle,
-                "invalid_container_id",
-                "podman run returned an empty container ID",
+                "empty_container_id_uncertain",
+                "podman run exited 0 but returned an empty container ID; create outcome is uncertain",
             ));
         }
         Ok(cid)

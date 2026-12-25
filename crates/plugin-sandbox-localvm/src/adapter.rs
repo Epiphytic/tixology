@@ -285,9 +285,11 @@ pub struct LocalVmSessionBackend<H: Hypervisor, E: LocalVmGuestExec> {
     host_key: String,
     generation: u64,
     clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    boot_timeout: Duration,
     prepared: bool,
     guests: BTreeMap<String, (Fence, Resource)>,
     pending_ops: BTreeMap<String, Fence>,
+    op_to_guest: BTreeMap<String, String>,
 }
 
 impl<H: Hypervisor, E: LocalVmGuestExec> LocalVmSessionBackend<H, E> {
@@ -323,10 +325,18 @@ impl<H: Hypervisor, E: LocalVmGuestExec> LocalVmSessionBackend<H, E> {
             host_key,
             generation,
             clock,
+            boot_timeout: Duration::from_secs(60),
             prepared: false,
             guests: BTreeMap::new(),
             pending_ops: BTreeMap::new(),
+            op_to_guest: BTreeMap::new(),
         }
+    }
+
+    /// Configure the per-create boot timeout passed to `agent-localvm`.
+    pub fn with_boot_timeout(mut self, timeout: Duration) -> Self {
+        self.boot_timeout = timeout;
+        self
     }
 
     pub fn session(&self) -> &LocalVmSession<H> {
@@ -400,7 +410,7 @@ impl<H: Hypervisor, E: LocalVmGuestExec> LocalVmExecBackend for LocalVmSessionBa
             resource: None,
             inspection: None,
             now_ms: self.now_ms(),
-            timeout: Duration::from_secs(5),
+            timeout: self.boot_timeout,
         };
         if !self.session.accepts(&req) {
             return Err(PluginError::new(
@@ -432,11 +442,19 @@ impl<H: Hypervisor, E: LocalVmGuestExec> LocalVmExecBackend for LocalVmSessionBa
         };
         let id = resource.id.clone();
         self.pending_ops.remove(operation_id);
+        self.op_to_guest.insert(operation_id.to_owned(), id.clone());
         self.guests.insert(id.clone(), (fence, resource));
         Ok(id)
     }
 
     fn reconcile_create(&mut self, operation_id: &str) -> Result<Option<String>, PluginError> {
+        // Return any already-tracked orphan guest directly so retries after a
+        // failed dispose do not depend on agent-localvm's boot_ready create lookup.
+        if let Some(known_id) = self.op_to_guest.get(operation_id)
+            && self.guests.contains_key(known_id)
+        {
+            return Ok(Some(known_id.clone()));
+        }
         let fence = self
             .pending_ops
             .get(operation_id)
@@ -449,7 +467,7 @@ impl<H: Hypervisor, E: LocalVmGuestExec> LocalVmExecBackend for LocalVmSessionBa
             resource: None,
             inspection: None,
             now_ms: self.now_ms(),
-            timeout: Duration::from_secs(5),
+            timeout: self.boot_timeout,
         };
         let Some(obs) = self.session.observe(&req) else {
             return Err(PluginError::new(
@@ -463,6 +481,7 @@ impl<H: Hypervisor, E: LocalVmGuestExec> LocalVmExecBackend for LocalVmSessionBa
             | tixology_agent_provider::Presence::Drained(r) => {
                 let id = r.id.clone();
                 self.pending_ops.remove(operation_id);
+                self.op_to_guest.insert(operation_id.to_owned(), id.clone());
                 self.guests.insert(id.clone(), (fence, r));
                 Ok(Some(id))
             }
@@ -499,7 +518,9 @@ impl<H: Hypervisor, E: LocalVmGuestExec> LocalVmExecBackend for LocalVmSessionBa
                 "local VM guest is not active",
             ));
         };
-        self.guest_exec.drain_guest(guest_id, 30)?;
+        // Attempt drain, but still invoke agent-localvm Destroy even if drain
+        // failed so an already-gone guest (e.g., lost delete reply) reconciles cleanly.
+        let drain_err = self.guest_exec.drain_guest(guest_id, 30).err();
         let op = format!("dispose-{guest_id}");
         let req = EffectRequest {
             fence,
@@ -511,27 +532,37 @@ impl<H: Hypervisor, E: LocalVmGuestExec> LocalVmExecBackend for LocalVmSessionBa
             timeout: Duration::from_secs(5),
         };
         if !self.session.accepts(&req) {
-            return Err(PluginError::new(
-                PluginErrorKind::Lifecycle,
-                "localvm_dispose_rejected",
-                "agent-localvm session rejected destroy EffectRequest",
-            ));
+            return Err(drain_err.unwrap_or_else(|| {
+                PluginError::new(
+                    PluginErrorKind::Lifecycle,
+                    "localvm_dispose_rejected",
+                    "agent-localvm session rejected destroy EffectRequest",
+                )
+            }));
         }
-        let obs = self.session.apply(&req).ok_or_else(|| {
-            PluginError::new(
-                PluginErrorKind::Lifecycle,
-                "localvm_dispose_failed",
-                "agent-localvm hypervisor did not confirm guest disposal",
-            )
-        })?;
+        let obs = match self.session.apply(&req) {
+            Some(obs) => obs,
+            None => {
+                return Err(drain_err.unwrap_or_else(|| {
+                    PluginError::new(
+                        PluginErrorKind::Lifecycle,
+                        "localvm_dispose_failed",
+                        "agent-localvm hypervisor did not confirm guest disposal",
+                    )
+                }));
+            }
+        };
         if obs.presence != tixology_agent_provider::Presence::Absent {
-            return Err(PluginError::retryable(
-                PluginErrorKind::Lifecycle,
-                "localvm_dispose_pending",
-                "agent-localvm guest is not yet confirmed absent",
-            ));
+            return Err(drain_err.unwrap_or_else(|| {
+                PluginError::retryable(
+                    PluginErrorKind::Lifecycle,
+                    "localvm_dispose_pending",
+                    "agent-localvm guest is not yet confirmed absent",
+                )
+            }));
         }
         self.guests.remove(guest_id);
+        self.op_to_guest.retain(|_, gid| gid != guest_id);
         Ok(())
     }
 }
@@ -1044,16 +1075,24 @@ impl<B: LocalVmExecBackend> SandboxPlugin for LocalVmPlugin<B> {
                 if orig_err.retryable || orig_err.kind == PluginErrorKind::Timeout {
                     match self.backend.reconcile_create(&spec.operation_id) {
                         Ok(Some(gid)) => {
-                            if self.backend.dispose_guest(&gid).is_err() {
+                            if orig_err.kind == PluginErrorKind::Timeout
+                                && is_valid_backend_id(&gid)
+                            {
+                                // Slow boot completed after create timed out: adopt the
+                                // matching ready guest instead of destroying it.
+                                gid
+                            } else if self.backend.dispose_guest(&gid).is_err() {
                                 self.uncertain_creates.insert(spec.operation_id.clone());
                                 return Err(PluginError::new(
                                     PluginErrorKind::Lifecycle,
                                     "create_outcome_unknown",
                                     "timed-out create booted a guest that could not be disposed",
                                 ));
+                            } else {
+                                return Err(orig_err);
                             }
                         }
-                        Ok(None) => {}
+                        Ok(None) => return Err(orig_err),
                         Err(_) => {
                             self.uncertain_creates.insert(spec.operation_id.clone());
                             return Err(PluginError::new(
@@ -1063,8 +1102,9 @@ impl<B: LocalVmExecBackend> SandboxPlugin for LocalVmPlugin<B> {
                             ));
                         }
                     }
+                } else {
+                    return Err(orig_err);
                 }
-                return Err(orig_err);
             }
         };
         if !is_valid_backend_id(&guest_id) {
@@ -1166,9 +1206,7 @@ impl<B: LocalVmExecBackend> SandboxPlugin for LocalVmPlugin<B> {
         ) {
             Ok(out) => out,
             Err(err) => {
-                if err.code == "exec_outcome_unknown"
-                    || (err.kind == PluginErrorKind::Timeout && !err.retryable)
-                {
+                if err.kind == PluginErrorKind::Timeout || err.code == "exec_outcome_unknown" {
                     self.unknown_execs.insert(cache_key);
                 }
                 return Err(err);

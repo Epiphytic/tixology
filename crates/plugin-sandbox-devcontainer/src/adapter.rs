@@ -538,7 +538,13 @@ impl<B: PodmanBackend> SandboxPlugin for DevcontainerPlugin<B> {
                     }
                 }
                 Ok(None) => {
-                    self.uncertain_creates.remove(&spec.operation_id);
+                    // Keep in uncertain_creates so a delayed remote create is
+                    // still rechecked on subsequent retries and shutdown.
+                    return Err(PluginError::new(
+                        PluginErrorKind::Lifecycle,
+                        "create_outcome_unknown",
+                        "prior timed-out create is still uncertain; refusing duplicate launch until resolved or shut down",
+                    ));
                 }
                 Err(_) => {
                     return Err(PluginError::new(
@@ -562,27 +568,35 @@ impl<B: PodmanBackend> SandboxPlugin for DevcontainerPlugin<B> {
         {
             Ok(cid) => cid,
             Err(orig_err) => {
-                if orig_err.retryable || orig_err.kind == PluginErrorKind::Timeout {
-                    match self.backend.reconcile_create(&spec.operation_id) {
-                        Ok(Some(cid)) => {
-                            if self.backend.remove_container(&cid).is_err() {
-                                self.uncertain_creates.insert(spec.operation_id.clone());
-                                return Err(PluginError::new(
-                                    PluginErrorKind::Lifecycle,
-                                    "create_outcome_unknown",
-                                    "timed-out create started a container that could not be removed",
-                                ));
-                            }
-                        }
-                        Ok(None) => {}
-                        Err(_) => {
+                // Reconcile after ANY start_container failure once invoked, so a
+                // container created before a failure or empty-ID reply is cleaned up.
+                let is_uncertain = orig_err.kind == PluginErrorKind::Timeout
+                    || orig_err.code == "empty_container_id_uncertain";
+                match self.backend.reconcile_create(&spec.operation_id) {
+                    Ok(Some(cid)) => {
+                        if self.backend.remove_container(&cid).is_err() {
                             self.uncertain_creates.insert(spec.operation_id.clone());
                             return Err(PluginError::new(
                                 PluginErrorKind::Lifecycle,
                                 "create_outcome_unknown",
-                                "timed-out create could not be reconciled; container state is unknown",
+                                "failed create started a container that could not be removed",
                             ));
                         }
+                    }
+                    Ok(None) => {
+                        if is_uncertain {
+                            // Keep uncertain after timeout/empty-ID because a remote
+                            // create may still complete slightly later.
+                            self.uncertain_creates.insert(spec.operation_id.clone());
+                        }
+                    }
+                    Err(_) => {
+                        self.uncertain_creates.insert(spec.operation_id.clone());
+                        return Err(PluginError::new(
+                            PluginErrorKind::Lifecycle,
+                            "create_outcome_unknown",
+                            "failed create could not be reconciled; container state is unknown",
+                        ));
                     }
                 }
                 return Err(orig_err);
@@ -689,9 +703,7 @@ impl<B: PodmanBackend> SandboxPlugin for DevcontainerPlugin<B> {
         ) {
             Ok(out) => out,
             Err(err) => {
-                if err.code == "exec_outcome_unknown"
-                    || (err.kind == PluginErrorKind::Timeout && !err.retryable)
-                {
+                if err.kind == PluginErrorKind::Timeout || err.code == "exec_outcome_unknown" {
                     self.unknown_execs.insert(cache_key);
                 }
                 return Err(err);

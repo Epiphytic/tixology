@@ -786,6 +786,109 @@ fn devcontainer_v2_preflight_network_revision_replay_and_reconcile() {
     );
     assert_eq!(plugin.leaked_resources(), 0);
 
+    // Timed-out create where inspect initially returns None MUST stay in uncertain_creates
+    // so a delayed remote create is rechecked on retry and shutdown.
+    plugin.backend_mut().timeout_next_create = true;
+    plugin.backend_mut().reconcile_returns = None;
+    let spec_race = SandboxSpec {
+        operation_id: "oprace".to_owned(),
+        revision: 10,
+        image_digest: rev10_img.clone(),
+        ..spec9.clone()
+    };
+    assert_eq!(
+        plugin.prepare(&spec_race).unwrap_err().code,
+        "podman_timeout"
+    );
+    assert_eq!(plugin.leaked_resources(), 1);
+    // Retrying while inspect still returns None must refuse blind duplicate launch.
+    assert_eq!(
+        plugin.prepare(&spec_race).unwrap_err().code,
+        "create_outcome_unknown"
+    );
+    assert_eq!(plugin.leaked_resources(), 1);
+    // When the remote container appears later, retry finds and cleans it up before launching.
+    let late_id = "e".repeat(32);
+    plugin.backend_mut().containers.insert(late_id.clone());
+    plugin.backend_mut().reconcile_returns = Some(late_id.clone());
+    let h_after = plugin.prepare(&spec_race).unwrap();
+    assert!(plugin.backend().remove_attempts.contains(&late_id));
+    assert_eq!(plugin.leaked_resources(), 1);
+    plugin.teardown(&h_after).unwrap();
+    assert_eq!(plugin.leaked_resources(), 0);
+
+    // Non-retryable podman run failure also reconciles and cleans up any created container.
+    struct NonRetryFailPodman {
+        inner: FlakyPodmanBackend,
+    }
+    impl tixology_plugin_sandbox_devcontainer::PodmanBackend for NonRetryFailPodman {
+        fn start_container(
+            &mut self,
+            _operation_id: &str,
+            _image_id: &str,
+            _argv: &[String],
+        ) -> Result<String, tixology_plugin_sdk::PluginError> {
+            Err(tixology_plugin_sdk::PluginError::new(
+                tixology_plugin_sdk::PluginErrorKind::Lifecycle,
+                "podman_run_failed",
+                "container created then failed to start",
+            ))
+        }
+        fn reconcile_create(
+            &mut self,
+            operation_id: &str,
+        ) -> Result<Option<String>, tixology_plugin_sdk::PluginError> {
+            self.inner.reconcile_create(operation_id)
+        }
+        fn exec_in_container(
+            &mut self,
+            container_id: &str,
+            command_id: &str,
+            argv: &[String],
+            timeout_seconds: u32,
+        ) -> Result<
+            tixology_plugin_sandbox_devcontainer::launch::BackendExecOutput,
+            tixology_plugin_sdk::PluginError,
+        > {
+            self.inner
+                .exec_in_container(container_id, command_id, argv, timeout_seconds)
+        }
+        fn remove_container(
+            &mut self,
+            container_id: &str,
+        ) -> Result<(), tixology_plugin_sdk::PluginError> {
+            self.inner.remove_container(container_id)
+        }
+    }
+    let created_on_fail = "d".repeat(32);
+    let mut nr_backend = NonRetryFailPodman {
+        inner: FlakyPodmanBackend::default(),
+    };
+    nr_backend.inner.reconcile_returns = Some(created_on_fail.clone());
+    let mut nr_plugin = DevcontainerPlugin::new(rev10.clone(), nr_backend).unwrap();
+    nr_plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 10,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: m.permissions.clone(),
+            config: rev10.to_plugin_config(10, m.permissions.clone()),
+        })
+        .unwrap();
+    assert_eq!(
+        nr_plugin.prepare(&spec_orphan).unwrap_err().code,
+        "podman_run_failed"
+    );
+    assert!(
+        nr_plugin
+            .backend()
+            .inner
+            .remove_attempts
+            .contains(&created_on_fail)
+    );
+    assert_eq!(nr_plugin.leaked_resources(), 0);
+
     // Malformed backend ID with failing cleanup reports leak instead of swallowing error.
     let bad_id = "bad!id".to_owned();
     plugin.backend_mut().short_id = Some(bad_id.clone());
@@ -815,7 +918,11 @@ cmd="$1"
 shift
 case "$cmd" in
   run)
-    echo "abcdef0123456789abcdef0123456789"
+    if [ "${{FAKE_PODMAN_EMPTY_ID:-0}}" = "1" ]; then
+      echo ""
+    else
+      echo "abcdef0123456789abcdef0123456789"
+    fi
     ;;
   inspect)
     echo "abcdef0123456789abcdef0123456789"
@@ -833,6 +940,11 @@ case "$cmd" in
     if [ "$1" = "bigout" ]; then
       # 200 KB output to ensure concurrent draining avoids pipe deadlock
       awk 'BEGIN {{ for (i=0; i<2048; i++) print "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678" }}'
+    elif [ "$1" = "partialheld" ]; then
+      # Emit output then exit while grandchild holds stdout open past drain grace.
+      echo "PARTIAL_BYTES_PRESENT"
+      (sleep 2) &
+      exit 0
     elif [ "$1" = "slowgrandchild" ]; then
       # Grandchild holds stdout open past parent timeout
       (sleep 4) &
@@ -952,6 +1064,35 @@ esac
             .as_deref(),
         Some("abcdef0123456789abcdef0123456789")
     );
+    // Held pipe after parent exit MUST preserve bytes captured before grace timeout.
+    let partial_out = plugin
+        .backend_mut()
+        .exec_in_container(
+            "abcdef0123456789abcdef0123456789",
+            "partial-1",
+            &["partialheld".to_owned()],
+            5,
+        )
+        .unwrap();
+    assert_eq!(partial_out.exit_code, 0);
+    assert!(
+        String::from_utf8_lossy(&partial_out.stdout).contains("PARTIAL_BYTES_PRESENT"),
+        "expected captured bytes before drain grace expiry"
+    );
+    // Empty container ID after exit 0 must return uncertain error (not invalid_container_id).
+    unsafe { std::env::set_var("FAKE_PODMAN_EMPTY_ID", "1") };
+    let empty_err = plugin
+        .backend_mut()
+        .start_container(
+            "empty-op",
+            TEST_IMAGE,
+            &["podman".to_owned(), "run".to_owned(), TEST_IMAGE.to_owned()],
+        )
+        .unwrap_err();
+    assert_eq!(empty_err.code, "empty_container_id_uncertain");
+    assert!(empty_err.retryable);
+    unsafe { std::env::remove_var("FAKE_PODMAN_EMPTY_ID") };
+
     // Remove accepts flag-safe malformed ID.
     plugin.backend_mut().remove_container("bad!id").unwrap();
 

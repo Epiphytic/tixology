@@ -436,6 +436,7 @@ impl Hypervisor for StubHypervisor {
 struct StubGuestExec {
     state: StubHypervisorState,
     drained: Vec<String>,
+    fail_drain: bool,
 }
 
 impl tixology_plugin_sandbox_localvm::LocalVmGuestExec for StubGuestExec {
@@ -459,6 +460,13 @@ impl tixology_plugin_sandbox_localvm::LocalVmGuestExec for StubGuestExec {
         guest_id: &str,
         _timeout_seconds: u32,
     ) -> Result<(), tixology_plugin_sdk::PluginError> {
+        if self.fail_drain {
+            return Err(tixology_plugin_sdk::PluginError::new(
+                tixology_plugin_sdk::PluginErrorKind::Io,
+                "drain_failed",
+                "guest already gone",
+            ));
+        }
         self.drained.push(guest_id.to_owned());
         if let Some(g) = self.state.guests.lock().unwrap().get_mut(guest_id) {
             g.drained = true;
@@ -474,7 +482,7 @@ fn localvm_session_backend_end_to_end_prepare_drain_mismatch_reconcile_and_clock
         Arc,
         atomic::{AtomicU64, Ordering},
     };
-    use tixology_plugin_sandbox_localvm::LocalVmSessionBackend;
+    use tixology_plugin_sandbox_localvm::{LocalVmExecBackend, LocalVmSessionBackend};
     use tixology_plugin_sdk::{ConformanceHooks, SandboxPlugin, TixPlugin};
 
     let tmp = tempfile::tempdir().unwrap();
@@ -522,6 +530,7 @@ fn localvm_session_backend_end_to_end_prepare_drain_mismatch_reconcile_and_clock
         StubGuestExec {
             state: state.clone(),
             drained: Vec::new(),
+            fail_drain: false,
         },
         "tixology".to_owned(),
         "host-key-1".to_owned(),
@@ -579,16 +588,139 @@ fn localvm_session_backend_end_to_end_prepare_drain_mismatch_reconcile_and_clock
     assert_eq!(plugin.leaked_resources(), 0);
     assert!(state.guests.lock().unwrap().is_empty());
 
-    // Lost create reply reconciles and disposes the orphaned guest.
+    // Slow boot / lost create reply reconciles and ADOPTS the matching ready guest.
     state.drop_next_create_reply.store(true, Ordering::SeqCst);
     let lost_spec = SandboxSpec {
         operation_id: "e2e-lost-01234567".to_owned(),
         ..spec.clone()
     };
+    let adopted = plugin.prepare(&lost_spec).unwrap();
+    assert_eq!(adopted.operation_id, "e2e-lost-01234567");
+    // Reconciling a tracked guest directly returns the stored guest ID even after drain.
     assert_eq!(
-        plugin.prepare(&lost_spec).unwrap_err().code,
-        "localvm_create_failed"
+        plugin
+            .backend_mut()
+            .reconcile_create("e2e-lost-01234567")
+            .unwrap()
+            .as_deref(),
+        Some("guest-e2e-lost-01234567")
     );
+    // Retryable exec Timeout must STILL be treated as unknown (no blind retry).
+    struct RetryTimeoutVm {
+        inner: FlakyVmBackend,
+        calls: usize,
+    }
+    impl tixology_plugin_sandbox_localvm::LocalVmExecBackend for RetryTimeoutVm {
+        fn boot_guest(
+            &mut self,
+            op: &str,
+            prof: &str,
+            img: &str,
+        ) -> Result<String, tixology_plugin_sdk::PluginError> {
+            self.inner.boot_guest(op, prof, img)
+        }
+        fn exec_guest(
+            &mut self,
+            _gid: &str,
+            _cid: &str,
+            _argv: &[String],
+            _to: u32,
+        ) -> Result<
+            tixology_plugin_sandbox_localvm::LocalVmExecOutput,
+            tixology_plugin_sdk::PluginError,
+        > {
+            self.calls += 1;
+            Err(tixology_plugin_sdk::PluginError::retryable(
+                tixology_plugin_sdk::PluginErrorKind::Timeout,
+                "vm_timeout",
+                "retryable timeout",
+            ))
+        }
+        fn dispose_guest(&mut self, gid: &str) -> Result<(), tixology_plugin_sdk::PluginError> {
+            self.inner.dispose_guest(gid)
+        }
+    }
+    let mut rt_plugin = LocalVmPlugin::new(
+        cfg.clone(),
+        RetryTimeoutVm {
+            inner: FlakyVmBackend::default(),
+            calls: 0,
+        },
+    )
+    .unwrap();
+    rt_plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 1,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: m.permissions.clone(),
+            config: cfg.to_plugin_config(1, m.permissions.clone()),
+        })
+        .unwrap();
+    let rt_h = rt_plugin.prepare(&spec).unwrap();
+    let rt_cmd = CommandSpec {
+        command_id: "rt-1".to_owned(),
+        revision: 1,
+        argv: vec!["uname".to_owned()],
+        timeout_seconds: 5,
+    };
+    assert_eq!(
+        rt_plugin.exec(&rt_h, &rt_cmd).unwrap_err().code,
+        "vm_timeout"
+    );
+    assert_eq!(
+        rt_plugin.exec(&rt_h, &rt_cmd).unwrap_err().code,
+        "exec_outcome_unknown"
+    );
+    assert_eq!(rt_plugin.backend().calls, 1);
+
+    // If drain fails on an already-gone guest (lost delete reply), teardown still
+    // calls Destroy and succeeds cleanly when the hypervisor reports Disposed.
+    let gone_state = StubHypervisorState::default();
+    let gone_session = LocalVmSession::open(
+        &cfg,
+        &params,
+        StubHypervisor {
+            state: gone_state.clone(),
+        },
+    )
+    .unwrap();
+    let gone_backend = LocalVmSessionBackend::with_clock(
+        gone_session,
+        StubGuestExec {
+            state: gone_state.clone(),
+            drained: Vec::new(),
+            fail_drain: true,
+        },
+        "tixology".to_owned(),
+        "host-key-1".to_owned(),
+        1,
+        Arc::new(|| 1_700_000_000_000),
+    );
+    let mut gone_plugin = LocalVmPlugin::new(cfg.clone(), gone_backend).unwrap();
+    gone_plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 1,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: m.permissions.clone(),
+            config: cfg.to_plugin_config(1, m.permissions.clone()),
+        })
+        .unwrap();
+    let gh = gone_plugin
+        .prepare(&SandboxSpec {
+            operation_id: "e2e-gone-01234567".to_owned(),
+            ..spec.clone()
+        })
+        .unwrap();
+    gone_state.guests.lock().unwrap().clear();
+    gone_plugin.teardown(&gh).unwrap();
+    assert_eq!(gone_plugin.leaked_resources(), 0);
+
+    // Dispose adopted guest cleanly.
+    plugin.teardown(&adopted).unwrap();
     assert!(state.guests.lock().unwrap().is_empty());
     assert_eq!(plugin.leaked_resources(), 0);
 

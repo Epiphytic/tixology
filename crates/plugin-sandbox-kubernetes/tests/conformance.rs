@@ -482,6 +482,8 @@ impl ScopeApi for StubScopeApi {
 
 struct StubPodExec {
     state: StubK8sState,
+    fail_stop: bool,
+    fail_revoke: bool,
 }
 
 impl tixology_plugin_sandbox_kubernetes::KubernetesPodExec for StubPodExec {
@@ -507,6 +509,13 @@ impl tixology_plugin_sandbox_kubernetes::KubernetesPodExec for StubPodExec {
         pod_uid: &str,
         _timeout_seconds: u32,
     ) -> Result<(), tixology_plugin_sdk::PluginError> {
+        if self.fail_stop {
+            return Err(tixology_plugin_sdk::PluginError::new(
+                tixology_plugin_sdk::PluginErrorKind::Io,
+                "stop_failed",
+                "pod already gone",
+            ));
+        }
         if let Some(pod) = self.state.pods.lock().unwrap().get_mut(pod_uid) {
             pod.execution_stopped = true;
             pod.status = tixology_agent_kubernetes::PodStatus::Terminated;
@@ -519,6 +528,13 @@ impl tixology_plugin_sandbox_kubernetes::KubernetesPodExec for StubPodExec {
         pod_uid: &str,
         _timeout_seconds: u32,
     ) -> Result<(), tixology_plugin_sdk::PluginError> {
+        if self.fail_revoke {
+            return Err(tixology_plugin_sdk::PluginError::new(
+                tixology_plugin_sdk::PluginErrorKind::Io,
+                "revoke_failed",
+                "scope already revoked",
+            ));
+        }
         self.state.scopes.lock().unwrap().insert(
             pod_uid.to_owned(),
             tixology_agent_kubernetes::ScopeState::Revoked,
@@ -580,6 +596,8 @@ fn kubernetes_session_backend_end_to_end_stop_revoke_mismatch_reconcile_and_cloc
         session,
         StubPodExec {
             state: state.clone(),
+            fail_stop: false,
+            fail_revoke: false,
         },
         "tixology".to_owned(),
         "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5".to_owned(),
@@ -721,12 +739,150 @@ fn kubernetes_session_backend_end_to_end_stop_revoke_mismatch_reconcile_and_cloc
             .prepare(&SandboxSpec {
                 operation_id: "e2e-k8s-late".to_owned(),
                 revision: 3,
-                ..spec
+                ..spec.clone()
             })
             .unwrap_err()
             .code,
         "kubernetes_request_rejected"
     );
+
+    // Retryable exec Timeout must STILL be treated as unknown (no blind retry).
+    struct RetryTimeoutK8s {
+        inner: FlakyK8sBackend,
+        calls: usize,
+    }
+    impl tixology_plugin_sandbox_kubernetes::KubernetesSandboxBackend for RetryTimeoutK8s {
+        fn create_pod(
+            &mut self,
+            op: &str,
+            ns: &str,
+            img: &str,
+        ) -> Result<String, tixology_plugin_sdk::PluginError> {
+            self.inner.create_pod(op, ns, img)
+        }
+        fn exec_pod(
+            &mut self,
+            _uid: &str,
+            _cid: &str,
+            _argv: &[String],
+            _to: u32,
+        ) -> Result<
+            tixology_plugin_sandbox_kubernetes::KubernetesExecOutput,
+            tixology_plugin_sdk::PluginError,
+        > {
+            self.calls += 1;
+            Err(tixology_plugin_sdk::PluginError::retryable(
+                tixology_plugin_sdk::PluginErrorKind::Timeout,
+                "k8s_timeout",
+                "retryable timeout",
+            ))
+        }
+        fn delete_pod(&mut self, uid: &str) -> Result<(), tixology_plugin_sdk::PluginError> {
+            self.inner.delete_pod(uid)
+        }
+    }
+    let mut rt_plugin = KubernetesPlugin::new(
+        cfg.clone(),
+        RetryTimeoutK8s {
+            inner: FlakyK8sBackend::default(),
+            calls: 0,
+        },
+    )
+    .unwrap();
+    rt_plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 3,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: m.permissions.clone(),
+            config: cfg.to_plugin_config(3, m.permissions.clone()),
+        })
+        .unwrap();
+    let rt_h = rt_plugin
+        .prepare(&SandboxSpec {
+            revision: 3,
+            ..spec.clone()
+        })
+        .unwrap();
+    let rt_cmd = CommandSpec {
+        command_id: "rt-k8s-1".to_owned(),
+        revision: 3,
+        argv: vec!["cargo".to_owned()],
+        timeout_seconds: 5,
+    };
+    assert_eq!(
+        rt_plugin.exec(&rt_h, &rt_cmd).unwrap_err().code,
+        "k8s_timeout"
+    );
+    assert_eq!(
+        rt_plugin.exec(&rt_h, &rt_cmd).unwrap_err().code,
+        "exec_outcome_unknown"
+    );
+    assert_eq!(rt_plugin.backend().calls, 1);
+
+    // If stop_pod/revoke_pod_scope fail on an already-gone pod (lost delete reply),
+    // delete_pod still calls agent-kubernetes Destroy and succeeds when Gone + Revoked.
+    let gone_state = StubK8sState::default();
+    let gone_session = KubernetesSession::new(
+        &cfg,
+        &params,
+        StubK8sApi {
+            cluster: "cluster-1".to_owned(),
+            state: gone_state.clone(),
+        },
+        StubScopeApi {
+            state: gone_state.clone(),
+        },
+    )
+    .unwrap();
+    let gone_backend = KubernetesSessionBackend::with_clock(
+        gone_session,
+        StubPodExec {
+            state: gone_state.clone(),
+            fail_stop: true,
+            fail_revoke: true,
+        },
+        "tixology".to_owned(),
+        "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5".to_owned(),
+        1,
+        Arc::new(|| 1_700_000_000_000),
+    );
+    let mut gone_plugin = KubernetesPlugin::new(cfg.clone(), gone_backend).unwrap();
+    gone_plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 3,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: m.permissions.clone(),
+            config: cfg.to_plugin_config(3, m.permissions.clone()),
+        })
+        .unwrap();
+    let gh = gone_plugin
+        .prepare(&SandboxSpec {
+            operation_id: "e2e-k8s-gone".to_owned(),
+            revision: 3,
+            ..spec
+        })
+        .unwrap();
+    // Simulate pod removed externally and scope revoked before teardown retry.
+    let uid = gone_state
+        .pods
+        .lock()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap()
+        .clone();
+    gone_state.pods.lock().unwrap().remove(&uid);
+    gone_state
+        .scopes
+        .lock()
+        .unwrap()
+        .insert(uid, tixology_agent_kubernetes::ScopeState::Revoked);
+    gone_plugin.teardown(&gh).unwrap();
+    assert_eq!(gone_plugin.leaked_resources(), 0);
 }
 
 #[test]

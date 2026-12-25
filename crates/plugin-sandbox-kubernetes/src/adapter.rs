@@ -532,8 +532,10 @@ impl<A: KubernetesApi, S: ScopeApi, E: KubernetesPodExec> KubernetesSandboxBacke
                 "kubernetes worker pod is not active",
             ));
         };
-        self.pod_exec.stop_pod(pod_uid, 30)?;
-        self.pod_exec.revoke_pod_scope(pod_uid, 30)?;
+        // Attempt stop and scope revocation, but still invoke agent-kubernetes
+        // Destroy so an already-gone pod (e.g., lost delete reply) reconciles cleanly.
+        let stop_err = self.pod_exec.stop_pod(pod_uid, 30).err();
+        let revoke_err = self.pod_exec.revoke_pod_scope(pod_uid, 30).err();
         let op_hex = Self::operation_digest(&format!("delete-{pod_uid}"));
         let req = EffectRequest {
             fence,
@@ -545,25 +547,34 @@ impl<A: KubernetesApi, S: ScopeApi, E: KubernetesPodExec> KubernetesSandboxBacke
             timeout: Duration::from_secs(5),
         };
         if !self.session.accepts(&req) {
-            return Err(PluginError::new(
-                PluginErrorKind::Lifecycle,
-                "kubernetes_delete_rejected",
-                "agent-kubernetes session rejected destroy EffectRequest",
-            ));
+            return Err(stop_err.or(revoke_err).unwrap_or_else(|| {
+                PluginError::new(
+                    PluginErrorKind::Lifecycle,
+                    "kubernetes_delete_rejected",
+                    "agent-kubernetes session rejected destroy EffectRequest",
+                )
+            }));
         }
-        let obs = self.session.apply(&req).ok_or_else(|| {
-            PluginError::new(
-                PluginErrorKind::Lifecycle,
-                "kubernetes_delete_failed",
-                "agent-kubernetes API did not confirm pod deletion",
-            )
-        })?;
+        let obs = match self.session.apply(&req) {
+            Some(obs) => obs,
+            None => {
+                return Err(stop_err.or(revoke_err).unwrap_or_else(|| {
+                    PluginError::new(
+                        PluginErrorKind::Lifecycle,
+                        "kubernetes_delete_failed",
+                        "agent-kubernetes API did not confirm pod deletion",
+                    )
+                }));
+            }
+        };
         if obs.presence != tixology_agent_provider::Presence::Absent {
-            return Err(PluginError::retryable(
-                PluginErrorKind::Lifecycle,
-                "kubernetes_delete_pending",
-                "agent-kubernetes pod is not yet confirmed absent",
-            ));
+            return Err(stop_err.or(revoke_err).unwrap_or_else(|| {
+                PluginError::retryable(
+                    PluginErrorKind::Lifecycle,
+                    "kubernetes_delete_pending",
+                    "agent-kubernetes pod is not yet confirmed absent",
+                )
+            }));
         }
         self.pods.remove(pod_uid);
         Ok(())
@@ -1225,9 +1236,7 @@ impl<B: KubernetesSandboxBackend> SandboxPlugin for KubernetesPlugin<B> {
             {
                 Ok(out) => out,
                 Err(err) => {
-                    if err.code == "exec_outcome_unknown"
-                        || (err.kind == PluginErrorKind::Timeout && !err.retryable)
-                    {
+                    if err.kind == PluginErrorKind::Timeout || err.code == "exec_outcome_unknown" {
                         self.unknown_execs.insert(cache_key);
                     }
                     return Err(err);
