@@ -136,7 +136,7 @@ fn contains_url_userinfo(value: &str) -> bool {
     false
 }
 
-fn is_sensitive_key_name(raw_key: &str) -> bool {
+pub fn is_sensitive_key_name(raw_key: &str) -> bool {
     let trimmed = raw_key.trim_start_matches('-').to_ascii_lowercase();
     let normalized = trimmed.replace('-', "_");
     if normalized.ends_with("_ref") {
@@ -269,11 +269,7 @@ pub fn validate_native_builder_capacity(count: u32) -> Result<(), ConfigDiagnost
     }
 }
 
-pub(crate) fn check_secret_hygiene_string(
-    path: &str,
-    value: &str,
-    out: &mut Vec<ConfigDiagnostic>,
-) {
+pub fn check_secret_hygiene_string(path: &str, value: &str, out: &mut Vec<ConfigDiagnostic>) {
     if contains_inline_secret(value) {
         out.push(ConfigDiagnostic::error(
             "inline_secret_forbidden",
@@ -283,7 +279,7 @@ pub(crate) fn check_secret_hygiene_string(
     }
 }
 
-pub(crate) fn check_secret_hygiene_args(
+pub fn check_secret_hygiene_args(
     base_path: &str,
     args: &[String],
     out: &mut Vec<ConfigDiagnostic>,
@@ -311,11 +307,7 @@ pub(crate) fn check_secret_hygiene_args(
     }
 }
 
-pub(crate) fn check_secret_hygiene_value(
-    path: &str,
-    value: &Value,
-    out: &mut Vec<ConfigDiagnostic>,
-) {
+pub fn check_secret_hygiene_value(path: &str, value: &Value, out: &mut Vec<ConfigDiagnostic>) {
     let leaf_key = path.rsplit('.').next().unwrap_or(path);
     let in_ref = leaf_key.ends_with("_ref");
     let in_sensitive = is_sensitive_key_name(leaf_key);

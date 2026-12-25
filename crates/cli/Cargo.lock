@@ -2915,6 +2915,7 @@ dependencies = [
  "tixology-config-core",
  "tixology-identity",
  "tixology-ontology",
+ "tixology-plugin-sdk",
  "tixology-workflow",
  "tokio",
  "toml_edit",
@@ -2981,6 +2982,17 @@ dependencies = [
  "serde",
  "serde_json",
  "tixology",
+]
+
+[[package]]
+name = "tixology-plugin-sdk"
+version = "0.1.0"
+dependencies = [
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tixology-config-core",
 ]
 
 [[package]]

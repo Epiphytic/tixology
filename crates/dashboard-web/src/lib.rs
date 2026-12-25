@@ -71,4 +71,24 @@ mod platform {
     pub fn central_config_schema() -> String {
         tixology_config_core::wasm_api::central_config_schema_json()
     }
+
+    #[wasm_bindgen]
+    pub fn validate_plugin_manifest_toml(toml_input: &str) -> String {
+        tixology_plugin_sdk::wasm_api::validate_plugin_manifest_toml_json(toml_input)
+    }
+
+    #[wasm_bindgen]
+    pub fn validate_plugin_manifest_json(json_input: &str) -> String {
+        tixology_plugin_sdk::wasm_api::validate_plugin_manifest_json_envelope(json_input)
+    }
+
+    #[wasm_bindgen]
+    pub fn validate_plugin_registry_startup(request_json: &str) -> String {
+        tixology_plugin_sdk::wasm_api::validate_plugin_registry_startup_json(request_json)
+    }
+
+    #[wasm_bindgen]
+    pub fn plugin_manifest_schema() -> String {
+        tixology_plugin_sdk::wasm_api::plugin_manifest_schema_json()
+    }
 }

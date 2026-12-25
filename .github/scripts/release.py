@@ -19,7 +19,7 @@ BREAKING_FOOTER = re.compile(r"(?m)^BREAKING[ -]CHANGE: \S")
 # The crates have independent locks; only the CLI lock resolves this build.
 RELEASE_INPUTS = (
     "src", "crates/cli/src", "crates/identity/src", "crates/workflow/src",
-    "crates/code-search/Cargo.toml", "crates/code-search/src", "crates/config-core/Cargo.toml", "crates/config-core/src", "schemas",
+    "crates/code-search/Cargo.toml", "crates/code-search/src", "crates/config-core/Cargo.toml", "crates/config-core/src", "crates/plugin-sdk/Cargo.toml", "crates/plugin-sdk/src", "schemas",
     "crates/ontology/Cargo.toml", "crates/ontology/src",
     "crates/agent-transport/Cargo.toml", "crates/agent-transport/src",
     "integrations/agent-turn/plugin.json", "integrations/agent-turn/hooks/hooks.json",

@@ -1,0 +1,41 @@
+schema_version = 1
+id = "example-plugin"
+kind = "harness"
+version = "0.1.0"
+display_name = "Example Plugin Template"
+description = "Starter manifest template for a Tixology plugin. Copy this directory into plugins/<kind>/<id>/ and update every field."
+platforms = ["macos", "linux"]
+capabilities = ["harness.execute", "preflight.check", "lifecycle.health"]
+skill_path = "SKILL.md"
+mappings_dir = "mappings"
+conformance_dir = "conformance"
+ontology_capabilities = ["tx:unifiedPluginArchitectureSdk"]
+
+[entrypoint]
+crate = "tixology-plugin-example"
+symbol = "register_plugin"
+execution_mode = "in_process"
+
+[permissions]
+filesystem = "workspace_read"
+network = "none"
+process_exec = false
+env_read = ["HOME"]
+secret_scopes = ["secret://plugins/example-plugin"]
+
+[config]
+section = "plugins.settings.example-plugin"
+required_keys = ["mode"]
+optional_keys = ["timeout_seconds"]
+schema_path = "schema.json"
+
+[[config.secret_refs]]
+config_key = "api_key_ref"
+required = false
+default_ref = "secret://plugins/example-plugin/api-key"
+
+[lifecycle]
+preflight_timeout_seconds = 15
+shutdown_timeout_seconds = 10
+supports_replay_idempotency = true
+supports_health_check = true

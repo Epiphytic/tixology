@@ -1,0 +1,151 @@
+use std::path::Path;
+
+use serde_json::{Value, json};
+use tixology_config_core::{CliOverrides, merge::resolve_central_config};
+use tixology_plugin_sdk::{
+    MAX_WASM_PAYLOAD_BYTES, PLUGIN_MANIFEST_SCHEMA_JSON, PluginPlatform, StartupPolicy,
+    manifest_digest_sha256, parse_manifest_json, parse_manifest_toml,
+    wasm_api::{
+        plugin_manifest_schema_json, validate_plugin_manifest_json_envelope,
+        validate_plugin_manifest_toml_json, validate_plugin_registry_startup_json,
+    },
+};
+
+fn repo_root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+}
+
+#[test]
+fn native_and_wasm_envelope_parity_for_manifests_and_schema() {
+    let raw_toml =
+        std::fs::read_to_string(repo_root().join("plugins/_template/plugin.toml")).unwrap();
+    let native = parse_manifest_toml(&raw_toml).unwrap();
+    let wasm_toml: Value =
+        serde_json::from_str(&validate_plugin_manifest_toml_json(&raw_toml)).unwrap();
+    assert_eq!(wasm_toml["ok"], true);
+    assert_eq!(
+        wasm_toml["data"]["manifest"],
+        serde_json::to_value(&native).unwrap()
+    );
+    assert_eq!(
+        wasm_toml["data"]["digest_sha256"],
+        manifest_digest_sha256(&native)
+    );
+
+    let raw_json = serde_json::to_string(&native).unwrap();
+    let native_from_json = parse_manifest_json(&raw_json).unwrap();
+    let wasm_json: Value =
+        serde_json::from_str(&validate_plugin_manifest_json_envelope(&raw_json)).unwrap();
+    assert_eq!(wasm_json["ok"], true);
+    assert_eq!(
+        wasm_json["data"]["manifest"],
+        serde_json::to_value(&native_from_json).unwrap()
+    );
+
+    assert_eq!(plugin_manifest_schema_json(), PLUGIN_MANIFEST_SCHEMA_JSON);
+}
+
+#[test]
+fn wasm_startup_validation_parity() {
+    let raw_toml =
+        std::fs::read_to_string(repo_root().join("plugins/_template/plugin.toml")).unwrap();
+    let manifest = parse_manifest_toml(&raw_toml).unwrap();
+    let central_config = resolve_central_config(
+        Some(
+            r#"
+schema_version = 1
+[plugins]
+enabled = ["example-plugin"]
+[plugins.settings.example-plugin]
+mode = "demo"
+"#,
+        ),
+        None,
+        &CliOverrides::default(),
+    )
+    .unwrap()
+    .config;
+    let policy = StartupPolicy {
+        platform: PluginPlatform::Macos,
+        permission_ceiling: Default::default(),
+        require_enabled_registered: true,
+        available_secrets: None,
+    };
+    let req = json!({
+        "registrations": [{ "manifest": manifest, "plugin_schema": null }],
+        "central_config": central_config,
+        "policy": policy,
+    });
+    let out: Value =
+        serde_json::from_str(&validate_plugin_registry_startup_json(&req.to_string())).unwrap();
+    assert_eq!(out["ok"], true, "{out}");
+    assert_eq!(out["data"]["valid"], true);
+    assert_eq!(out["data"]["validated_plugins"], json!(["example-plugin"]));
+}
+
+#[test]
+fn wasm_enforces_64_kib_cap_truncates_diagnostics_and_redacts_secrets() {
+    let oversized = "x".repeat(MAX_WASM_PAYLOAD_BYTES + 1);
+    let too_big: Value =
+        serde_json::from_str(&validate_plugin_manifest_toml_json(&oversized)).unwrap();
+    assert_eq!(too_big["ok"], false);
+    assert_eq!(too_big["error"]["code"], "payload_too_large");
+
+    // Generate > 64 validation errors in a single <= 64 KiB manifest.
+    let mut caps = Vec::new();
+    for i in 0..80 {
+        caps.push(format!("\"BAD_{i:02}\""));
+    }
+    let bad_manifest = json!({
+        "schema_version": 99,
+        "id": "demo",
+        "kind": "harness",
+        "version": "not-semver",
+        "display_name": "sk-secret-value-never-echo-12345",
+        "description": "bad",
+        "entrypoint": { "crate": "c", "symbol": "s", "execution_mode": "in_process" },
+        "platforms": ["macos"],
+        "capabilities": caps.iter().map(|c| c.trim_matches('"')).collect::<Vec<_>>(),
+        "permissions": {
+            "filesystem": "none",
+            "network": "none",
+            "process_exec": false,
+            "env_read": [],
+            "secret_scopes": []
+        },
+        "config": {
+            "section": "plugins.settings.demo",
+            "required_keys": [],
+            "optional_keys": [],
+            "secret_refs": []
+        },
+        "lifecycle": {
+            "preflight_timeout_seconds": 10,
+            "shutdown_timeout_seconds": 10,
+            "supports_replay_idempotency": true,
+            "supports_health_check": true
+        }
+    });
+    let raw = bad_manifest.to_string();
+    assert!(raw.len() <= MAX_WASM_PAYLOAD_BYTES);
+
+    let out = validate_plugin_manifest_json_envelope(&raw);
+    assert!(
+        out.len() <= MAX_WASM_PAYLOAD_BYTES,
+        "WASM error exceeded 64 KiB: {} bytes",
+        out.len()
+    );
+    assert!(!out.contains("sk-secret-value-never-echo-12345"));
+    let parsed: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(parsed["ok"], false);
+    let diags = parsed["error"]["diagnostics"].as_array().unwrap();
+    assert!(diags.len() <= 64);
+    assert!(
+        diags.iter().any(|d| d["code"] == "diagnostics_truncated"),
+        "expected diagnostics_truncated warning, got {diags:?}"
+    );
+}
