@@ -1224,7 +1224,9 @@ tx:history tx:includes tx:rcp05AgentTurnHooksRustChange .
 
 tx:rcp05AgentTurnHooksRustChange a tx:PullRequest ;
     tx:number 795 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:61338a088de8e7f9752a525d26d15e2908607b8b ;
+    tx:mergedAt "2026-12-25T05:10:22Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/795> ;
     rdfs:label "feat(turn): migrate agent-turn hooks, path-policy, intake, and turn-update into Rust crates (RCP-05)" ;
     tx:workItem "plan-99e676a43a3527b45661ab6ad31b5cc4df077065139433e13cc3fd8846b97da6" ;
@@ -1236,7 +1238,7 @@ tx:rcp05AgentTurnHooksRustChange a tx:PullRequest ;
         tx:cli,
         tx:portableDashboardBrowserClient,
         tx:repositoryOntologies ;
-    rdfs:comment "Confirm PR #794 (RCP-07) merged at commit 4eebe8722688c0e36bc3f99d3680cdff3e3b4301 (2026-12-25T05:00:10Z). Associate this change with open PR #795 on branch rcp-05-agent-turn-hooks-rust rebased cleanly onto 4eebe8722688c0e36bc3f99d3680cdff3e3b4301 (no merge metadata recorded). Add Layer 1 pure WASM crate crates/turn-policy (default = []) implementing execution-brief-v1 verification, signed path-policy-v1 evaluation, tool access classification, role guidance projection, Python ensure_ascii=True JSON parity (including DEL \\u007f escaping), and externalized harness mappings from schemas/harness-mappings/v1/{agy,claude,codex,opencode}.json. Add Layer 2 native runtime crate crates/turn-runtime implementing private FS helpers, session binding, strict locked policy ledger (no Drop flush or #[serde(default)]), assignment verification, SessionStart intake, PreToolUse path-policy enforcement, SQLite-compatible turn-update outbox, trace/memory/commit notification hooks, attached host launch, pool rollout controls, and unified dispatch. Hardening across rebased commits 3958ad72, 3b61f2eb, a1cc07d3, 36e1f54e, 5aa7019c, and ce3978ba enforced process-group subprocess deadlines (process_group(0) and kill(-pgid, SIGKILL)), env::vars_os() with non-UTF-8 fail-closed handling and catch_unwind guards, review-ready foreign outbox refusal and review_recovery handling, RLIMIT_FSIZE-bounded independent bare-repo checkpoint bundle verification, 32-hex activity flush via TIXOLOGY_ACTIVITY_FILE_CONTROL with coverage_gap Batch envelope, 2s cap, and 409 action_signed_event_consumed pending handling, DeliveryLedger ensure_outside_git with 4-page reserve and commit-feed.sqlite3 init, and signed_read exit-3/exit-1 clamping. Wire tix turn subcommands into crates/cli/src/turn_cmd.rs and five WASM exports (verify_execution_brief, evaluate_path_policy, classify_tool_access, project_role_guidance, resolve_hook_event) into crates/dashboard-web/src/lib.rs. Add qa/test_turn_parity.py (24-check differential parity suite) and refresh docs/benchmarks/turn-hooks.{json,md} on a clean release build. Update qa/ci_qualification.py, .github/scripts/release.py, .github/scripts/test_release_inputs.py, and Makefile to include both crates. Keep integrations/agent-turn/scripts/*.py, integrations/agent-turn/hooks.json, and integrations/agent-turn/hooks/hooks.json unchanged alongside Rust tix turn until RCP-11 deprecation. This entry also covers the ontology maintenance edits reconciling specification/repository-ontologies.ttl and history/repository-ontologies.ttl for PR #795." ;
+    rdfs:comment "Confirm PR #794 (RCP-07) merged at commit 4eebe8722688c0e36bc3f99d3680cdff3e3b4301 (2026-12-25T05:00:10Z). PR #795 (RCP-05) merged to main at commit 61338a088de8e7f9752a525d26d15e2908607b8b (2026-12-25T05:10:22Z). Add Layer 1 pure WASM crate crates/turn-policy (default = []) implementing execution-brief-v1 verification, signed path-policy-v1 evaluation, tool access classification, role guidance projection, Python ensure_ascii=True JSON parity (including DEL \\u007f escaping), and externalized harness mappings from schemas/harness-mappings/v1/{agy,claude,codex,opencode}.json. Add Layer 2 native runtime crate crates/turn-runtime implementing private FS helpers, session binding, strict locked policy ledger (no Drop flush or #[serde(default)]), assignment verification, SessionStart intake, PreToolUse path-policy enforcement, SQLite-compatible turn-update outbox, trace/memory/commit notification hooks, attached host launch, pool rollout controls, and unified dispatch. Hardening across rebased commits 3958ad72, 3b61f2eb, a1cc07d3, 36e1f54e, 5aa7019c, and ce3978ba enforced process-group subprocess deadlines (process_group(0) and kill(-pgid, SIGKILL)), env::vars_os() with non-UTF-8 fail-closed handling and catch_unwind guards, review-ready foreign outbox refusal and review_recovery handling, RLIMIT_FSIZE-bounded independent bare-repo checkpoint bundle verification, 32-hex activity flush via TIXOLOGY_ACTIVITY_FILE_CONTROL with coverage_gap Batch envelope, 2s cap, and 409 action_signed_event_consumed pending handling, DeliveryLedger ensure_outside_git with 4-page reserve and commit-feed.sqlite3 init, and signed_read exit-3/exit-1 clamping. Wire tix turn subcommands into crates/cli/src/turn_cmd.rs and five WASM exports (verify_execution_brief, evaluate_path_policy, classify_tool_access, project_role_guidance, resolve_hook_event) into crates/dashboard-web/src/lib.rs. Add qa/test_turn_parity.py (24-check differential parity suite) and refresh docs/benchmarks/turn-hooks.{json,md} on a clean release build. Update qa/ci_qualification.py, .github/scripts/release.py, .github/scripts/test_release_inputs.py, and Makefile to include both crates. Keep integrations/agent-turn/scripts/*.py, integrations/agent-turn/hooks.json, and integrations/agent-turn/hooks/hooks.json unchanged alongside Rust tix turn until RCP-11 deprecation. This entry also covers the ontology maintenance edits reconciling specification/repository-ontologies.ttl and history/repository-ontologies.ttl for PR #795." ;
     tx:verification "Claude Opus 5.6 auto-mode review progression: v1 REQUEST_CHANGES (31) -> v2 REQUEST_CHANGES (16) -> v3 REQUEST_CHANGES (5) -> v4 REQUEST_CHANGES (3) -> v5 VERDICT: APPROVE on pre-rebase 2e5cc6a9. Post-rebase verification on ce3978ba5005709850126475ac995e8d3572f094: turn-policy 10/10, turn-runtime 12/12, cli turn_cmd 1/1 + plugin_cmd 3/3, qa/test_turn_parity.py 24/24, workflow-lean 12/12, python_migration_inventory 3/3, repository_ontology 8/8 (1 ignored), .github/scripts 93/93, and test_ci_qualification.py 1/1. Clean release benchmark docs/benchmarks/turn-hooks.md (commit 0865ca94612a4c3953841f8270b9869ca36ee018, generated 2026-12-25T04:53:40Z, release mode, 30 warm rounds per scenario, all parity ok): SessionStart (claude) Python p50=73.38 ms p95=77.74 ms vs Rust p50=63.94 ms p95=66.91 ms (1.15x p50, 1.16x p95); PreToolUse allow (claude) Python p50=57.83 ms p95=60.61 ms vs Rust p50=34.37 ms p95=40.78 ms (1.68x p50, 1.49x p95); PreToolUse deny obligation (claude) Python p50=58.45 ms p95=61.12 ms vs Rust p50=42.51 ms p95=49.55 ms (1.37x p50, 1.23x p95); PreToolUse allow (codex) Python p50=57.80 ms p95=61.77 ms vs Rust p50=33.47 ms p95=41.54 ms (1.73x p50, 1.49x p95); PreToolUse allow (agy) Python p50=57.87 ms p95=60.00 ms vs Rust p50=29.39 ms p95=39.50 ms (1.97x p50, 1.52x p95); Stop (claude) Python p50=84.44 ms p95=93.19 ms vs Rust p50=59.06 ms p95=62.40 ms (1.43x p50, 1.49x p95)." ;
     tx:evidence <https://github.com/Epiphytic/tixology/pull/795>,
         commit:3958ad72611758dbcd869b8e7295a785c4400c2c,
@@ -1278,3 +1280,65 @@ tx:migrateAgentTurnHooksAndPolicyToRust a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/turn-runtime/src/path_policy_hook.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/schemas/harness-mappings/v1/schema.json>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/turn-hooks.md> .
+
+tx:history tx:includes tx:rcp06UnifiedHarnessPluginsChange .
+
+tx:rcp06UnifiedHarnessPluginsChange a tx:PullRequest ;
+    tx:number 796 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/796> ;
+    rdfs:label "feat(plugins): unify coding harness plugins behind plugin-sdk and config-core (RCP-06)" ;
+    tx:workItem "plan-20ee8cbbe84eb5fde6021bd3debf18cabc6f430aef0db4bf630e6a20278ce6cf" ;
+    tx:phase "rust-cli-platform-v2" ;
+    tx:follows tx:rcp05AgentTurnHooksRustChange ;
+    tx:affects tx:unifiedHarnessPlugins,
+        tx:rustCliPlatformArchitecture,
+        tx:unifiedPluginArchitectureSdk,
+        tx:centralConfigurationSchema,
+        tx:agentTurnRustRuntime,
+        tx:cli,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #795 (RCP-05) to merged at commit 61338a088de8e7f9752a525d26d15e2908607b8b (2026-12-25T05:10:22Z). Associate this change with open PR #796 on branch rcp-06-harness-plugins (no merge metadata recorded). Add Layer 3 crate crates/plugin-harness, immutable Codex release policy schemas/plugins/codex-releases.v1.json, and uniform harness plugin manifests, Draft 2020-12 subset schemas, and 8-scenario conformance descriptors under plugins/harness/{agy,claude,codex,opencode}/ (skill_path omitted until RCP-10). Hardening across commits 7b23ffac, 4663449b, 22eb124b, and 4274ce04 implemented central config resolution with zero hardcoded defaults (omitting configured-default from argv, extract_model_flag honoring caller flags, OpenCode default_ref password fallback), byte-identical Python JSON interoperability in codex_release.rs (python_json_compact_ascii and python_json_dumps), marketplace_guard scoped to plugin_enabled == Some(true) with cancel on post-review guard error or change, exact Python launch selection order in select_codex_launch, .cache-* debris cleanup, waitid(WNOWAIT) + kill(-pgid, SIGKILL) + child.wait() process-group cleanup, Stop 45s hooks with commit-notify/memory handlers and separated SessionStart matchers, last_approved replay-invalidation baseline in HarnessAdapter, env::vars_os() UTF-8 collection without panicking, >= 60s agy readiness probe floor, 64 KiB chunked OpenCode write deadline enforcement, and Codex hook probing passing exact_plugin = false when repo_plugin_dir is set and requiring a non-empty set of all agent-turn@tixology hooks to be trusted and enabled when repo_plugin_dir is unset. Wire crates/plugin-harness into crates/cli/src/plugin_cmd.rs (register_builtin_harness_plugins, register_builtin_plugins, harness resolve targets and --preset), Makefile UNIT_CRATES, qa/ci_qualification.py, .github/scripts/release.py RELEASE_INPUTS, and .github/scripts/test_release_inputs.py with a minimal crates/cli/Cargo.lock diff adding only tixology-plugin-harness. Keep strictly disjoint from RCP-08 and leave existing Python scripts unchanged until RCP-11. This entry also covers the ontology maintenance edits reconciling specification/repository-ontologies.ttl and history/repository-ontologies.ttl for PR #796." ;
+    tx:verification "Claude Opus 5.6 auto-mode review progression across PR #796: v1 (7b23ffac) -> v2 (4663449b) -> v3 (22eb124b) -> v4 VERDICT: APPROVE on 4274ce04184803f329ab7319edb4b6410dd854e6. Verified at 4274ce04: plugin-harness 16/16 (lib 1/1, codex_release_lifecycle 5/5, conformance 6/6, e2e_fake_cli 4/4); cli plugin_cmd 3/3." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/796>,
+        commit:7b23ffac2b41b473fb861e27603377b8c6eca760,
+        commit:4663449bc3453a012b7fa0ae579ff6245ecf137b,
+        commit:22eb124b97737d56c2c6ff9c6b12d1a715be9820,
+        commit:4274ce04184803f329ab7319edb4b6410dd854e6,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/plugins/codex-releases.v1.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/agy/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/claude/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/codex/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/opencode/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/adapter.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/codex_release.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/hooks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/opencode.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/preflight.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/process.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/tests/conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/tests/codex_release_lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/tests/e2e_fake_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/plugin_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> .
+
+tx:unifyCodingHarnessPluginsBehindSdk a tx:Decision ;
+    rdfs:label "Unify agy, claude, codex, and opencode behind plugin-sdk, central config, and turn-runtime" ;
+    tx:recordedIn tx:rcp06UnifiedHarnessPluginsChange ;
+    tx:affects tx:unifiedHarnessPlugins,
+        tx:rustCliPlatformArchitecture,
+        tx:unifiedPluginArchitectureSdk,
+        tx:centralConfigurationSchema,
+        tx:agentTurnRustRuntime,
+        tx:cli ;
+    rdfs:comment "Consolidate Antigravity, Claude Code, Codex, and OpenCode into a single Layer 3 crate crates/plugin-harness implementing TixPlugin, HarnessPlugin, and ConformanceHooks with config.section plugins.settings.<id> so every harness shares uniform manifests, lifecycle checks, preflight revision/digest enforcement, secret redaction, and central config resolution. Delegate hook dispatch to crates/turn-runtime instead of duplicating policy logic, externalize immutable Codex release policy to schemas/plugins/codex-releases.v1.json while retaining the mutable flock-locked registry state machine in Rust, keep skill_path omitted until RCP-10, and preserve existing Python scripts until RCP-11 deprecation." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/adapter.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/codex_release.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/plugins/codex-releases.v1.json> .

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tixology.dev/plugins/harness/opencode/schema.json",
+  "title": "OpenCode V2 Harness Plugin Configuration v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "executable": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "args": {
+      "type": "array"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 64
+    },
+    "orchestrator": {
+      "type": "string",
+      "enum": ["native-pool", "local", "devcontainer", "localvm", "kubernetes", "gcp"]
+    },
+    "preset": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "timeout_seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 300
+    },
+    "server_url": {
+      "type": "string",
+      "pattern": "^http://127\\.0\\.0\\.1:[0-9]{1,5}/?$"
+    },
+    "server_password_ref": {
+      "type": "string",
+      "pattern": "^secret://plugins/opencode/[A-Za-z0-9._/-]+$"
+    }
+  }
+}

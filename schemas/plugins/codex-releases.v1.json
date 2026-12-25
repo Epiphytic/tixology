@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "plugin_name": "agent-turn",
+  "canonical_plugin_id": "agent-turn@tixology",
+  "marketplace_name": "tixology",
+  "upstream_marketplace_urls": [
+    "https://github.com/Epiphytic/tixology.git",
+    "https://github.com/Epiphytic/tixology"
+  ],
+  "compatible_codex_versions": [
+    "0.177.1",
+    "0.177.4",
+    "0.178.0",
+    "0.179.0"
+  ],
+  "required_bundle_files": [
+    "plugin.json",
+    "hooks/hooks.json"
+  ],
+  "required_worker_hook_scripts": [
+    "assignment.py",
+    "intake-hook.py",
+    "path_policy.py",
+    "path_policy_hook.py",
+    "turn-update.py"
+  ],
+  "builder_allowed_config_keys": [
+    "default_permissions",
+    "permissions.builder.extends",
+    "permissions.builder.filesystem",
+    "permissions.builder.network.enabled",
+    "permissions.builder.network.mode",
+    "permissions.builder.network.enable_socks5",
+    "permissions.builder.network.unix_sockets",
+    "permissions.builder.network.dangerously_allow_all_unix_sockets",
+    "permissions.builder.network.domains",
+    "shell_environment_policy.inherit",
+    "shell_environment_policy.include_only"
+  ],
+  "limits": {
+    "max_registry_bytes": 2097152,
+    "max_bundle_bytes": 16777216,
+    "max_files": 512,
+    "max_inspections": 128,
+    "inspection_window_ms": 1000,
+    "max_probe_bytes": 2097152,
+    "rpc_timeout_secs": 12,
+    "preflight_timeout_secs": 15
+  },
+  "releases": []
+}

@@ -2962,6 +2962,7 @@ dependencies = [
  "tixology-ontology",
  "tixology-plugin-cloud-cloudflare",
  "tixology-plugin-cloud-gcp",
+ "tixology-plugin-harness",
  "tixology-plugin-sandbox-devcontainer",
  "tixology-plugin-sandbox-kubernetes",
  "tixology-plugin-sandbox-localvm",
@@ -3061,6 +3062,26 @@ dependencies = [
  "tixology-agent-provider",
  "tixology-config-core",
  "tixology-plugin-sdk",
+]
+
+[[package]]
+name = "tixology-plugin-harness"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "tixology-config-core",
+ "tixology-plugin-sdk",
+ "tixology-turn-policy",
+ "tixology-turn-runtime",
+ "toml_edit",
+ "url",
+ "uuid",
 ]
 
 [[package]]

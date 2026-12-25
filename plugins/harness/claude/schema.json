@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tixology.dev/plugins/harness/claude/schema.json",
+  "title": "Claude Code Harness Plugin Configuration v1",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "executable": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "args": {
+      "type": "array"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 64
+    },
+    "orchestrator": {
+      "type": "string",
+      "enum": ["native-pool", "local", "devcontainer", "localvm", "kubernetes", "gcp"]
+    },
+    "preset": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "timeout_seconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 300
+    }
+  }
+}

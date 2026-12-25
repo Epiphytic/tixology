@@ -10,6 +10,11 @@ use tixology_plugin_sdk::{
     native::{load_registry_from_dir, load_template_manifest},
 };
 
+/// Register the four built-in Layer 3 coding harness plugins.
+pub fn register_builtin_harness_plugins(registry: &mut PluginRegistry) -> Result<(), PluginError> {
+    tixology_plugin_harness::register_all_harness_plugins(registry)
+}
+
 /// Register the five built-in Layer 3 cloud and sandbox plugins.
 pub fn register_builtin_cloud_and_sandbox_plugins(
     registry: &mut PluginRegistry,
@@ -19,6 +24,13 @@ pub fn register_builtin_cloud_and_sandbox_plugins(
     tixology_plugin_sandbox_devcontainer::register_plugin(registry)?;
     tixology_plugin_sandbox_localvm::register_plugin(registry)?;
     tixology_plugin_sandbox_kubernetes::register_plugin(registry)?;
+    Ok(())
+}
+
+/// Register all nine built-in Layer 3 harness, cloud, and sandbox plugins.
+pub fn register_builtin_plugins(registry: &mut PluginRegistry) -> Result<(), PluginError> {
+    register_builtin_harness_plugins(registry)?;
+    register_builtin_cloud_and_sandbox_plugins(registry)?;
     Ok(())
 }
 
@@ -68,14 +80,17 @@ pub enum PluginCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Resolve central configuration for a cloud or sandbox plugin target
+    /// Resolve central configuration for a harness, cloud, or sandbox plugin target
     Resolve {
-        /// Target plugin ID (gcp, cloudflare, devcontainer, localvm, kubernetes)
+        /// Target plugin ID (agy, claude, codex, opencode, gcp, cloudflare, devcontainer, localvm, kubernetes)
         #[arg(long)]
         target: String,
         /// Optional named profile override from central configuration
         #[arg(long)]
         profile: Option<String>,
+        /// Optional named model/argument preset from central configuration (harness targets)
+        #[arg(long)]
+        preset: Option<String>,
         /// Path to repository config TOML (defaults to .tixology/config.toml)
         #[arg(long)]
         config: Option<PathBuf>,
@@ -148,7 +163,7 @@ fn load_or_builtin_registry(explicit: Option<&Path>) -> Result<PluginRegistry, P
         load_registry_from_dir(default_dir)
     } else {
         let mut registry = PluginRegistry::new();
-        register_builtin_cloud_and_sandbox_plugins(&mut registry)?;
+        register_builtin_plugins(&mut registry)?;
         Ok(registry)
     }
 }
@@ -291,6 +306,7 @@ impl PluginCommand {
             Self::Resolve {
                 target,
                 profile,
+                preset,
                 config,
                 overlay,
                 no_overlay,
@@ -314,6 +330,24 @@ impl PluginCommand {
                     }
                 })?;
                 let value_res: Result<serde_json::Value, PluginError> = match target.as_str() {
+                    "agy" | "claude" | "codex" | "opencode" => {
+                        tixology_plugin_harness::resolve_harness_config(
+                            &resolved.config,
+                            Some(target.as_str()),
+                            profile.as_deref(),
+                            preset.as_deref(),
+                            None,
+                        )
+                        .and_then(|c| {
+                            serde_json::to_value(c).map_err(|_| {
+                                PluginError::new(
+                                    PluginErrorKind::InvalidConfig,
+                                    "serialize_error",
+                                    "failed to serialize resolved harness config",
+                                )
+                            })
+                        })
+                    }
                     "gcp" => tixology_plugin_cloud_gcp::resolve_gcp_config(
                         &resolved.config,
                         profile.as_deref(),
@@ -398,7 +432,7 @@ impl PluginCommand {
                     _ => Err(PluginError::new(
                         PluginErrorKind::InvalidConfig,
                         "unknown_plugin_target",
-                        "expected target gcp, cloudflare, devcontainer, localvm, or kubernetes",
+                        "expected target agy, claude, codex, opencode, gcp, cloudflare, devcontainer, localvm, or kubernetes",
                     )),
                 };
                 match value_res {
@@ -462,9 +496,9 @@ mod tests {
     #[test]
     fn builtin_cloud_and_sandbox_plugins_validate_and_resolve() {
         let mut registry = PluginRegistry::new();
-        register_builtin_cloud_and_sandbox_plugins(&mut registry)
-            .expect("all five built-in cloud and sandbox plugins must register");
-        assert_eq!(registry.len(), 5);
+        register_builtin_plugins(&mut registry)
+            .expect("all nine built-in harness, cloud, and sandbox plugins must register");
+        assert_eq!(registry.len(), 9);
 
         let config_path = repo_root().join(".tixology/config.toml");
         let resolved = load_workspace_config(
@@ -490,9 +524,9 @@ mod tests {
         };
         let report = registry
             .validate_startup(&resolved.config, &policy)
-            .expect("all five built-in plugins must pass startup validation");
+            .expect("all nine built-in plugins must pass startup validation");
         assert!(report.valid);
-        assert_eq!(report.validated_plugins.len(), 5);
+        assert_eq!(report.validated_plugins.len(), 9);
 
         let validate_cmd = PluginCommand::Validate {
             plugins_dir: Some(repo_root().join("plugins")),
@@ -507,10 +541,19 @@ mod tests {
             .execute()
             .expect("CLI validate must succeed on repository plugins/");
 
-        for target in ["cloudflare", "localvm", "kubernetes"] {
+        for target in [
+            "agy",
+            "claude",
+            "codex",
+            "opencode",
+            "cloudflare",
+            "localvm",
+            "kubernetes",
+        ] {
             let cmd = PluginCommand::Resolve {
                 target: target.to_owned(),
                 profile: None,
+                preset: None,
                 config: Some(config_path.clone()),
                 overlay: None,
                 no_overlay: true,
@@ -525,6 +568,7 @@ mod tests {
             let cmd = PluginCommand::Resolve {
                 target: placeholder_target.to_owned(),
                 profile: None,
+                preset: None,
                 config: Some(config_path.clone()),
                 overlay: None,
                 no_overlay: true,
@@ -543,6 +587,17 @@ mod tests {
             &real_cfg,
             r#"
 schema_version = 1
+
+[agents]
+default_harness = "claude"
+default_count = 2
+max_count = 4
+default_orchestrator = "local"
+
+[agents.presets.custom-claude]
+harness = "claude"
+model = "custom-model"
+args = ["--flag-a", "val-b"]
 
 [clouds.gcp]
 enabled = true
@@ -564,6 +619,7 @@ network = "none"
             let cmd = PluginCommand::Resolve {
                 target: target.to_owned(),
                 profile: None,
+                preset: None,
                 config: Some(real_cfg.clone()),
                 overlay: None,
                 no_overlay: true,
@@ -572,5 +628,17 @@ network = "none"
             cmd.execute()
                 .unwrap_or_else(|(_, msg)| panic!("resolve real {target} failed: {msg}"));
         }
+        let preset_cmd = PluginCommand::Resolve {
+            target: "claude".to_owned(),
+            profile: None,
+            preset: Some("custom-claude".to_owned()),
+            config: Some(real_cfg),
+            overlay: None,
+            no_overlay: true,
+            json: true,
+        };
+        preset_cmd
+            .execute()
+            .expect("resolve claude with central config preset must succeed");
     }
 }
