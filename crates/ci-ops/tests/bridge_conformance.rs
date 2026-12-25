@@ -344,6 +344,20 @@ fn bridges_refuse_before_preflight_on_stale_revision_and_after_shutdown() {
     assert_eq!(dup.status, BridgeStatus::DuplicateIgnored);
     assert_eq!(dup.effects_applied, 0);
 
+    // Re-delivering the exact same already-superseded event with a NEW delivery_id
+    // MUST report effects_applied == 0 (no newly cancelled runs).
+    let mut redeliver = fix.envelope.clone();
+    redeliver.delivery_id = "deliv-github-events-redeliver-002".into();
+    redeliver.sequence = 2;
+    let redeliver_res = gh
+        .ingest(&redeliver)
+        .expect("redelivery of already-superseded event");
+    assert_eq!(redeliver_res.status, BridgeStatus::Accepted);
+    assert_eq!(
+        redeliver_res.effects_applied, 0,
+        "already-cancelled run must not be recounted on redelivery"
+    );
+
     // Reused delivery_id with different payload_digest MUST fail closed as conflict.
     let alt_payload = sign_gh_payload(json!({
         "target": {
@@ -468,16 +482,15 @@ fn github_bridge_enforces_webhook_hmac_and_beads_uses_show_for_comma_ids() {
         "read-only check_pull must report 0 effects"
     );
 
-    // 3b. Zero-cancellation supersede_stale (already superseded, check passed) reports effects_applied == 0.
+    // 3b. Already-superseded supersede_stale whose check is already cancelled reports effects_applied == 0.
     let (sup_payload, gh_api_zero, mut tix_zero) = gh_supersede_fixture();
     tix_zero.state = "superseded".into();
     tix_zero.superseded_at = Some(TEST_CLOCK_SECS - 10);
-    let tix_zero_passed = ZeroCancelTixCi { inner: *tix_zero };
     let mut gh_zero = GithubEventsBridge::new()
         .expect("github-events")
         .with_webhook_secret(TEST_WEBHOOK_SECRET.to_vec())
         .with_clock(Box::new(|| TEST_CLOCK_SECS))
-        .with_backends(gh_api_zero, Box::new(tix_zero_passed));
+        .with_backends(gh_api_zero, tix_zero);
     let zero_fix = make_fixture(
         &gh_zero,
         "webhook_secret_ref",
@@ -496,7 +509,7 @@ fn github_bridge_enforces_webhook_hmac_and_beads_uses_show_for_comma_ids() {
     assert_eq!(zero_res.status, BridgeStatus::Accepted);
     assert_eq!(
         zero_res.effects_applied, 0,
-        "supersede_stale cancelling 0 runs must report 0 effects"
+        "already-superseded request with cancelled check must report 0 effects"
     );
 
     let plan = json!({
@@ -653,24 +666,6 @@ impl GithubApi for StubGithub {
                 "stub github miss",
             ))
         }
-    }
-}
-
-struct ZeroCancelTixCi {
-    inner: StubTixCi,
-}
-
-impl TixCiClient for ZeroCancelTixCi {
-    fn request_ci(&mut self, args: &[String]) -> tixology_ci_ops::CiResult<Value> {
-        let mut out = self.inner.request_ci(args)?;
-        if args.first().map(String::as_str) == Some("inspect") {
-            let req_id = self.inner.frozen["request_id"].as_str().unwrap();
-            out["dispatch"]["checks"][0]["state"] = json!("passed");
-            out["dispatch"]["checks"][0]["attempt"] = json!(1);
-            out["dispatch"]["checks"][0]["run_id"] =
-                json!(sha256_hex(format!("ci-run:\"{req_id}.0\":1").as_bytes()));
-        }
-        Ok(out)
     }
 }
 

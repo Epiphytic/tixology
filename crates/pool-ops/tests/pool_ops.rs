@@ -466,6 +466,15 @@ fn supervision_and_workflow_reconcile_sqlite_ledger_resume_cleanly() {
     s_fexp["slots"] = json!([{ "slot": "slot-1", "signed": { "expires_at": 1500.5 } }]);
     assert!(supervision::assess(&s_fexp, Some(1000.0)).is_err());
 
+    // v4 #4: outstanding_roles: null and non-string ready entries must fail closed.
+    let mut s_ornull = base_snap.clone();
+    s_ornull["slots"] = json!([{ "slot": "slot-1", "outstanding_roles": null }]);
+    assert!(supervision::assess(&s_ornull, Some(1000.0)).is_err());
+
+    let mut s_badready = base_snap.clone();
+    s_badready["slots"] = json!([{ "slot": "slot-1", "ready": [{ "a": 1 }] }]);
+    assert!(supervision::assess(&s_badready, Some(1000.0)).is_err());
+
     // v3 #4: retry counter reset parity with Python supervision.py:
     // Case A: 3 failures -> queue_complete -> new failure resets to attempt 1 (300s).
     let rdir_a = tmp.path().join("sup-reset-qc");
@@ -578,4 +587,20 @@ fn supervision_and_workflow_reconcile_sqlite_ledger_resume_cleanly() {
     let after_prod = supervision::run_cycle(&rdir_b, &fail_snap(5010.0), 5010.0).unwrap();
     assert_eq!(after_prod["attempt"], 2);
     assert_eq!(after_prod["retry_after"], 5910.0);
+
+    // v4 #3: queue_complete at 6450 -> productive at 8250 (new hour!) -> failure at 8300
+    // MUST yield attempt 2, retry_after 9200 matching Python supervision.py:kick_due.
+    let rdir_c = tmp.path().join("sup-hour-cross");
+    fs::create_dir(&rdir_c).unwrap();
+    fs::set_permissions(&rdir_c, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        supervision::run_cycle(&rdir_c, &qc_snap(6450.0), 6450.0).unwrap()["state"],
+        "queue_complete"
+    );
+    let pr_c = supervision::run_cycle(&rdir_c, &prod_snap(8250.0), 8250.0).unwrap();
+    assert_eq!(pr_c["state"], "productive");
+    assert_eq!(pr_c["attempt"], 1);
+    let fail_c = supervision::run_cycle(&rdir_c, &fail_snap(8300.0), 8300.0).unwrap();
+    assert_eq!(fail_c["attempt"], 2);
+    assert_eq!(fail_c["retry_after"], 9200.0);
 }

@@ -485,6 +485,8 @@ fn schemas_release_bump_convert_and_image_policy_work() {
         "name: Apostrophe\non: push\nenv: {B: don't, A: *foo}\n",
         "name: PostBlockAlias\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: |\n          echo hi\n        env: *foo\n",
         "name: EnvDup\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    env:\n      FOO: 1\n      FOO: 2\n",
+        "name: QuotedMerge\non: push\njobs:\n  a:\n    \"<<\": {runs-on: ubuntu-latest}\n",
+        "name: EmptyNeeds\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    needs:\n",
     ] {
         assert!(
             convert::parse_workflow_yaml_summary("bad.yml", bad).is_err(),

@@ -14,7 +14,7 @@ use std::{
 use serde_json::{Map, Value, json};
 use unsafe_libyaml::{
     yaml_event_delete, yaml_event_t, yaml_event_type_t, yaml_parser_delete, yaml_parser_initialize,
-    yaml_parser_parse, yaml_parser_set_input_string, yaml_parser_t, yaml_scalar_style_t,
+    yaml_parser_parse, yaml_parser_set_input_string, yaml_parser_t,
 };
 
 use crate::{
@@ -87,28 +87,31 @@ fn read_workflow_bounded(path: &Path) -> CiResult<String> {
 }
 
 struct ParserGuard {
-    parser: Box<yaml_parser_t>,
+    parser: *mut yaml_parser_t,
 }
 
 impl ParserGuard {
     fn new(input: &[u8]) -> CiResult<Self> {
-        let mut parser: Box<yaml_parser_t> = Box::new(unsafe { std::mem::zeroed() });
-        let ok = unsafe { yaml_parser_initialize(&mut *parser) };
+        let parser = Box::into_raw(Box::new(unsafe { std::mem::zeroed::<yaml_parser_t>() }));
+        let ok = unsafe { yaml_parser_initialize(parser) };
         if !ok.ok {
+            unsafe {
+                drop(Box::from_raw(parser));
+            }
             return Err(CiOpsError::new(
                 "invalid_yaml",
                 "failed to initialize YAML parser",
             ));
         }
         unsafe {
-            yaml_parser_set_input_string(&mut *parser, input.as_ptr(), input.len() as u64);
+            yaml_parser_set_input_string(parser, input.as_ptr(), input.len() as u64);
         }
         Ok(Self { parser })
     }
 
     fn next_event(&mut self) -> CiResult<EventGuard> {
         let mut event: yaml_event_t = unsafe { std::mem::zeroed() };
-        let ok = unsafe { yaml_parser_parse(&mut *self.parser, &mut event) };
+        let ok = unsafe { yaml_parser_parse(self.parser, &mut event) };
         if !ok.ok {
             unsafe {
                 yaml_event_delete(&mut event);
@@ -125,7 +128,8 @@ impl ParserGuard {
 impl Drop for ParserGuard {
     fn drop(&mut self) {
         unsafe {
-            yaml_parser_delete(&mut *self.parser);
+            yaml_parser_delete(self.parser);
+            drop(Box::from_raw(self.parser));
         }
     }
 }
@@ -144,7 +148,7 @@ impl Drop for EventGuard {
 
 #[derive(Debug, Clone)]
 enum YamlNode {
-    Scalar { value: String, plain: bool },
+    Scalar(String),
     Seq(Vec<YamlNode>),
     Map(Vec<(String, YamlNode)>),
 }
@@ -195,8 +199,7 @@ fn read_node(
             let value = std::str::from_utf8(raw)
                 .map_err(|_| CiOpsError::new("invalid_yaml", "YAML scalar is not valid UTF-8"))?
                 .to_owned();
-            let plain = matches!(s.style, yaml_scalar_style_t::YAML_PLAIN_SCALAR_STYLE);
-            Ok(YamlNode::Scalar { value, plain })
+            Ok(YamlNode::Scalar(value))
         }
         yaml_event_type_t::YAML_SEQUENCE_START_EVENT => {
             let seq = unsafe { first.event.data.sequence_start };
@@ -225,13 +228,13 @@ fn read_node(
                     break;
                 }
                 let key_node = read_node(parser, key_ev, nodes, next_depth)?;
-                let YamlNode::Scalar { value: key, plain } = key_node else {
+                let YamlNode::Scalar(key) = key_node else {
                     return Err(CiOpsError::new(
                         "invalid_yaml",
                         "YAML mapping keys must be scalars",
                     ));
                 };
-                if plain && key == "<<" {
+                if key == "<<" {
                     return Err(CiOpsError::new(
                         "invalid_yaml",
                         "YAML merge keys ('<<') are forbidden",
@@ -320,9 +323,12 @@ fn parse_strict_yaml_document(text: &str) -> CiResult<Option<YamlNode>> {
 
 fn extract_needs(node: &YamlNode, job_id: &str) -> CiResult<Vec<String>> {
     match node {
-        YamlNode::Scalar { value, .. } => {
+        YamlNode::Scalar(value) => {
             if value.is_empty() {
-                Ok(Vec::new())
+                Err(CiOpsError::new(
+                    "invalid_yaml",
+                    format!("job '{job_id}' references unknown needs target ''"),
+                ))
             } else {
                 Ok(vec![value.clone()])
             }
@@ -331,7 +337,7 @@ fn extract_needs(node: &YamlNode, job_id: &str) -> CiResult<Vec<String>> {
             let mut out = Vec::with_capacity(items.len());
             for item in items {
                 match item {
-                    YamlNode::Scalar { value, .. } if !value.is_empty() => out.push(value.clone()),
+                    YamlNode::Scalar(value) if !value.is_empty() => out.push(value.clone()),
                     _ => {
                         return Err(CiOpsError::new(
                             "invalid_yaml",
@@ -390,12 +396,12 @@ pub fn parse_workflow_yaml_summary(path: &str, text: &str) -> CiResult<Value> {
                         if matches!(
                             pk.as_str(),
                             "runs-on" | "uses" | "container" | "timeout-minutes" | "name"
-                        ) && let YamlNode::Scalar { ref value, .. } = pv
+                        ) && let YamlNode::Scalar(ref value) = pv
                         {
                             meta.insert(pk.clone(), Value::String(value.clone()));
                         }
                         if pk == "uses"
-                            && let YamlNode::Scalar { ref value, .. } = pv
+                            && let YamlNode::Scalar(ref value) = pv
                             && !value.starts_with("./")
                         {
                             meta.insert("external_action".into(), Value::Bool(true));

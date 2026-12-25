@@ -417,6 +417,8 @@ class Rcp08ParityTests(unittest.TestCase):
                 ("slot_string", "not-an-object"),
                 ("binding_string", {**healthy_slot, "binding": "not-an-object"}),
                 ("float_expires_at", {**healthy_slot, "signed": {**healthy_slot["signed"], "expires_at": 1500.5}}),
+                ("outstanding_roles_null", {**healthy_slot, "outstanding_roles": None}),
+                ("ready_non_string", {**healthy_slot, "ready": [{"a": 1}]}),
             ]
             for name, bad_slot in mutations:
                 bad_snap = {
@@ -447,6 +449,13 @@ class Rcp08ParityTests(unittest.TestCase):
 
             fail_slot = {"slot": "slot-1", "host_state": "idle", "scope_verified": True, "active_claim": False, "ready": ["t-1"]}
             idle_slot = {"slot": "slot-1", "host_state": "idle", "scope_verified": True, "active_claim": False, "ready": []}
+            def make_snap_slots(ts, slots, queue=None):
+                return {
+                    "configured_slots": ["slot-1"],
+                    "sampled_at": ts,
+                    "slots": slots,
+                    "queue": queue or {"state": "unknown"},
+                }
             complete_q = {
                 "state": "complete",
                 "source": "signed_queue_summary",
@@ -467,23 +476,53 @@ class Rcp08ParityTests(unittest.TestCase):
                 rs_sp = rs_state_dir / "supervisor-state.json"
                 py_res = None
                 rs_res = None
-                for ts, srow, q in [
-                    (1000.0, fail_slot, None),
-                    (1300.0, fail_slot, None),
-                    (2200.0, fail_slot, None),
-                    (5000.0, idle_slot if mode == "queue_complete" else {**healthy_slot, "signed": {**healthy_slot["signed"], "expires_at": 5500}, "command_at": 4990.0}, complete_q if mode == "queue_complete" else None),
-                    (6000.0, fail_slot, None),
-                ]:
-                    sn = make_snap(ts, srow, q)
+                fail_slots = [] if mode == "queue_complete" else [fail_slot]
+                for idx, (ts, srows, q) in enumerate([
+                    (1000.0, fail_slots, None),
+                    (1300.0, fail_slots, None),
+                    (2200.0, fail_slots, None),
+                    (5000.0, [idle_slot] if mode == "queue_complete" else [{**healthy_slot, "signed": {**healthy_slot["signed"], "expires_at": 5500}, "command_at": 4990.0}], complete_q if mode == "queue_complete" else None),
+                    (6000.0, fail_slots, None),
+                ]):
+                    sn = make_snap_slots(ts, srows, q)
                     sn_file = tmp / "cyc-snap.json"
                     sn_file.write_text(json.dumps(sn))
                     py_res = supervision.cycle(py_state_dir, lambda s=sn: s, lambda _ctx: 0, clock=lambda t=ts: t)
                     rs_res = run_json([self.tix, "pool", "supervise", "cycle", "--state-dir", str(rs_state_dir), "--snapshot", str(sn_file), "--now", str(ts)])
+                    if idx == 3:
+                        self.assertEqual(py_res["state"], mode, f"python failed to reach {mode}")
+                        self.assertEqual(rs_res["state"], mode, f"rust failed to reach {mode}")
                 py_state = json.loads(py_sp.read_text())
                 rs_state = json.loads(rs_sp.read_text())
-                self.assertEqual(rs_state.get("attempt"), py_state.get("attempt"), f"attempt mismatch for {mode}")
-                self.assertEqual(rs_state.get("retry_after"), py_state.get("retry_after"), f"retry_after mismatch for {mode}")
+                want_attempt = 1 if mode == "queue_complete" else 2
+                want_retry = 6300.0 if mode == "queue_complete" else 6900.0
+                self.assertEqual(py_state.get("attempt"), want_attempt, f"py attempt mismatch for {mode}")
+                self.assertEqual(rs_state.get("attempt"), want_attempt, f"rs attempt mismatch for {mode}")
+                self.assertEqual(py_state.get("retry_after"), want_retry, f"py retry_after mismatch for {mode}")
+                self.assertEqual(rs_state.get("retry_after"), want_retry, f"rs retry_after mismatch for {mode}")
                 self.assertEqual(rs_res["state"], py_res["state"], f"state mismatch for {mode}")
+
+            # 1d. Hour-boundary parity: queue_complete at 6450 -> productive at 8250 -> failure at 8300 => attempt 2, retry_after 9200.
+            py_hc = tmp / "py-hc"
+            rs_hc = tmp / "rs-hc"
+            py_hc.mkdir(mode=0o700)
+            rs_hc.mkdir(mode=0o700)
+            hc_q = {**complete_q, "observed_at": 6450.0}
+            hc_prod = {**healthy_slot, "signed": {**healthy_slot["signed"], "expires_at": 9000}, "command_at": 8240.0}
+            for ts, srows, q in [
+                (6450.0, [idle_slot], hc_q),
+                (8250.0, [hc_prod], None),
+                (8300.0, [], None),
+            ]:
+                sn = make_snap_slots(ts, srows, q)
+                sn_file = tmp / "hc-snap.json"
+                sn_file.write_text(json.dumps(sn))
+                py_hc_res = supervision.cycle(py_hc, lambda s=sn: s, lambda _ctx: 0, clock=lambda t=ts: t)
+                rs_hc_res = run_json([self.tix, "pool", "supervise", "cycle", "--state-dir", str(rs_hc), "--snapshot", str(sn_file), "--now", str(ts)])
+            self.assertEqual(py_hc_res["attempt"], 2)
+            self.assertEqual(rs_hc_res["attempt"], 2)
+            self.assertEqual(py_hc_res["retry_after"], 9200.0)
+            self.assertEqual(rs_hc_res["retry_after"], 9200.0)
 
             # 2. Unsorted keys in scheduler_guard (value before authorization).
             slot = tmp / "slot-2"

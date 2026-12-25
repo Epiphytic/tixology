@@ -353,9 +353,7 @@ pub fn assess(snapshot: &Value, now_opt: Option<f64>) -> PoolResult<Value> {
                 "slot role_work must be a string or null",
             ));
         }
-        if let Some(or) = row_obj.get("outstanding_roles")
-            && !or.is_null()
-        {
+        if let Some(or) = row_obj.get("outstanding_roles") {
             let arr = or.as_array().ok_or_else(|| {
                 PoolOpsError::new("invalid_input", "slot outstanding_roles must be an array")
             })?;
@@ -412,12 +410,16 @@ pub fn assess(snapshot: &Value, now_opt: Option<f64>) -> PoolResult<Value> {
         }
         if let Some(r) = row_obj.get("ready")
             && !r.is_null()
-            && !r.is_array()
         {
-            return Err(PoolOpsError::new(
-                "invalid_input",
-                "slot ready must be an array or null",
-            ));
+            let arr = r.as_array().ok_or_else(|| {
+                PoolOpsError::new("invalid_input", "slot ready must be an array or null")
+            })?;
+            if !arr.iter().all(Value::is_string) {
+                return Err(PoolOpsError::new(
+                    "invalid_input",
+                    "slot ready entries must be strings",
+                ));
+            }
         }
         if let Some(op) = row_obj.get("operation")
             && !op.is_null()
@@ -903,19 +905,23 @@ pub fn run_cycle(state_dir: &Path, snapshot: &Value, now: f64) -> PoolResult<Val
         .as_array()
         .is_some_and(|a| !a.is_empty());
     let new_shortfall = prior_healthy && reconciled["state"].as_str() == Some("unresolved");
-    let kick_due = prior_ver != VERIFICATION_VERSION
+    let invalid_queue_complete = prior_state == "queue_complete"
+        && !complete_queue(
+            prior.get("queue").unwrap_or(&Value::Null),
+            prior_sampled,
+            prior_sampled,
+        );
+    let kick_due = if prior_ver != VERIFICATION_VERSION
+        || !prior_sampled.is_finite()
         || prior_sampled > now
-        || if prior_state == "queue_complete" {
-            !complete_queue(
-                prior.get("queue").unwrap_or(&Value::Null),
-                prior_sampled,
-                prior_sampled,
-            )
-        } else if prior_healthy {
-            ((prior_sampled as i64) / 3600) < ((now as i64) / 3600)
-        } else {
-            now >= prior_retry_after
-        };
+        || invalid_queue_complete
+    {
+        true
+    } else if prior_healthy {
+        ((prior_sampled as i64) / 3600) < ((now as i64) / 3600)
+    } else {
+        now >= prior_retry_after
+    };
     let due = new_shortfall || kick_due;
     if due {
         // Matches Python: attempt = prior.get("attempt", 0) + 1 if initial["issues"] else 1

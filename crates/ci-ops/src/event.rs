@@ -586,6 +586,13 @@ pub fn supersede_stale(
                 .is_some_and(|v| v > 0)
     };
     let mut status = inspect_dispatch(&frozen, &ids, plan, ticket, key, tix)?;
+    let prior_cancelled: BTreeSet<String> = status["checks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|c| c.get("state").and_then(Value::as_str) == Some("cancelled"))
+        .filter_map(|c| c.get("run_id").and_then(Value::as_str).map(str::to_owned))
+        .collect();
     if !is_stale(&target, github)? {
         return Err(CiOpsError::new("refused", "pull request is not stale"));
     }
@@ -629,7 +636,9 @@ pub fn supersede_stale(
         .into_iter()
         .flatten()
         .filter(|c| c.get("state").and_then(Value::as_str) == Some("cancelled"))
-        .filter_map(|c| c.get("run_id").and_then(Value::as_str).map(str::to_owned))
+        .filter_map(|c| c.get("run_id").and_then(Value::as_str))
+        .filter(|rid| !prior_cancelled.contains(*rid))
+        .map(str::to_owned)
         .collect())
 }
 
