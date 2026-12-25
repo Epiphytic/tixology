@@ -28,11 +28,18 @@ public statement export, and GitHub Release publication:
    archived logs, matches `ASSET_DIGEST` records against all five build assets,
    and atomically writes private `archive/original` (mode `0600`) before any
    public export.
-4. **Public statement export (`.devcontainer/tix-ci/release/statement.py`)**:
-   The `export-statement` subcommand exports `statement.json` using an explicit
-   `--repository` binding and immediately verifies it as an independent
-   consumer without archive or key access. If public export is withheld or
-   fails, `archive/original` stays intact and no GitHub write occurs.
+4. **Public statement export (`tix ci release export-statement` / `verify-statement`)**:
+   The native Rust CLI (`crates/ci-ops/src/release_statement.rs`, replacing the
+   retired `.devcontainer/tix-ci/release/statement.py`) exports `statement.json`
+   using an explicit `--repository` binding and immediately verifies it as an
+   independent consumer without archive or key access. If public export is
+   withheld or fails, `archive/original` stays intact and no GitHub write
+   occurs. The deterministic plugin bundle is produced by
+   `tix ci release bundle-plugin` (`crates/ci-ops/src/release_bundle.rs`);
+   `.github/scripts/bundle_codex_release.py` is retained only as a deprecated
+   1-release compatibility shim for legacy local auto-updaters.
+   When invoking `.github/scripts/tix_release_publish.py`, callers must supply
+   an explicit absolute `TIX_BIN` path under trusted parent directories.
 5. **Immutable publication (`publish`)**: The publisher enforces shadow target
    isolation (refusing `Epiphytic/tixology` and repository ID `1481722192` in
    shadow mode), verifies `statement.json` offline before calling GitHub,

@@ -37,8 +37,27 @@ class HostedFixture(SyntheticMarketplace):
 
 def install_bundle(fixture, tag, commit):
     bundle = fixture.root / f"{tag}.zip"
-    subprocess.run([sys.executable, "-B", ROOT / ".github/scripts/bundle_codex_release.py",
-                    tag, commit, bundle], cwd=ROOT, env=fixture.env, check=True, timeout=30)
+    files = {}
+    for entry in subprocess.check_output(["git", "ls-tree", "-rz", commit, "--", "integrations/agent-turn/"], cwd=ROOT).split(b"\0"):
+        if not entry:
+            continue
+        meta, src = entry.decode().split("\t", 1)
+        mode, kind, blob = meta.split()
+        files[src.removeprefix("integrations/agent-turn/")] = (
+            subprocess.check_output(["git", "cat-file", "blob", blob], cwd=ROOT),
+            int(mode[3:], 8),
+        )
+    plugin = json.loads(files["plugin.json"][0])
+    manifest = {
+        "format": 1, "tag": tag, "commit": commit, "plugin_version": plugin["version"],
+        "codex_versions": ["0.177.1", "0.177.4", "0.178.0", "0.179.0"],
+        "files": {k: {"sha256": hashlib.sha256(v).hexdigest(), "mode": m} for k, (v, m) in files.items()},
+    }
+    with ZipFile(bundle, "x") as archive:
+        archive.writestr("manifest.json", (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n").encode())
+        archive.writestr("stage.py", subprocess.check_output(["git", "show", f"{commit}:.github/scripts/stage_codex_release.py"], cwd=ROOT))
+        for k, (v, _) in sorted(files.items()):
+            archive.writestr("plugin/" + k, v)
     tools = fixture.root / "fixture-release-tools"
     tools.mkdir(exist_ok=True)
     github = tools / "gh"

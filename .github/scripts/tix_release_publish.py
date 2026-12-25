@@ -71,8 +71,22 @@ MAX_JSON_BYTES = 4 * 1024 * 1024
 POST_ALLOWLIST = frozenset({"git/tags", "git/refs", "releases"})
 UPLOAD_POST_RE = re.compile(r"^releases/[1-9][0-9]*/assets$")
 PATCH_RELEASE_RE = re.compile(r"^releases/[1-9][0-9]*$")
-STATEMENT_REL = Path(".devcontainer/tix-ci/release/statement.py")
-BUNDLE_SCRIPT_REL = Path(".github/scripts/bundle_codex_release.py")
+
+
+def _tix_bin():
+    candidate = os.environ.get("TIX_BIN")
+    if not candidate:
+        raise Refused("native tix binary required (set explicit absolute TIX_BIN)")
+    path = Path(candidate)
+    if not path.is_absolute():
+        raise Refused("TIX_BIN must be an explicit absolute path")
+    _trusted_parents(path)
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or not (info.st_mode & 0o111):
+        raise Refused("TIX_BIN must be a regular executable file")
+    if info.st_mode & 0o022:
+        raise Refused("TIX_BIN must not be group- or world-writable")
+    return str(path)
 
 
 def _encode(value):
@@ -181,28 +195,6 @@ def _reserve_marker(state_dir, name, payload_bytes):
         _fsync_dir(state_dir)
 
 
-def _statement_tool(repo_dir=None):
-    if repo_dir is not None:
-        candidate = Path(repo_dir) / STATEMENT_REL
-        if candidate.is_file():
-            return candidate
-    candidate = SCRIPT_DIR.parents[1] / STATEMENT_REL
-    if candidate.is_file():
-        return candidate
-    raise Refused("statement.py helper not found")
-
-
-def _bundle_script(repo_dir=None):
-    if repo_dir is not None:
-        candidate = Path(repo_dir) / BUNDLE_SCRIPT_REL
-        if candidate.is_file():
-            return candidate
-    candidate = SCRIPT_DIR / "bundle_codex_release.py"
-    if candidate.is_file():
-        return candidate
-    raise Refused("bundle_codex_release.py helper not found")
-
-
 def _validate_tag(tag):
     require(isinstance(tag, str) and RELEASE_TAG.fullmatch(tag) is not None)
 
@@ -217,10 +209,13 @@ def _validate_repo(repository, repository_id):
 
 
 def assert_publication_target(repository, repository_id, *, mode="shadow"):
-    """Block production targets whenever mode is not explicitly production."""
+    """Enforce positive production allowlist and block production targets in shadow mode."""
     _validate_repo(repository, repository_id)
     require(mode in ("shadow", "production"))
-    if mode != "production":
+    if mode == "production":
+        if repository.lower() not in PRODUCTION_REPOSITORIES or repository_id != PRODUCTION_REPOSITORY_ID:
+            raise Refused("production mode only allows epiphytic/tixology (id 1481722192)")
+    else:
         if repository.lower() in PRODUCTION_REPOSITORIES or repository_id == PRODUCTION_REPOSITORY_ID:
             raise Refused("production publication is forbidden in shadow mode")
 
@@ -270,7 +265,7 @@ def build_target(target, tag, repo_dir, out_dir, *, target_dir=None):
 
 
 def bundle_plugin(tag, commit, repo_dir, out_dir):
-    """Build deterministic tix-agent-turn.zip from the exact release commit."""
+    """Build deterministic tix-agent-turn.zip via native `tix ci release bundle-plugin`."""
     _validate_tag(tag)
     _validate_oid(commit)
     repo_dir = Path(repo_dir).resolve()
@@ -279,12 +274,18 @@ def bundle_plugin(tag, commit, repo_dir, out_dir):
     target = out_dir / "tix-agent-turn.zip"
     if target.exists() or target.is_symlink():
         raise Refused("refusing to overwrite existing plugin archive")
-    script = _bundle_script(repo_dir)
-    subprocess.run(
-        [sys.executable, "-B", str(script), tag, commit, str(target)],
-        cwd=repo_dir,
-        check=True,
+    proc = subprocess.run(
+        [
+            _tix_bin(), "ci", "release", "bundle-plugin",
+            "--tag", tag, "--commit", commit,
+            "--repo-dir", str(repo_dir), "--out-dir", str(out_dir),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
+    if proc.returncode != 0:
+        raise Refused("native bundle-plugin failed")
     return {"name": "tix-agent-turn.zip", "size": target.stat().st_size, "sha256": f"sha256:{_sha256_file(target)}"}
 
 
@@ -565,32 +566,25 @@ def export_public_statement(
     tag, commit, repository, assets_dir, pin_path, out_dir,
     archive_dir, issuer_path, key_path, *, repo_dir=None, withhold=False,
 ):
-    """Export canonical statement.json via statement.py and immediately verify as consumer."""
+    """Export canonical statement.json via native `tix ci release export-statement` and verify."""
+    del repo_dir
     _validate_tag(tag)
     _validate_oid(commit)
     require(REPO_RE.fullmatch(repository))
     if withhold:
         raise Refused("public export withheld by operator policy")
-    tool = _statement_tool(repo_dir)
+    tix = _tix_bin()
     export_cmd = [
-        sys.executable, "-I", "-B", str(tool),
-        "export", tag, commit, str(assets_dir), str(pin_path), str(out_dir),
-        "--repository", repository,
-        "--archive", str(archive_dir),
-        "--issuer", str(issuer_path),
-        "--key", str(key_path),
+        tix, "ci", "release", "export-statement",
+        "--tag", tag, "--commit", commit, "--repository", repository,
+        "--assets-dir", str(assets_dir), "--pin", str(pin_path),
+        "--out-dir", str(out_dir), "--archive-dir", str(archive_dir),
+        "--issuer", str(issuer_path), "--key", str(key_path),
     ]
     proc = subprocess.run(export_cmd, capture_output=True, text=True, timeout=120)
     if proc.returncode != 0:
         raise Refused("release statement export withheld")
-    verify_cmd = [
-        sys.executable, "-I", "-B", str(tool),
-        "verify", tag, commit, str(assets_dir), str(pin_path), str(out_dir),
-        "--repository", repository,
-    ]
-    vproc = subprocess.run(verify_cmd, capture_output=True, text=True, timeout=120)
-    if vproc.returncode != 0:
-        raise Refused("release statement consumer verification failed")
+    _verify_statement_dir(tag, commit, repository, assets_dir, pin_path, out_dir)
     statement_path = Path(out_dir) / STATEMENT_ASSET
     return {
         "statement_path": str(statement_path),
@@ -600,12 +594,13 @@ def export_public_statement(
 
 
 def _verify_statement_dir(tag, commit, repository, assets_dir, pin_path, statement_dir, *, repo_dir=None):
-    tool = _statement_tool(repo_dir)
+    del repo_dir
     proc = subprocess.run(
         [
-            sys.executable, "-I", "-B", str(tool),
-            "verify", tag, commit, str(assets_dir), str(pin_path), str(statement_dir),
-            "--repository", repository,
+            _tix_bin(), "ci", "release", "verify-statement",
+            "--tag", tag, "--commit", commit, "--repository", repository,
+            "--assets-dir", str(assets_dir), "--pin", str(pin_path),
+            "--statement-dir", str(statement_dir),
         ],
         capture_output=True,
         text=True,

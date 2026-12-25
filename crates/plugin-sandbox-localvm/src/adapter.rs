@@ -131,6 +131,33 @@ impl<H: Hypervisor> LocalVmSession<H> {
         params: &LocalVmWorkloadParams,
         hypervisor: H,
     ) -> Result<Self, PluginError> {
+        if cfg.profile == "release" {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "release_egress_allowlist_required",
+                "release profile LocalVmSession must use open_release_agent with an explicit egress allowlist",
+            ));
+        }
+        Self::open_inner(cfg, params, hypervisor)
+    }
+
+    /// Open a LocalVM session for the Isolated Release Agent, enforcing strict
+    /// network and mount allowlist isolation before creating the guest (AAF-04).
+    pub fn open_release_agent(
+        cfg: &LocalVmResolvedConfig,
+        params: &LocalVmWorkloadParams,
+        egress_allowlist: &[String],
+        hypervisor: H,
+    ) -> Result<Self, PluginError> {
+        validate_release_agent_localvm_isolation(params, egress_allowlist)?;
+        Self::open_inner(cfg, params, hypervisor)
+    }
+
+    fn open_inner(
+        cfg: &LocalVmResolvedConfig,
+        params: &LocalVmWorkloadParams,
+        hypervisor: H,
+    ) -> Result<Self, PluginError> {
         let def = build_localvm_definition(cfg, params)?;
         let image_digest = format!("sha256:{}", hex::encode(def.image_sha256));
         let inner = LocalVm::open(def, hypervisor).map_err(|_| {
@@ -679,6 +706,7 @@ pub struct LocalVmPlugin<B: LocalVmExecBackend> {
     exec_cache: BTreeMap<(String, String), (Vec<String>, ExecReceipt)>,
     unknown_execs: BTreeSet<(String, String)>,
     config_digest: String,
+    release_egress_allowlist: Vec<String>,
 }
 
 impl LocalVmPlugin<MockLocalVmExecBackend> {
@@ -717,7 +745,15 @@ impl<B: LocalVmExecBackend> LocalVmPlugin<B> {
             exec_cache: BTreeMap::new(),
             unknown_execs: BTreeSet::new(),
             config_digest,
+            release_egress_allowlist: Vec::new(),
         })
+    }
+
+    /// Attach an explicit origin-only egress allowlist required when preparing
+    /// guests under the `"release"` profile (AAF-04).
+    pub fn with_release_egress_allowlist(mut self, allowlist: Vec<String>) -> Self {
+        self.release_egress_allowlist = allowlist;
+        self
     }
 
     pub fn backend(&self) -> &B {
@@ -974,6 +1010,19 @@ impl<B: LocalVmExecBackend> SandboxPlugin for LocalVmPlugin<B> {
                 PluginErrorKind::InvalidConfig,
                 "invalid_image_digest",
                 "localvm image_digest must be a valid sha256:<64-hex> digest",
+            ));
+        }
+        if spec.profile == "release"
+            && (self.release_egress_allowlist.is_empty()
+                || !self
+                    .release_egress_allowlist
+                    .iter()
+                    .all(|o| tixology_config_core::validate::is_valid_release_egress_origin(o)))
+        {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_release_egress_allowlist",
+                "release-agent localvm prepare requires valid origin-only egress_allowlist entries",
             ));
         }
         if let Some(expected_img) = self.backend.expected_image_digest()
@@ -1344,5 +1393,223 @@ impl<B: LocalVmExecBackend> ConformanceHooks for LocalVmPlugin<B> {
 
     fn leaked_resources(&self) -> usize {
         self.handles.len() + self.uncertain_creates.len()
+    }
+}
+
+/// Validate a LocalVM workload definition for Isolated Release Agent execution (AAF-04).
+///
+/// Requires a non-empty validated origin-only egress allowlist, an isolated or
+/// disconnected guest network segment, and rejects mounts exposing sensitive
+/// host state (`.git`, `.ssh`, `.gnupg`, `.codex`, keychains, or shared worktrees).
+pub fn validate_release_agent_localvm_isolation(
+    params: &LocalVmWorkloadParams,
+    egress_allowlist: &[String],
+) -> Result<(), PluginError> {
+    if egress_allowlist.is_empty()
+        || !egress_allowlist
+            .iter()
+            .all(|o| tixology_config_core::validate::is_valid_release_egress_origin(o))
+    {
+        return Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_release_egress_allowlist",
+            "release-agent localvm requires valid origin-only egress_allowlist entries",
+        ));
+    }
+    match &params.network {
+        Network::Disconnected => {}
+        Network::Isolated { segment } => {
+            if segment.trim().is_empty() {
+                return Err(PluginError::new(
+                    PluginErrorKind::InvalidConfig,
+                    "invalid_release_network",
+                    "release-agent localvm isolated segment name must not be empty",
+                ));
+            }
+        }
+        Network::TrustedNat => {
+            return Err(PluginError::new(
+                PluginErrorKind::PermissionDenied,
+                "unisolated_release_network",
+                "release-agent localvm must use Disconnected or Isolated network, not TrustedNat",
+            ));
+        }
+    }
+    const RELEASE_MOUNT_PREFIX: &str = "/mnt/tix/release-inputs/";
+    const FORBIDDEN_MOUNT_TOKENS: &[&str] = &[
+        ".aws",
+        ".config",
+        ".netrc",
+        "docker.sock",
+        ".git",
+        ".ssh",
+        ".gnupg",
+        ".codex",
+        ".kube",
+        ".npmrc",
+        "keychain",
+        "worktree",
+        "build-pool",
+        "credentials",
+    ];
+    for mount in &params.mounts {
+        if mount.sha256 == [0u8; 32] {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_release_mount_digest",
+                "release-agent localvm mount requires a non-zero sha256 pin",
+            ));
+        }
+        let src_raw = mount.source.as_str();
+        let tgt_raw = mount.target.as_str();
+        let invalid_chars = |s: &str| {
+            s.is_empty()
+                || s.contains('\0')
+                || s.chars().any(|c| c.is_control() || c.is_whitespace())
+        };
+        if invalid_chars(src_raw) || invalid_chars(tgt_raw) {
+            return Err(PluginError::new(
+                PluginErrorKind::PermissionDenied,
+                "forbidden_release_mount",
+                "release-agent localvm mount path is empty or contains invalid characters",
+            ));
+        }
+        let Some(rel_target) = tgt_raw.strip_prefix(RELEASE_MOUNT_PREFIX) else {
+            return Err(PluginError::new(
+                PluginErrorKind::PermissionDenied,
+                "forbidden_release_mount",
+                "release-agent localvm mount target must be under /mnt/tix/release-inputs/",
+            ));
+        };
+        if rel_target.is_empty()
+            || rel_target.contains("//")
+            || rel_target.ends_with('/')
+            || src_raw.contains("..")
+            || tgt_raw.contains("..")
+            || src_raw
+                .split('/')
+                .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
+            || rel_target
+                .split('/')
+                .any(|seg| seg.is_empty() || seg == "." || seg == ".." || seg.starts_with('.'))
+        {
+            return Err(PluginError::new(
+                PluginErrorKind::PermissionDenied,
+                "forbidden_release_mount",
+                "release-agent localvm mount must not use traversal, dotfiles, or empty segments",
+            ));
+        }
+        let src = src_raw.to_ascii_lowercase();
+        let tgt = tgt_raw.to_ascii_lowercase();
+        if FORBIDDEN_MOUNT_TOKENS
+            .iter()
+            .any(|tok| src.contains(tok) || tgt.contains(tok))
+        {
+            return Err(PluginError::new(
+                PluginErrorKind::PermissionDenied,
+                "forbidden_release_mount",
+                "release-agent localvm mount must not expose host VCS, credential, or builder directories",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod release_agent_tests {
+    use super::*;
+
+    fn sample_params(network: Network, mounts: Vec<Mount>) -> LocalVmWorkloadParams {
+        LocalVmWorkloadParams {
+            host: "release-host-1".into(),
+            image: PathBuf::from("/var/lib/tix/release.img"),
+            image_sha256: [0x11; 32],
+            export_root: None,
+            mounts,
+            network,
+            disk_mib: 4096,
+            memory_mib: 2048,
+            vcpus: 2,
+            capabilities: BTreeSet::new(),
+            cost: 1,
+            max_cost: 10,
+            max_concurrency: 1,
+            provision_until_ms: 10_000,
+            guest_expiry_ms: 20_000,
+        }
+    }
+
+    #[test]
+    fn release_agent_localvm_isolation_enforces_network_and_mount_hygiene() {
+        let allow = vec!["https://api.github.com".to_owned()];
+        let isolated = sample_params(
+            Network::Isolated {
+                segment: "tix-release-egress".into(),
+            },
+            vec![Mount {
+                source: "release-manifest.json".into(),
+                target: "/mnt/tix/release-inputs/release-manifest.json".into(),
+                sha256: [0x22; 32],
+            }],
+        );
+        assert!(validate_release_agent_localvm_isolation(&isolated, &allow).is_ok());
+
+        let disc = sample_params(Network::Disconnected, vec![]);
+        assert!(validate_release_agent_localvm_isolation(&disc, &allow).is_ok());
+
+        let nat = sample_params(Network::TrustedNat, vec![]);
+        assert!(validate_release_agent_localvm_isolation(&nat, &allow).is_err());
+
+        for bad_src in [
+            ".ssh-config",
+            ".aws",
+            ".config",
+            ".netrc",
+            "docker.sock",
+            ".kube",
+            ".npmrc",
+            "credentials.json",
+            "builder-worktree.tar",
+            "id.keychain",
+            "repo.git",
+            "../escape",
+            ".hidden",
+        ] {
+            let bad = sample_params(
+                Network::Disconnected,
+                vec![Mount {
+                    source: bad_src.into(),
+                    target: "/mnt/tix/release-inputs/in".into(),
+                    sha256: [0x33; 32],
+                }],
+            );
+            assert!(
+                validate_release_agent_localvm_isolation(&bad, &allow).is_err(),
+                "expected rejection for mount source {bad_src}"
+            );
+        }
+
+        // Reject targets outside the strict allowlist prefix and zero sha256 pins.
+        let outside = sample_params(
+            Network::Disconnected,
+            vec![Mount {
+                source: "release-manifest.json".into(),
+                target: "/mnt/tix/release-manifest.json".into(),
+                sha256: [0x22; 32],
+            }],
+        );
+        assert!(validate_release_agent_localvm_isolation(&outside, &allow).is_err());
+
+        let zero_pin = sample_params(
+            Network::Disconnected,
+            vec![Mount {
+                source: "release-manifest.json".into(),
+                target: "/mnt/tix/release-inputs/release-manifest.json".into(),
+                sha256: [0u8; 32],
+            }],
+        );
+        assert!(validate_release_agent_localvm_isolation(&zero_pin, &allow).is_err());
+
+        assert!(validate_release_agent_localvm_isolation(&disc, &[]).is_err());
     }
 }

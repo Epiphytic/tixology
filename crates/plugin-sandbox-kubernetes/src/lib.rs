@@ -14,6 +14,7 @@ pub use adapter::{
     KubernetesExecOutput, KubernetesPlugin, KubernetesPodExec, KubernetesSandboxBackend,
     KubernetesSession, KubernetesSessionBackend, KubernetesWorkloadParams,
     MockKubernetesSandboxBackend, build_kubernetes_definition,
+    build_release_agent_network_policy_spec,
 };
 pub use config::{KubernetesResolvedConfig, resolve_kubernetes_config};
 

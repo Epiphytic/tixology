@@ -64,7 +64,7 @@ fn full_repository_conversion_matches_convert_py_counts_digest_and_waves() {
     assert_eq!(plan["missing"].as_array().unwrap().len(), 33);
     assert_eq!(
         plan["source"],
-        "4fd9a8ea6c6b1975e61440b1dfe70eaab9cd0c2ceb563722413152bd0f92dded"
+        "97562f03e3f0bd0bc9e88f675a3a92aa82d275a684220144a42bb589312273ad"
     );
     assert_eq!(
         plan["waves"],

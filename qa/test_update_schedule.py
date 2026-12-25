@@ -77,7 +77,7 @@ class Schedule(unittest.TestCase):
         git("config", "user.email", "test@example.invalid")
         git("config", "user.name", "Fixture")
         git("config", "commit.gpgsign", "false")
-        for name in (".github/scripts/bundle_codex_release.py", ".github/scripts/stage_codex_release.py",
+        for name in (".github/scripts/stage_codex_release.py",
                      "integrations/agent-turn/plugin.json", "integrations/agent-turn/hooks/hooks.json"):
             (repo / name).parent.mkdir(parents=True, exist_ok=True)
             (repo / name).write_bytes((fixture.ROOT / name).read_bytes())
@@ -91,7 +91,44 @@ test "$*" = 'build --locked --release --manifest-path crates/cli/Cargo.toml --bi
 test "$(cat crates/cli/Cargo.toml)" = fixture
 mkdir -p "$CARGO_TARGET_DIR/release"
 echo build >> "$HOME/builds"
-printf '#!/bin/sh\\necho "tix %s"\\n' "$TIX_RELEASE_VERSION" > "$CARGO_TARGET_DIR/release/tix"
+cat > "$CARGO_TARGET_DIR/release/tix" <<'BIN'
+#!/usr/bin/env python3
+import hashlib, json, subprocess, sys
+from pathlib import Path
+from zipfile import ZipFile, ZipInfo
+if sys.argv[1:] == ["--version"]:
+    print("tix __VER__")
+elif sys.argv[1:4] == ["ci", "release", "bundle-plugin"]:
+    tag = sys.argv[sys.argv.index("--tag") + 1]
+    commit = sys.argv[sys.argv.index("--commit") + 1]
+    repo = Path(sys.argv[sys.argv.index("--repo-dir") + 1])
+    out = Path(sys.argv[sys.argv.index("--out-dir") + 1])
+    out.mkdir(parents=True, exist_ok=True)
+    files = {}
+    for entry in subprocess.check_output(["git", "-C", str(repo), "ls-tree", "-rz", commit, "--", "integrations/agent-turn/"]).split(b"\\0"):
+        if not entry:
+            continue
+        meta, src = entry.decode().split("\\t", 1)
+        mode, kind, blob = meta.split()
+        files[src.removeprefix("integrations/agent-turn/")] = (subprocess.check_output(["git", "-C", str(repo), "cat-file", "blob", blob]), int(mode[3:], 8))
+    plugin = json.loads(files["plugin.json"][0])
+    manifest = {"format": 1, "tag": tag, "commit": commit, "plugin_version": plugin["version"],
+                "codex_versions": ["0.177.1", "0.177.4", "0.178.0", "0.179.0"],
+                "files": {k: {"sha256": hashlib.sha256(v).hexdigest(), "mode": m} for k, (v, m) in files.items()}}
+    with ZipFile(out / "tix-agent-turn.zip", "x") as zf:
+        zf.writestr(ZipInfo("manifest.json"), (json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\\n").encode())
+        zf.writestr(ZipInfo("stage.py"), subprocess.check_output(["git", "-C", str(repo), "show", f"{commit}:.github/scripts/stage_codex_release.py"]))
+        for k, (v, _) in sorted(files.items()):
+            zf.writestr(ZipInfo("plugin/" + k), v)
+else:
+    sys.exit(2)
+BIN
+python3 - "$CARGO_TARGET_DIR/release/tix" "$TIX_RELEASE_VERSION" <<'PATCH'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+p.write_text(p.read_text().replace("__VER__", sys.argv[2]))
+PATCH
 chmod +x "$CARGO_TARGET_DIR/release/tix"
 """)
         cargo.chmod(0o700)

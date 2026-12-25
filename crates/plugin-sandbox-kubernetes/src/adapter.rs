@@ -246,6 +246,20 @@ pub trait KubernetesSandboxBackend {
     fn expected_namespace(&self) -> Option<&str> {
         None
     }
+    /// Apply the required `networking.k8s.io/v1` `NetworkPolicy` before
+    /// creating a release-agent pod. Defaults to fail-closed refusal so
+    /// backends without NetworkPolicy enforcement cannot silently skip it.
+    fn apply_network_policy(
+        &mut self,
+        _namespace: &str,
+        _policy: &Value,
+    ) -> Result<(), PluginError> {
+        Err(PluginError::new(
+            PluginErrorKind::Lifecycle,
+            "network_policy_enforcement_unavailable",
+            "kubernetes backend does not support NetworkPolicy enforcement for release profile",
+        ))
+    }
     fn create_pod(
         &mut self,
         operation_id: &str,
@@ -587,6 +601,10 @@ pub struct MockKubernetesSandboxBackend {
     pub deleted: Vec<String>,
     pub exec_timeouts: Vec<u32>,
     pub exec_calls: Vec<(String, String, Vec<String>)>,
+    pub support_network_policy: bool,
+    pub fail_network_policy: bool,
+    pub applied_policies: Vec<(String, Value)>,
+    pub event_log: Vec<String>,
 }
 
 impl MockKubernetesSandboxBackend {
@@ -596,12 +614,34 @@ impl MockKubernetesSandboxBackend {
 }
 
 impl KubernetesSandboxBackend for MockKubernetesSandboxBackend {
+    fn apply_network_policy(&mut self, namespace: &str, policy: &Value) -> Result<(), PluginError> {
+        if !self.support_network_policy {
+            return Err(PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "network_policy_enforcement_unavailable",
+                "mock backend configured without NetworkPolicy enforcement",
+            ));
+        }
+        if self.fail_network_policy {
+            return Err(PluginError::new(
+                PluginErrorKind::Lifecycle,
+                "network_policy_apply_failed",
+                "mock backend failed applying NetworkPolicy",
+            ));
+        }
+        self.event_log.push("apply_network_policy".into());
+        self.applied_policies
+            .push((namespace.to_owned(), policy.clone()));
+        Ok(())
+    }
+
     fn create_pod(
         &mut self,
         operation_id: &str,
         namespace: &str,
         image_digest: &str,
     ) -> Result<String, PluginError> {
+        self.event_log.push("create_pod".into());
         let uid = hex::encode(
             Sha256::new()
                 .chain_update(operation_id.as_bytes())
@@ -681,6 +721,7 @@ pub struct KubernetesPlugin<B: KubernetesSandboxBackend> {
     exec_cache: BTreeMap<(String, String), (Vec<String>, ExecReceipt)>,
     unknown_execs: BTreeSet<(String, String)>,
     config_digest: String,
+    release_egress_allowlist: Vec<String>,
 }
 
 impl KubernetesPlugin<MockKubernetesSandboxBackend> {
@@ -719,7 +760,15 @@ impl<B: KubernetesSandboxBackend> KubernetesPlugin<B> {
             exec_cache: BTreeMap::new(),
             unknown_execs: BTreeSet::new(),
             config_digest,
+            release_egress_allowlist: Vec::new(),
         })
+    }
+
+    /// Attach an explicit origin-only egress allowlist required when preparing
+    /// pods under the `"release"` profile (AAF-04).
+    pub fn with_release_egress_allowlist(mut self, allowlist: Vec<String>) -> Self {
+        self.release_egress_allowlist = allowlist;
+        self
     }
 
     pub fn backend(&self) -> &B {
@@ -1000,6 +1049,14 @@ impl<B: KubernetesSandboxBackend> SandboxPlugin for KubernetesPlugin<B> {
                 "kubernetes image_digest must be a valid sha256:<64-hex> digest",
             ));
         }
+        let release_network_policy = if spec.profile == "release" {
+            Some(build_release_agent_network_policy_spec(
+                &approved.namespace,
+                &self.release_egress_allowlist,
+            )?)
+        } else {
+            None
+        };
         if let Some(expected_ns) = self.backend.expected_namespace()
             && approved.namespace != expected_ns
         {
@@ -1103,6 +1160,11 @@ impl<B: KubernetesSandboxBackend> SandboxPlugin for KubernetesPlugin<B> {
                     ));
                 }
             }
+        }
+
+        if let Some(policy) = &release_network_policy {
+            self.backend
+                .apply_network_policy(&approved.namespace, policy)?;
         }
 
         let pod_uid = match self.backend.create_pod(
@@ -1307,5 +1369,261 @@ impl<B: KubernetesSandboxBackend> ConformanceHooks for KubernetesPlugin<B> {
 
     fn leaked_resources(&self) -> usize {
         self.handles.len() + self.uncertain_creates.len()
+    }
+}
+
+/// Build a deterministic `networking.k8s.io/v1` `NetworkPolicy` manifest for
+/// an Isolated Release Agent namespace (AAF-04).
+///
+/// Rejects shared namespaces (`default`, `kube-system`, `tix-workers`) and
+/// requires valid origin-only `egress_allowlist` entries. Denies all ingress
+/// and permits only DNS egress plus annotated allowlisted origins.
+pub fn build_release_agent_network_policy_spec(
+    namespace: &str,
+    egress_allowlist: &[String],
+) -> Result<Value, PluginError> {
+    if !tixology_config_core::validate::is_valid_k8s_namespace(namespace) {
+        return Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_kubernetes_namespace",
+            "release-agent kubernetes namespace is invalid",
+        ));
+    }
+    if matches!(namespace, "default" | "kube-system" | "tix-workers") {
+        return Err(PluginError::new(
+            PluginErrorKind::PermissionDenied,
+            "shared_release_namespace_forbidden",
+            "release-agent must run in a dedicated namespace, not default, kube-system, or tix-workers",
+        ));
+    }
+    if egress_allowlist.is_empty()
+        || !egress_allowlist
+            .iter()
+            .all(|o| tixology_config_core::validate::is_valid_release_egress_origin(o))
+    {
+        return Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_release_egress_allowlist",
+            "release-agent kubernetes NetworkPolicy requires valid origin-only egress_allowlist entries",
+        ));
+    }
+    let mut sorted_origins: Vec<String> = egress_allowlist.to_vec();
+    sorted_origins.sort();
+    sorted_origins.dedup();
+    Ok(serde_json::json!({
+        "apiVersion": "networking.k8s.io/v1",
+        "kind": "NetworkPolicy",
+        "metadata": {
+            "name": "tix-release-agent-egress",
+            "namespace": namespace,
+            "annotations": {
+                "tixology.org/egress-allowlist": serde_json::to_string(&sorted_origins)
+                    .unwrap_or_else(|_| "[]".into()),
+            },
+        },
+        "spec": {
+            "podSelector": {
+                "matchLabels": {
+                    "tixology.org/role": "release-agent",
+                },
+            },
+            "policyTypes": ["Ingress", "Egress"],
+            "ingress": [],
+            "egress": [
+                {
+                    "to": [
+                        {
+                            "namespaceSelector": {
+                                "matchLabels": {
+                                    "kubernetes.io/metadata.name": "kube-system",
+                                },
+                            },
+                            "podSelector": {
+                                "matchLabels": {
+                                    "k8s-app": "kube-dns",
+                                },
+                            },
+                        },
+                    ],
+                    "ports": [
+                        { "protocol": "UDP", "port": 53 },
+                        { "protocol": "TCP", "port": 53 },
+                    ],
+                },
+                {
+                    "to": [
+                        {
+                            "podSelector": {
+                                "matchLabels": {
+                                    "tixology.org/role": "release-egress-proxy",
+                                },
+                            },
+                        },
+                    ],
+                    "ports": [
+                        { "protocol": "TCP", "port": 3128 },
+                    ],
+                },
+            ],
+        },
+    }))
+}
+
+#[cfg(test)]
+mod release_agent_tests {
+    use super::*;
+
+    #[test]
+    fn release_agent_k8s_network_policy_rejects_shared_namespaces_and_bad_egress() {
+        let allow = vec![
+            "https://uploads.github.com".to_owned(),
+            "https://api.github.com".to_owned(),
+        ];
+        let policy = build_release_agent_network_policy_spec("tix-release", &allow)
+            .expect("dedicated namespace policy must succeed");
+        assert_eq!(policy["kind"], "NetworkPolicy");
+        assert_eq!(policy["metadata"]["namespace"], "tix-release");
+        assert_eq!(policy["spec"]["ingress"], serde_json::json!([]));
+        assert_eq!(
+            policy["spec"]["policyTypes"],
+            serde_json::json!(["Ingress", "Egress"])
+        );
+        let ann = policy["metadata"]["annotations"]["tixology.org/egress-allowlist"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            ann,
+            r#"["https://api.github.com","https://uploads.github.com"]"#
+        );
+        let egress = policy["spec"]["egress"].as_array().unwrap();
+        assert_eq!(egress.len(), 2);
+        assert_eq!(
+            egress[0]["to"][0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"],
+            "kube-system"
+        );
+        assert_eq!(
+            egress[0]["to"][0]["podSelector"]["matchLabels"]["k8s-app"],
+            "kube-dns"
+        );
+        assert_eq!(
+            egress[1]["to"][0]["podSelector"]["matchLabels"]["tixology.org/role"],
+            "release-egress-proxy"
+        );
+        assert_eq!(egress[1]["ports"][0]["protocol"], "TCP");
+        assert_eq!(egress[1]["ports"][0]["port"], 3128);
+
+        for shared in ["default", "kube-system", "tix-workers"] {
+            assert!(
+                build_release_agent_network_policy_spec(shared, &allow).is_err(),
+                "shared namespace {shared} must be rejected"
+            );
+        }
+        assert!(build_release_agent_network_policy_spec("tix-release", &[]).is_err());
+        assert!(
+            build_release_agent_network_policy_spec(
+                "tix-release",
+                &["https://api.github.com/extra".into()],
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn kubernetes_prepare_enforces_release_policy_when_profile_is_release() {
+        let cfg = KubernetesResolvedConfig {
+            namespace: "default".into(),
+            context: None,
+            profile: Some("release".into()),
+        };
+        let mut plugin = KubernetesPlugin::with_mock_backend(cfg.clone())
+            .unwrap()
+            .with_release_egress_allowlist(vec!["https://api.github.com".into()]);
+        let manifest = crate::manifest();
+        let pcfg = cfg.to_plugin_config(1, manifest.permissions.clone());
+        plugin
+            .preflight(&PreflightContext {
+                plugin_id: manifest.id.clone(),
+                config: pcfg,
+                expected_revision: 1,
+                available_secrets: BTreeSet::new(),
+                granted_permissions: manifest.permissions.clone(),
+                platform: tixology_plugin_sdk::PluginPlatform::Linux,
+            })
+            .unwrap();
+        let err = plugin
+            .prepare(&SandboxSpec {
+                operation_id: "op-rel-1".into(),
+                profile: "release".into(),
+                image_digest: format!("sha256:{}", "a".repeat(64)),
+                revision: 1,
+                workspace_path: "/tmp/work".into(),
+                requested_permissions: manifest.permissions,
+                secret_refs: Vec::new(),
+            })
+            .unwrap_err();
+        assert_eq!(err.code, "shared_release_namespace_forbidden");
+    }
+
+    #[test]
+    fn kubernetes_prepare_applies_network_policy_before_pod_creation_and_fails_closed() {
+        let cfg = KubernetesResolvedConfig {
+            namespace: "tix-release".into(),
+            context: None,
+            profile: Some("release".into()),
+        };
+        let manifest = crate::manifest();
+        let make_plugin = |support: bool, fail: bool| {
+            let backend = MockKubernetesSandboxBackend {
+                support_network_policy: support,
+                fail_network_policy: fail,
+                ..Default::default()
+            };
+            let plugin = KubernetesPlugin::new(cfg.clone(), backend)
+                .unwrap()
+                .with_release_egress_allowlist(vec!["https://api.github.com".into()]);
+            let pcfg = cfg.to_plugin_config(1, manifest.permissions.clone());
+            plugin
+                .preflight(&PreflightContext {
+                    plugin_id: manifest.id.clone(),
+                    config: pcfg,
+                    expected_revision: 1,
+                    available_secrets: BTreeSet::new(),
+                    granted_permissions: manifest.permissions.clone(),
+                    platform: tixology_plugin_sdk::PluginPlatform::Linux,
+                })
+                .unwrap();
+            plugin
+        };
+        let spec = SandboxSpec {
+            operation_id: "op-rel-np-1".into(),
+            profile: "release".into(),
+            image_digest: format!("sha256:{}", "a".repeat(64)),
+            revision: 1,
+            workspace_path: "/tmp/work".into(),
+            requested_permissions: manifest.permissions.clone(),
+            secret_refs: Vec::new(),
+        };
+
+        // Unsupported backend refuses before creating any pod.
+        let mut unsupported = make_plugin(false, false);
+        let err = unsupported.prepare(&spec).unwrap_err();
+        assert_eq!(err.code, "network_policy_enforcement_unavailable");
+        assert_eq!(unsupported.backend().active_count(), 0);
+
+        // Failing apply refuses before creating any pod.
+        let mut failing = make_plugin(true, true);
+        let err = failing.prepare(&spec).unwrap_err();
+        assert_eq!(err.code, "network_policy_apply_failed");
+        assert_eq!(failing.backend().active_count(), 0);
+
+        // Compliant backend applies NetworkPolicy strictly before create_pod.
+        let mut compliant = make_plugin(true, false);
+        let _handle = compliant.prepare(&spec).unwrap();
+        assert_eq!(compliant.backend().active_count(), 1);
+        assert_eq!(compliant.backend().applied_policies.len(), 1);
+        assert_eq!(
+            compliant.backend().event_log,
+            vec!["apply_network_policy", "create_pod"]
+        );
     }
 }

@@ -373,6 +373,80 @@
               "pattern": "^(https://[^\\s@?#/]+(?:/[^\\s?#]*)?|http://(127\\.0\\.0\\.1|\\[::1\\]|localhost)(?::[1-9][0-9]{0,4})?(?:/[^\\s?#]*)?|unix:///[^\\s@?#]+)$"
             }
           }
+        },
+        "release_agent": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "placement",
+            "network_isolation_mode",
+            "signer_ref",
+            "tag_key_ref"
+          ],
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "placement": { "$ref": "#/$defs/placementTarget", "default": "localvm" },
+            "network_isolation_mode": {
+              "type": "string",
+              "enum": [
+                "dedicated-host",
+                "devcontainer-egress-fence",
+                "localvm-isolated",
+                "kubernetes-network-policy"
+              ],
+              "default": "localvm-isolated"
+            },
+            "signer_ref": { "$ref": "#/$defs/secretRef", "default": "secret://roles/release-agent" },
+            "tag_key_ref": { "$ref": "#/$defs/secretRef", "default": "secret://roles/release-agent/tag-signing" },
+            "release_mode": {
+              "type": "string",
+              "enum": ["shadow", "production"],
+              "default": "shadow"
+            },
+            "repository": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*$",
+              "default": "shadow/tixology-rehearsal"
+            },
+            "repository_id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9223372036854775807,
+              "default": 1
+            },
+            "max_slots": { "type": "integer", "minimum": 1, "maximum": 64 },
+            "max_retries": { "type": "integer", "minimum": 1, "maximum": 16, "default": 3 },
+            "base_branch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^(?!/)(?!.*//)(?!.*\\.\\.)(?!.*@\\{)(?!.*\\.lock(?:/|$))(?!HEAD$)(?!@$)(?![.-])(?!.*/[.-])[^\\s~^:?*\\\\\\[]+(?<![/.])$",
+              "default": "origin/main"
+            },
+            "egress_allowlist": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 16,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 8,
+                "maxLength": 256,
+                "pattern": "^(https://[^\\s@?#/]+|http://(127\\.0\\.0\\.1|\\[::1\\]|localhost)(?::[1-9][0-9]{0,4})?)$"
+              },
+              "default": [
+                "https://api.github.com",
+                "https://uploads.github.com",
+                "https://github.com",
+                "https://tix.dev.epiphytic.org"
+              ]
+            },
+            "verify_local_cli_install": { "type": "boolean", "default": true },
+            "allow_production_deploy": { "type": "boolean", "default": false }
+          }
         }
       }
     },

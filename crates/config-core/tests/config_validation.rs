@@ -1334,7 +1334,7 @@ merge_strategy = "fast-forward"
 fn schema_json_defaults_listener_enabled_to_false_for_review_fix_and_detached_integrator() {
     let raw = include_str!("../../../schemas/central-config/v1/schema.json");
     let schema: serde_json::Value = serde_json::from_str(raw).expect("valid schema.json");
-    for listener in ["review_fix", "detached_integrator"] {
+    for listener in ["review_fix", "detached_integrator", "release_agent"] {
         let default = &schema["properties"]["listeners"]["properties"][listener]["properties"]["enabled"]
             ["default"];
         assert_eq!(
@@ -1343,4 +1343,155 @@ fn schema_json_defaults_listener_enabled_to_false_for_review_fix_and_detached_in
             "listeners.{listener}.enabled schema default must be false to match Rust defaults"
         );
     }
+}
+
+#[test]
+fn validates_release_agent_listener_isolation_separation_and_allowlist() {
+    let valid_toml = r#"
+schema_version = 1
+[listeners.release_agent]
+enabled = true
+placement = "localvm"
+network_isolation_mode = "localvm-isolated"
+signer_ref = "secret://roles/release-agent"
+tag_key_ref = "secret://roles/release-agent/tag-signing"
+release_mode = "production"
+repository = "epiphytic/tixology"
+repository_id = 1481722192
+max_slots = 1
+max_retries = 3
+base_branch = "origin/main"
+egress_allowlist = ["https://api.github.com", "https://uploads.github.com"]
+verify_local_cli_install = true
+allow_production_deploy = false
+"#;
+    let resolved = resolve_central_config(Some(valid_toml), None, &CliOverrides::default())
+        .expect("valid release_agent config must succeed");
+    assert!(resolved.config.listeners.release_agent.unwrap().enabled);
+    assert!(!tixology_config_core::ReleaseAgentListenerConfig::default().enabled);
+
+    // S8: Minimal [listeners.release_agent] omitting mode/repo/id must default to valid shadow config.
+    let minimal_toml = r#"
+schema_version = 1
+[listeners.release_agent]
+enabled = false
+placement = "localvm"
+network_isolation_mode = "localvm-isolated"
+signer_ref = "secret://roles/release-agent"
+tag_key_ref = "secret://roles/release-agent/tag-signing"
+"#;
+    let minimal = resolve_central_config(Some(minimal_toml), None, &CliOverrides::default())
+        .expect("minimal release_agent config must default to valid shadow mode");
+    let ra_min = minimal.config.listeners.release_agent.unwrap();
+    assert_eq!(ra_min.release_mode, "shadow");
+    assert_eq!(ra_min.repository, "shadow/tixology-rehearsal");
+    assert_eq!(ra_min.repository_id, 1);
+    assert!(!ra_min.enabled);
+
+    // Incompatible placement/isolation mode must fail.
+    let bad_iso = valid_toml.replace("localvm-isolated", "kubernetes-network-policy");
+    let err = resolve_central_config(Some(&bad_iso), None, &CliOverrides::default())
+        .expect_err("incompatible isolation mode must fail");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "incompatible_release_isolation")
+    );
+
+    // Reusing another role signer must fail.
+    for bad_sr in [
+        "secret://roles/builder/slot-1",
+        "secret://roles/reviewer",
+        "secret://roles/review-fixer",
+        "secret://roles/detached-integrator",
+        "secret://roles/fleet-orchestrator",
+        "secret://roles/agent-doctor",
+    ] {
+        let toml = valid_toml.replace("secret://roles/release-agent\"", &format!("{bad_sr}\""));
+        let err = resolve_central_config(Some(&toml), None, &CliOverrides::default())
+            .expect_err("reused role signer_ref must fail");
+        assert!(
+            err.diagnostics.iter().any(|d| {
+                d.code == "duplicate_listener_signer_ref"
+                    || d.code == "forbidden_listener_signer_ref"
+            }),
+            "unexpected diagnostics for {bad_sr}: {:?}",
+            err.diagnostics
+        );
+    }
+
+    // Tag key colliding with signer_ref must fail.
+    let dup_tag = valid_toml.replace(
+        "secret://roles/release-agent/tag-signing",
+        "secret://roles/release-agent",
+    );
+    let err = resolve_central_config(Some(&dup_tag), None, &CliOverrides::default())
+        .expect_err("tag key equal to signer_ref must fail");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "duplicate_listener_signer_ref")
+    );
+
+    // Production allowlist rejects arbitrary repo or ID.
+    let bad_prod_repo = valid_toml.replace("epiphytic/tixology", "evil/tixology");
+    let err = resolve_central_config(Some(&bad_prod_repo), None, &CliOverrides::default())
+        .expect_err("production mode must reject non-official repository");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "invalid_production_release_target")
+    );
+
+    let bad_prod_id = valid_toml.replace("1481722192", "999");
+    let err = resolve_central_config(Some(&bad_prod_id), None, &CliOverrides::default())
+        .expect_err("production mode must reject non-official repository_id");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "invalid_production_release_target")
+    );
+
+    // Shadow mode rejects official production repository.
+    let bad_shadow =
+        valid_toml.replace("release_mode = \"production\"", "release_mode = \"shadow\"");
+    let err = resolve_central_config(Some(&bad_shadow), None, &CliOverrides::default())
+        .expect_err("shadow mode must reject official production repository");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "forbidden_shadow_production_target")
+    );
+
+    // Private/pathful egress origin rejected.
+    for bad_origin in [
+        "https://169.254.169.254",
+        "https://api.github.com/repos",
+        "http://api.github.com",
+        "https://user:pass@api.github.com",
+    ] {
+        let toml = valid_toml.replace("https://api.github.com", bad_origin);
+        let err = resolve_central_config(Some(&toml), None, &CliOverrides::default())
+            .expect_err("invalid egress origin must fail");
+        assert!(
+            err.diagnostics
+                .iter()
+                .any(|d| d.code == "invalid_release_egress_origin"),
+            "expected invalid_release_egress_origin for {bad_origin}, got {:?}",
+            err.diagnostics
+        );
+    }
+
+    // allow_production_deploy = true must be forbidden.
+    let prod_deploy = valid_toml.replace(
+        "allow_production_deploy = false",
+        "allow_production_deploy = true",
+    );
+    let err = resolve_central_config(Some(&prod_deploy), None, &CliOverrides::default())
+        .expect_err("allow_production_deploy must fail");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "production_deploy_forbidden")
+    );
 }

@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Build the deterministic platform-independent asset from the release Git tree."""
+"""DEPRECATED 1-release compatibility shim for legacy local auto-updaters (AAF-04).
+
+New workflows and setup.sh invoke native `tix ci release bundle-plugin`.
+This file is retained for one release cycle so existing v1.51.0 local
+auto-updater copies of setup.sh can complete their upgrade cleanly.
+"""
 
 import argparse
 import json

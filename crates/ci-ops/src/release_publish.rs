@@ -8,7 +8,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-    path::{Path, PathBuf},
+    path::Path,
     time::Duration,
 };
 
@@ -24,7 +24,6 @@ use crate::{
         now_unix_secs, parse_unique_json, python_compact_ascii_json, run_with_deadline, sha256_hex,
     },
     release::parse_release_tag,
-    release_prepare::default_repo_root,
 };
 
 pub const PRODUCTION_REPOSITORY: &str = "epiphytic/tixology";
@@ -57,9 +56,6 @@ pub const APPLE_MARKER: &str = "<!-- tixology-apple-attachment-v1 -->";
 pub const INTENT_MARKER: &str = "tixology-release-intent-v1";
 pub const MAX_ASSET_BYTES: u64 = 256 * 1024 * 1024;
 pub const MAX_JSON_BYTES: usize = 4 * 1024 * 1024;
-
-const STATEMENT_REL: &str = ".devcontainer/tix-ci/release/statement.py";
-const BUNDLE_SCRIPT_REL: &str = ".github/scripts/bundle_codex_release.py";
 
 /// Trait abstracting GitHub Releases REST API calls (implemented via `ureq` in CLI).
 pub trait ReleaseGithubClient {
@@ -110,13 +106,6 @@ pub struct VerifyReleaseParams<'a> {
     pub expected_publisher_login: &'a str,
     pub tix_archive_dir: Option<&'a Path>,
     pub repo_dir: Option<&'a Path>,
-}
-
-fn python_bin() -> String {
-    std::env::var("TIX_PYTHON")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "python3".to_owned())
 }
 
 fn encode_ascii(value: &Value) -> CiResult<Vec<u8>> {
@@ -290,15 +279,23 @@ fn validate_repo(repository: &str, repository_id: i64) -> CiResult<()> {
     Ok(())
 }
 
-/// Block production targets whenever `mode` is not explicitly `"production"`.
+/// Enforce shadow isolation AND positive official-repository allowlist in production mode (AAF-04).
 pub fn assert_publication_target(repository: &str, repository_id: i64, mode: &str) -> CiResult<()> {
     validate_repo(repository, repository_id)?;
     if !matches!(mode, "shadow" | "production") {
         return Err(CiOpsError::new("refused", "invalid publication mode"));
     }
-    if mode != "production"
-        && (repository.eq_ignore_ascii_case(PRODUCTION_REPOSITORY)
-            || repository_id == PRODUCTION_REPOSITORY_ID)
+    if mode == "production" {
+        if !repository.eq_ignore_ascii_case(PRODUCTION_REPOSITORY)
+            || repository_id != PRODUCTION_REPOSITORY_ID
+        {
+            return Err(CiOpsError::new(
+                "refused",
+                "production publication is restricted to epiphytic/tixology (id 1481722192)",
+            ));
+        }
+    } else if repository.eq_ignore_ascii_case(PRODUCTION_REPOSITORY)
+        || repository_id == PRODUCTION_REPOSITORY_ID
     {
         return Err(CiOpsError::new(
             "refused",
@@ -306,37 +303,6 @@ pub fn assert_publication_target(repository: &str, repository_id: i64, mode: &st
         ));
     }
     Ok(())
-}
-
-fn statement_tool(repo_dir: Option<&Path>) -> CiResult<PathBuf> {
-    if let Some(dir) = repo_dir {
-        let p = dir.join(STATEMENT_REL);
-        if p.is_file() {
-            return Ok(p);
-        }
-    }
-    let p = default_repo_root().join(STATEMENT_REL);
-    if p.is_file() {
-        return Ok(p);
-    }
-    Err(CiOpsError::new("refused", "statement.py helper not found"))
-}
-
-fn bundle_script(repo_dir: Option<&Path>) -> CiResult<PathBuf> {
-    if let Some(dir) = repo_dir {
-        let p = dir.join(BUNDLE_SCRIPT_REL);
-        if p.is_file() {
-            return Ok(p);
-        }
-    }
-    let p = default_repo_root().join(BUNDLE_SCRIPT_REL);
-    if p.is_file() {
-        return Ok(p);
-    }
-    Err(CiOpsError::new(
-        "refused",
-        "bundle_codex_release.py helper not found",
-    ))
 }
 
 /// Build one locked CLI release binary and verify architecture and version.
@@ -459,7 +425,7 @@ pub fn build_target(
     }))
 }
 
-/// Build deterministic `tix-agent-turn.zip` from the exact release commit.
+/// Build deterministic `tix-agent-turn.zip` natively in Rust from the exact release commit.
 pub fn bundle_plugin(tag: &str, commit: &str, repo_dir: &Path, out_dir: &Path) -> CiResult<Value> {
     validate_tag(tag)?;
     validate_oid(commit)?;
@@ -467,40 +433,7 @@ pub fn bundle_plugin(tag: &str, commit: &str, repo_dir: &Path, out_dir: &Path) -
     fs::create_dir_all(out_dir)?;
     let out_abs = out_dir.canonicalize()?;
     let target = out_abs.join("tix-agent-turn.zip");
-    if fs::symlink_metadata(&target).is_ok() {
-        return Err(CiOpsError::new(
-            "refused",
-            "refusing to overwrite existing plugin archive",
-        ));
-    }
-    let script = bundle_script(Some(&repo_abs))?;
-    let py = python_bin();
-    let res = run_with_deadline(
-        &py,
-        &[
-            "-B".into(),
-            script.to_string_lossy().into_owned(),
-            tag.into(),
-            commit.into(),
-            target.to_string_lossy().into_owned(),
-        ],
-        &ProcessOptions {
-            cwd: Some(&repo_abs),
-            timeout: Duration::from_secs(120),
-            ..Default::default()
-        },
-        None,
-    )?;
-    if res.status != 0 || res.timed_out {
-        return Err(CiOpsError::new("refused", "bundle_codex_release failed"));
-    }
-    let digest = sha256_file(&target)?;
-    let size = fs::metadata(&target)?.len();
-    Ok(json!({
-        "name": "tix-agent-turn.zip",
-        "size": size,
-        "sha256": format!("sha256:{digest}"),
-    }))
+    crate::release_bundle::build_plugin_bundle(tag, commit, &repo_abs, &target)
 }
 
 /// Return sorted exact inventory for release assets (no symlinks or extras).
@@ -1070,7 +1003,7 @@ pub fn archive_private_original(archive_dir: &Path, original_obj: &Value) -> CiR
     Ok(sha256_hex(&payload))
 }
 
-/// Export canonical `statement.json` via `statement.py` and immediately verify as consumer.
+/// Export canonical `statement.json` natively in Rust and immediately verify as consumer.
 #[allow(clippy::too_many_arguments)]
 pub fn export_public_statement(
     tag: &str,
@@ -1082,7 +1015,7 @@ pub fn export_public_statement(
     archive_dir: &Path,
     issuer_path: &Path,
     key_path: &Path,
-    repo_dir: Option<&Path>,
+    _repo_dir: Option<&Path>,
     withhold: bool,
 ) -> CiResult<Value> {
     validate_tag(tag)?;
@@ -1096,50 +1029,17 @@ pub fn export_public_statement(
             "public export withheld by operator policy",
         ));
     }
-    let tool = statement_tool(repo_dir)?;
-    let py = python_bin();
-    let exp = run_with_deadline(
-        &py,
-        &[
-            "-I".into(),
-            "-B".into(),
-            tool.to_string_lossy().into_owned(),
-            "export".into(),
-            tag.into(),
-            commit.into(),
-            assets_dir.to_string_lossy().into_owned(),
-            pin_path.to_string_lossy().into_owned(),
-            out_dir.to_string_lossy().into_owned(),
-            "--repository".into(),
-            repository.into(),
-            "--archive".into(),
-            archive_dir.to_string_lossy().into_owned(),
-            "--issuer".into(),
-            issuer_path.to_string_lossy().into_owned(),
-            "--key".into(),
-            key_path.to_string_lossy().into_owned(),
-        ],
-        &ProcessOptions {
-            timeout: Duration::from_secs(120),
-            ..Default::default()
-        },
-        None,
-    )?;
-    if exp.status != 0 || exp.timed_out {
-        return Err(CiOpsError::new(
-            "refused",
-            "release statement export withheld",
-        ));
-    }
-    verify_statement_dir(
-        tag, commit, repository, assets_dir, pin_path, out_dir, repo_dir,
-    )?;
-    let statement_path = out_dir.join(STATEMENT_ASSET);
-    Ok(json!({
-        "statement_path": statement_path.to_string_lossy(),
-        "statement_sha256": sha256_file(&statement_path)?,
-        "size": fs::metadata(&statement_path)?.len(),
-    }))
+    crate::release_statement::export_statement(
+        tag,
+        commit,
+        repository,
+        assets_dir,
+        pin_path,
+        out_dir,
+        archive_dir,
+        issuer_path,
+        key_path,
+    )
 }
 
 pub fn verify_statement_dir(
@@ -1149,37 +1049,16 @@ pub fn verify_statement_dir(
     assets_dir: &Path,
     pin_path: &Path,
     statement_dir: &Path,
-    repo_dir: Option<&Path>,
+    _repo_dir: Option<&Path>,
 ) -> CiResult<()> {
-    let tool = statement_tool(repo_dir)?;
-    let py = python_bin();
-    let ver = run_with_deadline(
-        &py,
-        &[
-            "-I".into(),
-            "-B".into(),
-            tool.to_string_lossy().into_owned(),
-            "verify".into(),
-            tag.into(),
-            commit.into(),
-            assets_dir.to_string_lossy().into_owned(),
-            pin_path.to_string_lossy().into_owned(),
-            statement_dir.to_string_lossy().into_owned(),
-            "--repository".into(),
-            repository.into(),
-        ],
-        &ProcessOptions {
-            timeout: Duration::from_secs(120),
-            ..Default::default()
-        },
-        None,
+    let _ = crate::release_statement::inspect_statement_dir(
+        statement_dir,
+        tag,
+        commit,
+        repository,
+        assets_dir,
+        pin_path,
     )?;
-    if ver.status != 0 || ver.timed_out {
-        return Err(CiOpsError::new(
-            "refused",
-            "statement.json failed independent verification",
-        ));
-    }
     Ok(())
 }
 
@@ -1389,6 +1268,320 @@ fn check_release_identity(
     Ok(())
 }
 
+/// Trait verifying GitHub Actions build provenance attestations for each
+/// downloaded workflow release asset (V3-2).
+pub trait AttestationVerifier {
+    fn verify_asset_attestation(
+        &mut self,
+        file_path: &Path,
+        repository: &str,
+        base_branch_short: &str,
+        commit: &str,
+    ) -> CiResult<()>;
+}
+
+/// Real `AttestationVerifier` invoking `gh attestation verify` against the
+/// exact repository, `release.yml` workflow, `base_branch`, and merge commit.
+pub struct GhAttestationVerifier {
+    pub gh_bin: std::path::PathBuf,
+}
+
+impl AttestationVerifier for GhAttestationVerifier {
+    fn verify_asset_attestation(
+        &mut self,
+        file_path: &Path,
+        repository: &str,
+        base_branch_short: &str,
+        commit: &str,
+    ) -> CiResult<()> {
+        let args = vec![
+            "attestation".to_owned(),
+            "verify".to_owned(),
+            file_path.to_string_lossy().into_owned(),
+            "--repo".to_owned(),
+            repository.to_owned(),
+            "--signer-workflow".to_owned(),
+            format!("{repository}/.github/workflows/release.yml"),
+            "--source-ref".to_owned(),
+            format!("refs/heads/{base_branch_short}"),
+            "--source-digest".to_owned(),
+            commit.to_owned(),
+        ];
+        let res = run_with_deadline(
+            &self.gh_bin.to_string_lossy(),
+            &args,
+            &ProcessOptions {
+                timeout: Duration::from_secs(60),
+                ..Default::default()
+            },
+            None,
+        )?;
+        if res.timed_out || res.status != 0 {
+            return Err(CiOpsError::new(
+                "attestation_verify_failed",
+                format!(
+                    "gh attestation verify failed for {}",
+                    file_path.file_name().unwrap_or_default().to_string_lossy()
+                ),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Parameters for `verify_workflow_release` (verifying a release already
+/// published by `.github/workflows/release.yml` without requiring
+/// `statement.json` or an SSH-signed annotated tag).
+pub struct VerifyWorkflowReleaseParams<'a> {
+    pub repository: &'a str,
+    pub repository_id: i64,
+    pub tag: &'a str,
+    pub commit: &'a str,
+    pub base_branch: &'a str,
+    pub expected_publisher_login: Option<&'a str>,
+    pub expected_publisher_id: Option<i64>,
+}
+
+/// Independently verify a release published by `.github/workflows/release.yml`.
+/// Accepts either a lightweight commit tag or an annotated tag resolving to
+/// exact `commit`, requires uploader identity + reported `digest` + verified
+/// attestation for all 5 `BUILD_ASSETS`, and never requires `statement.json`.
+pub fn verify_workflow_release(
+    p: &VerifyWorkflowReleaseParams<'_>,
+    client: &mut dyn ReleaseGithubClient,
+    verifier: &mut dyn AttestationVerifier,
+) -> CiResult<Value> {
+    validate_repo(p.repository, p.repository_id)?;
+    validate_tag(p.tag)?;
+    validate_oid(p.commit)?;
+    let base_short = p
+        .base_branch
+        .strip_prefix("refs/remotes/origin/")
+        .or_else(|| p.base_branch.strip_prefix("origin/"))
+        .or_else(|| p.base_branch.strip_prefix("refs/heads/"))
+        .unwrap_or(p.base_branch);
+    let repo_meta = client.get_repo()?;
+    let canonical_repo = match (
+        repo_meta.get("id").and_then(Value::as_i64),
+        repo_meta.get("full_name").and_then(Value::as_str),
+    ) {
+        (Some(id), Some(name))
+            if id == p.repository_id && name.eq_ignore_ascii_case(p.repository) =>
+        {
+            name.to_owned()
+        }
+        _ => {
+            return Err(CiOpsError::new("refused", "repository metadata mismatch"));
+        }
+    };
+
+    let ref_obj = read_exact_tag_ref(client, p.tag)?
+        .ok_or_else(|| CiOpsError::new("refused", "workflow release tag ref missing"))?;
+    let mut obj = ref_obj
+        .get("object")
+        .and_then(Value::as_object)
+        .ok_or_else(|| CiOpsError::new("refused", "tag ref missing object"))?;
+    let tag_sha = obj
+        .get("sha")
+        .and_then(Value::as_str)
+        .filter(|s| is_sha1_hex(s))
+        .ok_or_else(|| CiOpsError::new("refused", "invalid tag ref sha"))?
+        .to_owned();
+    let mut cur_type = obj.get("type").and_then(Value::as_str).unwrap_or("");
+    let mut cur_sha = tag_sha.clone();
+    let mut fetched_tag: Value;
+    for _ in 0..16 {
+        if cur_type == "commit" {
+            break;
+        }
+        if cur_type != "tag" {
+            return Err(CiOpsError::new(
+                "refused",
+                "release tag does not resolve to a commit",
+            ));
+        }
+        fetched_tag = client.get_json(&format!("git/tags/{cur_sha}"))?;
+        obj = fetched_tag
+            .get("object")
+            .and_then(Value::as_object)
+            .ok_or_else(|| CiOpsError::new("refused", "tag object missing target"))?;
+        cur_type = obj.get("type").and_then(Value::as_str).unwrap_or("");
+        cur_sha = obj
+            .get("sha")
+            .and_then(Value::as_str)
+            .filter(|s| is_sha1_hex(s))
+            .ok_or_else(|| CiOpsError::new("refused", "invalid nested tag sha"))?
+            .to_owned();
+    }
+    if cur_type != "commit" || cur_sha != p.commit {
+        return Err(CiOpsError::new(
+            "refused",
+            "workflow release tag does not resolve to expected commit",
+        ));
+    }
+
+    let all_releases = client.get_paginated("releases")?;
+    let matching: Vec<Value> = all_releases
+        .into_iter()
+        .filter(|rel| rel.get("tag_name").and_then(Value::as_str) == Some(p.tag))
+        .collect();
+    if matching.len() != 1 {
+        return Err(CiOpsError::new(
+            "refused",
+            "expected exactly one workflow release for tag",
+        ));
+    }
+    let release = &matching[0];
+    let release_id = release
+        .get("id")
+        .and_then(Value::as_i64)
+        .filter(|id| *id > 0)
+        .ok_or_else(|| CiOpsError::new("refused", "workflow release missing id"))?;
+    if release.get("draft").and_then(Value::as_bool) != Some(false)
+        || release.get("prerelease").and_then(Value::as_bool) != Some(false)
+        || release.get("target_commitish").and_then(Value::as_str) != Some(p.commit)
+        || release.get("name").and_then(Value::as_str) != Some(p.tag)
+    {
+        return Err(CiOpsError::new(
+            "refused",
+            "workflow release metadata mismatch",
+        ));
+    }
+    if let Some(expected_login) = p.expected_publisher_login {
+        let actual_login = release
+            .get("author")
+            .and_then(|a| a.get("login"))
+            .and_then(Value::as_str);
+        if !actual_login.is_some_and(|l| l.eq_ignore_ascii_case(expected_login)) {
+            return Err(CiOpsError::new(
+                "refused",
+                format!(
+                    "workflow release author '{actual_login:?}' != expected '{expected_login}'"
+                ),
+            ));
+        }
+    }
+    if let Some(expected_id) = p.expected_publisher_id
+        && expected_id > 0
+    {
+        let actual_id = release
+            .get("author")
+            .and_then(|a| a.get("id"))
+            .and_then(Value::as_i64);
+        if actual_id != Some(expected_id) {
+            return Err(CiOpsError::new(
+                "refused",
+                format!("workflow release author id '{actual_id:?}' != expected '{expected_id}'"),
+            ));
+        }
+    }
+
+    let assets = client.get_paginated(&format!("releases/{release_id}/assets"))?;
+    let mut by_name: BTreeMap<String, &Value> = BTreeMap::new();
+    for asset in &assets {
+        let name = asset
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CiOpsError::new("refused", "asset missing name"))?;
+        if by_name.insert(name.to_owned(), asset).is_some() {
+            return Err(CiOpsError::new("refused", "duplicate release asset name"));
+        }
+    }
+    let tmp = tempfile::tempdir()?;
+    let mut downloaded_digests = serde_json::Map::new();
+    let mut attested_targets = Vec::new();
+    let mut verified_asset_count = 0usize;
+    for name in BUILD_ASSETS {
+        let asset = by_name.get(name).copied().ok_or_else(|| {
+            CiOpsError::new("refused", format!("missing workflow release asset: {name}"))
+        })?;
+        if asset.get("state").and_then(Value::as_str) != Some("uploaded") {
+            return Err(CiOpsError::new(
+                "refused",
+                format!("workflow release asset {name} is not uploaded"),
+            ));
+        }
+        // V3-2: Verify uploader identity on every workflow asset.
+        if let Some(expected_login) = p.expected_publisher_login {
+            let uploader_login = asset
+                .get("uploader")
+                .and_then(|u| u.get("login"))
+                .and_then(Value::as_str);
+            if !uploader_login.is_some_and(|l| l.eq_ignore_ascii_case(expected_login)) {
+                return Err(CiOpsError::new(
+                    "asset_uploader_mismatch",
+                    format!(
+                        "workflow asset {name} uploader login '{uploader_login:?}' != expected '{expected_login}'"
+                    ),
+                ));
+            }
+        }
+        if let Some(expected_id) = p.expected_publisher_id
+            && expected_id > 0
+        {
+            let uploader_id = asset
+                .get("uploader")
+                .and_then(|u| u.get("id"))
+                .and_then(Value::as_i64);
+            if uploader_id != Some(expected_id) {
+                return Err(CiOpsError::new(
+                    "asset_uploader_mismatch",
+                    format!(
+                        "workflow asset {name} uploader id '{uploader_id:?}' != expected '{expected_id}'"
+                    ),
+                ));
+            }
+        }
+        // V3-2: Require GitHub-reported digest (fail closed if missing) and match downloaded bytes.
+        let reported = asset
+            .get("digest")
+            .and_then(Value::as_str)
+            .filter(|d| is_sha256_digest(d))
+            .ok_or_else(|| {
+                CiOpsError::new(
+                    "missing_asset_digest",
+                    format!("workflow release asset {name} is missing a valid sha256 digest"),
+                )
+            })?;
+        let aid = asset
+            .get("id")
+            .and_then(Value::as_i64)
+            .filter(|id| *id > 0)
+            .ok_or_else(|| CiOpsError::new("refused", "asset missing id"))?;
+        let dest = tmp.path().join(name);
+        client.download_asset(aid, &dest)?;
+        let actual_digest = format!("sha256:{}", sha256_file(&dest)?);
+        if reported != actual_digest {
+            return Err(CiOpsError::new(
+                "asset_digest_mismatch",
+                format!("downloaded workflow asset {name} digest mismatch"),
+            ));
+        }
+        // V3-2: Explicitly verify build provenance attestation for every asset.
+        verifier.verify_asset_attestation(&dest, &canonical_repo, base_short, p.commit)?;
+        verified_asset_count += 1;
+        downloaded_digests.insert(name.to_owned(), Value::String(actual_digest));
+        if let Some(target) = name.strip_prefix("tix-")
+            && TARGETS.contains(&target)
+        {
+            attested_targets.push(target.to_owned());
+        }
+    }
+    attested_targets.sort();
+    let provenance_verified = verified_asset_count == BUILD_ASSETS.len();
+    Ok(json!({
+        "status": "verified_workflow_release",
+        "repository": canonical_repo,
+        "tag": p.tag,
+        "tag_sha": tag_sha,
+        "commit": p.commit,
+        "release_id": release_id,
+        "digests": Value::Object(downloaded_digests),
+        "attested_targets": attested_targets,
+        "provenance_verified": provenance_verified,
+    }))
+}
+
 /// Publish one immutable signed release with retry and single-publisher enforcement.
 pub fn publish_release(
     p: &PublishParams<'_>,
@@ -1405,10 +1598,24 @@ pub fn publish_release(
     }
 
     let _lock = flock_dir_exclusive_nonblocking(p.state_dir)?;
+    let repo_meta = client.get_repo()?;
+    let canonical_repo = match (
+        repo_meta.get("id").and_then(Value::as_i64),
+        repo_meta.get("full_name").and_then(Value::as_str),
+    ) {
+        (Some(id), Some(name))
+            if id == p.repository_id && name.eq_ignore_ascii_case(p.repository) =>
+        {
+            name.to_owned()
+        }
+        _ => {
+            return Err(CiOpsError::new("refused", "repository metadata mismatch"));
+        }
+    };
     verify_statement_dir(
         p.tag,
         p.commit,
-        p.repository,
+        &canonical_repo,
         p.assets_dir,
         p.pin_path,
         p.statement_dir,
@@ -1439,18 +1646,11 @@ pub fn publish_release(
     let intent_body = build_release_body(notes_text, p.pull, &stmt_sha, &expected_inventory)?;
     let allowed_signers_text = fs::read_to_string(p.allowed_signers_path)?;
 
-    let repo_meta = client.get_repo()?;
-    if repo_meta.get("id").and_then(Value::as_i64) != Some(p.repository_id)
-        || repo_meta.get("full_name").and_then(Value::as_str) != Some(p.repository)
-    {
-        return Err(CiOpsError::new("refused", "repository metadata mismatch"));
-    }
-
     // Step 1: Signed annotated tag.
     let tag_marker_data = encode_ascii(&json!({
         "tag": p.tag,
         "commit": p.commit,
-        "repository": p.repository,
+        "repository": canonical_repo,
     }))?;
     let tag_marker_name = format!("tag-{}", &sha256_hex(&tag_marker_data)[..24]);
     let mut ref_obj = read_exact_tag_ref(client, p.tag)?;
@@ -1708,11 +1908,19 @@ pub fn verify_release(
     validate_tag(p.tag)?;
     validate_oid(p.commit)?;
     let repo_meta = client.get_repo()?;
-    if repo_meta.get("id").and_then(Value::as_i64) != Some(p.repository_id)
-        || repo_meta.get("full_name").and_then(Value::as_str) != Some(p.repository)
-    {
-        return Err(CiOpsError::new("refused", "repository metadata mismatch"));
-    }
+    let canonical_repo = match (
+        repo_meta.get("id").and_then(Value::as_i64),
+        repo_meta.get("full_name").and_then(Value::as_str),
+    ) {
+        (Some(id), Some(name))
+            if id == p.repository_id && name.eq_ignore_ascii_case(p.repository) =>
+        {
+            name.to_owned()
+        }
+        _ => {
+            return Err(CiOpsError::new("refused", "repository metadata mismatch"));
+        }
+    };
 
     let allowed_signers_text = fs::read_to_string(p.allowed_signers_path)?;
     let ref_obj = read_exact_tag_ref(client, p.tag)?
@@ -1842,7 +2050,7 @@ pub fn verify_release(
     verify_statement_dir(
         p.tag,
         p.commit,
-        p.repository,
+        &canonical_repo,
         &dl_assets,
         p.pin_path,
         &dl_stmt,
@@ -1854,7 +2062,7 @@ pub fn verify_release(
             .map_err(|_| CiOpsError::new("refused", "statement.json not UTF-8"))?,
     )?;
     let stmt_obj = &stmt_env["statement"];
-    if stmt_obj["repository"].as_str() != Some(p.repository)
+    if stmt_obj["repository"].as_str() != Some(canonical_repo.as_str())
         || stmt_obj["tag"].as_str() != Some(p.tag)
         || stmt_obj["commit"].as_str() != Some(p.commit)
     {
@@ -1891,7 +2099,7 @@ pub fn verify_release(
             std::str::from_utf8(&original_raw)
                 .map_err(|_| CiOpsError::new("refused", "original not UTF-8"))?,
         )?;
-        if original["repository"].as_str() != Some(p.repository)
+        if original["repository"].as_str() != Some(canonical_repo.as_str())
             || original["tag"].as_str() != Some(p.tag)
             || original["commit"].as_str() != Some(p.commit)
         {
@@ -1908,7 +2116,7 @@ pub fn verify_release(
 
     Ok(json!({
         "status": "verified",
-        "repository": p.repository,
+        "repository": canonical_repo,
         "tag": p.tag,
         "tag_sha": tag_sha,
         "commit": p.commit,
@@ -1999,6 +2207,20 @@ pub fn publish_self_check(repo_root: &Path, mode: &str) -> CiResult<Value> {
             return Err(CiOpsError::new(
                 "refused",
                 "shadow production guard failed to refuse",
+            ));
+        }
+        if assert_publication_target("evil/tixology", 99, "production").is_ok()
+            || assert_publication_target("epiphytic/tixology", 99, "production").is_ok()
+            || assert_publication_target(
+                "epiphytic/tixology",
+                PRODUCTION_REPOSITORY_ID,
+                "production",
+            )
+            .is_err()
+        {
+            return Err(CiOpsError::new(
+                "refused",
+                "production positive allowlist guard failed",
             ));
         }
         let commit = "a".repeat(40);

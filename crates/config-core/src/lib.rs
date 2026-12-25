@@ -44,8 +44,9 @@ pub use model::{
     DetachedIntegratorListenerConfig, DevcontainerProfileOverride, DevcontainerSandboxConfig,
     GcpCloudConfig, GcpProfileOverride, KubernetesProfileOverride, KubernetesSandboxConfig,
     ListenersConfig, LocalVmProfileOverride, LocalVmSandboxConfig, ModelArgPreset, PlacementConfig,
-    PluginsConfig, PoolConfig, ReviewFixListenerConfig, ReviewListenerConfig, SandboxesConfig,
-    SearchConfig, SearchImproverConfig, SearchTelemetryConfig,
+    PluginsConfig, PoolConfig, ReleaseAgentListenerConfig, ReviewFixListenerConfig,
+    ReviewListenerConfig, SandboxesConfig, SearchConfig, SearchImproverConfig,
+    SearchTelemetryConfig,
 };
 pub use placement::{
     EffectivePlacement, LocalPlacementClaim, LocalPlacementPolicy, LocalPlacementRequest,

@@ -322,6 +322,8 @@ pub struct ListenersConfig {
     pub review_fix: Option<ReviewFixListenerConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detached_integrator: Option<DetachedIntegratorListenerConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_agent: Option<ReleaseAgentListenerConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -475,6 +477,84 @@ impl Default for DetachedIntegratorListenerConfig {
             publish_ontology_on_merge: true,
             revoke_builder_on_closeout: true,
             merge_endpoint: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseAgentListenerConfig {
+    pub enabled: bool,
+    pub placement: String,
+    pub network_isolation_mode: String,
+    pub signer_ref: String,
+    pub tag_key_ref: String,
+    #[serde(default = "default_release_mode")]
+    pub release_mode: String,
+    #[serde(default = "default_release_repository")]
+    pub repository: String,
+    #[serde(default = "default_release_repository_id")]
+    pub repository_id: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_slots: Option<u32>,
+    #[serde(default = "default_release_agent_max_retries")]
+    pub max_retries: u32,
+    #[serde(default = "default_release_agent_base_branch")]
+    pub base_branch: String,
+    #[serde(default = "default_release_egress_allowlist")]
+    pub egress_allowlist: Vec<String>,
+    #[serde(default = "default_true")]
+    pub verify_local_cli_install: bool,
+    #[serde(default)]
+    pub allow_production_deploy: bool,
+}
+
+fn default_release_mode() -> String {
+    "shadow".into()
+}
+
+fn default_release_repository() -> String {
+    "shadow/tixology-rehearsal".into()
+}
+
+fn default_release_repository_id() -> i64 {
+    1
+}
+
+fn default_release_agent_max_retries() -> u32 {
+    3
+}
+
+fn default_release_agent_base_branch() -> String {
+    "origin/main".into()
+}
+
+fn default_release_egress_allowlist() -> Vec<String> {
+    vec![
+        "https://api.github.com".into(),
+        "https://uploads.github.com".into(),
+        "https://github.com".into(),
+        "https://tix.dev.epiphytic.org".into(),
+    ]
+}
+
+impl Default for ReleaseAgentListenerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            placement: "localvm".into(),
+            network_isolation_mode: "localvm-isolated".into(),
+            signer_ref: "secret://roles/release-agent".into(),
+            tag_key_ref: "secret://roles/release-agent/tag-signing".into(),
+            release_mode: default_release_mode(),
+            repository: "shadow/tixology-rehearsal".into(),
+            repository_id: 1,
+            max_slots: Some(1),
+            max_retries: default_release_agent_max_retries(),
+            base_branch: default_release_agent_base_branch(),
+            egress_allowlist: default_release_egress_allowlist(),
+            verify_local_cli_install: true,
+            allow_production_deploy: false,
         }
     }
 }

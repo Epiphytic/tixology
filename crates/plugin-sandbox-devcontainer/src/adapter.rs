@@ -85,6 +85,7 @@ pub struct DevcontainerPlugin<B: PodmanBackend> {
     exec_cache: BTreeMap<(String, String), (Vec<String>, ExecReceipt)>,
     unknown_execs: BTreeSet<(String, String)>,
     config_digest: String,
+    release_egress_allowlist: Vec<String>,
 }
 
 impl DevcontainerPlugin<SystemPodmanBackend> {
@@ -127,7 +128,15 @@ impl<B: PodmanBackend> DevcontainerPlugin<B> {
             exec_cache: BTreeMap::new(),
             unknown_execs: BTreeSet::new(),
             config_digest,
+            release_egress_allowlist: Vec::new(),
         })
+    }
+
+    /// Attach an explicit origin-only egress allowlist required when preparing
+    /// containers under the `"release"` profile (AAF-04).
+    pub fn with_release_egress_allowlist(mut self, allowlist: Vec<String>) -> Self {
+        self.release_egress_allowlist = allowlist;
+        self
     }
 
     pub fn backend(&self) -> &B {
@@ -428,6 +437,12 @@ impl<B: PodmanBackend> SandboxPlugin for DevcontainerPlugin<B> {
                 "profile_mismatch",
                 "sandbox profile does not match centrally configured profile",
             ));
+        }
+        if spec.profile == "release" {
+            crate::config::validate_release_agent_devcontainer_profile(
+                &approved.config,
+                &self.release_egress_allowlist,
+            )?;
         }
         if spec.image_digest == "sha256:placeholder" {
             return Err(PluginError::new(
@@ -812,5 +827,49 @@ impl<B: PodmanBackend> ConformanceHooks for DevcontainerPlugin<B> {
 
     fn leaked_resources(&self) -> usize {
         self.handles.len() + self.uncertain_creates.len()
+    }
+}
+
+#[cfg(test)]
+mod release_agent_prepare_tests {
+    use super::*;
+
+    #[test]
+    fn devcontainer_prepare_enforces_release_profile_isolation() {
+        let cfg = DevcontainerResolvedConfig {
+            image_digest: "sha256:placeholder".into(),
+            network: Some("none".into()),
+            memory: Some("4g".into()),
+            cpus: Some(2.0),
+            pids_limit: Some(256),
+            profile: Some("release".into()),
+        };
+        let mut plugin = DevcontainerPlugin::with_mock_backend(cfg.clone())
+            .unwrap()
+            .with_release_egress_allowlist(vec!["https://api.github.com".into()]);
+        let manifest = crate::manifest();
+        let pcfg = cfg.to_plugin_config(1, manifest.permissions.clone());
+        plugin
+            .preflight(&PreflightContext {
+                plugin_id: manifest.id.clone(),
+                config: pcfg,
+                expected_revision: 1,
+                available_secrets: BTreeSet::new(),
+                granted_permissions: manifest.permissions.clone(),
+                platform: tixology_plugin_sdk::PluginPlatform::Linux,
+            })
+            .unwrap();
+        let err = plugin
+            .prepare(&SandboxSpec {
+                operation_id: "op-rel-dc-1".into(),
+                profile: "release".into(),
+                image_digest: "sha256:placeholder".into(),
+                revision: 1,
+                workspace_path: "/tmp/work".into(),
+                requested_permissions: manifest.permissions,
+                secret_refs: Vec::new(),
+            })
+            .unwrap_err();
+        assert_eq!(err.code, "invalid_release_image_digest");
     }
 }

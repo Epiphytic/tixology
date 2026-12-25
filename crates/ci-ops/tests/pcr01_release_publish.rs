@@ -15,9 +15,10 @@ use tixology_ci_ops::{
     release,
     release_publish::{
         ALL_PUBLISHED_ASSETS, BUILD_ASSETS, PublishParams, ReleaseGithubClient,
-        archive_private_original, assert_publication_target, build_tag_payload,
-        extract_asset_digests_from_log, inventory_assets, parse_tag_payload, publish_release,
-        sign_tag_payload, verify_tag_signature, verify_tix_evidence,
+        VerifyReleaseParams, archive_private_original, assert_publication_target,
+        build_tag_payload, export_public_statement, extract_asset_digests_from_log,
+        inventory_assets, parse_tag_payload, publish_release, sign_tag_payload, verify_release,
+        verify_tag_signature, verify_tix_evidence,
     },
 };
 
@@ -471,4 +472,217 @@ fn publish_release_rejects_empty_release_notes() {
     };
     let err = publish_release(&params, &mut gh).expect_err("empty release notes must be rejected");
     assert_eq!(err.code, "refused");
+}
+
+#[test]
+fn publish_and_verify_release_end_to_end_preserves_tag_and_assets_on_retry() {
+    use ed25519_dalek::{Signer, SigningKey};
+    use tixology_ci_ops::process::{python_compact_ascii_json, sha256_hex};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let assets = root.join("assets");
+    let archive = root.join("archive");
+    let stmt_dir = root.join("statement");
+    let state = root.join("state");
+    for d in [&assets, &archive, &state] {
+        fs::create_dir_all(d).unwrap();
+        fs::set_permissions(d, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let commit = "a".repeat(40);
+    let tag = "v1.52.0";
+    let repo = "disp/repo";
+    let mut digests = serde_json::Map::new();
+    for name in BUILD_ASSETS {
+        let data = format!("release-bytes-{name}");
+        fs::write(assets.join(name), data.as_bytes()).unwrap();
+        digests.insert(name.to_owned(), json!(sha256_hex(data.as_bytes())));
+    }
+    let orig_obj = json!({
+        "type": "tix-release-original-v1",
+        "repository": repo,
+        "tag": tag,
+        "commit": commit,
+        "assets": Value::Object(digests.clone()),
+    });
+    let orig_bytes = python_compact_ascii_json(&orig_obj).unwrap().into_bytes();
+    let orig_path = archive.join("original");
+    fs::write(&orig_path, &orig_bytes).unwrap();
+    fs::set_permissions(&orig_path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let issuer_sk = SigningKey::from_bytes(&[0x31; 32]);
+    let release_sk = SigningKey::from_bytes(&[0x42; 32]);
+    let pin_bytes = release_sk.verifying_key().to_bytes();
+    let pin_path = root.join("pin");
+    let issuer_path = root.join("issuer");
+    let key_path = root.join("release.key");
+    fs::write(&pin_path, pin_bytes).unwrap();
+    fs::write(&issuer_path, issuer_sk.verifying_key().to_bytes()).unwrap();
+    fs::write(&key_path, release_sk.as_bytes()).unwrap();
+    for p in [&pin_path, &issuer_path, &key_path] {
+        fs::set_permissions(p, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let stmt_obj = json!({
+        "type": "tix-release-approval-v1",
+        "repository": repo,
+        "tag": tag,
+        "commit": commit,
+        "sha256": Value::Object(digests),
+    });
+    let attested = json!({
+        "type": "tix-private-export-v1",
+        "role": "organization-release",
+        "original_sha256": sha256_hex(&orig_bytes),
+        "release_key_sha256": sha256_hex(&pin_bytes),
+        "statement": stmt_obj,
+    });
+    let approval_sig = issuer_sk.sign(python_compact_ascii_json(&attested).unwrap().as_bytes());
+    let approval_path = archive.join("approval.sig");
+    fs::write(&approval_path, approval_sig.to_bytes()).unwrap();
+    fs::set_permissions(&approval_path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    export_public_statement(
+        tag,
+        &commit,
+        repo,
+        &assets,
+        &pin_path,
+        &stmt_dir,
+        &archive,
+        &issuer_path,
+        &key_path,
+        None,
+        false,
+    )
+    .expect("native statement export must succeed");
+
+    let tag_key = root.join("tag_key");
+    let st = Command::new("ssh-keygen")
+        .args([
+            "-q",
+            "-t",
+            "ed25519",
+            "-N",
+            "",
+            "-C",
+            "release-agent",
+            "-f",
+            tag_key.to_str().unwrap(),
+        ])
+        .status()
+        .unwrap();
+    assert!(st.success());
+    fs::set_permissions(&tag_key, fs::Permissions::from_mode(0o600)).unwrap();
+    let allowed_signers = root.join("allowed_signers");
+    let pub_line = format!(
+        "release-agent {}\n",
+        fs::read_to_string(root.join("tag_key.pub")).unwrap().trim()
+    );
+    fs::write(&allowed_signers, pub_line).unwrap();
+
+    let notes = root.join("notes.md");
+    fs::write(&notes, "# Release v1.52.0\n").unwrap();
+
+    let mut gh = MockReleaseGh {
+        repo_id: 99,
+        repo: repo.into(),
+        ..Default::default()
+    };
+
+    // Interrupt after uploading 2 assets, then retry and confirm preservation.
+    let interrupted = PublishParams {
+        repository: repo,
+        repository_id: 99,
+        tag,
+        commit: &commit,
+        pull: 7,
+        notes_path: &notes,
+        assets_dir: &assets,
+        statement_dir: &stmt_dir,
+        pin_path: &pin_path,
+        state_dir: &state,
+        expected_publisher_id: 42,
+        expected_publisher_login: "bot",
+        tag_key_path: &tag_key,
+        allowed_signers_path: &allowed_signers,
+        tag_principal: "release-agent",
+        tagger_name: "Bot",
+        tagger_email: "bot@example.invalid",
+        tag_timestamp: Some(1_798_000_000),
+        mode: "shadow",
+        repo_dir: None,
+        interrupt_after: Some("upload:2"),
+    };
+    assert!(publish_release(&interrupted, &mut gh).is_err());
+    let first_tag_writes = gh.writes.iter().filter(|w| *w == "POST git/tags").count();
+    assert_eq!(first_tag_writes, 1);
+
+    let retry = PublishParams {
+        interrupt_after: None,
+        ..interrupted
+    };
+    let pub_out = publish_release(&retry, &mut gh).expect("retry must finish publication");
+    assert_eq!(pub_out["status"], "published");
+    // Tag was NOT recreated on retry.
+    assert_eq!(
+        gh.writes.iter().filter(|w| *w == "POST git/tags").count(),
+        1
+    );
+    // All 6 assets were uploaded exactly once across attempt 1 + retry.
+    let upload_writes: Vec<&String> = gh
+        .writes
+        .iter()
+        .filter(|w| w.starts_with("UPLOAD "))
+        .collect();
+    assert_eq!(upload_writes.len(), ALL_PUBLISHED_ASSETS.len());
+
+    // Third invocation is strictly idempotent (`already_published`, 0 extra writes).
+    let writes_before = gh.writes.len();
+    let idem = publish_release(&retry, &mut gh).expect("idempotent retry must succeed");
+    assert_eq!(idem["status"], "already_published");
+    assert_eq!(gh.writes.len(), writes_before);
+
+    // Independent verification with private archive cross-check passes.
+    let ver = verify_release(
+        &VerifyReleaseParams {
+            repository: repo,
+            repository_id: 99,
+            tag,
+            commit: &commit,
+            pin_path: &pin_path,
+            allowed_signers_path: &allowed_signers,
+            tag_principal: "release-agent",
+            expected_publisher_id: 42,
+            expected_publisher_login: "bot",
+            tix_archive_dir: Some(&archive),
+            repo_dir: None,
+        },
+        &mut gh,
+    )
+    .expect("verify_release must succeed");
+    assert_eq!(ver["status"], "verified");
+    assert_eq!(ver["cross_checked_private_archive"], true);
+
+    // NB2: Lowercase config repository matches mixed-case GitHub full_name and adopts canonical casing.
+    let ver_lower = verify_release(
+        &VerifyReleaseParams {
+            repository: &repo.to_ascii_lowercase(),
+            repository_id: 99,
+            tag,
+            commit: &commit,
+            pin_path: &pin_path,
+            allowed_signers_path: &allowed_signers,
+            tag_principal: "release-agent",
+            expected_publisher_id: 42,
+            expected_publisher_login: "bot",
+            tix_archive_dir: Some(&archive),
+            repo_dir: None,
+        },
+        &mut gh,
+    )
+    .expect("case-insensitive repo match must adopt canonical GitHub full_name");
+    assert_eq!(ver_lower["status"], "verified");
+    assert_eq!(ver_lower["repository"], repo);
 }

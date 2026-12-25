@@ -2106,7 +2106,9 @@ tx:history tx:includes tx:aaf03DetachedReviewIntegratorChange .
 
 tx:aaf03DetachedReviewIntegratorChange a tx:PullRequest ;
     tx:number 811 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:aaa3462a08fc330ff29e7465df21b51e7a83cebd ;
+    tx:mergedAt "2026-12-25T18:03:21Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/811> ;
     rdfs:label "feat(ci-ops): implement Detached-Review Integrator, acceptance invalidation, detached reviewer adapter, and Rust ontology batch publisher (AAF-03)" ;
     tx:workItem "plan-a896a564c6239d38446f875943a0c7a4509897a5079e4834ba371cd128dba603" ;
@@ -2148,3 +2150,52 @@ tx:enforceThreePartyDetachedIntegrationAndAcceptanceInvalidation a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/detached_integrator.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ontology-ops/src/publish.rs> .
+
+tx:history tx:includes tx:aaf04IsolatedReleaseAgentChange .
+
+tx:aaf04IsolatedReleaseAgentChange a tx:PullRequest ;
+    tx:number 812 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/812> ;
+    rdfs:label "feat(ci-ops): implement Isolated Release Agent, positive target allowlist, and native Rust release helpers (AAF-04)" ;
+    tx:workItem "plan-537cef1a73f9d3d77a9ef53d9dd8a865a9dc1eacaf89a9545dce1ed4870241c2" ;
+    tx:phase "autonomous-agent-fleet-v2" ;
+    tx:follows tx:aaf03DetachedReviewIntegratorChange ;
+    tx:affects tx:isolatedReleaseAgent,
+        tx:cliReleasePublication,
+        tx:codexStablePluginStaging,
+        tx:autonomousAgentFleetArchitecture,
+        tx:centralConfigurationSchema,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #811 (AAF-03) to merged at aaa3462a08fc330ff29e7465df21b51e7a83cebd (2026-12-25T18:03:21Z, fixing the earlier 18:03:20Z timestamp to match gh pr view 811) and confirm zero other stale open PR entries exist in docs/ontology/history/*.ttl (15 closed, 793 merged before this entry). Upgrade this stable IRI from tx:Change to tx:PullRequest to associate open PR #812 on branch build/aaf-04-v2 (base aaa3462a08fc330ff29e7465df21b51e7a83cebd; Claude Opus 5.6 auto-mode v5 reviewed head 7e097217e24cbf330c9b14f3ac6e76b6937d2687; no merge commit or merge time recorded yet). Implement AAF-04 Isolated Release Agent across commits 53d1d2479 (v1), 46d3061b7 (v2 live wiring, isolation, immutability, and parity fixes), 9354e9a14 (NB1-NB4, NS1-NS3, NN1-NN2), cdd921967 (V3-1 to V3-4), and 7e097217e (V4-1 fix preventing PrepareReleaseNotesPr from locking TagCommitment work_kind or commit) without editing root Cargo.toml, root Cargo.lock, crates/domain, or docs/architecture/autonomous-agent-fleet-v2.md (crates/ci-ops/Cargo.toml adds ed25519-dalek 3.0.0): canonical AAF-01 Section 3.5 grant ceiling tightened to exact roots (/task/release/, /task/releases/, /task/release-tracking/) and BIP-340 signer separation in crates/identity; [listeners.release_agent] central config (enabled = false by default in .tixology/config.toml, shadow/shadow-rehearsal serde defaults matching schema) and Draft 2020-12 schema parity in crates/config-core; isolated sandbox profile validators wired into devcontainer/localvm/kubernetes provisioning paths (with Kubernetes DNS restricted to kube-system/kube-dns, L7 egress proxy port 3128, and fail-closed apply_network_policy invoked before pod creation, plus LocalVM strict /mnt/tix/release-inputs/ mount allowlist); positive official-repository allowlist (epiphytic/tixology, id 1481722192) and case-insensitive GitHub full_name canonicalization enforced in Rust and Python tix_release_publish.py (requiring explicit absolute trusted TIX_BIN, hardlink-compatible); pure-Rust deterministic Unix-mode ZIP_STORED release_bundle.rs and Ed25519 release_statement.rs (ed25519-dalek 3.0.0 with zeroize, full ctime+ctime_nsec checks, resolved overlap check) retiring .devcontainer/tix-ci/release/{statement,test_statement}.py while keeping .github/scripts/bundle_codex_release.py as a deprecated 1-release compatibility shim (170 remaining files, 40 retired); agentd ReleaseLedger with per-tag immutable TagCommitment (locking release work_kind VerifyWorkflowRelease vs PublishAndVerify to prevent cross-mode checkpoint reuse, locking commit only once a release artifact tag_sha/release_id/statement_sha256/asset_digests is recorded, and keeping PrepareReleaseNotesPr unlocked so subsequent release ticks on the merged commit succeed), dead-PID recovery, --recover-abandoned stale reclaim, non-burning release_waiting, legacy pr_review_accepted read compatibility, optional provisioner_npub separation, and flag-safe ticket IDs; ci-ops release_agent engine and CLI tick supporting separate VerifyWorkflowRelease (live release.yml lightweight tag + 5 build assets with per-asset uploader id/login check, required sha256 digest, and explicit gh attestation verify via AttestationVerifier, no statement.json) and PublishAndVerify (clean commit -> SSH-signed annotated tag + 6 assets + statement.json) workflows, honest PrepareReleaseNotesPr (create_pr=true and pre-write tag match, no fabricated review request ID), BIP-340 signed placement attestation from a provisioner key disjoint from release-agent and all peer roles binding local OS hostname on dedicated-host (or explicit --expected-host-id on any isolation mode), hashed localvm image file SHA-256, and <=24h lifetime, non-burning WaitingForWorkflow, derived provenance/attested_targets from verifier output, tracker whoami signer check, ticket status branch check, JSON comment receipt verification, and scrubbed setup.sh install checking TIX_EXPECTED_RELEASE_TAG/COMMIT plus installed binary SHA-256. GitHub v* tag ruleset provisioning is deferred to AAF-05 (coordinated with release.yml github.token tag-creation custody). Pre-enablement check: verify Sigstore/TUF host reachability for gh attestation verify through the checked-in egress_allowlist before enabling the agent. This entry also covers its own ontology maintenance edits reconciling PR #811 and associating PR #812." ;
+    tx:verification "Claude Opus 5.6 auto-mode v5 final review on PR #812 (AAF-04) at 7e097217e24cbf330c9b14f3ac6e76b6937d2687 (scratch/aaf04-review-v5.md): VERDICT: APPROVE (zero blocking findings; V4-1 and ontology wording fixed). V4-1 verified through the real tix binary and ReleaseLedger against a local GitHub stub across prepare (successful and failed), prepare->verify and prepare->publish at a different commit, two-way verify/publish mode switches (same and different commits, before and after release), single-artifact commit locks (tag_sha, release_id, statement_sha256, asset_digests), and in-flight checkpoint refusal; empty diffs on root Cargo.toml, root Cargo.lock, crates/domain, and docs/architecture/autonomous-agent-fleet-v2.md vs aaa3462a08fc330ff29e7465df21b51e7a83cebd (crates/ci-ops/Cargo.toml adds ed25519-dalek 3.0.0). Live read-only gh attestation verify check against real v1.51.0 release (scratch/aaf04-review-v4.md): all 5 BUILD_ASSETS passed, wrong --source-digest refused, and default uploader ID 41898282 matched all 5 real uploaders. v5 suite checks: fmt --check clean across agentd, ci-ops, cli, qa; clippy --all-targets -D warnings clean across agentd, ci-ops, cli (one deprecation warning in agent-cloud dependency); agentd --test release_agent 3/3; ci-ops --test release_agent 10/10; cli --test release_agent_cli 6/6; qa --test repository_ontology 8 passed / 1 ignored by design. Not run: Linux builds, real VM or Kubernetes provisioning, and a full agent tick against live GitHub. Pre-enablement check: verify Sigstore/TUF host reachability for gh attestation verify in checked-in egress_allowlist before enabling the agent. Existing note (not a defect in 7e097217e): failed prepares and refused mode switches still count toward max_retries, so a switch on an exhausted tag reports retry_cap_exceeded rather than work_kind_mismatch while remaining refused." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/812>,
+        commit:7e097217e24cbf330c9b14f3ac6e76b6937d2687,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/checks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/validate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_bundle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_statement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_publish.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/release_agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_ops_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/release_agent_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release_agent_boundary.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/delivery-operations.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/repository-ontologies.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/repository-ontologies.ttl> .
+
+tx:enforceIsolatedReleaseAgentAndNativeReleaseHelpers a tx:Decision ;
+    rdfs:label "Enforce isolated release-agent identity, positive production allowlist, immutable retries, and native Rust release helpers" ;
+    tx:recordedIn tx:aaf04IsolatedReleaseAgentChange ;
+    tx:affects tx:isolatedReleaseAgent,
+        tx:cliReleasePublication,
+        tx:codexStablePluginStaging,
+        tx:autonomousAgentFleetArchitecture ;
+    rdfs:comment "Replace the remaining Python release helpers (bundle_codex_release.py and statement.py) with native Rust in crates/ci-ops so release bundling and Ed25519 approval statement export/verification run without Python cryptography. Require a positive allowlist (epiphytic/tixology, id 1481722192) in production mode, strictly isolated placement/network_isolation_mode with origin-only egress allowlists, immutable tag_sha/statement_sha256/asset_digests across retries, and post-release tix/tixology --version verification before closing out a release." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_bundle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_statement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/release_agent.rs> .

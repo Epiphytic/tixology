@@ -32,7 +32,7 @@ with OpenSSL 3+ before use.
   issuer or trust anchor from public inputs.
 - Stage exactly four tix binaries for aarch64 and x86_64 Linux and macOS
   plus tix-agent-turn.zip in ASSETS. Use the exact release names in
-  statement.py, no additional Apple attachment. Verify the public tag
+  `crates/ci-ops/src/release_statement.rs`, no additional Apple attachment. Verify the public tag
   and peeled commit against trusted release records. The caller handles
   artifact content review, reproducibility and signing provenance.
 - Keep ARCHIVE separate from ASSETS and OUT. Use a persistent private
@@ -86,11 +86,18 @@ to its own directory and supply independently obtained PIN, TAG, COMMIT and
 ASSETS. An independent verifier needs no archive, issuer key or signing key.
 
 ~~~sh
-python3 -B -m unittest discover -s .devcontainer/tix-ci/release
-python3 -I -B "$TOOL" export "$TAG" "$COMMIT" "$ASSETS" "$PIN" "$OUT" \
-  --archive "$ARCHIVE" --issuer "$ISSUER" --key "$KEY"
-python3 -I -B "$TOOL" verify "$TAG" "$COMMIT" "$ASSETS" "$PIN" "$OUT"
+tix ci release export-statement --tag "$TAG" --commit "$COMMIT" --assets-dir "$ASSETS" \
+  --pin "$PIN" --out-dir "$OUT" --archive-dir "$ARCHIVE" --issuer-key "$ISSUER" --key "$KEY"
+tix ci release verify-statement --tag "$TAG" --commit "$COMMIT" --assets-dir "$ASSETS" \
+  --pin "$PIN" --statement-dir "$OUT"
 ~~~
+
+The former Python helper `.devcontainer/tix-ci/release/statement.py` (and
+`test_statement.py`) have been retired in favor of the native Rust CLI commands
+above (tested by `crates/ci-ops/tests/release_statement_and_bundle.rs`).
+`.github/scripts/bundle_codex_release.py` is retained as a deprecated 1-release
+compatibility shim for legacy local auto-updaters; new workflows and `setup.sh`
+invoke `tix ci release bundle-plugin`.
 
 Check each exit status. On failure withhold the entire optional export,
 including pre-existing files. The helper makes no registry, transparency

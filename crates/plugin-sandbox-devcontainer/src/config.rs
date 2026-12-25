@@ -305,3 +305,94 @@ pub fn resolve_devcontainer_config(
     validate_devcontainer_fields(&tmp.values)?;
     Ok(resolved)
 }
+
+/// Validate a DevContainer sandbox profile for Isolated Release Agent execution (AAF-04).
+///
+/// Requires a non-placeholder pinned `sha256:` image digest, explicit positive
+/// resource limits, a dedicated egress-fenced network mode (never `host`,
+/// `container:*`, `slirp4netns`, `pasta`, or bare `bridge`), and a non-empty
+/// validated origin-only egress allowlist.
+pub fn validate_release_agent_devcontainer_profile(
+    cfg: &DevcontainerResolvedConfig,
+    egress_allowlist: &[String],
+) -> Result<(), PluginError> {
+    if cfg.image_digest == "sha256:placeholder" || !is_valid_image_digest(&cfg.image_digest) {
+        return Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_release_image_digest",
+            "release-agent devcontainer requires a pinned non-placeholder sha256 image_digest",
+        ));
+    }
+    validate_resource_limits(cfg)?;
+    let net = cfg.network.as_deref().ok_or_else(|| {
+        PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "missing_release_network",
+            "release-agent devcontainer requires explicit network = \"none\" or \"bridge:<fenced-name>\"",
+        )
+    })?;
+    if net != "none" && !net.starts_with("bridge:") {
+        return Err(PluginError::new(
+            PluginErrorKind::PermissionDenied,
+            "unisolated_release_network",
+            "release-agent devcontainer must use \"none\" or a dedicated \"bridge:<name>\" egress fence",
+        ));
+    }
+    if egress_allowlist.is_empty()
+        || !egress_allowlist
+            .iter()
+            .all(|o| tixology_config_core::validate::is_valid_release_egress_origin(o))
+    {
+        return Err(PluginError::new(
+            PluginErrorKind::InvalidConfig,
+            "invalid_release_egress_allowlist",
+            "release-agent devcontainer requires valid origin-only egress_allowlist entries",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod release_agent_tests {
+    use super::*;
+
+    #[test]
+    fn release_agent_devcontainer_profile_enforces_pin_limits_and_fence() {
+        let valid = DevcontainerResolvedConfig {
+            image_digest: format!("sha256:{}", "a".repeat(64)),
+            network: Some("bridge:tix-release-fence".into()),
+            memory: Some("4g".into()),
+            cpus: Some(2.0),
+            pids_limit: Some(256),
+            profile: Some("release".into()),
+        };
+        let allow = vec!["https://api.github.com".to_owned()];
+        assert!(validate_release_agent_devcontainer_profile(&valid, &allow).is_ok());
+
+        let mut none_net = valid.clone();
+        none_net.network = Some("none".into());
+        assert!(validate_release_agent_devcontainer_profile(&none_net, &allow).is_ok());
+
+        let mut placeholder = valid.clone();
+        placeholder.image_digest = "sha256:placeholder".into();
+        assert!(validate_release_agent_devcontainer_profile(&placeholder, &allow).is_err());
+
+        for bad_net in ["bridge", "slirp4netns", "pasta", "host"] {
+            let mut bad = valid.clone();
+            bad.network = Some(bad_net.into());
+            assert!(
+                validate_release_agent_devcontainer_profile(&bad, &allow).is_err(),
+                "expected rejection for network={bad_net}"
+            );
+        }
+
+        assert!(validate_release_agent_devcontainer_profile(&valid, &[]).is_err());
+        assert!(
+            validate_release_agent_devcontainer_profile(
+                &valid,
+                &["https://169.254.169.254".into()]
+            )
+            .is_err()
+        );
+    }
+}

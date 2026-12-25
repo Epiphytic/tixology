@@ -3,15 +3,15 @@
   "baseline_commit": "0890262254ee75326bd3cd847255fb1b216b4a2e",
   "task_id": "plan-4cd6aca7e14b79220e0e013de0cb09503f1815f5dc6a832155ba3784e9c6d626",
   "summary": {
-    "total_files": 172,
-    "total_lines": 51349,
+    "total_files": 170,
+    "total_lines": 50926,
     "by_classification": {
-      "modular-rust-crate": 117,
-      "test-only-harness": 49,
+      "modular-rust-crate": 116,
+      "test-only-harness": 48,
       "wasm-shared-crate": 6
     },
     "by_directory": {
-      ".devcontainer/tix-ci": 10,
+      ".devcontainer/tix-ci": 8,
       ".devcontainer/tix-worker": 6,
       ".github/scripts": 21,
       "crates/agent-session": 1,
@@ -35,8 +35,8 @@
     "original_baseline_commit": "0890262254ee75326bd3cd847255fb1b216b4a2e",
     "original_total_files": 210,
     "original_total_lines": 63463,
-    "retired_files": 38,
-    "retired_lines": 12291,
+    "retired_files": 40,
+    "retired_lines": 12753,
     "entries": [
       {
         "path": "integrations/agent-turn/scripts/ontology-merge-preview.py",
@@ -417,6 +417,26 @@
         "verification": "cargo test --locked --manifest-path crates/ci-ops/Cargo.toml --test pcr05_parity",
         "owner_task": "pcr-05-ci-migration-drivers",
         "rationale": "Retired in pcr-05-ci-migration-drivers alongside parity.py (offline conversion, matrix, sample-repo, and rollback checks; event/failure drills remain in test_{event,shadow_gate,prepare_preview,publish_migration}.py)."
+      },
+      {
+        "path": ".devcontainer/tix-ci/release/statement.py",
+        "directory_group": ".devcontainer/tix-ci",
+        "lines": 198,
+        "classification": "modular-rust-crate",
+        "replacement": "tix ci release export-statement|verify-statement (crates/ci-ops/src/release_statement.rs)",
+        "verification": "crates/ci-ops/tests/release_statement_and_bundle.rs; crates/ci-ops/tests/pcr01_release_publish.rs",
+        "owner_task": "aaf-04-isolated-release-agent",
+        "rationale": "Retired in AAF-04 after native Rust replacement in crates/ci-ops."
+      },
+      {
+        "path": ".devcontainer/tix-ci/release/test_statement.py",
+        "directory_group": ".devcontainer/tix-ci",
+        "lines": 264,
+        "classification": "test-only-harness",
+        "replacement": "crates/ci-ops/tests/release_statement_and_bundle.rs",
+        "verification": "cargo test --locked --manifest-path crates/ci-ops/Cargo.toml --test release_statement_and_bundle",
+        "owner_task": "aaf-04-isolated-release-agent",
+        "rationale": "Retired in AAF-04 after native Rust replacement in crates/ci-ops."
       }
     ]
   },
@@ -471,24 +491,6 @@
       "target": "crates/plugin-sandbox-devcontainer",
       "owner_task": "RCP-07",
       "rationale": "Local Podman qualification for immutable Tix CLI build images; migrate to devcontainer sandbox plugin crate."
-    },
-    {
-      "path": ".devcontainer/tix-ci/release/statement.py",
-      "directory_group": ".devcontainer/tix-ci",
-      "lines": 198,
-      "classification": "modular-rust-crate",
-      "target": "crates/ci-ops",
-      "owner_task": "RCP-08",
-      "rationale": "Offline release approval envelope reconstructor; migrate to crates/ci-ops release checks."
-    },
-    {
-      "path": ".devcontainer/tix-ci/release/test_statement.py",
-      "directory_group": ".devcontainer/tix-ci",
-      "lines": 264,
-      "classification": "test-only-harness",
-      "target": "crates/ci-ops tests (retained pending full Rust parity)",
-      "owner_task": "RCP-11",
-      "rationale": "Test-only unit harness for tix-ci scripts; never invoked in production runtime."
     },
     {
       "path": ".devcontainer/tix-ci/review.py",
@@ -618,11 +620,11 @@
     {
       "path": ".github/scripts/bundle_codex_release.py",
       "directory_group": ".github/scripts",
-      "lines": 61,
+      "lines": 66,
       "classification": "modular-rust-crate",
       "target": "crates/plugin-harness + crates/ci-ops",
       "owner_task": "RCP-06, RCP-08",
-      "rationale": "Deterministic agent-turn release asset bundler; migrate to crates/plugin-harness and crates/ci-ops."
+      "rationale": "Deprecated 1-release compatibility shim for legacy local auto-updaters (AAF-04); new workflows and setup.sh call native tix ci release bundle-plugin (crates/ci-ops/src/release_bundle.rs)."
     },
     {
       "path": ".github/scripts/check-apt-mirror.py",
@@ -744,7 +746,7 @@
     {
       "path": ".github/scripts/test_workflows.py",
       "directory_group": ".github/scripts",
-      "lines": 729,
+      "lines": 726,
       "classification": "test-only-harness",
       "target": "crates/ci-ops tests (retained pending full Rust parity)",
       "owner_task": "RCP-11",
@@ -775,7 +777,7 @@
     {
       "path": ".github/scripts/tix_release_publish.py",
       "directory_group": ".github/scripts",
-      "lines": 1420,
+      "lines": 1415,
       "classification": "modular-rust-crate",
       "target": "crates/ci-ops",
       "owner_task": "RCP-08",
@@ -1390,7 +1392,7 @@
     {
       "path": "docs/ci-migration/test_publish_migration.py",
       "directory_group": "docs/ci-migration",
-      "lines": 1295,
+      "lines": 1337,
       "classification": "test-only-harness",
       "target": "crates/ci-ops tests (retained pending full Rust parity)",
       "owner_task": "RCP-11",

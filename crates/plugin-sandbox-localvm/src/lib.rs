@@ -13,6 +13,7 @@ use tixology_plugin_sdk::{
 pub use adapter::{
     LocalVmExecBackend, LocalVmExecOutput, LocalVmGuestExec, LocalVmPlugin, LocalVmSession,
     LocalVmSessionBackend, LocalVmWorkloadParams, MockLocalVmExecBackend, build_localvm_definition,
+    validate_release_agent_localvm_isolation,
 };
 pub use config::{LocalVmResolvedConfig, resolve_localvm_config};
 

@@ -852,3 +852,42 @@ tx:detachedReviewIntegratorAgent a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/detached_review_integrator_boundary.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/autonomous_agent_fleet_architecture.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:isolatedReleaseAgent a tx:Capability ;
+    rdfs:label "Isolated Release Agent with separate network perspective, permissions, positive target allowlist, and native Rust release helpers (AAF-04)" ;
+    rdfs:comment "Implement AAF-04 across identity, config-core, sandbox plugins, ci-ops, agentd, cli, and live-server boundary QA. Add canonical AAF-01 Section 3.5 grant-ceiling validation (task READ, WRITE only under canonical /task/release/, /task/releases/, /task/release-tracking/ roots, spec/history READ only, zero CLAIM/APPROVE/SUGGEST/APPEND/SECRETS_MANAGE) and canonical BIP-340 signer separation across peer fleet roles. Add [listeners.release_agent] central config (enabled = false in checked-in .tixology/config.toml, shadow defaults matching schema) and Draft 2020-12 schema parity enforcing isolated placement/network_isolation_mode compatibility, distinct tag_key_ref, origin-only egress_allowlist, allow_production_deploy = false, shadow isolation, and positive epiphytic/tixology (id 1481722192) production allowlist with case-insensitive GitHub full_name canonicalization (enforced in Rust and Python tix_release_publish.py with explicit trusted hardlink-compatible TIX_BIN). Wire isolated release sandbox validators into devcontainer/localvm/kubernetes provisioning paths (Kubernetes DNS restricted to kube-system/kube-dns, L7 proxy port 3128, and fail-closed apply_network_policy before pod creation; LocalVM strict /mnt/tix/release-inputs/ mount allowlist). Replace .devcontainer/tix-ci/release/{statement,test_statement}.py with pure-Rust deterministic Unix-mode ZIP_STORED release_bundle.rs and Ed25519 release_statement.rs (ed25519-dalek 3.0.0 zeroize, ctime+ctime_nsec checks, resolved overlap guard), retaining .github/scripts/bundle_codex_release.py as a deprecated 1-release compatibility shim while release.yml and setup.sh invoke tix ci release bundle-plugin (python-migration-inventory.{json,md}: 170 remaining files, 40 retired). Add agentd ReleaseLedger (per-tag immutable TagCommitment locking release work_kind VerifyWorkflowRelease vs PublishAndVerify across revisions/tickets and locking commit once a release artifact tag_sha/release_id/statement_sha256/asset_digests is recorded, without letting PrepareReleaseNotesPr lock work_kind or commit, dead-PID auto-recovery, --recover-abandoned stale reclaim, non-burning release_waiting, legacy pr_review_accepted read compat, optional provisioner_npub separation, flag-safe ticket IDs), ci-ops release_agent engine, and CLI tick with separate VerifyWorkflowRelease (release.yml lightweight tag + 5 build assets with per-asset uploader id/login check, required sha256 digest, and explicit gh attestation verify via AttestationVerifier, no statement.json), PublishAndVerify (SSH-signed annotated tag + 6 assets + statement.json), and honest PrepareReleaseNotesPr (create_pr=true, pre-write tag match, no fabricated review request ID) modes, BIP-340 signed placement attestation from a provisioner key disjoint from release-agent and all peer roles binding local OS hostname on dedicated-host (or explicit --expected-host-id on any isolation mode), hashed localvm image file SHA-256, and <=24h lifetime, non-burning WaitingForWorkflow, derived provenance/attested_targets from verifier output, pre-reserve enrollment/whoami/ticket-path gates, JSON comment receipt verification, and scrubbed setup.sh install checking TIX_EXPECTED_RELEASE_TAG/COMMIT plus installed binary SHA-256. GitHub v* tag ruleset provisioning is explicitly deferred to AAF-05 (coordinated with release.yml github.token tag-creation custody)." ;
+    tx:partOf tx:autonomousAgentFleetArchitecture ;
+    rdfs:seeAlso tx:cliReleasePublication,
+        tx:codexStablePluginStaging,
+        tx:detachedReviewIntegratorAgent,
+        tx:centralConfigurationSchema,
+        tx:ciOpsAndEventBridges,
+        tx:cli ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/evidence/checks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/validate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/schema_contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/central-config/v1/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/.tixology/config.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-devcontainer/src/config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-localvm/src/adapter.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sandbox-kubernetes/src/adapter.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_bundle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_statement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_publish.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/release_agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_ops_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/setup.sh> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/tests/config_validation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/release_agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/release_statement_and_bundle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/pcr01_release_publish.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/release_agent.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/release_agent_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/release_agent_boundary.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/python_migration_inventory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/autonomous_agent_fleet_architecture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .

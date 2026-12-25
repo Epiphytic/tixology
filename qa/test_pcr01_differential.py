@@ -233,7 +233,8 @@ class Pcr01DifferentialTests(unittest.TestCase):
         for repo, repo_id, mode, expected_ok in [
             ("epiphytic/tixology-shadow", 999, "shadow", True),
             ("Epiphytic/tixology", 1, "shadow", False),
-            ("Epiphytic/tixology", 1, "production", True),
+            ("Epiphytic/tixology", 1, "production", False),
+            ("Epiphytic/tixology", 1481722192, "production", True),
         ]:
             if expected_ok:
                 py_publish.assert_publication_target(repo, repo_id, mode=mode)

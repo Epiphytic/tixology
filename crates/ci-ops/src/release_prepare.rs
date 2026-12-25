@@ -618,8 +618,14 @@ pub fn validate_preview_offline(
         .get("id")
         .and_then(Value::as_i64)
         .filter(|n| *n > 0);
-    if head_repo.get("full_name").and_then(Value::as_str) != Some(repo)
-        || base_repo.get("full_name").and_then(Value::as_str) != Some(repo)
+    if !head_repo
+        .get("full_name")
+        .and_then(Value::as_str)
+        .is_some_and(|n| n.eq_ignore_ascii_case(repo))
+        || !base_repo
+            .get("full_name")
+            .and_then(Value::as_str)
+            .is_some_and(|n| n.eq_ignore_ascii_case(repo))
         || head_repo_id.is_none()
         || head_repo_id != base_repo.get("id").and_then(Value::as_i64)
     {
@@ -935,14 +941,20 @@ pub fn prepare_release_with_clock(
     let repo_meta = github
         .call("", None, "GET", false, false)?
         .ok_or_else(|| CiOpsError::new("refused", "repo metadata missing"))?;
-    if repo_meta.get("id").and_then(Value::as_i64) != Some(repo_id)
-        || repo_meta.get("full_name").and_then(Value::as_str) != Some(repo)
-    {
-        return Err(CiOpsError::new("refused", "repository metadata mismatch"));
-    }
+    let canonical_repo = match (
+        repo_meta.get("id").and_then(Value::as_i64),
+        repo_meta.get("full_name").and_then(Value::as_str),
+    ) {
+        (Some(id), Some(name)) if id == repo_id && name.eq_ignore_ascii_case(repo) => {
+            name.to_owned()
+        }
+        _ => {
+            return Err(CiOpsError::new("refused", "repository metadata mismatch"));
+        }
+    };
     live_main(github, base)?;
     let releases = github_paginated(github, "releases", 100, 50)?;
-    let info = compute_notes(repo, base, &releases, repo_dir, true)?;
+    let info = compute_notes(&canonical_repo, base, &releases, repo_dir, true)?;
     let tag = info["tag"].as_str().unwrap();
     let branch = info["branch"].as_str().unwrap();
     let notes_path = info["notes_path"].as_str().unwrap();

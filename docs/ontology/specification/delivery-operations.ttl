@@ -278,8 +278,8 @@ tx:standaloneMacSigning a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .
 
 tx:cliReleasePublication a tx:Capability ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/release/statement.py> ;
-    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/release/test_statement.py> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_statement.rs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/release_statement_and_bundle.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51045765525> ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/releases/tag/v1.49.2> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51015332363> ;
@@ -1174,7 +1174,7 @@ tx:codexStablePluginStaging a tx:Capability ;
         tx:codexStablePluginStagingChange,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/codex-plugin-release-selection.md#stage-the-published-candidate-with-setup> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
-        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/bundle_codex_release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/release_bundle.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/stage_codex_release.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release.yml> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_hook_marketplace.py>,

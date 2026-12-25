@@ -1004,19 +1004,19 @@ sys.exit(0 if path.exists() and json.loads(path.read_bytes())["tag"] == sys.argv
             state=${enrollment#stage:}
             codex_version=$(codex --version)
             [[ "$codex_version" == "codex-cli "* ]] || fail "Cannot identify Codex."
+            "$download_stage/$asset" ci release bundle-plugin --tag v0.0.0 --commit "$revision" \
+                --repo-dir "$local_repo" --out-dir "$download_stage" >/dev/null ||
+                fail "Cannot bundle the local plugin. Check the checkout and commit."
             (cd "$local_repo" && python3 -I -B - "$download_stage" "$revision" "$state" "${codex_version#codex-cli }" <<'PYTHON'
 from pathlib import Path
 import sys
 
 root = Path(sys.argv[1])
 sys.path.insert(0, str(root / "src/.github/scripts"))
-from bundle_codex_release import bundle
 from stage_codex_release import stage
 
 revision, state, codex = sys.argv[2:]
-asset = root / "local.zip"
-bundle("v0.0.0", revision, asset)
-stage(Path(state), asset, "v0.0.0", revision, codex, local=True)
+stage(Path(state), root / "tix-agent-turn.zip", "v0.0.0", revision, codex, local=True)
 PYTHON
             ) || fail "Cannot stage the local plugin. Check the checkout and Codex version."
             ;;
