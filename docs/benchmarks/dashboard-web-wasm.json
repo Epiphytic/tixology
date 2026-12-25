@@ -1,7 +1,8 @@
 {
   "schema_version": 1,
-  "commit": "4bede762affd3d661055d0e3434248524245b654",
-  "generated_at": "2026-12-25T07:48:23Z",
+  "commit": "36d29877075906e616e75941d19229b525f08cb4",
+  "dirty": false,
+  "generated_at": "2026-12-25T08:20:12Z",
   "environment": {
     "os": "macOS-26.6-arm64-arm-64bit-Mach-O",
     "arch": "arm64",
@@ -16,9 +17,9 @@
       "brotli": 742
     },
     "dashboard.css": {
-      "raw": 1388,
-      "gzip": 520,
-      "brotli": 397
+      "raw": 1426,
+      "gzip": 536,
+      "brotli": 407
     },
     "dashboard.mjs": {
       "raw": 10004,
@@ -53,12 +54,12 @@
     "auth.js": {
       "raw": 34513,
       "gzip": 6294,
-      "brotli": 5496
+      "brotli": 5504
     },
     "auth_bg.wasm": {
-      "raw": 123587,
-      "gzip": 55276,
-      "brotli": 46385
+      "raw": 123547,
+      "gzip": 55255,
+      "brotli": 46350
     },
     "graph.js": {
       "raw": 8617,
@@ -66,9 +67,9 @@
       "brotli": 2087
     },
     "graph_bg.wasm": {
-      "raw": 77022,
-      "gzip": 36497,
-      "brotli": 31832
+      "raw": 76985,
+      "gzip": 36474,
+      "brotli": 31831
     },
     "platform.js": {
       "raw": 17014,
@@ -76,24 +77,24 @@
       "brotli": 2277
     },
     "platform_bg.wasm": {
-      "raw": 739290,
-      "gzip": 285333,
-      "brotli": 230055
+      "raw": 740322,
+      "gzip": 285552,
+      "brotli": 230219
     }
   },
   "size_gates": {
     "public_shell": {
-      "bytes": 9573,
+      "bytes": 9583,
       "budget_bytes": 25600,
       "ok": true
     },
     "authorized_startup_js": {
-      "bytes": 16787,
+      "bytes": 16805,
       "budget_bytes": 76800,
       "ok": true
     },
     "authorized_startup_wasm": {
-      "bytes": 46385,
+      "bytes": 46350,
       "budget_bytes": 51200,
       "ok": true
     },
@@ -103,7 +104,7 @@
       "ok": true
     },
     "deferred_platform_wasm": {
-      "bytes": 230055,
+      "bytes": 230219,
       "budget_bytes": 266240,
       "ok": true
     }
@@ -114,63 +115,64 @@
   },
   "latency": {
     "runs": 20,
-    "loaded_before_demand": false,
+    "harness": "standalone_module_benchmark",
+    "lazy_load_verified_by": "qa/dashboard-web/access_hosts.py",
     "cold_platform_load": {
-      "p50_ms": 9.9,
-      "p95_ms": 12.0,
-      "max_ms": 15.4,
+      "p50_ms": 9.0,
+      "p95_ms": 9.8,
+      "max_ms": 11.2,
       "samples_ms": [
-        15.4,
-        9.2,
-        9.3,
-        8.9,
-        9.4,
         9.5,
-        10.0,
-        10.0,
+        9.7,
+        11.2,
         9.1,
-        9.3,
-        9.6,
+        9.0,
+        8.3,
+        9.8,
+        8.8,
         9.2,
-        10.4,
-        10.5,
-        9.9,
-        10.1,
-        11.3,
-        12.0,
-        10.9,
-        10.6
+        8.9,
+        8.9,
+        8.5,
+        8.6,
+        8.6,
+        9.7,
+        9.5,
+        8.5,
+        9.2,
+        9.5,
+        8.2
       ]
     },
     "warm_operations": {
       "validate_central_config": {
         "samples": 30,
-        "p50_ms": 0.4,
-        "p95_ms": 0.5,
+        "p50_ms": 0.3,
+        "p95_ms": 0.6,
         "max_ms": 0.6
       },
       "project_central_config": {
         "samples": 30,
         "p50_ms": 0.2,
         "p95_ms": 0.3,
-        "max_ms": 0.6
+        "max_ms": 0.3
       },
       "validate_plugin_manifest_toml": {
         "samples": 30,
         "p50_ms": 0.1,
         "p95_ms": 0.2,
-        "max_ms": 0.2
+        "max_ms": 0.7
       },
       "project_plugin_registry": {
         "samples": 30,
         "p50_ms": 0.5,
-        "p95_ms": 1.0,
-        "max_ms": 1.1
+        "p95_ms": 0.7,
+        "max_ms": 0.8
       },
       "validate_plugin_registry_startup": {
         "samples": 30,
-        "p50_ms": 0.7,
-        "p95_ms": 0.8,
+        "p50_ms": 0.8,
+        "p95_ms": 0.9,
         "max_ms": 0.9
       },
       "evaluate_path_policy": {
