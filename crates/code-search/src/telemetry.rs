@@ -357,8 +357,20 @@ pub fn reset_convergence(state: &mut RuntimeState, timestamp_unix: u64, reason: 
         .push_audit(timestamp_unix, "reset", reason);
 }
 
+fn is_key_wrapper_byte(b: u8) -> bool {
+    matches!(
+        b,
+        b'\\' | b'"' | b'\'' | b'`' | b'[' | b']' | b'(' | b')' | b'{' | b'}'
+    )
+}
+
 fn strip_quotes(s: &str) -> &str {
-    s.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | ',' | ';' | '(' | ')' | '[' | ']'))
+    s.trim_matches(|c: char| {
+        matches!(
+            c,
+            '\\' | '"' | '\'' | '`' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}'
+        )
+    })
 }
 
 fn normalize_key(raw: &str) -> String {
@@ -611,7 +623,14 @@ fn is_strong_secret_key(raw_key: &str) -> bool {
     };
     matches!(
         last,
-        "password" | "passwd" | "pwd" | "pgpassword" | "pass" | "secret" | "authorization"
+        "password"
+            | "passwd"
+            | "pwd"
+            | "pgpassword"
+            | "passphrase"
+            | "pass"
+            | "secret"
+            | "authorization"
     )
 }
 
@@ -626,6 +645,7 @@ fn is_secret_key_name_raw(raw_key: &str) -> bool {
             | "passwd"
             | "pwd"
             | "pgpassword"
+            | "passphrase"
             | "pass"
             | "secret"
             | "token"
@@ -655,6 +675,25 @@ fn is_secret_key_name_raw(raw_key: &str) -> bool {
         );
     }
     false
+}
+
+fn is_bare_type_expr(s: &str) -> bool {
+    let t = s.trim();
+    if t.is_empty() || t.chars().any(char::is_whitespace) {
+        return false;
+    }
+    if let Some(inner) = t.strip_prefix('&') {
+        return is_bare_type_expr(inner);
+    }
+    if let Some(lt) = t.find('<') {
+        if !t.ends_with('>') {
+            return false;
+        }
+        let outer = &t[..lt];
+        let inner = &t[lt + 1..t.len() - 1];
+        return is_bare_type_keyword(outer) && is_bare_type_expr(inner);
+    }
+    is_bare_type_keyword(t)
 }
 
 fn is_bare_type_keyword(val: &str) -> bool {
@@ -857,29 +896,6 @@ fn is_structural_val_stop(c: char) -> bool {
     c.is_whitespace() || matches!(c, '&' | ';' | ',' | '}' | ']' | ')' | '"' | '\'')
 }
 
-/// Consume a quoted value starting at `start` (which must point to `"` or `'`).
-/// Returns `Ok(end_byte_exclusive)` on success, or `Err(())` if the quote is unterminated.
-fn consume_quoted_value(s: &str, start: usize) -> Result<usize, ()> {
-    let bytes = s.as_bytes();
-    let quote = bytes[start];
-    let mut i = start + 1;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'\\' && i + 1 < bytes.len() {
-            // Advance past escaped char respecting UTF-8 char boundaries.
-            let next_len = s[i + 1..].chars().next().map_or(1, char::len_utf8);
-            i += 1 + next_len;
-            continue;
-        }
-        if b == quote {
-            return Ok(i + 1);
-        }
-        let step = s[i..].chars().next().map_or(1, char::len_utf8);
-        i += step;
-    }
-    Err(())
-}
-
 fn consume_unquoted_value(s: &str, start: usize) -> usize {
     s[start..]
         .find(is_structural_val_stop)
@@ -903,8 +919,9 @@ fn scrub_key_values_and_auth(input: &str) -> Result<(String, bool), ()> {
 
         // Handle standalone "Bearer <token>" (e.g. `"Bearer tok"` or `Bearer eyJ...`).
         if is_non_alnum_boundary_before(input, i)
-            && input.len() - i > 6
-            && input[i..i + 6].eq_ignore_ascii_case("bearer")
+            && input
+                .get(i..i + 6)
+                .is_some_and(|w| w.eq_ignore_ascii_case("bearer"))
         {
             let after_word = i + 6;
             if let Some(ws_len) = input[after_word..]
@@ -931,18 +948,13 @@ fn scrub_key_values_and_auth(input: &str) -> Result<(String, bool), ()> {
             }
         }
 
-        // Attempt to parse a key (optionally quoted or prefixed with `--`).
+        // Attempt to parse a key (optionally wrapped in quotes, escapes, brackets, or `--`).
         if is_non_alnum_boundary_before(input, i) {
             let mut key_pos = i;
-            let key_quote = if matches!(bytes[key_pos], b'"' | b'\'') {
-                let q = bytes[key_pos];
+            while key_pos < bytes.len() && is_key_wrapper_byte(bytes[key_pos]) {
                 key_pos += 1;
-                Some(q)
-            } else {
-                None
-            };
-            let has_double_dash = key_quote.is_none()
-                && key_pos + 2 < bytes.len()
+            }
+            let has_double_dash = key_pos + 2 < bytes.len()
                 && bytes[key_pos] == b'-'
                 && bytes[key_pos + 1] == b'-'
                 && bytes[key_pos + 2].is_ascii_alphabetic();
@@ -960,39 +972,37 @@ fn scrub_key_values_and_auth(input: &str) -> Result<(String, bool), ()> {
                 let key_end = key_pos;
                 let key_str = &input[key_start..key_end];
                 let mut after_key = key_end;
-                let quote_matched = match key_quote {
-                    Some(q) if after_key < bytes.len() && bytes[after_key] == q => {
-                        after_key += 1;
-                        true
-                    }
-                    Some(_) => false,
-                    None => true,
-                };
-                if quote_matched && is_secret_key_name_raw(key_str) {
+                while after_key < bytes.len() && is_key_wrapper_byte(bytes[after_key]) {
+                    after_key += 1;
+                }
+                if is_secret_key_name_raw(key_str) {
                     // Skip whitespace before delimiter.
                     let ws1_len = input[after_key..]
                         .find(|c: char| !c.is_whitespace())
                         .unwrap_or(input.len() - after_key);
                     let delim_pos = after_key + ws1_len;
-                    let delim_len: Option<usize> = if input[delim_pos..].starts_with("=>")
-                        || input[delim_pos..].starts_with(":=")
+                    let delim_slice = &input[delim_pos..];
+                    let (delim_len, is_colon_only): (Option<usize>, bool) = if delim_slice
+                        .starts_with("=>")
+                        || delim_slice.starts_with(":=")
+                        || delim_slice.starts_with("==")
                     {
-                        Some(2)
-                    } else if input[delim_pos..].starts_with('=') {
-                        Some(1)
-                    } else if input[delim_pos..].starts_with(':') {
+                        (Some(2), false)
+                    } else if delim_slice.starts_with('=') {
+                        (Some(1), false)
+                    } else if delim_slice.starts_with(':') {
                         let next_bytes = &bytes[delim_pos + 1..];
                         let is_scope = next_bytes.first() == Some(&b':');
                         let is_scheme = next_bytes.starts_with(b"//");
                         let is_win_drive =
                             key_str.len() == 1 && matches!(next_bytes.first(), Some(b'\\' | b'/'));
                         if is_scope || is_scheme || is_win_drive {
-                            None
+                            (None, false)
                         } else {
-                            Some(1)
+                            (Some(1), true)
                         }
                     } else {
-                        None
+                        (None, false)
                     };
 
                     let (val_start, is_flag_form) = if let Some(dlen) = delim_len {
@@ -1007,97 +1017,34 @@ fn scrub_key_values_and_auth(input: &str) -> Result<(String, bool), ()> {
                         (input.len(), false)
                     };
 
-                    if (delim_len.is_some() || is_flag_form) && val_start < input.len() {
+                    if delim_len.is_some() || is_flag_form {
                         let rest = &input[val_start..];
+                        // Allow already-redacted URL parameter markers when cleanly delimited.
                         if let Some(mlen) = is_already_redacted_marker(rest) {
-                            out.push_str(&input[i..val_start + mlen]);
-                            i = val_start + mlen;
-                            continue;
-                        }
-
-                        let words = split_key_words(key_str);
-                        let is_auth_key = words.last().map(String::as_str) == Some("authorization");
-                        let first_char = rest.chars().next().unwrap_or(' ');
-
-                        // Authorization: Basic/Bearer/Digest/token <secret>
-                        if is_auth_key && first_char.is_ascii_alphabetic() {
-                            let scheme_end = consume_unquoted_value(input, val_start);
-                            let scheme = &input[val_start..scheme_end];
-                            if matches!(
-                                scheme.to_ascii_lowercase().as_str(),
-                                "bearer" | "basic" | "digest" | "token"
-                            ) {
-                                let ws3_len = input[scheme_end..]
-                                    .find(|c: char| !c.is_whitespace())
-                                    .unwrap_or(input.len() - scheme_end);
-                                let tok_start = scheme_end + ws3_len;
-                                if ws3_len > 0 && tok_start < input.len() {
-                                    let tok_rest = &input[tok_start..];
-                                    if let Some(mlen) = is_already_redacted_marker(tok_rest) {
-                                        out.push_str(&input[i..tok_start + mlen]);
-                                        i = tok_start + mlen;
-                                        continue;
-                                    }
-                                    let tok_ch = tok_rest.chars().next().unwrap_or(' ');
-                                    if matches!(tok_ch, '"' | '\'') {
-                                        let tok_end = consume_quoted_value(input, tok_start)?;
-                                        let q = tok_ch;
-                                        out.push_str(&input[i..tok_start]);
-                                        out.push(q);
-                                        out.push_str("[REDACTED_TOKEN]");
-                                        out.push(q);
-                                        changed = true;
-                                        i = tok_end;
-                                        continue;
-                                    } else if !is_structural_val_stop(tok_ch) {
-                                        let tok_end = consume_unquoted_value(input, tok_start);
-                                        if tok_end > tok_start {
-                                            out.push_str(&input[i..tok_start]);
-                                            out.push_str("[REDACTED_TOKEN]");
-                                            changed = true;
-                                            i = tok_end;
-                                            continue;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Quoted secret value (treated as one unit including spaces).
-                        if matches!(first_char, '"' | '\'') {
-                            let val_end = consume_quoted_value(input, val_start)?;
-                            let inner = &input[val_start + 1..val_end - 1];
-                            if inner.is_empty() || is_already_redacted_marker(inner).is_some() {
-                                out.push_str(&input[i..val_end]);
-                            } else {
-                                out.push_str(&input[i..val_start]);
-                                out.push(first_char);
-                                out.push_str("[REDACTED_SECRET]");
-                                out.push(first_char);
-                                changed = true;
-                            }
-                            i = val_end;
-                            continue;
-                        }
-
-                        // Unquoted secret value.
-                        if !is_structural_val_stop(first_char) {
-                            let val_end = consume_unquoted_value(input, val_start);
-                            let val = &input[val_start..val_end];
-                            if !val.is_empty() {
-                                let exempt_type =
-                                    !is_strong_secret_key(key_str) && is_bare_type_keyword(val);
-                                if exempt_type {
-                                    out.push_str(&input[i..val_end]);
-                                } else {
-                                    out.push_str(&input[i..val_start]);
-                                    out.push_str("[REDACTED_SECRET]");
-                                    changed = true;
-                                }
-                                i = val_end;
+                            let after_marker = &rest[mlen..];
+                            if after_marker.is_empty()
+                                || after_marker.starts_with('&')
+                                || after_marker.starts_with(';')
+                                || after_marker.starts_with('#')
+                            {
+                                out.push_str(&input[i..val_start + mlen]);
+                                i = val_start + mlen;
                                 continue;
                             }
                         }
+
+                        // Bare type annotation exemption ONLY for non-strong secret keys with single `:`.
+                        if is_colon_only
+                            && !is_strong_secret_key(key_str)
+                            && is_bare_type_expr(rest)
+                        {
+                            out.push_str(&input[i..]);
+                            i = input.len();
+                            continue;
+                        }
+
+                        // Fail-closed whole-query drop for any secret key followed by `:` / `=` / `--flag`.
+                        return Err(());
                     }
                 }
             }
@@ -1290,6 +1237,7 @@ fn is_secret_url_param(norm_key: &str) -> bool {
             | "password"
             | "passwd"
             | "pwd"
+            | "passphrase"
             | "pass"
             | "auth"
             | "sig"

@@ -115,8 +115,8 @@ fn sanitize_query_redacts_secrets_and_private_paths_without_mutating_symbols() {
         let out = sanitize_query(raw);
         assert!(out.redacted, "expected redaction for: {raw}");
         assert!(
-            out.text.contains("[REDACTED"),
-            "expected [REDACTED marker for: {raw}, got: {}",
+            out.text == "<redacted>" || out.text.contains("[REDACTED"),
+            "expected <redacted> or [REDACTED marker for: {raw}, got: {}",
             out.text
         );
     }
@@ -212,6 +212,22 @@ fn sanitize_query_and_path_block_all_b1_secret_and_private_path_vectors() {
         ("pwd=secret", "=secret"),
         ("https://h/#access_token=x", "access_token=x"),
         ("https://h/?access_token=x", "access_token=x"),
+        // Claude v3 B1 fail-closed whole-query vectors:
+        ("let password: &str = \"hunter2pass\"", "hunter2pass"),
+        ("const API_KEY: &str = \"superApiKey99\"", "superApiKey99"),
+        ("let token: String = \"tokVal99\"", "tokVal99"),
+        ("{\\\"password\\\":\\\"hunter2pass\\\"}", "hunter2pass"),
+        ("os.environ[\"PASSWORD\"] = \"envPass99\"", "envPass99"),
+        ("passphrase=mySecretPhrase", "mySecretPhrase"),
+        ("password: String = \"typedPw99\"", "typedPw99"),
+        ("password == \"cmpPw99\"", "cmpPw99"),
+        ("password = b\"bytePw99\"", "bytePw99"),
+        ("password = String::from(\"fromPw99\")", "fromPw99"),
+        ("{\"password\":[\"arrPw99\"]}", "arrPw99"),
+        ("{\"password\":{\"value\":\"objPw99\"}}", "objPw99"),
+        ("Authorization: ApiKey akVal99", "akVal99"),
+        ("password=abc,hunter2pass", "hunter2pass"),
+        ("password=[REDACTED_SECRET],hunter2pass", "hunter2pass"),
     ];
     for (raw, forbidden) in secret_cases {
         let out = sanitize_query(raw);
@@ -232,11 +248,15 @@ fn sanitize_query_and_path_block_all_b1_secret_and_private_path_vectors() {
         "sort_key: usize",
         "primary_key = id",
         "fn token: String",
+        "token: Option<String>",
         "foreign_key: u64",
         "cache_key: &str",
         "map_key = k",
         "hash_key: i32",
         "Custody::acknowledge",
+        "a café x",
+        "user’s token",
+        "hello→world",
     ] {
         let out = sanitize_query(safe_code);
         assert!(
@@ -1190,7 +1210,13 @@ fn dry_run_never_mutates_and_filing_errors_do_not_block_shutoff() {
     assert!(last_converged);
 }
 
-fn write_benchmark_report(path: &Path, commit_sha: &str, dev_queries: usize, dev_mrr: f64) {
+fn write_benchmark_report_with_files(
+    path: &Path,
+    commit_sha: &str,
+    tracked_files: usize,
+    dev_queries: usize,
+    dev_mrr: f64,
+) {
     let report = serde_json::json!({
         "schema_version": 1,
         "updated_at_utc": "2026-12-24T00:00:00Z",
@@ -1199,7 +1225,7 @@ fn write_benchmark_report(path: &Path, commit_sha: &str, dev_queries: usize, dev
             "recorded_at_utc": "2026-12-24T00:00:00Z",
             "commands": {},
             "workload": {
-                "tracked_files": 100,
+                "tracked_files": tracked_files,
                 "dev_queries": dev_queries,
                 "held_out_queries": 10,
                 "unified_queries": 5,
@@ -1258,6 +1284,10 @@ fn write_benchmark_report(path: &Path, commit_sha: &str, dev_queries: usize, dev
     std::fs::write(path, serde_json::to_vec(&report).unwrap()).expect("write benchmark");
 }
 
+fn write_benchmark_report(path: &Path, commit_sha: &str, dev_queries: usize, dev_mrr: f64) {
+    write_benchmark_report_with_files(path, commit_sha, 100, dev_queries, dev_mrr);
+}
+
 #[test]
 fn best_baseline_preserved_across_oscillating_regressions_and_shutoff_at_six() {
     let tmp = tempfile::tempdir().expect("tempdir");
@@ -1288,14 +1318,14 @@ fn best_baseline_preserved_across_oscillating_regressions_and_shutoff_at_six() {
     assert_eq!(seed.outcome, ImproverRunOutcome::NoImprovement);
     assert_eq!(seed.consecutive_no_improvement, 1);
 
-    // Alternating dev MRR 0.70 -> 0.76 -> 0.70 -> 0.76 -> 0.70 must yield ZERO VerifiedImprovement
-    // and trigger dual shutoff on run #6 total (5 more runs after seed).
+    // Alternating dev MRR 0.70 -> 0.76 -> 0.70 -> 0.76 -> 0.70 with incrementing tracked_files
+    // must yield ZERO VerifiedImprovement and trigger dual shutoff on run #6 total.
     let sequence = [0.70, 0.76, 0.70, 0.76, 0.70];
     let mut last_status = String::new();
     let mut last_converged = false;
     for (idx, mrr) in sequence.iter().enumerate() {
         let sha = format!("c{}", idx + 1);
-        write_benchmark_report(&bench_path, &sha, 25, *mrr);
+        write_benchmark_report_with_files(&bench_path, &sha, 101 + idx, 25, *mrr);
         let r = run_improver_cycle(
             &cfg,
             &state_path,
@@ -1412,6 +1442,10 @@ fn parse_list_page_and_pagination_fail_closed() {
     assert!(parse_list_page(br#"{"items":{}}"#).is_err());
     // Invalid "next_cursor" type -> Err.
     assert!(parse_list_page(br#"{"items":[],"next_cursor":123}"#).is_err());
+    // Item missing "id" or "title" -> Err.
+    assert!(parse_list_page(br#"{"items":[{"title":"no id"}]}"#).is_err());
+    assert!(parse_list_page(br#"{"items":[{"id":"t-1"}]}"#).is_err());
+    assert!(parse_list_page(br#"{"items":[{"id":"","title":"empty id"}]}"#).is_err());
 
     // Valid page.
     let (items, cursor) = parse_list_page(

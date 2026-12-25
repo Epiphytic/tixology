@@ -863,30 +863,30 @@ mod native {
             .and_then(|v| v.as_array())
             .ok_or_else(|| "tix list response missing 'items' array".to_owned())?;
         let mut out = Vec::with_capacity(items.len());
-        for item in items {
+        for (idx, item) in items.iter().enumerate() {
             let id = item
                 .get("id")
                 .and_then(|v| v.as_str())
-                .unwrap_or_default()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("tix list item {idx} missing non-empty string 'id'"))?
                 .to_owned();
             let title = item
                 .get("title")
                 .or_else(|| item.get("document").and_then(|d| d.get("title")))
                 .and_then(|v| v.as_str())
-                .unwrap_or_default()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| format!("tix list item {idx} missing non-empty string 'title'"))?
                 .to_owned();
             let description = item
                 .get("document")
                 .and_then(|d| d.get("description"))
                 .and_then(|v| v.as_str())
                 .map(str::to_owned);
-            if !id.is_empty() && !title.is_empty() {
-                out.push(ExistingTicketSummary {
-                    id,
-                    title,
-                    description,
-                });
-            }
+            out.push(ExistingTicketSummary {
+                id,
+                title,
+                description,
+            });
         }
         let next_cursor = match value.get("next_cursor") {
             None | Some(serde_json::Value::Null) => None,
@@ -974,13 +974,8 @@ mod native {
         let w = &report.latest.workload;
         let _ = writeln!(
             canonical,
-            "workload:files={},dev={},held_out={},unified={},warm_rounds={},ontology_modules={}",
-            w.tracked_files,
-            w.dev_queries,
-            w.held_out_queries,
-            w.unified_queries,
-            w.warm_rounds,
-            w.ontology_modules_imported
+            "workload:dev={},held_out={},unified={},warm_rounds={}",
+            w.dev_queries, w.held_out_queries, w.unified_queries, w.warm_rounds
         );
         for (tool, summary) in &report.latest.dev {
             let _ = writeln!(
