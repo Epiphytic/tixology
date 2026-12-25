@@ -3,6 +3,7 @@ let signer;
 let auth;
 let graph;
 let platform;
+let statusMod;
 let pending = Promise.resolve();
 const RESPONSE_LIMIT = 64 * 1024;
 
@@ -36,6 +37,24 @@ function loadPlatform() {
     });
     return platform;
 }
+
+function loadStatus() {
+    statusMod ??= import("./status.js").then(async module => {
+        await module.default();
+        return module;
+    }).catch(error => {
+        statusMod = undefined;
+        throw error;
+    });
+    return statusMod;
+}
+
+const STATUS_OPS = {
+    project_status_board: (m, i) => m.project_status_board(i.raw_json ?? ""),
+    project_task_detail: (m, i) => m.project_task_detail(i.raw_json ?? ""),
+    project_phase_detail: (m, i) => m.project_phase_detail(i.raw_json ?? ""),
+    parse_deep_link: (m, i) => m.parse_deep_link(i.fragment ?? ""),
+};
 
 const MISSING = { state: "missing", existing: false,
     guidance: "Enroll this browser with a new invitation." };
@@ -121,6 +140,9 @@ function perform(project, operation) {
         case "rdf": return signer.rdf(project,operation.action,JSON.stringify(operation.body));
         case "access": return signer.dashboard_access(project, operation.scope);
         case "read": return signer.dashboard_read(project, operation.scope, operation.limit);
+        case "status": return signer.dashboard_status(project, operation.scope, operation.limit);
+        case "task_detail": return signer.dashboard_task(project, operation.scope, operation.id);
+        case "phase_detail": return signer.dashboard_phase(project, operation.scope, operation.phase, operation.limit);
         case "preview": return signer.invitation_preview(project, operation.invitation_id, operation.secret);
         case "pair": return signer.pair(project, operation.invitation_id, operation.secret);
         case "invitation_receipt": return signer.invitation_receipt(project, operation.invitation_id);
@@ -162,6 +184,11 @@ async function dispatch(data) {
                 throw new Error("unknown platform operation");
             }
             return JSON.parse(PLATFORM_OPS[data.op](await loadPlatform(), data.input ?? {}));
+        case "status_project":
+            if (typeof data.op !== "string" || !Object.hasOwn(STATUS_OPS, data.op)) {
+                throw new Error("unknown status operation");
+            }
+            return JSON.parse(STATUS_OPS[data.op](await loadStatus(), data.input ?? {}));
         default:
             throw new Error("unknown dashboard operation");
     }

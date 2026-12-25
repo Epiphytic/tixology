@@ -179,6 +179,75 @@ try {
             check(find("platform").childElementCount === 0, "platform panel retained after logout");
             break;
         }
+        case "status": {
+            await pair();
+            const board = find("status-board");
+            await until(() => board.textContent.includes("In Process") && board.textContent.includes("Queued"));
+            const text = board.textContent;
+            check(!text.includes("ext-blocker") && !text.includes("SUPER SECRET"), "out-of-scope blocker leaked");
+            for (const label of ["Claimed work", "Awaiting review work", "Reviewing work", "Ready work", "Blocked work", "Held work", "Deferred work"]) {
+                check(text.includes(label), `missing task row: ${label}`);
+            }
+            check(text.includes("Dwell ") && text.includes("Age "), "missing dwell or age label");
+            const rows = [...board.querySelectorAll(".status-row")];
+            const claimedRow = rows.find(r => r.textContent.includes("Claimed work"));
+            check(claimedRow, "missing Claimed work row");
+            const pop = claimedRow.querySelector(".status-popover");
+            check(getComputedStyle(pop).display === "none", "popover must be hidden initially via [hidden] CSS");
+            claimedRow.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+            check(getComputedStyle(pop).display !== "none", "hover must reveal popover");
+            check(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z/.test(pop.textContent), "popover missing ISO timestamp");
+            check(pop.textContent.includes("Implementing feature"), "popover missing latest activity");
+            claimedRow.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
+            check(getComputedStyle(pop).display === "none", "mouseleave must hide popover");
+            claimedRow.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+            check(getComputedStyle(pop).display !== "none", "focusin must reveal popover");
+            claimedRow.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+            check(getComputedStyle(pop).display === "none", "Escape must hide popover");
+
+            const blockedRow = rows.find(r => r.textContent.includes("Blocked work"));
+            blockedRow.dispatchEvent(new MouseEvent("mouseenter", { bubbles: false }));
+            check(blockedRow.querySelector(".status-popover").textContent.includes("External prerequisite"), "blocked popover missing redacted prerequisite");
+            blockedRow.dispatchEvent(new MouseEvent("mouseleave", { bubbles: false }));
+
+            // Task click-through + deep link + return navigation.
+            const taskBtn = claimedRow.querySelector(".status-task-link");
+            check(taskBtn, "missing task click-through button");
+            taskBtn.click();
+            await until(() => location.hash === "#view=task&id=st-claimed" && board.querySelector(".status-back") && board.textContent.includes("In active build"));
+            check(board.textContent.includes("Implementing feature"), "task detail missing activity");
+            const taskBack = board.querySelector(".status-back");
+            check(taskBack, "missing task back button");
+            taskBack.click();
+            await until(() => location.hash === "#view=overview" && board.querySelector(".status-phase-cards"));
+
+            // Phase click-through + deep link + return navigation.
+            const phaseBtn = board.querySelector(".status-phase-link");
+            check(phaseBtn, "missing phase click-through button");
+            phaseBtn.click();
+            await until(() => location.hash === "#view=phase&id=phase-a" && board.querySelector(".status-back") && board.textContent.includes("Waves"));
+            const phaseBack = board.querySelector(".status-back");
+            check(phaseBack, "missing phase back button");
+            phaseBack.click();
+            await until(() => location.hash === "#view=overview" && board.querySelector(".status-phase-cards"));
+            break;
+        }
+        case "status-deep-link": {
+            await until(visible);
+            const board = find("status-board");
+            await until(() => board.textContent.includes("In active build") && board.textContent.includes("Implementing feature"));
+            break;
+        }
+        case "status-deep-link-denied": {
+            await until(visible);
+            const board = find("status-board");
+            await until(() => board.textContent.includes("Task not found in this scope."));
+            check(!board.textContent.includes("SUPER SECRET") && !board.textContent.includes("top secret"), "out-of-scope deep link leaked");
+            find("logout").click();
+            check(board.childElementCount === 0, "status board retained after logout");
+            check(location.hash === "", "deep link hash retained after logout");
+            break;
+        }
         case "guest":
         case "wrong-origin":
             await new Promise(resolve => setTimeout(resolve,100));
@@ -274,7 +343,7 @@ try {
                 window.dispatchEvent(new PageTransitionEvent("pageshow", {persisted:true}));
                 await new Promise(resolve => setTimeout(resolve,500));
                 check(!visible(), "background history restoration displayed protected data");
-                await control("browser-idle", 3);
+                await control("browser-idle", 6);
                 fixtureVisibility.hidden = false;
                 document.dispatchEvent(new Event("visibilitychange"));
                 await until(visible);

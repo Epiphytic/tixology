@@ -1,6 +1,34 @@
 #[cfg(feature = "auth")]
 mod auth;
 
+#[cfg(feature = "status")]
+mod status;
+
+#[cfg(feature = "status")]
+mod status_wasm {
+    use wasm_bindgen::prelude::*;
+
+    #[wasm_bindgen]
+    pub fn project_status_board(raw_json: &str) -> Result<String, JsValue> {
+        crate::status::project_status_board(raw_json).map_err(JsValue::from_str)
+    }
+
+    #[wasm_bindgen]
+    pub fn project_task_detail(raw_json: &str) -> Result<String, JsValue> {
+        crate::status::project_task_detail(raw_json).map_err(JsValue::from_str)
+    }
+
+    #[wasm_bindgen]
+    pub fn project_phase_detail(raw_json: &str) -> Result<String, JsValue> {
+        crate::status::project_phase_detail(raw_json).map_err(JsValue::from_str)
+    }
+
+    #[wasm_bindgen]
+    pub fn parse_deep_link(fragment: &str) -> String {
+        crate::status::parse_deep_link(fragment)
+    }
+}
+
 #[cfg(feature = "graph")]
 mod graph {
     use wasm_bindgen::prelude::*;

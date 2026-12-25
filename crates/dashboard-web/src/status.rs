@@ -1,0 +1,624 @@
+//! Pure-Rust/WASM projection for the per-project status dashboard.
+//! Computes dwell time, total age, exact UTC ISO-8601 timestamps, In Process
+//! vs Queued partitioning, priority/phase grouping, and deep links.
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+
+pub const MAX_INPUT_BYTES: usize = 64 * 1024;
+
+fn is_valid_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn is_in_process(status: &str) -> bool {
+    matches!(
+        status,
+        "claimed" | "awaiting-review" | "reviewing" | "accepted"
+    )
+}
+
+/// Howard Hinnant's civil-from-days algorithm for exact UTC ISO-8601 output.
+pub fn format_iso_utc(secs: i64) -> String {
+    let days = secs.div_euclid(86_400);
+    let secs_of_day = secs.rem_euclid(86_400);
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 {
+        y += 1;
+    }
+    format!("{y:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+pub fn format_duration(secs: u64) -> String {
+    if secs < 60 {
+        return format!("{secs}s");
+    }
+    let minutes = secs / 60;
+    if minutes < 60 {
+        return format!("{minutes}m");
+    }
+    let hours = minutes / 60;
+    let rem_minutes = minutes % 60;
+    if hours < 24 {
+        return if rem_minutes == 0 {
+            format!("{hours}h")
+        } else {
+            format!("{hours}h {rem_minutes}m")
+        };
+    }
+    let days = hours / 24;
+    let rem_hours = hours % 24;
+    if rem_hours == 0 {
+        format!("{days}d")
+    } else {
+        format!("{days}d {rem_hours}h")
+    }
+}
+
+fn opt_iso(value: &Value) -> Value {
+    match value.as_i64() {
+        Some(secs) => Value::String(format_iso_utc(secs)),
+        None => Value::Null,
+    }
+}
+
+fn elapsed_pair(observed_at: i64, start: &Value) -> (Option<u64>, Option<String>) {
+    let Some(ts) = start.as_i64() else {
+        return (None, None);
+    };
+    let delta = observed_at.saturating_sub(ts).max(0) as u64;
+    (Some(delta), Some(format_duration(delta)))
+}
+
+fn enrich_item(item: &Value, observed_at: i64) -> Value {
+    let id = item["id"].as_str().unwrap_or("");
+    let phase_id = item["phase_id"].as_str().filter(|s| is_valid_id(s));
+    let (dwell_secs, dwell_label) = elapsed_pair(observed_at, &item["state_since"]);
+    let (age_secs, age_label) = elapsed_pair(observed_at, &item["created_at"]);
+    let latest_activity = if item["latest_activity"].is_object() {
+        let mut act = item["latest_activity"].clone();
+        act["recorded_at_iso"] = opt_iso(&item["latest_activity"]["recorded_at"]);
+        act
+    } else {
+        Value::Null
+    };
+    let mut out = item.clone();
+    out["dwell_secs"] = json!(dwell_secs);
+    out["dwell_label"] = json!(dwell_label);
+    out["age_secs"] = json!(age_secs);
+    out["age_label"] = json!(age_label);
+    out["state_since_iso"] = opt_iso(&item["state_since"]);
+    out["created_at_iso"] = opt_iso(&item["created_at"]);
+    out["lease_expires_iso"] = opt_iso(&item["lease_expires_at"]);
+    out["deferred_until_iso"] = opt_iso(&item["deferred_until"]);
+    out["latest_activity"] = latest_activity;
+    out["deep_link"] = if is_valid_id(id) {
+        json!(format!("#view=task&id={id}"))
+    } else {
+        Value::Null
+    };
+    out["phase_deep_link"] = match phase_id {
+        Some(pid) => json!(format!("#view=phase&id={pid}")),
+        None => Value::Null,
+    };
+    out
+}
+
+fn sort_items(items: &mut [Value]) {
+    items.sort_by(|a, b| {
+        let pa = a["priority"].as_i64().unwrap_or(100);
+        let pb = b["priority"].as_i64().unwrap_or(100);
+        pb.cmp(&pa)
+            .then_with(|| {
+                let pha = a["phase_id"].as_str();
+                let phb = b["phase_id"].as_str();
+                match (pha, phb) {
+                    (Some(x), Some(y)) => x.cmp(y),
+                    (Some(_), None) => std::cmp::Ordering::Less,
+                    (None, Some(_)) => std::cmp::Ordering::Greater,
+                    (None, None) => std::cmp::Ordering::Equal,
+                }
+            })
+            .then_with(|| {
+                let path_a = a["path"].as_str().unwrap_or("");
+                let path_b = b["path"].as_str().unwrap_or("");
+                path_a.cmp(path_b)
+            })
+    });
+}
+
+type GroupKey = (std::cmp::Reverse<i64>, bool, String);
+type GroupEntry = (Option<String>, Vec<Value>);
+
+fn group_items(items: &[Value]) -> Vec<Value> {
+    // Key: (Reverse priority, has_no_phase bool, phase_id)
+    let mut groups: BTreeMap<GroupKey, GroupEntry> = BTreeMap::new();
+    for item in items {
+        let prio = item["priority"].as_i64().unwrap_or(100);
+        let phase_id = item["phase_id"]
+            .as_str()
+            .filter(|s| is_valid_id(s))
+            .map(str::to_owned);
+        let unphased = phase_id.is_none();
+        let key_phase = phase_id.clone().unwrap_or_default();
+        let entry = groups
+            .entry((std::cmp::Reverse(prio), unphased, key_phase))
+            .or_insert_with(|| (phase_id, Vec::new()));
+        entry.1.push(item.clone());
+    }
+    groups
+        .into_iter()
+        .map(|((prio, _, _), (phase_id, group_items))| {
+            let phase_deep_link = phase_id
+                .as_deref()
+                .map(|pid| format!("#view=phase&id={pid}"));
+            let phase_label = phase_id.clone().unwrap_or_else(|| "Unphased".to_owned());
+            json!({
+                "priority": prio.0,
+                "phase_id": phase_id,
+                "phase_label": phase_label,
+                "phase_deep_link": phase_deep_link,
+                "items": group_items,
+            })
+        })
+        .collect()
+}
+
+fn parse_input(raw_json: &str) -> Result<Value, &'static str> {
+    if raw_json.len() > MAX_INPUT_BYTES {
+        return Err("status payload exceeds 64 KiB limit");
+    }
+    serde_json::from_str(raw_json).map_err(|_| "invalid status JSON")
+}
+
+fn pct(completed: u64, total: u64) -> u64 {
+    completed
+        .saturating_mul(100)
+        .checked_div(total)
+        .unwrap_or(0)
+}
+
+pub fn project_status_board(raw_json: &str) -> Result<String, &'static str> {
+    let raw = parse_input(raw_json)?;
+    let observed_at = raw["observed_at"]
+        .as_i64()
+        .ok_or("missing observed_at timestamp")?;
+    let mut in_process = Vec::new();
+    let mut queued = Vec::new();
+    if let Some(items) = raw["items"].as_array() {
+        for item in items {
+            let enriched = enrich_item(item, observed_at);
+            if is_in_process(enriched["status"].as_str().unwrap_or("")) {
+                in_process.push(enriched);
+            } else {
+                queued.push(enriched);
+            }
+        }
+    }
+    sort_items(&mut in_process);
+    sort_items(&mut queued);
+    let in_process_groups = group_items(&in_process);
+    let queued_groups = group_items(&queued);
+    let phases: Vec<Value> = raw["phases"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|p| {
+                    let id = p["id"].as_str().filter(|s| is_valid_id(s))?;
+                    let total = p["total"].as_u64().unwrap_or(0);
+                    let completed = p["completed"].as_u64().unwrap_or(0);
+                    let mut out = p.clone();
+                    out["deep_link"] = json!(format!("#view=phase&id={id}"));
+                    out["progress_percent"] = json!(pct(completed, total));
+                    Some(out)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(json!({
+        "version": raw["version"].as_u64().unwrap_or(1),
+        "project": raw["project"],
+        "scope": raw["scope"],
+        "observed_at": observed_at,
+        "observed_at_iso": format_iso_utc(observed_at),
+        "total": raw["total"].as_u64().unwrap_or((in_process.len() + queued.len()) as u64),
+        "has_more": raw["has_more"].as_bool().unwrap_or(false),
+        "counts": {
+            "in_process": in_process.len(),
+            "queued": queued.len(),
+            "total": in_process.len() + queued.len(),
+        },
+        "in_process": in_process,
+        "queued": queued,
+        "in_process_groups": in_process_groups,
+        "queued_groups": queued_groups,
+        "phases": phases,
+    })
+    .to_string())
+}
+
+pub fn project_task_detail(raw_json: &str) -> Result<String, &'static str> {
+    let raw = parse_input(raw_json)?;
+    let observed_at = raw["observed_at"]
+        .as_i64()
+        .ok_or("missing observed_at timestamp")?;
+    let mut task = enrich_item(&raw["task"], observed_at);
+    task["back_deep_link"] = json!("#view=overview");
+    if task["review"].is_object() {
+        let mut review = task["review"].clone();
+        review["review_expires_iso"] = opt_iso(&review["review_expires_at"]);
+        task["review"] = review;
+    }
+    let activity: Vec<Value> = raw["activity"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .map(|entry| {
+                    let mut out = entry.clone();
+                    out["recorded_at_iso"] = opt_iso(&entry["recorded_at"]);
+                    out
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(json!({
+        "version": raw["version"].as_u64().unwrap_or(1),
+        "project": raw["project"],
+        "scope": raw["scope"],
+        "observed_at": observed_at,
+        "observed_at_iso": format_iso_utc(observed_at),
+        "task": task,
+        "dependencies": raw["dependencies"],
+        "activity": activity,
+    })
+    .to_string())
+}
+
+pub fn project_phase_detail(raw_json: &str) -> Result<String, &'static str> {
+    let raw = parse_input(raw_json)?;
+    let observed_at = raw["observed_at"]
+        .as_i64()
+        .ok_or("missing observed_at timestamp")?;
+    let total = raw["counts"]["total"].as_u64().unwrap_or(0);
+    let completed = raw["counts"]["completed"].as_u64().unwrap_or(0);
+    let mut phase = raw["phase"].clone();
+    phase["progress_percent"] = json!(pct(completed, total));
+    phase["back_deep_link"] = json!("#view=overview");
+    let waves: Vec<Value> = raw["waves"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .map(|w| {
+                    let wt = w["total"].as_u64().unwrap_or(0);
+                    let wc = w["completed"].as_u64().unwrap_or(0);
+                    let mut out = w.clone();
+                    out["progress_percent"] = json!(pct(wc, wt));
+                    out
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut in_process = Vec::new();
+    let mut queued = Vec::new();
+    if let Some(items) = raw["items"].as_array() {
+        for item in items {
+            let enriched = enrich_item(item, observed_at);
+            if is_in_process(enriched["status"].as_str().unwrap_or("")) {
+                in_process.push(enriched);
+            } else {
+                queued.push(enriched);
+            }
+        }
+    }
+    sort_items(&mut in_process);
+    sort_items(&mut queued);
+    Ok(json!({
+        "version": raw["version"].as_u64().unwrap_or(1),
+        "project": raw["project"],
+        "scope": raw["scope"],
+        "observed_at": observed_at,
+        "observed_at_iso": format_iso_utc(observed_at),
+        "phase": phase,
+        "counts": raw["counts"],
+        "waves": waves,
+        "has_more": raw["has_more"].as_bool().unwrap_or(false),
+        "in_process": in_process,
+        "queued": queued,
+    })
+    .to_string())
+}
+
+pub fn parse_deep_link(fragment: &str) -> String {
+    let stripped = fragment.strip_prefix('#').unwrap_or(fragment);
+    if stripped.is_empty() || stripped.len() > 256 {
+        return json!({"view": "overview"}).to_string();
+    }
+    let mut view = None;
+    let mut id = None;
+    for pair in stripped.split('&') {
+        let Some((k, v)) = pair.split_once('=') else {
+            return json!({"view": "overview"}).to_string();
+        };
+        match k {
+            "view" if view.is_none() => view = Some(v),
+            "id" if id.is_none() => id = Some(v),
+            _ => return json!({"view": "overview"}).to_string(),
+        }
+    }
+    match (view, id) {
+        (Some("task"), Some(task_id)) if is_valid_id(task_id) => {
+            json!({"view": "task", "id": task_id}).to_string()
+        }
+        (Some("phase"), Some(phase_id)) if is_valid_id(phase_id) => {
+            json!({"view": "phase", "id": phase_id}).to_string()
+        }
+        _ => json!({"view": "overview"}).to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_iso_utc_and_human_durations_accurately() {
+        assert_eq!(format_iso_utc(0), "1970-01-01T00:00:00Z");
+        assert_eq!(format_iso_utc(1_700_000_000), "2023-11-14T22:13:20Z");
+        assert_eq!(format_iso_utc(1_709_164_800), "2024-02-29T00:00:00Z"); // leap day
+        assert_eq!(format_iso_utc(1_798_197_796), "2026-12-25T11:23:16Z");
+
+        assert_eq!(format_duration(0), "0s");
+        assert_eq!(format_duration(45), "45s");
+        assert_eq!(format_duration(60), "1m");
+        assert_eq!(format_duration(125), "2m");
+        assert_eq!(format_duration(3600), "1h");
+        assert_eq!(format_duration(3600 * 2 + 60 * 15), "2h 15m");
+        assert_eq!(format_duration(86400 * 3 + 3600 * 4), "3d 4h");
+        assert_eq!(format_duration(86400 * 2), "2d");
+    }
+
+    #[test]
+    fn projects_in_process_vs_queued_groups_dwell_age_and_deep_links() {
+        let now = 1_798_197_796_i64;
+        let raw = json!({
+            "version": 1,
+            "project": "demo",
+            "scope": "/task/demo/",
+            "observed_at": now,
+            "total": 4,
+            "has_more": false,
+            "phases": [
+                {"id": "phase-a", "path": "/task/demo/phase-a/", "stage": "building",
+                 "total": 4, "in_process": 2, "queued": 2, "completed": 1, "blocked": 1}
+            ],
+            "items": [
+                {
+                    "id": "t-ready",
+                    "path": "/task/demo/phase-a/ready/",
+                    "title": "Ready item",
+                    "priority": 200,
+                    "status": "ready",
+                    "phase_id": "phase-a",
+                    "phase_path": "/task/demo/phase-a/",
+                    "owner": null,
+                    "created_at": now - 7200,
+                    "state_since": now - 900,
+                    "lease_expires_at": null,
+                    "deferred_until": null,
+                    "reason": null,
+                    "blockers": [],
+                    "description_excerpt": "Ready now",
+                    "acceptance_summary": {"count": 2, "first": "Works"},
+                    "latest_activity": null
+                },
+                {
+                    "id": "t-claimed",
+                    "path": "/task/demo/phase-a/claimed/",
+                    "title": "Claimed item",
+                    "priority": 200,
+                    "status": "claimed",
+                    "phase_id": "phase-a",
+                    "phase_path": "/task/demo/phase-a/",
+                    "owner": "worker-1",
+                    "created_at": now - 90000,
+                    "state_since": now - 3600 * 2 - 15 * 60,
+                    "lease_expires_at": now + 600,
+                    "deferred_until": null,
+                    "reason": null,
+                    "blockers": [],
+                    "description_excerpt": "Building",
+                    "acceptance_summary": null,
+                    "latest_activity": {
+                        "kind": "comment",
+                        "recorded_at": now - 120,
+                        "author": "worker-1",
+                        "excerpt": "Halfway done"
+                    }
+                },
+                {
+                    "id": "t-review",
+                    "path": "/task/demo/phase-b/review/",
+                    "title": "Awaiting review item",
+                    "priority": 180,
+                    "status": "awaiting-review",
+                    "phase_id": null,
+                    "phase_path": null,
+                    "owner": "reviewer-1",
+                    "created_at": now - 3600,
+                    "state_since": now - 300,
+                    "lease_expires_at": null,
+                    "deferred_until": null,
+                    "reason": null,
+                    "blockers": [],
+                    "description_excerpt": "In review queue",
+                    "acceptance_summary": null,
+                    "latest_activity": null
+                },
+                {
+                    "id": "t-blocked",
+                    "path": "/task/demo/phase-a/blocked/",
+                    "title": "Blocked item",
+                    "priority": 100,
+                    "status": "blocked",
+                    "phase_id": "phase-a",
+                    "phase_path": "/task/demo/phase-a/",
+                    "owner": null,
+                    "created_at": now - 500,
+                    "state_since": now - 500,
+                    "lease_expires_at": null,
+                    "deferred_until": null,
+                    "reason": null,
+                    "blockers": [{"id": null, "title": "External prerequisite", "in_scope": false}],
+                    "description_excerpt": "Blocked",
+                    "acceptance_summary": null,
+                    "latest_activity": null
+                }
+            ]
+        });
+
+        let projected: Value =
+            serde_json::from_str(&project_status_board(&raw.to_string()).unwrap()).unwrap();
+        assert_eq!(projected["counts"]["in_process"], 2);
+        assert_eq!(projected["counts"]["queued"], 2);
+        assert_eq!(projected["observed_at_iso"], "2026-12-25T11:23:16Z");
+
+        let in_process = projected["in_process"].as_array().unwrap();
+        assert_eq!(in_process.len(), 2);
+        assert_eq!(in_process[0]["id"], "t-claimed");
+        assert_eq!(in_process[0]["dwell_label"], "2h 15m");
+        assert_eq!(in_process[0]["age_label"], "1d 1h");
+        assert_eq!(in_process[0]["deep_link"], "#view=task&id=t-claimed");
+        assert_eq!(in_process[0]["phase_deep_link"], "#view=phase&id=phase-a");
+        assert_eq!(in_process[0]["created_at_iso"], "2026-12-24T10:23:16Z");
+        assert_eq!(
+            in_process[0]["latest_activity"]["recorded_at_iso"],
+            "2026-12-25T11:21:16Z"
+        );
+        assert_eq!(in_process[1]["id"], "t-review");
+        assert_eq!(in_process[1]["dwell_label"], "5m");
+
+        let queued = projected["queued"].as_array().unwrap();
+        assert_eq!(queued.len(), 2);
+        assert_eq!(queued[0]["id"], "t-ready");
+        assert_eq!(queued[0]["dwell_label"], "15m");
+        assert_eq!(queued[0]["age_label"], "2h");
+        assert_eq!(queued[1]["id"], "t-blocked");
+        assert_eq!(queued[1]["dwell_label"], "8m");
+
+        // Grouped by priority DESC then phase ASC (unphased last).
+        let in_groups = projected["in_process_groups"].as_array().unwrap();
+        assert_eq!(in_groups[0]["priority"], 200);
+        assert_eq!(in_groups[0]["phase_id"], "phase-a");
+        assert_eq!(in_groups[1]["priority"], 180);
+        assert!(in_groups[1]["phase_id"].is_null());
+
+        let phases = projected["phases"].as_array().unwrap();
+        assert_eq!(phases[0]["deep_link"], "#view=phase&id=phase-a");
+        assert_eq!(phases[0]["progress_percent"], 25);
+
+        // Oversized input rejected.
+        assert!(project_status_board(&" ".repeat(MAX_INPUT_BYTES + 1)).is_err());
+    }
+
+    #[test]
+    fn parses_deep_links_strictly_and_rejects_invalid_ids() {
+        assert_eq!(
+            serde_json::from_str::<Value>(&parse_deep_link("#view=task&id=task-1")).unwrap(),
+            json!({"view": "task", "id": "task-1"})
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&parse_deep_link("#view=phase&id=phase_a")).unwrap(),
+            json!({"view": "phase", "id": "phase_a"})
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&parse_deep_link("#view=task&id=../bad")).unwrap(),
+            json!({"view": "overview"})
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&parse_deep_link("#origin=https://evil.test")).unwrap(),
+            json!({"view": "overview"})
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&parse_deep_link("")).unwrap(),
+            json!({"view": "overview"})
+        );
+    }
+
+    #[test]
+    fn projects_task_and_phase_details_with_iso_timestamps() {
+        let now = 1_798_197_796_i64;
+        let task_raw = json!({
+            "version": 1,
+            "project": "demo",
+            "scope": "/task/demo/",
+            "observed_at": now,
+            "task": {
+                "id": "t-1", "path": "/task/demo/t-1/", "title": "Task 1",
+                "priority": 150, "status": "claimed", "phase_id": "phase-a",
+                "created_at": now - 3600, "state_since": now - 600,
+                "lease_expires_at": now + 300, "deferred_until": null,
+                "owner": "w1", "reason": null, "blockers": [],
+                "description": "Full text", "acceptance_criteria": ["A", "B"],
+                "review": null, "version": 2
+            },
+            "dependencies": {"blockers": [], "dependents": []},
+            "activity": [
+                {"turn_id": "u1", "author": "w1", "kind": "turn_update",
+                 "recorded_at": now - 60, "comment": "Progress"}
+            ]
+        });
+        let task_proj: Value =
+            serde_json::from_str(&project_task_detail(&task_raw.to_string()).unwrap()).unwrap();
+        assert_eq!(task_proj["task"]["dwell_label"], "10m");
+        assert_eq!(task_proj["task"]["age_label"], "1h");
+        assert_eq!(task_proj["task"]["back_deep_link"], "#view=overview");
+        assert_eq!(
+            task_proj["task"]["phase_deep_link"],
+            "#view=phase&id=phase-a"
+        );
+        assert_eq!(
+            task_proj["activity"][0]["recorded_at_iso"],
+            "2026-12-25T11:22:16Z"
+        );
+
+        let phase_raw = json!({
+            "version": 1,
+            "project": "demo",
+            "scope": "/task/demo/",
+            "observed_at": now,
+            "phase": {"id": "phase-a", "path": "/task/demo/phase-a/", "stage": "building"},
+            "counts": {"total": 2, "in_process": 1, "queued": 0, "completed": 1, "by_status": {"claimed": 1, "completed": 1}},
+            "waves": [{"priority": 200, "total": 2, "completed": 1}],
+            "has_more": false,
+            "items": [{
+                "id": "t-1", "path": "/task/demo/phase-a/t-1/", "title": "Task 1",
+                "priority": 200, "status": "claimed", "phase_id": "phase-a",
+                "created_at": now - 120, "state_since": now - 30
+            }]
+        });
+        let phase_proj: Value =
+            serde_json::from_str(&project_phase_detail(&phase_raw.to_string()).unwrap()).unwrap();
+        assert_eq!(phase_proj["phase"]["progress_percent"], 50);
+        assert_eq!(phase_proj["phase"]["back_deep_link"], "#view=overview");
+        assert_eq!(phase_proj["waves"][0]["progress_percent"], 50);
+        assert_eq!(phase_proj["in_process"][0]["dwell_label"], "30s");
+    }
+}

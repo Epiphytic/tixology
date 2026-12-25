@@ -155,6 +155,57 @@ export class DashboardSession {
         return result.data;
     }
 
+    async status(limit = 50) {
+        const active = this.#active;
+        const epoch = this.#epoch;
+        requireState(active && this.#now() < active.deadline);
+        const { target, publicKey } = active;
+        const until = await this.#authorize(target, publicKey, epoch);
+        const result = await this.#call({
+            action: "operation", project: target.project, expectedKey: publicKey,
+            operation: { op: "status", scope: target.scope, limit },
+        }, epoch);
+        await this.#authorize(target, publicKey, epoch);
+        requireState(this.#now() < Math.min(until, active.deadline));
+        if (result.status === 404) return null;
+        requireState(result.status === 200 && result.data?.version === 1 && Array.isArray(result.data.items));
+        return result.data;
+    }
+
+    async taskDetail(id) {
+        const active = this.#active;
+        const epoch = this.#epoch;
+        requireState(active && this.#now() < active.deadline && typeof id === "string" && ID.test(id));
+        const { target, publicKey } = active;
+        const until = await this.#authorize(target, publicKey, epoch);
+        const result = await this.#call({
+            action: "operation", project: target.project, expectedKey: publicKey,
+            operation: { op: "task_detail", scope: target.scope, id },
+        }, epoch);
+        await this.#authorize(target, publicKey, epoch);
+        requireState(this.#now() < Math.min(until, active.deadline));
+        if (result.status === 404) return null;
+        requireState(result.status === 200 && result.data?.version === 1 && result.data.task?.id === id);
+        return result.data;
+    }
+
+    async phaseDetail(phase, limit = 50) {
+        const active = this.#active;
+        const epoch = this.#epoch;
+        requireState(active && this.#now() < active.deadline && typeof phase === "string" && ID.test(phase));
+        const { target, publicKey } = active;
+        const until = await this.#authorize(target, publicKey, epoch);
+        const result = await this.#call({
+            action: "operation", project: target.project, expectedKey: publicKey,
+            operation: { op: "phase_detail", scope: target.scope, phase, limit },
+        }, epoch);
+        await this.#authorize(target, publicKey, epoch);
+        requireState(this.#now() < Math.min(until, active.deadline));
+        if (result.status === 404) return null;
+        requireState(result.status === 200 && result.data?.version === 1 && result.data.phase?.id === phase);
+        return result.data;
+    }
+
     async refresh() {
         const active = this.#active;
         requireState(active && this.#now() < active.deadline);

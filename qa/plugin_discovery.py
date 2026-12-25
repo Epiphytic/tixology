@@ -38,6 +38,24 @@ class FindingGuidance(unittest.TestCase):
                      "project signing session", "same state file", "once"):
             self.assertIn(term, guide)
 
+    def test_project_status_dashboard_skill_is_read_only_and_single_purpose(self):
+        path = PLUGIN / "skills/project-status-dashboard/SKILL.md"
+        self.assertTrue(path.is_file(), "missing project-status-dashboard skill")
+        guide = path.read_text()
+        for term in (
+            "name: project-status-dashboard",
+            "tix project-status",
+            "--phase",
+            "--task",
+            "--url",
+            "--open",
+            "read-only",
+            "In Process",
+            "Queued",
+            "[record-findings](../record-findings/SKILL.md)",
+        ):
+            self.assertIn(term, guide)
+
     def test_agent_operations_cover_recovery_and_authority(self):
         path = PLUGIN / "skills/manage-agents/SKILL.md"
         self.assertTrue(path.is_file())
@@ -184,6 +202,7 @@ class PluginDiscovery(unittest.TestCase):
         self.assertIn("agent-turn:record-findings", skills)
         self.assertIn("agent-turn:tix-knowledge", skills)
         self.assertIn("agent-turn:dashboard-invite", skills)
+        self.assertIn("agent-turn:project-status-dashboard", skills)
         self.assertIn("agent-turn:manage-agents", skills)
         self.assertIn("agent-turn:devcontainer-setup", skills)
         self.assertIn("agent-turn:ci-setup", skills)

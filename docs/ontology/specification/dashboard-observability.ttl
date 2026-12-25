@@ -373,6 +373,46 @@ tx:browserDashboardUpgradeQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access-browser.mjs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access.test.mjs> .
 
+tx:projectStatusDashboard a tx:Capability ;
+    rdfs:label "Display per-project status with dwell times, hover popovers, and drill-down" ;
+    rdfs:comment "Serve Rust/WASM-native per-project status views over signed POST /dashboard/status, /dashboard/task, and /dashboard/phase routes (read-only, 56 KiB JSON response cap, out-of-scope blocker and dependent redaction). Separate In Process tasks (claimed, awaiting-review, reviewing, accepted) from Queued tasks (ready, blocked, held, deferred), grouped by priority descending and phase ascending. Compute human-readable dwell time, total age, and exact UTC ISO-8601 timestamps inside the deferred status_bg.wasm module without adding Python runtime dependencies or Cargo.lock changes.\n\nRender DOM elements with textContent only (zero innerHTML), enforce [hidden] { display: none; }, and reveal structured task details (timestamps, owner, lease or deferral deadline, rationale, redacted blockers, acceptance summary, latest activity) via hover and keyboard-focus popovers dismissible with Escape. Provide deep-linkable #view=task&id=... and #view=phase&id=... navigation with clean return to overview and fail-closed handling for out-of-scope targets. Ship the companion read-only CLI command tix project-status and single-purpose skill integrations/agent-turn/skills/project-status-dashboard/SKILL.md." ;
+    tx:partOf tx:authenticatedBrowserDashboard ;
+    rdfs:seeAlso tx:authenticatedBrowserDashboard,
+        tx:localAgentActivityDashboard,
+        tx:portableDashboardBrowserClient,
+        tx:cli,
+        tx:projectStatusDashboardAndSkillChange ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/client.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dashboard_access.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/auth.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/status.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/dashboard.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/dashboard.css>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/session.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/client-worker.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/index.html>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/bundle_dashboard.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/src/bundle_dashboard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/project_status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/project-status-dashboard/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/operating-inventory.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/browser_client.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/dashboard_web_access.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/status.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/vectors.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/build.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access-browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/tests/conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/project_status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_inventory.rs> .
+
 tx:authority rdfs:seeAlso tx:browserPasskeyIdentity .
 
 tx:browserPasskeyIdentity a tx:Capability ;

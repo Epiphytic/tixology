@@ -1695,7 +1695,9 @@ tx:history tx:includes tx:pcr02ActionsConverterCliParityChange .
 
 tx:pcr02ActionsConverterCliParityChange a tx:PullRequest ;
     tx:number 803 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:fa707e7a6d641208b151b0c0de4738ce9522425f ;
+    tx:mergedAt "2026-12-25T12:19:01Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/803> ;
     rdfs:label "feat(ci-ops): bring tix ci convert to differential parity with convert.py (pcr-02)" ;
     tx:workItem "plan-7272ef804636db74bcbcca9bebbb5c7e6335e427b713213eaa11c7f5308f3e50" ;
@@ -1733,3 +1735,61 @@ tx:retainConvertPyPendingPcr01Callers a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/SKILL.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.json>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/ci_convert_parity.rs> .
+
+tx:history tx:includes tx:projectStatusDashboardAndSkillChange .
+
+tx:projectStatusDashboardAndSkillChange a tx:Change ;
+    tx:state "awaiting-pr" ;
+    rdfs:label "feat(dashboard-web): add per-project status dashboard and dedicated read-only skill" ;
+    tx:workItem "plan-c5f1fdee83f5277436affa8b0bb8d092aba335438fbc5ece93cd2d9dd62aded2" ;
+    tx:phase "project-status-dashboard" ;
+    tx:follows tx:pcr02ActionsConverterCliParityChange ;
+    tx:affects tx:projectStatusDashboard,
+        tx:authenticatedBrowserDashboard,
+        tx:localAgentActivityDashboard,
+        tx:portableDashboardBrowserClient,
+        tx:cli,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #802 (RCP-12) to merged at commit 46ccb23b7d375947a5e970731ed18a824f114abb (2026-12-25T11:21:05Z). Add typed DashboardStatus, DashboardTask, and DashboardPhase operations in crates/identity/src/client.rs and read-only POST /dashboard/status, /dashboard/task, and /dashboard/phase endpoints in crates/domain/src/dashboard_access.rs with strict out-of-scope blocker/dependent redaction, signed Unix-second timestamps, and a 56 KiB JSON response budget cap. Add Rust/WASM status projection module crates/dashboard-web/src/status.rs (feature status, deferred status_bg.wasm, pure-Rust UTC ISO-8601 and human duration formatters, In Process vs Queued separation, priority descending and phase ascending grouping, deep-link parser). Add textContent-only browser UI in crates/dashboard-web/browser/status.mjs with [hidden] { display: none; } CSS, hover and keyboard-focus popovers dismissible with Escape, deep-linkable task/phase drill-down with return navigation, and graceful 404 fallback on older servers. Sync deploy/cloudflare/bundle_dashboard.py (keeping exact 37-line count) and crates/plugin-cloud-cloudflare/src/bundle_dashboard.rs. Add read-only CLI command tix project-status and single-purpose skill integrations/agent-turn/skills/project-status-dashboard/SKILL.md (wired into crates/workflow/operating-inventory.md and integrations/agent-turn/README.md). Zero Python runtime dependencies added, zero Cargo.lock changes. This entry also covers its own ontology maintenance edits reconciling dashboard-observability.ttl, repository-ontologies.ttl (611 capabilities), and history/repository-ontologies.ttl." ;
+    tx:verification "Verified across native SQLite and local workerd with zero Cargo.lock changes and zero new Python runtime dependencies: crates/identity browser_client 6/6; crates/domain dashboard unit test 1/1; qa/tests/dashboard_web_access.rs on native SQLite 2/2 (all 7 statuses, timestamps, rollover fields, out-of-scope blocker redaction, task/phase drill-down, replay 409, unsigned 401, revocation 403); crates/dashboard-web --features status 4/4; wasm32-unknown-unknown clippy -D warnings clean on status, auth, graph, and platform; root/identity/domain/cli/plugin-cloud-cloudflare clippy -D warnings clean; root is_read_only test 1/1; crates/plugin-cloud-cloudflare 8/8 (incl. dashboard_files_match_python_bundler); crates/cli --test project_status 2/2; qa --test workflow_inventory 1/1; qa/plugin_discovery.py 10/10 (incl. live Codex skills/list discovery of agent-turn:project-status-dashboard); qa/dashboard-web/build.sh Brotli budgets passed (wasm-bindgen 0.2.130, wasm-opt, brotli q11): shell=14117 B (<=25600), worker=1859 B, auth-js=5574 B (startup=21550 <=76800), auth-wasm=47471 B (<=51200), graph-js=2087 B, graph-wasm=31807 B, platform-js=2278 B (<=10240), platform-wasm=230426 B (<=266240), status-js=2039 B (<=10240), status-wasm=33090 B (<=61440); qa/dashboard-web/vectors.mjs passed; node --test qa/dashboard-web/*.test.mjs 15/15; Chrome e2e qa/dashboard-web/access_hosts.py 20/20 on native SQLite (status_ms=4646, deep_link_ms=2030, denied_ms=2551, pair_ms=2512, return_ms=2852) and 20/20 on local workerd (status_ms=743, deep_link_ms=276, denied_ms=364, pair_ms=520, return_ms=365); qa --test repository_ontology 8 passed, 1 ignored; qa --test python_migration_inventory 3/3; Lean 4.36.0 workflow-lean verify-ontology-drift --require-plugin-skills --require-enabled-registered exit 0 (10 theorems, 611 capabilities, 45 tracked, 13 plugins, 10 hook events, 4 harness mappings, 11 agent-turn skills, 8 code links)." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/client.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/tests/browser_client.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dashboard_access.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/auth.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/status.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/dashboard.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/dashboard.css>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/session.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/client-worker.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/index.html>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/bundle_dashboard.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/src/bundle_dashboard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/project_status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/project_status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/project-status-dashboard/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/operating-inventory.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/dashboard_web_access.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/status.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/vectors.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/build.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access-browser.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_inventory.rs> .
+
+tx:separateStatusWasmAndRedactOutOfScopeDeps a tx:Decision ;
+    rdfs:label "Isolate status projection in status_bg.wasm and redact out-of-scope dependencies" ;
+    tx:recordedIn tx:projectStatusDashboardAndSkillChange ;
+    tx:affects tx:projectStatusDashboard,
+        tx:authenticatedBrowserDashboard,
+        tx:portableDashboardBrowserClient ;
+    rdfs:comment "Keep auth_bg.wasm within its 50 KiB Brotli budget (47,471 B) by placing all status projection, pure-Rust UTC ISO-8601 formatting, duration formatting, priority/phase grouping, and deep-link parsing in the separate status_bg.wasm module (33,090 B) while keeping zero Cargo.lock changes. Enforce a 56 KiB server response cap so client-worker.mjs's 64 KiB limit is never exceeded. Redact out-of-scope depends_on blockers and dependents to anonymous placeholders so sibling task IDs and titles never leak across grant boundaries. Keep deploy/cloudflare/bundle_dashboard.py at 37 lines so python_migration_inventory stays exact." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/dashboard_access.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/bundle_dashboard.py> .

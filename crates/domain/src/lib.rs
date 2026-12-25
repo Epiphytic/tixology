@@ -823,7 +823,11 @@ fn dispatch_route(
                 "preview" | "pair" | "approve" | "cancel" | "receipt",
             ],
         ) if req.route == path => false,
-        ("POST", ["dashboard", "access" | "read"]) if req.route == path => false,
+        ("POST", ["dashboard", "access" | "read" | "status" | "task" | "phase"])
+            if req.route == path =>
+        {
+            false
+        }
         #[cfg(feature = "workflow-role-preview")]
         (
             "GET",
@@ -1945,6 +1949,9 @@ fn dispatch_route(
         ["dashboard", "invitations", "issue"] => operation.dashboard_invitation_issue(),
         ["dashboard", "access"] => operation.dashboard_access(),
         ["dashboard", "read"] => operation.dashboard_read(),
+        ["dashboard", "status"] => operation.dashboard_status(),
+        ["dashboard", "task"] => operation.dashboard_task(),
+        ["dashboard", "phase"] => operation.dashboard_phase(),
         ["dashboard", "invitations", "preview"] => operation.dashboard_invitation_preview(),
         ["dashboard", "invitations", "pair"] => operation.dashboard_invitation_pair(),
         ["dashboard", "invitations", "approve"] => operation.dashboard_invitation_approve(),

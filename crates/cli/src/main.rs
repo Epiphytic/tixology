@@ -14,6 +14,7 @@ mod claim_commands;
 mod codex_release;
 mod dashboard;
 mod dashboard_invite;
+mod project_status;
 mod detached_review_cli;
 mod doctor;
 mod execution_trace;
@@ -566,6 +567,8 @@ produce draft JSON. Use tix add to create a task."#)]
     /// Issue or cancel a read-only browser dashboard invitation
     #[command(subcommand)]
     DashboardInvite(dashboard_invite::Command),
+    /// Show a compact read-only per-project status summary and dashboard link
+    ProjectStatus(project_status::Args),
     /// Track worker processes and collect retired credentials
     #[command(subcommand)]
     Credentials(lifecycle::Command),
@@ -1465,6 +1468,7 @@ impl Command {
             )
             | Self::Dashboard(_)
             | Self::DashboardInvite(_)
+            | Self::ProjectStatus(_)
             | Self::Doctor(_)
             | Self::Preflight(_)
             | Self::ActivityWatchFiles { .. }
@@ -2895,6 +2899,15 @@ fn run(
     if let Command::Dashboard(args) = &options.command {
         return dashboard::run(args, &options);
     }
+    if let Command::ProjectStatus(args) = &options.command
+        && args.is_url_only()
+    {
+        let origin = options
+            .origin
+            .as_deref()
+            .ok_or_else(|| input_error("--url requires --origin"))?;
+        return args.print_url(origin);
+    }
     if let Command::Workflow(WorkflowCommand::Validate { file }) = &options.command {
         return validate_workflow(file);
     }
@@ -3405,6 +3418,9 @@ fn run(
     }
     if let Command::DashboardInvite(command) = options.command {
         return command.run(invitation_delivery, &origin, &project, &credentials);
+    }
+    if let Command::ProjectStatus(args) = options.command {
+        return args.run(&origin, &project, &credentials);
     }
     if let Command::Registry(registry_sync::Command::Sync(args)) = options.command {
         return registry_sync::run(args, &origin, &project, &credentials);
