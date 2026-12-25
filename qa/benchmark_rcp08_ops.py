@@ -135,15 +135,17 @@ def main():
         ]
         rs_guard = [tix, "pool", "scheduler-guard", "owns", str(slot)]
 
-        # Fixture 6: ontology batch status
-        coord_dir = tmp / "coord"
-        coord_dir.mkdir(mode=0o700)
+        # Fixture 6: ontology batch status (separate dirs so Python umask lock doesn't affect Rust 0600 check)
+        coord_py = tmp / "coord_py"
+        coord_rs = tmp / "coord_rs"
+        coord_py.mkdir(mode=0o700)
+        coord_rs.mkdir(mode=0o700)
         tip = "1" * 40
         py_batch = [
             py, "-B", "-c",
-            f"import sys,json; from pathlib import Path; sys.path.insert(0,{str(ROOT / 'deploy/cloudflare')!r}); import ontology_batch; r=ontology_batch.coordinate(Path({str(coord_dir)!r}),'status',1000,3600,lambda:{tip!r},lambda a,b:([],False),lambda t:[]); print(json.dumps({{'reason':r['reason']}}))",
+            f"import sys,json; from pathlib import Path; sys.path.insert(0,{str(ROOT / 'deploy/cloudflare')!r}); import ontology_batch; r=ontology_batch.coordinate(Path({str(coord_py)!r}),'status',1000,3600,lambda:{tip!r},lambda a,b:([],False),lambda t:[]); print(json.dumps({{'reason':r['reason']}}))",
         ]
-        rs_batch = [tix, "ontology", "batch", "status", "--state-dir", str(coord_dir), "--tip", tip, "--now", "1000"]
+        rs_batch = [tix, "ontology", "batch", "status", "--state-dir", str(coord_rs), "--tip", tip, "--now", "1000"]
 
         results = [
             bench_pair("ci release bump", py_bump, rs_bump, lambda a, b: json.loads(a)["next"] == json.loads(b)["next"], args.rounds),
