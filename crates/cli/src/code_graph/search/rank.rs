@@ -21,6 +21,12 @@ pub struct Options {
     pub(super) excerpt: bool,
     #[arg(long)]
     pub(super) json: bool,
+    /// Include per-hit score breakdowns in JSON output
+    #[arg(long)]
+    pub(super) explain: bool,
+    /// Skip recording search debug telemetry for this invocation
+    #[arg(long)]
+    pub(super) no_telemetry: bool,
     /// Require the checked-in docs/ontology/code/manifest/root.json v2 index
     #[arg(long)]
     pub(super) strict_manifest: bool,
@@ -152,6 +158,8 @@ fn skipped_fuzzy_errors_are_not_silent() {
             limit: Some(1),
             excerpt: false,
             json: true,
+            explain: false,
+            no_telemetry: true,
             strict_manifest: true,
         };
         let mut skipped = 0;

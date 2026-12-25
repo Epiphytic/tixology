@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     extract::{Language, SearchRecord, attach_capability_links, extract_file},
-    rank::{QueryOptions, SearchResponse, SearchStatus, search_records},
+    rank::{QueryOptions, SearchResponse, SearchStatus, search_records_detailed},
     tokenize::is_valid_repo_path,
 };
 
@@ -110,7 +110,7 @@ fn git_output(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     Ok(output.stdout)
 }
 
-fn git_root_and_dir(checkout: &Path) -> Result<(PathBuf, PathBuf), String> {
+pub(crate) fn git_root_and_dir(checkout: &Path) -> Result<(PathBuf, PathBuf), String> {
     let raw = git_output(
         checkout,
         &[
@@ -263,35 +263,49 @@ fn read_excerpt(root: &Path, path: &str, line: usize, end_line: usize) -> Option
 
 /// Search a Git checkout live, indexing dirty/staged working-tree bytes incrementally.
 pub fn search_workspace(checkout: &Path, options: &QueryOptions) -> SearchResponse {
+    search_workspace_detailed(checkout, options).0
+}
+
+/// Search a Git checkout live and also report whether soft-AND fallback was used.
+pub fn search_workspace_detailed(
+    checkout: &Path,
+    options: &QueryOptions,
+) -> (SearchResponse, bool) {
     let started = Instant::now();
     let (root, git_dir) = match git_root_and_dir(checkout) {
         Ok(pair) => pair,
         Err(reason) => {
-            return SearchResponse {
-                version: CACHE_VERSION,
-                status: SearchStatus::Unavailable,
-                elapsed_ms: started.elapsed().as_millis() as u64,
-                indexed_files: 0,
-                reparsed_files: 0,
-                total_matches: 0,
-                results: Vec::new(),
-                reason: Some(reason),
-            };
+            return (
+                SearchResponse {
+                    version: CACHE_VERSION,
+                    status: SearchStatus::Unavailable,
+                    elapsed_ms: started.elapsed().as_millis() as u64,
+                    indexed_files: 0,
+                    reparsed_files: 0,
+                    total_matches: 0,
+                    results: Vec::new(),
+                    reason: Some(reason),
+                },
+                false,
+            );
         }
     };
     let paths = match tracked_files(&root) {
         Ok(paths) => paths,
         Err(reason) => {
-            return SearchResponse {
-                version: CACHE_VERSION,
-                status: SearchStatus::Unavailable,
-                elapsed_ms: started.elapsed().as_millis() as u64,
-                indexed_files: 0,
-                reparsed_files: 0,
-                total_matches: 0,
-                results: Vec::new(),
-                reason: Some(reason),
-            };
+            return (
+                SearchResponse {
+                    version: CACHE_VERSION,
+                    status: SearchStatus::Unavailable,
+                    elapsed_ms: started.elapsed().as_millis() as u64,
+                    indexed_files: 0,
+                    reparsed_files: 0,
+                    total_matches: 0,
+                    results: Vec::new(),
+                    reason: Some(reason),
+                },
+                false,
+            );
         }
     };
     let cache_path = git_dir.join(CACHE_FILE);
@@ -387,7 +401,9 @@ pub fn search_workspace(checkout: &Path, options: &QueryOptions) -> SearchRespon
         .collect();
     attach_capability_links(&mut all_records);
 
-    let (mut results, total_matches) = search_records(&all_records, options);
+    let detailed = search_records_detailed(&all_records, options);
+    let mut results = detailed.hits;
+    let total_matches = detailed.total_matches;
     if options.excerpt {
         for hit in &mut results {
             hit.excerpt = read_excerpt(&root, &hit.path, hit.line, hit.end_line);
@@ -398,16 +414,19 @@ pub fn search_workspace(checkout: &Path, options: &QueryOptions) -> SearchRespon
         let _ = fs::remove_file(git_dir.join(DIRTY_DIR).join(DIRTY_FILE));
     }
 
-    SearchResponse {
-        version: CACHE_VERSION,
-        status: SearchStatus::Current,
-        elapsed_ms: started.elapsed().as_millis() as u64,
-        indexed_files,
-        reparsed_files,
-        total_matches,
-        results,
-        reason: None,
-    }
+    (
+        SearchResponse {
+            version: CACHE_VERSION,
+            status: SearchStatus::Current,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            indexed_files,
+            reparsed_files,
+            total_matches,
+            results,
+            reason: None,
+        },
+        detailed.used_soft_fallback,
+    )
 }
 
 /// Record advisory edited paths into the private per-worktree dirty log.

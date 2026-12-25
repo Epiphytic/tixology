@@ -1101,6 +1101,26 @@ exhaustive literal matches.
 legacy v2 manifest path by passing `--strict-manifest`. Keep their full JSON
 outputs outside the checkout.
 
+### Search telemetry, improver, and published benchmarks
+
+`.tixology/code-search.json` enables bounded, privacy-safe search debug
+telemetry and the optional, self-stopping Code Search Improver agent for this
+repository.
+
+- Control telemetry with `tix code telemetry status|enable|disable|tail|clear`.
+- Control the improver with `tix code improver status|enable|disable|reset|run|watch`.
+- Every improver ticket requires generalizable changes, reproducible before/after
+  proof with zero held-out regression, and an updated comparative benchmark.
+- After `6` consecutive no-improvement runs (default, configurable), the
+  improver automatically disables both telemetry and itself and records an
+  auditable convergence state.
+- Published comparative results (`tix` vs `semble` vs `rg`, plus unified search
+  on SQLite and local `workerd`) are tracked in `docs/benchmarks/code-search.md`
+  and `docs/benchmarks/code-search.json`. Every search or ontology improvement
+  ticket and PR must re-run
+  `python3 -B qa/code_search_comparative_benchmark.py --update-published` and
+  preserve previous commit-tagged rows in the progression history table.
+
 ## Worker Dev Containers
 
 Use [devcontainer-setup](skills/devcontainer-setup/SKILL.md) by default for

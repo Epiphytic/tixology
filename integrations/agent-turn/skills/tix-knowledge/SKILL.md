@@ -40,6 +40,7 @@ tix search "supervisor" --path /spec/repository/ --limit 5
 - `tix search` queries published server-side RDF ontologies together with specs, history, unfinished tix, substantive comments, and live memory.
 - Ontology hits use kinds `capability`, `decision`, `pull_request`, `change`, `symbol`, and `ontology`, and include linked `files` when present.
 - Reread an ontology entity with `tix knowledge read <IRI> --kind rdf --full`.
+- Published comparative search benchmarks live in `docs/benchmarks/code-search.md` and `docs/benchmarks/code-search.json`. Every search or ontology improvement ticket and pull request must re-run `python3 -B qa/code_search_comparative_benchmark.py --update-published` and keep previous rows in the progression history table.
 
 ## Find applicable work
 

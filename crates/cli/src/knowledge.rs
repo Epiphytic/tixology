@@ -391,8 +391,12 @@ impl<'a> Connection<'a> {
 
     pub(crate) fn search(&self, args: Search) -> Output<()> {
         args.output.validate()?;
+        let limit = args.output.limit(args.limit);
+        let query_text = args.query.clone();
+        let path_filter = args.path.clone();
+        let completion_str = args.completion.selection().map(str::to_owned);
         let mut body = json!({
-            "mode":"unified","query":args.query,"limit":args.output.limit(args.limit),"offset":args.offset,
+            "mode":"unified","query":args.query,"limit":limit,"offset":args.offset,
         });
         if let Some(path) = args.path {
             body["scope"] = json!({"path":path});
@@ -400,8 +404,67 @@ impl<'a> Connection<'a> {
         if let Some(completion) = args.completion.selection() {
             body["completion"] = json!(completion);
         }
+        let started = std::time::Instant::now();
         let result = self.exchange(Request::post("/search", body), false)?;
-        args.output.results(&result, "hits", "search")
+        let elapsed_ms = started.elapsed().as_millis() as u64;
+        let output_bytes = args.output.results_counted(&result, "hits", "search")?;
+        if tixology_code_search::telemetry::workspace_telemetry_enabled(Path::new(".")).is_some() {
+            let hits = result.get("hits").and_then(Value::as_array);
+            let total_matches = result
+                .get("total")
+                .and_then(Value::as_u64)
+                .map(|n| n as usize)
+                .unwrap_or_else(|| hits.map_or(0, Vec::len));
+            let returned_hits = hits.map_or(0, Vec::len);
+            let top_hits = hits
+                .into_iter()
+                .flatten()
+                .take(5)
+                .map(|h| {
+                    let first_file = h
+                        .get("files")
+                        .and_then(Value::as_array)
+                        .and_then(|arr| arr.first())
+                        .and_then(Value::as_str)
+                        .or_else(|| h.get("path").and_then(Value::as_str))
+                        .map(str::to_owned);
+                    tixology_code_search::telemetry::TelemetryHit {
+                        path: first_file,
+                        line: None,
+                        kind: h
+                            .get("kind")
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown")
+                            .to_owned(),
+                        language: None,
+                        score: h.get("score").and_then(Value::as_u64).unwrap_or(0) as u32,
+                        breakdown: None,
+                    }
+                })
+                .collect();
+            tixology_code_search::telemetry::record_search_event(
+                Path::new("."),
+                "unified_search",
+                &query_text,
+                "unified",
+                tixology_code_search::telemetry::TelemetryFilters {
+                    lang: None,
+                    path: path_filter,
+                    kind: None,
+                    limit: limit as usize,
+                    excerpt: false,
+                    completion: completion_str,
+                },
+                elapsed_ms,
+                0,
+                total_matches,
+                returned_hits,
+                output_bytes,
+                false,
+                top_hits,
+            );
+        }
+        Ok(())
     }
 
     pub(crate) fn previous(&self, args: PreviousWork, view: &str) -> Output<()> {

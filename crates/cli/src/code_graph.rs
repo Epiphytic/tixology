@@ -45,6 +45,16 @@ pub enum CodeCommand {
         #[arg(long = "path", required = true)]
         paths: Vec<String>,
     },
+    /// Inspect or control bounded, privacy-safe search debug telemetry
+    Telemetry {
+        #[command(subcommand)]
+        action: improver_cli::TelemetryCommand,
+    },
+    /// Inspect, run, or control the optional self-stopping Code Search Improver agent
+    Improver {
+        #[command(subcommand)]
+        action: improver_cli::ImproverCommand,
+    },
     /// Check or refresh the local code ontology
     Index {
         #[command(subcommand)]
@@ -104,6 +114,8 @@ impl CodeCommand {
                 println!("{written}");
                 return Ok(());
             }
+            Self::Telemetry { action } => return improver_cli::execute_telemetry(action),
+            Self::Improver { action } => return improver_cli::execute_improver(action),
         };
         let checkout = std::env::current_dir().map_err(|e| e.to_string())?;
         let limits = bounds::Limits::CODE;
@@ -870,6 +882,7 @@ fn compare(
 mod atomic;
 
 mod bounds;
+mod improver_cli;
 mod links;
 mod manifest;
 mod staged;
