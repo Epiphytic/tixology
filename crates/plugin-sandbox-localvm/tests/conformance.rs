@@ -338,6 +338,8 @@ struct StubHypervisorState {
     guests: std::sync::Arc<std::sync::Mutex<std::collections::BTreeMap<String, Guest>>>,
     create_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     drop_next_create_reply: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    drop_next_lookup: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    last_create_budget: std::sync::Arc<std::sync::Mutex<Option<Duration>>>,
 }
 
 struct StubHypervisor {
@@ -348,8 +350,10 @@ impl Hypervisor for StubHypervisor {
     fn create(
         &mut self,
         request: &tixology_agent_localvm::Boot<'_>,
-        _deadline: Instant,
+        deadline: Instant,
     ) -> Option<VmObservation> {
+        *self.state.last_create_budget.lock().unwrap() =
+            Some(deadline.saturating_duration_since(Instant::now()));
         self.state
             .create_calls
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -391,6 +395,13 @@ impl Hypervisor for StubHypervisor {
     }
 
     fn lookup(&mut self, request: &Lookup, _deadline: Instant) -> Option<VmObservation> {
+        if self
+            .state
+            .drop_next_lookup
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return None;
+        }
         let map = self.state.guests.lock().unwrap();
         let found = match &request.key {
             tixology_agent_localvm::Key::CreateToken(tok) => map
@@ -768,6 +779,156 @@ fn localvm_session_backend_end_to_end_prepare_drain_mismatch_reconcile_and_clock
             .code,
         "localvm_request_rejected"
     );
+}
+
+#[test]
+fn localvm_v4_boot_timeout_retry_adoption_and_drained_orphan_reconcile() {
+    use sha2::{Digest, Sha256};
+    use std::sync::{Arc, atomic::Ordering};
+    use tixology_plugin_sandbox_localvm::{LocalVmExecBackend, LocalVmSessionBackend};
+    use tixology_plugin_sdk::{ConformanceHooks, SandboxPlugin, TixPlugin};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let img_path = tmp.path().canonicalize().unwrap().join("base.qcow2");
+    let img_bytes = b"fake-localvm-v4-image-bytes";
+    std::fs::write(&img_path, img_bytes).unwrap();
+    let img_sha: [u8; 32] = Sha256::digest(img_bytes).into();
+    let img_digest = format!("sha256:{}", hex::encode(img_sha));
+
+    let cfg = LocalVmResolvedConfig {
+        profile: "pinned".to_owned(),
+        selected_profile_key: None,
+    };
+    let params = LocalVmWorkloadParams {
+        host: "mac-studio-01".to_owned(),
+        image: img_path,
+        image_sha256: img_sha,
+        export_root: None,
+        mounts: Vec::new(),
+        network: Network::Disconnected,
+        disk_mib: 8192,
+        memory_mib: 2048,
+        vcpus: 2,
+        capabilities: BTreeSet::new(),
+        cost: 1,
+        max_cost: 4,
+        max_concurrency: 2,
+        provision_until_ms: 1_700_000_010_000,
+        guest_expiry_ms: 1_700_000_020_000,
+    };
+    let m = manifest();
+    let state = StubHypervisorState::default();
+    let session = LocalVmSession::open(
+        &cfg,
+        &params,
+        StubHypervisor {
+            state: state.clone(),
+        },
+    )
+    .unwrap();
+    let backend = LocalVmSessionBackend::with_clock(
+        session,
+        StubGuestExec {
+            state: state.clone(),
+            drained: Vec::new(),
+            fail_drain: false,
+        },
+        "tixology".to_owned(),
+        "host-key-1".to_owned(),
+        1,
+        Arc::new(|| 1_700_000_000_000),
+    )
+    .with_boot_timeout(Duration::from_secs(60));
+    let mut plugin = LocalVmPlugin::new(cfg.clone(), backend).unwrap();
+    plugin
+        .preflight(&PreflightContext {
+            plugin_id: m.id.clone(),
+            platform: PluginPlatform::Macos,
+            expected_revision: 1,
+            available_secrets: BTreeSet::new(),
+            granted_permissions: m.permissions.clone(),
+            config: cfg.to_plugin_config(1, m.permissions.clone()),
+        })
+        .unwrap();
+
+    // 1. Boot budget passed to hypervisor must exceed the old 5s cap (~60s).
+    let spec1 = SandboxSpec {
+        operation_id: "v4-budget-0123456".to_owned(),
+        revision: 1,
+        profile: "pinned".to_owned(),
+        image_digest: img_digest.clone(),
+        workspace_path: "/tmp/work".to_owned(),
+        requested_permissions: m.permissions.clone(),
+        secret_refs: Vec::new(),
+    };
+    let h1 = plugin.prepare(&spec1).unwrap();
+    let budget = state.last_create_budget.lock().unwrap().unwrap();
+    assert!(
+        budget > Duration::from_secs(50),
+        "expected boot budget > 50s (not clamped to 5s), got {budget:?}"
+    );
+    plugin.teardown(&h1).unwrap();
+
+    // 2. Guest becoming ready BETWEEN attempt 1 (timeout + inconclusive reconcile)
+    //    and retry attempt 2 MUST be adopted (creates == 1, handle usable, not destroyed).
+    let creates_before = state.create_calls.load(Ordering::SeqCst);
+    state.drop_next_create_reply.store(true, Ordering::SeqCst);
+    state.drop_next_lookup.store(true, Ordering::SeqCst);
+    let spec2 = SandboxSpec {
+        operation_id: "v4-adopt-01234567".to_owned(),
+        ..spec1.clone()
+    };
+    assert_eq!(
+        plugin.prepare(&spec2).unwrap_err().code,
+        "create_outcome_unknown"
+    );
+    assert_eq!(plugin.leaked_resources(), 1);
+    let adopted = plugin.prepare(&spec2).unwrap();
+    assert_eq!(adopted.operation_id, "v4-adopt-01234567");
+    assert_eq!(
+        state.create_calls.load(Ordering::SeqCst),
+        creates_before + 1,
+        "retry must adopt ready guest instead of creating a second one"
+    );
+    let receipt = plugin
+        .exec(
+            &adopted,
+            &CommandSpec {
+                command_id: "v4-exec".to_owned(),
+                revision: 1,
+                argv: vec!["uname".to_owned()],
+                timeout_seconds: 5,
+            },
+        )
+        .unwrap();
+    assert_eq!(receipt.exit_code, 0);
+    plugin.teardown(&adopted).unwrap();
+    assert_eq!(plugin.leaked_resources(), 0);
+
+    // 3. Drained orphan guest (boot_ready=false, drained=true) MUST still be
+    //    found via op_to_guest during reconcile_create and cleaned up cleanly.
+    let spec3 = SandboxSpec {
+        operation_id: "v4-drain-01234567".to_owned(),
+        ..spec1
+    };
+    let h3 = plugin.prepare(&spec3).unwrap();
+    {
+        let mut guests = state.guests.lock().unwrap();
+        let g = guests.get_mut("guest-v4-drain-01234567").unwrap();
+        g.boot_ready = false;
+        g.drained = true;
+    }
+    assert_eq!(
+        plugin
+            .backend_mut()
+            .reconcile_create("v4-drain-01234567")
+            .unwrap()
+            .as_deref(),
+        Some("guest-v4-drain-01234567")
+    );
+    plugin.teardown(&h3).unwrap();
+    assert!(state.guests.lock().unwrap().is_empty());
+    assert_eq!(plugin.leaked_resources(), 0);
 }
 
 #[test]

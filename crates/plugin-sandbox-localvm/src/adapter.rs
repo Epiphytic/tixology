@@ -643,6 +643,15 @@ struct ActiveGuest {
     profile: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UncertainCreateReason {
+    /// A timed-out create whose reconcile was inconclusive; if a later retry
+    /// finds a valid matching ready guest, adopt it instead of destroying it.
+    TimeoutAdoptable,
+    /// A malformed ID or failed cleanup that must always be disposed.
+    MustDispose,
+}
+
 #[derive(Clone)]
 struct ApprovedState {
     revision: u64,
@@ -661,7 +670,7 @@ pub struct LocalVmPlugin<B: LocalVmExecBackend> {
     pending_fault: ConformanceFault,
     effects: usize,
     handles: BTreeMap<String, ActiveGuest>,
-    uncertain_creates: BTreeSet<String>,
+    uncertain_creates: BTreeMap<String, UncertainCreateReason>,
     exec_cache: BTreeMap<(String, String), (Vec<String>, ExecReceipt)>,
     unknown_execs: BTreeSet<(String, String)>,
     config_digest: String,
@@ -699,7 +708,7 @@ impl<B: LocalVmExecBackend> LocalVmPlugin<B> {
             pending_fault: ConformanceFault::None,
             effects: 0,
             handles: BTreeMap::new(),
-            uncertain_creates: BTreeSet::new(),
+            uncertain_creates: BTreeMap::new(),
             exec_cache: BTreeMap::new(),
             unknown_execs: BTreeSet::new(),
             config_digest,
@@ -888,7 +897,7 @@ impl<B: LocalVmExecBackend> TixPlugin for LocalVmPlugin<B> {
                 }
             }
         }
-        let uncertain: Vec<String> = self.uncertain_creates.iter().cloned().collect();
+        let uncertain: Vec<String> = self.uncertain_creates.keys().cloned().collect();
         for op_id in uncertain {
             match self.backend.reconcile_create(&op_id) {
                 Ok(Some(gid)) => match self.backend.dispose_guest(&gid) {
@@ -896,6 +905,8 @@ impl<B: LocalVmExecBackend> TixPlugin for LocalVmPlugin<B> {
                         self.uncertain_creates.remove(&op_id);
                     }
                     Err(err) => {
+                        self.uncertain_creates
+                            .insert(op_id.clone(), UncertainCreateReason::MustDispose);
                         errors.push(format!("{op_id} (reconciled): {}", err.code));
                     }
                 },
@@ -1039,12 +1050,39 @@ impl<B: LocalVmExecBackend> SandboxPlugin for LocalVmPlugin<B> {
             return Ok(replayed);
         }
 
-        if self.uncertain_creates.contains(&spec.operation_id) {
+        if let Some(reason) = self.uncertain_creates.get(&spec.operation_id).copied() {
             match self.backend.reconcile_create(&spec.operation_id) {
                 Ok(Some(gid)) => {
+                    if reason == UncertainCreateReason::TimeoutAdoptable
+                        && is_valid_backend_id(&gid)
+                    {
+                        self.uncertain_creates.remove(&spec.operation_id);
+                        let handle = SandboxHandle {
+                            handle_id: format!("vm-{gid}"),
+                            operation_id: spec.operation_id.clone(),
+                            plugin_id: self.manifest.id.clone(),
+                            revision: spec.revision,
+                            replayed: false,
+                        };
+                        self.handles.insert(
+                            spec.operation_id.clone(),
+                            ActiveGuest {
+                                handle: handle.clone(),
+                                guest_id: gid,
+                                image_digest: spec.image_digest.clone(),
+                                profile: spec.profile.clone(),
+                            },
+                        );
+                        self.effects += 1;
+                        return Ok(handle);
+                    }
                     if self.backend.dispose_guest(&gid).is_ok() {
                         self.uncertain_creates.remove(&spec.operation_id);
                     } else {
+                        self.uncertain_creates.insert(
+                            spec.operation_id.clone(),
+                            UncertainCreateReason::MustDispose,
+                        );
                         return Err(PluginError::new(
                             PluginErrorKind::Lifecycle,
                             "create_outcome_unknown",
@@ -1082,7 +1120,10 @@ impl<B: LocalVmExecBackend> SandboxPlugin for LocalVmPlugin<B> {
                                 // matching ready guest instead of destroying it.
                                 gid
                             } else if self.backend.dispose_guest(&gid).is_err() {
-                                self.uncertain_creates.insert(spec.operation_id.clone());
+                                self.uncertain_creates.insert(
+                                    spec.operation_id.clone(),
+                                    UncertainCreateReason::MustDispose,
+                                );
                                 return Err(PluginError::new(
                                     PluginErrorKind::Lifecycle,
                                     "create_outcome_unknown",
@@ -1094,7 +1135,13 @@ impl<B: LocalVmExecBackend> SandboxPlugin for LocalVmPlugin<B> {
                         }
                         Ok(None) => return Err(orig_err),
                         Err(_) => {
-                            self.uncertain_creates.insert(spec.operation_id.clone());
+                            let reason = if orig_err.kind == PluginErrorKind::Timeout {
+                                UncertainCreateReason::TimeoutAdoptable
+                            } else {
+                                UncertainCreateReason::MustDispose
+                            };
+                            self.uncertain_creates
+                                .insert(spec.operation_id.clone(), reason);
                             return Err(PluginError::new(
                                 PluginErrorKind::Lifecycle,
                                 "create_outcome_unknown",
@@ -1109,7 +1156,10 @@ impl<B: LocalVmExecBackend> SandboxPlugin for LocalVmPlugin<B> {
         };
         if !is_valid_backend_id(&guest_id) {
             if let Err(cleanup_err) = self.backend.dispose_guest(&guest_id) {
-                self.uncertain_creates.insert(spec.operation_id.clone());
+                self.uncertain_creates.insert(
+                    spec.operation_id.clone(),
+                    UncertainCreateReason::MustDispose,
+                );
                 return Err(PluginError::new(
                     PluginErrorKind::Lifecycle,
                     "invalid_guest_id_leak",

@@ -11,6 +11,7 @@ use crate::{
 };
 
 pub(crate) const MAX_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const MAX_CREATE_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub struct LocalVm<H> {
     definition: Definition,
@@ -244,7 +245,11 @@ impl<H: Hypervisor> Adapter for LocalVm<H> {
             return None;
         }
         let lookup = self.query(request)?;
-        let deadline = Instant::now() + request.timeout.min(MAX_TIMEOUT);
+        let cap = match request.effect {
+            Effect::Create { .. } => MAX_CREATE_TIMEOUT,
+            _ => MAX_TIMEOUT,
+        };
+        let deadline = Instant::now() + request.timeout.min(cap);
         let observed = match request.effect {
             Effect::Create { .. } => self.create(request, deadline),
             Effect::Destroy => self.destroy(&lookup, deadline),
