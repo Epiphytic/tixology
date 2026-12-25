@@ -2022,8 +2022,8 @@ fn crate_has_pub_symbol(
     };
 
     let mut visited = BTreeSet::new();
-    let mut queue = vec![root_rel];
-    while let Some(rel_file) = queue.pop() {
+    let mut queue = vec![(root_rel, false)];
+    while let Some((rel_file, from_path_attr)) = queue.pop() {
         if visited.len() >= MAX_WALK_FILES {
             return Err(io::Error::other(format!(
                 "Rust module traversal exceeded maximum file count {MAX_WALK_FILES}"
@@ -2035,13 +2035,14 @@ fn crate_has_pub_symbol(
         let source = read_source_text_hashed(root, &rel_file, input_hashes)?;
         let rel_path = Path::new(&rel_file);
         let parent_dir = rel_path.parent().unwrap_or_else(|| Path::new(""));
+        let parent_dir_str = parent_dir.to_string_lossy().replace('\\', "/");
         let stem = rel_path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        let base_dir = if matches!(stem, "lib" | "main" | "mod") {
-            parent_dir.to_string_lossy().replace('\\', "/")
+        let base_dir = if from_path_attr || matches!(stem, "lib" | "main" | "mod") {
+            parent_dir_str.clone()
         } else {
             parent_dir.join(stem).to_string_lossy().replace('\\', "/")
         };
-        let parsed = parse_module_surface(&source, false, true, &base_dir);
+        let parsed = parse_module_surface(&source, false, true, &base_dir, &parent_dir_str);
         if parsed.is_cfg_test {
             continue;
         }
@@ -2062,7 +2063,7 @@ fn crate_has_pub_symbol(
                 }
                 for child in &inline_surface.child_mods {
                     if let Some(path) = resolve_child_mod_path(root, child) {
-                        queue.push(path);
+                        queue.push((path, child.explicit_path.is_some()));
                     }
                 }
                 pending_globs.extend(inline_surface.glob_reexports.iter().cloned());
@@ -2074,7 +2075,7 @@ fn crate_has_pub_symbol(
                 continue;
             }
             if let Some(candidate_str) = resolve_child_mod_path(root, child) {
-                queue.push(candidate_str);
+                queue.push((candidate_str, child.explicit_path.is_some()));
             }
         }
     }
@@ -2083,7 +2084,7 @@ fn crate_has_pub_symbol(
 
 #[cfg(test)]
 fn source_defines_pub_symbol(source: &str, target: &str) -> bool {
-    let parsed = parse_module_surface(source, false, true, "");
+    let parsed = parse_module_surface(source, false, true, "", "");
     if parsed.is_cfg_test {
         return false;
     }
@@ -2460,7 +2461,7 @@ impl ModuleSurface {
 }
 
 fn extract_items(source: &str, include_restricted_pub: bool) -> (BTreeSet<String>, bool) {
-    let surface = parse_module_surface(source, include_restricted_pub, true, "");
+    let surface = parse_module_surface(source, include_restricted_pub, true, "", "");
     (surface.items, surface.has_glob)
 }
 
@@ -2469,6 +2470,7 @@ fn parse_module_surface(
     include_restricted_pub: bool,
     is_public_module: bool,
     base_dir: &str,
+    path_attr_base_dir: &str,
 ) -> ModuleSurface {
     let toks = tokenize_rust_source(source);
     let mut surface = ModuleSurface::empty();
@@ -2477,6 +2479,7 @@ fn parse_module_surface(
         include_restricted_pub,
         is_public_module,
         base_dir,
+        path_attr_base_dir,
         &mut surface,
     );
     surface
@@ -2495,6 +2498,7 @@ fn extract_module_surface(
     include_restricted_pub: bool,
     is_public_module: bool,
     base_dir: &str,
+    path_attr_base_dir: &str,
     surface: &mut ModuleSurface,
 ) {
     let mut i = 0usize;
@@ -2639,6 +2643,7 @@ fn extract_module_surface(
                                     include_restricted_pub,
                                     truly_public,
                                     &child_dir,
+                                    &child_dir,
                                     &mut child_surface,
                                 );
                                 // Do not let `#![cfg(test)]` inside an inline `pub mod` wipe the parent.
@@ -2654,10 +2659,15 @@ fn extract_module_surface(
                                 i = close + 1;
                                 continue;
                             } else if toks.get(j + 2) == Some(&Tok::Punct(';')) {
+                                let resolved_base = if explicit_path.is_some() {
+                                    path_attr_base_dir
+                                } else {
+                                    base_dir
+                                };
                                 surface.child_mods.push(ChildMod {
                                     name: name.clone(),
                                     is_pub: truly_public,
-                                    base_dir: base_dir.to_owned(),
+                                    base_dir: resolved_base.to_owned(),
                                     explicit_path,
                                 });
                                 i = j + 3;
@@ -2713,6 +2723,7 @@ fn extract_module_surface(
                     include_restricted_pub,
                     true,
                     &child_dir,
+                    &child_dir,
                     &mut inner,
                 );
                 if !inner.is_cfg_test {
@@ -2723,10 +2734,15 @@ fn extract_module_surface(
                 i = close + 1;
                 continue;
             } else if toks.get(i + 2) == Some(&Tok::Punct(';')) {
+                let resolved_base = if explicit_path.is_some() {
+                    path_attr_base_dir
+                } else {
+                    base_dir
+                };
                 surface.child_mods.push(ChildMod {
                     name: name.clone(),
                     is_pub: false,
-                    base_dir: base_dir.to_owned(),
+                    base_dir: resolved_base.to_owned(),
                     explicit_path,
                 });
                 i += 3;
@@ -4746,5 +4762,55 @@ tx:demoCap a tx:Capability ;
                 "expected incomplete_capability for mixed valid + {bad_target}: {d:?}"
             );
         }
+    }
+
+    #[test]
+    fn path_attribute_uses_rustc_base_directory_rules() {
+        // 1. In src/foo.rs, `#[path = "bar.rs"] pub mod entry;` resolves to src/bar.rs.
+        let repo_ok = FixtureRepo::new_minimal();
+        repo_ok.write("crates/demo/src/lib.rs", "pub mod foo;\n");
+        repo_ok.write(
+            "crates/demo/src/foo.rs",
+            "#[path = \"bar.rs\"]\npub mod entry;\n",
+        );
+        repo_ok.write("crates/demo/src/bar.rs", "pub fn register_demo() {}\n");
+        let d = render_bundle(&repo_ok.0, DriftPolicy::default())
+            .unwrap()
+            .diagnostics;
+        assert!(d.is_empty(), "expected src/bar.rs to resolve: {d:?}");
+
+        // 2. Stale src/foo/bar.rs must NOT satisfy `#[path = "bar.rs"]` in src/foo.rs.
+        let repo_stale = FixtureRepo::new_minimal();
+        repo_stale.write("crates/demo/src/lib.rs", "pub mod foo;\n");
+        repo_stale.write(
+            "crates/demo/src/foo.rs",
+            "#[path = \"bar.rs\"]\npub mod entry;\n",
+        );
+        repo_stale.write("crates/demo/src/bar.rs", "pub fn unrelated() {}\n");
+        repo_stale.write("crates/demo/src/foo/bar.rs", "pub fn register_demo() {}\n");
+        let d = render_bundle(&repo_stale.0, DriftPolicy::default())
+            .unwrap()
+            .diagnostics;
+        assert!(
+            d.iter()
+                .any(|e| e.code == "unregistered_implementation_symbol" && e.subject == "demo"),
+            "must NOT resolve stale src/foo/bar.rs: {d:?}"
+        );
+
+        // 3. In `#[path = "imp/e.rs"] pub mod entry;`, child `pub mod child;` resolves to imp/child.rs.
+        let repo_nested = FixtureRepo::new_minimal();
+        repo_nested.write(
+            "crates/demo/src/lib.rs",
+            "#[path = \"imp/e.rs\"]\npub mod entry;\n",
+        );
+        repo_nested.write("crates/demo/src/imp/e.rs", "pub mod child;\n");
+        repo_nested.write(
+            "crates/demo/src/imp/child.rs",
+            "pub fn register_demo() {}\n",
+        );
+        let d = render_bundle(&repo_nested.0, DriftPolicy::default())
+            .unwrap()
+            .diagnostics;
+        assert!(d.is_empty(), "expected imp/child.rs to resolve: {d:?}");
     }
 }
