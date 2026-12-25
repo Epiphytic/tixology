@@ -287,6 +287,9 @@ impl ProcessRunner for SystemProcessRunner {
                 )
             };
             if wait_rc == 0 {
+                #[cfg(any(target_os = "linux", target_os = "android"))]
+                let exited_pid = unsafe { info.si_pid() };
+                #[cfg(not(any(target_os = "linux", target_os = "android")))]
                 let exited_pid = info.si_pid;
                 if exited_pid != 0 {
                     // Leader has exited and is still a zombie owning its PGID (un-reused).
