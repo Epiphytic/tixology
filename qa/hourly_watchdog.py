@@ -9,13 +9,29 @@ import sys
 import tempfile
 import unittest
 
-SOURCE = Path(__file__).resolve().parents[1] / "deploy/hourly-build-check"
+REPO = Path(__file__).resolve().parents[1]
+SOURCE = REPO / "deploy/hourly-build-check"
 sys.path.insert(0, str(SOURCE))
 from supervision import VERIFICATION_VERSION
 
-spec = importlib.util.spec_from_file_location("cron_check", SOURCE / "cron-check.py")
-cron_check = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(cron_check)
+
+def tix_binary():
+    for key in ("TIX_BIN", "TIXOLOGY_TEST_BIN"):
+        value = os.environ.get(key)
+        if value:
+            path = Path(value).resolve()
+            if path.is_file():
+                return str(path)
+            raise FileNotFoundError(f"{key} does not exist: {path}")
+    target_root = Path(os.environ.get("CARGO_TARGET_DIR") or (REPO / "target"))
+    for profile in ("debug", "release"):
+        candidate = target_root / profile / "tix"
+        if candidate.is_file():
+            return str(candidate.resolve())
+    raise FileNotFoundError("tix binary not found; set TIX_BIN or build crates/cli --bin tix")
+
+
+TIX = tix_binary()
 
 COMMAND = b'/usr/bin/python3 -B "/fixture path/cron-check.py" >>"/fixture path/cron.log" 2>&1'
 LEGACY = b" \t12\t* * * *  " + COMMAND + b"\n"
@@ -32,7 +48,7 @@ class Watchdog(unittest.TestCase):
     def transform(self, action, data, previous=None):
         source = self.state / "current.cron"
         source.write_bytes(data)
-        argv = [sys.executable, "-B", str(SOURCE / "watchdog-crontab.py"),
+        argv = [TIX, "pool", "hourly", "watchdog-crontab",
                 action, COMMAND.decode()]
         if previous is not None:
             backup = self.state / "previous.cron"
@@ -93,7 +109,13 @@ class Watchdog(unittest.TestCase):
                                               verification_version=VERIFICATION_VERSION, **fields)))
 
         def tick(minute):
-            cron_check.check(self.state, lambda: minute * 60, launchctl)
+            subprocess.run(
+                [TIX, "pool", "hourly", "cron-check",
+                 "--state", str(self.state),
+                 "--now", str(minute * 60),
+                 "--launchctl", str(launchctl)],
+                check=True,
+            )
 
         record(2 * 60, "productive")
         for minute in range(2, 60, 5):

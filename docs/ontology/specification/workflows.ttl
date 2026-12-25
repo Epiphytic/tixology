@@ -232,7 +232,8 @@ tx:phasedCoordinatorGuidance a tx:Capability ;
         tx:reviewedProposals,
         tx:watches ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/setup-phase.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/custody_setup.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/pool_cmd.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/task-loop.md#phased-coordinator-approach>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/phased-worker.sh>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/phase-dependency-review/SKILL.md>,

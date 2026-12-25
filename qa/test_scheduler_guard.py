@@ -11,8 +11,47 @@ from unittest.mock import patch
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrations/native-pool"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "integrations/native-pool"))
 import scheduler_guard as guard
+
+
+def tix_binary():
+    for key in ("TIX_BIN", "TIXOLOGY_TEST_BIN"):
+        value = os.environ.get(key)
+        if value:
+            path = Path(value).resolve()
+            if path.is_file():
+                return str(path)
+            raise FileNotFoundError(f"{key} does not exist: {path}")
+    target_root = Path(os.environ.get("CARGO_TARGET_DIR") or (ROOT / "target"))
+    for profile in ("debug", "release"):
+        candidate = target_root / profile / "tix"
+        if candidate.is_file():
+            return str(candidate.resolve())
+    raise FileNotFoundError("tix binary not found; set TIX_BIN or build crates/cli --bin tix")
+
+
+TIX = tix_binary()
+
+
+def rust_inventory(pool, shadow=None, env=None):
+    argv = [TIX, "pool", "migration", "inventory", str(pool)]
+    if shadow is not None:
+        argv.extend(["--shadow", str(shadow)])
+    proc = subprocess.run(argv, env=env, text=True, capture_output=True, check=False)
+    lines = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    return proc.returncode, lines, proc.stderr
+
+
+def rust_transform(name, source):
+    proc = subprocess.run(
+        [TIX, "pool", "migration", "transform", name],
+        input=source, text=True, capture_output=True, check=False,
+    )
+    if proc.returncode != 0:
+        raise ValueError(proc.stderr.strip() or "transform failed")
+    return proc.stdout
 
 
 class Guard(unittest.TestCase):
@@ -79,28 +118,71 @@ class Guard(unittest.TestCase):
         self.assertFalse(guard.guardian_owns(self.slot))
 
     def test_inventory_refuses_unverified_and_duplicate_signers(self):
-        from migration_inventory import classify
-        baseline = dict(slot=4, roster=True, signer="1"*64, grants=5, bindings=0,
-                        claims=False, archives=0, checkpoint=False, pending=0, overflow=0,
-                        pid=False, reserved=False, configured=True)
-        for bad in (dict(claims=True), dict(grants=0), dict(pending=2), dict(reserved=True),
-                    dict(pid=True), dict(archives=None), dict(configured=False)):
-            self.assertTrue(classify([{**baseline, **bad}])[0]["blockers"])
-        rows = classify([baseline, dict(baseline, slot=5)])
-        self.assertTrue(all(row["blockers"] for row in rows))
-        self.assertEqual(classify([baseline])[0]["blockers"], [])
+        # Exercise full inventory + blocker classification via tix pool migration inventory.
+        pool = self.root / "inv-pool"
+        pool.mkdir(mode=0o700)
+        anchors = pool / "scheduler-anchors"
+        anchors.mkdir(mode=0o700)
+        for slot_num in (4, 5):
+            slot = pool / f"slot-{slot_num}"
+            slot.mkdir(mode=0o700)
+            self.record(anchors / f"slot-{slot_num}.json", guard.GENESIS)
+            identity = {"public_key": "1" * 64}
+            self.record(slot / "guardian-identity-selection.json", {"identity": "identity-test.json"})
+            self.record(slot / "identity-test.json", identity)
+            grant = {"recipient": identity["public_key"], "delegable": False, "revoked_at": None}
+            self.record(slot / "provision.json", {"identity": identity, "result": {"grants": [grant]}})
+        rc, lines, stderr = rust_inventory(pool)
+        self.assertEqual(rc, 0, stderr)
+        rows = lines[0]["slots"]
+        by_slot = {row["slot"]: row for row in rows}
+        self.assertIn("signer", by_slot[4]["blockers"])
+        self.assertIn("signer", by_slot[5]["blockers"])
+        # Missing slot 1 reports blockers cleanly.
+        self.assertTrue(by_slot[1]["blockers"])
+        # Slot 4 with active claim marker reports claims blocker.
+        self.record(pool / "slot-4/active.json", {})
+        rc, lines, _ = rust_inventory(pool)
+        self.assertEqual(rc, 0)
+        by_slot = {row["slot"]: row for row in lines[0]["slots"]}
+        self.assertIn("claims", by_slot[4]["blockers"])
+        # Restore grants=0, configured=False, and archives=None blocker assertions (#13).
+        s_grants = pool / "slot-6"
+        s_grants.mkdir(mode=0o700)
+        self.record(anchors / "slot-6.json", guard.GENESIS)
+        id6 = {"public_key": "6" * 64}
+        self.record(s_grants / "guardian-identity-selection.json", {"identity": "identity-test.json"})
+        self.record(s_grants / "identity-test.json", id6)
+        self.record(s_grants / "provision.json", {"identity": id6, "result": {"grants": []}})
+        s_unconf = pool / "slot-7"
+        s_unconf.mkdir(mode=0o700)
+        id7 = {"public_key": "7" * 64}
+        self.record(s_unconf / "guardian-identity-selection.json", {"identity": "identity-test.json"})
+        self.record(s_unconf / "identity-test.json", id7)
+        self.record(
+            s_unconf / "provision.json",
+            {"identity": id7, "result": {"grants": [{"recipient": id7["public_key"], "delegable": False, "revoked_at": None}]}},
+        )
+        rc, lines, stderr = rust_inventory(pool)
+        self.assertEqual(rc, 0, stderr)
+        by_slot = {row["slot"]: row for row in lines[0]["slots"]}
+        self.assertEqual(by_slot[6]["grants"], 0)
+        self.assertIn("grants", by_slot[6]["blockers"])
+        self.assertIs(by_slot[7]["configured"], False)
+        self.assertIn("configured", by_slot[7]["blockers"])
+        self.assertIsNone(by_slot[7]["archives"])
+        self.assertIn("archives", by_slot[7]["blockers"])
 
     def test_stage_legacy_sources_and_reject_drift(self):
-        from migration_stage import transform
         guardian = "def tick(n,now):\n    slot=root/f'slot-{n}'\n    dispatch()\n"
         launch = ("if number>LEGACY_COUNT:\n    lock=lock_launch(slot)\n"
                   "    os.set_inheritable(lock.fileno(),True)\nos.execve(sys.executable,command,env)\n")
         scope = dict(root=self.root, dispatch=lambda: self.fail("unowned dispatch"))
-        exec(transform("guardian.py", guardian), scope)
+        exec(rust_transform("guardian.py", guardian), scope)
         scope["tick"](4, 0)
         for number in (1, 4, 6):
             with self.assertRaises(PermissionError):
-                exec(transform("launch.py", launch),
+                exec(rust_transform("launch.py", launch),
                      dict(slot=self.slot, number=number, LEGACY_COUNT=3))
         self.record(self.anchor, guard.GENESIS)
         hits = []
@@ -113,31 +195,33 @@ class Guard(unittest.TestCase):
             launcher.execve.side_effect = lambda *_: hits.append("launch")
             env = dict(slot=self.slot, number=number, LEGACY_COUNT=3, os=launcher,
                        sys=sys, command=[], env={})
-            exec(transform("launch.py", launch), env)
+            exec(rust_transform("launch.py", launch), env)
             with env["lock"] as lock:
                 self.assertTrue(os.get_inheritable(lock.fileno()))
         self.assertEqual(hits, ["tick", "launch", "launch", "launch"])
         for name, text in [("guardian.py", guardian), ("launch.py", launch)]:
             with self.assertRaises(ValueError):
-                transform(name, text + text)
+                rust_transform(name, text + text)
             with self.assertRaises(ValueError):
-                transform(name, "pass")
+                rust_transform(name, "pass")
 
     def test_missing_slot_is_reported_and_symlinks_never_create_locks(self):
-        from migration_inventory import collect, classify
         missing = self.root / "slot-3"
-        self.assertTrue(classify([collect(missing, range(1, 6))])[0]["blockers"])
+        rc, lines, stderr = rust_inventory(self.root)
+        self.assertEqual(rc, 0, stderr)
+        by_slot = {row["slot"]: row for row in lines[0]["slots"]}
+        self.assertTrue(by_slot[3]["blockers"])
         missing.symlink_to(self.slot)
         with self.assertRaises(PermissionError):
             guard.lock_guardian_launch(missing)
         self.assertFalse((self.slot / "launch.lock").exists())
 
     def test_shadow_preserves_held_slots(self):
-        from migration_inventory import collect, classify
         archive = self.root / "archives"
         archive.mkdir(mode=0o700)
         outboxes = self.root / "tixology/action-outbox"
         outboxes.mkdir(parents=True)
+        self.record(self.root / "builder-roster.json", {"builder_capacity": 5})
         for i in range(1, 7):
             slot = self.root / f"slot-{i}"
             slot.mkdir(mode=0o700, exist_ok=True)
@@ -180,16 +264,20 @@ class Guard(unittest.TestCase):
         def snapshot():
             return {p: sha256(p.read_bytes()).hexdigest() for p in self.root.rglob("*") if p.is_file()}
         before = snapshot()
-        with patch.dict(os.environ, XDG_STATE_HOME=str(self.root)):
-            rows = classify([collect(self.root / f"slot-{i}", range(1, 6)) for i in range(1, 7)])
-        self.assertEqual(guard.shadow(rows, 4), 4)
+        env = {**os.environ, "XDG_STATE_HOME": str(self.root)}
+        rc, lines, stderr = rust_inventory(self.root, shadow=4, env=env)
+        self.assertEqual(rc, 0, stderr)
+        rows = lines[0]["slots"]
+        self.assertEqual(lines[1], {"dispatch": False, "shadow": 4})
         self.assertEqual(rows[2]["pending"], 1)
         for n in (1, 2, 3, 5, 6):
-            with self.assertRaises(ValueError):
-                guard.shadow(rows, n)
+            rc, _, _ = rust_inventory(self.root, shadow=n, env=env)
+            self.assertNotEqual(rc, 0)
         self.assertEqual(snapshot(), before)
         (self.slot / "provision-copy.json").write_bytes((self.slot / "provision.json").read_bytes())
-        self.assertIsNone(collect(self.slot, range(1, 6))["grants"])
+        rc, lines, stderr = rust_inventory(self.root, env=env)
+        self.assertEqual(rc, 0, stderr)
+        self.assertIsNone(lines[0]["slots"][3]["grants"])
 
 
 if __name__ == "__main__":

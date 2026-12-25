@@ -12,7 +12,7 @@ production slot has changed owners as part of that qualification.
 
 ```sh
 pool="$HOME/.local/state/tixology/native-pool"
-python3 -B integrations/native-pool/migration_inventory.py "$pool"
+tix pool migration inventory "$pool"
 ```
 
 Each row reports local evidence. A PID file or claim marker can be stale.
@@ -45,7 +45,7 @@ Read the Tix records for these gates before selecting a host.
    Supply an unused directory. The command verifies both source hashes,
    compiles the transformed text and writes three files for review.
    Keep the original sources and permissions for rollback.
-   `python3 -B integrations/native-pool/migration_stage.py "$pool" "$stage"`
+   `tix pool migration stage "$pool" "$stage"`
 2. Stop all dispatchers and check every process group and existing lock.
    Do not stop a claim keeper to make a slot look idle. Verify the launcher
    and guardian resolve canonical absolute paths. Under maintenance control,
@@ -59,7 +59,7 @@ Read the Tix records for these gates before selecting a host.
    must block dispatch. Never initialize an existing slot from local files
    after loss of the authority. Keep the guardian stopped during transfer.
 4. Compare the explicitly approved roster number using
-   `migration_inventory.py "$pool" --shadow N` and the host's read-only
+   `tix pool migration inventory "$pool" --shadow N` and the host's read-only
    `Slot::owner`. Neither operation calls a claim broker. Confirm with signed
    readback of the selected key, current grants, claim owner and generation,
    terminal receipts and all delivery queues. Require an empty private

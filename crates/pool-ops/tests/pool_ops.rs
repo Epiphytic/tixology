@@ -213,7 +213,7 @@ fn held_alias_plugin_digest_rejects_pycache_and_slot2_fence_checks_disjointness(
 #[test]
 fn supervision_and_workflow_reconcile_sqlite_ledger_resume_cleanly() {
     let tmp = tempfile::tempdir().unwrap();
-    let state_dir = tmp.path().join("sup");
+    let state_dir = tmp.path().canonicalize().unwrap().join("sup");
     fs::create_dir(&state_dir).unwrap();
     fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o700)).unwrap();
 
@@ -392,7 +392,8 @@ fn supervision_and_workflow_reconcile_sqlite_ledger_resume_cleanly() {
     assert!(supervision::assess(&bad_ri, Some(1000.0)).is_err());
 
     // Backoff attempt does NOT increment on skipped poll before retry_after, and healthy->unresolved kicks immediately.
-    let bdir = tmp.path().join("sup-backoff");
+    let tmp_root = tmp.path().canonicalize().unwrap();
+    let bdir = tmp_root.join("sup-backoff");
     fs::create_dir(&bdir).unwrap();
     fs::set_permissions(&bdir, fs::Permissions::from_mode(0o700)).unwrap();
     let bad_snap = json!({
@@ -477,7 +478,7 @@ fn supervision_and_workflow_reconcile_sqlite_ledger_resume_cleanly() {
 
     // v3 #4: retry counter reset parity with Python supervision.py:
     // Case A: 3 failures -> queue_complete -> new failure resets to attempt 1 (300s).
-    let rdir_a = tmp.path().join("sup-reset-qc");
+    let rdir_a = tmp_root.join("sup-reset-qc");
     fs::create_dir(&rdir_a).unwrap();
     fs::set_permissions(&rdir_a, fs::Permissions::from_mode(0o700)).unwrap();
     let fail_snap = |ts: f64| {
@@ -533,7 +534,7 @@ fn supervision_and_workflow_reconcile_sqlite_ledger_resume_cleanly() {
     assert_eq!(after_qc["retry_after"], 5310.0);
 
     // Case B: 3 failures -> productive (past retry_after) -> new failure is attempt 2 (900s).
-    let rdir_b = tmp.path().join("sup-reset-prod");
+    let rdir_b = tmp_root.join("sup-reset-prod");
     fs::create_dir(&rdir_b).unwrap();
     fs::set_permissions(&rdir_b, fs::Permissions::from_mode(0o700)).unwrap();
     let prod_snap = |ts: f64| {
@@ -590,7 +591,7 @@ fn supervision_and_workflow_reconcile_sqlite_ledger_resume_cleanly() {
 
     // v4 #3: queue_complete at 6450 -> productive at 8250 (new hour!) -> failure at 8300
     // MUST yield attempt 2, retry_after 9200 matching Python supervision.py:kick_due.
-    let rdir_c = tmp.path().join("sup-hour-cross");
+    let rdir_c = tmp_root.join("sup-hour-cross");
     fs::create_dir(&rdir_c).unwrap();
     fs::set_permissions(&rdir_c, fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(

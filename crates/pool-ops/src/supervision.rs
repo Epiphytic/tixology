@@ -943,6 +943,31 @@ pub fn run_cycle(state_dir: &Path, snapshot: &Value, now: f64) -> PoolResult<Val
     Ok(reconciled)
 }
 
+pub fn kick_due(result: &Value, now: f64) -> bool {
+    let Some(at) = finite_time(result.get("sampled_at")) else {
+        return true;
+    };
+    if result.get("verification_version").and_then(Value::as_u64) != Some(VERIFICATION_VERSION)
+        || at > now
+    {
+        return true;
+    }
+    let state = result.get("state").and_then(Value::as_str).unwrap_or("");
+    if state == "queue_complete"
+        && !complete_queue(result.get("queue").unwrap_or(&Value::Null), at, at)
+    {
+        return true;
+    }
+    if matches!(state, "productive" | "queue_complete") {
+        return (at.floor() as i64).div_euclid(3600) < (now.floor() as i64).div_euclid(3600);
+    }
+    let retry_after = result
+        .get("retry_after")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    now >= retry_after
+}
+
 // Keep BINDING_FIELDS referenced cleanly for schema documentation parity.
 #[allow(dead_code)]
 fn _binding_fields() -> &'static [&'static str] {

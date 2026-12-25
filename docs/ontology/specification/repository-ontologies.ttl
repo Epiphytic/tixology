@@ -687,14 +687,20 @@ tx:ontologyOpsRuntime a tx:Capability ;
 
 tx:poolOpsSupervision a tx:Capability ;
     rdfs:label "Rust native pool supervision, roster admission, custody guards, and workflow reconciliation" ;
-    rdfs:comment "Move native builder roster admission, isolated held-provider alias policy and custody verification (verify_route with ensure_ascii=True plugin digest and full approval checks), legacy CAS scheduler guard checks (duplicate JSON key rejection via parse_unique_json with order-preserving compact digest matching Python and agent-pool), fail-closed Slot 2 custody fence checks (directory privacy, disjointness, reservation marker, and SQLite outbox binding; remains status=blocked until full guardian observe() is wired), strict Python-format hourly pool supervision (classify/assess/reconcile/backoff validating every field type including non-null array outstanding_roles and string-only ready elements, clearing attempt/retry_after on queue_complete, falling through healthy productive/queue_complete states to the hour-boundary kick_due check, and kicking immediately on healthy-to-unresolved transitions), frozen recovery-inventory workflow reconciliation over a Python-compatible private 0600 SQLite ledger, route-verified custody preflight checks, and Linux-compatible waitid(WNOWAIT) + kill(-pgid, SIGKILL) + child.wait() process-group cleanup into Layer 2 crate crates/pool-ops exposed via tix pool." ;
+    rdfs:comment "Move native builder roster admission, isolated held-provider alias policy and custody verification (verify_route with ensure_ascii=True plugin digest and full approval checks), legacy CAS scheduler guard checks (duplicate JSON key rejection via parse_unique_json with order-preserving compact digest matching Python and agent-pool), full Slot 2 custody fence observation, dry proof, and qualification (observe_with_clock, dry_proof_with_clock, qualification_with_clock, and passwd-home LiveNativePoolGuardian replacing full_guardian_observe_not_implemented, honoring guardian-identity-selection.json via --identity-file, uppercase XDG_STATE_HOME, optional binary key, fail-closed process_birth, required processes object/array, and 64-page comment overflow refusal), hourly watchdog crontab and launchd cron-check (hourly_watchdog.rs), monitor enrollment and phase setup (custody_setup.rs with embedded reviewer-intake.patch, relative --patch resolution, and patch stderr diagnostics), offline historical outbox activity review (historical_activity_review.rs with slot-directory O_DIRECTORY|O_NOFOLLOW flock matching operation_lock(slot), existing-lock-only nonblocking flocks, canonical parent checks, .optional()? SQL errors, percent-encoded immutable SQLite file: URIs, and Python default JSON proof output parity), advisory migration inventory and staging (migration.rs with parsed JSON parity against migration_inventory.py, report-before-exit on held --shadow, retained signers on receipt errors, fail-closed receipt/grant/lstat checks, embedded scheduler_guard.py, and canonicalized relative stage target checks), retrospective snapshot review (retrospective_review.rs), review artifact branch/PR resolution (review_artifact.rs), strict Python-format hourly pool supervision (classify/assess/reconcile/backoff validating every field type including non-null array outstanding_roles and string-only ready elements, clearing attempt/retry_after on queue_complete, falling through healthy productive/queue_complete states to the hour-boundary kick_due check, and kicking immediately on healthy-to-unresolved transitions), frozen recovery-inventory workflow reconciliation over a Python-compatible private 0600 SQLite ledger, route-verified custody preflight checks, and Linux-compatible waitid(WNOWAIT) + kill(-pgid, SIGKILL) + child.wait() process-group cleanup into Layer 2 crate crates/pool-ops exposed via tix pool." ;
     tx:partOf tx:rustCliPlatformArchitecture ;
     rdfs:seeAlso tx:agentTurnRustRuntime,
         tx:cli ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/Cargo.toml>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/lib.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/builder_roster.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/custody_setup.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/held_alias_policy.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/historical_activity_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/hourly_watchdog.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/migration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/retrospective_review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/review_artifact.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/scheduler_guard.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/slot2_qualification.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/supervision.rs>,
@@ -703,6 +709,12 @@ tx:poolOpsSupervision a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/pool_cmd.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/tests/pool_ops.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/tests/pool_ops_pcr03.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/pool_cli_parity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/hourly_watchdog.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_historical_activity_review.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_scheduler_guard.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_slot2_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_rcp08_parity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_rcp08_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/benchmark_rcp08_ops.py>,

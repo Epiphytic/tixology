@@ -14,7 +14,25 @@ from tempfile import TemporaryDirectory
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOL = ROOT / "integrations/native-pool/historical_activity_review.py"
+
+
+def tix_binary():
+    for key in ("TIX_BIN", "TIXOLOGY_TEST_BIN"):
+        value = os.environ.get(key)
+        if value:
+            path = Path(value).resolve()
+            if path.is_file():
+                return str(path)
+            raise FileNotFoundError(f"{key} does not exist: {path}")
+    target_root = Path(os.environ.get("CARGO_TARGET_DIR") or (ROOT / "target"))
+    for profile in ("debug", "release"):
+        candidate = target_root / profile / "tix"
+        if candidate.is_file():
+            return str(candidate.resolve())
+    raise FileNotFoundError("tix binary not found; set TIX_BIN or build crates/cli --bin tix")
+
+
+TIX = tix_binary()
 GIT_STATUS = dict(operation="status", outcome="success", elapsed_ms=2)
 GIT_DIFF = dict(operation="diff", outcome="success", elapsed_ms=4)
 
@@ -87,7 +105,7 @@ class HistoricalActivityReview(unittest.TestCase):
 
     def invoke(self, expected):
         return subprocess.run(
-            [sys.executable, "-B", str(TOOL), "--pool", str(self.pool),
+            [TIX, "pool", "historical-review", "--pool", str(self.pool),
              "--outbox", str(self.db), "--evidence", str(self.evidence),
              "--evidence-sha256", expected, "--output", str(self.proof)],
             capture_output=True, text=True, check=False,

@@ -64,9 +64,12 @@ of the coordinator's turn on that tix. Supply the full claim generation
 of the retained binding.
 
 ```sh
-python3 -B integrations/native-pool/slot2_qualification.py \
+tix pool slot2 qualify \
   DESTINATION_SLOT TICKET TASK_PATH COORDINATOR_SEQUENCE HISTORICAL_GENERATION
 ```
+
+The legacy Python module `integrations/native-pool/slot2_qualification.py`
+remains available for Python callers such as `slot2_operator.py`.
 
 The command prints a JSON object with `mode`, `status`, and `blocker`.
 Read `blocker` for the first check that could not proceed. For example,

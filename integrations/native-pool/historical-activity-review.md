@@ -83,7 +83,7 @@ or reconstruct historical receipts from current custody.
 ## Review
 
 ```sh
-python3 -B integrations/native-pool/historical_activity_review.py \
+tix pool historical-review \
   --pool "$POOL" --outbox "$OUTBOX" --evidence "$EVIDENCE" \
   --evidence-sha256 "$APPROVED_EVIDENCE_SHA256" --output "$PROOF"
 ```

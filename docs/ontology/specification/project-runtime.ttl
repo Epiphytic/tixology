@@ -444,8 +444,8 @@ tx:nativeSlotSchedulerMigration a tx:Capability ;
     rdfs:comment "Inspect local evidence and compare shadow ownership without claiming work or replaying outboxes. Stage hash-checked guardian and launcher changes outside the pool for review. Local inventory cannot authorize transfer. Require independent ownership history and a trusted observer to confirm fresh clean inventory under guardian then launch locks.\n\nBind the operator signature to the exact slot, generation, predecessor, successor epoch and owner, inventory and drained pool. Stage the receipt and block guardian launches before advancing the independent anchor by compare-and-set. Hold both paths on unresolved outcomes. Reconcile only a confirmed commit or retry the identical unexpired request with matching inventory.\n\nHold the launch lock through managed reservation and the broker call. Require matching signed ownership, anchor, marker and pool. Return custody only after settlement, cancellation of pending tickets, scale to zero and signed rollback. The guardian requires its matching committed receipt and anchor with the managed marker cleared." ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/migration.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/src/migration/files.rs>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/migration_inventory.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/migration_stage.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/migration.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/pool_cmd.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/scheduler_guard.py> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/agent-pool/tests/migration.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_scheduler_guard.py>,
