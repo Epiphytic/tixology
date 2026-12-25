@@ -189,8 +189,9 @@ pub fn validate_harness_mapping_json(raw: &str) -> Result<HarnessMapping, Config
             "harness mapping must declare at least one event",
         ));
     }
-    for (event_name, spec) in &mapping.events {
-        let base = format!("events.{event_name}");
+    for (idx, (event_name, spec)) in mapping.events.iter().enumerate() {
+        let safe_event = crate::validate::redact_key_name(event_name, idx);
+        let base = format!("events.{safe_event}");
         if spec.host_event.trim().is_empty() {
             diags.push(ConfigDiagnostic::error(
                 "empty_field",
@@ -222,9 +223,10 @@ pub fn validate_harness_mapping_json(raw: &str) -> Result<HarnessMapping, Config
         ));
     }
     check_secret_hygiene_args("default_args", &mapping.default_args, &mut diags);
-    for (name, preset) in &mapping.model_presets {
+    for (idx, (name, preset)) in mapping.model_presets.iter().enumerate() {
+        let safe_name = crate::validate::redact_key_name(name, idx);
         check_secret_hygiene_args(
-            &format!("model_presets.{name}.args"),
+            &format!("model_presets.{safe_name}.args"),
             &preset.args,
             &mut diags,
         );
@@ -257,8 +259,9 @@ pub fn validate_runtime_profiles_json(raw: &str) -> Result<RuntimeProfiles, Conf
         ));
     }
 
-    for (name, preset) in &profiles.model_presets {
-        let base = format!("model_presets.{name}");
+    for (idx, (name, preset)) in profiles.model_presets.iter().enumerate() {
+        let safe_name = crate::validate::redact_key_name(name, idx);
+        let base = format!("model_presets.{safe_name}");
         if !VALID_HARNESSES.contains(&preset.harness.as_str()) {
             diags.push(ConfigDiagnostic::error(
                 "invalid_harness",
@@ -276,8 +279,9 @@ pub fn validate_runtime_profiles_json(raw: &str) -> Result<RuntimeProfiles, Conf
         check_secret_hygiene_args(&format!("{base}.args"), &preset.args, &mut diags);
     }
 
-    for (name, cloud) in &profiles.cloud_profiles {
-        let base = format!("cloud_profiles.{name}");
+    for (idx, (name, cloud)) in profiles.cloud_profiles.iter().enumerate() {
+        let safe_name = crate::validate::redact_key_name(name, idx);
+        let base = format!("cloud_profiles.{safe_name}");
         if !VALID_CLOUD_PROVIDERS.contains(&cloud.provider.as_str()) {
             diags.push(ConfigDiagnostic::error(
                 "invalid_cloud_provider",
@@ -294,8 +298,9 @@ pub fn validate_runtime_profiles_json(raw: &str) -> Result<RuntimeProfiles, Conf
         }
     }
 
-    for (name, sb) in &profiles.sandbox_profiles {
-        let base = format!("sandbox_profiles.{name}");
+    for (idx, (name, sb)) in profiles.sandbox_profiles.iter().enumerate() {
+        let safe_name = crate::validate::redact_key_name(name, idx);
+        let base = format!("sandbox_profiles.{safe_name}");
         if !VALID_SANDBOX_KINDS.contains(&sb.kind.as_str()) {
             diags.push(ConfigDiagnostic::error(
                 "invalid_sandbox_kind",
