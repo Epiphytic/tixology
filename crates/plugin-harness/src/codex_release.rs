@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tempfile::Builder as TempBuilder;
 use tixology_plugin_sdk::{PluginError, PluginErrorKind};
+use tixology_turn_policy::execution_brief::{python_json_compact_ascii, python_json_dumps};
 use toml_edit::DocumentMut;
 use url::{Host, Url};
 use uuid::Uuid;
@@ -610,7 +611,7 @@ fn check_scope(scope: &CodexScope) -> Result<(), PluginError> {
     let ws = Path::new(&scope.workspace);
     let canon = fs::canonicalize(ws)
         .map_err(|_| err_lifecycle("managed release workspace must be canonical"))?;
-    if !ws.is_dir() || canon != ws {
+    if !ws.is_dir() || canon.as_os_str() != ws.as_os_str() {
         return Err(err_lifecycle("managed release workspace must be canonical"));
     }
     Ok(())
@@ -666,8 +667,11 @@ fn write_registry(
     value: &RegistryState,
     policy: &CodexReleasesPolicy,
 ) -> Result<(), PluginError> {
-    let mut data = serde_json::to_vec(value)
+    let val = serde_json::to_value(value)
         .map_err(|_| err_lifecycle("failed to serialize managed release registry"))?;
+    let mut data = python_json_compact_ascii(&val)
+        .map_err(|_| err_lifecycle("failed to serialize managed release registry"))?
+        .into_bytes();
     data.push(b'\n');
     if data.len() > policy.limits.max_registry_bytes {
         return Err(err_lifecycle("managed release registry is full"));
@@ -914,15 +918,15 @@ fn verify_staged_release(
 }
 
 pub fn hook_marketplace_bytes() -> Vec<u8> {
-    json!({
+    python_json_dumps(&json!({
         "name": "tixology",
         "plugins": [{
             "name": "agent-turn",
             "source": { "source": "local", "path": "./integrations/agent-turn" },
             "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" }
         }]
-    })
-    .to_string()
+    }))
+    .expect("hook marketplace JSON is valid")
     .into_bytes()
 }
 
@@ -979,7 +983,7 @@ fn runtime_layout(
     files: &BTreeMap<String, InventoryFileEntry>,
 ) -> (String, Vec<u8>, BTreeMap<String, InventoryFileEntry>) {
     let package = format!("cache/agent-turn/{}", row.plugin_version);
-    let mut metadata = serde_json::to_vec(&json!({
+    let mut metadata = python_json_dumps(&json!({
         "name": row.marketplace,
         "plugins": [{
             "name": "agent-turn",
@@ -987,7 +991,8 @@ fn runtime_layout(
             "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" }
         }]
     }))
-    .unwrap();
+    .expect("runtime marketplace JSON is valid")
+    .into_bytes();
     metadata.push(b'\n');
     let mut expected = BTreeMap::new();
     for (p, rec) in files {
@@ -1176,11 +1181,14 @@ pub fn reserve(
         return Ok(None);
     };
     let state = &lock.state;
+    let home = state
+        .parent()
+        .ok_or_else(|| err_lifecycle("state has no parent"))?;
     let mut value = read_registry(state, &policy)?;
     let staged = pick_pending(state, &value.rejected)?;
 
     if let Some(res) = resume {
-        if !selection_record_ok(res, codex_home) || &res.scope != scope {
+        if !selection_record_ok(res, home) || &res.scope != scope {
             return Err(err_lifecycle(
                 "managed release receipt scope does not match this launch",
             ));
@@ -1257,7 +1265,7 @@ pub fn reserve(
     let receipt = SelectionReceipt {
         format: 1,
         reference: reference.clone(),
-        home: codex_home.to_string_lossy().into_owned(),
+        home: home.to_string_lossy().into_owned(),
         scope: scope.clone(),
         commit: sha.clone(),
         manifest_sha256: row.manifest_sha256.clone(),
@@ -1749,6 +1757,42 @@ fn collect_locked(
             }
         }
     }
+    let runtime = state.join("native-cache");
+    if fs::symlink_metadata(&runtime).is_ok() {
+        match check_directory(&runtime, false) {
+            Ok(()) => {
+                if let Ok(entries) = fs::read_dir(&runtime) {
+                    let mut cache_debris = Vec::new();
+                    for entry in entries.flatten() {
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        if name.starts_with(".cache-") {
+                            cache_debris.push((name, entry.path()));
+                        }
+                    }
+                    cache_debris.sort_by(|a, b| a.0.cmp(&b.0));
+                    for (name, path) in cache_debris {
+                        let rel = format!("native-cache/{name}");
+                        if check_directory(&path, true).is_ok() && fs::remove_dir_all(&path).is_ok()
+                        {
+                            let _ = sync_dir(&runtime);
+                            removed.push(rel);
+                        } else {
+                            retained.insert(
+                                rel,
+                                vec!["staging debris could not be safely removed".to_owned()],
+                            );
+                        }
+                    }
+                }
+            }
+            Err(_) => {
+                retained.insert(
+                    "native-cache".to_owned(),
+                    vec!["runtime staging ownership could not be verified".to_owned()],
+                );
+            }
+        }
+    }
     Ok(CollectReport { removed, retained })
 }
 
@@ -2072,9 +2116,11 @@ pub fn marketplace_guard(home: &Path) -> Result<(Vec<String>, bool), PluginError
         .and_then(|v| v.as_bool());
 
     if source_type == Some("local") {
-        let ok = plugin_enabled == Some(true)
-            && source_url
-                .is_some_and(|u| verify_hook_marketplace(home, "local", u).unwrap_or(false));
+        let verified = match source_url {
+            Some(u) => verify_hook_marketplace(home, "local", u)?,
+            None => false,
+        };
+        let ok = plugin_enabled == Some(true) && verified;
         return Ok((Vec::new(), !ok));
     }
     let policy = embedded_codex_releases_policy();
@@ -2262,20 +2308,12 @@ pub fn select_codex_launch(
     ] {
         child_env.remove(key);
     }
-    let home = req.codex_home.to_path_buf();
-    let mode = parse_codex_mode(&req.command[1..], req.managed_worker)?;
-    let staged = home.join("tixology-releases").is_dir();
-    if req.pin.is_some()
-        && (!mode.eligible
-            || mode.exact_session.is_some()
-            || !req.allow_fresh
-            || req.env.contains_key("TIXOLOGY_CODEX_RELEASE_REFERENCE")
-            || !staged)
-    {
-        return Err(err_lifecycle(
-            "release pin requires a fresh managed Codex launch",
-        ));
+    let env_pin = child_env.remove("TIXOLOGY_CODEX_RELEASE_PIN");
+    let effective_pin = req.pin.or(env_pin.as_deref());
+    if req.command.is_empty() {
+        return Err(err_lifecycle("Codex launch command must not be empty"));
     }
+    let home = req.codex_home.to_path_buf();
     let original = CodexLaunchSelection {
         command: req.command.to_vec(),
         env: child_env.clone(),
@@ -2283,6 +2321,27 @@ pub fn select_codex_launch(
         selection: None,
         flags: Vec::new(),
     };
+    let held_fd = req
+        .env
+        .get("TIXOLOGY_NATIVE_HELD_LAUNCH_FD")
+        .is_some_and(|v| !v.is_empty());
+    let mode = parse_codex_mode(&req.command[1..], req.managed_worker)?;
+    let staged = home.join("tixology-releases").is_dir();
+    if effective_pin.is_some()
+        && (!mode.eligible
+            || mode.exact_session.is_some()
+            || !req.allow_fresh
+            || req.env.contains_key("TIXOLOGY_CODEX_RELEASE_REFERENCE")
+            || held_fd
+            || !staged)
+    {
+        return Err(err_lifecycle(
+            "release pin requires a fresh managed Codex launch",
+        ));
+    }
+    if held_fd {
+        return Ok(original);
+    }
     if !staged && !home.join("plugins/cache/tixology/agent-turn").is_dir() {
         return Ok(original);
     }
@@ -2305,7 +2364,7 @@ pub fn select_codex_launch(
         return Ok(original);
     }
     let (hold_options, pinned) = marketplace_guard(&home)?;
-    if pinned && req.pin.is_some() {
+    if pinned && effective_pin.is_some() {
         return Err(err_lifecycle(
             "release pin conflicts with the configured marketplace",
         ));
@@ -2313,92 +2372,137 @@ pub fn select_codex_launch(
     if pinned && receipt.is_none() {
         return Ok(original);
     }
-    let mut fallback = hold_options.clone();
-    if mode.interactive && !req.command.iter().any(|a| a == "--no-daemon") {
-        fallback.push("--no-daemon".to_owned());
-    }
+    let local: Vec<String> = if mode.interactive && !req.command.iter().any(|a| a == "--no-daemon")
+    {
+        vec!["--no-daemon".to_owned()]
+    } else {
+        Vec::new()
+    };
+    let fallback: Vec<String> = if !hold_options.is_empty() {
+        let mut f = hold_options.clone();
+        f.extend(local.iter().cloned());
+        f
+    } else {
+        Vec::new()
+    };
+    let fallback_result = {
+        let mut cmd = vec![req.command[0].clone()];
+        cmd.extend(fallback.iter().cloned());
+        cmd.extend(req.command[1..].iter().cloned());
+        CodexLaunchSelection {
+            command: cmd,
+            env: child_env.clone(),
+            home: home.clone(),
+            selection: None,
+            flags: fallback.clone(),
+        }
+    };
     if !staged
         || (mode.exact_session.is_some() && receipt.is_none())
         || (mode.exact_session.is_none() && !req.allow_fresh)
     {
-        let mut cmd = vec![req.command[0].clone()];
-        cmd.extend(fallback.iter().cloned());
-        cmd.extend(req.command[1..].iter().cloned());
-        return Ok(CodexLaunchSelection {
-            command: cmd,
-            env: child_env,
-            home,
-            selection: None,
-            flags: fallback,
-        });
+        return Ok(fallback_result);
     }
-    let follow = receipt.is_some()
+    let mut follow = receipt.is_some()
         && !pinned
         && req.env.get("TIXOLOGY_CODEX_PIN").map(String::as_str) != Some("1")
         && req.allow_fresh;
-    let Some(sel) = reserve(
-        &home,
-        req.scope,
-        req.codex_version,
-        receipt.as_ref(),
-        follow,
-        req.pin,
-        req.launcher_pid,
-        inspector,
-    )?
-    else {
-        if req.pin.is_some() {
-            return Err(err_lifecycle("requested release pin is unavailable"));
+
+    let (sel, flags, mut reviewed_env) = loop {
+        let mut current_sel: Option<LaunchSelection> = None;
+        let attempt = (|| -> Result<_, PluginError> {
+            let maybe_sel = reserve(
+                &home,
+                req.scope,
+                req.codex_version,
+                receipt.as_ref(),
+                follow,
+                effective_pin,
+                req.launcher_pid,
+                inspector,
+            )?;
+            let Some(sel) = maybe_sel else {
+                if effective_pin.is_some() {
+                    return Err(err_lifecycle("requested release pin is unavailable"));
+                }
+                if receipt.is_some() {
+                    return Err(err_lifecycle("the recorded Codex release is unavailable"));
+                }
+                return Err(PluginError::new(
+                    PluginErrorKind::NotFound,
+                    "no_managed_release",
+                    "no managed Codex release selected",
+                ));
+            };
+            current_sel = Some(sel.clone());
+
+            let mut flags = hold_options.clone();
+            flags.extend(sel.options.iter().cloned());
+            flags.extend(local.iter().cloned());
+            let mut reviewed_env = child_env.clone();
+            reviewed_env.insert(
+                "TIXOLOGY_CODEX_HOST_VERSION".to_owned(),
+                req.codex_version.to_owned(),
+            );
+            reviewed_env.insert("PYTHONDONTWRITEBYTECODE".to_owned(), "1".to_owned());
+            let pending_review = req.pool_admission && mode.exact_session.is_none() && sel.pending;
+            let trusted = review_fn(
+                &hold_options,
+                &reviewed_env,
+                req.scope,
+                &sel,
+                pending_review,
+            )?;
+            if !trusted {
+                return Err(PluginError::new(
+                    PluginErrorKind::PreflightFailed,
+                    "untrusted_codex_hooks",
+                    format!("{} hooks are not trusted for this workspace", sel.plugin_id),
+                ));
+            }
+            Ok((sel, flags, reviewed_env))
+        })();
+
+        match attempt {
+            Ok(tuple) => break tuple,
+            Err(err) if err.code == "no_managed_release" => {
+                return Ok(fallback_result);
+            }
+            Err(err) => {
+                if let Some(ref sel) = current_sel {
+                    let _ = cancel(&home, &sel.reference, req.launcher_pid, inspector);
+                }
+                if req.pool_admission {
+                    return Err(err);
+                }
+                if effective_pin.is_some() {
+                    return Err(err_lifecycle(format!(
+                        "hold pinned Codex launch: {}",
+                        err.message
+                    )));
+                }
+                if follow {
+                    follow = false;
+                    continue;
+                }
+                if receipt.is_some() {
+                    return Err(err_lifecycle(format!(
+                        "hold exact Codex resume: {}",
+                        err.message
+                    )));
+                }
+                return Ok(fallback_result);
+            }
         }
-        if receipt.is_some() {
-            return Err(err_lifecycle("the recorded Codex release is unavailable"));
-        }
-        let mut cmd = vec![req.command[0].clone()];
-        cmd.extend(fallback.iter().cloned());
-        cmd.extend(req.command[1..].iter().cloned());
-        return Ok(CodexLaunchSelection {
-            command: cmd,
-            env: child_env,
-            home,
-            selection: None,
-            flags: fallback,
-        });
     };
 
-    let mut flags = hold_options.clone();
-    flags.extend(sel.options.iter().cloned());
-    if mode.interactive && !req.command.iter().any(|a| a == "--no-daemon") {
-        flags.push("--no-daemon".to_owned());
-    }
-    let mut reviewed_env = child_env.clone();
-    reviewed_env.insert(
-        "TIXOLOGY_CODEX_HOST_VERSION".to_owned(),
-        req.codex_version.to_owned(),
-    );
-    reviewed_env.insert("PYTHONDONTWRITEBYTECODE".to_owned(), "1".to_owned());
-    let pending_review = req.pool_admission && mode.exact_session.is_none() && sel.pending;
-    let trusted = match review_fn(
-        &hold_options,
-        &reviewed_env,
-        req.scope,
-        &sel,
-        pending_review,
-    ) {
-        Ok(ok) => ok,
+    let after_guard = match marketplace_guard(&home) {
+        Ok(guard) => guard,
         Err(err) => {
             let _ = cancel(&home, &sel.reference, req.launcher_pid, inspector);
             return Err(err);
         }
     };
-    if !trusted {
-        let _ = cancel(&home, &sel.reference, req.launcher_pid, inspector);
-        return Err(PluginError::new(
-            PluginErrorKind::PreflightFailed,
-            "untrusted_codex_hooks",
-            format!("{} hooks are not trusted for this workspace", sel.plugin_id),
-        ));
-    }
-    let after_guard = marketplace_guard(&home)?;
     if after_guard != (hold_options, pinned) {
         let _ = cancel(&home, &sel.reference, req.launcher_pid, inspector);
         return Err(err_lifecycle(
@@ -2410,7 +2514,7 @@ pub fn select_codex_launch(
             "TIXOLOGY_CODEX_PREVIOUS_REFERENCE".to_owned(),
             prev.reference.clone(),
         );
-    } else if receipt.is_some() || req.pin.is_some() {
+    } else if receipt.is_some() || effective_pin.is_some() {
         reviewed_env.insert("TIXOLOGY_CODEX_PIN".to_owned(), "1".to_owned());
     }
     reviewed_env.insert(

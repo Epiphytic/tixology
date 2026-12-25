@@ -144,11 +144,21 @@ impl OpenCodeTransport for LoopbackHttpTransport {
             ));
         }
         let timeout = timeout.max(Duration::from_millis(50));
-        let mut stream = TcpStream::connect_timeout(&self.addr, timeout).map_err(|_| {
-            OpenCodeError::RecoveryHold("OpenCode loopback connection failed".to_owned())
-        })?;
-        let _ = stream.set_read_timeout(Some(timeout));
-        let _ = stream.set_write_timeout(Some(timeout));
+        let deadline = Instant::now() + timeout;
+        let remaining_or_err = || -> Result<Duration, OpenCodeError> {
+            let rem = deadline.saturating_duration_since(Instant::now());
+            if rem.is_zero() {
+                return Err(OpenCodeError::RecoveryHold(
+                    "OpenCode HTTP request timed out".to_owned(),
+                ));
+            }
+            Ok(rem)
+        };
+        let mut stream =
+            TcpStream::connect_timeout(&self.addr, remaining_or_err()?).map_err(|_| {
+                OpenCodeError::RecoveryHold("OpenCode loopback connection failed".to_owned())
+            })?;
+        let _ = stream.set_write_timeout(Some(remaining_or_err()?));
 
         let payload = match body {
             Some(v) => serde_json::to_vec(v).map_err(|_| {
@@ -179,14 +189,29 @@ impl OpenCodeTransport for LoopbackHttpTransport {
             })?;
 
         let mut raw = Vec::new();
-        let cap = (MAX_RESPONSE_BYTES + 64 * 1024 + 1) as u64;
-        (&mut stream).take(cap).read_to_end(&mut raw).map_err(|_| {
-            OpenCodeError::RecoveryHold("failed to read OpenCode HTTP response".to_owned())
-        })?;
-        if raw.len() as u64 >= cap {
-            return Err(OpenCodeError::RecoveryHold(
-                "OpenCode acknowledgment exceeded 2 MiB".to_owned(),
-            ));
+        let cap = MAX_RESPONSE_BYTES + 64 * 1024 + 1;
+        let mut chunk = [0u8; 8192];
+        loop {
+            let rem = remaining_or_err()?;
+            let _ = stream.set_read_timeout(Some(rem));
+            match stream.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let take = n.min(cap.saturating_sub(raw.len()));
+                    raw.extend_from_slice(&chunk[..take]);
+                    if raw.len() >= cap {
+                        return Err(OpenCodeError::RecoveryHold(
+                            "OpenCode acknowledgment exceeded 2 MiB".to_owned(),
+                        ));
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => {
+                    return Err(OpenCodeError::RecoveryHold(
+                        "failed to read OpenCode HTTP response".to_owned(),
+                    ));
+                }
+            }
         }
 
         let header_end = raw

@@ -169,14 +169,20 @@ fn kill_process_group(pgid: u32) {
 fn collect_pipe(
     pipe: Option<(Arc<PipeCapture>, mpsc::Receiver<()>)>,
     pgid: u32,
+    pgid_killed: &mut bool,
+    leader_reaped: bool,
 ) -> (Vec<u8>, bool) {
     let Some((capture, done_rx)) = pipe else {
         return (Vec::new(), false);
     };
     let still_open = done_rx.recv_timeout(PIPE_JOIN_GRACE).is_err();
     if still_open {
-        // A grandchild may still be holding the pipe write end open.
-        kill_process_group(pgid);
+        // Only signal the process group while the group leader has not been reaped,
+        // preventing accidental signals to a reused PGID.
+        if !*pgid_killed && !leader_reaped {
+            kill_process_group(pgid);
+            *pgid_killed = true;
+        }
         let _ = done_rx.recv_timeout(PIPE_JOIN_GRACE);
     }
     let bytes = capture
@@ -269,16 +275,18 @@ impl ProcessRunner for SystemProcessRunner {
         }
 
         let deadline = Instant::now() + spec.timeout;
+        let mut pgid_killed = false;
         let status = loop {
             match child.try_wait() {
                 Ok(Some(status)) => break status,
                 Ok(None) => {
                     if Instant::now() >= deadline {
                         kill_process_group(pgid);
+                        pgid_killed = true;
                         let _ = child.kill();
                         let _ = child.wait();
-                        let _ = collect_pipe(stdout_rx, pgid);
-                        let _ = collect_pipe(stderr_rx, pgid);
+                        let _ = collect_pipe(stdout_rx, pgid, &mut pgid_killed, true);
+                        let _ = collect_pipe(stderr_rx, pgid, &mut pgid_killed, true);
                         return Err(PluginError::retryable(
                             PluginErrorKind::Timeout,
                             "process_timeout",
@@ -300,8 +308,8 @@ impl ProcessRunner for SystemProcessRunner {
             }
         };
 
-        let (stdout, stdout_truncated) = collect_pipe(stdout_rx, pgid);
-        let (stderr, stderr_truncated) = collect_pipe(stderr_rx, pgid);
+        let (stdout, stdout_truncated) = collect_pipe(stdout_rx, pgid, &mut pgid_killed, true);
+        let (stderr, stderr_truncated) = collect_pipe(stderr_rx, pgid, &mut pgid_killed, true);
         Ok(ProcessOutput {
             exit_code: status.code().unwrap_or(-1),
             stdout,

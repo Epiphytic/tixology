@@ -388,3 +388,227 @@ fn dispatch_harness_hook_delegates_fail_closed_semantics_per_host() {
     let claude = dispatch_harness_hook(HarnessKind::Claude, b"not-json", &mut env, None, true);
     assert_eq!(claude.exit_code, 2);
 }
+
+#[test]
+fn review_v1_fixes_model_argv_hooks_preflight_approval_and_shutdown() {
+    // Finding #4: configured-default model must be omitted from argv.
+    let (codex_adapter, mut codex_fx) = build_fixture(HarnessKind::Codex);
+    codex_fx
+        .preflight_context
+        .config
+        .values
+        .insert("model".to_owned(), json!("configured-default"));
+    codex_fx.launch_spec.model = "configured-default".to_owned();
+    codex_fx.launch_spec.args.clear();
+    codex_adapter
+        .preflight(&codex_fx.preflight_context)
+        .unwrap();
+    let plan = codex_adapter.launch_command(&codex_fx.launch_spec).unwrap();
+    assert!(
+        !plan
+            .args
+            .iter()
+            .any(|a| a == "--model" || a == "configured-default"),
+        "configured-default must not be passed to CLI: {:?}",
+        plan.args
+    );
+
+    // Finding #12: model starting with '-' is rejected (flag injection guard).
+    let mut bad_model_spec = codex_fx.launch_spec.clone();
+    bad_model_spec.delivery_id = "bad-model".to_owned();
+    bad_model_spec.model = "--dangerously-skip-permissions".to_owned();
+    assert_eq!(
+        codex_adapter
+            .launch_command(&bad_model_spec)
+            .unwrap_err()
+            .code,
+        "invalid_harness_model"
+    );
+
+    // Finding #12: OpenCode receives --model for explicit model.
+    let (oc_adapter, mut oc_fx) = build_fixture(HarnessKind::Opencode);
+    oc_fx
+        .preflight_context
+        .config
+        .values
+        .insert("model".to_owned(), json!("oc-test-model"));
+    oc_fx.launch_spec.model = "oc-test-model".to_owned();
+    oc_fx.launch_spec.args.clear();
+    oc_adapter.preflight(&oc_fx.preflight_context).unwrap();
+    let oc_plan = oc_adapter.launch_command(&oc_fx.launch_spec).unwrap();
+    assert_eq!(oc_plan.args, vec!["--model", "oc-test-model"]);
+
+    // Finding #12: --model inserted BEFORE '--', ignoring '--model=x' after '--', and detecting -mfoo.
+    let central = load_repo_central();
+    let mut res_sep = resolve_harness_config(&central, Some("claude"), None, None, None).unwrap();
+    res_sep.model = "sonnet".to_owned();
+    res_sep.args = vec!["--".to_owned(), "--model=prompt-text".to_owned()];
+    let sep_adapter =
+        HarnessAdapter::with_mock_backend(HarnessKind::Claude, res_sep.clone()).unwrap();
+    let m = manifest(HarnessKind::Claude);
+    let sep_cfg = res_sep.to_plugin_config(1, m.permissions.clone());
+    let sep_ctx = PreflightContext {
+        plugin_id: m.id.clone(),
+        platform: PluginPlatform::Macos,
+        expected_revision: 1,
+        available_secrets: BTreeSet::new(),
+        granted_permissions: m.permissions.clone(),
+        config: sep_cfg,
+    };
+    sep_adapter.preflight(&sep_ctx).unwrap();
+    let sep_plan = sep_adapter
+        .launch_command(&TurnLaunchSpec {
+            delivery_id: "sep-1".to_owned(),
+            revision: 1,
+            role: "builder".to_owned(),
+            model: "sonnet".to_owned(),
+            args: res_sep.args.clone(),
+            workspace_path: "/tmp/ws".to_owned(),
+            env_refs: BTreeMap::new(),
+        })
+        .unwrap();
+    assert_eq!(
+        sep_plan.args,
+        vec!["--model", "sonnet", "--", "--model=prompt-text"]
+    );
+
+    let mut res_short = resolve_harness_config(&central, Some("claude"), None, None, None).unwrap();
+    res_short.model = "sonnet".to_owned();
+    res_short.args = vec!["-mopus".to_owned()];
+    let short_adapter =
+        HarnessAdapter::with_mock_backend(HarnessKind::Claude, res_short.clone()).unwrap();
+    let short_cfg = res_short.to_plugin_config(1, m.permissions.clone());
+    let short_ctx = PreflightContext {
+        plugin_id: m.id.clone(),
+        platform: PluginPlatform::Macos,
+        expected_revision: 1,
+        available_secrets: BTreeSet::new(),
+        granted_permissions: m.permissions.clone(),
+        config: short_cfg,
+    };
+    short_adapter.preflight(&short_ctx).unwrap();
+    let short_plan = short_adapter
+        .launch_command(&TurnLaunchSpec {
+            delivery_id: "short-1".to_owned(),
+            revision: 1,
+            role: "builder".to_owned(),
+            model: "sonnet".to_owned(),
+            args: res_short.args.clone(),
+            workspace_path: "/tmp/ws".to_owned(),
+            env_refs: BTreeMap::new(),
+        })
+        .unwrap();
+    assert_eq!(short_plan.args, vec!["-mopus"]);
+
+    // Finding #13: mismatched spec.args cannot replace preflight-approved args.
+    let mut bad_args_spec = codex_fx.launch_spec.clone();
+    bad_args_spec.delivery_id = "bad-args".to_owned();
+    bad_args_spec.args = vec!["--dangerously-bypass-approvals-and-sandbox".to_owned()];
+    assert_eq!(
+        codex_adapter
+            .launch_command(&bad_args_spec)
+            .unwrap_err()
+            .code,
+        "launch_args_mismatch"
+    );
+
+    // Finding #5 & #14: Stop hook timeout is 45s (not capped by 30s preflight timeout),
+    // commit-notify and memory hooks are present, and SessionStart separates matchers so
+    // path-policy does NOT run on resume.
+    for kind in [HarnessKind::Agy, HarnessKind::Claude, HarnessKind::Codex] {
+        let (adapter, fx) = build_fixture(kind);
+        adapter.preflight(&fx.preflight_context).unwrap();
+        let bundle = adapter.render_hook_config(&fx.valid_config).unwrap();
+        let content = bundle.files.values().next().unwrap();
+        let doc: serde_json::Value = serde_json::from_str(content).unwrap();
+        let serialized = serde_json::to_string(&doc).unwrap();
+        assert!(
+            serialized.contains("\"timeout\":45"),
+            "{} Stop hook should be 45s, got: {content}",
+            kind.as_str()
+        );
+        if matches!(kind, HarnessKind::Claude | HarnessKind::Codex) {
+            assert!(
+                serialized.contains("tix turn hook commit-notify"),
+                "{} missing commit-notify hook: {content}",
+                kind.as_str()
+            );
+            let ss_groups = doc["hooks"]["SessionStart"].as_array().unwrap();
+            let pp_group = ss_groups
+                .iter()
+                .find(|g| g.to_string().contains("path-policy"))
+                .expect("SessionStart path-policy group");
+            assert!(
+                !pp_group["matcher"].as_str().unwrap().contains("resume"),
+                "path-policy must not run on resume: {pp_group}"
+            );
+            assert!(
+                ss_groups
+                    .iter()
+                    .any(|g| g.to_string().contains("hook memory")),
+                "SessionStart missing memory hook"
+            );
+            let pre_tool = doc["hooks"]["PreToolUse"].to_string();
+            assert!(
+                pre_tool.contains("hook memory"),
+                "PreToolUse missing memory hook: {pre_tool}"
+            );
+        }
+    }
+
+    // Finding #10: server_password_ref set only in config.values must fail preflight.
+    let (oc_mismatch, mut oc_mfx) = build_fixture(HarnessKind::Opencode);
+    oc_mfx.preflight_context.config.secret_refs.clear();
+    oc_mfx.preflight_context.available_secrets.clear();
+    oc_mfx.preflight_context.config.values.insert(
+        "server_password_ref".to_owned(),
+        json!("secret://plugins/opencode/server-password"),
+    );
+    assert!(oc_mismatch.preflight(&oc_mfx.preflight_context).is_err());
+
+    // Finding #15: failed preflight clears earlier approval.
+    let (oc_clear, mut oc_cfx) = build_fixture(HarnessKind::Opencode);
+    oc_cfx.preflight_context.config.values.insert(
+        "server_password_ref".to_owned(),
+        json!("secret://plugins/opencode/server-password"),
+    );
+    oc_cfx.preflight_context.config.secret_refs.insert(
+        "server_password_ref".to_owned(),
+        "secret://plugins/opencode/server-password".to_owned(),
+    );
+    oc_cfx
+        .preflight_context
+        .available_secrets
+        .insert("secret://plugins/opencode/server-password".to_owned());
+    oc_clear.preflight(&oc_cfx.preflight_context).unwrap();
+    oc_cfx.preflight_context.available_secrets.clear();
+    assert!(oc_clear.preflight(&oc_cfx.preflight_context).is_err());
+    assert_eq!(
+        oc_clear
+            .launch_command(&oc_cfx.launch_spec)
+            .unwrap_err()
+            .code,
+        "preflight_required"
+    );
+
+    // Finding #16: shutdown clears launches so re-preflight + re-launch is not reported as replayed.
+    let (mut claude_sd, claude_fx) = build_fixture(HarnessKind::Claude);
+    claude_sd.preflight(&claude_fx.preflight_context).unwrap();
+    let first_plan = claude_sd.launch_command(&claude_fx.launch_spec).unwrap();
+    assert!(!first_plan.replayed);
+    claude_sd.shutdown().unwrap();
+    claude_sd.preflight(&claude_fx.preflight_context).unwrap();
+    let after_sd_plan = claude_sd.launch_command(&claude_fx.launch_spec).unwrap();
+    assert!(!after_sd_plan.replayed);
+    assert_eq!(claude_sd.leaked_resources(), 1);
+
+    // Finding #17: render_hook_config requires preflight even on fresh adapter.
+    let (fresh, fresh_fx) = build_fixture(HarnessKind::Claude);
+    assert_eq!(
+        fresh
+            .render_hook_config(&fresh_fx.valid_config)
+            .unwrap_err()
+            .code,
+        "preflight_required"
+    );
+}

@@ -14,12 +14,14 @@ use std::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tixology_plugin_harness::{
-    CodexScope, MockProcessInspector, codex_inventory_lock,
+    CodexLaunchRequest, CodexScope, MockProcessInspector, SystemProcessInspector,
+    codex_inventory_lock,
     codex_release::{
         bind, cancel, collect, finish, hook_marketplace_bytes, mark_good, reject, remember_session,
-        repair_current, reserve, session_receipt,
+        repair_current, reserve, session_receipt, verify_hook_marketplace,
     },
-    codex_releases_policy, marketplace_guard, parse_codex_mode, verify_trusted_hooks,
+    codex_releases_policy, marketplace_guard, parse_codex_mode, select_codex_launch,
+    verify_trusted_hooks,
 };
 
 const FIRST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -412,4 +414,629 @@ fn mode_parser_marketplace_guard_trusted_hooks_and_inventory_lock() {
     symlink(&lock_file, &sym).unwrap();
     fs::set_permissions(&lock_file, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(codex_inventory_lock(&env).is_err());
+}
+
+fn python_json_bytes(value: &Value, trailing_newline: bool) -> Vec<u8> {
+    let mut s = tixology_turn_policy::execution_brief::python_json_dumps(value).unwrap();
+    if trailing_newline {
+        s.push('\n');
+    }
+    s.into_bytes()
+}
+
+fn stage_python_compatible_release(
+    home: &Path,
+    sha: &str,
+    tag: &str,
+    plugin_version: &str,
+    candidate_name: &str,
+    marketplace_bytes: &[u8],
+    write_pending: bool,
+) -> String {
+    let state = home.join("tixology-releases");
+    fs::create_dir_all(&state).unwrap();
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let root = state.join(candidate_name);
+    fs::create_dir_all(&root).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let plugin_json = python_json_bytes(
+        &json!({
+            "name": "agent-turn",
+            "version": plugin_version
+        }),
+        true,
+    );
+    let hooks_json = python_json_bytes(
+        &json!({
+            "hooks": {
+                "Stop": [{ "hooks": [{ "type": "command", "command": "tix turn update stop" }] }]
+            }
+        }),
+        true,
+    );
+    let marketplace = format!("tixology-release-{}", &sha[..12]);
+
+    write_mode(
+        &root.join("integrations/agent-turn/plugin.json"),
+        &plugin_json,
+        0o644,
+    );
+    write_mode(
+        &root.join("integrations/agent-turn/hooks/hooks.json"),
+        &hooks_json,
+        0o644,
+    );
+    write_mode(
+        &root.join(".agents/plugins/marketplace.json"),
+        marketplace_bytes,
+        0o644,
+    );
+
+    let manifest_bytes = python_json_bytes(
+        &json!({
+            "format": 1,
+            "tag": tag,
+            "commit": sha,
+            "plugin_version": plugin_version,
+            "codex_versions": ["0.177.4", "0.179.0"],
+            "files": {
+                "plugin.json": { "mode": 0o644, "sha256": sha256_hex(&plugin_json) },
+                "hooks/hooks.json": { "mode": 0o644, "sha256": sha256_hex(&hooks_json) }
+            }
+        }),
+        true,
+    );
+    let manifest_sha = sha256_hex(&manifest_bytes);
+    write_mode(&root.join("manifest.json"), &manifest_bytes, 0o600);
+
+    let bundle_sha = sha256_hex(format!("{tag}:{sha}").as_bytes());
+    if write_pending {
+        let pending = python_json_bytes(
+            &json!({
+                "format": 1,
+                "status": "pending",
+                "tag": tag,
+                "commit": sha,
+                "plugin_version": plugin_version,
+                "bundle_sha256": bundle_sha,
+                "candidate": candidate_name,
+                "marketplace": marketplace
+            }),
+            true,
+        );
+        write_mode(&state.join("pending.json"), &pending, 0o600);
+
+        let anchor = python_json_bytes(
+            &json!({
+                "format": 1,
+                "status": "pending",
+                "tag": tag,
+                "commit": sha,
+                "plugin_version": plugin_version,
+                "bundle_sha256": bundle_sha,
+                "candidate": candidate_name,
+                "marketplace": marketplace,
+                "manifest_sha256": manifest_sha,
+                "marketplace_sha256": sha256_hex(marketplace_bytes)
+            }),
+            true,
+        );
+        write_mode(&state.join(format!("release-{sha}.json")), &anchor, 0o600);
+    }
+    manifest_sha
+}
+
+fn run_python_registry(script: &str, home: &Path, extra_args: &[&str]) -> String {
+    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let scripts_dir = repo_root.join("integrations/agent-turn/scripts");
+    let out = std::process::Command::new("python3")
+        .env("PYTHONPATH", &scripts_dir)
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .arg("-c")
+        .arg(script)
+        .arg(home)
+        .args(extra_args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "python3 failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+#[test]
+fn python_and_rust_share_codex_home_for_reserve_mark_good_hook_marketplace_and_retire() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(tmp.path()).unwrap();
+    let ws = home.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    let scope = test_scope(&ws);
+    let scope_json = serde_json::to_string(&scope).unwrap();
+    let my_pid = std::process::id();
+    let inspector = SystemProcessInspector;
+
+    // 1. Compare HOOK_MARKETPLACE bytes directly against Python.
+    let py_hook_hex = run_python_registry(
+        "import codex_release_registry as r; print(r.HOOK_MARKETPLACE.hex())",
+        &home,
+        &[],
+    );
+    assert_eq!(hex::encode(hook_marketplace_bytes()), py_hook_hex);
+
+    // 2. Stage FIRST and have Python reserve -> mark_good, then Rust reserve & verify_hook_marketplace.
+    let mp_first = python_json_bytes(
+        &json!({
+            "name": format!("tixology-release-{}", &FIRST[..12]),
+            "plugins": [{ "name": "agent-turn" }]
+        }),
+        true,
+    );
+    stage_python_compatible_release(
+        &home,
+        FIRST,
+        "v1.2.3",
+        "0.27.0",
+        &format!("release-{FIRST}"),
+        &mp_first,
+        true,
+    );
+
+    let py_ref1 = run_python_registry(
+        r#"
+import json, os, sys, codex_release_registry as r
+from pathlib import Path
+home = Path(sys.argv[1])
+scope = json.loads(sys.argv[2])
+sel = r.reserve(home, scope=scope, codex_version="0.177.4")
+assert sel is not None
+assert r.mark_good(home, sel.reference)
+r.bind(home, sel.reference, os.getpid())
+print(sel.reference)
+"#,
+        &home,
+        &[&scope_json],
+    );
+    assert_eq!(py_ref1.len(), 32);
+
+    // Rust reserve on Python-built cache must succeed cleanly.
+    let rust_sel1 = reserve(
+        &home, &scope, "0.177.4", None, false, None, my_pid, &inspector,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(rust_sel1.receipt.commit, FIRST);
+    assert!(mark_good(&home, &rust_sel1.reference).unwrap());
+
+    // 3. Stage hook-marketplace copy for FIRST and verify from both Rust and Python.
+    let hook_dir_name = format!("hook-marketplace-{FIRST}");
+    let hook_mp_bytes = hook_marketplace_bytes();
+    stage_python_compatible_release(
+        &home,
+        FIRST,
+        "v1.2.3",
+        "0.27.0",
+        &hook_dir_name,
+        &hook_mp_bytes,
+        false,
+    );
+    let hook_dir_str = home
+        .join("tixology-releases")
+        .join(&hook_dir_name)
+        .to_string_lossy()
+        .into_owned();
+    assert!(verify_hook_marketplace(&home, "local", &hook_dir_str).unwrap());
+    let py_hook_ok = run_python_registry(
+        r#"
+import sys, codex_release_registry as r
+from pathlib import Path
+ok = r.hook_marketplace(Path(sys.argv[1]), {"source_type": "local", "source": sys.argv[2]})
+print("true" if ok else "false")
+"#,
+        &home,
+        &[&hook_dir_str],
+    );
+    assert_eq!(py_hook_ok, "true");
+
+    // 4. Stage SECOND and have Rust reserve -> mark_good, then Python reserve & mark_good.
+    let mp_second = python_json_bytes(
+        &json!({
+            "name": format!("tixology-release-{}", &SECOND[..12]),
+            "plugins": [{ "name": "agent-turn" }]
+        }),
+        true,
+    );
+    stage_python_compatible_release(
+        &home,
+        SECOND,
+        "v1.3.0",
+        "0.28.0",
+        &format!("release-{SECOND}"),
+        &mp_second,
+        true,
+    );
+
+    let rust_sel2 = reserve(
+        &home, &scope, "0.177.4", None, false, None, my_pid, &inspector,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(rust_sel2.receipt.commit, SECOND);
+    assert!(mark_good(&home, &rust_sel2.reference).unwrap());
+
+    let py_ref2 = run_python_registry(
+        r#"
+import json, sys, codex_release_registry as r
+from pathlib import Path
+home = Path(sys.argv[1])
+scope = json.loads(sys.argv[2])
+sel = r.reserve(home, scope=scope, codex_version="0.177.4")
+assert sel is not None and sel.receipt["commit"] == sys.argv[3]
+assert r.mark_good(home, sel.reference)
+print(sel.reference)
+"#,
+        &home,
+        &[&scope_json, SECOND],
+    );
+    assert_eq!(py_ref2.len(), 32);
+
+    // 5. Stage THIRD, reserve via Rust, reject it via Rust, cancel via Python, then retire via Python.
+    let mp_third = python_json_bytes(
+        &json!({
+            "name": format!("tixology-release-{}", &THIRD[..12]),
+            "plugins": [{ "name": "agent-turn" }]
+        }),
+        true,
+    );
+    stage_python_compatible_release(
+        &home,
+        THIRD,
+        "v1.4.0",
+        "0.29.0",
+        &format!("release-{THIRD}"),
+        &mp_third,
+        true,
+    );
+    let rust_sel3 = reserve(
+        &home, &scope, "0.177.4", None, false, None, my_pid, &inspector,
+    )
+    .unwrap()
+    .unwrap();
+    reject(&home, &rust_sel3.reference).unwrap();
+    assert!(cancel(&home, &rust_sel3.reference, my_pid, &inspector).unwrap());
+    let py_collected = run_python_registry(
+        r#"
+import json, sys, codex_release_registry as r
+from pathlib import Path
+rep = r.collect(Path(sys.argv[1]))
+print(json.dumps(rep["removed"]))
+"#,
+        &home,
+        &[],
+    );
+    assert!(
+        py_collected.contains(&format!("release-{THIRD}")),
+        "Python collect failed to retire Rust-cached THIRD: {py_collected}"
+    );
+
+    // 6. Retire Python-cached FIRST via Rust collect after advancing active/previous or rejecting FIRST.
+    assert!(cancel(&home, &rust_sel1.reference, my_pid, &inspector).unwrap());
+    assert!(cancel(&home, &rust_sel2.reference, my_pid, &inspector).unwrap());
+    let fourth = "dddddddddddddddddddddddddddddddddddddddd";
+    let mp_fourth = python_json_bytes(
+        &json!({
+            "name": format!("tixology-release-{}", &fourth[..12]),
+            "plugins": [{ "name": "agent-turn" }]
+        }),
+        true,
+    );
+    stage_python_compatible_release(
+        &home,
+        fourth,
+        "v1.5.0",
+        "0.30.0",
+        &format!("release-{fourth}"),
+        &mp_fourth,
+        true,
+    );
+    let py_ref4 = run_python_registry(
+        r#"
+import json, sys, codex_release_registry as r
+from pathlib import Path
+home = Path(sys.argv[1])
+scope = json.loads(sys.argv[2])
+sel = r.reserve(home, scope=scope, codex_version="0.177.4")
+assert sel is not None
+assert r.mark_good(home, sel.reference)
+print(sel.reference)
+"#,
+        &home,
+        &[&scope_json],
+    );
+    assert_eq!(py_ref4.len(), 32);
+    // Now active=fourth, previous=SECOND, and py_ref1 was bound to an exited Python PID,
+    // so Rust collect retires Python-cached FIRST cleanly.
+    let _ = py_ref1;
+    let rust_collected = collect(&home, &inspector).unwrap();
+    assert!(
+        rust_collected.removed.contains(&format!("release-{FIRST}")),
+        "Rust collect failed to retire Python-cached FIRST: {rust_collected:?}"
+    );
+}
+
+#[test]
+fn codex_release_review_v1_fixes_trailing_slash_debris_guard_and_launch_selection() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = fs::canonicalize(tmp.path()).unwrap();
+    let ws = home.join("ws");
+    fs::create_dir_all(&ws).unwrap();
+    let scope = test_scope(&ws);
+    let uid = unsafe { libc::getuid() };
+    let launcher_start = format!("{uid} Thu Dec 24 12:00:00 2026");
+    let inspector = MockProcessInspector::default().with_live(100, launcher_start);
+
+    // Finding #3: trailing slash in codex_home must normalize to state.parent().
+    stage_release(&home, FIRST, "v1.2.3", "0.27.0");
+    let home_with_slash = Path::new(&format!("{}/", home.to_string_lossy())).to_path_buf();
+    let sel = reserve(
+        &home_with_slash,
+        &scope,
+        "0.177.4",
+        None,
+        false,
+        None,
+        100,
+        &inspector,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(sel.receipt.home, home.to_string_lossy());
+    // Subsequent registry read must succeed without "invalid managed release reference".
+    assert!(mark_good(&home, &sel.reference).unwrap());
+
+    // Finding #3: trailing slash in scope.workspace must be rejected.
+    let mut bad_ws_scope = scope.clone();
+    bad_ws_scope.workspace = format!("{}/", ws.to_string_lossy());
+    assert!(
+        reserve(
+            &home,
+            &bad_ws_scope,
+            "0.177.4",
+            None,
+            false,
+            None,
+            100,
+            &inspector
+        )
+        .is_err()
+    );
+
+    // Finding #2: marketplace_guard propagates verification error instead of silently returning pinned.
+    let hook_home = tempfile::tempdir().unwrap();
+    let hh = fs::canonicalize(hook_home.path()).unwrap();
+    let bad_hook_dir = hh.join(format!("tixology-releases/hook-marketplace-{FIRST}"));
+    fs::create_dir_all(&bad_hook_dir).unwrap();
+    fs::set_permissions(
+        hh.join("tixology-releases"),
+        fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
+    write_mode(
+        &hh.join("config.toml"),
+        format!(
+            "[marketplaces.tixology]\nsource_type = \"local\"\nsource = \"{}\"\n[plugins.\"agent-turn@tixology\"]\nenabled = true\n",
+            bad_hook_dir.to_string_lossy()
+        )
+        .as_bytes(),
+        0o600,
+    );
+    assert!(marketplace_guard(&hh).is_err());
+
+    // Finding #8: .cache-* debris inside native-cache/ is collected.
+    let debris_dir = home.join("tixology-releases/native-cache/.cache-stale123");
+    fs::create_dir_all(&debris_dir).unwrap();
+    fs::set_permissions(&debris_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let rep = collect(&home, &inspector).unwrap();
+    assert!(
+        rep.removed.iter().any(|n| n.contains(".cache-stale123")),
+        "expected .cache-stale123 in removed: {rep:?}"
+    );
+    assert!(!debris_dir.exists());
+
+    // Finding #18: empty command returns clean error instead of panicking.
+    let empty_req = CodexLaunchRequest {
+        command: &[],
+        env: &BTreeMap::new(),
+        scope: &scope,
+        codex_home: &home,
+        codex_version: "0.177.4",
+        pin: None,
+        allow_fresh: true,
+        managed_worker: false,
+        pool_admission: false,
+        launcher_pid: 100,
+    };
+    assert!(select_codex_launch(&empty_req, &inspector, |_, _, _, _, _| Ok(true)).is_err());
+
+    // Finding #7: TIXOLOGY_NATIVE_HELD_LAUNCH_FD keeps launch unmanaged and strips TIXOLOGY_CODEX_RELEASE_PIN.
+    let cmd = vec!["codex".to_owned()];
+    let mut env = BTreeMap::new();
+    env.insert("TIXOLOGY_NATIVE_HELD_LAUNCH_FD".to_owned(), "7".to_owned());
+    let held_req = CodexLaunchRequest {
+        command: &cmd,
+        env: &env,
+        scope: &scope,
+        codex_home: &home,
+        codex_version: "0.177.4",
+        pin: None,
+        allow_fresh: true,
+        managed_worker: false,
+        pool_admission: false,
+        launcher_pid: 100,
+    };
+    let held = select_codex_launch(&held_req, &inspector, |_, _, _, _, _| Ok(true)).unwrap();
+    assert!(held.selection.is_none());
+
+    // Held launch + pin is rejected.
+    let mut held_pin_env = env.clone();
+    held_pin_env.insert(
+        "TIXOLOGY_CODEX_RELEASE_PIN".to_owned(),
+        format!("{FIRST}:{}", "0".repeat(64)),
+    );
+    let held_pin_req = CodexLaunchRequest {
+        command: &cmd,
+        env: &held_pin_env,
+        scope: &scope,
+        codex_home: &home,
+        codex_version: "0.177.4",
+        pin: None,
+        allow_fresh: true,
+        managed_worker: false,
+        pool_admission: false,
+        launcher_pid: 100,
+    };
+    assert!(select_codex_launch(&held_pin_req, &inspector, |_, _, _, _, _| Ok(true)).is_err());
+
+    // TIXOLOGY_CODEX_RELEASE_PIN is removed from child_env on launch.
+    let m1 = stage_release(&home, FIRST, "v1.2.3", "0.27.0");
+    let mut pin_env = BTreeMap::new();
+    pin_env.insert(
+        "TIXOLOGY_CODEX_RELEASE_PIN".to_owned(),
+        format!("{FIRST}:{m1}"),
+    );
+    let pin_req = CodexLaunchRequest {
+        command: &cmd,
+        env: &pin_env,
+        scope: &scope,
+        codex_home: &home,
+        codex_version: "0.177.4",
+        pin: None,
+        allow_fresh: true,
+        managed_worker: false,
+        pool_admission: false,
+        launcher_pid: 100,
+    };
+    let pinned_sel = select_codex_launch(&pin_req, &inspector, |_, _, _, _, _| Ok(true)).unwrap();
+    assert!(!pinned_sel.env.contains_key("TIXOLOGY_CODEX_RELEASE_PIN"));
+    assert!(pinned_sel.selection.is_some());
+    assert!(
+        cancel(
+            &home,
+            &pinned_sel.selection.unwrap().reference,
+            100,
+            &inspector
+        )
+        .unwrap()
+    );
+
+    // Finding #7: no --no-daemon when hold_options is empty.
+    let clean_env = BTreeMap::new();
+    let req_no_hold = CodexLaunchRequest {
+        command: &cmd,
+        env: &clean_env,
+        scope: &scope,
+        codex_home: &home,
+        codex_version: "0.177.4",
+        pin: None,
+        allow_fresh: false,
+        managed_worker: false,
+        pool_admission: false,
+        launcher_pid: 100,
+    };
+    let res_no_hold =
+        select_codex_launch(&req_no_hold, &inspector, |_, _, _, _, _| Ok(true)).unwrap();
+    assert!(!res_no_hold.command.iter().any(|a| a == "--no-daemon"));
+
+    // Finding #7: non-pool launch with untrusted hooks continues with existing selection instead of failing.
+    let req_untrusted = CodexLaunchRequest {
+        command: &cmd,
+        env: &clean_env,
+        scope: &scope,
+        codex_home: &home,
+        codex_version: "0.177.4",
+        pin: None,
+        allow_fresh: true,
+        managed_worker: false,
+        pool_admission: false,
+        launcher_pid: 100,
+    };
+    let res_untrusted =
+        select_codex_launch(&req_untrusted, &inspector, |_, _, _, _, _| Ok(false)).unwrap();
+    assert!(res_untrusted.selection.is_none());
+
+    // Finding #7: failed resume on the latest release retries the recorded release.
+    remember_session(&home, &sel.reference, SESSION, None).unwrap();
+    let _m2 = stage_release(&home, SECOND, "v1.3.0", "0.28.0");
+    let resume_cmd = vec!["codex".to_owned(), "resume".to_owned(), SESSION.to_owned()];
+    let resume_req = CodexLaunchRequest {
+        command: &resume_cmd,
+        env: &clean_env,
+        scope: &scope,
+        codex_home: &home,
+        codex_version: "0.177.4",
+        pin: None,
+        allow_fresh: true,
+        managed_worker: false,
+        pool_admission: false,
+        launcher_pid: 100,
+    };
+    let mut seen_commits = Vec::new();
+    let resumed = select_codex_launch(&resume_req, &inspector, |_, _, _, candidate, _| {
+        seen_commits.push(candidate.receipt.commit.clone());
+        Ok(candidate.receipt.commit == FIRST)
+    })
+    .unwrap();
+    assert_eq!(seen_commits, vec![SECOND.to_owned(), FIRST.to_owned()]);
+    assert_eq!(resumed.selection.as_ref().unwrap().receipt.commit, FIRST);
+    assert!(
+        cancel(
+            &home,
+            &resumed.selection.unwrap().reference,
+            100,
+            &inspector
+        )
+        .unwrap()
+    );
+    // Re-stage FIRST as active/pending reference cleanly for the guard-break test.
+    let _ = fs::remove_file(home.join("tixology-releases/pending.json"));
+    let _ = stage_release(&home, FIRST, "v1.2.3", "0.27.0");
+
+    // Finding #6: marketplace_guard error during post-review check cancels the reservation!
+    let mut active_env = BTreeMap::new();
+    active_env.remove("TIXOLOGY_CODEX_RELEASE_PIN");
+    let config_path = home.join("config.toml");
+    let req_guard_break = CodexLaunchRequest {
+        command: &cmd,
+        env: &active_env,
+        scope: &scope,
+        codex_home: &home,
+        codex_version: "0.177.4",
+        pin: None,
+        allow_fresh: true,
+        managed_worker: false,
+        pool_admission: true,
+        launcher_pid: 100,
+    };
+    let err = select_codex_launch(&req_guard_break, &inspector, |_, _, _, _, _| {
+        write_mode(&config_path, b"not valid toml = = =", 0o600);
+        Ok(true)
+    });
+    assert!(err.is_err());
+    // Finish the initial session-pinned reservation; if the guard-break reservation leaked, registry.json still has refs!
+    let _ = fs::remove_file(&config_path);
+    finish(&home, &sel.reference, false, 100, &inspector).unwrap();
+    let reg_raw = fs::read_to_string(home.join("tixology-releases/registry.json")).unwrap();
+    let reg_val: Value = serde_json::from_str(&reg_raw).unwrap();
+    assert!(
+        reg_val["refs"].as_object().unwrap().is_empty(),
+        "reservation leaked after post-review marketplace_guard error: {reg_val}"
+    );
 }

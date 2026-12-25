@@ -409,3 +409,206 @@ fn real_loopback_opencode_v2_http_session_enforces_auth_pagination_prompt_compac
     session.interrupt().unwrap();
     server.join().unwrap();
 }
+
+#[test]
+fn review_v1_fixes_rpc_write_deadline_opencode_total_timeout_and_system_probes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = tmp.path().join("ws");
+    fs::create_dir_all(&ws).unwrap();
+
+    // Finding #9: stalled 500 KB Codex RPC write must respect the 1s deadline.
+    let stalled_codex = write_exec(
+        tmp.path(),
+        "stalled-codex",
+        "#!/usr/bin/env python3\nimport time\ntime.sleep(10)\n",
+    );
+    let big_payload = "x".repeat(500 * 1024);
+    let started = Instant::now();
+    let err = run_codex_stdio_rpc(
+        &[stalled_codex.to_string_lossy().into_owned()],
+        &BTreeMap::new(),
+        &ws,
+        Duration::from_millis(600),
+        &[("big/req".to_owned(), Some(json!({ "blob": big_payload })))],
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, tixology_plugin_sdk::PluginErrorKind::Timeout);
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "Codex RPC write exceeded deadline: {:?}",
+        started.elapsed()
+    );
+
+    // Finding #11: SystemHarnessBackend probes OpenCode loopback reachability and password availability.
+    let unused_port = {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let mut oc_cfg = resolved_for(HarnessKind::Opencode, Path::new("opencode"));
+    oc_cfg.server_url = Some(format!("http://127.0.0.1:{unused_port}"));
+    oc_cfg.server_password_ref = Some("secret://plugins/opencode/server-password".to_owned());
+    let oc_m = tixology_plugin_harness::manifest(HarnessKind::Opencode);
+    let oc_plugin_cfg = oc_cfg.to_plugin_config(1, oc_m.permissions.clone());
+    let oc_adapter = HarnessAdapter::new(
+        HarnessKind::Opencode,
+        oc_cfg,
+        SystemHarnessBackend::default(),
+        None,
+    )
+    .unwrap();
+    let oc_ctx_no_secret = PreflightContext {
+        plugin_id: oc_m.id.clone(),
+        platform: PluginPlatform::Macos,
+        expected_revision: 1,
+        available_secrets: Default::default(),
+        granted_permissions: oc_m.permissions.clone(),
+        config: oc_plugin_cfg.clone(),
+    };
+    assert!(oc_adapter.preflight(&oc_ctx_no_secret).is_err());
+    let mut oc_ctx_dead_server = oc_ctx_no_secret;
+    oc_ctx_dead_server
+        .available_secrets
+        .insert("secret://plugins/opencode/server-password".to_owned());
+    assert!(oc_adapter.preflight(&oc_ctx_dead_server).is_err());
+
+    // Finding #11: SystemHarnessBackend fails Claude preflight when auth probe reports logged out.
+    let fake_claude_logged_out = write_exec(
+        tmp.path(),
+        "fake-claude-logged-out",
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'claude 1.0.0'; exit 0; fi\n\
+         echo '{\"loggedIn\":false,\"authMethod\":\"none\",\"apiProvider\":\"firstParty\"}'\n",
+    );
+    let cl_cfg = resolved_for(HarnessKind::Claude, &fake_claude_logged_out);
+    let cl_m = tixology_plugin_harness::manifest(HarnessKind::Claude);
+    let cl_adapter = HarnessAdapter::new(
+        HarnessKind::Claude,
+        cl_cfg.clone(),
+        SystemHarnessBackend::default(),
+        None,
+    )
+    .unwrap();
+    let cl_ctx = PreflightContext {
+        plugin_id: cl_m.id,
+        platform: PluginPlatform::Macos,
+        expected_revision: 1,
+        available_secrets: Default::default(),
+        granted_permissions: cl_m.permissions.clone(),
+        config: cl_cfg.to_plugin_config(1, cl_m.permissions),
+    };
+    assert_eq!(
+        cl_adapter.preflight(&cl_ctx).unwrap_err().code,
+        "login_required"
+    );
+
+    // Finding #11: SystemHarnessBackend fails Agy preflight when readiness probe fails.
+    let fake_agy_bad = write_exec(
+        tmp.path(),
+        "fake-agy-bad",
+        "#!/bin/sh\n\
+         if [ \"$1\" = \"--version\" ]; then echo 'agy 1.6.4'; exit 0; fi\n\
+         echo '{\"status\":\"ERROR\",\"num_turns\":1,\"response\":\"NO\"}'\n",
+    );
+    let agy_cfg = resolved_for(HarnessKind::Agy, &fake_agy_bad);
+    let agy_m = tixology_plugin_harness::manifest(HarnessKind::Agy);
+    let agy_adapter = HarnessAdapter::new(
+        HarnessKind::Agy,
+        agy_cfg.clone(),
+        SystemHarnessBackend::default(),
+        None,
+    )
+    .unwrap();
+    let agy_ctx = PreflightContext {
+        plugin_id: agy_m.id,
+        platform: PluginPlatform::Macos,
+        expected_revision: 1,
+        available_secrets: Default::default(),
+        granted_permissions: agy_m.permissions.clone(),
+        config: agy_cfg.to_plugin_config(1, agy_m.permissions),
+    };
+    assert_eq!(
+        agy_adapter.preflight(&agy_ctx).unwrap_err().code,
+        "native_probe_failed"
+    );
+
+    // Finding #11: SystemHarnessBackend fails Codex preflight when hooks/list reports errors.
+    let fake_codex_err = write_exec(
+        tmp.path(),
+        "fake-codex-err",
+        r#"#!/usr/bin/env python3
+import json, sys
+if len(sys.argv) > 1 and sys.argv[1] == "--version":
+    print("codex-cli 0.179.0")
+    sys.exit(0)
+for line in sys.stdin:
+    msg = json.loads(line)
+    mid = msg.get("id")
+    if mid is None:
+        continue
+    if msg.get("method") == "initialize":
+        out = {"id": mid, "result": {"ok": True}}
+    else:
+        out = {"id": mid, "result": {"data": [{"cwd": ".", "errors": ["boom"], "hooks": []}]}}
+    sys.stdout.write(json.dumps(out) + "\n")
+    sys.stdout.flush()
+"#,
+    );
+    let cx_cfg = resolved_for(HarnessKind::Codex, &fake_codex_err);
+    let cx_m = tixology_plugin_harness::manifest(HarnessKind::Codex);
+    let cx_adapter = HarnessAdapter::new(
+        HarnessKind::Codex,
+        cx_cfg.clone(),
+        SystemHarnessBackend::default().with_probe_context(None, None, None, Some(ws.clone())),
+        None,
+    )
+    .unwrap();
+    let cx_ctx = PreflightContext {
+        plugin_id: cx_m.id,
+        platform: PluginPlatform::Macos,
+        expected_revision: 1,
+        available_secrets: Default::default(),
+        granted_permissions: cx_m.permissions.clone(),
+        config: cx_cfg.to_plugin_config(1, cx_m.permissions),
+    };
+    assert_eq!(
+        cx_adapter.preflight(&cx_ctx).unwrap_err().code,
+        "codex_hooks_unavailable"
+    );
+
+    // Finding #19: LoopbackHttpTransport enforces total request deadline against slow trickle.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let trickle_server = thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n");
+            for _ in 0..20 {
+                if stream.write_all(b" ").is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(80));
+            }
+        }
+    });
+    let mut transport = LoopbackHttpTransport::new(
+        &format!("http://127.0.0.1:{port}"),
+        RedactedSecret::new("secret"),
+    )
+    .unwrap();
+    let started = Instant::now();
+    let res = tixology_plugin_harness::OpenCodeTransport::request(
+        &mut transport,
+        "GET",
+        "/api/session/ses_1/inbox",
+        None,
+        Duration::from_millis(300),
+    );
+    assert!(res.is_err());
+    assert!(
+        started.elapsed() < Duration::from_millis(900),
+        "OpenCode transport exceeded total deadline: {:?}",
+        started.elapsed()
+    );
+    let _ = trickle_server.join();
+}

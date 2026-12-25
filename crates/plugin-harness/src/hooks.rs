@@ -18,7 +18,7 @@ use crate::HarnessKind;
 pub fn render_hook_bundle(
     kind: HarnessKind,
     mapping: &HarnessMapping,
-    config: &PluginConfig,
+    _config: &PluginConfig,
 ) -> Result<HookBundle, PluginError> {
     if mapping.harness_id != kind.as_str() {
         return Err(PluginError::new(
@@ -27,11 +27,6 @@ pub fn render_hook_bundle(
             "harness event mapping does not match plugin harness id",
         ));
     }
-    let config_timeout = config
-        .values
-        .get("timeout_seconds")
-        .and_then(Value::as_u64)
-        .and_then(|v| u32::try_from(v).ok());
 
     let mut files = BTreeMap::new();
     match kind {
@@ -41,9 +36,7 @@ pub fn render_hook_bundle(
                 if !spec.supported {
                     continue;
                 }
-                let timeout = spec
-                    .timeout_seconds
-                    .min(config_timeout.unwrap_or(spec.timeout_seconds));
+                let timeout = spec.timeout_seconds;
                 let command = agy_hook_command(canonical);
                 let handler = json!({
                     "type": "command",
@@ -75,27 +68,8 @@ pub fn render_hook_bundle(
                 if !spec.supported {
                     continue;
                 }
-                let timeout = spec
-                    .timeout_seconds
-                    .min(config_timeout.unwrap_or(spec.timeout_seconds));
-                let mut handlers = Vec::new();
-                for (subcmd, status_msg) in claude_codex_hook_commands(canonical) {
-                    handlers.push(json!({
-                        "type": "command",
-                        "command": subcmd,
-                        "timeout": timeout,
-                        "statusMessage": status_msg,
-                    }));
-                }
-                let mut group = Map::new();
-                if let Some(matcher) = &spec.matcher {
-                    group.insert("matcher".to_owned(), Value::String(matcher.clone()));
-                }
-                group.insert("hooks".to_owned(), Value::Array(handlers));
-                events.insert(
-                    spec.host_event.clone(),
-                    Value::Array(vec![Value::Object(group)]),
-                );
+                let groups = claude_codex_hook_groups(canonical, spec.timeout_seconds);
+                events.insert(spec.host_event.clone(), Value::Array(groups));
             }
             let doc = json!({ "hooks": Value::Object(events) });
             files.insert(
@@ -115,9 +89,7 @@ pub fn render_hook_bundle(
                 if !spec.supported {
                     continue;
                 }
-                let timeout = spec
-                    .timeout_seconds
-                    .min(config_timeout.unwrap_or(spec.timeout_seconds));
+                let timeout = spec.timeout_seconds;
                 events.insert(
                     canonical.clone(),
                     json!({
@@ -173,49 +145,183 @@ fn agy_hook_command(canonical: &str) -> &'static str {
     }
 }
 
-fn claude_codex_hook_commands(canonical: &str) -> Vec<(&'static str, &'static str)> {
+fn hook_handler(
+    command: &str,
+    timeout: u32,
+    status_message: &str,
+    additional_context_limit: Option<u32>,
+) -> Value {
+    let mut obj = Map::new();
+    obj.insert("type".to_owned(), Value::String("command".to_owned()));
+    obj.insert("command".to_owned(), Value::String(command.to_owned()));
+    obj.insert("timeout".to_owned(), Value::Number(timeout.into()));
+    if let Some(limit) = additional_context_limit {
+        obj.insert(
+            "additionalContextLimit".to_owned(),
+            Value::Number(limit.into()),
+        );
+    }
+    obj.insert(
+        "statusMessage".to_owned(),
+        Value::String(status_message.to_owned()),
+    );
+    Value::Object(obj)
+}
+
+fn hook_group(matcher: Option<&str>, hooks: Vec<Value>) -> Value {
+    let mut group = Map::new();
+    if let Some(m) = matcher {
+        group.insert("matcher".to_owned(), Value::String(m.to_owned()));
+    }
+    group.insert("hooks".to_owned(), Value::Array(hooks));
+    Value::Object(group)
+}
+
+fn claude_codex_hook_groups(canonical: &str, spec_timeout: u32) -> Vec<Value> {
     match canonical {
         "SessionStart" => vec![
-            (
-                "tix turn hook trace --assigned-hook",
-                "Tix: Record the session start",
+            hook_group(
+                Some("startup|resume"),
+                vec![
+                    hook_handler(
+                        "tix turn hook trace --assigned-hook",
+                        spec_timeout.min(8),
+                        "Tix: Record the session start",
+                        None,
+                    ),
+                    hook_handler(
+                        "tix turn hook intake --assigned-hook",
+                        spec_timeout.min(8),
+                        "Tix: Load the claimed tix context",
+                        Some(0),
+                    ),
+                    hook_handler(
+                        "tix turn hook memory",
+                        spec_timeout.min(5),
+                        "Tix: Load relevant project memory",
+                        Some(0),
+                    ),
+                ],
             ),
-            (
-                "tix turn hook intake --assigned-hook",
-                "Tix: Load the claimed tix context",
+            hook_group(
+                Some("startup|compact|clear"),
+                vec![hook_handler(
+                    "tix turn hook path-policy",
+                    spec_timeout.min(12),
+                    "Tix: Restore signed path policy",
+                    Some(0),
+                )],
             ),
-            (
-                "tix turn hook path-policy",
-                "Tix: Restore signed path policy",
+            hook_group(
+                Some("startup|resume"),
+                vec![hook_handler(
+                    "tix turn hook commit-notify",
+                    spec_timeout.min(8),
+                    "Tix: Check related commits at session start",
+                    None,
+                )],
             ),
         ],
         "UserPromptSubmit" => vec![
-            (
+            hook_group(
+                None,
+                vec![
+                    hook_handler(
+                        "tix turn hook trace --assigned-hook",
+                        spec_timeout.min(8),
+                        "Tix: Record prompt activity",
+                        None,
+                    ),
+                    hook_handler(
+                        "tix turn hook memory",
+                        spec_timeout.min(5),
+                        "Tix: Check project memory before responding",
+                        Some(0),
+                    ),
+                ],
+            ),
+            hook_group(
+                None,
+                vec![hook_handler(
+                    "tix turn hook commit-notify",
+                    spec_timeout.min(8),
+                    "Tix: Check related commits before responding",
+                    None,
+                )],
+            ),
+        ],
+        "SubagentStart" => vec![hook_group(
+            None,
+            vec![hook_handler(
                 "tix turn hook trace --assigned-hook",
-                "Tix: Record prompt activity",
-            ),
-            (
-                "tix turn hook memory",
-                "Tix: Check project memory before responding",
-            ),
-        ],
-        "SubagentStart" => vec![(
-            "tix turn hook trace --assigned-hook",
-            "Tix: Record the subagent start",
+                spec_timeout.min(8),
+                "Tix: Record the subagent start",
+                None,
+            )],
         )],
-        "PreToolUse" => vec![("tix turn hook path-policy", "Tix: Check signed path policy")],
+        "PreToolUse" => vec![hook_group(
+            None,
+            vec![
+                hook_handler(
+                    "tix turn hook path-policy",
+                    spec_timeout.min(12),
+                    "Tix: Check signed path policy",
+                    Some(0),
+                ),
+                hook_handler(
+                    "tix turn hook memory",
+                    spec_timeout.min(5),
+                    "Tix: Check memory for affected files",
+                    Some(0),
+                ),
+            ],
+        )],
         "PostToolUse" => vec![
-            (
-                "tix turn update comments --assigned-hook",
-                "Tix: Check for new tix comments",
+            hook_group(
+                None,
+                vec![
+                    hook_handler(
+                        "tix turn update comments --assigned-hook",
+                        spec_timeout.min(8),
+                        "Tix: Check for new tix comments",
+                        None,
+                    ),
+                    hook_handler(
+                        "tix turn hook memory",
+                        spec_timeout.min(5),
+                        "Tix: Check for new project memory",
+                        Some(0),
+                    ),
+                ],
             ),
-            ("tix turn hook memory", "Tix: Check for new project memory"),
+            hook_group(
+                None,
+                vec![hook_handler(
+                    "tix turn hook commit-notify",
+                    spec_timeout.min(8),
+                    "Tix: Check related Git commits",
+                    None,
+                )],
+            ),
         ],
-        "Stop" => vec![(
-            "tix turn update stop --assigned-hook",
-            "Tix: Record the turn outcome",
+        "Stop" => vec![hook_group(
+            None,
+            vec![hook_handler(
+                "tix turn update stop --assigned-hook",
+                spec_timeout,
+                "Tix: Record the turn outcome",
+                None,
+            )],
         )],
-        _ => vec![("tix turn hook dispatch", "Tix: Dispatch lifecycle hook")],
+        _ => vec![hook_group(
+            None,
+            vec![hook_handler(
+                "tix turn hook dispatch",
+                spec_timeout,
+                "Tix: Dispatch lifecycle hook",
+                None,
+            )],
+        )],
     }
 }
 

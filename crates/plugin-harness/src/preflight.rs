@@ -343,7 +343,7 @@ pub fn run_codex_stdio_rpc(
         )
     })?;
     let pgid = child.id();
-    let mut stdin = child.stdin.take().ok_or_else(|| {
+    let stdin = child.stdin.take().ok_or_else(|| {
         kill_pg(pgid);
         let _ = child.wait();
         PluginError::new(
@@ -394,41 +394,44 @@ pub fn run_codex_stdio_rpc(
     });
 
     let deadline = Instant::now() + timeout;
-    let send_msg =
-        |stream: &mut std::process::ChildStdin, msg: &Value| -> Result<(), PluginError> {
-            let mut bytes = serde_json::to_vec(msg).map_err(|_| {
-                PluginError::new(
-                    PluginErrorKind::PreflightFailed,
-                    "codex_rpc_encode_error",
-                    "failed to serialize Codex RPC request",
-                )
-            })?;
-            bytes.push(b'\n');
-            stream
-                .write_all(&bytes)
-                .and_then(|_| stream.flush())
-                .map_err(|_| {
-                    PluginError::new(
-                        PluginErrorKind::PreflightFailed,
-                        "codex_rpc_write_failed",
-                        "Codex command executor closed stdin",
-                    )
-                })
-        };
+    let (write_tx, write_rx) = mpsc::channel::<Vec<u8>>();
+    thread::spawn(move || {
+        let mut stream = stdin;
+        while let Ok(bytes) = write_rx.recv() {
+            if stream.write_all(&bytes).is_err() || stream.flush().is_err() {
+                break;
+            }
+        }
+        drop(stream);
+    });
+    let send_msg = |msg: &Value| -> Result<(), PluginError> {
+        let mut bytes = serde_json::to_vec(msg).map_err(|_| {
+            PluginError::new(
+                PluginErrorKind::PreflightFailed,
+                "codex_rpc_encode_error",
+                "failed to serialize Codex RPC request",
+            )
+        })?;
+        bytes.push(b'\n');
+        write_tx.send(bytes).map_err(|_| {
+            PluginError::new(
+                PluginErrorKind::PreflightFailed,
+                "codex_rpc_write_failed",
+                "Codex command executor closed stdin",
+            )
+        })
+    };
 
     let result = (|| -> Result<Vec<Value>, PluginError> {
-        send_msg(
-            &mut stdin,
-            &json!({
-                "id": 0,
-                "method": "initialize",
-                "params": {
-                    "clientInfo": { "name": "tixology-signing-preflight", "version": "1" }
-                }
-            }),
-        )?;
+        send_msg(&json!({
+            "id": 0,
+            "method": "initialize",
+            "params": {
+                "clientInfo": { "name": "tixology-signing-preflight", "version": "1" }
+            }
+        }))?;
         let _ = recv_rpc_result(&line_rx, 0, deadline, &overflow)?;
-        send_msg(&mut stdin, &json!({ "method": "initialized" }))?;
+        send_msg(&json!({ "method": "initialized" }))?;
 
         let mut results = Vec::with_capacity(requests.len());
         for (idx, (method, params)) in requests.iter().enumerate() {
@@ -437,13 +440,13 @@ pub fn run_codex_stdio_rpc(
             if let Some(p) = params {
                 msg["params"] = p.clone();
             }
-            send_msg(&mut stdin, &msg)?;
+            send_msg(&msg)?;
             results.push(recv_rpc_result(&line_rx, id, deadline, &overflow)?);
         }
         Ok(results)
     })();
 
-    drop(stdin);
+    drop(write_tx);
     kill_pg(pgid);
     let _ = child.kill();
     let _ = child.wait();
