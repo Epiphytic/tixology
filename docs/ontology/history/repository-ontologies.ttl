@@ -1102,7 +1102,10 @@ tx:unifyPluginManifestTraitsAndConformanceSdk a tx:Decision ;
 
 tx:history tx:includes tx:rcp04LeanOntologyDriftChange .
 
-tx:rcp04LeanOntologyDriftChange a tx:Change ;
+tx:rcp04LeanOntologyDriftChange a tx:PullRequest ;
+    tx:number 793 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/793> ;
     rdfs:label "feat(workflow-lean): add Lean 4 ontology-to-code drift proofs and conformance gates (RCP-04)" ;
     tx:workItem "plan-c15c0f0e7986c6bc35afde917c6001e64da0ae36082eadd493466c3933a6d340" ;
     tx:phase "rust-cli-platform-v2" ;
@@ -1112,8 +1115,15 @@ tx:rcp04LeanOntologyDriftChange a tx:Change ;
         tx:centralConfigurationSchema,
         tx:unifiedPluginArchitectureSdk,
         tx:repositoryOntologies ;
-    rdfs:comment "Reconcile PR #792 (RCP-03) to merged at commit ec4cd7127d875c7df983a8207b4c4e5aea5c0b59 (2026-12-25T02:00:48Z). Extend crates/workflow-lean (Layer 4) with dependencies on Layer 1 crates tixology-config-core and tixology-plugin-sdk plus oxrdf/oxttl/serde/serde_json, frozen Lean 4.36.0 modules OntologyDrift.lean and OntologyDriftProof.lean (10 universal theorems replayed via leanchecker --fresh), and deterministic canonical IR extractor src/ontology_drift.rs. Wire export-ontology-drift and verify-ontology-drift subcommands (supporting phased SKILL.md warnings and --require-plugin-skills / --require-enabled-registered strict enforcement). Add negative drift unit and Lean integration conformance tests verifying deterministic failure on missing SKILL.md, mismatched config fields, unregistered hook events, unregistered capabilities, and unregistered implementation symbols. Update .github/workflows/phase-checks.yml, .github/scripts/pr_smoke.py, and .github/scripts/test_workflows.py for ARM64 Lean-free PR smoke gating alongside full X64 Lean verification on main, and sync docs/architecture/python-migration-inventory.{json,md}. This entry awaits a PR number and also covers its own ontology maintenance edits." ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/Cargo.toml>,
+    rdfs:comment "Reconcile PR #792 (RCP-03) to merged at commit ec4cd7127d875c7df983a8207b4c4e5aea5c0b59 (2026-12-25T02:00:48Z). Associate this change with open PR #793 (no merge metadata recorded). Extend crates/workflow-lean (Layer 4) with dependencies on Layer 1 crates tixology-config-core and tixology-plugin-sdk plus oxrdf/oxttl/serde/serde_json, frozen Lean 4.36.0 modules OntologyDrift.lean and OntologyDriftProof.lean (10 universal theorems replayed via leanchecker --fresh), and deterministic canonical IR extractor src/ontology_drift.rs. Hardening across commits a2cf941a, 5498e96a, 0338aed0, 2ecb7bf7, and 42e93dc4 added pure WASM-clean schema_contract.rs modules in crates/config-core (25 objects, 5 enums, 2 consts, 106 typed properties) and crates/plugin-sdk (6 objects, 5 enums, 1 const, 35 typed properties) with bidirectional numeric bounds and exhaustive enum parity, direct JSON Schema validation of .tixology/config.toml, per-harness hook manifest scoping (integrations/agent-turn/hooks.json for agy vs integrations/agent-turn/hooks/hooks.json for claude/codex/opencode) in both Rust and Lean, error-isolated plugin scanning (unsafe_symlink, invalid_plugin_manifest, unknown_plugin_kind) with pinned template placeholder (tixology-plugin-example / register_plugin), full 602-capability completeness tracking rejecting invalid/mixed implementedBy/verifiedBy links, a tokenizing Rust symbol/mod scanner following pub/glob-re-exported modules and #[path = \"...\"] attributes per rustc base directory rules while ignoring #[cfg(test)]/#[cfg(any())]/undeclared files and supporting fn/async/const/unsafe/extern \"C\" and pub use re-exports (exempting binary src/main.rs), bounded O_NOFOLLOW IO via read_bounded_relative_file_with_limit in crates/config-core/src/native.rs (256 KiB config, 2 MiB source, max walk depth 16, max walk files 2048), input_hashes in DriftManifest with strict --bundle EXPORTED_DIR verification, exact Lean decide refutations in tests/ontology_drift.rs, widened .github/workflows/phase-checks.yml paths (covering missing evidence while preserving unrelated-doc exclusions), and _plugin_linked_rust_paths() in .github/scripts/pr_smoke.py. Sync docs/architecture/python-migration-inventory.{json,md}. This entry also covers the ontology maintenance edits reconciling specification/repository-ontologies.ttl and history/repository-ontologies.ttl for PR #793." ;
+    tx:verification "Claude Opus 5.6 auto-mode review progression across PR #793: v1 REQUEST_CHANGES (11 findings) -> v2 APPROVE -> v3 REQUEST_CHANGES (4 findings) -> v4 REQUEST_CHANGES (1 #[path] base-dir finding) -> v5 VERDICT: APPROVE on 42e93dc45290dbe4a62d0fd7b977c0ff785e32af (0 blockers). Re-verified after ontology reconciliation with CARGO_TARGET_DIR=/tmp/tixqueue.ZvetTdPk/target and TIX_WORKFLOW_LEAN=/Users/newuser/.local/opt/lean-4.36.0/bin/lean: workflow-lean --bin workflow-lean 12/12; qa repository_ontology 8/8 (1 ignored); test_mutable_repository_graphs_fit_single_stage_statement_limit 1/1; config-core (--features native) 22/22 (unit 4/4, config_validation 13/13, parity 5/5); plugin-sdk (--features native) 26/26 (unit 2/2, conformance_suite 4/4, manifest_and_registry 13/13, schema_parity 3/3, wasm_parity 4/4). PR #793 also recorded workflow-lean ontology_drift 4/4, qa python_migration_inventory 3/3, and .github/scripts CI suite 93/93." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/793>,
+        commit:a2cf941ac2d7c749900452a91b224e64b9f9193b,
+        commit:5498e96a38f31b251f408c86c1e88f867014429c,
+        commit:0338aed0866601e98adab790d3b690070643e6d5,
+        commit:2ecb7bf7ff4f086fff1895a561f34f74d6eeaf30,
+        commit:42e93dc45290dbe4a62d0fd7b977c0ff785e32af,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/Cargo.toml>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/OntologyDrift.lean>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/OntologyDriftProof.lean>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/ontology_drift.rs>,
@@ -1121,9 +1131,15 @@ tx:rcp04LeanOntologyDriftChange a tx:Change ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/main.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/ontology_drift.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/schema_contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/native.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/schema_contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/validate.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/pr_smoke.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py> .
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.md> .
 
 tx:proveOntologyToCodeAlignmentInLean a tx:Decision ;
     rdfs:label "Verify ontology, schema, plugin, hook, and registry alignment with dual Rust diagnostics and Lean 4 kernel proofs" ;
@@ -1132,8 +1148,10 @@ tx:proveOntologyToCodeAlignmentInLean a tx:Decision ;
         tx:rustCliPlatformArchitecture,
         tx:unifiedPluginArchitectureSdk,
         tx:centralConfigurationSchema ;
-    rdfs:comment "Keep PR smoke fast on Lean-free ARM64 runners by validating deterministic canonical drift IR and Rust diagnostic parity in unit tests, while running the full frozen Lean 4.36.0 theorems and leanchecker --fresh certificate replay in main CI and local verification. Phase plugin SKILL.md enforcement behind --require-plugin-skills until concrete plugin skills ship in RCP-10 while always failing on broken declared skill_path entries." ;
+    rdfs:comment "Keep PR smoke fast on Lean-free ARM64 runners by validating deterministic canonical drift IR and Rust diagnostic parity in unit tests, while running the full frozen Lean 4.36.0 theorems and leanchecker --fresh certificate replay in main CI and local verification. Enforce pure WASM-clean schema_contract.rs tables alongside per-harness hook manifest scoping, bounded O_NOFOLLOW IO, input_hashes bundle integrity, and rustc-accurate #[path]/mod symbol scanning. Phase plugin SKILL.md enforcement behind --require-plugin-skills until concrete plugin skills ship in RCP-10 while always failing on broken declared skill_path entries." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/OntologyDrift.lean>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/OntologyDriftProof.lean>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/ontology_drift.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/schema_contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/schema_contract.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/README.md> .
