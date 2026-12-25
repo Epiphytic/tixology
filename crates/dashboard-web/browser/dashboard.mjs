@@ -1,10 +1,12 @@
 import {explorer} from "./explorer.mjs";
 import {platformInspector} from "./platform.mjs";
+import { parseFragmentIntent, statusBoard } from "./status.mjs";
 import { DashboardSession, parseInvitation, validTarget } from "./session.mjs";
 import { selection } from "./selection.mjs";
 
 const fragment = location.hash;
 const hasQuery = location.search !== "";
+const fragmentIntent = parseFragmentIntent(fragment);
 if (fragment || hasQuery) history.replaceState(null, "", location.pathname);
 
 const byId = id => document.getElementById(id);
@@ -22,6 +24,8 @@ const denied = "Dashboard access is unavailable. Open the paired dashboard again
 
 let closeExplorer;
 let closePlatform;
+let activeStatus;
+let pendingRoute = fragmentIntent.kind === "deep-link" ? fragmentIntent.route : null;
 let worker;
 let requestId = 0;
 let requests = new Map();
@@ -75,12 +79,29 @@ async function remember(target) {
     await saveSelection({target, auto: true});
 }
 
-function clear(message, {dropTarget = false} = {}) {
+function routeHash(route) {
+    if (route?.view === "task" && typeof route.id === "string") return `#view=task&id=${route.id}`;
+    if (route?.view === "phase" && typeof route.id === "string") return `#view=phase&id=${route.id}`;
+    return "";
+}
+
+function clear(message, {dropTarget = false, preserveRoute = false} = {}) {
     revision += 1;
+    if (preserveRoute) {
+        const current = activeStatus?.route();
+        if (current && (current.view === "task" || current.view === "phase")) {
+            pendingRoute = current;
+        }
+    } else {
+        pendingRoute = null;
+    }
     closeExplorer?.();
     closeExplorer = undefined;
     closePlatform?.();
     closePlatform = undefined;
+    activeStatus?.close();
+    activeStatus = undefined;
+    if (!preserveRoute && location.hash) history.replaceState(null, "", location.pathname);
     session.clear();
     worker?.terminate();
     worker = undefined;
@@ -163,6 +184,36 @@ function openDashboard(target) {
             return row;
         }));
         byId("more").hidden = !result.hasMore;
+        const board = statusBoard(byId("status-board"), {
+            loadOverview: async () => {
+                const raw = await session.status(50);
+                if (!raw) return null;
+                return send({ action: "status_project", op: "project_status_board", input: { raw_json: JSON.stringify(raw) } });
+            },
+            loadTask: async id => {
+                const raw = await session.taskDetail(id);
+                if (!raw) return null;
+                return send({ action: "status_project", op: "project_task_detail", input: { raw_json: JSON.stringify(raw) } });
+            },
+            loadPhase: async id => {
+                const raw = await session.phaseDetail(id, 50);
+                if (!raw) return null;
+                return send({ action: "status_project", op: "project_phase_detail", input: { raw_json: JSON.stringify(raw) } });
+            },
+            onNavigate: hash => {
+                if (current() && location.hash !== hash) history.pushState(null, "", location.pathname + hash);
+            },
+            onError: () => { if (current()) clear(denied); },
+        });
+        activeStatus = board;
+        const initialRoute = pendingRoute;
+        pendingRoute = null;
+        await board.open(initialRoute);
+        if (!current()) return;
+        const initialHash = routeHash(initialRoute);
+        if (initialHash && location.hash !== initialHash) {
+            history.replaceState(null, "", location.pathname + initialHash);
+        }
         closeExplorer = explorer(byId("ontology"), (action,body) => session.rdf(action,body),
             target.project, tickets, () => clear(denied));
         closePlatform = platformInspector(byId("platform"), request => send(request));
@@ -238,19 +289,26 @@ function resumeDashboard() {
     }
 }
 
-addEventListener("pagehide", () => clear("Dashboard view cleared."));
+addEventListener("hashchange", () => {
+    if (!activeStatus || view.hidden) return;
+    const intent = parseFragmentIntent(location.hash);
+    if (intent.kind === "deep-link") activeStatus.navigate(intent.route);
+    else if (intent.kind === "none") activeStatus.navigate({ view: "overview" });
+});
+
+addEventListener("pagehide", () => clear("Dashboard view cleared.", {preserveRoute: true}));
 addEventListener("pageshow", event => {
     if (event.persisted) resumeDashboard();
 });
 document.addEventListener("visibilitychange", () => {
-    if (document.hidden) clear("Dashboard view cleared.");
+    if (document.hidden) clear("Dashboard view cleared.", {preserveRoute: true});
     else resumeDashboard();
 });
 document.addEventListener("prerenderingchange", resumeDashboard);
 
 if (hasQuery) {
     clear("Use an invitation link with the pairing information in its fragment.");
-} else if (fragment) {
+} else if (fragmentIntent.kind === "invitation") {
     try {
         invitation = parseInvitation(fragment, location.origin);
         status.textContent = "Review the invitation before requesting access.";
@@ -258,6 +316,8 @@ if (hasQuery) {
     } catch {
         clear("This invitation link does not match this dashboard.");
     }
+} else if (fragmentIntent.kind === "invalid") {
+    clear("This invitation link does not match this dashboard.");
 } else {
     selection().then(value => {
         if (storedTarget !== undefined || !validTarget(value?.target) || typeof value.auto !== "boolean") return;

@@ -734,16 +734,16 @@ impl Operation<'_> {
         }
         self.query(
             "INSERT INTO task_detached_review
-             (task_id,operation_id,owner,claim_id,generation,revision,artifact_head,evidence,state,next_owner,path)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
+             (task_id,operation_id,owner,claim_id,generation,revision,artifact_head,evidence,state,next_owner,path,state_since)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
              ON CONFLICT(task_id) DO UPDATE SET operation_id=excluded.operation_id,
              owner=excluded.owner, claim_id=excluded.claim_id, generation=excluded.generation,
              revision=excluded.revision, artifact_head=excluded.artifact_head, evidence=excluded.evidence,
-             state=excluded.state, next_owner=excluded.next_owner, path=excluded.path, reviewer=NULL,
-             review_generation=NULL, review_expires_at=NULL, merge_commit=NULL",
+             state=excluded.state, next_owner=excluded.next_owner, path=excluded.path, state_since=excluded.state_since,
+             reviewer=NULL, review_generation=NULL, review_expires_at=NULL, merge_commit=NULL",
             &[json!(id),json!(input.operation_id),json!(self.req.principal),json!(input.claim_id),
               json!(input.generation),json!(input.revision),json!(input.artifact_head),
-              json!(input.evidence),json!(state),json!(input.next_owner),json!(node.path)],
+              json!(input.evidence),json!(state),json!(input.next_owner),json!(node.path),json!(self.req.now)],
         )?;
         let mut reply = self.detached_current(id)?;
         reply["operation_id"] = json!(input.operation_id);
@@ -865,8 +865,8 @@ impl Operation<'_> {
             .ok_or_else(Failure::internal)?;
         self.query(
             "UPDATE task_detached_review SET state='reviewing', reviewer=?2,
-              review_generation=lower(hex(randomblob(32))), review_expires_at=?3 WHERE task_id=?1",
-            &[json!(id), json!(self.req.principal), json!(expiry)],
+              review_generation=lower(hex(randomblob(32))), review_expires_at=?3, state_since=?4 WHERE task_id=?1",
+            &[json!(id), json!(self.req.principal), json!(expiry), json!(self.req.now)],
         )?;
         let mut reply = self.detached_current(id)?;
         self.attach_latest_handoff(id, None, &mut reply)?;
@@ -933,8 +933,8 @@ impl Operation<'_> {
         }
         self.detached_watch(id)?;
         self.query(
-            "UPDATE task_detached_review SET state=?2 WHERE task_id=?1",
-            &[json!(id), json!(state)],
+            "UPDATE task_detached_review SET state=?2, state_since=?3 WHERE task_id=?1",
+            &[json!(id), json!(state), json!(self.req.now)],
         )?;
         if state == "requeued" {
             self.enqueue_detached_rebuild(id)?;
@@ -988,8 +988,8 @@ impl Operation<'_> {
         }
         self.detached_watch(id)?;
         self.query(
-            "UPDATE task_detached_review SET state='requeued' WHERE task_id=?1",
-            &[json!(id)],
+            "UPDATE task_detached_review SET state='requeued', state_since=?2 WHERE task_id=?1",
+            &[json!(id), json!(self.req.now)],
         )?;
         self.enqueue_detached_rebuild(id)?;
         let mut reply = self.detached_current(id)?;
@@ -1047,8 +1047,8 @@ impl Operation<'_> {
         )?;
         self.mark_task_completed(id, &node)?;
         self.query(
-            "UPDATE task_detached_review SET state='completed', merge_commit=?2 WHERE task_id=?1",
-            &[json!(id), json!(input.merge_commit)],
+            "UPDATE task_detached_review SET state='completed', merge_commit=?2, state_since=?3 WHERE task_id=?1",
+            &[json!(id), json!(input.merge_commit), json!(self.req.now)],
         )?;
         let mut reply = self.detached_current(id)?;
         reply["closeout_evidence"] = json!(input.evidence);
@@ -1104,6 +1104,13 @@ pub(super) fn reap_detached_reviews(db: &dyn Db, now: i64) -> Result<(), Failure
     if !detached_schema(db)? {
         return Ok(());
     }
+    let has_since = !db
+        .query(
+            "SELECT 1 FROM pragma_table_info('task_detached_review') WHERE name='state_since'",
+            &[],
+        )
+        .map_err(|_| Failure::internal())?
+        .is_empty();
     db.query(
         "INSERT OR IGNORE INTO task_watch_dirty(task_id,previous_status)
               SELECT task_id,state FROM task_detached_review
@@ -1111,13 +1118,17 @@ pub(super) fn reap_detached_reviews(db: &dyn Db, now: i64) -> Result<(), Failure
         &[json!(now)],
     )
     .map_err(|_| Failure::internal())?;
-    db.query(
+    let update = if has_since {
+        "UPDATE task_detached_review SET state='awaiting_review', reviewer=NULL,
+              review_generation=NULL, review_expires_at=NULL, state_since=?1
+              WHERE state='reviewing' AND review_expires_at <= ?1"
+    } else {
         "UPDATE task_detached_review SET state='awaiting_review', reviewer=NULL,
               review_generation=NULL, review_expires_at=NULL
-              WHERE state='reviewing' AND review_expires_at <= ?1",
-        &[json!(now)],
-    )
-    .map_err(|_| Failure::internal())?;
+              WHERE state='reviewing' AND review_expires_at <= ?1"
+    };
+    db.query(update, &[json!(now)])
+        .map_err(|_| Failure::internal())?;
     Ok(())
 }
 

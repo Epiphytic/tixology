@@ -16,16 +16,23 @@ pub const DASHBOARD_FILES: &[(&str, &[&str])] = &[
             "client-worker.mjs",
             "explorer.mjs",
             "platform.mjs",
+            "status.mjs",
             "session.mjs",
             "selection.mjs",
             "auth.js",
             "graph.js",
             "platform.js",
+            "status.js",
         ],
     ),
     (
         "application/wasm",
-        &["auth_bg.wasm", "graph_bg.wasm", "platform_bg.wasm"],
+        &[
+            "auth_bg.wasm",
+            "graph_bg.wasm",
+            "platform_bg.wasm",
+            "status_bg.wasm",
+        ],
     ),
 ];
 

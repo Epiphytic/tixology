@@ -3529,6 +3529,52 @@ mod scheduler_tests {
     }
 
     #[test]
+    fn project_timer_reaps_expired_lease_and_review_at_schema_164() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("project.sqlite3");
+        let connection =
+            open_project(&path, OPEN_PROJECT | OpenFlags::SQLITE_OPEN_CREATE).unwrap();
+        for migration in &MIGRATIONS[..164] {
+            connection.execute_batch(migration).unwrap();
+        }
+        connection.pragma_update(None, "user_version", 164).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO nodes (id, path, title) VALUES ('rev-t', '/task/rev-t/', 'Rev'), ('lease-t', '/task/lease-t/', 'Lease');
+                 INSERT INTO task_claim_acquisitions (generation, task_id, owner, acquired_at, forced)
+                   VALUES ('gen-1', 'rev-t', 'w1', 1000000, 0);
+                 INSERT INTO task_detached_review
+                   (task_id, path, operation_id, owner, claim_id, generation, revision, artifact_head, evidence, state, reviewer, review_generation, review_expires_at)
+                   VALUES ('rev-t', '/task/rev-t/', 'op-1', 'w1', 'c1', 'gen-1', 1, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 'ev', 'reviewing', 'r1', 'rg-1', 9);
+                 INSERT INTO task_leases (task_id, owner, token, expires_at, claimed_at)
+                   VALUES ('lease-t', 'w1', 'tok-1', 9, 1000000);",
+            )
+            .unwrap();
+        let _ = maintain_project(&path, &WatchHub::default(), 10).unwrap();
+        assert_eq!(schema_version(&connection).unwrap(), 164);
+        let review_state: String = connection
+            .query_row(
+                "SELECT state FROM task_detached_review WHERE task_id = 'rev-t'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(review_state, "awaiting_review");
+        let lease_count: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM task_leases WHERE task_id = 'lease-t'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(lease_count, 0);
+    }
+
+    #[test]
     fn project_timer_reclaims_expired_actions_without_a_request() {
         let directory = tempfile::tempdir().unwrap();
         let directory_path = directory.path().canonicalize().unwrap();

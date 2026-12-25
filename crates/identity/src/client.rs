@@ -114,6 +114,19 @@ pub enum Operation {
         scope: String,
         limit: u8,
     },
+    DashboardStatus {
+        scope: String,
+        limit: u8,
+    },
+    DashboardTask {
+        scope: String,
+        id: String,
+    },
+    DashboardPhase {
+        scope: String,
+        phase: String,
+        limit: u8,
+    },
     InvitationPreview {
         invitation_id: String,
         secret: String,
@@ -179,6 +192,33 @@ impl Operation {
                         .into_bytes(),
                 )
             }
+            Self::DashboardStatus { scope, limit }
+                if dashboard_branch(&scope) && (1..=100).contains(&limit) =>
+            {
+                (
+                    "POST",
+                    "/dashboard/status".into(),
+                    json!({"scope":scope,"limit":limit})
+                        .to_string()
+                        .into_bytes(),
+                )
+            }
+            Self::DashboardTask { scope, id: value } if dashboard_branch(&scope) && id(&value) => (
+                "POST",
+                "/dashboard/task".into(),
+                json!({"scope":scope,"id":value}).to_string().into_bytes(),
+            ),
+            Self::DashboardPhase {
+                scope,
+                phase,
+                limit,
+            } if dashboard_branch(&scope) && id(&phase) && (1..=100).contains(&limit) => (
+                "POST",
+                "/dashboard/phase".into(),
+                json!({"scope":scope,"phase":phase,"limit":limit})
+                    .to_string()
+                    .into_bytes(),
+            ),
             Self::InvitationPreview {
                 invitation_id,
                 secret,

@@ -40,6 +40,7 @@ def gateway(assets, signer):
         "dashboard.mjs": "text/javascript",
         "explorer.mjs": "text/javascript",
         "platform.mjs": "text/javascript",
+        "status.mjs": "text/javascript",
         "session.mjs": "text/javascript",
         "selection.mjs": "text/javascript",
         "client-worker.mjs": "text/javascript",
@@ -49,6 +50,8 @@ def gateway(assets, signer):
         "graph_bg.wasm": "application/wasm",
         "platform.js": "text/javascript",
         "platform_bg.wasm": "application/wasm",
+        "status.js": "text/javascript",
+        "status_bg.wasm": "application/wasm",
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -208,7 +211,7 @@ def gateway(assets, signer):
             thread.join()
 
 
-def visit(fixture, profile, scenario, invitation=None, *, origin_override=None, project=PROJECT):
+def visit(fixture, profile, scenario, invitation=None, *, origin_override=None, project=PROJECT, hash_override=None):
     server, origin, results, _ = fixture
     server.scenario = scenario
     server.calls.clear()
@@ -223,6 +226,8 @@ def visit(fixture, profile, scenario, invitation=None, *, origin_override=None, 
         server.launch_path = "/_launch/" + secrets.token_hex(16)
         server.launch_link = link
         link = origin + server.launch_path
+    elif hash_override:
+        link += hash_override
     profile.mkdir(exist_ok=True)
     params = [
         CHROME, "--headless=new", f"--user-data-dir={profile}", "--use-mock-keychain",
@@ -243,6 +248,7 @@ def visit(fixture, profile, scenario, invitation=None, *, origin_override=None, 
         print(f'first_page_frame_ms={result["searchMs"]}',flush=True)
     elif scenario in ("guest","wrong-origin"):
         assert server.calls == [] and "auth_bg.wasm" not in server.loaded
+        assert "status_bg.wasm" not in server.loaded
     elif scenario in ("wrong-project","expired-link","consumed-link"):
         assert server.calls == ["invitations/preview"], server.calls
     elif scenario == "switch-key":
@@ -326,7 +332,77 @@ def exercise(host, state, assets, signer):
             print(f"explorer_ms={elapsed} response_bytes={server.rdf_bytes}",flush=True)
             platform_elapsed = visit(fixture, state/"platform", "platform", issue())
             print(f"platform_ms={platform_elapsed}", flush=True)
-    print(f"browser scenarios=17 pair_ms={pair_ms} return_ms={return_ms}",flush=True)
+            # Seed rich status dashboard scenario (phase-a + all 7 states + out-of-scope blocker).
+            admin("POST", PROJECT, "/phases", {"id": "phase-a", "path": SCOPE + "phase-a/"}, 201)
+            admin("POST", PROJECT, "/phases/authority", {"grant": "root-task"}, 201)
+            admin("POST", PROJECT, "/nodes", {
+                "id": "ext-blocker", "path": "/task/other/ext-blocker/",
+                "title": "SUPER SECRET OUTSIDE BLOCKER",
+                "document": {"ticket_schema_version": 1, "issue_type": "task", "description": "top secret"},
+            }, 201)
+            seeded = [
+                ("st-ready", "ready/", "Ready work", 200, "Ready to start"),
+                ("st-claimed", "claimed/", "Claimed work", 190, "In active build"),
+                ("st-awaiting", "awaiting/", "Awaiting review work", 180, "Ready for review"),
+                ("st-reviewing", "reviewing/", "Reviewing work", 170, "Under review"),
+                ("st-held", "held/", "Held work", 160, "Paused pending input"),
+                ("st-blocked", "blocked/", "Blocked work", 150, "Blocked externally"),
+                ("st-deferred", "deferred/", "Deferred work", 140, "Deferred later"),
+            ]
+            for tid, suffix, title, prio, desc in seeded:
+                admin("POST", PROJECT, "/nodes", {
+                    "id": tid, "path": SCOPE + "phase-a/" + suffix, "title": title, "priority": prio,
+                    "document": {
+                        "ticket_schema_version": 1, "issue_type": "task",
+                        "description": desc, "acceptance_criteria": ["Criterion one"],
+                    },
+                }, 201)
+            admin("POST", PROJECT, "/phases/phase-a/accept", {"tasks": [row[0] for row in seeded]}, 200)
+            admin("POST", PROJECT, "/edges", {"from_id": "st-blocked", "to_id": "ext-blocker", "kind": "depends_on"}, 201)
+            admin("POST", PROJECT, "/tasks/st-deferred/defer", {
+                "until": 2_100_000_000, "operation_key": "def-st", "expected_sequence": 0, "reason": "Waiting on vendor",
+            }, 200)
+            c_lease = admin("POST", PROJECT, "/tasks/st-claimed/claim", {"lease_seconds": 900}, 200)
+            admin("POST", PROJECT, "/tasks/st-claimed/turn", {
+                "token": c_lease["token"], "claim": c_lease["claim_id"],
+                "turn_id": "t1", "comment": "Implementing feature",
+            }, 200)
+            a_lease = admin("POST", PROJECT, "/tasks/st-awaiting/claim", {"lease_seconds": 900}, 200)
+            admin("POST", PROJECT, "/tasks/st-awaiting/detached-review/submit", {
+                "token": a_lease["token"], "claim_id": a_lease["claim_id"],
+                "generation": a_lease["generation"], "revision": a_lease["revision"],
+                "operation_id": "sub-st-a", "artifact_head": "a" * 40, "evidence": "Submitted",
+            }, 200)
+            rev_key = subprocess.check_output([signer, "pubkey"], env={"TIXOLOGY_SECRET_KEY": f"{3:064x}"}, timeout=10).decode().strip()
+            admin("POST", PROJECT, "/grants", {
+                "id": "st-rev", "parent_id": "root-task", "recipient": rev_key,
+                "branch": SCOPE, "actions": ["read", "approve"], "delegable": False,
+            }, 201)
+            r_lease = admin("POST", PROJECT, "/tasks/st-reviewing/claim", {"lease_seconds": 900}, 200)
+            admin("POST", PROJECT, "/tasks/st-reviewing/detached-review/submit", {
+                "token": r_lease["token"], "claim_id": r_lease["claim_id"],
+                "generation": r_lease["generation"], "revision": r_lease["revision"],
+                "operation_id": "sub-st-r", "artifact_head": "b" * 40, "evidence": "Review me",
+            }, 200)
+            path_acq = f"/projects/{PROJECT}/tasks/st-reviewing/detached-review/acquire"
+            payload_acq = json.dumps({"handoff_operation_id": "sub-st-r", "operation_id": "acq-st-r", "lease_seconds": 900}).encode()
+            auth_acq = subprocess.check_output([signer, "sign", "POST", origin + path_acq], input=payload_acq,
+                                               env={"TIXOLOGY_SECRET_KEY": f"{3:064x}"}, timeout=10).decode().strip()
+            with closing(http.client.HTTPConnection(server.upstream, timeout=10)) as conn:
+                conn.request("POST", path_acq, payload_acq, {"Authorization": auth_acq, "Content-Type": "application/json"})
+                assert conn.getresponse().status == 200
+            h_lease = admin("POST", PROJECT, "/tasks/st-held/claim", {"lease_seconds": 900}, 200)
+            admin("POST", PROJECT, "/tasks/st-held/detached-review/hold", {
+                "token": h_lease["token"], "claim_id": h_lease["claim_id"],
+                "generation": h_lease["generation"], "revision": h_lease["revision"],
+                "operation_id": "hold-st", "next_owner": OPERATOR, "evidence": "Hold rationale",
+            }, 200)
+            status_elapsed = visit(fixture, state/"status", "status", issue())
+            assert "status_bg.wasm" in server.loaded, server.loaded
+            dl_ok = visit(fixture, state/"status", "status-deep-link", hash_override="#view=task&id=st-claimed")
+            dl_denied = visit(fixture, state/"status", "status-deep-link-denied", hash_override="#view=task&id=ext-blocker")
+            print(f"status_ms={status_elapsed} deep_link_ms={dl_ok} denied_ms={dl_denied}", flush=True)
+    print(f"browser scenarios=20 pair_ms={pair_ms} return_ms={return_ms}",flush=True)
 
 
 def main():

@@ -40,6 +40,7 @@ applicable transition. The package supplies the selection rules.
 | `skill/ci-setup` | Adapter | Prepare and verify approved deterministic CI profiles without executing project hooks. |
 | `skill/manage-agents` | Adapter | Check the operator scope and signed controls for the selected host. Use the same operation ID to check the result after a disconnect. |
 | `skill/phase-dependency-review` | Human decision | Review phase prerequisites and record the decision for `reviewPhaseDependencies`. Route separate ontology decisions to the independent reviewer. |
+| `skill/project-status-dashboard` | Adapter | Read the per-project status summary of in-process and queued tasks with dwell times and deep links to the interactive browser dashboard. |
 | `skill/record-findings` | Adapter | Record evidence on the authorized tix or send a proposal for independent review. Use scoped memory for a reusable fact. Read the saved record before handoff. |
 | `skill/tix-knowledge` | Adapter | Use a narrow signed lookup to answer an open question. Check the source. Record a reusable fact with evidence and a finite lifetime when the scope permits it. |
 | `skill/worktree-setup` | Adapter | Use the authorized enrollment command to configure the worktree for `enrollWorktree`. |

@@ -155,6 +155,75 @@ export class DashboardSession {
         return result.data;
     }
 
+    async status(limit = 50) {
+        const active = this.#active;
+        const epoch = this.#epoch;
+        requireState(active && this.#now() < active.deadline);
+        const { target, publicKey } = active;
+        const until = await this.#authorize(target, publicKey, epoch);
+        const started = this.#now();
+        const result = await this.#call({
+            action: "operation", project: target.project, expectedKey: publicKey,
+            operation: { op: "status", scope: target.scope, limit },
+        }, epoch);
+        if (result.status === 404) {
+            await this.#authorize(target, publicKey, epoch);
+            requireState(this.#now() < Math.min(until, active.deadline));
+            return null;
+        }
+        const data = matched(result, target, publicKey);
+        requireState(Array.isArray(data.items));
+        await this.#authorize(target, publicKey, epoch);
+        requireState(this.#now() < Math.min(until, active.deadline, started + (data.valid_for - 1) * 1000));
+        return data;
+    }
+
+    async taskDetail(id) {
+        const active = this.#active;
+        const epoch = this.#epoch;
+        requireState(active && this.#now() < active.deadline && typeof id === "string" && ID.test(id));
+        const { target, publicKey } = active;
+        const until = await this.#authorize(target, publicKey, epoch);
+        const started = this.#now();
+        const result = await this.#call({
+            action: "operation", project: target.project, expectedKey: publicKey,
+            operation: { op: "task_detail", scope: target.scope, id },
+        }, epoch);
+        if (result.status === 404) {
+            await this.#authorize(target, publicKey, epoch);
+            requireState(this.#now() < Math.min(until, active.deadline));
+            return null;
+        }
+        const data = matched(result, target, publicKey);
+        requireState(data.task?.id === id);
+        await this.#authorize(target, publicKey, epoch);
+        requireState(this.#now() < Math.min(until, active.deadline, started + (data.valid_for - 1) * 1000));
+        return data;
+    }
+
+    async phaseDetail(phase, limit = 50) {
+        const active = this.#active;
+        const epoch = this.#epoch;
+        requireState(active && this.#now() < active.deadline && typeof phase === "string" && ID.test(phase));
+        const { target, publicKey } = active;
+        const until = await this.#authorize(target, publicKey, epoch);
+        const started = this.#now();
+        const result = await this.#call({
+            action: "operation", project: target.project, expectedKey: publicKey,
+            operation: { op: "phase_detail", scope: target.scope, phase, limit },
+        }, epoch);
+        if (result.status === 404) {
+            await this.#authorize(target, publicKey, epoch);
+            requireState(this.#now() < Math.min(until, active.deadline));
+            return null;
+        }
+        const data = matched(result, target, publicKey);
+        requireState(data.phase?.id === phase);
+        await this.#authorize(target, publicKey, epoch);
+        requireState(this.#now() < Math.min(until, active.deadline, started + (data.valid_for - 1) * 1000));
+        return data;
+    }
+
     async refresh() {
         const active = this.#active;
         requireState(active && this.#now() < active.deadline);

@@ -110,6 +110,8 @@ lint:
 	cargo fmt --manifest-path crates/dashboard-web/Cargo.toml -- --check
 	cargo check --locked --manifest-path crates/dashboard-web/Cargo.toml --no-default-features --features platform --target wasm32-unknown-unknown
 	cargo clippy --locked --manifest-path crates/dashboard-web/Cargo.toml --no-default-features --features platform --target wasm32-unknown-unknown -- -D warnings
+	cargo check --locked --manifest-path crates/dashboard-web/Cargo.toml --no-default-features --features status --target wasm32-unknown-unknown
+	cargo clippy --locked --manifest-path crates/dashboard-web/Cargo.toml --no-default-features --features status --target wasm32-unknown-unknown -- -D warnings
 	cargo clippy --locked --manifest-path crates/workflow/Cargo.toml --features workflow-role-preview,governance-signatures,managed-events,managed-authority,managed-workflows,managed-templates --all-targets -- -D warnings
 	cargo clippy --locked --manifest-path crates/cli/Cargo.toml --features workflow-role-preview --all-targets -- -D warnings
 	cargo fmt --manifest-path qa/Cargo.toml -- --check

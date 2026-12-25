@@ -1145,6 +1145,13 @@ Use [dashboard-invite](skills/dashboard-invite/SKILL.md) when the requesting
 user asks for a dashboard link. An approved chat host must supply a dedicated
 private delivery channel. See the [host contract](../../docs/workflow/browser-dashboard-design.md#private-invitation-delivery).
 
+## Per-project status dashboard
+
+Use [project-status-dashboard](skills/project-status-dashboard/SKILL.md) for a
+read-only summary of in-process and queued tasks with dwell times, age, exact
+ISO timestamps, phase or task drill-down, and deep links to the browser
+dashboard.
+
 ## Pool updates
 
 Inspect a managed pool or one slot with Python 3.11 or newer. Set

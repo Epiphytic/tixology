@@ -239,3 +239,144 @@ fn server_validated_rdf_reads_keep_the_original_body_and_fixed_route() {
     let oversized = format!("{body}{}", " ".repeat(512 * 1024));
     assert!(Operation::rdf_for_server_validation("find", &oversized).is_err());
 }
+
+#[test]
+fn dashboard_status_task_and_phase_operations_validate_routes_and_bounds() {
+    let origin = "https://dashboard.example";
+    let status = Request::new(
+        origin,
+        "demo",
+        Operation::DashboardStatus {
+            scope: "/task/alpha/".into(),
+            limit: 50,
+        },
+    )
+    .unwrap();
+    assert_eq!(status.method(), "POST");
+    assert_eq!(
+        status.url().as_str(),
+        "https://dashboard.example/projects/demo/dashboard/status"
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(status.body()).unwrap(),
+        serde_json::json!({"scope": "/task/alpha/", "limit": 50})
+    );
+
+    let task = Request::new(
+        origin,
+        "demo",
+        Operation::DashboardTask {
+            scope: "/task/alpha/".into(),
+            id: "task-1".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        task.url().as_str(),
+        "https://dashboard.example/projects/demo/dashboard/task"
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(task.body()).unwrap(),
+        serde_json::json!({"scope": "/task/alpha/", "id": "task-1"})
+    );
+
+    let phase = Request::new(
+        origin,
+        "demo",
+        Operation::DashboardPhase {
+            scope: "/task/alpha/".into(),
+            phase: "phase-a".into(),
+            limit: 100,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        phase.url().as_str(),
+        "https://dashboard.example/projects/demo/dashboard/phase"
+    );
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(phase.body()).unwrap(),
+        serde_json::json!({"scope": "/task/alpha/", "phase": "phase-a", "limit": 100})
+    );
+
+    assert!(
+        Request::new(
+            origin,
+            "demo",
+            Operation::DashboardStatus {
+                scope: "/task/alpha".into(),
+                limit: 10,
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        Request::new(
+            origin,
+            "demo",
+            Operation::DashboardStatus {
+                scope: "/task/alpha/".into(),
+                limit: 0,
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        Request::new(
+            origin,
+            "demo",
+            Operation::DashboardStatus {
+                scope: "/task/alpha/".into(),
+                limit: 101,
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        Request::new(
+            origin,
+            "demo",
+            Operation::DashboardTask {
+                scope: "/task/alpha/".into(),
+                id: "../secret".into(),
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        Request::new(
+            origin,
+            "demo",
+            Operation::DashboardPhase {
+                scope: "/history/x/".into(),
+                phase: "phase-a".into(),
+                limit: 10,
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        Request::new(
+            origin,
+            "demo",
+            Operation::DashboardPhase {
+                scope: "/task/alpha/".into(),
+                phase: "bad/id".into(),
+                limit: 10,
+            }
+        )
+        .is_err()
+    );
+    assert!(
+        Request::new(
+            origin,
+            "demo",
+            Operation::DashboardPhase {
+                scope: "/task/alpha/".into(),
+                phase: "phase-a".into(),
+                limit: 101,
+            }
+        )
+        .is_err()
+    );
+}

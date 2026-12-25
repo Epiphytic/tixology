@@ -3,6 +3,7 @@
   font-family: system-ui, sans-serif;
   line-height: 1.5;
 }
+[hidden] { display: none; }
 body { margin: 0; padding: 2rem 1.15rem; }
 main { max-width: 44rem; margin: auto; }
 h1 { margin-block: 0 0.5rem; }
@@ -27,3 +28,28 @@ li code { display: block; overflow-wrap: anywhere; }
 #platform select, #platform textarea { display: block; width: 100%; max-width: 100%; box-sizing: border-box; font: inherit; padding: 0.35rem; }
 #platform textarea { font-family: ui-monospace, monospace; font-size: 0.9rem; }
 #platform pre { overflow-x: auto; max-height: 20rem; padding: 0.5rem; border: 1px solid currentColor; font-size: 0.85rem; }
+
+#status-board { border-top: 1px solid currentColor; margin-block: 1rem 1.25rem; padding-top: 0.75rem; }
+.status-toolbar { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.5rem 0.9rem; }
+.status-toolbar h2 { margin: 0; font-size: 1.15rem; }
+.status-observed { opacity: 0.75; }
+.status-phase-cards { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.status-phase-card { margin: 0; padding: 0.35rem 0.6rem; border: 1px solid currentColor; border-radius: 4px; display: flex; flex-direction: column; gap: 0.15rem; font-size: 0.85rem; }
+.status-section { margin-block: 0.9rem; }
+.status-section h3 { margin: 0.4rem 0; font-size: 1rem; }
+.status-group { margin-block: 0.45rem; }
+.status-group-header { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; opacity: 0.85; }
+.status-priority { font-weight: 700; font-family: ui-monospace, monospace; }
+.status-list { list-style: none; padding: 0; margin: 0.25rem 0; }
+.status-row { position: relative; margin: 0.25rem 0; padding: 0.35rem 0.5rem; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 4px; }
+.status-row-main { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.65rem; }
+.status-badge { font-size: 0.75rem; padding: 0.1rem 0.45rem; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.status-task-link, .status-phase-link, .status-back { background: none; border: none; padding: 0.1rem 0.2rem; text-decoration: underline; cursor: pointer; text-align: start; font: inherit; color: inherit; }
+.status-phase-link { font-size: 0.85rem; opacity: 0.85; }
+.status-meta { margin-inline-start: auto; display: flex; gap: 0.6rem; font-size: 0.82rem; font-family: ui-monospace, monospace; opacity: 0.85; }
+.status-popover { margin-top: 0.4rem; padding: 0.5rem 0.65rem; border: 1px solid currentColor; border-radius: 4px; background: Canvas; color: CanvasText; font-size: 0.85rem; }
+.status-facts { display: grid; grid-template-columns: max-content 1fr; gap: 0.15rem 0.75rem; margin: 0; }
+.status-facts dt { font-weight: 600; }
+.status-facts dd { margin: 0; overflow-wrap: anywhere; }
+.status-activity-item p { margin: 0.15rem 0 0; }
+.status-empty { opacity: 0.75; margin: 0.3rem 0; }

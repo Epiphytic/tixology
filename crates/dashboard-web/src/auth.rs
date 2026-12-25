@@ -239,6 +239,48 @@ impl BrowserSigner {
             .await
     }
 
+    pub async fn dashboard_status(
+        &self,
+        project: &str,
+        scope: String,
+        limit: u32,
+    ) -> Result<Response, JsValue> {
+        let limit =
+            u8::try_from(limit).map_err(|_| JsValue::from_str("invalid dashboard status limit"))?;
+        self.perform(project, Operation::DashboardStatus { scope, limit })
+            .await
+    }
+
+    pub async fn dashboard_task(
+        &self,
+        project: &str,
+        scope: String,
+        id: String,
+    ) -> Result<Response, JsValue> {
+        self.perform(project, Operation::DashboardTask { scope, id })
+            .await
+    }
+
+    pub async fn dashboard_phase(
+        &self,
+        project: &str,
+        scope: String,
+        phase: String,
+        limit: u32,
+    ) -> Result<Response, JsValue> {
+        let limit =
+            u8::try_from(limit).map_err(|_| JsValue::from_str("invalid dashboard phase limit"))?;
+        self.perform(
+            project,
+            Operation::DashboardPhase {
+                scope,
+                phase,
+                limit,
+            },
+        )
+        .await
+    }
+
     pub async fn invitation_preview(
         &self,
         project: &str,

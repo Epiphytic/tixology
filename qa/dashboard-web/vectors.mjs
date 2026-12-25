@@ -48,4 +48,26 @@ const tooLarge = JSON.parse(platform.validate_central_config(" ".repeat(65537)))
 assert.equal(tooLarge.ok, false);
 assert.equal(tooLarge.error.code, "payload_too_large");
 
-console.log("Native and Wasm request, signature, graph, and platform vectors match");
+const status = await load("status");
+await status.default({ module_or_path: await wasm("status") });
+const projected = JSON.parse(status.project_status_board(JSON.stringify({
+    version: 1,
+    project: "demo",
+    scope: "/task/demo/",
+    observed_at: 1798197796,
+    total: 1,
+    has_more: false,
+    phases: [],
+    items: [{
+        id: "t1", path: "/task/demo/t1/", title: "Task 1", priority: 150, status: "claimed",
+        created_at: 1798194196, state_since: 1798197196,
+    }],
+})));
+assert.equal(projected.counts.in_process, 1);
+assert.equal(projected.in_process[0].dwell_label, "10m");
+assert.equal(projected.in_process[0].age_label, "1h");
+assert.equal(projected.in_process[0].deep_link, "#view=task&id=t1");
+assert.deepEqual(JSON.parse(status.parse_deep_link("#view=task&id=t1")), { view: "task", id: "t1" });
+assert.deepEqual(JSON.parse(status.parse_deep_link("#view=task&id=../bad")), { view: "overview" });
+
+console.log("Native and Wasm request, signature, graph, platform, and status vectors match");

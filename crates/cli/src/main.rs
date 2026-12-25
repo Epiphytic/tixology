@@ -33,6 +33,7 @@ mod lifecycle;
 mod oidc;
 mod passkey;
 mod phase_register;
+mod project_status;
 mod rdf_import;
 mod rdf_preflight;
 mod recovery_budget;
@@ -566,6 +567,8 @@ produce draft JSON. Use tix add to create a task."#)]
     /// Issue or cancel a read-only browser dashboard invitation
     #[command(subcommand)]
     DashboardInvite(dashboard_invite::Command),
+    /// Show a compact read-only per-project status summary and dashboard link
+    ProjectStatus(project_status::Args),
     /// Track worker processes and collect retired credentials
     #[command(subcommand)]
     Credentials(lifecycle::Command),
@@ -1465,6 +1468,7 @@ impl Command {
             )
             | Self::Dashboard(_)
             | Self::DashboardInvite(_)
+            | Self::ProjectStatus(_)
             | Self::Doctor(_)
             | Self::Preflight(_)
             | Self::ActivityWatchFiles { .. }
@@ -2895,6 +2899,13 @@ fn run(
     if let Command::Dashboard(args) = &options.command {
         return dashboard::run(args, &options);
     }
+    if let Command::ProjectStatus(args) = &options.command
+        && args.is_url_only()
+        && options.site.is_none()
+        && let Some(origin) = options.origin.as_deref()
+    {
+        return args.print_url(origin);
+    }
     if let Command::Workflow(WorkflowCommand::Validate { file }) = &options.command {
         return validate_workflow(file);
     }
@@ -3137,6 +3148,7 @@ fn run(
     }
     if !starting_session
         && !matches!(options.command, Command::Whoami)
+        && !matches!(&options.command, Command::ProjectStatus(args) if args.is_url_only())
         && !session::active()
         // A provisioning retry must reserve its existing worker before a
         // sweep can decide that the previous launch has expired.
@@ -3218,6 +3230,14 @@ fn run(
         (None, origin) => origin,
     };
     execution_trace::bind_recovery(origin.as_deref(), options.project.as_deref());
+    if let Command::ProjectStatus(args) = &options.command
+        && args.is_url_only()
+    {
+        let origin = origin.as_deref().ok_or_else(|| {
+            input_error("--url requires --origin, a configured checkout, or a --profile")
+        })?;
+        return args.print_url(origin);
+    }
     if let Command::Authority(command) = options.command {
         let origin = origin
             .ok_or_else(|| input_error("set TIXOLOGY_ORIGIN, use --origin or select --site"))?;
@@ -3405,6 +3425,9 @@ fn run(
     }
     if let Command::DashboardInvite(command) = options.command {
         return command.run(invitation_delivery, &origin, &project, &credentials);
+    }
+    if let Command::ProjectStatus(args) = options.command {
+        return args.run(&origin, &project, &credentials);
     }
     if let Command::Registry(registry_sync::Command::Sync(args)) = options.command {
         return registry_sync::run(args, &origin, &project, &credentials);
