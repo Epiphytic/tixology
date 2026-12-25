@@ -1,0 +1,39 @@
+schema_version = 1
+id = "opencode"
+kind = "harness"
+version = "0.1.0"
+display_name = "OpenCode V2 Harness Plugin"
+description = "Unified harness plugin for OpenCode V2 loopback session control, hook enforcement, config resolution, and launch planning."
+platforms = ["macos", "linux"]
+capabilities = ["harness.execute", "harness.hooks", "harness.config", "preflight.check", "lifecycle.health"]
+conformance_dir = "conformance"
+ontology_capabilities = ["tx:unifiedHarnessPlugins"]
+
+[entrypoint]
+crate = "tixology-plugin-harness"
+symbol = "register_opencode_plugin"
+execution_mode = "in_process"
+
+[permissions]
+filesystem = "workspace_write"
+network = "loopback"
+process_exec = true
+env_read = ["HOME", "PATH", "USER", "TMPDIR", "TIXOLOGY_OPENCODE_URL"]
+secret_scopes = ["secret://plugins/opencode"]
+
+[config]
+section = "plugins.settings.opencode"
+required_keys = []
+optional_keys = ["executable", "model", "args", "count", "orchestrator", "preset", "timeout_seconds", "server_url"]
+schema_path = "schema.json"
+
+[[config.secret_refs]]
+config_key = "server_password_ref"
+required = false
+default_ref = "secret://plugins/opencode/server-password"
+
+[lifecycle]
+preflight_timeout_seconds = 30
+shutdown_timeout_seconds = 30
+supports_replay_idempotency = true
+supports_health_check = true

@@ -339,7 +339,7 @@ tx:repositoryDevPublicationBatch a tx:Capability ;
 
 tx:rustCliPlatformArchitecture a tx:Capability ;
     rdfs:label "Ratified Python-to-Rust migration inventory and modular Rust/WASM/plugin architecture" ;
-    rdfs:comment "RCP-01 inventories all 210 tracked non-QA Python files (63,463 lines) at baseline 0890262254ee75326bd3cd847255fb1b216b4a2e into four classes: modular-rust-crate (139), wasm-shared-crate (7), external-schema-config (0), and test-only-harness (64). The ratified architecture defines four strict crate layers plus portable server core crates/domain and crates/ticket-archive (native + WASM): Layer 1 WASM-shared pure crates (root tixology, crates/config-core, crates/plugin-sdk, crates/turn-policy alongside existing crates/identity, crates/ontology, crates/code-search, crates/workflow) shared with crates/dashboard-web via wasm32-unknown-unknown; Layer 2 native runtime/ops crates (crates/turn-runtime, crates/ci-ops, crates/ontology-ops, crates/pool-ops, crates/agent-*); Layer 3 uniform plugin adapters across harnesses (agy, claude, codex, opencode), clouds (gcp, cloudflare), sandboxes (devcontainer, localvm, kubernetes), and bridges (github-events, beads-sync, queue-watcher); and Layer 4 thin entrypoints/servers (crates/cli, crates/dashboard-web, crates/worker, crates/native, crates/workflow-lean). Central configuration uses .tixology/config.toml plus external versioned schemas. Ticket review converges onto the unified configurable listener engine (RCP-13, plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33) with deterministic signed verdicts and invocation metadata. Lean 4 ontology-to-code drift proofs extend crates/workflow-lean (RCP-04, RCP-12). RCP-01 through RCP-05 and RCP-07 are implemented; RCP-06 and RCP-08 through RCP-13 remain planned." ;
+    rdfs:comment "RCP-01 inventories all 210 tracked non-QA Python files (63,463 lines) at baseline 0890262254ee75326bd3cd847255fb1b216b4a2e into four classes: modular-rust-crate (139), wasm-shared-crate (7), external-schema-config (0), and test-only-harness (64). The ratified architecture defines four strict crate layers plus portable server core crates/domain and crates/ticket-archive (native + WASM): Layer 1 WASM-shared pure crates (root tixology, crates/config-core, crates/plugin-sdk, crates/turn-policy alongside existing crates/identity, crates/ontology, crates/code-search, crates/workflow) shared with crates/dashboard-web via wasm32-unknown-unknown; Layer 2 native runtime/ops crates (crates/turn-runtime, crates/ci-ops, crates/ontology-ops, crates/pool-ops, crates/agent-*); Layer 3 uniform plugin adapters across harnesses (agy, claude, codex, opencode), clouds (gcp, cloudflare), sandboxes (devcontainer, localvm, kubernetes), and bridges (github-events, beads-sync, queue-watcher); and Layer 4 thin entrypoints/servers (crates/cli, crates/dashboard-web, crates/worker, crates/native, crates/workflow-lean). Central configuration uses .tixology/config.toml plus external versioned schemas. Ticket review converges onto the unified configurable listener engine (RCP-13, plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33) with deterministic signed verdicts and invocation metadata. Lean 4 ontology-to-code drift proofs extend crates/workflow-lean (RCP-04, RCP-12). RCP-01 through RCP-07 are implemented; RCP-08 through RCP-13 remain planned." ;
     tx:partOf tx:repositoryOntologies ;
     rdfs:seeAlso tx:cli,
         tx:portableDashboardBrowserClient,
@@ -556,5 +556,43 @@ tx:agentTurnRustRuntime a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_turn_parity.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_turn_runtime_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/benchmark_turn_hooks.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py> .
+
+tx:unifiedHarnessPlugins a tx:Capability ;
+    rdfs:label "Unified coding harness plugins for Antigravity, Claude Code, Codex, and OpenCode" ;
+    rdfs:comment "Layer 3 crate crates/plugin-harness implements TixPlugin, HarnessPlugin, and ConformanceHooks uniformly for agy, claude, codex, and opencode behind crates/plugin-sdk, crates/config-core, crates/turn-policy, and crates/turn-runtime. Manifests, Draft 2020-12 subset schemas, and 8-scenario conformance descriptors reside under plugins/harness/{agy,claude,codex,opencode}/ with config.section set to plugins.settings.<id>. skill_path and SKILL.md are omitted until RCP-10. Executable, model, args, worker count, orchestrator, placement, preset, and timeout resolve strictly from central configuration (.tixology/config.toml and host overlay) and external schemas/harness-mappings/v1/ files with zero hardcoded defaults. HarnessAdapter enforces stored preflight revision and config digest checks across render_hook_config and launch_command, rejects conflicting idempotent replays, retains launch handles when cleanup fails, executes non-short-circuiting shutdown(), redacts secrets from Debug and Serialize outputs, and delegates hook enforcement directly to tixology_turn_runtime::dispatch::dispatch_hook. SystemProcessRunner runs subprocesses in isolated process groups with concurrent stdout/stderr draining, 2 MiB caps, and SIGKILL on deadline expiry or lingering pipe holders. codex_release implements the mutable flock-locked release registry lifecycle (reserve, bind, remember_session, mark_good, reject, cancel, finish, collect, retire, repair_current, hook_marketplace), mode parsing, marketplace guard, and inventory lock backed by immutable policy data in schemas/plugins/codex-releases.v1.json. preflight implements Codex stdio JSON-RPC checks, Antigravity installed hook and readiness probes, Claude auth status verification, and OpenCode loopback URL validation. opencode implements LoopbackHttpTransport (strict 127.0.0.1 HTTP/1.1 Basic auth, 2 MiB cap, redacted secret wrapper) and OpenCodeSession turn/compaction/interrupt verification. crates/cli registers all four harness plugins via register_builtin_harness_plugins and register_builtin_plugins and supports harness targets and --preset in tix plugin resolve. Wired into Makefile UNIT_CRATES, qa/ci_qualification.py, .github/scripts/release.py RELEASE_INPUTS, and .github/scripts/test_release_inputs.py. Existing Python scripts remain unchanged until RCP-11 deprecation." ;
+    tx:partOf tx:rustCliPlatformArchitecture ;
+    rdfs:seeAlso tx:centralConfigurationSchema,
+        tx:unifiedPluginArchitectureSdk,
+        tx:agentTurnRustRuntime,
+        tx:leanOntologyDriftGate,
+        tx:cli ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/schemas/plugins/codex-releases.v1.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/agy/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/agy/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/claude/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/claude/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/codex/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/codex/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/opencode/plugin.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/harness/opencode/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/Cargo.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/config.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/process.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/hooks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/adapter.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/codex_release.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/preflight.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/opencode.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/plugin_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/Makefile> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/tests/conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/tests/codex_release_lifecycle.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/tests/e2e_fake_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/ontology_drift.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_ci_qualification.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py> .

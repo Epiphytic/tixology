@@ -1,6 +1,6 @@
 .PHONY: check unit unit-tests lint runtime conformance-native conformance-worker preview-native preview-worker parity profile ratchet registry registry-sync registry-rehearsal finding-exchange registry-mirror registry-checkpoint
 
-UNIT_CRATES := . crates/code-search crates/config-core crates/plugin-sdk crates/plugin-cloud-gcp crates/plugin-cloud-cloudflare crates/plugin-sandbox-devcontainer crates/plugin-sandbox-localvm crates/plugin-sandbox-kubernetes crates/turn-policy crates/turn-runtime crates/ticket-archive crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli
+UNIT_CRATES := . crates/code-search crates/config-core crates/plugin-sdk crates/plugin-harness crates/plugin-cloud-gcp crates/plugin-cloud-cloudflare crates/plugin-sandbox-devcontainer crates/plugin-sandbox-localvm crates/plugin-sandbox-kubernetes crates/turn-policy crates/turn-runtime crates/ticket-archive crates/identity crates/workflow crates/domain crates/ontology crates/native crates/cli
 
 check: unit runtime
 

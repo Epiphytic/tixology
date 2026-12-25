@@ -1,0 +1,35 @@
+schema_version = 1
+id = "agy"
+kind = "harness"
+version = "0.1.0"
+display_name = "Antigravity CLI Harness Plugin"
+description = "Unified harness plugin for Antigravity CLI hook enforcement, config resolution, readiness probes, and launch planning."
+platforms = ["macos", "linux"]
+capabilities = ["harness.execute", "harness.hooks", "harness.config", "preflight.check", "lifecycle.health"]
+conformance_dir = "conformance"
+ontology_capabilities = ["tx:unifiedHarnessPlugins"]
+
+[entrypoint]
+crate = "tixology-plugin-harness"
+symbol = "register_agy_plugin"
+execution_mode = "in_process"
+
+[permissions]
+filesystem = "workspace_write"
+network = "none"
+process_exec = true
+env_read = ["HOME", "PATH", "USER", "TMPDIR"]
+secret_scopes = ["secret://plugins/agy"]
+
+[config]
+section = "plugins.settings.agy"
+required_keys = []
+optional_keys = ["executable", "model", "args", "count", "orchestrator", "preset", "timeout_seconds"]
+secret_refs = []
+schema_path = "schema.json"
+
+[lifecycle]
+preflight_timeout_seconds = 30
+shutdown_timeout_seconds = 30
+supports_replay_idempotency = true
+supports_health_check = true

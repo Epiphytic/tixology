@@ -1,0 +1,23 @@
+[package]
+name = "tixology-plugin-harness"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+base64 = "0.22"
+hex = "0.4"
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
+url = "2.5"
+uuid = { version = "1", features = ["v4"] }
+tixology-config-core = { path = "../config-core", default-features = false, features = ["native"] }
+tixology-plugin-sdk = { path = "../plugin-sdk", default-features = false }
+tixology-turn-policy = { path = "../turn-policy" }
+tixology-turn-runtime = { path = "../turn-runtime" }

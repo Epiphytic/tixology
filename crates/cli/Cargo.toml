@@ -45,6 +45,7 @@ tixology = { path = "../..", features = ["rdf"] }
 tixology-code-search = { path = "../code-search", features = ["native", "rdf"] }
 tixology-config-core = { path = "../config-core", features = ["native"] }
 tixology-plugin-sdk = { path = "../plugin-sdk", features = ["native"] }
+tixology-plugin-harness = { path = "../plugin-harness" }
 tixology-plugin-cloud-gcp = { path = "../plugin-cloud-gcp" }
 tixology-plugin-cloud-cloudflare = { path = "../plugin-cloud-cloudflare" }
 tixology-plugin-sandbox-devcontainer = { path = "../plugin-sandbox-devcontainer" }
