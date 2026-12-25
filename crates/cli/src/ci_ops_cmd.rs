@@ -32,6 +32,15 @@ use tixology_ci_ops::{
         MAX_REVIEW_INSTRUCTIONS_BYTES, MAX_REVIEW_METADATA_BYTES, PluginReviewDriverHost,
         PluginReviewDriverParams, ReviewConfigOverrides, resolve_review_listener_config,
     },
+    review_fix::{
+        CiCheckState, CiStatusReport, CommandOntologyReconciler, CommandVerificationRunner,
+        EscalationReason, ExpectedVerdictBinding, LocalGitWorktreeManager, OntologyReconciler,
+        PrBrokerClient, PrUpsertResult, ProcessFixExecutor, RetryAttemptKey, RetryBucket,
+        RetryReservation, RetryStateStore, ReviewFixConfigOverrides, ReviewFixContext,
+        ReviewFixOutcome, ReviewFixWorkItem, ReviewHandoffClient, TicketSnapshot,
+        VerificationRunner, classify_ticket_ownership, parse_broker_endpoint_url,
+        resolve_review_fix_listener_config, run_review_fix_tick, verify_consumed_verdict,
+    },
     schemas,
 };
 use tixology_config_core::{CliOverrides, native::load_workspace_config};
@@ -74,6 +83,154 @@ pub enum CiOpsCommand {
     /// Unified configurable plugin-backed ticket review listener
     #[command(subcommand)]
     Review(Box<ReviewCmd>),
+    /// Configurable Review-Fix, PR, ontology prep, and Integrator-handoff listener (AAF-02)
+    #[command(subcommand)]
+    ReviewFix(Box<ReviewFixCmd>),
+}
+
+#[derive(clap::Subcommand)]
+#[allow(clippy::large_enum_variant)]
+pub enum ReviewFixCmd {
+    /// Resolve effective review_fix listener configuration from central config and overrides
+    Resolve {
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
+        harness: Option<String>,
+        #[arg(long)]
+        placement: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long = "arg")]
+        args: Vec<String>,
+        #[arg(long)]
+        profile: Option<String>,
+        #[arg(long)]
+        preset: Option<String>,
+        #[arg(long)]
+        max_slots: Option<u32>,
+        #[arg(long)]
+        max_retries: Option<u32>,
+        #[arg(long)]
+        base_branch: Option<String>,
+    },
+    /// Execute one durable Review-Fix listener tick using real Git worktree, ledger, fixer, checks, and broker/handoff HTTP adapters
+    Tick {
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
+        harness: Option<String>,
+        #[arg(long)]
+        placement: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long = "arg")]
+        args: Vec<String>,
+        #[arg(long)]
+        profile: Option<String>,
+        #[arg(long)]
+        preset: Option<String>,
+        #[arg(long)]
+        max_slots: Option<u32>,
+        #[arg(long)]
+        max_retries: Option<u32>,
+        #[arg(long)]
+        base_branch: Option<String>,
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        repo_root: PathBuf,
+        #[arg(long)]
+        worktree_root: PathBuf,
+        #[arg(long)]
+        work_item: PathBuf,
+        #[arg(long)]
+        grants: PathBuf,
+        #[arg(long)]
+        enrollment: Option<PathBuf>,
+        #[arg(long)]
+        project: Option<String>,
+        #[arg(long)]
+        reviewer_pubkey: String,
+        #[arg(long)]
+        fixer_pubkey: String,
+        #[arg(long)]
+        key_file: Option<PathBuf>,
+        #[arg(long)]
+        broker_endpoint: Option<String>,
+        #[arg(long)]
+        handoff_endpoint: Option<String>,
+        #[arg(long)]
+        allow_loopback_http: bool,
+        #[arg(long)]
+        fixer_executable: Option<String>,
+        #[arg(long = "verify-cmd", allow_hyphen_values = true)]
+        verify_cmd: Vec<String>,
+        #[arg(long = "ontology-cmd", allow_hyphen_values = true)]
+        ontology_cmd: Vec<String>,
+        #[arg(long = "lean-drift-cmd", allow_hyphen_values = true)]
+        lean_drift_cmd: Vec<String>,
+        #[arg(long = "redact-env")]
+        redact_envs: Vec<String>,
+        #[arg(long, default_value_t = 300)]
+        timeout_seconds: u64,
+        #[arg(long)]
+        recover_abandoned: bool,
+    },
+    /// Classify ticket ownership for Review-Fix routing
+    Classify {
+        #[arg(long)]
+        input: PathBuf,
+    },
+    /// Verify a signed DSSE ReviewRecord verdict against distinct reviewer/fixer keys and full binding
+    VerifyVerdict {
+        #[arg(long)]
+        envelope: PathBuf,
+        #[arg(long)]
+        reviewer_pubkey: String,
+        #[arg(long)]
+        fixer_pubkey: String,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        repository: String,
+        #[arg(long)]
+        pr: u32,
+        #[arg(long)]
+        revision: i32,
+        #[arg(long)]
+        handoff_operation_id: String,
+        #[arg(long)]
+        task: String,
+        #[arg(long)]
+        head: String,
+    },
+    /// Verify a JSON grant list against the AAF-01 Section 3.3 Review-Fix ceiling
+    VerifyGrants {
+        #[arg(long)]
+        grants: PathBuf,
+    },
+    /// Read summary status from a private 0700 Review-Fix retry ledger directory
+    LedgerStatus {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
+        max_retries: Option<u32>,
+    },
 }
 
 #[derive(clap::Subcommand)]
@@ -1355,6 +1512,7 @@ impl CiOpsCommand {
                 }
             },
             Self::Review(cmd) => execute_review_cmd(cmd),
+            Self::ReviewFix(cmd) => execute_review_fix_cmd(cmd),
         }
     }
 }
@@ -1978,6 +2136,1288 @@ fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
                 "record_sha256": verified.record_sha256(),
                 "signer": verified.signer_key(),
                 "record": verified.record(),
+            }))
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrantEntryInput {
+    tree: String,
+    branch: String,
+    actions: Vec<String>,
+}
+
+struct DurableRetryLedgerStore(tixology_agentd::review_fix::RetryLedger);
+
+impl DurableRetryLedgerStore {
+    fn to_attempt_key(key: &RetryAttemptKey) -> tixology_agentd::review_fix::AttemptKey {
+        tixology_agentd::review_fix::AttemptKey {
+            task_id: key.task_id.clone(),
+            handoff_operation_id: key.handoff_operation_id.clone(),
+            artifact_head: key.artifact_head.clone(),
+            verdict_sha256: key.verdict_sha256.clone(),
+        }
+    }
+
+    fn map_bucket(bucket: RetryBucket) -> tixology_agentd::review_fix::AttemptBucket {
+        match bucket {
+            RetryBucket::Fix => tixology_agentd::review_fix::AttemptBucket::Fix,
+            RetryBucket::ApproveDelivery => {
+                tixology_agentd::review_fix::AttemptBucket::ApproveDelivery
+            }
+        }
+    }
+
+    fn map_reservation(res: tixology_agentd::review_fix::Reservation) -> RetryReservation {
+        match res {
+            tixology_agentd::review_fix::Reservation::Reserved { attempt } => {
+                RetryReservation::Reserved { attempt }
+            }
+            tixology_agentd::review_fix::Reservation::AlreadyCompleted { attempt, outcome } => {
+                RetryReservation::AlreadyCompleted {
+                    attempt,
+                    action: outcome.action,
+                }
+            }
+            tixology_agentd::review_fix::Reservation::InFlight { attempt } => {
+                RetryReservation::InFlight { attempt }
+            }
+            tixology_agentd::review_fix::Reservation::RetryCapExceeded {
+                attempts_used, ..
+            } => RetryReservation::RetryCapExceeded { attempts_used },
+        }
+    }
+}
+
+impl RetryStateStore for DurableRetryLedgerStore {
+    fn reserve(&self, key: &RetryAttemptKey, now_secs: u64) -> CiResult<RetryReservation> {
+        self.reserve_in_bucket(key, RetryBucket::Fix, now_secs)
+    }
+
+    fn reserve_in_bucket(
+        &self,
+        key: &RetryAttemptKey,
+        bucket: RetryBucket,
+        now_secs: u64,
+    ) -> CiResult<RetryReservation> {
+        let res = self
+            .0
+            .reserve_in_bucket(
+                &Self::to_attempt_key(key),
+                Self::map_bucket(bucket),
+                now_secs,
+            )
+            .map_err(|e| CiOpsError::new("ledger_error", e.to_string()))?;
+        Ok(Self::map_reservation(res))
+    }
+
+    fn release_in_flight(&self, key: &RetryAttemptKey, now_secs: u64) -> CiResult<()> {
+        self.0
+            .release_in_flight(&Self::to_attempt_key(key), now_secs)
+            .map_err(|e| CiOpsError::new("ledger_error", e.to_string()))
+    }
+
+    fn record_pushed_head(
+        &self,
+        key: &RetryAttemptKey,
+        pushed_head: &str,
+        now_secs: u64,
+    ) -> CiResult<()> {
+        self.0
+            .record_pushed_head(&Self::to_attempt_key(key), pushed_head, now_secs)
+            .map_err(|e| CiOpsError::new("ledger_error", e.to_string()))
+    }
+
+    fn pushed_head(&self, key: &RetryAttemptKey) -> Option<String> {
+        self.0
+            .pushed_head(&Self::to_attempt_key(key))
+            .ok()
+            .flatten()
+    }
+
+    fn complete(&self, key: &RetryAttemptKey, action: &str, now_secs: u64) -> CiResult<()> {
+        self.0
+            .complete(
+                &Self::to_attempt_key(key),
+                tixology_agentd::review_fix::RecordedOutcome {
+                    action: action.to_owned(),
+                    resulting_head: None,
+                    summary: action.to_owned(),
+                },
+                now_secs,
+            )
+            .map_err(|e| CiOpsError::new("ledger_error", e.to_string()))
+    }
+
+    fn record_failure(&self, key: &RetryAttemptKey, code: &str, now_secs: u64) -> CiResult<()> {
+        self.0
+            .record_failure(&Self::to_attempt_key(key), code, now_secs)
+            .map_err(|e| CiOpsError::new("ledger_error", e.to_string()))
+    }
+
+    fn attempts_used(&self, task_id: &str) -> u32 {
+        self.0
+            .attempts_used_in_bucket(task_id, tixology_agentd::review_fix::AttemptBucket::Fix)
+            .unwrap_or(0)
+    }
+}
+
+fn signed_json_http_call(
+    agent: &ureq::Agent,
+    base_url: &str,
+    method: &str,
+    route: &str,
+    body: Option<&Value>,
+    signer_secret: Option<&Zeroizing<String>>,
+) -> CiResult<Value> {
+    let url = format!("{}{route}", base_url.trim_end_matches('/'));
+    let body_bytes = match body {
+        Some(v) => serde_json::to_vec(v)?,
+        None => Vec::new(),
+    };
+    let auth_header = match signer_secret {
+        Some(secret) => {
+            let mut nonce_raw = [0u8; 16];
+            getrandom::fill(&mut nonce_raw)
+                .map_err(|_| CiOpsError::new("io_error", "failed to generate request nonce"))?;
+            let nonce = hex::encode(nonce_raw);
+            Some(
+                tixology_identity::sign(secret, &url, method, &body_bytes, now_unix_secs(), &nonce)
+                    .map_err(|_| CiOpsError::new("refused", "failed to sign HTTP request"))?,
+            )
+        }
+        None => None,
+    };
+    let mut resp = match method {
+        "GET" => {
+            let mut req = agent.get(&url);
+            if let Some(ref auth) = auth_header {
+                req = req.header("Authorization", auth);
+            }
+            req.call()
+                .map_err(|_| CiOpsError::retryable("disconnected", "HTTP GET request failed"))?
+        }
+        "POST" => {
+            let mut req = agent.post(&url).header("Content-Type", "application/json");
+            if let Some(ref auth) = auth_header {
+                req = req.header("Authorization", auth);
+            }
+            req.send(&body_bytes)
+                .map_err(|_| CiOpsError::retryable("disconnected", "HTTP POST request failed"))?
+        }
+        _ => {
+            return Err(CiOpsError::new(
+                "invalid_input",
+                "unsupported HTTP method for review-fix adapter",
+            ));
+        }
+    };
+    let status = resp.status().as_u16();
+    let raw = resp
+        .body_mut()
+        .with_config()
+        .limit(2 * 1024 * 1024)
+        .read_to_vec()
+        .map_err(|_| CiOpsError::retryable("disconnected", "failed reading HTTP response"))?;
+    if (200..300).contains(&status) {
+        return serde_json::from_slice(&raw).map_err(|_| {
+            CiOpsError::new("invalid_json", "adapter endpoint returned invalid JSON")
+        });
+    }
+    let code = if (500..=599).contains(&status) {
+        "disconnected"
+    } else {
+        "http_error"
+    };
+    let msg = format!("{method} {route} returned HTTP {status}");
+    if (500..=599).contains(&status) {
+        Err(CiOpsError::retryable(code, msg))
+    } else {
+        Err(CiOpsError::new(code, msg))
+    }
+}
+
+/// Honest HTTP/JSON adapter for the cross-wave `AAF-05` push/PR broker.
+/// Intentionally exposes NO merge or tag-push method.
+/// Delivers real verified `git bundle` bytes and never follows redirects.
+struct HttpPrBrokerClient {
+    agent: ureq::Agent,
+    endpoint: Option<String>,
+    repository: String,
+    signer_secret: Option<Zeroizing<String>>,
+}
+
+impl HttpPrBrokerClient {
+    fn new(
+        endpoint: Option<String>,
+        repository: String,
+        allow_loopback_http: bool,
+        signer_secret: Option<Zeroizing<String>>,
+    ) -> CiResult<Self> {
+        let validated = match endpoint {
+            Some(ep) => {
+                let parsed = parse_broker_endpoint_url(&ep, allow_loopback_http)?;
+                match parsed {
+                    Some(url) => Some(url.as_str().trim_end_matches('/').to_owned()),
+                    None => {
+                        return Err(CiOpsError::new(
+                            "broker_unconfigured",
+                            "unix:// broker transport is not yet implemented in this HTTP adapter (planned for AAF-05)",
+                        ));
+                    }
+                }
+            }
+            None => None,
+        };
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(30)))
+                .max_redirects(0)
+                .http_status_as_error(false)
+                .build(),
+        );
+        Ok(Self {
+            agent,
+            endpoint: validated,
+            repository,
+            signer_secret,
+        })
+    }
+
+    fn require_endpoint(&self) -> CiResult<&str> {
+        self.endpoint.as_deref().ok_or_else(|| {
+            CiOpsError::new(
+                "broker_unconfigured",
+                "AAF-05 push/PR broker endpoint is not configured",
+            )
+        })
+    }
+
+    fn require_signer(&self) -> CiResult<&Zeroizing<String>> {
+        self.signer_secret.as_ref().ok_or_else(|| {
+            CiOpsError::new(
+                "invalid_config",
+                "review-fix HTTP broker calls require --key-file authentication",
+            )
+        })
+    }
+
+    fn create_verified_bundle(
+        wt: &tixology_ci_ops::review_fix::WorktreeHandle,
+        head: &str,
+    ) -> CiResult<Vec<u8>> {
+        use std::io::Read as _;
+        let tmp_dir = tempfile::tempdir()?;
+        let bundle_path = tmp_dir.path().join("fix.bundle");
+        let bundle_str = bundle_path
+            .to_str()
+            .ok_or_else(|| CiOpsError::new("invalid_input", "bundle path not valid UTF-8"))?;
+        let mut env = BTreeMap::new();
+        for key in ["PATH", "HOME", "USER", "LANG", "TMPDIR"] {
+            if let Ok(v) = std::env::var(key) {
+                env.insert(key.to_owned(), v);
+            }
+        }
+        env.insert("GIT_CONFIG_NOSYSTEM".into(), "1".into());
+        env.insert("GIT_CONFIG_GLOBAL".into(), "/dev/null".into());
+
+        // SF5: Ensure the preserved `rf/*` branch points at the exact verified `head`
+        // (even if the fixer committed on detached HEAD or switched branches).
+        let target_ref = if let Some(ref created_branch) = wt.created_branch {
+            if !created_branch.starts_with("rf/") {
+                return Err(CiOpsError::new(
+                    "invalid_input",
+                    "created worktree branch must be scoped to rf/",
+                ));
+            }
+            let full_ref = format!("refs/heads/{created_branch}");
+            let cur = run_with_deadline(
+                "git",
+                &["rev-parse".into(), "--verify".into(), full_ref.clone()],
+                &ProcessOptions {
+                    cwd: Some(&wt.path),
+                    env: Some(&env),
+                    clear_env: true,
+                    stdin: None,
+                    timeout: Duration::from_secs(15),
+                    cancel_grace: Duration::from_secs(5),
+                    max_output_bytes: 16 * 1024,
+                },
+                None,
+            )?;
+            let cur_sha = String::from_utf8_lossy(&cur.stdout).trim().to_owned();
+            if cur.status != 0 || cur_sha != head {
+                let upd = run_with_deadline(
+                    "git",
+                    &[
+                        "branch".into(),
+                        "-f".into(),
+                        created_branch.clone(),
+                        head.to_owned(),
+                    ],
+                    &ProcessOptions {
+                        cwd: Some(&wt.path),
+                        env: Some(&env),
+                        clear_env: true,
+                        stdin: None,
+                        timeout: Duration::from_secs(15),
+                        cancel_grace: Duration::from_secs(5),
+                        max_output_bytes: 16 * 1024,
+                    },
+                    None,
+                )?;
+                if upd.status != 0 {
+                    return Err(CiOpsError::new(
+                        "git_failed",
+                        format!("failed to update '{created_branch}' to verified HEAD {head}"),
+                    ));
+                }
+            }
+            full_ref
+        } else {
+            "HEAD".to_owned()
+        };
+
+        // SF3: prefer incremental bundle <initial>..<head>; if rewritten (amend/rebase),
+        // bundle from git merge-base <initial> <head> so the bundle stays small even on
+        // large repos; fall back to full HEAD only if there is no common ancestor.
+        let mut args = vec!["bundle".into(), "create".into(), bundle_str.to_owned()];
+        let is_ancestor = run_with_deadline(
+            "git",
+            &[
+                "merge-base".into(),
+                "--is-ancestor".into(),
+                wt.initial_head.clone(),
+                head.to_owned(),
+            ],
+            &ProcessOptions {
+                cwd: Some(&wt.path),
+                env: Some(&env),
+                clear_env: true,
+                stdin: None,
+                timeout: Duration::from_secs(30),
+                cancel_grace: Duration::from_secs(5),
+                max_output_bytes: 16 * 1024,
+            },
+            None,
+        )
+        .ok()
+        .is_some_and(|o| o.status == 0 && wt.initial_head != head);
+        if is_ancestor {
+            args.push(format!("{}..{target_ref}", wt.initial_head));
+        } else {
+            let merge_base = run_with_deadline(
+                "git",
+                &[
+                    "merge-base".into(),
+                    wt.initial_head.clone(),
+                    head.to_owned(),
+                ],
+                &ProcessOptions {
+                    cwd: Some(&wt.path),
+                    env: Some(&env),
+                    clear_env: true,
+                    stdin: None,
+                    timeout: Duration::from_secs(30),
+                    cancel_grace: Duration::from_secs(5),
+                    max_output_bytes: 16 * 1024,
+                },
+                None,
+            )
+            .ok()
+            .and_then(|o| {
+                let s = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+                (o.status == 0 && !s.is_empty() && s != head).then_some(s)
+            });
+            if let Some(mb) = merge_base {
+                args.push(format!("{mb}..{target_ref}"));
+            } else {
+                args.push(target_ref);
+            }
+        }
+        let create_out = run_with_deadline(
+            "git",
+            &args,
+            &ProcessOptions {
+                cwd: Some(&wt.path),
+                env: Some(&env),
+                clear_env: true,
+                stdin: None,
+                timeout: Duration::from_secs(60),
+                cancel_grace: Duration::from_secs(5),
+                max_output_bytes: 64 * 1024,
+            },
+            None,
+        )?;
+        if create_out.status != 0
+            || create_out.timed_out
+            || create_out.cancelled
+            || create_out.truncated
+        {
+            return Err(CiOpsError::new(
+                "git_failed",
+                format!("git bundle create failed (status {})", create_out.status),
+            ));
+        }
+        let verify_out = run_with_deadline(
+            "git",
+            &["bundle".into(), "verify".into(), bundle_str.to_owned()],
+            &ProcessOptions {
+                cwd: Some(&wt.path),
+                env: Some(&env),
+                clear_env: true,
+                stdin: None,
+                timeout: Duration::from_secs(30),
+                cancel_grace: Duration::from_secs(5),
+                max_output_bytes: 64 * 1024,
+            },
+            None,
+        )?;
+        if verify_out.status != 0 || verify_out.timed_out || verify_out.cancelled {
+            return Err(CiOpsError::new(
+                "git_failed",
+                format!("git bundle verify failed (status {})", verify_out.status),
+            ));
+        }
+        let mut bytes = Vec::new();
+        File::open(&bundle_path)?
+            .take(16 * 1024 * 1024 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > 16 * 1024 * 1024 {
+            return Err(CiOpsError::new(
+                "invalid_input",
+                "git bundle exceeds 16 MiB transport limit",
+            ));
+        }
+        Ok(bytes)
+    }
+}
+
+impl PrBrokerClient for HttpPrBrokerClient {
+    fn ensure_configured(&self) -> CiResult<()> {
+        let _ = self.require_endpoint()?;
+        let _ = self.require_signer()?;
+        Ok(())
+    }
+
+    fn push_branch(
+        &self,
+        wt: &tixology_ci_ops::review_fix::WorktreeHandle,
+        branch: &str,
+        head: &str,
+    ) -> CiResult<()> {
+        use base64::Engine as _;
+        let ep = self.require_endpoint()?;
+        let signer = self.require_signer()?;
+        let bundle_bytes = Self::create_verified_bundle(wt, head)?;
+        let bundle_sha256 = sha256_hex(&bundle_bytes);
+        let bundle_base64 = base64::engine::general_purpose::STANDARD.encode(&bundle_bytes);
+        let val = signed_json_http_call(
+            &self.agent,
+            ep,
+            "POST",
+            "/v1/push",
+            Some(&json!({
+                "repository": self.repository,
+                "branch": branch,
+                "expected_old_head": wt.initial_head,
+                "head": head,
+                "bundle_base64": bundle_base64,
+                "bundle_sha256": bundle_sha256,
+            })),
+            Some(signer),
+        )?;
+        let confirmed = val
+            .get("confirmed")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+            || val
+                .get("object_stored")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+        let resp_head = val.get("head").and_then(Value::as_str);
+        if !confirmed || resp_head != Some(head) {
+            return Err(CiOpsError::new(
+                "push_unconfirmed",
+                "broker did not confirm durable storage of expected head commit",
+            ));
+        }
+        Ok(())
+    }
+
+    fn upsert_pr(
+        &self,
+        item: &ReviewFixWorkItem,
+        branch: &str,
+        head: &str,
+        title: &str,
+        body: &str,
+    ) -> CiResult<PrUpsertResult> {
+        let ep = self.require_endpoint()?;
+        let signer = self.require_signer()?;
+        let val = signed_json_http_call(
+            &self.agent,
+            ep,
+            "POST",
+            "/v1/pulls/upsert",
+            Some(&json!({
+                "task_id": item.snapshot.task_id,
+                "repository": item.repository,
+                "branch": branch,
+                "head": head,
+                "title": title,
+                "body": body,
+                "pr_number": item.pr_number,
+            })),
+            Some(signer),
+        )?;
+        serde_json::from_value(val)
+            .map_err(|_| CiOpsError::new("invalid_json", "invalid PrUpsertResult from broker"))
+    }
+
+    fn check_required_ci(&self, pr_number: u32, head: &str) -> CiResult<CiStatusReport> {
+        let ep = self.require_endpoint()?;
+        let signer = self.require_signer()?;
+        let route = format!("/v1/pulls/{pr_number}/ci?head={head}");
+        let val = signed_json_http_call(&self.agent, ep, "GET", &route, None, Some(signer))?;
+        let report: CiStatusReport = serde_json::from_value(val)
+            .map_err(|_| CiOpsError::new("invalid_json", "invalid CiStatusReport from broker"))?;
+        if matches!(report.state, CiCheckState::Passed) && report.required_checks.is_empty() {
+            return Err(CiOpsError::new(
+                "invalid_json",
+                "broker reported passed CI with empty required_checks",
+            ));
+        }
+        Ok(report)
+    }
+}
+
+/// Honest HTTP/JSON adapter for the cross-wave `AAF-03` review-handoff service.
+/// Never follows redirects.
+struct HttpReviewHandoffClient {
+    agent: ureq::Agent,
+    endpoint: Option<String>,
+    signer_secret: Option<Zeroizing<String>>,
+}
+
+impl HttpReviewHandoffClient {
+    fn new(
+        endpoint: Option<String>,
+        allow_loopback_http: bool,
+        signer_secret: Option<Zeroizing<String>>,
+    ) -> CiResult<Self> {
+        let validated = match endpoint {
+            Some(ep) => {
+                let parsed = parse_broker_endpoint_url(&ep, allow_loopback_http)?;
+                match parsed {
+                    Some(url) => Some(url.as_str().trim_end_matches('/').to_owned()),
+                    None => {
+                        return Err(CiOpsError::new(
+                            "handoff_unconfigured",
+                            "unix:// handoff transport is not yet implemented in this HTTP adapter (planned for AAF-03)",
+                        ));
+                    }
+                }
+            }
+            None => None,
+        };
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(30)))
+                .max_redirects(0)
+                .http_status_as_error(false)
+                .build(),
+        );
+        Ok(Self {
+            agent,
+            endpoint: validated,
+            signer_secret,
+        })
+    }
+
+    fn require_endpoint(&self) -> CiResult<&str> {
+        self.endpoint.as_deref().ok_or_else(|| {
+            CiOpsError::new(
+                "handoff_unconfigured",
+                "AAF-03 review handoff endpoint is not configured",
+            )
+        })
+    }
+
+    fn require_signer(&self) -> CiResult<&Zeroizing<String>> {
+        self.signer_secret.as_ref().ok_or_else(|| {
+            CiOpsError::new(
+                "invalid_config",
+                "review-fix HTTP handoff calls require --key-file authentication",
+            )
+        })
+    }
+}
+
+impl ReviewHandoffClient for HttpReviewHandoffClient {
+    fn ensure_configured(&self) -> CiResult<()> {
+        let _ = self.require_endpoint()?;
+        let _ = self.require_signer()?;
+        Ok(())
+    }
+
+    fn resubmit_for_review(
+        &self,
+        task_id: &str,
+        handoff_operation_id: &str,
+        new_head: &str,
+        evidence: &str,
+    ) -> CiResult<String> {
+        let ep = self.require_endpoint()?;
+        let signer = self.require_signer()?;
+        let val = signed_json_http_call(
+            &self.agent,
+            ep,
+            "POST",
+            "/v1/review-handoff/resubmit",
+            Some(&json!({
+                "task_id": task_id,
+                "handoff_operation_id": handoff_operation_id,
+                "new_head": new_head,
+                "evidence": evidence,
+            })),
+            Some(signer),
+        )?;
+        val.get("resubmit_operation_id")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| {
+                CiOpsError::new(
+                    "invalid_json",
+                    "handoff response missing resubmit_operation_id",
+                )
+            })
+    }
+
+    fn record_escalation(
+        &self,
+        task_id: &str,
+        reason: EscalationReason,
+        redacted_detail: &str,
+    ) -> CiResult<()> {
+        let ep = self.require_endpoint()?;
+        let signer = self.require_signer()?;
+        let _ = signed_json_http_call(
+            &self.agent,
+            ep,
+            "POST",
+            "/v1/review-handoff/escalate",
+            Some(&json!({
+                "task_id": task_id,
+                "reason": reason,
+                "detail": redacted_detail,
+            })),
+            Some(signer),
+        )?;
+        Ok(())
+    }
+}
+
+type GrantTupleList = Vec<(String, String, Vec<String>)>;
+
+fn load_and_validate_review_fix_grants(path: &Path) -> Result<GrantTupleList, (u8, String)> {
+    let bytes = read_bounded_file(path, 64 * 1024, "grants JSON")?;
+    let typed: Vec<tixology_agentd::review_fix::TreeGrant> =
+        serde_json::from_slice(&bytes).map_err(|_| (2, "invalid grants JSON".to_owned()))?;
+    tixology_agentd::review_fix::validate_review_fix_grants(&typed)
+        .map_err(|e| (2, e.to_string()))?;
+    let entries: Vec<GrantEntryInput> =
+        serde_json::from_slice(&bytes).map_err(|_| (2, "invalid grants JSON".to_owned()))?;
+    Ok(entries
+        .into_iter()
+        .map(|g| (g.tree, g.branch, g.actions))
+        .collect())
+}
+
+fn resolve_review_fix_max_retries_from_config(
+    config: Option<&Path>,
+    overlay: Option<&Path>,
+    no_overlay: bool,
+    explicit: Option<u32>,
+) -> Result<u32, (u8, String)> {
+    if let Some(m) = explicit {
+        return Ok(m);
+    }
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let loaded =
+        load_workspace_config(&cwd, config, overlay, !no_overlay, &CliOverrides::default())
+            .map_err(|e| (2, e.to_string()))?;
+    Ok(loaded
+        .config
+        .listeners
+        .review_fix
+        .as_ref()
+        .map_or(3, |rf| rf.max_retries))
+}
+
+struct OverrideExecutableHarness {
+    manifest: tixology_plugin_sdk::PluginManifest,
+    mapping: tixology_plugin_sdk::HarnessEventMapping,
+    executable: String,
+    args: Vec<String>,
+}
+
+impl TixPlugin for OverrideExecutableHarness {
+    fn manifest(&self) -> &tixology_plugin_sdk::PluginManifest {
+        &self.manifest
+    }
+
+    fn validate_config(
+        &self,
+        _config: &PluginConfig,
+    ) -> Result<(), tixology_plugin_sdk::PluginError> {
+        Ok(())
+    }
+
+    fn preflight(
+        &self,
+        ctx: &PreflightContext,
+    ) -> Result<tixology_plugin_sdk::PreflightReport, tixology_plugin_sdk::PluginError> {
+        Ok(tixology_plugin_sdk::PreflightReport {
+            plugin_id: self.manifest.id.clone(),
+            ready: true,
+            revision: ctx.expected_revision,
+            checks: Vec::new(),
+        })
+    }
+
+    fn health(&self) -> tixology_plugin_sdk::HealthStatus {
+        tixology_plugin_sdk::HealthStatus {
+            state: tixology_plugin_sdk::HealthState::Healthy,
+            message: "override executable ready".into(),
+            active_handles: 0,
+            revision: 1,
+        }
+    }
+
+    fn shutdown(&mut self) -> Result<(), tixology_plugin_sdk::PluginError> {
+        Ok(())
+    }
+}
+
+impl tixology_plugin_sdk::HarnessPlugin for OverrideExecutableHarness {
+    fn event_mapping(&self) -> &tixology_plugin_sdk::HarnessEventMapping {
+        &self.mapping
+    }
+
+    fn render_hook_config(
+        &self,
+        _config: &PluginConfig,
+    ) -> Result<tixology_plugin_sdk::HookBundle, tixology_plugin_sdk::PluginError> {
+        Ok(tixology_plugin_sdk::HookBundle {
+            format: "json".into(),
+            files: BTreeMap::new(),
+            digest_sha256: "0".repeat(64),
+        })
+    }
+
+    fn launch_command(
+        &self,
+        spec: &tixology_plugin_sdk::TurnLaunchSpec,
+    ) -> Result<tixology_plugin_sdk::LaunchPlan, tixology_plugin_sdk::PluginError> {
+        Ok(tixology_plugin_sdk::LaunchPlan {
+            delivery_id: spec.delivery_id.clone(),
+            executable: self.executable.clone(),
+            args: self.args.clone(),
+            env_refs: BTreeMap::new(),
+            replayed: false,
+            digest_sha256: sha256_hex(spec.delivery_id.as_bytes()),
+        })
+    }
+}
+
+fn build_harness_for_review_fix(
+    central: &tixology_config_core::model::CentralConfig,
+    resolved: &tixology_ci_ops::review_fix::ResolvedReviewFixConfig,
+    profile: Option<&str>,
+    preset: Option<&str>,
+    timeout_seconds: u32,
+) -> Result<(HarnessAdapter<SystemHarnessBackend>, PreflightContext), (u8, String)> {
+    let kind = HarnessKind::parse(&resolved.harness).map_err(|e| (2, e.to_string()))?;
+    let mut harness_cfg = tixology_plugin_harness::resolve_harness_config(
+        central,
+        Some(kind.as_str()),
+        profile,
+        preset,
+        None,
+    )
+    .map_err(|e| (2, e.to_string()))?;
+    harness_cfg.model = resolved.model.clone();
+    harness_cfg.args = resolved.args.clone();
+    harness_cfg.placement = resolved.placement.clone();
+    harness_cfg.timeout_seconds = timeout_seconds.max(1);
+    let manifest = tixology_plugin_harness::manifest(kind);
+    let plugin_cfg = harness_cfg.to_plugin_config(1, manifest.permissions.clone());
+    let mut available_secrets = BTreeSet::new();
+    for v in plugin_cfg.secret_refs.values() {
+        available_secrets.insert(v.clone());
+    }
+    let preflight_ctx = PreflightContext {
+        plugin_id: manifest.id,
+        platform: current_platform(),
+        expected_revision: 1,
+        available_secrets,
+        granted_permissions: manifest.permissions,
+        config: plugin_cfg,
+    };
+    let adapter = HarnessAdapter::new(kind, harness_cfg, SystemHarnessBackend::default(), None)
+        .map_err(|e| (2, e.to_string()))?;
+    Ok((adapter, preflight_ctx))
+}
+
+fn execute_review_fix_cmd(cmd: &ReviewFixCmd) -> Result<(), (u8, String)> {
+    match cmd {
+        ReviewFixCmd::Resolve {
+            config,
+            overlay,
+            no_overlay,
+            harness,
+            placement,
+            model,
+            args,
+            profile,
+            preset,
+            max_slots,
+            max_retries,
+            base_branch,
+        } => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let loaded = load_workspace_config(
+                &cwd,
+                config.as_deref(),
+                overlay.as_deref(),
+                !*no_overlay,
+                &CliOverrides::default(),
+            )
+            .map_err(|e| (2, e.to_string()))?;
+            let overrides = ReviewFixConfigOverrides {
+                harness: harness.clone(),
+                placement: placement.clone(),
+                model: model.clone(),
+                args: if args.is_empty() {
+                    None
+                } else {
+                    Some(args.clone())
+                },
+                profile: profile.clone(),
+                preset: preset.clone(),
+                max_slots: *max_slots,
+                max_retries: *max_retries,
+                base_branch: base_branch.clone(),
+            };
+            let resolved =
+                resolve_review_fix_listener_config(&loaded.config, &overrides).map_err(map_err)?;
+            let kind = HarnessKind::parse(&resolved.harness).map_err(|e| (2, e.to_string()))?;
+            let manifest = tixology_plugin_harness::manifest(kind);
+            print_json(&json!({
+                "ok": true,
+                "listener": resolved,
+                "plugin": {
+                    "id": manifest.id,
+                    "kind": manifest.kind,
+                    "version": manifest.version,
+                }
+            }))
+        }
+        ReviewFixCmd::Tick {
+            config,
+            overlay,
+            no_overlay,
+            harness,
+            placement,
+            model,
+            args,
+            profile,
+            preset,
+            max_slots,
+            max_retries,
+            base_branch,
+            state_dir,
+            repo_root,
+            worktree_root,
+            work_item,
+            grants,
+            enrollment,
+            project,
+            reviewer_pubkey,
+            fixer_pubkey,
+            key_file,
+            broker_endpoint,
+            handoff_endpoint,
+            allow_loopback_http,
+            fixer_executable,
+            verify_cmd,
+            ontology_cmd,
+            lean_drift_cmd,
+            redact_envs,
+            timeout_seconds,
+            recover_abandoned,
+        } => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let loaded = load_workspace_config(
+                &cwd,
+                config.as_deref(),
+                overlay.as_deref(),
+                !*no_overlay,
+                &CliOverrides::default(),
+            )
+            .map_err(|e| (2, e.to_string()))?;
+            let overrides = ReviewFixConfigOverrides {
+                harness: harness.clone(),
+                placement: placement.clone(),
+                model: model.clone(),
+                args: if args.is_empty() {
+                    None
+                } else {
+                    Some(args.clone())
+                },
+                profile: profile.clone(),
+                preset: preset.clone(),
+                max_slots: *max_slots,
+                max_retries: *max_retries,
+                base_branch: base_branch.clone(),
+            };
+            let resolved =
+                resolve_review_fix_listener_config(&loaded.config, &overrides).map_err(map_err)?;
+            let grant_tuples = load_and_validate_review_fix_grants(grants)?;
+
+            // NB3: require --key-file and derive canonical BIP-340 pubkey before any work.
+            let key_path = key_file.as_ref().ok_or_else(|| {
+                (
+                    2,
+                    "invalid_config: review-fix tick requires --key-file to authenticate signer identity"
+                        .to_owned(),
+                )
+            })?;
+            let signer_secret = read_private_key_hex(key_path)?;
+            let derived_fixer_hex =
+                tixology_identity::public_key(&signer_secret).map_err(|_| {
+                    (
+                        2,
+                        "invalid_pubkey: failed to derive pubkey from --key-file".to_owned(),
+                    )
+                })?;
+            let derived_fixer_bytes =
+                tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                    &derived_fixer_hex,
+                )
+                .map_err(|_| {
+                    (
+                        2,
+                        "invalid_pubkey: derived signer pubkey is invalid".to_owned(),
+                    )
+                })?;
+            let arg_fixer_bytes =
+                tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(fixer_pubkey)
+                    .map_err(|_| (2, "invalid_pubkey: --fixer-pubkey is invalid".to_owned()))?;
+            if derived_fixer_bytes != arg_fixer_bytes {
+                return Err((
+                    2,
+                    "signer_key_mismatch: --key-file public key does not match --fixer-pubkey"
+                        .to_owned(),
+                ));
+            }
+            let arg_reviewer_bytes =
+                tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                    reviewer_pubkey,
+                )
+                .map_err(|_| (2, "invalid_pubkey: --reviewer-pubkey is invalid".to_owned()))?;
+
+            let mut effective_max_retries = resolved.max_retries;
+            let mut enrollment_project = None;
+            if let Some(enroll_path) = enrollment {
+                let raw = read_bounded_file(enroll_path, 64 * 1024, "enrollment JSON")?;
+                let enr: tixology_agentd::review_fix::ReviewFixEnrollment =
+                    serde_json::from_slice(&raw)
+                        .map_err(|_| (2, "invalid ReviewFixEnrollment JSON".to_owned()))?;
+                enr.validate().map_err(|e| (2, e.to_string()))?;
+                let enr_fixer_bytes =
+                    tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                        &enr.fixer_npub,
+                    )
+                    .map_err(|_| {
+                        (
+                            2,
+                            "enrollment_mismatch: invalid enrollment fixer_npub".to_owned(),
+                        )
+                    })?;
+                let enr_reviewer_bytes =
+                    tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                        &enr.reviewer_npub,
+                    )
+                    .map_err(|_| {
+                        (
+                            2,
+                            "enrollment_mismatch: invalid enrollment reviewer_npub".to_owned(),
+                        )
+                    })?;
+                let enr_integrator_bytes =
+                    tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                        &enr.integrator_npub,
+                    )
+                    .map_err(|_| {
+                        (
+                            2,
+                            "enrollment_mismatch: invalid enrollment integrator_npub".to_owned(),
+                        )
+                    })?;
+                if enr_fixer_bytes != derived_fixer_bytes {
+                    return Err((
+                        2,
+                        "enrollment_mismatch: --key-file does not match enrollment fixer_npub"
+                            .to_owned(),
+                    ));
+                }
+                if enr_reviewer_bytes != arg_reviewer_bytes {
+                    return Err((
+                        2,
+                        "enrollment_mismatch: --reviewer-pubkey does not match enrollment reviewer_npub"
+                            .to_owned(),
+                    ));
+                }
+                if enr_integrator_bytes == derived_fixer_bytes {
+                    return Err((
+                        2,
+                        "forbidden_self_merge: enrollment integrator_npub matches fixer key"
+                            .to_owned(),
+                    ));
+                }
+                if let Some(explicit_proj) = project
+                    && explicit_proj != &enr.project
+                {
+                    return Err((
+                        2,
+                        "enrollment_mismatch: --project does not match enrollment project"
+                            .to_owned(),
+                    ));
+                }
+                effective_max_retries = effective_max_retries.min(enr.max_retries);
+                enrollment_project = Some(enr.project);
+            }
+            let effective_project = project.clone().or(enrollment_project).ok_or_else(|| {
+                (
+                    2,
+                    "review-fix tick requires --project or --enrollment".to_owned(),
+                )
+            })?;
+            let item_bytes = read_bounded_file(work_item, 256 * 1024, "work item JSON")?;
+            let item: ReviewFixWorkItem = serde_json::from_slice(&item_bytes)
+                .map_err(|_| (2, "invalid ReviewFixWorkItem JSON".to_owned()))?;
+            let redaction_literals = resolve_redaction_env_literals(redact_envs)?;
+            let timeout = Duration::from_secs((*timeout_seconds).max(1));
+
+            let effective_broker = broker_endpoint.clone().or(resolved.broker_endpoint.clone());
+            let broker = HttpPrBrokerClient::new(
+                effective_broker,
+                item.repository.clone(),
+                *allow_loopback_http,
+                Some(signer_secret.clone()),
+            )
+            .map_err(map_err)?;
+            let handoff = HttpReviewHandoffClient::new(
+                handoff_endpoint.clone(),
+                *allow_loopback_http,
+                Some(signer_secret),
+            )
+            .map_err(map_err)?;
+
+            // NS2: install real OS signal cancellation guard (SIGINT/SIGTERM/SIGHUP).
+            let _sig_guard = SignalCancelGuard::install();
+            let verifier = CommandVerificationRunner {
+                command: if verify_cmd.is_empty() {
+                    None
+                } else {
+                    Some(verify_cmd.clone())
+                },
+                timeout,
+                redaction_literals: redaction_literals.clone(),
+                cancel_check: Some(SignalCancelGuard::is_cancelled),
+            };
+            let ontology = CommandOntologyReconciler {
+                ontology_command: if ontology_cmd.is_empty() {
+                    None
+                } else {
+                    Some(ontology_cmd.clone())
+                },
+                lean_drift_command: if lean_drift_cmd.is_empty() {
+                    None
+                } else {
+                    Some(lean_drift_cmd.clone())
+                },
+                timeout,
+                redaction_literals: redaction_literals.clone(),
+                cancel_check: Some(SignalCancelGuard::is_cancelled),
+            };
+
+            // NS9 + NB4: fail closed before opening ledger / launching harness / reserving retries.
+            broker.ensure_configured().map_err(map_err)?;
+            handoff.ensure_configured().map_err(map_err)?;
+            verifier.ensure_configured().map_err(map_err)?;
+            ontology.ensure_configured().map_err(map_err)?;
+
+            let ledger =
+                tixology_agentd::review_fix::RetryLedger::open(state_dir, effective_max_retries)
+                    .map_err(|e| (2, e.to_string()))?;
+            if *recover_abandoned {
+                let now = u64::try_from(now_unix_secs()).unwrap_or(0);
+                let _ = ledger
+                    .recover_abandoned(now)
+                    .map_err(|e| (2, e.to_string()))?;
+            }
+            let retry_store = DurableRetryLedgerStore(ledger);
+            let (adapter, preflight_ctx) = build_harness_for_review_fix(
+                &loaded.config,
+                &resolved,
+                profile.as_deref(),
+                preset.as_deref(),
+                timeout.as_secs().min(u32::MAX as u64) as u32,
+            )?;
+            let override_harness = fixer_executable
+                .as_ref()
+                .map(|exe| OverrideExecutableHarness {
+                    manifest: adapter.manifest().clone(),
+                    mapping: tixology_plugin_sdk::HarnessPlugin::event_mapping(&adapter).clone(),
+                    executable: exe.clone(),
+                    args: resolved.args.clone(),
+                });
+            let active_harness: &dyn tixology_plugin_sdk::HarnessPlugin = match override_harness {
+                Some(ref h) => h,
+                None => {
+                    adapter
+                        .preflight(&preflight_ctx)
+                        .map_err(|e| (2, format!("harness preflight failed: {}", e.message)))?;
+                    &adapter
+                }
+            };
+            let wt_mgr = LocalGitWorktreeManager::with_base_branch(
+                repo_root.clone(),
+                worktree_root.clone(),
+                &resolved.base_branch,
+            )
+            .map_err(map_err)?;
+            let fixer = ProcessFixExecutor {
+                executable_override: fixer_executable.clone(),
+                timeout,
+                redaction_literals: redaction_literals.clone(),
+                extra_env: BTreeMap::new(),
+            };
+            let ctx = ReviewFixContext {
+                project: effective_project,
+                model: resolved.model,
+                args: resolved.args,
+                fixer_pubkey: derived_fixer_hex,
+                reviewer_pubkey: reviewer_pubkey.clone(),
+                fixer_signer_ref: resolved.signer_ref,
+                reviewer_signer_ref: loaded.config.listeners.review.signer_ref,
+                integrator_signer_ref: tixology_ci_ops::review_fix::INTEGRATOR_ROLE_SIGNER_REF
+                    .to_owned(),
+                base_branch: resolved.base_branch,
+                max_retries: effective_max_retries,
+                redaction_literals,
+            };
+            let outcome: ReviewFixOutcome = run_review_fix_tick(
+                &ctx,
+                active_harness,
+                &grant_tuples,
+                &item,
+                &wt_mgr,
+                &fixer,
+                &ontology,
+                &verifier,
+                &broker,
+                &handoff,
+                &retry_store,
+                &mut SignalCancelGuard::is_cancelled,
+            )
+            .map_err(map_err)?;
+            print_json(&json!({
+                "ok": true,
+                "outcome": outcome,
+            }))
+        }
+        ReviewFixCmd::Classify { input } => {
+            let bytes = read_bounded_file(input, 64 * 1024, "ticket snapshot")?;
+            let snapshot: TicketSnapshot = serde_json::from_slice(&bytes)
+                .map_err(|_| (2, "invalid TicketSnapshot JSON".to_owned()))?;
+            let ownership = classify_ticket_ownership(&snapshot);
+            print_json(&json!({
+                "ok": true,
+                "task_id": snapshot.task_id,
+                "result": ownership,
+            }))
+        }
+        ReviewFixCmd::VerifyVerdict {
+            envelope,
+            reviewer_pubkey,
+            fixer_pubkey,
+            project,
+            repository,
+            pr,
+            revision,
+            handoff_operation_id,
+            task,
+            head,
+        } => {
+            let bytes = read_bounded_file(envelope, 128 * 1024, "ReviewRecord envelope")?;
+            let binding = ExpectedVerdictBinding {
+                project,
+                repository,
+                pr: *pr,
+                revision: *revision,
+                handoff_operation_id,
+                task_id: task,
+                head,
+            };
+            let verified = verify_consumed_verdict(&bytes, reviewer_pubkey, fixer_pubkey, &binding)
+                .map_err(map_err)?;
+            print_json(&json!({
+                "ok": true,
+                "record_sha256": verified.record_sha256,
+                "signer": verified.signer_pubkey,
+                "verdict": verified.record.verdict,
+                "project": verified.record.project,
+                "repository": verified.record.repository,
+                "pr": verified.record.pr,
+                "revision": verified.record.revision,
+                "request_id": verified.record.request_id,
+                "ticket": verified.record.ticket,
+                "head": verified.record.head,
+            }))
+        }
+        ReviewFixCmd::VerifyGrants { grants } => {
+            let tuples = load_and_validate_review_fix_grants(grants)?;
+            print_json(&json!({
+                "ok": true,
+                "count": tuples.len(),
+            }))
+        }
+        ReviewFixCmd::LedgerStatus {
+            state_dir,
+            config,
+            overlay,
+            no_overlay,
+            max_retries,
+        } => {
+            let effective_retries = resolve_review_fix_max_retries_from_config(
+                config.as_deref(),
+                overlay.as_deref(),
+                *no_overlay,
+                *max_retries,
+            )?;
+            let ledger =
+                tixology_agentd::review_fix::RetryLedger::open(state_dir, effective_retries)
+                    .map_err(|e| (2, e.to_string()))?;
+            let summary = ledger.summary().map_err(|e| (2, e.to_string()))?;
+            print_json(&json!({
+                "ok": true,
+                "summary": summary,
             }))
         }
     }
@@ -4732,5 +6172,897 @@ mod tests {
         let mut bad_tail = valid.clone();
         bad_tail["error_tail"] = json!(["ok", 42]);
         assert!(parse_compare_logs_input(&bad_tail).is_err());
+    }
+
+    #[test]
+    fn review_fix_resolve_is_config_driven_for_multiple_harnesses() {
+        let cfg = repo_root().join(".tixology/config.toml");
+        execute_review_fix_cmd(&ReviewFixCmd::Resolve {
+            config: Some(cfg.clone()),
+            overlay: None,
+            no_overlay: true,
+            harness: None,
+            placement: None,
+            model: None,
+            args: Vec::new(),
+            profile: None,
+            preset: None,
+            max_slots: None,
+            max_retries: None,
+            base_branch: None,
+        })
+        .expect("default review-fix resolve must succeed");
+
+        execute_review_fix_cmd(&ReviewFixCmd::Resolve {
+            config: Some(cfg.clone()),
+            overlay: None,
+            no_overlay: true,
+            harness: Some("agy".into()),
+            placement: Some("local".into()),
+            model: Some("neon".into()),
+            args: Vec::new(),
+            profile: None,
+            preset: None,
+            max_slots: Some(2),
+            max_retries: Some(4),
+            base_branch: Some("origin/main".into()),
+        })
+        .expect("agy review-fix resolve with --max-slots must succeed");
+
+        // N4: ledger-status reads max_retries from config when omitted.
+        let tmp = tempfile::tempdir().unwrap();
+        let state_dir = tmp.path().join("ledger");
+        fs::create_dir(&state_dir).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        execute_review_fix_cmd(&ReviewFixCmd::LedgerStatus {
+            state_dir,
+            config: Some(cfg),
+            overlay: None,
+            no_overlay: true,
+            max_retries: None,
+        })
+        .expect("ledger-status should read max_retries from config");
+    }
+
+    #[test]
+    fn review_fix_classify_owns_changes_requested_and_acceptance_invalidated() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("snap.json");
+        for (snap_json, expected) in [
+            (
+                json!({
+                    "task_id": "t-1",
+                    "state": "requeued",
+                    "requeue_reason": "changes_requested"
+                }),
+                tixology_ci_ops::review_fix::TicketOwnership::OwnedByReviewFix {
+                    used_interim_signal: false,
+                },
+            ),
+            (
+                json!({
+                    "task_id": "t-2",
+                    "state": "requeued",
+                    "requeue_reason": "acceptance_invalidated"
+                }),
+                tixology_ci_ops::review_fix::TicketOwnership::OwnedByReviewFix {
+                    used_interim_signal: false,
+                },
+            ),
+            (
+                json!({
+                    "task_id": "t-3",
+                    "state": "requeued",
+                    "requeue_reason": "resumed"
+                }),
+                tixology_ci_ops::review_fix::TicketOwnership::NotOwned {
+                    owner_role: "builder",
+                },
+            ),
+            (
+                json!({
+                    "task_id": "t-4",
+                    "state": "accepted"
+                }),
+                tixology_ci_ops::review_fix::TicketOwnership::NotOwned {
+                    owner_role: "detached-integrator",
+                },
+            ),
+        ] {
+            let raw = serde_json::to_vec(&snap_json).unwrap();
+            fs::write(&file, &raw).unwrap();
+            let parsed: TicketSnapshot = serde_json::from_slice(&raw).unwrap();
+            // S10: assert exact ownership role, not just Ok(())
+            assert_eq!(classify_ticket_ownership(&parsed), expected);
+            execute_review_fix_cmd(&ReviewFixCmd::Classify {
+                input: file.clone(),
+            })
+            .expect("classify CLI command must succeed");
+        }
+    }
+
+    #[test]
+    fn review_fix_verify_verdict_enforces_distinct_signer_and_head_binding() {
+        let tmp = tempfile::tempdir().unwrap();
+        let reviewer_secret = format!("{:064x}", 21);
+        let fixer_secret = format!("{:064x}", 22);
+        let reviewer_pub = tixology_identity::public_key(&reviewer_secret).unwrap();
+        let fixer_pub = tixology_identity::public_key(&fixer_secret).unwrap();
+        let reviewer_npub = {
+            let hrp = bech32::Hrp::parse("npub").unwrap();
+            let raw = hex::decode(&reviewer_pub).unwrap();
+            bech32::encode::<bech32::Bech32>(hrp, &raw).unwrap()
+        };
+        let head = "d".repeat(40);
+        let rec: ReviewRecord = serde_json::from_value(json!({
+            "schema_version": 1,
+            "project": "tixology",
+            "ticket": "task-rf",
+            "revision": 1,
+            "request_id": "req-rf",
+            "request_sha256": "a".repeat(64),
+            "check_id": "review",
+            "run_id": "b".repeat(64),
+            "attempt": 1,
+            "repository": "Epiphytic/tixology",
+            "pr": 100,
+            "base": "c".repeat(40),
+            "head": head,
+            "diff_sha256": "e".repeat(64),
+            "prompt_sha256": "f".repeat(64),
+            "verdict": "changes_requested",
+            "summary": "Fix boundary",
+            "blocking": 0,
+            "advisory": 0,
+            "findings": [],
+            "invocation": {
+                "plugin_id": "claude",
+                "plugin_kind": "harness",
+                "plugin_version": "0.1.0",
+                "config_digest": "1".repeat(64),
+                "harness": "claude",
+                "harness_version": "0.1.0",
+                "model": "opus",
+                "mode": "auto",
+                "placement": "local",
+                "executable": "claude",
+                "args": [],
+                "launch_plan_digest": "2".repeat(64),
+                "source_commit": head
+            }
+        }))
+        .unwrap();
+        let env = sign_review_record_deterministic(&reviewer_secret, &rec).unwrap();
+        let env_path = tmp.path().join("verdict.dsse.json");
+        fs::write(&env_path, &env).unwrap();
+
+        execute_review_fix_cmd(&ReviewFixCmd::VerifyVerdict {
+            envelope: env_path.clone(),
+            reviewer_pubkey: reviewer_pub.clone(),
+            fixer_pubkey: fixer_pub.clone(),
+            project: "tixology".into(),
+            repository: "Epiphytic/tixology".into(),
+            pr: 100,
+            revision: 1,
+            handoff_operation_id: "req-rf".into(),
+            task: "task-rf".into(),
+            head: head.clone(),
+        })
+        .expect("distinct reviewer verdict must verify");
+
+        // B3: Self-approval refused for identical hex, uppercase hex, AND matching npub!
+        for bad_fixer in [
+            reviewer_pub.clone(),
+            reviewer_pub.to_ascii_uppercase(),
+            reviewer_npub,
+        ] {
+            assert_eq!(
+                execute_review_fix_cmd(&ReviewFixCmd::VerifyVerdict {
+                    envelope: env_path.clone(),
+                    reviewer_pubkey: reviewer_pub.clone(),
+                    fixer_pubkey: bad_fixer.clone(),
+                    project: "tixology".into(),
+                    repository: "Epiphytic/tixology".into(),
+                    pr: 100,
+                    revision: 1,
+                    handoff_operation_id: "req-rf".into(),
+                    task: "task-rf".into(),
+                    head: head.clone(),
+                })
+                .unwrap_err()
+                .0,
+                2,
+                "fixer key {bad_fixer} must be rejected"
+            );
+        }
+
+        // B5: mismatched project/repository/pr must fail
+        assert_eq!(
+            execute_review_fix_cmd(&ReviewFixCmd::VerifyVerdict {
+                envelope: env_path,
+                reviewer_pubkey: reviewer_pub,
+                fixer_pubkey: fixer_pub,
+                project: "other-project".into(),
+                repository: "Epiphytic/tixology".into(),
+                pr: 100,
+                revision: 1,
+                handoff_operation_id: "req-rf".into(),
+                task: "task-rf".into(),
+                head,
+            })
+            .unwrap_err()
+            .0,
+            2
+        );
+    }
+
+    #[test]
+    fn review_fix_verify_grants_enforces_spec_only_suggest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("grants.json");
+        fs::write(
+            &path,
+            serde_json::to_vec(&json!([
+                {"tree": "task", "branch": "/task/aaf/", "actions": ["read", "claim"]},
+                {"tree": "spec", "branch": "/spec/repository/", "actions": ["read", "suggest"]},
+                {"tree": "history", "branch": "/history/repository/", "actions": ["read"]}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        execute_review_fix_cmd(&ReviewFixCmd::VerifyGrants {
+            grants: path.clone(),
+        })
+        .expect("exact AAF-01 grants must pass");
+
+        fs::write(
+            &path,
+            serde_json::to_vec(&json!([
+                {"tree": "task", "branch": "/task/aaf/", "actions": ["read", "claim"]},
+                {"tree": "history", "branch": "/history/repository/", "actions": ["read", "suggest"]}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            execute_review_fix_cmd(&ReviewFixCmd::VerifyGrants {
+                grants: path.clone(),
+            })
+            .unwrap_err()
+            .0,
+            2
+        );
+
+        // S5: bare /task/ rejected through CLI too
+        fs::write(
+            &path,
+            serde_json::to_vec(&json!([
+                {"tree": "task", "branch": "/task/", "actions": ["read", "claim"]}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            execute_review_fix_cmd(&ReviewFixCmd::VerifyGrants { grants: path })
+                .unwrap_err()
+                .0,
+            2
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn review_fix_tick_runs_end_to_end_with_real_git_ledger_fixer_and_mock_http() {
+        use std::io::{BufRead, BufReader, Write as _};
+        use std::net::TcpListener;
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::Command;
+        use std::sync::{Arc, Mutex};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = tmp.path().join("origin.git");
+        let repo = tmp.path().join("repo");
+        let wt_root = tmp.path().join("wt");
+        let state_dir = tmp.path().join("ledger");
+        fs::create_dir(&bare).unwrap();
+        fs::create_dir(&state_dir).unwrap();
+        fs::set_permissions(&state_dir, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let git = |dir: &Path, args: &[&str]| -> String {
+            let out = Command::new("git")
+                .current_dir(dir)
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+
+        git(&bare, &["init", "--bare", "-b", "main"]);
+        git(
+            tmp.path(),
+            &["clone", bare.to_str().unwrap(), repo.to_str().unwrap()],
+        );
+        fs::write(repo.join("base.txt"), "base\n").unwrap();
+        git(&repo, &["add", "base.txt"]);
+        git(&repo, &["commit", "-m", "init"]);
+        git(&repo, &["push", "-u", "origin", "main"]);
+        git(&repo, &["checkout", "-b", "feat"]);
+        fs::write(repo.join("feat.txt"), "v1\n").unwrap();
+        git(&repo, &["add", "feat.txt"]);
+        git(&repo, &["commit", "-m", "feat"]);
+        git(&repo, &["checkout", "main"]);
+
+        // Real executable fake fixer script that commits a fix in the isolated worktree.
+        let fixer_script = tmp.path().join("fake-fixer.sh");
+        fs::write(
+            &fixer_script,
+            "#!/bin/sh\nset -e\ncat >/dev/null\necho fixed >> feat.txt\ngit add feat.txt\ngit -c commit.gpgsign=false -c user.name=Fixer -c user.email=fixer@example.invalid commit -m fix >/dev/null\necho 'applied fix'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&fixer_script, fs::Permissions::from_mode(0o755)).unwrap();
+
+        // Real loopback mock HTTP server for AAF-05 broker + AAF-03 handoff.
+        // Verifies NIP-98 Authorization header, bundle SHA-256, and `git bundle verify`!
+        let reviewer_secret = format!("{:064x}", 31);
+        let fixer_secret = format!("{:064x}", 32);
+        let integrator_secret = format!("{:064x}", 33);
+        let issuer_secret = format!("{:064x}", 34);
+        let reviewer_pub = tixology_identity::public_key(&reviewer_secret).unwrap();
+        let fixer_pub = tixology_identity::public_key(&fixer_secret).unwrap();
+        let integrator_pub = tixology_identity::public_key(&integrator_secret).unwrap();
+        let issuer_pub = tixology_identity::public_key(&issuer_secret).unwrap();
+        let to_npub = |hex_pk: &str| {
+            let hrp = bech32::Hrp::parse("npub").unwrap();
+            let raw = hex::decode(hex_pk).unwrap();
+            bech32::encode::<bech32::Bech32>(hrp, &raw).unwrap()
+        };
+
+        let fixer_key_file = tmp.path().join("fixer.key");
+        fs::write(&fixer_key_file, &fixer_secret).unwrap();
+        fs::set_permissions(&fixer_key_file, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let reviewer_key_file = tmp.path().join("reviewer.key");
+        fs::write(&reviewer_key_file, &reviewer_secret).unwrap();
+        fs::set_permissions(&reviewer_key_file, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let enrollment_path = tmp.path().join("enrollment.json");
+        fs::write(
+            &enrollment_path,
+            serde_json::to_vec(&json!({
+                "id": "rf-e2e",
+                "project": "tixology",
+                "audience": "tix-dev",
+                "fixer_npub": to_npub(&fixer_pub),
+                "reviewer_npub": to_npub(&reviewer_pub),
+                "issuer_npub": to_npub(&issuer_pub),
+                "integrator_npub": to_npub(&integrator_pub),
+                "capacity": 1,
+                "max_retries": 3,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        // Copy real docs/ontology/ into the temp repo so NB1 (37k lines) cannot regress!
+        let copy_dir = |src: &Path, dst: &Path| {
+            fs::create_dir_all(dst).unwrap();
+            for entry in fs::read_dir(src).unwrap() {
+                let e = entry.unwrap();
+                let sp = e.path();
+                let dp = dst.join(e.file_name());
+                if sp.is_dir() {
+                    fs::create_dir_all(&dp).unwrap();
+                    for sub in fs::read_dir(&sp).unwrap() {
+                        let se = sub.unwrap();
+                        if se.path().is_file() {
+                            fs::copy(se.path(), dp.join(se.file_name())).unwrap();
+                        }
+                    }
+                } else if sp.is_file() {
+                    fs::copy(&sp, &dp).unwrap();
+                }
+            }
+        };
+        copy_dir(
+            &repo_root().join("docs/ontology"),
+            &repo.join("docs/ontology"),
+        );
+        git(&repo, &["checkout", "feat"]);
+        git(&repo, &["add", "docs/ontology"]);
+        git(&repo, &["commit", "-m", "include real repo ontology"]);
+        let feat_head = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["checkout", "main"]);
+        // Also seed bare origin with feat_head so `git bundle verify` in bare repo verifies incremental bundle!
+        git(&repo, &["push", "origin", "feat"]);
+
+        let bare_for_verify = bare.clone();
+        let expected_fixer_pub = fixer_pub.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let base_url = format!("http://{addr}");
+        let seen_routes: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen_bg = Arc::clone(&seen_routes);
+        let server_url = base_url.clone();
+        let server_thread = std::thread::spawn(move || {
+            use base64::Engine as _;
+            for _ in 0..3 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut request_line = String::new();
+                reader.read_line(&mut request_line).unwrap();
+                let parts: Vec<&str> = request_line.split_whitespace().collect();
+                let method = parts.first().copied().unwrap_or("").to_owned();
+                let path = parts.get(1).copied().unwrap_or("").to_owned();
+                let mut content_len = 0usize;
+                let mut auth_header = String::new();
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    let lower = line.to_ascii_lowercase();
+                    if let Some(rest) = lower.strip_prefix("content-length:") {
+                        content_len = rest.trim().parse().unwrap_or(0);
+                    }
+                    if lower.starts_with("authorization:") {
+                        auth_header = line.split_once(':').unwrap().1.trim().to_owned();
+                    }
+                }
+                let mut body = vec![0u8; content_len];
+                if content_len > 0 {
+                    reader.read_exact(&mut body).unwrap();
+                }
+                // NB3: verify NIP-98 Authorization header matches derived fixer key!
+                assert!(
+                    !auth_header.is_empty(),
+                    "missing Authorization header on {path}"
+                );
+                let full_url = format!("{server_url}{path}");
+                let verified = tixology_identity::verify(
+                    &auth_header,
+                    &full_url,
+                    &method,
+                    &body,
+                    now_unix_secs(),
+                )
+                .expect("NIP-98 signature must verify");
+                assert_eq!(verified.principal, expected_fixer_pub);
+
+                let req_json: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                let resp_json = match path.as_str() {
+                    "/v1/push" => {
+                        // NB2: verify bundle SHA-256 and `git bundle verify` in bare origin!
+                        let b64 = req_json["bundle_base64"].as_str().expect("bundle_base64");
+                        let expected_sha =
+                            req_json["bundle_sha256"].as_str().expect("bundle_sha256");
+                        let bundle_bytes = base64::engine::general_purpose::STANDARD
+                            .decode(b64)
+                            .expect("valid base64 bundle");
+                        assert_eq!(sha256_hex(&bundle_bytes), expected_sha);
+                        let bdir = tempfile::tempdir().unwrap();
+                        let bpath = bdir.path().join("rx.bundle");
+                        fs::write(&bpath, &bundle_bytes).unwrap();
+                        let verify = Command::new("git")
+                            .current_dir(&bare_for_verify)
+                            .args(["bundle", "verify", bpath.to_str().unwrap()])
+                            .env("GIT_CONFIG_NOSYSTEM", "1")
+                            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                            .output()
+                            .unwrap();
+                        assert!(
+                            verify.status.success(),
+                            "received bundle failed verification: {}",
+                            String::from_utf8_lossy(&verify.stderr)
+                        );
+                        json!({
+                            "confirmed": true,
+                            "object_stored": true,
+                            "head": req_json.get("head").cloned().unwrap_or(Value::Null),
+                        })
+                    }
+                    "/v1/pulls/upsert" => json!({
+                        "pr_number": 77,
+                        "url": "https://github.com/Epiphytic/tixology/pull/77",
+                        "head": req_json.get("head").cloned().unwrap_or(Value::Null),
+                    }),
+                    "/v1/review-handoff/resubmit" => {
+                        json!({"resubmit_operation_id": "resub-e2e-1"})
+                    }
+                    _ => json!({"error": "unexpected"}),
+                };
+                seen_bg.lock().unwrap().push((path, req_json));
+                let resp_bytes = serde_json::to_vec(&resp_json).unwrap();
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    resp_bytes.len()
+                );
+                stream.write_all(header.as_bytes()).unwrap();
+                stream.write_all(&resp_bytes).unwrap();
+            }
+        });
+
+        let task_id = "plan-0d08885dd38264cafc15a071e1a283223302ad46ed30d5facfa852781f79a4df";
+        let rec: ReviewRecord = serde_json::from_value(json!({
+            "schema_version": 1,
+            "project": "tixology",
+            "ticket": task_id,
+            "revision": 1,
+            "request_id": "req-e2e-1",
+            "request_sha256": "a".repeat(64),
+            "check_id": "review",
+            "run_id": "b".repeat(64),
+            "attempt": 1,
+            "repository": "Epiphytic/tixology",
+            "pr": 77,
+            "base": "c".repeat(40),
+            "head": feat_head,
+            "diff_sha256": "e".repeat(64),
+            "prompt_sha256": "f".repeat(64),
+            "verdict": "changes_requested",
+            "summary": "Fix e2e finding",
+            "blocking": 0,
+            "advisory": 0,
+            "findings": [],
+            "invocation": {
+                "plugin_id": "claude",
+                "plugin_kind": "harness",
+                "plugin_version": "0.1.0",
+                "config_digest": "1".repeat(64),
+                "harness": "claude",
+                "harness_version": "0.1.0",
+                "model": "opus",
+                "mode": "auto",
+                "placement": "local",
+                "executable": "claude",
+                "args": [],
+                "launch_plan_digest": "2".repeat(64),
+                "source_commit": feat_head
+            }
+        }))
+        .unwrap();
+        let env_bytes = sign_review_record_deterministic(&reviewer_secret, &rec).unwrap();
+
+        let grants_path = tmp.path().join("grants.json");
+        fs::write(
+            &grants_path,
+            serde_json::to_vec(&json!([
+                {"tree": "task", "branch": "/task/aaf/", "actions": ["read", "claim"]},
+                {"tree": "spec", "branch": "/spec/repository/", "actions": ["read", "suggest"]},
+                {"tree": "history", "branch": "/history/repository/", "actions": ["read"]}
+            ]))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let item_path = tmp.path().join("item.json");
+        let item = ReviewFixWorkItem {
+            snapshot: TicketSnapshot {
+                task_id: task_id.into(),
+                state: "requeued".into(),
+                requeue_reason: Some(tixology_ci_ops::review_fix::RequeueReason::ChangesRequested),
+                reviewer: Some(reviewer_pub.clone()),
+                builder_feedback: Some("Please append fixed".into()),
+            },
+            handoff_operation_id: "req-e2e-1".into(),
+            repository: "Epiphytic/tixology".into(),
+            revision: 1,
+            artifact_head: feat_head.clone(),
+            branch: "feat".into(),
+            pr_number: Some(77),
+            signed_verdict_envelope: env_bytes,
+            now_secs: 1_798_209_000,
+        };
+        fs::write(&item_path, serde_json::to_vec(&item).unwrap()).unwrap();
+
+        let cfg = repo_root().join(".tixology/config.toml");
+
+        // NB3: mismatched --key-file (reviewer key vs --fixer-pubkey) MUST fail closed!
+        let bad_key_err = execute_review_fix_cmd(&ReviewFixCmd::Tick {
+            config: Some(cfg.clone()),
+            overlay: None,
+            no_overlay: true,
+            harness: None,
+            placement: None,
+            model: None,
+            args: Vec::new(),
+            profile: None,
+            preset: None,
+            max_slots: None,
+            max_retries: None,
+            base_branch: None,
+            state_dir: state_dir.clone(),
+            repo_root: repo.clone(),
+            worktree_root: wt_root.clone(),
+            work_item: item_path.clone(),
+            grants: grants_path.clone(),
+            enrollment: Some(enrollment_path.clone()),
+            project: Some("tixology".into()),
+            reviewer_pubkey: reviewer_pub.clone(),
+            fixer_pubkey: fixer_pub.clone(),
+            key_file: Some(reviewer_key_file),
+            broker_endpoint: Some(base_url.clone()),
+            handoff_endpoint: Some(base_url.clone()),
+            allow_loopback_http: true,
+            fixer_executable: Some(fixer_script.to_str().unwrap().to_owned()),
+            verify_cmd: vec!["true".into()],
+            ontology_cmd: vec!["true".into()],
+            lean_drift_cmd: vec!["true".into()],
+            redact_envs: Vec::new(),
+            timeout_seconds: 30,
+            recover_abandoned: false,
+        })
+        .unwrap_err();
+        assert_eq!(bad_key_err.0, 2);
+        assert!(bad_key_err.1.contains("signer_key_mismatch"));
+
+        // NB4: missing --lean-drift-cmd MUST fail closed with ontology_unconfigured!
+        let no_lean_err = execute_review_fix_cmd(&ReviewFixCmd::Tick {
+            config: Some(cfg.clone()),
+            overlay: None,
+            no_overlay: true,
+            harness: None,
+            placement: None,
+            model: None,
+            args: Vec::new(),
+            profile: None,
+            preset: None,
+            max_slots: None,
+            max_retries: None,
+            base_branch: None,
+            state_dir: state_dir.clone(),
+            repo_root: repo.clone(),
+            worktree_root: wt_root.clone(),
+            work_item: item_path.clone(),
+            grants: grants_path.clone(),
+            enrollment: Some(enrollment_path.clone()),
+            project: Some("tixology".into()),
+            reviewer_pubkey: reviewer_pub.clone(),
+            fixer_pubkey: fixer_pub.clone(),
+            key_file: Some(fixer_key_file.clone()),
+            broker_endpoint: Some(base_url.clone()),
+            handoff_endpoint: Some(base_url.clone()),
+            allow_loopback_http: true,
+            fixer_executable: Some(fixer_script.to_str().unwrap().to_owned()),
+            verify_cmd: vec!["true".into()],
+            ontology_cmd: vec!["true".into()],
+            lean_drift_cmd: Vec::new(),
+            redact_envs: Vec::new(),
+            timeout_seconds: 30,
+            recover_abandoned: false,
+        })
+        .unwrap_err();
+        assert_eq!(no_lean_err.0, 2);
+        assert!(no_lean_err.1.contains("ontology_unconfigured"));
+
+        let tick_cmd = ReviewFixCmd::Tick {
+            config: Some(cfg.clone()),
+            overlay: None,
+            no_overlay: true,
+            harness: None,
+            placement: None,
+            model: None,
+            args: Vec::new(),
+            profile: None,
+            preset: None,
+            max_slots: None,
+            max_retries: None,
+            base_branch: None,
+            state_dir: state_dir.clone(),
+            repo_root: repo.clone(),
+            worktree_root: wt_root,
+            work_item: item_path.clone(),
+            grants: grants_path.clone(),
+            enrollment: Some(enrollment_path.clone()),
+            project: Some("tixology".into()),
+            reviewer_pubkey: reviewer_pub.clone(),
+            fixer_pubkey: fixer_pub.clone(),
+            key_file: Some(fixer_key_file.clone()),
+            broker_endpoint: Some(base_url.clone()),
+            handoff_endpoint: Some(base_url),
+            allow_loopback_http: true,
+            fixer_executable: Some(fixer_script.to_str().unwrap().to_owned()),
+            verify_cmd: vec!["true".into()],
+            ontology_cmd: vec!["true".into()],
+            lean_drift_cmd: vec!["true".into()],
+            redact_envs: Vec::new(),
+            timeout_seconds: 30,
+            recover_abandoned: false,
+        };
+
+        execute_review_fix_cmd(&tick_cmd).expect("e2e review-fix tick must succeed");
+        server_thread.join().unwrap();
+
+        // Replay must succeed idempotently with zero extra HTTP calls (server already exited).
+        execute_review_fix_cmd(&tick_cmd).expect("replayed tick must succeed idempotently");
+
+        // Verify broker/handoff HTTP requests matched the new commit SHA (not feat_head).
+        let routes = seen_routes.lock().unwrap();
+        assert_eq!(routes.len(), 3);
+        assert_eq!(routes[0].0, "/v1/push");
+        assert_eq!(routes[1].0, "/v1/pulls/upsert");
+        assert_eq!(routes[2].0, "/v1/review-handoff/resubmit");
+        let pushed_head = routes[0].1["head"].as_str().unwrap();
+        assert_ne!(pushed_head, feat_head);
+        assert_eq!(
+            routes[0].1["expected_old_head"].as_str().unwrap(),
+            feat_head
+        );
+        assert_eq!(routes[1].1["head"].as_str().unwrap(), pushed_head);
+        assert_eq!(routes[2].1["new_head"].as_str().unwrap(), pushed_head);
+
+        // Verify original feat branch was NOT overwritten or deleted (B7).
+        assert_eq!(git(&repo, &["rev-parse", "refs/heads/feat"]), feat_head);
+        // Verify no leftover linked worktree or rf/* branch.
+        assert_eq!(git(&repo, &["worktree", "list"]).lines().count(), 1);
+        assert!(git(&repo, &["branch", "--list", "rf/*"]).is_empty());
+
+        // Verify on-disk durable RetryLedger has 0600 file perms and completed == 1.
+        let ledger_file = state_dir.join("review-fix-ledger.json");
+        let meta = fs::symlink_metadata(&ledger_file).unwrap();
+        assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+        let ledger = tixology_agentd::review_fix::RetryLedger::open(&state_dir, 3).unwrap();
+        assert_eq!(ledger.summary().unwrap().completed, 1);
+
+        // NS9: unconfigured broker returns honest structured error BEFORE reserving/launching.
+        let unconf_state_dir = tmp.path().join("ledger-unconf");
+        fs::create_dir(&unconf_state_dir).unwrap();
+        fs::set_permissions(&unconf_state_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let unconf_err = execute_review_fix_cmd(&ReviewFixCmd::Tick {
+            config: Some(cfg),
+            overlay: None,
+            no_overlay: true,
+            harness: None,
+            placement: None,
+            model: None,
+            args: Vec::new(),
+            profile: None,
+            preset: None,
+            max_slots: None,
+            max_retries: None,
+            base_branch: None,
+            state_dir: unconf_state_dir.clone(),
+            repo_root: repo,
+            worktree_root: tmp.path().join("wt2"),
+            work_item: item_path,
+            grants: grants_path,
+            enrollment: Some(enrollment_path),
+            project: Some("tixology".into()),
+            reviewer_pubkey: reviewer_pub,
+            fixer_pubkey: fixer_pub,
+            key_file: Some(fixer_key_file),
+            broker_endpoint: None,
+            handoff_endpoint: None,
+            allow_loopback_http: false,
+            fixer_executable: Some(fixer_script.to_str().unwrap().to_owned()),
+            verify_cmd: vec!["true".into()],
+            ontology_cmd: vec!["true".into()],
+            lean_drift_cmd: vec!["true".into()],
+            redact_envs: Vec::new(),
+            timeout_seconds: 30,
+            recover_abandoned: false,
+        })
+        .unwrap_err();
+        assert_eq!(unconf_err.0, 2);
+        assert!(
+            unconf_err.1.contains("broker_unconfigured"),
+            "unexpected error: {unconf_err:?}"
+        );
+        // Ledger must have 0 records because broker check failed BEFORE reserving!
+        let unconf_ledger =
+            tixology_agentd::review_fix::RetryLedger::open(&unconf_state_dir, 3).unwrap();
+        assert_eq!(unconf_ledger.summary().unwrap().total_records, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sf3_sf5_bundle_handles_amend_via_merge_base_and_detached_head() {
+        use std::process::Command;
+        use tixology_ci_ops::review_fix::WorktreeManager;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let bare = tmp.path().join("origin.git");
+        let repo = tmp.path().join("repo");
+        fs::create_dir(&bare).unwrap();
+        let git = |dir: &Path, args: &[&str]| -> String {
+            let out = Command::new("git")
+                .current_dir(dir)
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.invalid")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.invalid")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+
+        git(&bare, &["init", "--bare", "-b", "main"]);
+        git(
+            tmp.path(),
+            &["clone", bare.to_str().unwrap(), repo.to_str().unwrap()],
+        );
+        fs::write(repo.join("base.txt"), "base\n").unwrap();
+        git(&repo, &["add", "base.txt"]);
+        git(&repo, &["commit", "-m", "base"]);
+        git(&repo, &["push", "-u", "origin", "main"]);
+        git(&repo, &["checkout", "-b", "feat"]);
+        fs::write(repo.join("feat.txt"), "v1\n").unwrap();
+        git(&repo, &["add", "feat.txt"]);
+        git(&repo, &["commit", "-m", "feat"]);
+        let initial_head = git(&repo, &["rev-parse", "HEAD"]);
+        git(&repo, &["push", "origin", "feat"]);
+
+        let wt_mgr = LocalGitWorktreeManager::new(repo.clone(), tmp.path().join("wt")).unwrap();
+
+        // SF3: Amended commit (initial_head is NOT an ancestor of amended_head)
+        // must produce an incremental merge-base bundle that verifies in bare origin!
+        let wt_amend = wt_mgr
+            .create_worktree("t-amend", &initial_head, "feat")
+            .unwrap();
+        fs::write(wt_amend.path.join("feat.txt"), "v2-amended\n").unwrap();
+        git(&wt_amend.path, &["add", "feat.txt"]);
+        git(&wt_amend.path, &["commit", "--amend", "-m", "feat amended"]);
+        let amended_head = git(&wt_amend.path, &["rev-parse", "HEAD"]);
+        let amend_bundle =
+            HttpPrBrokerClient::create_verified_bundle(&wt_amend, &amended_head).unwrap();
+        assert!(amend_bundle.len() < 16 * 1024 * 1024);
+        let bpath = tmp.path().join("amend.bundle");
+        fs::write(&bpath, &amend_bundle).unwrap();
+        git(&bare, &["bundle", "verify", bpath.to_str().unwrap()]);
+        wt_mgr.cleanup_worktree(&wt_amend).unwrap();
+
+        // SF5: Detached HEAD commit must sync refs/heads/rf/* before bundling so
+        // the preserved branch ref always contains the fix commit!
+        let wt_det = wt_mgr
+            .create_worktree("t-det", &initial_head, "feat")
+            .unwrap();
+        let rf_branch = wt_det.created_branch.clone().unwrap();
+        git(&wt_det.path, &["checkout", "--detach"]);
+        fs::write(wt_det.path.join("detached.txt"), "fix\n").unwrap();
+        git(&wt_det.path, &["add", "detached.txt"]);
+        git(&wt_det.path, &["commit", "-m", "detached fix"]);
+        let det_head = git(&wt_det.path, &["rev-parse", "HEAD"]);
+        assert_ne!(
+            git(&repo, &["rev-parse", &format!("refs/heads/{rf_branch}")]),
+            det_head
+        );
+        let det_bundle = HttpPrBrokerClient::create_verified_bundle(&wt_det, &det_head).unwrap();
+        assert_eq!(
+            git(&repo, &["rev-parse", &format!("refs/heads/{rf_branch}")]),
+            det_head
+        );
+        let dpath = tmp.path().join("det.bundle");
+        fs::write(&dpath, &det_bundle).unwrap();
+        git(&bare, &["bundle", "verify", dpath.to_str().unwrap()]);
+        wt_mgr.cleanup_worktree(&wt_det).unwrap();
     }
 }

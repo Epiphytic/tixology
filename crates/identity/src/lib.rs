@@ -30,6 +30,138 @@ pub use trust::{
     TrustProfile, TrustSource, same_https_origin,
 };
 
+/// Canonical AAF-01 Section 3.3 Review-Fix grant ceiling validation shared by
+/// `tixology-agentd` and `tixology-ci-ops`.
+///
+/// Enforces:
+/// - 1..=64 grants
+/// - Safe absolute slash-bounded branch paths (no `..`, `//`, control chars, or whitespace)
+/// - `task`: scoped to `/task/<phase>/` (rejects bare `/task/` and `/task//`), `read` + `claim` only
+/// - `spec`: scoped to `/spec/repository/`, `read` and optional `suggest` only
+/// - `history`: scoped to `/history/repository/`, `read` only (never `suggest` or mutations)
+/// - At least one `/task/<phase>/` `read` + `claim` grant
+pub fn validate_review_fix_grants_canonical(
+    grants: &[(&str, &str, &[&str])],
+) -> std::result::Result<(), (&'static str, String)> {
+    const SPEC_REPO_PREFIX: &str = "/spec/repository/";
+    const HISTORY_REPO_PREFIX: &str = "/history/repository/";
+
+    if grants.is_empty() || grants.len() > 64 {
+        return Err((
+            "invalid_grants",
+            "review-fix grants must contain 1..=64 entries".into(),
+        ));
+    }
+    let mut saw_task_claim = false;
+    for (tree, branch, actions) in grants {
+        let branch_lower = branch.to_ascii_lowercase();
+        if !branch.starts_with('/')
+            || !branch.ends_with('/')
+            || branch.contains("..")
+            || branch.contains("//")
+            || branch.contains('*')
+            || branch_lower.contains("%2e")
+            || branch.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(("invalid_grants", "invalid grant branch path".into()));
+        }
+        if actions.is_empty() {
+            return Err(("invalid_grants", "grant actions must not be empty".into()));
+        }
+        let mut set = std::collections::BTreeSet::new();
+        for action in *actions {
+            if action.is_empty() || action.chars().any(|c| c.is_control() || c.is_whitespace()) {
+                return Err(("invalid_grants", "invalid grant action".into()));
+            }
+            set.insert(*action);
+        }
+        match *tree {
+            "task" => {
+                let Some(rest) = branch.strip_prefix("/task/") else {
+                    return Err((
+                        "invalid_grants",
+                        "task grant branch must be scoped to /task/<phase>/".into(),
+                    ));
+                };
+                let phase_path = rest.trim_end_matches('/');
+                if phase_path.is_empty()
+                    || phase_path
+                        .split('/')
+                        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+                {
+                    return Err((
+                        "invalid_grants",
+                        "task grant branch must be scoped to /task/<phase>/ (not bare /task/)"
+                            .into(),
+                    ));
+                }
+                for action in &set {
+                    if !matches!(*action, "read" | "claim") {
+                        return Err((
+                            "forbidden_grant",
+                            format!("forbidden task action for review-fix: {action}"),
+                        ));
+                    }
+                }
+                if !set.contains("read") || !set.contains("claim") {
+                    return Err((
+                        "invalid_grants",
+                        "task grant for review-fix requires both read and claim".into(),
+                    ));
+                }
+                saw_task_claim = true;
+            }
+            "spec" => {
+                if !branch.starts_with(SPEC_REPO_PREFIX) {
+                    return Err((
+                        "forbidden_grant",
+                        "spec grant branch must be scoped to /spec/repository/".into(),
+                    ));
+                }
+                for action in &set {
+                    if !matches!(*action, "read" | "suggest") {
+                        return Err((
+                            "forbidden_grant",
+                            format!("forbidden spec action for review-fix: {action}"),
+                        ));
+                    }
+                }
+            }
+            "history" => {
+                if !branch.starts_with(HISTORY_REPO_PREFIX) {
+                    return Err((
+                        "forbidden_grant",
+                        "history grant branch must be scoped to /history/repository/".into(),
+                    ));
+                }
+                for action in &set {
+                    if *action != "read" {
+                        return Err((
+                            "forbidden_history_grant",
+                            format!(
+                                "forbidden history action for review-fix: {action} (history is read-only; never SUGGEST)"
+                            ),
+                        ));
+                    }
+                }
+            }
+            _ => {
+                return Err((
+                    "invalid_grants",
+                    "unknown grant tree; expected task, spec, or history".into(),
+                ));
+            }
+        }
+    }
+    if !saw_task_claim {
+        return Err((
+            "invalid_grants",
+            "review-fix requires at least one /task/<phase>/ read+claim grant".into(),
+        ));
+    }
+    Ok(())
+}
+
 const KIND: u32 = 27_235;
 const CLOCK_WINDOW: i64 = 60;
 const MAX_HEADER_BYTES: usize = 8_192;

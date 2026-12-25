@@ -978,3 +978,282 @@ fn redacts_secret_shaped_names_in_runtime_profiles_and_harness_mappings() {
         "expected redacted harness mapping model_presets path: {hm_rendered}"
     );
 }
+
+#[test]
+fn review_fix_listener_config_parses_defaults_and_provenance() {
+    let toml = r#"
+schema_version = 1
+[listeners.review_fix]
+enabled = true
+harness = "codex"
+placement = "local"
+signer_ref = "secret://roles/review-fixer"
+"#;
+    let resolved = resolve_central_config(Some(toml), None, &CliOverrides::default())
+        .expect("valid [listeners.review_fix] config must parse");
+    let rf = resolved
+        .config
+        .listeners
+        .review_fix
+        .as_ref()
+        .expect("review_fix must be present");
+    assert!(rf.enabled);
+    assert_eq!(rf.harness, "codex");
+    assert_eq!(rf.placement, "local");
+    assert_eq!(rf.signer_ref, "secret://roles/review-fixer");
+    assert_eq!(rf.max_retries, 3);
+    assert_eq!(rf.base_branch, "origin/main");
+    assert!(rf.broker_endpoint.is_none());
+    assert_eq!(
+        resolved
+            .sources
+            .get("listeners.review_fix.signer_ref")
+            .copied(),
+        Some(tixology_config_core::ConfigSource::RepoConfig)
+    );
+}
+
+#[test]
+fn review_fix_listener_rejects_duplicate_signers_bad_bounds_and_unsafe_refs() {
+    // Duplicate signer_ref with listeners.review
+    let dup_review = r#"
+schema_version = 1
+[listeners.review_fix]
+enabled = true
+harness = "codex"
+placement = "local"
+signer_ref = "secret://roles/reviewer"
+"#;
+    let err = resolve_central_config(Some(dup_review), None, &CliOverrides::default())
+        .expect_err("duplicate signer_ref with review must fail");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "duplicate_listener_signer_ref"),
+        "expected duplicate_listener_signer_ref, got {:?}",
+        err.diagnostics
+    );
+
+    // Duplicate signer_ref with ci
+    let dup_ci = r#"
+schema_version = 1
+[listeners.ci]
+enabled = true
+max_slots = 1
+placement = "devcontainer"
+signer_ref = "secret://roles/ci-worker"
+[listeners.review_fix]
+enabled = true
+harness = "codex"
+placement = "local"
+signer_ref = "secret://roles/ci-worker"
+"#;
+    let err = resolve_central_config(Some(dup_ci), None, &CliOverrides::default())
+        .expect_err("duplicate signer_ref with ci must fail");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "duplicate_listener_signer_ref"),
+        "expected duplicate_listener_signer_ref, got {:?}",
+        err.diagnostics
+    );
+
+    // S3 / NS8: Forbidden fleet role signer_refs (including prefixes and non-review-fixer refs)
+    for forbidden_sr in [
+        "secret://roles/detached-integrator",
+        "secret://roles/Detached-Integrator",
+        "secret://roles/detached-integrator/key",
+        "secret://roles/detached_integrator",
+        "secret://roles/builder",
+        "secret://roles/builder/slot-1",
+        "secret://roles/reviewer",
+        "secret://roles/reviewer/slot-1",
+        "secret://roles/release-agent",
+        "secret://roles/release-agent/key",
+        "secret://roles/fleet-orchestrator",
+        "secret://roles/agent-doctor",
+        "secret://roles/custom-other-role",
+    ] {
+        let toml = format!(
+            "schema_version = 1\n[listeners.review_fix]\nenabled = true\nharness = \"codex\"\nplacement = \"local\"\nsigner_ref = {}\n",
+            serde_json::to_string(forbidden_sr).unwrap()
+        );
+        let err = resolve_central_config(Some(&toml), None, &CliOverrides::default())
+            .expect_err("forbidden fleet role signer_ref must fail");
+        assert!(
+            err.diagnostics.iter().any(|d| {
+                d.code == "forbidden_listener_signer_ref"
+                    || d.code == "duplicate_listener_signer_ref"
+            }),
+            "expected forbidden/duplicate signer error for {forbidden_sr}, got {:?}",
+            err.diagnostics
+        );
+    }
+
+    // NS8: Slotted review-fixer signer_ref must pass
+    resolve_central_config(
+        Some(
+            "schema_version = 1\n[listeners.review_fix]\nenabled = true\nharness = \"codex\"\nplacement = \"local\"\nsigner_ref = \"secret://roles/review-fixer/slot-1\"\n",
+        ),
+        None,
+        &CliOverrides::default(),
+    )
+    .expect("secret://roles/review-fixer/slot-1 must be allowed");
+
+    // max_retries bounds: 0 and 17
+    for bad_retries in [0, 17] {
+        let toml = format!(
+            r#"
+schema_version = 1
+[listeners.review_fix]
+enabled = true
+harness = "codex"
+placement = "local"
+signer_ref = "secret://roles/review-fixer"
+max_retries = {bad_retries}
+"#
+        );
+        let err = resolve_central_config(Some(&toml), None, &CliOverrides::default())
+            .expect_err("out-of-range max_retries must fail");
+        assert!(
+            err.diagnostics
+                .iter()
+                .any(|d| d.code == "invalid_max_retries"),
+            "expected invalid_max_retries for {bad_retries}, got {:?}",
+            err.diagnostics
+        );
+    }
+
+    // max_slots bounds: 0 and 65
+    for bad_slots in [0, 65] {
+        let toml = format!(
+            r#"
+schema_version = 1
+[listeners.review_fix]
+enabled = true
+harness = "codex"
+placement = "local"
+signer_ref = "secret://roles/review-fixer"
+max_slots = {bad_slots}
+"#
+        );
+        let err = resolve_central_config(Some(&toml), None, &CliOverrides::default())
+            .expect_err("out-of-range max_slots must fail");
+        assert!(
+            err.diagnostics
+                .iter()
+                .any(|d| d.code == "invalid_max_slots"),
+            "expected invalid_max_slots for {bad_slots}, got {:?}",
+            err.diagnostics
+        );
+    }
+
+    // Invalid base_branch values (including N1)
+    for bad_ref in [
+        "origin/main branch",
+        "origin..main",
+        "origin/main@{1}",
+        "-origin/main",
+        "origin\\main",
+        "HEAD",
+        "@",
+        "refs/heads/main.lock",
+        "origin//main",
+        ".hidden",
+        "origin/.hidden",
+    ] {
+        let toml = format!(
+            "schema_version = 1\n[listeners.review_fix]\nenabled = true\nharness = \"codex\"\nplacement = \"local\"\nsigner_ref = \"secret://roles/review-fixer\"\nbase_branch = {}\n",
+            serde_json::to_string(bad_ref).unwrap()
+        );
+        let err = resolve_central_config(Some(&toml), None, &CliOverrides::default())
+            .expect_err("invalid base_branch must fail");
+        assert!(
+            err.diagnostics.iter().any(|d| d.code == "invalid_git_ref"),
+            "expected invalid_git_ref for {bad_ref:?}, got {:?}",
+            err.diagnostics
+        );
+    }
+
+    // Invalid broker_endpoint values (including S4 and v2 nits)
+    for bad_ep in [
+        "http://example.com/broker",
+        "https://user:pass@broker.example/rpc",
+        "ftp://broker.example/rpc",
+        "https://169.254.169.254/",
+        "https://10.0.0.1/",
+        "https://172.16.0.1/rpc",
+        "https://192.168.1.1/rpc",
+        "https://0.0.0.0/",
+        "https://0.1.2.3/",
+        "https://2852039166/",
+        "https://metadata.google.internal/",
+        "https://[::]/",
+        "https://[fe80::1]/",
+        "https://[fec0::1]/",
+        "https://[fc00::1]/",
+        "https://[fd00::1]/",
+        "https://[::169.254.169.254]/",
+        "https://[64:ff9b::a9fe:a9fe]/",
+        "https://[2002:a9fe:a9fe::]/",
+        "https://:443",
+        "http://localhost:bad",
+        "http://localhost:0/rpc",
+        "http://127.0.0.1:99999/rpc",
+        "https://broker.example/rpc?token=abc",
+        "https://broker.example/rpc#frag",
+    ] {
+        let toml = format!(
+            "schema_version = 1\n[listeners.review_fix]\nenabled = true\nharness = \"codex\"\nplacement = \"local\"\nsigner_ref = \"secret://roles/review-fixer\"\nbroker_endpoint = {}\n",
+            serde_json::to_string(bad_ep).unwrap()
+        );
+        let err = resolve_central_config(Some(&toml), None, &CliOverrides::default())
+            .expect_err("invalid broker_endpoint must fail");
+        assert!(
+            err.diagnostics
+                .iter()
+                .any(|d| d.code == "invalid_broker_endpoint" || d.code == "inline_secret_forbidden"),
+            "expected invalid_broker_endpoint for {bad_ep:?}, got {:?}",
+            err.diagnostics
+        );
+    }
+
+    // Valid broker endpoints must pass
+    for good_ep in [
+        "https://broker.example/rpc",
+        "http://127.0.0.1:9911/rpc",
+        "http://[::1]:9911/rpc",
+        "http://localhost:9911/rpc",
+        "unix:///tmp/tix-broker.sock",
+    ] {
+        let toml = format!(
+            "schema_version = 1\n[listeners.review_fix]\nenabled = true\nharness = \"codex\"\nplacement = \"local\"\nsigner_ref = \"secret://roles/review-fixer\"\nbroker_endpoint = {}\n",
+            serde_json::to_string(good_ep).unwrap()
+        );
+        resolve_central_config(Some(&toml), None, &CliOverrides::default())
+            .unwrap_or_else(|e| panic!("expected {good_ep} to pass, got {e:?}"));
+    }
+
+    // Inline secret in model or args must fail
+    let secret_args = r#"
+schema_version = 1
+[listeners.review_fix]
+enabled = true
+harness = "codex"
+placement = "local"
+signer_ref = "secret://roles/review-fixer"
+args = ["--token", "ghp_SHOULD_FAIL_INLINE_12345"]
+"#;
+    let err = resolve_central_config(Some(secret_args), None, &CliOverrides::default())
+        .expect_err("inline secret in review_fix args must fail");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "inline_secret_forbidden"),
+        "expected inline_secret_forbidden, got {:?}",
+        err.diagnostics
+    );
+
+    // N3: Default ReviewFixListenerConfig must be disabled (enabled = false)
+    assert!(!tixology_config_core::ReviewFixListenerConfig::default().enabled);
+}

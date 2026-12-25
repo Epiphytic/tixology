@@ -18,6 +18,7 @@ pub mod release;
 pub mod release_prepare;
 pub mod release_publish;
 pub mod review;
+pub mod review_fix;
 pub mod schemas;
 pub mod statement;
 

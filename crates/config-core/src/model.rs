@@ -318,6 +318,8 @@ pub struct KubernetesProfileOverride {
 pub struct ListenersConfig {
     pub ci: CiListenerConfig,
     pub review: ReviewListenerConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_fix: Option<ReviewFixListenerConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -374,6 +376,52 @@ impl Default for ReviewListenerConfig {
             model: None,
             args: Vec::new(),
             max_slots: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewFixListenerConfig {
+    pub enabled: bool,
+    pub harness: String,
+    pub placement: String,
+    pub signer_ref: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_slots: Option<u32>,
+    #[serde(default = "default_review_fix_max_retries")]
+    pub max_retries: u32,
+    #[serde(default = "default_review_fix_base_branch")]
+    pub base_branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broker_endpoint: Option<String>,
+}
+
+fn default_review_fix_max_retries() -> u32 {
+    3
+}
+
+fn default_review_fix_base_branch() -> String {
+    "origin/main".into()
+}
+
+impl Default for ReviewFixListenerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            harness: "codex".into(),
+            placement: "local".into(),
+            signer_ref: "secret://roles/review-fixer".into(),
+            model: None,
+            args: Vec::new(),
+            max_slots: Some(1),
+            max_retries: default_review_fix_max_retries(),
+            base_branch: default_review_fix_base_branch(),
+            broker_endpoint: None,
         }
     }
 }

@@ -43,8 +43,9 @@ pub use model::{
     CloudflareCloudConfig, CloudflareProfileOverride, CloudsConfig, DevcontainerProfileOverride,
     DevcontainerSandboxConfig, GcpCloudConfig, GcpProfileOverride, KubernetesProfileOverride,
     KubernetesSandboxConfig, ListenersConfig, LocalVmProfileOverride, LocalVmSandboxConfig,
-    ModelArgPreset, PlacementConfig, PluginsConfig, PoolConfig, ReviewListenerConfig,
-    SandboxesConfig, SearchConfig, SearchImproverConfig, SearchTelemetryConfig,
+    ModelArgPreset, PlacementConfig, PluginsConfig, PoolConfig, ReviewFixListenerConfig,
+    ReviewListenerConfig, SandboxesConfig, SearchConfig, SearchImproverConfig,
+    SearchTelemetryConfig,
 };
 pub use placement::{
     EffectivePlacement, LocalPlacementClaim, LocalPlacementPolicy, LocalPlacementRequest,

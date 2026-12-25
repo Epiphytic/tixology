@@ -247,6 +247,20 @@ fn npub(value: &str) -> Result<VerifyingKey, Error> {
     VerifyingKey::from_bytes(&key).map_err(|_| Error::Statement)
 }
 
+/// Decode a canonical lowercase 64-hex BIP-340 x-only public key or canonical
+/// lowercase `npub1...` Bech32 public key into verified 32-byte key material.
+/// Rejects uppercase hex, wrong lengths, invalid Bech32, and off-curve points.
+pub fn decode_canonical_bip340_pubkey(value: &str) -> Result<[u8; 32], Error> {
+    if value.starts_with("npub1") {
+        let vk = npub(value)?;
+        Ok(vk.to_bytes().into())
+    } else {
+        let bytes = super::event_hex::<32>(value).map_err(|_| Error::Scope)?;
+        let vk = VerifyingKey::from_bytes(&bytes).map_err(|_| Error::Scope)?;
+        Ok(vk.to_bytes().into())
+    }
+}
+
 fn timestamp(value: &str) -> Result<u64, Error> {
     if value.len() != 20 || !value.ends_with('Z') || value.as_bytes()[10] != b'T' {
         return Err(Error::Validity);

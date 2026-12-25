@@ -23,6 +23,50 @@ pub const VALID_PLACEMENTS: &[&str] = &["local", "devcontainer", "localvm", "kub
 pub const VALID_LOCAL_PROVIDERS: &[&str] = &["codex", "claude", "antigravity"];
 pub const VALID_REVIEW_MODES: &[&str] = &["auto", "manual", "dry-run"];
 
+/// Fleet role signer prefixes that Review-Fix must never reuse (AAF-01 Section 3.3).
+pub const FORBIDDEN_REVIEW_FIX_SIGNER_PREFIXES: &[&str] = &[
+    "secret://roles/builder",
+    "secret://roles/reviewer",
+    "secret://roles/detached-integrator",
+    "secret://roles/detached_integrator",
+    "secret://roles/integrator",
+    "secret://roles/release-agent",
+    "secret://roles/release_agent",
+    "secret://roles/release",
+    "secret://roles/fleet-orchestrator",
+    "secret://roles/fleet_orchestrator",
+    "secret://roles/orchestrator",
+    "secret://roles/agent-doctor",
+    "secret://roles/agent_doctor",
+    "secret://roles/doctor",
+    "secret://roles/ci",
+    "secret://roles/ci-worker",
+    "secret://roles/ci_worker",
+];
+
+pub fn is_allowed_review_fix_signer_ref(signer_ref: &str) -> bool {
+    if signer_ref == "secret://roles/review-fixer" {
+        return true;
+    }
+    if let Some(slot) = signer_ref.strip_prefix("secret://roles/review-fixer/") {
+        return !slot.is_empty() && !slot.contains('/') && is_valid_identifier(slot);
+    }
+    false
+}
+
+pub fn is_forbidden_review_fix_signer_ref(signer_ref: &str) -> bool {
+    let lower = signer_ref.to_ascii_lowercase();
+    if FORBIDDEN_REVIEW_FIX_SIGNER_PREFIXES.iter().any(|prefix| {
+        lower == *prefix
+            || lower
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('/'))
+    }) {
+        return true;
+    }
+    !is_allowed_review_fix_signer_ref(signer_ref)
+}
+
 const INLINE_SECRET_MARKERS: &[&str] = &[
     "-----BEGIN ",
     "sk-",
@@ -245,6 +289,214 @@ pub fn is_valid_image_digest(digest: &str) -> bool {
         && hex_part
             .bytes()
             .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+}
+
+pub fn is_valid_git_ref(git_ref: &str) -> bool {
+    let bytes = git_ref.as_bytes();
+    if !(1..=128).contains(&bytes.len())
+        || git_ref == "HEAD"
+        || git_ref == "@"
+        || git_ref.starts_with('-')
+        || git_ref.starts_with('/')
+        || git_ref.starts_with('.')
+        || git_ref.ends_with('/')
+        || git_ref.ends_with('.')
+        || git_ref.ends_with(".lock")
+        || git_ref.contains("..")
+        || git_ref.contains("//")
+        || git_ref.contains("@{")
+        || git_ref.contains('\\')
+        || git_ref.chars().any(|c| c.is_control() || c.is_whitespace())
+        || !bytes
+            .iter()
+            .all(|b| !matches!(*b, b'~' | b'^' | b':' | b'?' | b'*' | b'['))
+    {
+        return false;
+    }
+    git_ref.split('/').all(|seg| {
+        !seg.is_empty()
+            && seg != "."
+            && seg != ".."
+            && !seg.starts_with('.')
+            && !seg.starts_with('-')
+            && !seg.ends_with(".lock")
+    })
+}
+
+fn is_disallowed_broker_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let o = ip.octets();
+    let is_cgnat = o[0] == 100 && (64..=127).contains(&o[1]);
+    let is_this_net = o[0] == 0;
+    ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || ip.is_broadcast()
+        || ip.is_documentation()
+        || is_cgnat
+        || is_this_net
+}
+
+fn is_disallowed_broker_ipv6(ip: std::net::Ipv6Addr, allow_loopback: bool) -> bool {
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_disallowed_broker_ipv4(v4) || (!allow_loopback && v4.is_loopback());
+    }
+    let segs = ip.segments();
+    // IPv4-compatible ::a.b.c.d
+    if segs[0..6] == [0; 6] && !ip.is_unspecified() && !ip.is_loopback() {
+        let v4 = std::net::Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            segs[6] as u8,
+            (segs[7] >> 8) as u8,
+            segs[7] as u8,
+        );
+        return is_disallowed_broker_ipv4(v4) || (!allow_loopback && v4.is_loopback());
+    }
+    // NAT64 64:ff9b::/96
+    if segs[0] == 0x0064 && segs[1] == 0xff9b {
+        let v4 = std::net::Ipv4Addr::new(
+            (segs[6] >> 8) as u8,
+            segs[6] as u8,
+            (segs[7] >> 8) as u8,
+            segs[7] as u8,
+        );
+        return is_disallowed_broker_ipv4(v4) || (!allow_loopback && v4.is_loopback());
+    }
+    // 6to4 2002::/16
+    if segs[0] == 0x2002 {
+        let v4 = std::net::Ipv4Addr::new(
+            (segs[1] >> 8) as u8,
+            segs[1] as u8,
+            (segs[2] >> 8) as u8,
+            segs[2] as u8,
+        );
+        return is_disallowed_broker_ipv4(v4) || (!allow_loopback && v4.is_loopback());
+    }
+    let first = segs[0];
+    let is_link_local = (first & 0xffc0) == 0xfe80;
+    let is_site_local = (first & 0xffc0) == 0xfec0;
+    let is_ula = (first & 0xfe00) == 0xfc00;
+    ip.is_unspecified()
+        || is_link_local
+        || is_site_local
+        || is_ula
+        || ip.is_multicast()
+        || (!allow_loopback && ip.is_loopback())
+}
+
+fn is_disallowed_broker_hostname(host: &str) -> bool {
+    let lower = host.trim_end_matches('.').to_ascii_lowercase();
+    if lower == "metadata.google.internal" || lower == "metadata.goog" {
+        return true;
+    }
+    // Reject decimal/hex/octal integer IPv4 encodings (e.g. 2852039166, 0xa9fea9fe).
+    let last_label = lower.rsplit('.').next().unwrap_or("");
+    if !last_label.is_empty()
+        && (last_label.bytes().all(|b| b.is_ascii_digit()) || last_label.starts_with("0x"))
+    {
+        return true;
+    }
+    false
+}
+
+fn parse_broker_authority(authority: &str) -> Option<(&str, Option<u16>)> {
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    let (host, port_str) = if let Some(rest) = authority.strip_prefix('[') {
+        let close = rest.find(']')?;
+        let host = &rest[..close];
+        let after = &rest[close + 1..];
+        let port = if after.is_empty() {
+            None
+        } else {
+            Some(after.strip_prefix(':')?)
+        };
+        (host, port)
+    } else if let Some((h, p)) = authority.split_once(':') {
+        if p.contains(':') {
+            return None;
+        }
+        (h, Some(p))
+    } else {
+        (authority, None)
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let port = match port_str {
+        None => None,
+        Some(p) => {
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            let parsed: u16 = p.parse().ok()?;
+            if parsed == 0 {
+                return None;
+            }
+            Some(parsed)
+        }
+    };
+    Some((host, port))
+}
+
+pub fn is_valid_broker_endpoint(endpoint: &str) -> bool {
+    if endpoint.is_empty()
+        || endpoint.len() > 256
+        || endpoint
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace())
+        || endpoint.contains('?')
+        || endpoint.contains('#')
+    {
+        return false;
+    }
+    if let Some(rest) = endpoint.strip_prefix("unix://") {
+        return rest.starts_with('/')
+            && rest.len() > 1
+            && !rest.contains('@')
+            && !rest.contains("..")
+            && !rest.contains('\\');
+    }
+    let (is_http, after_scheme) = if let Some(rest) = endpoint.strip_prefix("https://") {
+        (false, rest)
+    } else if let Some(rest) = endpoint.strip_prefix("http://") {
+        (true, rest)
+    } else {
+        return false;
+    };
+    let authority_end = after_scheme.find('/').unwrap_or(after_scheme.len());
+    let authority = &after_scheme[..authority_end];
+    let Some((host, _port)) = parse_broker_authority(authority) else {
+        return false;
+    };
+    if is_http {
+        return matches!(host, "127.0.0.1" | "::1" | "localhost");
+    }
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    if let Ok(v4) = host.parse::<std::net::Ipv4Addr>() {
+        return !is_disallowed_broker_ipv4(v4);
+    }
+    if let Ok(v6) = host.parse::<std::net::Ipv6Addr>() {
+        return !is_disallowed_broker_ipv6(v6, true);
+    }
+    if is_disallowed_broker_hostname(host) {
+        return false;
+    }
+    // Require valid DNS hostname labels (no IPv6 brackets leaked, no empty/invalid labels)
+    host.len() <= 253
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && host.split('.').all(|label| {
+            let lb = label.as_bytes();
+            !lb.is_empty()
+                && lb.len() <= 63
+                && lb[0].is_ascii_alphanumeric()
+                && lb[lb.len() - 1].is_ascii_alphanumeric()
+                && lb.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        })
 }
 
 pub fn is_valid_k8s_namespace(ns: &str) -> bool {
@@ -1061,6 +1313,104 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         &config.listeners.review.args,
         &mut diags,
     );
+
+    // Listeners: Review-Fix (AAF-02)
+    if let Some(ref rf) = config.listeners.review_fix {
+        if !VALID_HARNESSES.contains(&rf.harness.as_str()) {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_harness",
+                "listeners.review_fix.harness",
+                "unknown harness",
+            ));
+        }
+        if !allowed_set.contains(rf.placement.as_str()) {
+            diags.push(ConfigDiagnostic::error(
+                "disallowed_placement",
+                "listeners.review_fix.placement",
+                "listeners.review_fix.placement is not in placement.allowed",
+            ));
+        }
+        check_secret_ref_field(
+            "listeners.review_fix.signer_ref",
+            &rf.signer_ref,
+            &mut diags,
+        );
+        if rf.signer_ref == config.listeners.review.signer_ref
+            || config
+                .listeners
+                .ci
+                .signer_ref
+                .as_deref()
+                .is_some_and(|ci_sr| ci_sr == rf.signer_ref)
+        {
+            diags.push(ConfigDiagnostic::error(
+                "duplicate_listener_signer_ref",
+                "listeners.review_fix.signer_ref",
+                "listeners.review_fix.signer_ref must be disjoint from other listener signer_refs",
+            ));
+        } else if is_forbidden_review_fix_signer_ref(&rf.signer_ref) {
+            diags.push(ConfigDiagnostic::error(
+                "forbidden_listener_signer_ref",
+                "listeners.review_fix.signer_ref",
+                "listeners.review_fix.signer_ref must not reuse another autonomous fleet role signer",
+            ));
+        }
+        check_optional_bounded_string(
+            "listeners.review_fix.model",
+            rf.model.as_deref(),
+            128,
+            &mut diags,
+        );
+        if let Some(slots) = rf.max_slots
+            && (slots == 0 || slots > 64)
+        {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_max_slots",
+                "listeners.review_fix.max_slots",
+                format!("listeners.review_fix.max_slots must be within 1..=64, got {slots}"),
+            ));
+        }
+        if rf.max_retries == 0 || rf.max_retries > 16 {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_max_retries",
+                "listeners.review_fix.max_retries",
+                format!(
+                    "listeners.review_fix.max_retries must be within 1..=16, got {}",
+                    rf.max_retries
+                ),
+            ));
+        }
+        if !is_valid_git_ref(&rf.base_branch) {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_git_ref",
+                "listeners.review_fix.base_branch",
+                "listeners.review_fix.base_branch must be a safe git ref (1..=128 bytes)",
+            ));
+        }
+        if let Some(ref endpoint) = rf.broker_endpoint {
+            check_secret_hygiene_string(
+                "listeners.review_fix.broker_endpoint",
+                endpoint,
+                &mut diags,
+            );
+            if !is_valid_broker_endpoint(endpoint) {
+                diags.push(ConfigDiagnostic::error(
+                    "invalid_broker_endpoint",
+                    "listeners.review_fix.broker_endpoint",
+                    "broker_endpoint must use public https://, loopback http://, or unix:// without userinfo, query, or fragment",
+                ));
+            }
+        }
+        for (idx, arg) in rf.args.iter().enumerate() {
+            check_max_len(
+                &format!("listeners.review_fix.args[{idx}]"),
+                arg,
+                512,
+                &mut diags,
+            );
+        }
+        check_secret_hygiene_args("listeners.review_fix.args", &rf.args, &mut diags);
+    }
 
     // Plugins
     let mut seen_plugins = BTreeSet::new();
