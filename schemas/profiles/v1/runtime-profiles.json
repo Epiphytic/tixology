@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "model_presets": {
+    "builder-default": {
+      "harness": "codex",
+      "model": "configured-default",
+      "args": [],
+      "description": "Default builder preset for native pool execution."
+    },
+    "reviewer-claude-auto": {
+      "harness": "claude",
+      "model": "opus",
+      "args": ["--permission-mode", "auto"],
+      "description": "Independent reviewer preset using Claude Code in auto mode."
+    },
+    "reviewer-agy-neon": {
+      "harness": "agy",
+      "model": "neon",
+      "args": [],
+      "description": "Independent reviewer preset using Antigravity Neon."
+    }
+  },
+  "cloud_profiles": {
+    "gcp-default": {
+      "provider": "gcp",
+      "project_id": "placeholder-project",
+      "region": "us-central1",
+      "secret_ref": "secret://clouds/gcp/default",
+      "description": "Placeholder GCP profile; override project_id in host overlay before enabling."
+    },
+    "cloudflare-dev": {
+      "provider": "cloudflare",
+      "worker_name": "tixology-dev",
+      "secret_ref": "secret://clouds/cloudflare/account",
+      "description": "Default Cloudflare Workers dev environment profile."
+    }
+  },
+  "sandbox_profiles": {
+    "devcontainer-default": {
+      "kind": "devcontainer",
+      "image_digest": "sha256:placeholder",
+      "memory": "4g",
+      "cpus": 3,
+      "pids_limit": 512,
+      "description": "Default Podman devcontainer sandbox profile matching tix-worker resource bounds."
+    },
+    "localvm-default": {
+      "kind": "localvm",
+      "profile": "default",
+      "description": "Default local virtual machine sandbox profile."
+    },
+    "kubernetes-default": {
+      "kind": "kubernetes",
+      "namespace": "tix-workers",
+      "description": "Default Kubernetes worker namespace profile."
+    }
+  }
+}

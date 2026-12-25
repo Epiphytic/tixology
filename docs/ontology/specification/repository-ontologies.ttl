@@ -339,7 +339,7 @@ tx:repositoryDevPublicationBatch a tx:Capability ;
 
 tx:rustCliPlatformArchitecture a tx:Capability ;
     rdfs:label "Ratified Python-to-Rust migration inventory and modular Rust/WASM/plugin architecture" ;
-    rdfs:comment "RCP-01 inventories all 210 tracked non-QA Python files (63,463 lines) at baseline 0890262254ee75326bd3cd847255fb1b216b4a2e into four classes: modular-rust-crate (139), wasm-shared-crate (7), external-schema-config (0), and test-only-harness (64). The ratified architecture defines four strict crate layers plus portable server core crates/domain and crates/ticket-archive (native + WASM): Layer 1 WASM-shared pure crates (root tixology, crates/config-core, crates/plugin-sdk, crates/turn-policy alongside existing crates/identity, crates/ontology, crates/code-search, crates/workflow) shared with crates/dashboard-web via wasm32-unknown-unknown; Layer 2 native runtime/ops crates (crates/turn-runtime, crates/ci-ops, crates/ontology-ops, crates/pool-ops, crates/agent-*); Layer 3 uniform plugin adapters across harnesses (agy, claude, codex, opencode), clouds (gcp, cloudflare), sandboxes (devcontainer, localvm, kubernetes), and bridges (github-events, beads-sync, queue-watcher); and Layer 4 thin entrypoints/servers (crates/cli, crates/dashboard-web, crates/worker, crates/native, crates/workflow-lean). Central configuration uses .tixology/config.toml plus external versioned schemas. Ticket review converges onto the unified configurable listener engine (RCP-13, plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33) with deterministic signed verdicts and invocation metadata. Lean 4 ontology-to-code drift proofs extend crates/workflow-lean (RCP-04, RCP-12). RCP-01 ratifies the design and inventory; RCP-02 through RCP-13 remain planned (not yet shipped)." ;
+    rdfs:comment "RCP-01 inventories all 210 tracked non-QA Python files (63,463 lines) at baseline 0890262254ee75326bd3cd847255fb1b216b4a2e into four classes: modular-rust-crate (139), wasm-shared-crate (7), external-schema-config (0), and test-only-harness (64). The ratified architecture defines four strict crate layers plus portable server core crates/domain and crates/ticket-archive (native + WASM): Layer 1 WASM-shared pure crates (root tixology, crates/config-core, crates/plugin-sdk, crates/turn-policy alongside existing crates/identity, crates/ontology, crates/code-search, crates/workflow) shared with crates/dashboard-web via wasm32-unknown-unknown; Layer 2 native runtime/ops crates (crates/turn-runtime, crates/ci-ops, crates/ontology-ops, crates/pool-ops, crates/agent-*); Layer 3 uniform plugin adapters across harnesses (agy, claude, codex, opencode), clouds (gcp, cloudflare), sandboxes (devcontainer, localvm, kubernetes), and bridges (github-events, beads-sync, queue-watcher); and Layer 4 thin entrypoints/servers (crates/cli, crates/dashboard-web, crates/worker, crates/native, crates/workflow-lean). Central configuration uses .tixology/config.toml plus external versioned schemas. Ticket review converges onto the unified configurable listener engine (RCP-13, plan-d7b023ff85d7f9e5ed4b4437318049fbbf2da22e54c7a6fde8e21c052415ef33) with deterministic signed verdicts and invocation metadata. Lean 4 ontology-to-code drift proofs extend crates/workflow-lean (RCP-04, RCP-12). RCP-01 and RCP-02 are implemented; RCP-03 through RCP-13 remain planned." ;
     tx:partOf tx:repositoryOntologies ;
     rdfs:seeAlso tx:cli,
         tx:portableDashboardBrowserClient,
@@ -351,3 +351,30 @@ tx:rustCliPlatformArchitecture a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.json> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/tests/python_migration_inventory.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:centralConfigurationSchema a tx:Capability ;
+    rdfs:label "Central configuration schema, precedence merge, and shared WASM validator" ;
+    rdfs:comment "Layer 1 crate crates/config-core governs agent counts, arguments, orchestrators, placement, cloud connections, GCP projects, sandbox profiles, listener settings, plugins, pool capacity, and .tixology/code-search.json compatibility. External Draft 2020-12 schemas live under schemas/central-config/v1/, schemas/harness-mappings/v1/ (agy, claude, codex, opencode), and schemas/profiles/v1/. Merge precedence runs schema default < .tixology/config.toml < 0600 host overlay (~/.config/tixology/config.toml) < CLI flag with leaf-path provenance, strict unknown-field and duplicate-key rejection, secret:// reference hygiene, fail-closed local placement admission, and canonical SHA-256 projection. Shared 64 KiB JSON envelopes compile with default = [] for wasm32-unknown-unknown in crates/dashboard-web (platform feature) and natively in crates/cli (tix config)." ;
+    tx:partOf tx:rustCliPlatformArchitecture ;
+    rdfs:seeAlso tx:cli,
+        tx:portableDashboardBrowserClient ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/validate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/merge.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/placement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/mappings.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/projection.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/wasm_api.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/native.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/config_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.tixology/config.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/central-config/v1/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/harness-mappings/v1/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/profiles/v1/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/configuration.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/tests/config_validation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/tests/parity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_ci_qualification.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py> .

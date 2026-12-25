@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tixology.dev/schemas/profiles/v1/schema.json",
+  "title": "Tixology Runtime Profiles v1",
+  "description": "Validates externalized versioned model presets, cloud profiles, and sandbox profiles.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "model_presets", "cloud_profiles", "sandbox_profiles"],
+  "$defs": {
+    "secretRef": {
+      "type": "string",
+      "pattern": "^secret://[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$"
+    },
+    "modelPreset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["harness", "model", "args"],
+      "properties": {
+        "harness": { "type": "string", "enum": ["agy", "claude", "codex", "opencode"] },
+        "model": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "args": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 512 }
+        },
+        "description": { "type": "string", "maxLength": 512 }
+      }
+    },
+    "cloudProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "secret_ref"],
+      "properties": {
+        "provider": { "type": "string", "enum": ["gcp", "cloudflare"] },
+        "project_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "region": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "zone": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "worker_name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "secret_ref": { "$ref": "#/$defs/secretRef" },
+        "description": { "type": "string", "maxLength": 512 }
+      }
+    },
+    "sandboxProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["devcontainer", "localvm", "kubernetes"] },
+        "image_digest": {
+          "type": "string",
+          "pattern": "^sha256:(placeholder|[a-f0-9]{64})$"
+        },
+        "profile": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "namespace": {
+          "type": "string",
+          "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
+        },
+        "memory": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "cpus": { "type": "number", "exclusiveMinimum": 0, "maximum": 128 },
+        "pids_limit": { "type": "integer", "minimum": 1, "maximum": 65536 },
+        "description": { "type": "string", "maxLength": 512 }
+      }
+    }
+  },
+  "properties": {
+    "schema_version": { "const": 1 },
+    "model_presets": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/modelPreset" }
+    },
+    "cloud_profiles": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/cloudProfile" }
+    },
+    "sandbox_profiles": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/sandboxProfile" }
+    }
+  }
+}

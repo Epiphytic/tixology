@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tixology.dev/schemas/harness-mappings/v1/schema.json",
+  "title": "Tixology Harness Mapping v1",
+  "description": "Validates per-harness event names, hook timeouts, tool tables, and model presets.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "harness_id",
+    "display_name",
+    "executable",
+    "hook_envelope_format",
+    "event_field",
+    "events",
+    "tools",
+    "default_args",
+    "model_presets"
+  ],
+  "$defs": {
+    "eventEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host_event", "timeout_seconds", "supported"],
+      "properties": {
+        "host_event": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 300 },
+        "matcher": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "supported": { "type": "boolean" }
+      }
+    },
+    "searchKeyEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path_key", "optional"],
+      "properties": {
+        "path_key": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "optional": { "type": "boolean" }
+      }
+    },
+    "modelPreset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["model", "args"],
+      "properties": {
+        "model": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "args": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 512 }
+        },
+        "description": { "type": "string", "maxLength": 512 }
+      }
+    }
+  },
+  "properties": {
+    "schema_version": { "const": 1 },
+    "harness_id": { "type": "string", "enum": ["agy", "claude", "codex", "opencode"] },
+    "display_name": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "executable": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "hook_envelope_format": {
+      "type": "string",
+      "enum": ["agy", "claude", "codex", "opencode-v2"]
+    },
+    "event_field": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "events": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/eventEntry" }
+    },
+    "tools": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "shell_tools",
+        "patch_tools",
+        "exact_read_keys",
+        "exact_edit_keys",
+        "search_read_keys",
+        "no_repository_access"
+      ],
+      "properties": {
+        "shell_tools": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "patch_tools": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "exact_read_keys": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "exact_edit_keys": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 64 }
+        },
+        "search_read_keys": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/searchKeyEntry" }
+        },
+        "no_repository_access": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+        }
+      }
+    },
+    "default_args": {
+      "type": "array",
+      "items": { "type": "string", "maxLength": 512 }
+    },
+    "model_presets": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/modelPreset" }
+    }
+  }
+}

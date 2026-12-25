@@ -29,10 +29,10 @@ def build_profile(root,info):
 def extract_inputs(root,commit):
     def git(*args):
         return subprocess.check_output(["git",*args],cwd=Path(__file__).resolve().parents[1])
-    raw = git("archive",commit,"Cargo.toml","src","crates/cli","crates/code-search","crates/identity","crates/workflow",
+    raw = git("archive",commit,"Cargo.toml","src","crates/cli","crates/code-search","crates/config-core","crates/identity","crates/workflow",
               "crates/agent-transport","crates/agentd","crates/agent-host","crates/agent-journal","crates/agent-upgrade",
               "crates/agent-cloud","crates/agent-provider",
-              "crates/ontology","crates/domain/src","migrations","integrations/agent-turn")
+              "crates/ontology","crates/domain/src","migrations","integrations/agent-turn","schemas")
     with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
         inputs = [f.name for f in archive if f.isfile()]
         assert all(f.isfile() or f.isdir() for f in archive)

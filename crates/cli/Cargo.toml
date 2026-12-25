@@ -43,6 +43,7 @@ tokio = { version = "1", features = ["rt", "time", "net"] }
 socket2 = { version = "0.6.5", features = ["all"] }
 tixology = { path = "../..", features = ["rdf"] }
 tixology-code-search = { path = "../code-search", features = ["native", "rdf"] }
+tixology-config-core = { path = "../config-core", features = ["native"] }
 tixology-agent-cloud = { path = "../agent-cloud" }
 tixology-agent-provider = { path = "../agent-provider" }
 tixology-agent-transport = { path = "../agent-transport" }

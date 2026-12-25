@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "harness_id": "claude",
+  "display_name": "Claude Code",
+  "executable": "claude",
+  "hook_envelope_format": "claude",
+  "event_field": "hook_event_name",
+  "events": {
+    "SessionStart": {
+      "host_event": "SessionStart",
+      "timeout_seconds": 12,
+      "matcher": "startup|resume|compact|clear",
+      "supported": true
+    },
+    "UserPromptSubmit": {
+      "host_event": "UserPromptSubmit",
+      "timeout_seconds": 8,
+      "supported": true
+    },
+    "SubagentStart": {
+      "host_event": "SubagentStart",
+      "timeout_seconds": 8,
+      "supported": true
+    },
+    "PreToolUse": {
+      "host_event": "PreToolUse",
+      "timeout_seconds": 12,
+      "supported": true
+    },
+    "PostToolUse": {
+      "host_event": "PostToolUse",
+      "timeout_seconds": 8,
+      "supported": true
+    },
+    "Stop": {
+      "host_event": "Stop",
+      "timeout_seconds": 45,
+      "supported": true
+    }
+  },
+  "tools": {
+    "shell_tools": ["Bash"],
+    "patch_tools": [],
+    "exact_read_keys": {
+      "Read": "file_path"
+    },
+    "exact_edit_keys": {
+      "Edit": "file_path",
+      "MultiEdit": "file_path",
+      "Write": "file_path",
+      "NotebookEdit": "notebook_path"
+    },
+    "search_read_keys": {
+      "Glob": { "path_key": "path", "optional": true },
+      "Grep": { "path_key": "path", "optional": true }
+    },
+    "no_repository_access": [
+      "TaskCreate",
+      "TaskList",
+      "TaskGet",
+      "TaskUpdate",
+      "TodoWrite",
+      "AskUserQuestion"
+    ]
+  },
+  "default_args": [],
+  "model_presets": {
+    "configured-default": {
+      "model": "configured-default",
+      "args": [],
+      "description": "Use the host-configured default Claude Code model."
+    },
+    "opus-review": {
+      "model": "opus",
+      "args": ["--permission-mode", "auto"],
+      "description": "Independent review preset using Claude Code in auto mode."
+    }
+  }
+}

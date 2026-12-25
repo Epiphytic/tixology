@@ -1,0 +1,87 @@
+schema_version = 1
+
+[agents]
+default_harness = "codex"
+default_count = 1
+max_count = 8
+default_orchestrator = "native-pool"
+
+[agents.profiles.builder]
+harness = "codex"
+model = "configured-default"
+args = []
+orchestrator = "native-pool"
+placement = "local"
+preset = "builder-default"
+
+[agents.profiles.reviewer]
+harness = "claude"
+model = "opus"
+args = ["--permission-mode", "auto"]
+orchestrator = "local"
+placement = "local"
+preset = "reviewer-claude-auto"
+
+[agents.presets.builder-default]
+harness = "codex"
+model = "configured-default"
+args = []
+description = "Default builder preset for native pool execution."
+
+[agents.presets.reviewer-claude-auto]
+harness = "claude"
+model = "opus"
+args = ["--permission-mode", "auto"]
+description = "Independent reviewer preset using Claude Code in auto mode."
+
+[agents.presets.reviewer-agy-neon]
+harness = "agy"
+model = "neon"
+args = []
+description = "Independent reviewer preset using Antigravity Neon."
+
+[placement]
+default = "local"
+allowed = ["local", "devcontainer", "localvm", "kubernetes", "gcp"]
+local_allowed_providers = ["codex", "claude", "antigravity"]
+
+[clouds.gcp]
+enabled = false
+project_id = "placeholder-project"
+region = "us-central1"
+secret_ref = "secret://clouds/gcp/default"
+
+[clouds.cloudflare]
+enabled = true
+account_ref = "secret://clouds/cloudflare/account"
+
+[sandboxes.devcontainer]
+image_digest = "sha256:placeholder"
+memory = "4g"
+cpus = 3
+pids_limit = 512
+
+[sandboxes.localvm]
+profile = "default"
+
+[sandboxes.kubernetes]
+namespace = "tix-workers"
+
+[listeners.ci]
+enabled = true
+max_slots = 1
+placement = "devcontainer"
+
+[listeners.review]
+enabled = true
+harness = "claude"
+mode = "auto"
+placement = "local"
+signer_ref = "secret://roles/reviewer"
+
+[plugins]
+enabled = ["agy", "claude", "codex", "opencode", "cloudflare", "devcontainer", "github-events"]
+
+[pool]
+builder_capacity = 3
+require_private_slot_mode = true

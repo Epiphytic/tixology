@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "harness_id": "opencode",
+  "display_name": "OpenCode V2",
+  "executable": "opencode",
+  "hook_envelope_format": "opencode-v2",
+  "event_field": "type",
+  "events": {
+    "SessionStart": {
+      "host_event": "/api/session/{session}/message",
+      "timeout_seconds": 30,
+      "supported": true
+    },
+    "PreToolUse": {
+      "host_event": "/api/experimental/session/{session}/wait",
+      "timeout_seconds": 30,
+      "supported": true
+    },
+    "PostToolUse": {
+      "host_event": "/api/session/{session}/message",
+      "timeout_seconds": 30,
+      "supported": true
+    },
+    "Stop": {
+      "host_event": "/api/session/{session}/abort",
+      "timeout_seconds": 30,
+      "supported": true
+    }
+  },
+  "tools": {
+    "shell_tools": ["bash"],
+    "patch_tools": ["patch"],
+    "exact_read_keys": {
+      "read": "filePath"
+    },
+    "exact_edit_keys": {
+      "edit": "filePath",
+      "write": "filePath"
+    },
+    "search_read_keys": {
+      "glob": { "path_key": "path", "optional": true },
+      "grep": { "path_key": "path", "optional": true }
+    },
+    "no_repository_access": [
+      "todowrite",
+      "todoread"
+    ]
+  },
+  "default_args": [],
+  "model_presets": {
+    "configured-default": {
+      "model": "configured-default",
+      "args": [],
+      "description": "Use the host-configured default OpenCode model."
+    }
+  }
+}
