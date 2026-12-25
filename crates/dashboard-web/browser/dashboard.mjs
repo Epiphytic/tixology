@@ -1,4 +1,5 @@
 import {explorer} from "./explorer.mjs";
+import {platformInspector} from "./platform.mjs";
 import { DashboardSession, parseInvitation, validTarget } from "./session.mjs";
 import { selection } from "./selection.mjs";
 
@@ -20,6 +21,7 @@ const controls = [...document.querySelectorAll("#access button")];
 const denied = "Dashboard access is unavailable. Open the paired dashboard again or ask the issuer for a new invitation.";
 
 let closeExplorer;
+let closePlatform;
 let worker;
 let requestId = 0;
 let requests = new Map();
@@ -77,6 +79,8 @@ function clear(message, {dropTarget = false} = {}) {
     revision += 1;
     closeExplorer?.();
     closeExplorer = undefined;
+    closePlatform?.();
+    closePlatform = undefined;
     session.clear();
     worker?.terminate();
     worker = undefined;
@@ -161,6 +165,7 @@ function openDashboard(target) {
         byId("more").hidden = !result.hasMore;
         closeExplorer = explorer(byId("ontology"), (action,body) => session.rdf(action,body),
             target.project, tickets, () => clear(denied));
+        closePlatform = platformInspector(byId("platform"), request => send(request));
         view.hidden = false;
         logout.hidden = false;
         form.hidden = true;

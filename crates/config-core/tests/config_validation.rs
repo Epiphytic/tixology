@@ -774,3 +774,207 @@ fn resolves_inline_and_external_profiles_and_presets() {
     assert!(bad.iter().any(|d| d.code == "unknown_cloud_profile"));
     assert!(bad.iter().any(|d| d.code == "unknown_sandbox_profile"));
 }
+
+#[test]
+fn redacts_secret_shaped_profile_and_preset_names_in_diagnostics() {
+    let canary_profile = "sk-CANARY_PROFILE_NAME_123456";
+    let canary_preset = "ghp_CANARY_PRESET_NAME_654321";
+    let toml = format!(
+        r#"
+schema_version = 1
+[agents.profiles."{canary_profile}"]
+harness = "bogus"
+model = "default"
+orchestrator = "local"
+[agents.presets."{canary_preset}"]
+harness = "bogus"
+model = "default"
+[clouds.gcp.profiles."{canary_profile}"]
+project_id = "BAD"
+"#
+    );
+    let err = resolve_central_config(Some(&toml), None, &CliOverrides::default())
+        .expect_err("invalid config should return validation error");
+    assert!(has_errors(&err.diagnostics));
+    let rendered = serde_json::to_string(&err.diagnostics).unwrap();
+    assert!(
+        !rendered.contains(canary_profile),
+        "secret-shaped profile name leaked into diagnostics: {rendered}"
+    );
+    assert!(
+        !rendered.contains(canary_preset),
+        "secret-shaped preset name leaked into diagnostics: {rendered}"
+    );
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.path == "agents.profiles.<redacted[0]>.harness"),
+        "expected redacted agents.profiles path in diagnostics: {rendered}"
+    );
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.path == "agents.presets.<redacted[0]>.harness"),
+        "expected redacted agents.presets path in diagnostics: {rendered}"
+    );
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.path == "clouds.gcp.profiles.<redacted[0]>.project_id"),
+        "expected redacted clouds.gcp.profiles path in diagnostics: {rendered}"
+    );
+
+    let mut cfg = tixology_config_core::CentralConfig::default();
+    cfg.agents.profiles.insert(
+        canary_profile.to_owned(),
+        tixology_config_core::AgentProfile {
+            harness: "codex".into(),
+            model: "default".into(),
+            args: vec![],
+            orchestrator: "local".into(),
+            count: None,
+            placement: None,
+            cloud_profile: None,
+            sandbox_profile: None,
+            preset: Some("missing-preset".into()),
+        },
+    );
+    let ext_diags = validate_config_with_externals(&cfg, None, &[]);
+    let ext_rendered = serde_json::to_string(&ext_diags).unwrap();
+    assert!(
+        !ext_rendered.contains(canary_profile),
+        "secret-shaped profile name leaked into external diagnostics: {ext_rendered}"
+    );
+    assert!(
+        ext_diags
+            .iter()
+            .any(|d| d.path == "agents.profiles.<redacted[0]>.preset"),
+        "expected redacted path in external diagnostics: {ext_rendered}"
+    );
+}
+
+#[test]
+fn redacts_secret_shaped_names_in_runtime_profiles_and_harness_mappings() {
+    let canary_preset = "sk-CANARY_RP_PRESET_111111";
+    let canary_cloud = "sk-CANARY_RP_CLOUD_222222";
+    let canary_sandbox = "ghp_CANARY_RP_SANDBOX_333333";
+    let canary_event = "sk-CANARY_HM_EVENT_444444";
+    let canary_hm_preset = "ghp_CANARY_HM_PRESET_555555";
+
+    let rp_json = format!(
+        r#"{{
+  "schema_version": 1,
+  "model_presets": {{
+    "{canary_preset}": {{
+      "harness": "bogus",
+      "model": "",
+      "args": []
+    }}
+  }},
+  "cloud_profiles": {{
+    "{canary_cloud}": {{
+      "provider": "bogus",
+      "secret_ref": "not-a-secret-ref"
+    }}
+  }},
+  "sandbox_profiles": {{
+    "{canary_sandbox}": {{
+      "kind": "bogus",
+      "cpus": 0
+    }}
+  }}
+}}"#
+    );
+    let rp_err = validate_runtime_profiles_json(&rp_json)
+        .expect_err("invalid runtime profiles should return validation error");
+    assert_eq!(rp_err.code, "validation_error");
+    let rp_rendered = serde_json::to_string(&rp_err.diagnostics).unwrap();
+    for canary in [canary_preset, canary_cloud, canary_sandbox] {
+        assert!(
+            !rp_rendered.contains(canary),
+            "secret-shaped name leaked in runtime profiles diagnostics: {rp_rendered}"
+        );
+    }
+    assert!(
+        rp_err
+            .diagnostics
+            .iter()
+            .any(|d| d.path == "model_presets.<redacted[0]>.harness"),
+        "expected redacted model_presets path: {rp_rendered}"
+    );
+    assert!(
+        rp_err
+            .diagnostics
+            .iter()
+            .any(|d| d.path == "cloud_profiles.<redacted[0]>.secret_ref"),
+        "expected redacted cloud_profiles path: {rp_rendered}"
+    );
+    assert!(
+        rp_err
+            .diagnostics
+            .iter()
+            .any(|d| d.path == "sandbox_profiles.<redacted[0]>.kind"),
+        "expected redacted sandbox_profiles path: {rp_rendered}"
+    );
+
+    let hm_json = format!(
+        r#"{{
+  "schema_version": 1,
+  "harness_id": "codex",
+  "display_name": "Codex",
+  "executable": "codex",
+  "hook_envelope_format": "codex",
+  "event_field": "hook_event_name",
+  "events": {{
+    "{canary_event}": {{
+      "host_event": "",
+      "timeout_seconds": 0,
+      "supported": true
+    }}
+  }},
+  "tools": {{
+    "shell_tools": ["shell"],
+    "patch_tools": [],
+    "exact_read_keys": {{}},
+    "exact_edit_keys": {{}},
+    "search_read_keys": {{}},
+    "no_repository_access": []
+  }},
+  "default_args": [],
+  "model_presets": {{
+    "{canary_hm_preset}": {{
+      "model": "gpt-5",
+      "args": ["sk-INLINE_SECRET_VALUE_999999"]
+    }}
+  }}
+}}"#
+    );
+    let hm_err = validate_harness_mapping_json(&hm_json)
+        .expect_err("invalid harness mapping should return validation error");
+    assert_eq!(hm_err.code, "validation_error");
+    let hm_rendered = serde_json::to_string(&hm_err.diagnostics).unwrap();
+    for canary in [
+        canary_event,
+        canary_hm_preset,
+        "sk-INLINE_SECRET_VALUE_999999",
+    ] {
+        assert!(
+            !hm_rendered.contains(canary),
+            "secret-shaped name or value leaked in harness mapping diagnostics: {hm_rendered}"
+        );
+    }
+    assert!(
+        hm_err
+            .diagnostics
+            .iter()
+            .any(|d| d.path == "events.<redacted[0]>.host_event"),
+        "expected redacted events path: {hm_rendered}"
+    );
+    assert!(
+        hm_err
+            .diagnostics
+            .iter()
+            .any(|d| d.path == "model_presets.<redacted[0]>.args[0]"),
+        "expected redacted harness mapping model_presets path: {hm_rendered}"
+    );
+}

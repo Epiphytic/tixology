@@ -88,6 +88,11 @@ mod platform {
     }
 
     #[wasm_bindgen]
+    pub fn project_plugin_registry(request_json: &str) -> String {
+        tixology_plugin_sdk::wasm_api::project_plugin_registry_json(request_json)
+    }
+
+    #[wasm_bindgen]
     pub fn plugin_manifest_schema() -> String {
         tixology_plugin_sdk::wasm_api::plugin_manifest_schema_json()
     }

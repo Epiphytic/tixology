@@ -36,7 +36,7 @@ def exercise(browser, origin, signer):
     assert page.goto(origin + "/").ok
     assert visitor.request.get(origin + project + "/tasks/ready").status == 401
     assert visitor.request.get(origin + "/dashboard/fixture.js").status != 200
-    for name in ("auth", "graph"):
+    for name in ("auth", "graph", "platform"):
         wasm = visitor.request.get(origin + f"/dashboard/{name}_bg.wasm")
         assert wasm.headers["content-type"] == "application/wasm"
         assert wasm.body().startswith(b"\0asm")

@@ -59,7 +59,7 @@ pub fn default_harness_mapping_json(harness_id: &str) -> Result<&'static str, Tu
         "opencode" => Ok(OPENCODE_HARNESS_MAPPING_JSON),
         _ => Err(TurnPolicyError::new(
             "unknown_harness",
-            format!("no embedded harness mapping for '{harness_id}'"),
+            "no embedded harness mapping for the requested harness",
         )),
     }
 }

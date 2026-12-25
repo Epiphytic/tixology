@@ -200,6 +200,59 @@ authorization glue 5,494 bytes and authorization Wasm 46,311 bytes.
 The separate qa/rdf_neighborhood.py split and combined fixtures produced the
 same four entities and SHA-256 on both hosts.
 
+## Shared platform module (`platform_bg.wasm`)
+
+The deferred `platform_bg.wasm` module compiles three Layer 1 Rust crates for
+`wasm32-unknown-unknown`: `tixology-config-core`, `tixology-plugin-sdk`, and
+`tixology-turn-policy`. The `crates/dashboard-web` crate enables them behind
+the `platform` Cargo feature with `--no-default-features`. The worker imports
+`platform.js` and `platform_bg.wasm` only when the user runs a check in the
+collapsed **Platform tools** panel.
+
+The module exposes 17 `wasm-bindgen` entry points that exchange canonical
+UTF-8 JSON strings capped at 64 KiB:
+
+- Configuration: `validate_central_config`, `resolve_central_config`,
+  `project_central_config`, `validate_harness_mapping`,
+  `validate_runtime_profiles`, `admit_local_placement`, and
+  `central_config_schema`.
+- Plugins: `validate_plugin_manifest_toml`, `validate_plugin_manifest_json`,
+  `validate_plugin_registry_startup`, `project_plugin_registry`, and
+  `plugin_manifest_schema`.
+- Policy: `verify_execution_brief`, `evaluate_path_policy`,
+  `classify_tool_access`, `project_role_guidance`, and `resolve_hook_event`.
+
+Browser JavaScript contains no configuration, plugin, or policy validation
+logic. It forwards raw inputs to the worker and renders the returned status,
+digest, diagnostics, and output text with `textContent`.
+
+Release builds with `wasm-bindgen 0.2.130`, `wasm-opt -Oz`, and Brotli quality
+11 measured these sizes and Chrome 159 load times across 20 cold profiles (see
+[dashboard-web-wasm.md](../benchmarks/dashboard-web-wasm.md)):
+
+| Gate | Measured | Budget |
+| --- | ---: | ---: |
+| Public shell (Brotli) | 9,573 bytes | 25,600 bytes |
+| Authorized startup JS (Brotli) | 16,787 bytes | 76,800 bytes |
+| Authorized startup WASM (`auth_bg.wasm`, Brotli) | 46,385 bytes | 51,200 bytes |
+| Deferred `platform.js` (Brotli) | 2,277 bytes | 10,240 bytes |
+| Deferred `platform_bg.wasm` (Brotli) | 230,055 bytes | 266,240 bytes |
+| Cold deferred `platform_bg.wasm` load + first check | 9.90 ms p50, 12.00 ms p95 | 250.00 ms p95 |
+| Warm operation latency (7 ops, 30 calls each) | <= 1.00 ms p95 | 25.00 ms p95 |
+
+Reproduce the parity checks and benchmark with:
+
+```sh
+cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+TIX_DASHBOARD_SYNTHETIC_VECTOR=1 bash qa/dashboard-web/build.sh "$work"
+node --test qa/dashboard-web/*.test.mjs
+node qa/dashboard-web/vectors.mjs "$work"
+node qa/dashboard-web/platform_cli_parity.mjs --assets "$work" --tix crates/cli/target/debug/tix
+python3 -B qa/dashboard-web/benchmark_platform_wasm.py --update-published
+```
+
 ## Cloudflare onboarding
 
 The deployment script builds the browser assets with the tools listed above

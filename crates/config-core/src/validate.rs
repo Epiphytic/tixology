@@ -317,6 +317,14 @@ pub fn check_secret_hygiene_value(path: &str, value: &Value, out: &mut Vec<Confi
     check_secret_hygiene_value_inner(path, value, in_ref, in_sensitive, out);
 }
 
+pub(crate) fn redact_key_name(key: &str, key_idx: usize) -> String {
+    if contains_inline_secret(key) {
+        format!("<redacted[{key_idx}]>")
+    } else {
+        key.to_owned()
+    }
+}
+
 /// Checks secret hygiene for a single map entry while redacting secret-shaped
 /// key names from emitted diagnostic paths without losing sensitivity semantics.
 pub fn check_secret_hygiene_entry(
@@ -326,11 +334,7 @@ pub fn check_secret_hygiene_entry(
     value: &Value,
     out: &mut Vec<ConfigDiagnostic>,
 ) {
-    let safe_key = if contains_inline_secret(key) {
-        format!("<redacted[{key_idx}]>")
-    } else {
-        key.to_owned()
-    };
+    let safe_key = redact_key_name(key, key_idx);
     let path = if base_path.is_empty() {
         safe_key
     } else {
@@ -434,11 +438,7 @@ fn check_secret_hygiene_value_inner(
         }
         Value::Object(map) => {
             for (k_idx, (k, v)) in map.iter().enumerate() {
-                let safe_k = if contains_inline_secret(k) {
-                    format!("<redacted[{k_idx}]>")
-                } else {
-                    k.clone()
-                };
+                let safe_k = redact_key_name(k, k_idx);
                 let child = if path.is_empty() {
                     safe_k
                 } else {
@@ -646,8 +646,9 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
     }
 
     // Presets and profiles
-    for (name, preset) in &config.agents.presets {
-        let base = format!("agents.presets.{name}");
+    for (idx, (name, preset)) in config.agents.presets.iter().enumerate() {
+        let safe_name = redact_key_name(name, idx);
+        let base = format!("agents.presets.{safe_name}");
         if !is_valid_identifier(name) {
             diags.push(ConfigDiagnostic::error(
                 "invalid_identifier",
@@ -672,8 +673,9 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         check_secret_hygiene_args(&format!("{base}.args"), &preset.args, &mut diags);
     }
 
-    for (name, profile) in &config.agents.profiles {
-        let base = format!("agents.profiles.{name}");
+    for (idx, (name, profile)) in config.agents.profiles.iter().enumerate() {
+        let safe_name = redact_key_name(name, idx);
+        let base = format!("agents.profiles.{safe_name}");
         if !is_valid_identifier(name) {
             diags.push(ConfigDiagnostic::error(
                 "invalid_identifier",
@@ -799,8 +801,9 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
             "invalid GCP connection name",
         ));
     }
-    for (name, profile) in &config.clouds.gcp.profiles {
-        let base = format!("clouds.gcp.profiles.{name}");
+    for (idx, (name, profile)) in config.clouds.gcp.profiles.iter().enumerate() {
+        let safe_name = redact_key_name(name, idx);
+        let base = format!("clouds.gcp.profiles.{safe_name}");
         if let Some(ref sr) = profile.secret_ref {
             check_secret_ref_field(&format!("{base}.secret_ref"), sr, &mut diags);
         }
@@ -849,8 +852,9 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         64,
         &mut diags,
     );
-    for (name, profile) in &config.clouds.cloudflare.profiles {
-        let base = format!("clouds.cloudflare.profiles.{name}");
+    for (idx, (name, profile)) in config.clouds.cloudflare.profiles.iter().enumerate() {
+        let safe_name = redact_key_name(name, idx);
+        let base = format!("clouds.cloudflare.profiles.{safe_name}");
         if let Some(ref ar) = profile.account_ref {
             check_secret_ref_field(&format!("{base}.account_ref"), ar, &mut diags);
         }
@@ -887,8 +891,9 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         config.sandboxes.devcontainer.pids_limit,
         &mut diags,
     );
-    for (name, prof) in &config.sandboxes.devcontainer.profiles {
-        let base = format!("sandboxes.devcontainer.profiles.{name}");
+    for (idx, (name, prof)) in config.sandboxes.devcontainer.profiles.iter().enumerate() {
+        let safe_name = redact_key_name(name, idx);
+        let base = format!("sandboxes.devcontainer.profiles.{safe_name}");
         if let Some(ref d) = prof.image_digest
             && !is_valid_image_digest(d)
         {
@@ -915,13 +920,14 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
             "invalid localvm profile identifier",
         ));
     }
-    for (name, prof) in &config.sandboxes.localvm.profiles {
+    for (idx, (name, prof)) in config.sandboxes.localvm.profiles.iter().enumerate() {
         if let Some(ref p) = prof.profile
             && !is_valid_identifier(p)
         {
+            let safe_name = redact_key_name(name, idx);
             diags.push(ConfigDiagnostic::error(
                 "invalid_identifier",
-                format!("sandboxes.localvm.profiles.{name}.profile"),
+                format!("sandboxes.localvm.profiles.{safe_name}.profile"),
                 "invalid localvm profile identifier",
             ));
         }
@@ -940,8 +946,9 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
         128,
         &mut diags,
     );
-    for (name, prof) in &config.sandboxes.kubernetes.profiles {
-        let base = format!("sandboxes.kubernetes.profiles.{name}");
+    for (idx, (name, prof)) in config.sandboxes.kubernetes.profiles.iter().enumerate() {
+        let safe_name = redact_key_name(name, idx);
+        let base = format!("sandboxes.kubernetes.profiles.{safe_name}");
         if let Some(ref ns) = prof.namespace
             && !is_valid_k8s_namespace(ns)
         {

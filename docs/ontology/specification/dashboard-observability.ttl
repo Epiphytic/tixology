@@ -154,9 +154,10 @@ tx:dashboardBrowserIdentityLifecycle a tx:Capability ;
 
 tx:portableDashboardBrowserClient a tx:Capability ;
     rdfs:label "Share dashboard request signing and graph navigation across Rust targets" ;
-    rdfs:comment "The browser worker uses the native Rust canonical request builder and BIP-340 signing. It signs the exact method, URL, nonce and body digest. The worker exposes typed task read, task list, invitation preview, pair and receipt, dashboard access and scoped dashboard read operations. It keeps wrapped keys at the current origin and returns public identity metadata. Signed reads stay on the selected origin. The worker rejects responses above 64 KiB.\n\nThe deferred graph module uses shared Rust projection on an already authorized page. It loads on demand and checks the pinned root, duplicate identities and size limits of 64 KiB, 100 visible nodes and 200 visible edges. The browser qualification uses synthetic native task and list reads and a supplied graph page.\n\nRatified architecture (RCP-01, tx:rustCliPlatformArchitecture; RCP-02 through RCP-13 planned, not shipped): Compile shareable validation, schema, policy, and projection logic—including central configuration validation (crates/config-core), plugin inspection (crates/plugin-sdk), and path-policy evaluation (crates/turn-policy)—to wasm32-unknown-unknown Rust crates reused by both crates/cli and crates/dashboard-web via platform_bg.wasm." ;
+    rdfs:comment "The browser worker uses the native Rust canonical request builder and BIP-340 signing. It signs the exact method, URL, nonce and body digest. The worker exposes typed task read, task list, invitation preview, pair and receipt, dashboard access and scoped dashboard read operations. It keeps wrapped keys at the current origin and returns public identity metadata. Signed reads stay on the selected origin. The worker rejects responses above 64 KiB.\n\nThe deferred graph module uses shared Rust projection on an already authorized page. It loads on demand and checks the pinned root, duplicate identities and size limits of 64 KiB, 100 visible nodes and 200 visible edges. The browser qualification uses synthetic native task and list reads and a supplied graph page.\n\nThe deferred platform module (platform_bg.wasm, RCP-09, tx:dashboardPlatformWasmIntegration) reuses Layer 1 crates crates/config-core, crates/plugin-sdk, and crates/turn-policy across crates/cli and crates/dashboard-web with zero duplicated JavaScript validation." ;
     tx:partOf tx:dashboardBrowserAccessProof ;
     rdfs:seeAlso tx:authenticatedBrowserDashboard, tx:portableDashboardBrowserClientChange,
+        tx:dashboardPlatformWasmIntegration,
         tx:rustCliPlatformArchitecture,
         <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-client.md> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/auth.rs>,
@@ -167,6 +168,46 @@ tx:portableDashboardBrowserClient a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/ontology/tests/navigation.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/vectors.mjs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/qualify.py> .
+
+tx:dashboardPlatformWasmIntegration a tx:Capability ;
+    rdfs:label "Reuse shared WASM config, plugin, and policy modules in dashboard-web" ;
+    rdfs:comment "Compile Layer 1 crates crates/config-core, crates/plugin-sdk, and crates/turn-policy into the deferred platform_bg.wasm module behind the platform Cargo feature of crates/dashboard-web (--no-default-features). Expose 17 wasm-bindgen entry points for central configuration validation/resolution/projection, harness mapping and runtime profile validation, local placement admission, plugin manifest validation, plugin registry projection (project_plugin_registry_json in crates/plugin-sdk/src/wasm_api.rs) and startup validation, execution-brief-v1 verification, path-policy-v1 evaluation, tool access classification, role guidance projection, hook event resolution, and embedded JSON schemas.\n\nLoad platform.js and platform_bg.wasm lazily inside crates/dashboard-web/browser/client-worker.mjs only when the user runs a check from the collapsed Platform tools inspector (crates/dashboard-web/browser/platform.mjs). Enforce #platform [hidden] { display: none; } in dashboard.css so hidden input fields stay hidden, redact secret-shaped names via redact_key_name in config-core diagnostics across validate.rs (check_secret_hygiene_entry, check_secret_hygiene_value_inner, and central config preset/profile/cloud/sandbox loops) and mappings.rs (all 5 loops in validate_harness_mapping_json and validate_runtime_profiles_json plus validate_config_with_externals agents.profiles), omit raw harness_id from turn-policy unknown_harness errors, match CLI unknown workflow role errors via WorkflowRole::parse in turn-policy wasm_api, and permit --project on tix turn verify-brief in crates/cli/src/main.rs while keeping other global turn overrides disallowed. Reset cached loader state on import failure and clear inspector DOM on sign-out or view teardown. Keep zero validation logic in JavaScript and render WASM envelopes verbatim with textContent.\n\nRelease builds enforce Brotli bundle budgets in qa/dashboard-web/build.sh (shell <= 25 KiB, startup JS <= 75 KiB, auth_bg.wasm <= 50 KiB, platform.js <= 10 KiB, platform_bg.wasm <= 260 KiB) and ship platform.mjs, platform.js, and platform_bg.wasm via both deploy/cloudflare/bundle_dashboard.py and crates/plugin-cloud-cloudflare/src/bundle_dashboard.rs (guarded by dashboard_files_match_python_bundler). Measured on clean commit 04dbcd50559e68dd86984b4ca1cb142aa00676d8 on macOS arm64 Chrome 159 (20 cold profiles): public shell 9,583 B, startup JS 16,805 B, auth_bg.wasm 46,350 B, platform.js 2,277 B, platform_bg.wasm 230,401 B; cold deferred load 8.00 ms p50 / 8.60 ms p95 (budget 250 ms); warm operations <= 0.90 ms p95 (budget 25 ms). Zero pre-demand platform_bg.wasm fetches across all non-platform dashboard scenarios (attributed to qa/dashboard-web/access_hosts.py) are verified 17/17 on native and workerd." ;
+    tx:partOf tx:portableDashboardBrowserClient ;
+    rdfs:seeAlso tx:rustCliPlatformArchitecture,
+        tx:centralConfigurationSchema,
+        tx:unifiedPluginArchitectureSdk,
+        tx:agentTurnRustRuntime,
+        tx:authenticatedBrowserDashboard,
+        tx:rcp09DashboardWebWasmIntegrationChange,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-client.md#shared-platform-module-platform_bgwasm> ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/client-worker.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/platform.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/dashboard.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/index.html>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/src/wasm_api.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/cloudflare/bundle_dashboard.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/src/bundle_dashboard.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/dashboard.css>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/validate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/mappings.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-policy/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-policy/src/wasm_api.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/build.sh>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-client.md> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/platform.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/platform_cli_parity.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/vectors.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/access_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/benchmark_platform_wasm.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/dashboard-web-wasm.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/dashboard-web-wasm.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/tests/wasm_parity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-cloud-cloudflare/tests/conformance.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/tests/config_validation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/turn-policy/tests/wasm_parity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/turn_capabilities.rs> .
 
 tx:dashboardBrowserAccessProof a tx:Capability ;
     rdfs:label "Qualify browser signing in a disposable dashboard proof" ;

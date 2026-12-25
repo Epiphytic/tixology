@@ -15,13 +15,18 @@ pub const DASHBOARD_FILES: &[(&str, &[&str])] = &[
             "dashboard.mjs",
             "client-worker.mjs",
             "explorer.mjs",
+            "platform.mjs",
             "session.mjs",
             "selection.mjs",
             "auth.js",
             "graph.js",
+            "platform.js",
         ],
     ),
-    ("application/wasm", &["auth_bg.wasm", "graph_bg.wasm"]),
+    (
+        "application/wasm",
+        &["auth_bg.wasm", "graph_bg.wasm", "platform_bg.wasm"],
+    ),
 ];
 
 const WORKER_ENTRY: &str = r#"

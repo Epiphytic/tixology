@@ -1,9 +1,41 @@
-// Transport and persistence only. Signing and graph navigation use Rust/Wasm.
+// Transport and persistence only. Signing, graph navigation, and platform policy use Rust/Wasm.
 let signer;
 let auth;
 let graph;
+let platform;
 let pending = Promise.resolve();
 const RESPONSE_LIMIT = 64 * 1024;
+
+const PLATFORM_OPS = {
+    validate_central_config: (m, i) => m.validate_central_config(i.toml ?? ""),
+    resolve_central_config: (m, i) => m.resolve_central_config(i.repo_toml ?? "", i.overlay_toml ?? "", i.cli_overrides_json ?? ""),
+    project_central_config: (m, i) => m.project_central_config(i.repo_toml ?? "", i.overlay_toml ?? "", i.cli_overrides_json ?? ""),
+    validate_harness_mapping: (m, i) => m.validate_harness_mapping(i.json ?? ""),
+    validate_runtime_profiles: (m, i) => m.validate_runtime_profiles(i.json ?? ""),
+    admit_local_placement: (m, i) => m.admit_local_placement(i.request_json ?? ""),
+    central_config_schema: m => m.central_config_schema(),
+    validate_plugin_manifest_toml: (m, i) => m.validate_plugin_manifest_toml(i.toml ?? ""),
+    validate_plugin_manifest_json: (m, i) => m.validate_plugin_manifest_json(i.json ?? ""),
+    validate_plugin_registry_startup: (m, i) => m.validate_plugin_registry_startup(i.request_json ?? ""),
+    project_plugin_registry: (m, i) => m.project_plugin_registry(i.request_json ?? ""),
+    plugin_manifest_schema: m => m.plugin_manifest_schema(),
+    verify_execution_brief: (m, i) => m.verify_execution_brief(i.request_json ?? ""),
+    evaluate_path_policy: (m, i) => m.evaluate_path_policy(i.request_json ?? ""),
+    classify_tool_access: (m, i) => m.classify_tool_access(i.request_json ?? ""),
+    project_role_guidance: (m, i) => m.project_role_guidance(i.request_json ?? ""),
+    resolve_hook_event: (m, i) => m.resolve_hook_event(i.request_json ?? ""),
+};
+
+function loadPlatform() {
+    platform ??= import("./platform.js").then(async module => {
+        await module.default();
+        return module;
+    }).catch(error => {
+        platform = undefined;
+        throw error;
+    });
+    return platform;
+}
 
 const MISSING = { state: "missing", existing: false,
     guidance: "Enroll this browser with a new invitation." };
@@ -125,6 +157,11 @@ async function dispatch(data) {
                 return module;
             });
             return JSON.parse((await graph).phase_graph(data.page, data.root, data.branch));
+        case "platform":
+            if (typeof data.op !== "string" || !Object.hasOwn(PLATFORM_OPS, data.op)) {
+                throw new Error("unknown platform operation");
+            }
+            return JSON.parse(PLATFORM_OPS[data.op](await loadPlatform(), data.input ?? {}));
         default:
             throw new Error("unknown dashboard operation");
     }

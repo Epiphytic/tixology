@@ -2605,7 +2605,15 @@ fn main() -> ExitCode {
         };
     }
     if let Command::Turn(command) = &options.command {
-        if explicit_agent_scope_override {
+        let disallowed_turn_override = if matches!(
+            command,
+            tixology_cli::turn_cmd::TurnCommand::VerifyBrief { .. }
+        ) {
+            explicit_signer || explicit_site || origin_explicit
+        } else {
+            explicit_agent_scope_override
+        };
+        if disallowed_turn_override {
             eprintln!(
                 "{}: global --origin/--project/--profile/--site/--identity-file flags are not supported with 'tix turn'; pass environment selectors instead",
                 env!("CARGO_BIN_NAME")
