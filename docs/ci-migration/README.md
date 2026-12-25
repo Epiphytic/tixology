@@ -4,12 +4,15 @@ GitHub Actions remains authoritative. This is a proposed translation for MCI-05
 through MCI-09. Nothing here enables a runner or authorizes publication.
 
 Use a full clone with Python 3.11+ and PyYAML 6.0.3. Run from the root.
+Build `tix` first (`cargo build --locked --manifest-path crates/cli/Cargo.toml --bin tix`)
+and set either `TIXOLOGY_TEST_TIX_BIN=/path/to/tix` or `CARGO_TARGET_DIR` (the retained
+`docs/ci-migration/test_{prepare_preview,publish_migration,shadow}.py` suites do not search `PATH`).
 
 ```sh
-python3 -B -m unittest discover -s docs/ci-migration
-python3 docs/ci-migration/inventory.py | jq '.jobs'
+uv run --no-project --with pyyaml==6.0.3 python3 -B -m unittest discover -s docs/ci-migration
+tix ci migration inventory | jq '.jobs'
 git fetch origin main
-diff -u <(python3 docs/ci-migration/inventory.py) <(python3 docs/ci-migration/inventory.py --ref origin/main)
+diff -u <(tix ci migration inventory) <(tix ci migration inventory --git-ref origin/main)
 gh api repos/Epiphytic/tixology/rules/branches/main
 gh api repos/Epiphytic/tixology/branches/main/protection/required_status_checks
 ```
@@ -141,6 +144,7 @@ restarts and never run independent publishers with separate state.
 Run `TIX_SHADOW_TEST_CLI="$(command -v tix)" uv run --no-project qa/ticket_ci_receipts.py --sqlite`
 and repeat without `--sqlite` for local workerd. Run
 `uv run --no-project --with pyyaml==6.0.3 python -B -m unittest discover -s docs/ci-migration`
+with `TIXOLOGY_TEST_TIX_BIN` or `CARGO_TARGET_DIR` pointing at a built `tix` binary
 for simulated GitHub delivery. No GitHub credentials are needed for tests.
 
 ### Admit a PR delivery to shadow CI
@@ -267,7 +271,7 @@ queued checks and retries permanently before you resume dispatch.
 
 See [prepare-preview.md](prepare-preview.md) for the review-only conversion of
 `prepare-release.yml` and `release-preview.yml`, the locked offline profiles in
-`docs/ci-migration/prepare_profile.py` (which run `self-check` against the
+`tix ci migration prepare-profile` (which runs `self-check` against the
 declared `phase-v1.36.0.bundle` fixture with no host `.git`), and the host-side
 GitHub adapters in `.github/scripts/tix_release_prepare.py` (where
 `report-preview` validates the live PR, base SHA, live `main`, and fetched
@@ -277,7 +281,7 @@ until MCI-12.
 ### Signed GitHub Release publication and native provenance (MCI-09)
 
 See [publish.md](publish.md) for the review-only conversion of `release.yml`,
-the locked offline profiles in `docs/ci-migration/publish_profile.py`, the
+the locked offline profiles in `tix ci migration publish-profile`, the
 publisher and verifier in `.github/scripts/tix_release_publish.py`, the
 `setup.sh` native provenance trust policy and historical release compatibility,
 and the dual-host qualification in `qa/ci_migration_publish_hosts.py`. Live
@@ -286,8 +290,10 @@ GitHub Actions workflows stay authoritative until MCI-12.
 ### Side-by-side parity, sample repository, and rollback runbook (MCI-11)
 
 See [parity.md](parity.md) for the combined eight-workflow conversion check in
-`docs/ci-migration/parity.py`, event/failure/recovery drills in
-`docs/ci-migration/test_parity.py`, separate sample repository verification,
+`tix ci migration parity-*` commands and `crates/ci-ops/tests/pcr05_parity.rs`,
+event/failure/recovery drills in `docs/ci-migration/test_{event,shadow_gate,prepare_preview,publish_migration}.py`
+and `crates/ci-ops/tests/pcr05_images.rs`,
+separate sample repository verification,
 discrepancies and resolutions (including `actions-to-tix` admission/concurrency
 updates and the MCI-08 incomplete-repo guard), the tested zero-gap rollback
 runbook, and dual-host qualification in `qa/ci_migration_parity_hosts.py`. Live

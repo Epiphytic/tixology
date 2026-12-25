@@ -190,6 +190,7 @@ pub fn call_cli_json(
         clear_env: env_override.is_some(),
         stdin: input_bytes.as_deref(),
         timeout: Duration::from_secs(30),
+        cancel_grace: Duration::ZERO,
         max_output_bytes: 16 * 1024 * 1024,
     };
     let out = run_with_deadline(program, args, &opts, None)?;

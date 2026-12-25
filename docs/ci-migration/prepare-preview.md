@@ -11,7 +11,7 @@ the MCI-12 cutover.
 The conversion splits each workflow into two parts:
 
 1. **Offline container checks**: Locked profiles created by
-   `docs/ci-migration/prepare_profile.py` run
+   `tix ci migration prepare-profile` runs
    `.github/scripts/tix_release_prepare.py self-check` inside the digest-pinned
    `ghcr.io/epiphytic/tixology-ci` image with no network access and no
    credentials.
@@ -23,21 +23,21 @@ The conversion splits each workflow into two parts:
 ## Review-only conversion and verification
 
 Run the offline tests and verify the generated conversion directory outside the
-repository:
+repository (requires a built `tix` via `TIXOLOGY_TEST_TIX_BIN` or `CARGO_TARGET_DIR`; see [README.md](README.md#ci-migration-source-contract-mci-01)):
 
 ```sh
 python3 -B -m unittest discover -s docs/ci-migration -p test_prepare_preview.py
-python3 -B docs/ci-migration/prepare_profile.py --out "$WORK/policy.json"
-python3 -B .agents/skills/actions-to-tix/scripts/convert.py . \
+tix ci migration prepare-profile --out "$WORK/policy.json"
+tix ci convert . \
   --policy "$WORK/policy.json" --out "$WORK/candidate"
 ```
 
-Keep `$WORK` outside the repository. Repeat the `convert.py` command with
+Keep `$WORK` outside the repository. Repeat the `tix ci convert` command with
 `--verify "$APPROVED"` to confirm that all generated files match the reviewed
 digest.
 
-`docs/ci-migration/prepare_profile.py` maps every review obligation emitted by
-`convert.py` for both workflows in `OBLIGATIONS`. Each generated profile sets
+`tix ci migration prepare-profile` maps every review obligation emitted by
+`tix ci convert` for both workflows in `OBLIGATIONS`. Each generated profile sets
 `network` to `none`, pins the CI image by SHA-256 digest, declares both
 `python3` (`3.12.3`) and `git` (`2.43.0`), includes
 `.github/scripts/fixtures/phase-v1.36.0.bundle` as a declared fixture, and uses

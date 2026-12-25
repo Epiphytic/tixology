@@ -76,7 +76,7 @@ combination. Every checkpoint timeout is at most 900 seconds.
   The `profile` report extracts `^(native|worker) signed .* p95=` lines.
 - All steps from `smoke`, `install`, and `handoffs` remain cataloged with
   explicit checkpoints and `checkpoint_requirements` in
-  `docs/ci-migration/checks.py` (17 checkpoints in `smoke` including conditional
+  `tix ci migration checks-catalog` (17 checkpoints in `smoke` including conditional
   release-script, agent-turn, and `pr_smoke.py check-rust` steps; 20 checkpoints
   in `install` including umask `0002` agent-turn fixtures, `qa/installer.sh`,
   `cargo install`, release build, `--verify-dep-info`, outside-checkout `tix`
@@ -140,12 +140,13 @@ and report one neutral check run on GitHub.
 
 ## Verification commands
 
-Run the offline checks and converter verification from the repository root:
+Run the offline checks and converter verification from the repository root
+(requires a built `tix` via `TIXOLOGY_TEST_TIX_BIN` or `CARGO_TARGET_DIR`; see [README.md](README.md#ci-migration-source-contract-mci-01)):
 
 ~~~sh
 uv run --no-project --with pyyaml==6.0.3 python3 -B -m unittest discover -s docs/ci-migration
-uv run --no-project --with pyyaml==6.0.3 python3 -B docs/ci-migration/checks.py verify-conversion
-uv run --no-project --with pyyaml==6.0.3 python3 -B .agents/skills/actions-to-tix/scripts/test_convert.py
+tix ci migration checks-verify-conversion
+cargo test --locked --manifest-path crates/cli/Cargo.toml --test ci_convert_parity
 PYTHONPATH=.github/scripts uv run --no-project --with pyyaml==6.0.3 python3 -B -m unittest \
   test_workflows test_phase test_release test_release_inputs test_publish test_ci_images \
   test_post_release_codex_adoption test_apple_release

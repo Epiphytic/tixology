@@ -1,5 +1,6 @@
 //! Shadow observation reconciliation and claim-freezing helpers.
-//! Mirrors `docs/ci-migration/{observations,claims}.py`.
+//! Native Rust implementation matching `docs/ci-migration/{observations,claims}.py`
+//! (retained for `qa/ticket_ci_hosts.py` / `.github/workflows/tix-shadow.yml`).
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -19,6 +20,7 @@ use crate::{
     },
 };
 
+pub const MAX_OBSERVATION_BYTES: usize = 64 * 1024 * 1024;
 const SECOND_NS: i128 = 1_000_000_000;
 const FIELDS: [&str; 8] = [
     "repository",
@@ -64,6 +66,18 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     era * 146_097 + (doe as i64) - 719_468
 }
 
+fn days_in_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+            if leap { 29 } else { 28 }
+        }
+        _ => 0,
+    }
+}
+
 /// Parse strict `YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ` UTC timestamp into nanoseconds.
 pub fn parse_timestamp_ns(value: &str) -> CiResult<i128> {
     let b = value.as_bytes();
@@ -93,7 +107,14 @@ pub fn parse_timestamp_ns(value: &str) -> CiResult<i128> {
     let min = parse_u(14..16)? as i64;
     let sec = parse_u(17..19)? as i64;
     let nanos = parse_u(20..29)? as i128;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 59 {
+    if year < 1
+        || !(1..=12).contains(&month)
+        || day < 1
+        || day > days_in_month(year, month)
+        || hour > 23
+        || min > 59
+        || sec > 59
+    {
         return Err(CiOpsError::new("invalid_input", "timestamp out of range"));
     }
     let days = days_from_civil(year, month, day);
@@ -212,8 +233,12 @@ fn measure(pin: &Value, rows: &BTreeMap<String, Value>) -> CiResult<(Option<f64>
         if clock.as_deref().is_some_and(|c| c != meter) {
             return Err(CiOpsError::new("invalid_input", "meter/clock mismatch"));
         }
-        let q = &cost["quantity"];
-        let period = &cost["period"];
+        let q = cost
+            .get("quantity")
+            .ok_or_else(|| CiOpsError::new("invalid_input", "missing cost quantity"))?;
+        let period = cost
+            .get("period")
+            .ok_or_else(|| CiOpsError::new("invalid_input", "missing cost period"))?;
         if q.is_null() {
             if !period.is_null() {
                 return Err(CiOpsError::new(
@@ -253,17 +278,45 @@ fn measure(pin: &Value, rows: &BTreeMap<String, Value>) -> CiResult<(Option<f64>
     Ok((quantity_out, times.into_iter().map(|(_, m)| m).collect()))
 }
 
-/// Reconcile unsigned listener event and cost JSONL records against a frozen inventory.
-pub fn reconcile_observations(
-    inventory_lines: &[&str],
-    event_lines: &[&str],
-    cost_lines: &[&str],
+/// Split JSONL bytes on `\r\n`, `\n`, or lone `\r`, matching Python `bytes.splitlines()`.
+pub fn split_jsonl_lines(bytes: &[u8]) -> Vec<&[u8]> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\r' {
+            out.push(&bytes[start..i]);
+            i += if bytes.get(i + 1) == Some(&b'\n') {
+                2
+            } else {
+                1
+            };
+            start = i;
+        } else if bytes[i] == b'\n' {
+            out.push(&bytes[start..i]);
+            i += 1;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    if start < bytes.len() {
+        out.push(&bytes[start..]);
+    }
+    out
+}
+
+/// Reconcile unsigned listener event and cost JSONL byte lines against a frozen inventory.
+/// Blank and non-UTF-8 lines in event/cost streams are counted as `malformed` without aborting.
+pub fn reconcile_observations_bytes(
+    inventory_lines: &[&[u8]],
+    event_lines: &[&[u8]],
+    cost_lines: &[&[u8]],
 ) -> CiResult<Value> {
     let mut pins: BTreeMap<ObsKey, Value> = BTreeMap::new();
-    for line in inventory_lines {
-        if line.is_empty() {
-            continue;
-        }
+    for raw_line in inventory_lines {
+        let line = std::str::from_utf8(raw_line)
+            .map_err(|_| CiOpsError::new("invalid_input", "inventory not utf8"))?;
         let (key, pin, _) = parse_line(line)?;
         if pins.contains_key(&key) || pin["revision"].as_i64().is_none_or(|v| v <= 0) {
             return Err(CiOpsError::new("invalid_input", "duplicate or invalid pin"));
@@ -300,10 +353,11 @@ pub fn reconcile_observations(
         ("event", event_lines, &EVENT_CONTEXT[..]),
         ("cost", cost_lines, &COST_CONTEXT[..]),
     ] {
-        for line in lines {
-            if line.is_empty() {
+        for raw_line in lines {
+            let Ok(line) = std::str::from_utf8(raw_line) else {
+                malformed += 1;
                 continue;
-            }
+            };
             let Ok((key, row, canonical)) = parse_line(line) else {
                 malformed += 1;
                 continue;
@@ -379,7 +433,8 @@ pub fn reconcile_observations(
         }
     }
     let complete_chains: usize = outcomes.values().sum();
-    let known_slot_seconds: f64 = slots.iter().sum();
+    let raw_slots: f64 = slots.iter().sum();
+    let known_slot_seconds: f64 = if raw_slots == 0.0 { 0.0 } else { raw_slots };
     Ok(json!({
         "expected": pins.len(),
         "missing": missing,
@@ -394,6 +449,18 @@ pub fn reconcile_observations(
         "reservation_to_runner_seconds": (startup as f64) / (SECOND_NS as f64),
         "runner_seconds": (runner as f64) / (SECOND_NS as f64),
     }))
+}
+
+/// Reconcile unsigned listener event and cost JSONL records against a frozen inventory.
+pub fn reconcile_observations(
+    inventory_lines: &[&str],
+    event_lines: &[&str],
+    cost_lines: &[&str],
+) -> CiResult<Value> {
+    let inv: Vec<&[u8]> = inventory_lines.iter().map(|s| s.as_bytes()).collect();
+    let ev: Vec<&[u8]> = event_lines.iter().map(|s| s.as_bytes()).collect();
+    let co: Vec<&[u8]> = cost_lines.iter().map(|s| s.as_bytes()).collect();
+    reconcile_observations_bytes(&inv, &ev, &co)
 }
 
 /// Freeze claimed attempts for one isolated Tix shadow request (`claims.py`).
@@ -590,4 +657,40 @@ pub fn publish_claims(output_path: &Path, pins: &[Vec<u8>]) -> CiResult<String> 
     fs::set_permissions(&staged, fs::Permissions::from_mode(0o600))?;
     fs::hard_link(&staged, output_path)?;
     Ok(sha256_hex(&data))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_jsonl_lines_handles_lf_crlf_and_lone_cr() {
+        assert!(split_jsonl_lines(b"").is_empty());
+        assert_eq!(split_jsonl_lines(b"a\nb\n"), vec![&b"a"[..], &b"b"[..]]);
+        assert_eq!(split_jsonl_lines(b"a\r\nb\r\n"), vec![&b"a"[..], &b"b"[..]]);
+        assert_eq!(
+            split_jsonl_lines(b"a\rb\rc"),
+            vec![&b"a"[..], &b"b"[..], &b"c"[..]]
+        );
+        assert_eq!(
+            split_jsonl_lines(b"a\r\rb"),
+            vec![&b"a"[..], &b""[..], &b"b"[..]]
+        );
+    }
+
+    #[test]
+    fn reconcile_outputs_positive_zero_when_no_costs() {
+        let pin = json!({
+            "run": "q", "attempt": 1, "job": "j", "repository": "repo",
+            "head": "a".repeat(40), "tree": "b".repeat(40), "plan_sha256": "c".repeat(64),
+            "ticket": "issue", "revision": 2, "platform": "linux/arm64",
+            "image": format!("sha256:{}", "d".repeat(64)),
+        });
+        let inv = pin.to_string();
+        let rec = reconcile_observations(&[inv.as_str()], &[], &[]).unwrap();
+        let v = rec["known_slot_seconds"].as_f64().unwrap();
+        assert_eq!(v, 0.0);
+        assert!(v.is_sign_positive(), "expected +0.0, got {v:?}");
+        assert_eq!(rec["known_slot_seconds"].to_string(), "0.0");
+    }
 }

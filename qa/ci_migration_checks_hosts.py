@@ -23,13 +23,11 @@ from run import ROOT, cargo_target, native, worker
 
 sys.path.insert(0, str(ROOT / "crates/native/scripts"))
 sys.path.insert(0, str(ROOT / "docs/checks"))
-sys.path.insert(0, str(ROOT / "docs/ci-migration"))
 sys.path.insert(0, str(ROOT / ".github/scripts"))
 from signing import OPERATOR, build_signer  # noqa: E402
 from ticket_ci_hosts import ci_claim, npub  # noqa: E402
 from workflow_rework_profile import signed  # noqa: E402
 from vectors import canonical, seal  # noqa: E402
-import checks  # noqa: E402
 import tix_event  # noqa: E402
 import tix_shadow_gate as shadow_gate  # noqa: E402
 from tix_shadow import Refused  # noqa: E402
@@ -209,7 +207,12 @@ def run_pool_execution(send, assignment_signer, listener_key, listener_hex, acto
 
 
 def exercise_host(label, origin, signer, assignment_signer, cli):
-    catalog = checks.build_catalog(ROOT)
+    catalog = json.loads(
+        subprocess.check_output(
+            [str(cli), "ci", "migration", "checks-catalog", "--repo-root", str(ROOT)],
+            text=True,
+        )
+    )
     rows_by_id = {r["check_id"]: r for r in catalog["rows"]}
     timings = {}
 
@@ -462,11 +465,30 @@ def exercise_host(label, origin, signer, assignment_signer, cli):
             "    native signed read n=100 p95=2 ms\n"
             "    worker signed read n=100 p95=9 ms\n"
         ).encode()
-        checks.compare_logs_and_artifacts(
-            "profile", HEAD, 1, "success", prof_log, prof_md,
-            {"name": "phase-profile-1", "retention_days": 30, "files": {"suite.log": prof_log, "result.md": prof_md}},
-            {"complete": True, "sha256": sha256(prof_log).hexdigest(), "bytes": prof_log, "error_tail": []},
+        cmp_path = root_tmp / "compare-logs.json"
+        cmp_path.write_text(json.dumps({
+            "suite": "profile",
+            "revision": HEAD,
+            "attempt": 1,
+            "outcome": "success",
+            "github_log": prof_log.decode("utf-8"),
+            "github_result_md": prof_md.decode("utf-8"),
+            "artifact_name": "phase-profile-1",
+            "retention_days": 30,
+            "artifact_suite_log": prof_log.decode("utf-8"),
+            "artifact_result_md": prof_md.decode("utf-8"),
+            "tix_archive_complete": True,
+            "tix_archive_sha256": sha256(prof_log).hexdigest(),
+            "tix_archive_bytes": prof_log.decode("utf-8"),
+            "error_tail": [],
+        }))
+        cmp_out = json.loads(
+            subprocess.check_output(
+                [str(cli), "ci", "migration", "checks-compare-logs", "--input", str(cmp_path)],
+                text=True,
+            )
         )
+        assert cmp_out["matched"] is True, cmp_out
 
         gh_main = FakeGitHub()
         main_gate_pin = {

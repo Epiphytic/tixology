@@ -5315,7 +5315,7 @@ tx:mci09ReleasePublishConversionChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/.devcontainer/tix-ci/release/test_statement.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/tix_release_publish.py>,
         <https://github.com/Epiphytic/tixology/blob/main/setup.sh>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/publish_profile.py>,
+        <https://github.com/Epiphytic/tixology/blob/40b9e48d84a47cc048869626cf215bc6f75e1066/docs/ci-migration/publish_profile.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/publish.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_publish_migration.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_migration_publish_hosts.py> .

@@ -22,17 +22,38 @@ from run import ROOT, cargo_target, native, worker
 
 sys.path.insert(0, str(ROOT / "crates/native/scripts"))
 sys.path.insert(0, str(ROOT / "docs/checks"))
-sys.path.insert(0, str(ROOT / "docs/ci-migration"))
 from signing import OPERATOR, build_signer
 from ticket_ci_hosts import LISTENER_KEYS, ci_claim, npub
 from vectors import canonical, seal
 from workflow_rework_profile import signed
-import images
 
 PROJECT = "ci-mci06"
 IMAGE_DIGEST = "sha256:" + "e" * 64
 POLICY_SHA = "c" * 64
 SHADOW_REPO = "127.0.0.1:5000/shadow/tixology-ci"
+DOCKERFILE_REL = ".github/ci/Dockerfile"
+
+
+def _resolve_tix_bin():
+    for env_key in ("TIXOLOGY_TEST_TIX_BIN",):
+        val = os.environ.get(env_key)
+        if val:
+            cand = Path(val).resolve()
+            if cand.is_file() and os.access(cand, os.X_OK):
+                return cand
+            raise RuntimeError(f"{env_key} is not an executable file: {cand}")
+    target_dir = os.environ.get("CARGO_TARGET_DIR")
+    if target_dir:
+        cand = (Path(target_dir) / "debug" / "tix").resolve()
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return cand
+        raise RuntimeError(f"CARGO_TARGET_DIR tix binary not found: {cand}")
+    manifest = ROOT / "crates/cli/Cargo.toml"
+    subprocess.run(
+        ["cargo", "build", "--locked", "--manifest-path", manifest, "--bin", "tix"],
+        check=True,
+    )
+    return (cargo_target(manifest) / "debug" / "tix").resolve()
 
 
 def _utc(seconds):
@@ -80,8 +101,8 @@ esac
     fake.chmod(0o700)
 
 
-def _run_shadow_check(arch, *, fail_verify=False):
-    recipe = ROOT / images.DOCKERFILE_REL
+def _run_shadow_check(cli, arch, *, fail_verify=False):
+    recipe = ROOT / DOCKERFILE_REL
     recipe_sha = sha256(recipe.read_bytes()).hexdigest()
     target = f"{SHADOW_REPO}:{arch}-{recipe_sha}"
     with TemporaryDirectory() as tmp:
@@ -89,7 +110,26 @@ def _run_shadow_check(arch, *, fail_verify=False):
         _write_fake_docker(root, fail_verify=fail_verify)
         calls = root / "calls.log"
         removed = root / "removed.log"
-        with mock.patch.dict(os.environ, {
+        cmd = [
+            str(cli),
+            "ci",
+            "images",
+            "image-pipeline",
+            "--arch",
+            arch,
+            "--recipe",
+            str(recipe),
+            "--shadow-repo",
+            SHADOW_REPO,
+            "--runner-temp",
+            str(root),
+            "--actor",
+            "shadow-ci",
+        ]
+        if not fail_verify:
+            cmd.extend(["--expected-digest", "sha256:" + "a" * 64])
+        env = dict(os.environ)
+        env.update({
             "PATH": f"{root}:/usr/bin:/bin",
             "CALLS_LOG": str(calls),
             "REMOVED_LOG": str(removed),
@@ -97,16 +137,14 @@ def _run_shadow_check(arch, *, fail_verify=False):
             "EXPECTED_TARGET": target,
             "SHADOW_ACTOR": "shadow-ci",
             "SHADOW_TOKEN": "fixture-shadow-token-only",
-        }):
-            result = images.run_image_pipeline(
-                arch=arch,
-                recipe=recipe,
-                shadow_repo=SHADOW_REPO,
-                runner_temp=root,
-                actor="shadow-ci",
-                token="fixture-shadow-token-only",
-                expected_digest=None if fail_verify else "sha256:" + "a" * 64,
-            )
+        })
+        proc = subprocess.run(cmd, env=env, text=True, capture_output=True, check=False)
+        expected_rc = 1 if fail_verify else 0
+        assert proc.returncode == expected_rc, (
+            f"unexpected rc={proc.returncode} (expected {expected_rc}):\n"
+            f"stdout={proc.stdout}\nstderr={proc.stderr}"
+        )
+        result = json.loads(proc.stdout)
         assert result["cleaned"] is True
         assert removed.read_text().strip() == target
         assert not list(root.glob("docker.*"))
@@ -178,10 +216,10 @@ def _upload_and_seal(send, listener_key, listener_hex, offer, check, devcontaine
     return res
 
 
-def exercise(origin, signer, assignment_signer, bundle, host_label):
+def exercise(origin, signer, assignment_signer, bundle, host_label, cli):
     started = monotonic()
     out = Path(bundle["out"])
-    plan_meta = bundle["plan"]
+    bundle_digest = bundle["digest"]
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=ROOT, text=True).strip()
 
@@ -259,7 +297,7 @@ def exercise(origin, signer, assignment_signer, bundle, host_label):
                 "devcontainer": devcontainer,
                 "image": IMAGE_DIGEST,
                 "error_tail_limit": 10,
-                "approval": plan_meta["digest"],
+                "approval": bundle_digest,
             },
             "checks": [check],
         }
@@ -291,7 +329,7 @@ def exercise(origin, signer, assignment_signer, bundle, host_label):
     assert send("POST", "/ci/ready", {"listener": "epiphytic-linux-arm64", "generation": 1}, actor=3)["assignment"] is None
     assert send("POST", "/ci/ready", {"listener": "epiphytic-darwin-arm64", "generation": 1}, actor=4)["assignment"] is None
     amd_offer = claim("epiphytic-linux-x64", 2, "linux/amd64", check_specs["amd64"]["check_id"])
-    amd_res = _run_shadow_check("amd64", fail_verify=False)
+    amd_res = _run_shadow_check(cli, "amd64", fail_verify=False)
     assert amd_res["outcome"] == "passed"
     _upload_and_seal(send, PrivateKey.from_int(2), LISTENER_KEYS[2], amd_offer, check_specs["amd64"], amd_dc,
                      outcome="passed", exit_code=0, log_line=f"shadow pin {amd_res['pin']}")
@@ -300,7 +338,7 @@ def exercise(origin, signer, assignment_signer, bundle, host_label):
     # 2. arm64 fails offline verify on attempt 1 -> zero push, cleanup, operator rerun -> attempt 2 passes.
     arm_req = submit_task("images-arm64", arm_plan, check_specs["arm64"]["check_id"])
     arm_offer_1 = claim("epiphytic-linux-arm64", 3, "linux/arm64", check_specs["arm64"]["check_id"])
-    arm_fail = _run_shadow_check("arm64", fail_verify=True)
+    arm_fail = _run_shadow_check(cli, "arm64", fail_verify=True)
     assert arm_fail["outcome"] == "failed" and arm_fail["reason"] == "offline_verify_failed"
     _upload_and_seal(send, PrivateKey.from_int(3), LISTENER_KEYS[3], arm_offer_1, check_specs["arm64"], arm_dc,
                      outcome="failed", exit_code=1, log_line="offline_verify_failed")
@@ -310,7 +348,7 @@ def exercise(origin, signer, assignment_signer, bundle, host_label):
     send("POST", arm_detail + "/reruns", {"run_id": arm_offer_1["assignment"]["run"]})
     arm_offer_2 = claim("epiphytic-linux-arm64", 3, "linux/arm64", check_specs["arm64"]["check_id"])
     assert arm_offer_2["attempt"] == 2
-    arm_pass = _run_shadow_check("arm64", fail_verify=False)
+    arm_pass = _run_shadow_check(cli, "arm64", fail_verify=False)
     assert arm_pass["outcome"] == "passed"
     _upload_and_seal(send, PrivateKey.from_int(3), LISTENER_KEYS[3], arm_offer_2, check_specs["arm64"], arm_dc,
                      outcome="passed", exit_code=0, log_line=f"shadow pin {arm_pass['pin']}")
@@ -345,7 +383,7 @@ def exercise(origin, signer, assignment_signer, bundle, host_label):
     elapsed_ms = round((monotonic() - started) * 1000, 3)
     print(json.dumps({
         "host": host_label,
-        "bundle_digest": plan_meta["digest"],
+        "bundle_digest": bundle_digest,
         "amd64_shadow_digest": amd_res["digest"],
         "arm64_attempt1_reason": arm_fail["reason"],
         "arm64_shadow_digest": arm_pass["digest"],
@@ -359,6 +397,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", choices=("sqlite", "workerd"))
     args = parser.parse_args()
+    cli = _resolve_tix_bin()
     signer = build_signer()
     manifest = ROOT / "qa/Cargo.toml"
     subprocess.run(["cargo", "build", "--locked", "--manifest-path", manifest, "--example",
@@ -366,12 +405,27 @@ def main():
     assignment_signer = cargo_target(manifest) / "debug/examples/ci_assignment_sign"
 
     with TemporaryDirectory(prefix="mci06-bundle-") as bundle_tmp:
-        bundle = images.convert_and_verify(ROOT, Path(bundle_tmp), shadow_repo=SHADOW_REPO)
+        bundle_out = subprocess.check_output(
+            [
+                str(cli),
+                "ci",
+                "images",
+                "convert",
+                "--repo-root",
+                str(ROOT),
+                "--work-dir",
+                bundle_tmp,
+                "--shadow-repo",
+                SHADOW_REPO,
+            ],
+            text=True,
+        )
+        bundle = json.loads(bundle_out)
         if args.host in (None, "sqlite"):
             with TemporaryDirectory(prefix="mci06-sqlite-") as state, TemporaryDirectory(prefix="mci06-archive-") as archive:
                 env = {"TIXOLOGY_LOCAL_CI_ARCHIVE_DIR": str(Path(archive).resolve())}
                 with native(Path(state), environment=env) as origin:
-                    exercise(origin, signer, assignment_signer, bundle, "sqlite")
+                    exercise(origin, signer, assignment_signer, bundle, "sqlite", cli)
         if args.host in (None, "workerd"):
             directory = ROOT / "crates/worker"
             build_out = directory / "build/ci-mci06"
@@ -389,7 +443,7 @@ def main():
                     settings.write(config)
                     settings.flush()
                     with worker(Path(state), config=Path(settings.name)) as origin:
-                        exercise(origin, signer, assignment_signer, bundle, "workerd")
+                        exercise(origin, signer, assignment_signer, bundle, "workerd", cli)
             finally:
                 shutil.rmtree(build_out, ignore_errors=True)
 

@@ -345,7 +345,7 @@ fn schemas_release_bump_convert_and_image_policy_work() {
     let d2 = cc.submit("g", "r2", true);
     assert_eq!(d2.cancelled, vec!["r1"]);
     assert_eq!(d2.active.as_deref(), Some("r2"));
-    assert!(cc.complete("g", "r2").is_none());
+    assert_eq!(cc.complete("g", "r2").unwrap(), None);
 
     let tmp = tempfile::tempdir().unwrap();
     let df_good = tmp.path().join("Containerfile");

@@ -94,8 +94,9 @@ The TSV manifests freeze run IDs and last observed attempt numbers. Later
 reruns can change run-level timing. Retain the original observations.
 
 ~~~sh
+# Requires TIXOLOGY_TEST_TIX_BIN or CARGO_TARGET_DIR (see README.md).
 python3 -B -m unittest discover -s docs/ci-migration
-python3 -B docs/ci-migration/report.py
+tix ci migration report
 shasum -a 256 docs/ci-migration/historical/*.csv
 repo=repos/Epiphytic/tixology
 cutoff='created=%3C%3D2026-12-24T03:59:06Z&per_page=30'
@@ -103,7 +104,7 @@ gh api "$repo/actions/workflows/release.yml/runs?branch=main&$cutoff" --jq '.wor
 gh api "$repo/actions/workflows/phase-checks.yml/runs?event=pull_request&$cutoff" --jq '.workflow_runs[]|[.id,.run_attempt]|@tsv'
 gh api "$repo/pulls/746" --jq .merged_at
 gh api "$repo/releases/tags/v1.50.0" --jq .published_at
-python3 -B docs/ci-migration/baseline.py "$NEW_DIRECTORY"
+tix ci migration baseline-export --dest "$NEW_DIRECTORY"
 git ls-tree 6e62997b .github/workflows .github/actions .github/scripts Cargo.lock
 git diff d39cfb53 6e62997b -- .github/workflows
 ~~~

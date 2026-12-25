@@ -1,20 +1,25 @@
-//! MCI-11 side-by-side conversion parity, sample repository check, and
-//! deterministic zero-gap rollback rehearsal. Mirrors `docs/ci-migration/parity.py`.
+//! MCI-11 side-by-side conversion parity (16x8 = 128 matrix), sample repository
+//! check with v2->v1 rollback, and deterministic zero-gap rollback rehearsal.
+//! Native Rust implementation replacing retired `docs/ci-migration/parity.py`,
+//! using `crate::convert`.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     time::Duration,
 };
 
 use serde_json::{Map, Value, json};
 
 use crate::{
+    convert::{self, ConvertOptions},
     error::{CiOpsError, CiResult},
-    images::{self, CONVERTER_REL, DEFAULT_SHADOW_REPO},
-    migration::{checks, profiles},
-    process::{ProcessOptions, run_with_deadline, sha256_hex},
+    event,
+    images::{self, DEFAULT_SHADOW_REPO, PRODUCTION_PREFIXES},
+    migration::{checks, evidence, profiles},
+    process::{ProcessOptions, canonical_json_sha256, run_with_deadline, sha256_hex},
+    release_prepare,
 };
 
 pub const ORIGINAL_WORKFLOWS: [&str; 8] = [
@@ -34,46 +39,22 @@ pub const EXPECTED_REUSABLE_ROWS: usize = 3;
 pub const EXPECTED_RENDERED_ROWS: usize = 7;
 pub const EXPECTED_MISSING_ROWS: usize = 23;
 
-fn python_bin() -> String {
-    std::env::var("TIX_PYTHON")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "python3".to_owned())
+const DEFAULT_PR_TYPES: [&str; 3] = ["opened", "synchronize", "reopened"];
+const PHASE_CHECKS_GROUP_EXPR: &str = "${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('phase-trial-{0}', github.event.pull_request.number) || format('phase-suite-{0}-{1}', github.run_id, github.run_attempt) }}";
+const PHASE_CHECKS_CANCEL_EXPR: &str =
+    "${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}";
+
+fn default_turtle_check(ttl: &str) -> Result<(), String> {
+    if !ttl.starts_with("@prefix w: <https://tixology.dev/workflow/v1#> .")
+        || !ttl.contains("a w:Workflow")
+    {
+        return Err("invalid generated workflow Turtle".to_owned());
+    }
+    Ok(())
 }
 
-fn run_converter(root: &Path, extra: &[String]) -> CiResult<String> {
-    let converter = root.join(CONVERTER_REL);
-    let mut args = vec![
-        "-I".into(),
-        "-B".into(),
-        converter.to_string_lossy().into_owned(),
-        root.to_string_lossy().into_owned(),
-    ];
-    for wf in ORIGINAL_WORKFLOWS {
-        args.push("--workflow".into());
-        args.push(wf.into());
-    }
-    args.extend(extra.iter().cloned());
-    let py = python_bin();
-    let out = run_with_deadline(
-        &py,
-        &args,
-        &ProcessOptions {
-            timeout: Duration::from_secs(120),
-            ..Default::default()
-        },
-        None,
-    )?;
-    if out.status != 0 || out.timed_out {
-        return Err(CiOpsError::new(
-            "refused",
-            format!(
-                "actions-to-tix converter failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
-            ),
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+fn workflow_args_owned() -> Vec<String> {
+    ORIGINAL_WORKFLOWS.iter().map(|s| (*s).to_owned()).collect()
 }
 
 fn file_ordinal_map(root: &Path, preview: &Value) -> CiResult<BTreeMap<String, usize>> {
@@ -81,123 +62,146 @@ fn file_ordinal_map(root: &Path, preview: &Value) -> CiResult<BTreeMap<String, u
     let files = preview["files"]
         .as_array()
         .ok_or_else(|| CiOpsError::new("refused", "preview missing files"))?;
-    let mut digest_to_idx: BTreeMap<String, usize> = BTreeMap::new();
+    let mut digest_to_idx: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (i, m) in files.iter().enumerate() {
         if let Some(s) = m.get("sha256").and_then(Value::as_str) {
-            digest_to_idx.insert(s.to_owned(), i);
+            digest_to_idx.entry(s.to_owned()).or_default().push(i);
         }
     }
     for rel in ORIGINAL_WORKFLOWS {
         let sha = sha256_hex(&fs::read(root.join(rel))?);
-        let idx = digest_to_idx
-            .get(&sha)
-            .copied()
-            .ok_or_else(|| CiOpsError::new("refused", format!("missing ordinal for {rel}")))?;
-        out.insert(rel.to_owned(), idx);
+        let matches = digest_to_idx.get(&sha).cloned().unwrap_or_default();
+        if matches.len() != 1 {
+            return Err(CiOpsError::new(
+                "refused",
+                format!("could not uniquely map {rel} by sha256 in preview"),
+            ));
+        }
+        out.insert(rel.to_owned(), matches[0]);
     }
     Ok(out)
 }
 
-fn job_rows_at(preview: &Value, file_idx: usize, pos: usize) -> CiResult<Vec<String>> {
+fn job_by_file_pos(preview: &Value, file_idx: usize, pos: usize) -> CiResult<&Value> {
     let jobs = preview["jobs"]
         .as_array()
         .ok_or_else(|| CiOpsError::new("refused", "preview missing jobs"))?;
-    for j in jobs {
-        if j["file"].as_u64() == Some(file_idx as u64) && j["position"].as_u64() == Some(pos as u64)
-        {
-            return Ok(j["rows"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect());
-        }
+    let matches: Vec<&Value> = jobs
+        .iter()
+        .filter(|j| {
+            j["file"].as_u64() == Some(file_idx as u64)
+                && j["position"].as_u64() == Some(pos as u64)
+        })
+        .collect();
+    if matches.len() != 1 {
+        return Err(CiOpsError::new(
+            "refused",
+            format!("expected one job at file={file_idx}, position={pos}"),
+        ));
     }
-    Err(CiOpsError::new("refused", "job not found in preview"))
+    Ok(matches[0])
 }
 
-/// Build the combined review-only policy for all eight original workflows.
-pub fn build_combined_policy(root: &Path, shadow_repo: &str) -> CiResult<Value> {
-    let root = fs::canonicalize(root)?;
-    let root = root.as_path();
-    let preview: Value = serde_json::from_str(&run_converter(root, &[])?)?;
-    let source = preview["source"]
-        .as_str()
-        .ok_or_else(|| CiOpsError::new("refused", "missing preview source"))?;
-    let ordinals = file_ordinal_map(root, &preview)?;
-
-    let mci06 = images::build_policy(source, shadow_repo, None)?;
-    let mci08 = profiles::prepare_build_policy(root)?;
-    let mci08_info = profiles::prepare_discover_rows(root)?;
-    let mci09 = profiles::publish_build_policy(root)?;
-    let mci09_cat = profiles::publish_build_catalog(root)?;
-    let sources07 = checks::load_sources(root)?;
-    let phase_pr_paths =
-        sources07["workflows"]["phase-checks"]["on"]["pull_request"]["paths"].clone();
-
-    let mut combined_profiles = Map::new();
-    // Remap MCI-06 (ci-images=0, macos-file-events=1) into combined preview row IDs.
-    let img_rows_0 = job_rows_at(&preview, ordinals[".github/workflows/ci-images.yml"], 0)?;
-    let mac_rows_0 = job_rows_at(
-        &preview,
-        ordinals[".github/workflows/macos-file-events.yml"],
-        0,
-    )?;
-    combined_profiles.insert(img_rows_0[0].clone(), mci06["profiles"]["j0r0"].clone());
-    combined_profiles.insert(img_rows_0[1].clone(), mci06["profiles"]["j0r1"].clone());
-    combined_profiles.insert(mac_rows_0[0].clone(), mci06["profiles"]["j1r0"].clone());
-
-    for (stem, rel) in [
-        ("prepare-release", ".github/workflows/prepare-release.yml"),
-        ("release-preview", ".github/workflows/release-preview.yml"),
-    ] {
-        let target_row = job_rows_at(&preview, ordinals[rel], 0)?[0].clone();
-        let src_row = mci08_info["row_ids"][stem].as_str().ok_or_else(|| {
-            CiOpsError::new("refused", format!("missing mci08 row_id for {stem}"))
-        })?;
-        combined_profiles.insert(target_row, mci08["profiles"][src_row].clone());
+/// Validate topological wave ordering covering every job exactly once.
+pub fn check_wave_order(jobs: &[Value], waves: &[Value]) -> CiResult<bool> {
+    let mut job_to_wave: BTreeMap<usize, usize> = BTreeMap::new();
+    for (wave_idx, wave) in waves.iter().enumerate() {
+        let members = wave
+            .as_array()
+            .ok_or_else(|| CiOpsError::new("refused", "wave entry must be an array"))?;
+        for item in members {
+            let job_idx = item
+                .as_u64()
+                .ok_or_else(|| CiOpsError::new("refused", "wave job index must be integer"))?
+                as usize;
+            if job_to_wave.insert(job_idx, wave_idx).is_some() {
+                return Err(CiOpsError::new(
+                    "refused",
+                    format!("job {job_idx} appears in multiple waves"),
+                ));
+            }
+        }
     }
-    for (pos, src_name) in [(0usize, "select"), (3usize, "publish")] {
-        let target_row =
-            job_rows_at(&preview, ordinals[".github/workflows/release.yml"], pos)?[0].clone();
-        let src_row = mci09_cat["jobs"][src_name]["row_id"]
-            .as_str()
-            .ok_or_else(|| {
-                CiOpsError::new("refused", format!("missing mci09 row_id for {src_name}"))
-            })?;
-        combined_profiles.insert(target_row, mci09["profiles"][src_row].clone());
+    if job_to_wave.len() != jobs.len() || (0..jobs.len()).any(|i| !job_to_wave.contains_key(&i)) {
+        return Err(CiOpsError::new("refused", "waves do not cover every job"));
     }
+    for (job_idx, job) in jobs.iter().enumerate() {
+        for field in ["needs", "callee_jobs"] {
+            if let Some(deps) = job.get(field).and_then(Value::as_array) {
+                for dep_val in deps {
+                    let dep = dep_val.as_u64().ok_or_else(|| {
+                        CiOpsError::new("refused", format!("invalid {field} entry"))
+                    })? as usize;
+                    let dep_wave = *job_to_wave
+                        .get(&dep)
+                        .ok_or_else(|| CiOpsError::new("refused", "dependency missing wave"))?;
+                    if dep_wave >= job_to_wave[&job_idx] {
+                        return Err(CiOpsError::new(
+                            "refused",
+                            format!("dependency {dep} is not ordered before job {job_idx}"),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(true)
+}
 
-    let mut admission = Map::new();
-    let img_adm = mci06["admission"]["0"].clone();
-    let mac_adm = mci06["admission"]["1"].clone();
-    admission.insert(
-        ordinals[".github/workflows/ci-images.yml"].to_string(),
-        img_adm,
+pub fn workflow_admission_specs(release_admission: &Value) -> BTreeMap<&'static str, Value> {
+    let mut map = BTreeMap::new();
+    map.insert(
+        ".github/workflows/ci-images.yml",
+        json!({
+            "events": ["push", "workflow_dispatch"],
+            "push": {
+                "branches": ["main"],
+                "paths": [".github/ci/Dockerfile", ".github/workflows/ci-images.yml"],
+            },
+            "workflow_dispatch": true,
+            "ref_guard": "refs/heads/main",
+            "concurrency": {
+                "group": "phase-images-${{ github.ref }}",
+                "cancel_in_progress": false,
+            },
+            "fail_fast": false,
+            "permissions": { "contents": "read", "packages": "write" },
+            "shadow_isolation": true,
+        }),
     );
-    admission.insert(
-        ordinals[".github/workflows/macos-file-events.yml"].to_string(),
-        mac_adm,
+    map.insert(
+        ".github/workflows/macos-file-events.yml",
+        json!({
+            "events": ["workflow_dispatch"],
+            "workflow_dispatch": true,
+            "ref_guard": "refs/heads/main",
+            "concurrency": Value::Null,
+            "fail_fast": true,
+            "permissions": { "contents": "read" },
+            "shadow_isolation": false,
+        }),
     );
-    let mut pc_pr = json!({ "branches": ["main"], "same_repo_only": true });
-    if phase_pr_paths.is_array() {
-        pc_pr["paths"] = phase_pr_paths;
-    }
-    admission.insert(
-        ordinals[".github/workflows/phase-checks.yml"].to_string(),
+    map.insert(
+        ".github/workflows/phase-checks.yml",
         json!({
             "events": ["workflow_call", "pull_request"],
-            "pull_request": pc_pr,
+            "pull_request": {
+                "branches": ["main"],
+                "same_repo_only": true,
+            },
             "workflow_dispatch": false,
             "ref_guard": Value::Null,
-            "concurrency": { "group": "phase-trial-${{ github.event.pull_request.number }}", "cancel_in_progress": "pull_request_attempt_1" },
+            "concurrency": {
+                "group": PHASE_CHECKS_GROUP_EXPR,
+                "cancel_in_progress": "pull_request_attempt_1",
+            },
             "fail_fast": false,
             "permissions": { "contents": "read", "packages": "read" },
             "shadow_isolation": false,
         }),
     );
-    admission.insert(
-        ordinals[".github/workflows/prepare-release.yml"].to_string(),
+    map.insert(
+        ".github/workflows/prepare-release.yml",
         json!({
             "events": ["workflow_dispatch"],
             "workflow_dispatch": true,
@@ -208,70 +212,313 @@ pub fn build_combined_policy(root: &Path, shadow_repo: &str) -> CiResult<Value> 
             "shadow_isolation": true,
         }),
     );
-    admission.insert(
-        ordinals[".github/workflows/release-checks.yml"].to_string(),
+    map.insert(
+        ".github/workflows/release-checks.yml",
         json!({
             "events": ["workflow_call"],
             "workflow_dispatch": false,
             "ref_guard": "refs/heads/main",
-            "concurrency": { "group": "release-checks-rerun-${{ github.run_id }}-${{ github.run_attempt }}", "cancel_in_progress": false },
+            "concurrency": {
+                "group": "release-checks-rerun-${{ github.run_id }}-${{ github.run_attempt }}",
+                "cancel_in_progress": false,
+            },
             "fail_fast": false,
             "permissions": { "contents": "read", "packages": "read" },
             "shadow_isolation": false,
         }),
     );
-    admission.insert(
-        ordinals[".github/workflows/release-preview.yml"].to_string(),
+    map.insert(
+        ".github/workflows/release-preview.yml",
         json!({
             "events": ["pull_request"],
             "pull_request": {
                 "branches": ["main"],
                 "paths": ["releases/v*.md"],
-                "types": ["opened", "reopened", "synchronize", "labeled", "unlabeled", "ready_for_review"],
+                "types": [
+                    "opened",
+                    "reopened",
+                    "synchronize",
+                    "labeled",
+                    "unlabeled",
+                    "ready_for_review",
+                ],
                 "same_repo_only": true,
             },
             "workflow_dispatch": false,
             "ref_guard": Value::Null,
-            "concurrency": { "group": "release-preview-${{ github.event.pull_request.number }}", "cancel_in_progress": true },
+            "concurrency": {
+                "group": "release-preview-${{ github.event.pull_request.number }}",
+                "cancel_in_progress": true,
+            },
             "fail_fast": true,
             "permissions": { "contents": "read" },
             "shadow_isolation": false,
         }),
     );
-    let rel_adm = mci09["admission"]
-        .as_object()
-        .and_then(|o| o.values().next().cloned())
-        .unwrap_or(Value::Null);
-    admission.insert(
-        ordinals[".github/workflows/release.yml"].to_string(),
-        rel_adm,
-    );
-    admission.insert(
-        ordinals[".github/workflows/workflow-handoffs.yml"].to_string(),
+    map.insert(".github/workflows/release.yml", release_admission.clone());
+    map.insert(
+        ".github/workflows/workflow-handoffs.yml",
         json!({
             "events": ["workflow_call"],
             "workflow_dispatch": false,
             "ref_guard": "refs/heads/main",
-            "concurrency": { "group": "workflow-handoffs-rerun-${{ github.run_id }}", "cancel_in_progress": false },
+            "concurrency": {
+                "group": "workflow-handoffs-rerun-${{ github.run_id }}",
+                "cancel_in_progress": false,
+            },
             "fail_fast": true,
             "permissions": { "contents": "read", "packages": "read" },
             "shadow_isolation": false,
         }),
     );
+    map
+}
 
-    Ok(json!({
+/// Build the combined review-only policy and metadata for all eight original workflows.
+pub fn build_combined_bundle(root: &Path, shadow_repo: &str) -> CiResult<Value> {
+    let root = fs::canonicalize(root)?;
+    let root = root.as_path();
+    let wfs = workflow_args_owned();
+    let preview = convert::convert_workflows(
+        root,
+        &ConvertOptions {
+            workflows: Some(&wfs),
+            ..Default::default()
+        },
+    )?;
+    let source = preview["source"]
+        .as_str()
+        .ok_or_else(|| CiOpsError::new("refused", "missing preview source"))?;
+    let path_to_idx = file_ordinal_map(root, &preview)?;
+
+    let sources07 = checks::load_sources(root)?;
+    let phase_pr_paths =
+        sources07["workflows"]["phase-checks"]["on"]["pull_request"]["paths"].clone();
+
+    let mut combined_profiles = Map::new();
+    let mut rendered_owners = Map::new();
+
+    // MCI-06
+    let mci06 = images::build_policy(source, shadow_repo, None)?;
+    let ci_images_rows =
+        job_by_file_pos(&preview, path_to_idx[".github/workflows/ci-images.yml"], 0)?["rows"]
+            .as_array()
+            .unwrap();
+    let mac_rows = job_by_file_pos(
+        &preview,
+        path_to_idx[".github/workflows/macos-file-events.yml"],
+        0,
+    )?["rows"]
+        .as_array()
+        .unwrap();
+    if ci_images_rows.len() != 2 || mac_rows.len() != 1 {
+        return Err(CiOpsError::new(
+            "refused",
+            "unexpected row counts for MCI-06 workflows",
+        ));
+    }
+    for (rk_val, src_key) in [
+        (&ci_images_rows[0], "j0r0"),
+        (&ci_images_rows[1], "j0r1"),
+        (&mac_rows[0], "j1r0"),
+    ] {
+        let rk = rk_val.as_str().unwrap().to_owned();
+        combined_profiles.insert(rk.clone(), mci06["profiles"][src_key].clone());
+        rendered_owners.insert(rk, json!("MCI-06"));
+    }
+
+    // MCI-08
+    let mci08 = profiles::prepare_build_policy(root)?;
+    let mci08_info = profiles::prepare_discover_rows(root)?;
+    for (stem, rel) in [
+        ("prepare-release", ".github/workflows/prepare-release.yml"),
+        ("release-preview", ".github/workflows/release-preview.yml"),
+    ] {
+        let target_row = job_by_file_pos(&preview, path_to_idx[rel], 0)?["rows"][0]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let src_row = mci08_info["row_ids"][stem].as_str().ok_or_else(|| {
+            CiOpsError::new("refused", format!("missing mci08 row_id for {stem}"))
+        })?;
+        combined_profiles.insert(target_row.clone(), mci08["profiles"][src_row].clone());
+        rendered_owners.insert(target_row, json!("MCI-08"));
+    }
+
+    // MCI-09
+    let mci09 = profiles::publish_build_policy(root)?;
+    let mci09_cat = profiles::publish_build_catalog(root)?;
+    let rel_file_idx = path_to_idx[".github/workflows/release.yml"];
+    for (pos, src_name) in [(0usize, "select"), (3usize, "publish")] {
+        let target_row = job_by_file_pos(&preview, rel_file_idx, pos)?["rows"][0]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let src_row = mci09_cat["jobs"][src_name]["row_id"]
+            .as_str()
+            .ok_or_else(|| {
+                CiOpsError::new("refused", format!("missing mci09 row_id for {src_name}"))
+            })?;
+        combined_profiles.insert(target_row.clone(), mci09["profiles"][src_row].clone());
+        rendered_owners.insert(target_row, json!("MCI-09"));
+    }
+
+    // Admission rules keyed by stringified file ordinal.
+    let specs = workflow_admission_specs(&mci09_cat["admission"]);
+    let mut admission = Map::new();
+    for rel in ORIGINAL_WORKFLOWS {
+        let mut entry = specs[rel].clone();
+        if rel == ".github/workflows/phase-checks.yml" {
+            entry["pull_request"]["paths"] = phase_pr_paths.clone();
+        }
+        admission.insert(path_to_idx[rel].to_string(), entry);
+    }
+
+    // Map all 23 missing rows explicitly with categorized blocking reasons.
+    let mut missing_reasons = Map::new();
+    let catalog07 = checks::build_catalog(root)?;
+    let preview_rows = preview["rows"].as_object().unwrap();
+    for row in catalog07["rows"].as_array().unwrap() {
+        let wf_path = row["workflow_path"].as_str().unwrap();
+        let job_pos = row["job_position"].as_u64().unwrap() as usize;
+        let file_idx = path_to_idx[wf_path];
+        let job = job_by_file_pos(&preview, file_idx, job_pos)?;
+        let expected_digest = canonical_json_sha256(&row["matrix_variant"])?;
+        let matches: Vec<&str> = job["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|rk| {
+                preview_rows.get(*rk).and_then(Value::as_str) == Some(expected_digest.as_str())
+            })
+            .collect();
+        if matches.len() != 1 {
+            return Err(CiOpsError::new(
+                "refused",
+                format!("could not uniquely map MCI-07 row {}", row["check_id"]),
+            ));
+        }
+        missing_reasons.insert(
+            matches[0].to_owned(),
+            json!({
+                "owner": "MCI-07",
+                "check_id": row["check_id"],
+                "conversion_status": row["conversion_status"],
+                "blocking_reasons": row["blocking_reasons"],
+            }),
+        );
+    }
+
+    let rel_build_rows = job_by_file_pos(&preview, rel_file_idx, 2)?["rows"]
+        .as_array()
+        .unwrap();
+    let cat09_build_rows = mci09_cat["jobs"]["build"]["rows"].as_array().unwrap();
+    if rel_build_rows.len() != cat09_build_rows.len() {
+        return Err(CiOpsError::new(
+            "refused",
+            "release/build row count mismatch",
+        ));
+    }
+    for (rk_val, spec) in rel_build_rows.iter().zip(cat09_build_rows.iter()) {
+        let rk = rk_val.as_str().unwrap().to_owned();
+        missing_reasons.insert(
+            rk,
+            json!({
+                "owner": "MCI-09",
+                "check_id": format!("release/build/{}", spec["target"].as_str().unwrap_or("")),
+                "conversion_status": "missing",
+                "blocking_reasons": spec["blocking_reasons"],
+            }),
+        );
+    }
+
+    let policy = json!({
         "source": source,
         "profiles": Value::Object(combined_profiles),
         "admission": Value::Object(admission),
+    });
+    Ok(json!({
+        "preview": preview,
+        "policy": policy,
+        "path_to_idx": path_to_idx,
+        "rendered_owners": Value::Object(rendered_owners),
+        "missing_reasons": Value::Object(missing_reasons),
     }))
 }
 
+/// Build the combined review-only policy JSON for all eight original workflows.
+pub fn build_combined_policy(root: &Path, shadow_repo: &str) -> CiResult<Value> {
+    Ok(build_combined_bundle(root, shadow_repo)?["policy"].clone())
+}
+
+fn find_first_lock_file(dir: &Path) -> Option<PathBuf> {
+    let mut stack = vec![dir.to_path_buf()];
+    let mut found = Vec::new();
+    while let Some(cur) = stack.pop() {
+        if let Ok(rd) = fs::read_dir(&cur) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    stack.push(p);
+                } else if p
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.ends_with(".lock.json"))
+                {
+                    found.push(p);
+                }
+            }
+        }
+    }
+    found.sort();
+    found.into_iter().next()
+}
+
 /// Convert all eight original workflows and `rust-cache/action.yml` as one
-/// review-only bundle (`active: false`, 9 files, 16 jobs, 33 rows).
-pub fn verify_all_workflows(root: &Path) -> CiResult<Value> {
+/// review-only bundle (`active: false`, 9 files, 16 jobs, 33 rows), validating
+/// inventory parity, wave order, full idempotence, Turtle syntax, zero unrunnable
+/// locks, and tamper rejection on both `admission.json` and a rendered lock file.
+pub fn verify_all_workflows_with_validator<F>(
+    root: &Path,
+    mut validate_turtle: F,
+) -> CiResult<Value>
+where
+    F: FnMut(&str) -> Result<(), String>,
+{
     let root = fs::canonicalize(root)?;
     let root = root.as_path();
-    let preview: Value = serde_json::from_str(&run_converter(root, &[])?)?;
+    let built = build_combined_bundle(root, DEFAULT_SHADOW_REPO)?;
+    let preview = &built["preview"];
+    let policy = &built["policy"];
+
+    // Cross-check against source inventory at HEAD (excluding tix-shadow/).
+    let inv = evidence::source_inventory(root, "HEAD")?;
+    let inv_jobs: BTreeMap<&str, &Value> = inv["jobs"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(k, _)| !k.starts_with("tix-shadow/"))
+        .map(|(k, v)| (k.as_str(), v))
+        .collect();
+    let inv_job_count = inv_jobs.len();
+    let inv_row_count: usize = inv_jobs
+        .values()
+        .map(|v| v["rows"].as_array().map(Vec::len).unwrap_or(0))
+        .sum();
+    let inv_reusable_count = inv_jobs.values().filter(|v| !v["calls"].is_null()).count();
+    if inv_job_count != EXPECTED_TOTAL_JOBS
+        || inv_row_count != EXPECTED_TOTAL_ROWS
+        || inv_reusable_count != EXPECTED_REUSABLE_ROWS
+    {
+        return Err(CiOpsError::new(
+            "refused",
+            format!(
+                "inventory mismatch: jobs={inv_job_count} rows={inv_row_count} reusable={inv_reusable_count}"
+            ),
+        ));
+    }
+
     let files_count = preview["files"].as_array().map(Vec::len).unwrap_or(0);
     let jobs = preview["jobs"].as_array().unwrap();
     let total_rows: usize = jobs
@@ -282,131 +529,1287 @@ pub fn verify_all_workflows(root: &Path) -> CiResult<Value> {
         .iter()
         .filter(|j| j["reusable"].as_bool() == Some(true))
         .count();
-
-    let policy = build_combined_policy(root, DEFAULT_SHADOW_REPO)?;
-    let tmp = tempfile::tempdir()?;
-    let policy_path = tmp.path().join("policy.json");
-    let bundle_dir = tmp.path().join("bundle");
-    fs::write(&policy_path, serde_json::to_vec(&policy)?)?;
-    let render_args = vec![
-        "--policy".into(),
-        policy_path.to_string_lossy().into_owned(),
-        "--out".into(),
-        bundle_dir.to_string_lossy().into_owned(),
-    ];
-    let first: Value = serde_json::from_str(&run_converter(root, &render_args)?)?;
-    let second: Value = serde_json::from_str(&run_converter(root, &render_args)?)?;
-    if first["digest"] != second["digest"] {
-        return Err(CiOpsError::new(
-            "refused",
-            "combined bundle digest not idempotent",
-        ));
-    }
-    let digest = first["digest"].as_str().unwrap_or("");
-    let mut ver_args = render_args;
-    ver_args.push("--verify".into());
-    ver_args.push(digest.to_owned());
-    let _ = run_converter(root, &ver_args)?;
-
-    let rendered_rows = first["profiles"].as_object().map(Map::len).unwrap_or(0);
-    let missing_rows = first["missing"].as_array().map(Vec::len).unwrap_or(0);
-    if first["active"].as_bool() != Some(false)
-        || files_count != 9
-        || jobs.len() != EXPECTED_TOTAL_JOBS
+    if jobs.len() != EXPECTED_TOTAL_JOBS
         || total_rows != EXPECTED_TOTAL_ROWS
         || reusable_rows != EXPECTED_REUSABLE_ROWS
-        || rendered_rows != EXPECTED_RENDERED_ROWS
-        || missing_rows != EXPECTED_MISSING_ROWS
     {
         return Err(CiOpsError::new(
             "refused",
             format!(
-                "combined workflow inventory mismatch: files={files_count} jobs={} rows={total_rows} reusable={reusable_rows} rendered={rendered_rows} missing={missing_rows}",
+                "converted inventory mismatch: jobs={} rows={total_rows} reusable={reusable_rows}",
                 jobs.len()
             ),
         ));
     }
 
+    let waves = preview["waves"].as_array().unwrap();
+    let waves_valid = check_wave_order(jobs, waves)?;
+
+    let tmp = tempfile::Builder::new().prefix("mci11-all-wf-").tempdir()?;
+    let policy_path = tmp.path().join("policy.json");
+    let bundle_dir = tmp.path().join("bundle");
+    fs::write(
+        &policy_path,
+        format!("{}\n", serde_json::to_string_pretty(policy)?),
+    )?;
+    let wfs = workflow_args_owned();
+    let render_opts = ConvertOptions {
+        workflows: Some(&wfs),
+        policy: Some(&policy_path),
+        out: Some(&bundle_dir),
+        verify: None,
+    };
+    let first =
+        convert::convert_workflows_with_validator(root, &render_opts, &mut validate_turtle)?;
+    let second =
+        convert::convert_workflows_with_validator(root, &render_opts, &mut validate_turtle)?;
+    if first != second {
+        return Err(CiOpsError::new(
+            "refused",
+            "combined 8-workflow conversion was not idempotent",
+        ));
+    }
+    let digest = first["digest"].as_str().unwrap_or("").to_owned();
+    let verify_opts = ConvertOptions {
+        workflows: Some(&wfs),
+        policy: Some(&policy_path),
+        out: Some(&bundle_dir),
+        verify: Some(&digest),
+    };
+    let _ = convert::convert_workflows_with_validator(root, &verify_opts, &mut validate_turtle)?;
+
+    // Validate written workflow.ttl bytes.
+    let ttl_text = fs::read_to_string(bundle_dir.join("workflow.ttl"))?;
+    validate_turtle(&ttl_text)
+        .map_err(|e| CiOpsError::new("refused", format!("workflow.ttl validate failed: {e}")))?;
+
+    let mut rendered_rows: Vec<String> = first["profiles"]
+        .as_object()
+        .map(|o| o.keys().cloned().collect())
+        .unwrap_or_default();
+    rendered_rows.sort();
+    let missing_rows: Vec<String> = first["missing"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    let missing_set: BTreeSet<&str> = missing_rows.iter().map(String::as_str).collect();
+    let reason_keys: BTreeSet<&str> = built["missing_reasons"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+
+    if first["active"].as_bool() != Some(false)
+        || files_count != 9
+        || rendered_rows.len() != EXPECTED_RENDERED_ROWS
+        || missing_rows.len() != EXPECTED_MISSING_ROWS
+        || missing_set != reason_keys
+    {
+        return Err(CiOpsError::new(
+            "refused",
+            format!(
+                "combined workflow partition mismatch: files={files_count} rendered={} missing={}",
+                rendered_rows.len(),
+                missing_rows.len()
+            ),
+        ));
+    }
+
+    // Tamper rejection on admission.json and a rendered *.lock.json file.
+    let adm_path = bundle_dir.join("admission.json");
+    let saved_adm = fs::read(&adm_path)?;
+    fs::write(&adm_path, "{}")?;
+    let tamper_adm_ok =
+        convert::convert_workflows_with_validator(root, &verify_opts, &mut validate_turtle)
+            .is_err();
+    fs::write(&adm_path, &saved_adm)?;
+    if !tamper_adm_ok {
+        return Err(CiOpsError::new(
+            "refused",
+            "tampered admission.json was not rejected",
+        ));
+    }
+
+    let sample_lock = find_first_lock_file(&bundle_dir)
+        .ok_or_else(|| CiOpsError::new("refused", "no rendered *.lock.json found"))?;
+    let saved_lock = fs::read(&sample_lock)?;
+    fs::write(&sample_lock, "{}")?;
+    let tamper_lock_ok =
+        convert::convert_workflows_with_validator(root, &verify_opts, &mut validate_turtle)
+            .is_err();
+    fs::write(&sample_lock, &saved_lock)?;
+    if !tamper_lock_ok {
+        return Err(CiOpsError::new(
+            "refused",
+            format!(
+                "tampered {} was not rejected",
+                sample_lock.file_name().unwrap().to_string_lossy()
+            ),
+        ));
+    }
+
+    // Actually verify zero lock directories exist for any missing row.
+    let mut unrunnable_locks = 0usize;
+    for mr in &missing_rows {
+        if bundle_dir.join(mr).exists() {
+            unrunnable_locks += 1;
+        }
+    }
+    if unrunnable_locks > 0 {
+        return Err(CiOpsError::new(
+            "refused",
+            format!("found {unrunnable_locks} unexpected lock directories for missing rows"),
+        ));
+    }
+
+    let mut by_status: BTreeMap<String, usize> = BTreeMap::new();
+    for meta in built["missing_reasons"].as_object().unwrap().values() {
+        let key = format!(
+            "{}:{}",
+            meta["owner"].as_str().unwrap_or(""),
+            meta["conversion_status"].as_str().unwrap_or("")
+        );
+        *by_status.entry(key).or_insert(0) += 1;
+    }
+
     Ok(json!({
-        "active": false,
+        "active": first["active"],
         "source": first["source"],
         "digest": digest,
-        "files": files_count,
-        "jobs": jobs.len(),
-        "total_rows": total_rows,
+        "converter": first["converter"],
+        "renderer": first["renderer"],
+        "workflows": ORIGINAL_WORKFLOWS,
+        "files_count": files_count,
+        "jobs_count": jobs.len(),
+        "rows_total": total_rows,
         "reusable_rows": reusable_rows,
         "rendered_rows": rendered_rows,
+        "rendered_owners": built["rendered_owners"],
         "missing_rows": missing_rows,
-        "unrunnable_locks": 0,
+        "missing_by_status": by_status,
+        "waves_valid": waves_valid,
+        "tamper_rejected": true,
+        "unrunnable_locks": unrunnable_locks,
     }))
 }
 
-/// Evaluate trigger/path admission side-by-side with glob matching for `push.paths`.
+pub fn verify_all_workflows(root: &Path) -> CiResult<Value> {
+    verify_all_workflows_with_validator(root, default_turtle_check)
+}
+
+fn resolve_concurrency_group(group_expr: &str, event: &Value) -> CiResult<String> {
+    let ev_name = event["event"].as_str().unwrap_or("");
+    let attempt = event
+        .get("run_attempt")
+        .and_then(Value::as_i64)
+        .unwrap_or(1);
+    let pr_number = event.get("pr_number").and_then(Value::as_i64).unwrap_or(0);
+    let run_id = event.get("run_id").and_then(Value::as_i64).unwrap_or(0);
+    if group_expr == PHASE_CHECKS_GROUP_EXPR {
+        return Ok(if ev_name == "pull_request" && attempt == 1 {
+            format!("phase-trial-{pr_number}")
+        } else {
+            format!("phase-suite-{run_id}-{attempt}")
+        });
+    }
+    let mut resolved = group_expr.to_owned();
+    for (token, value) in [
+        (
+            "${{ github.ref }}",
+            event
+                .get("ref")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+        ),
+        (
+            "${{ github.sha }}",
+            event
+                .get("sha")
+                .and_then(Value::as_str)
+                .unwrap_or(&"a".repeat(40))
+                .to_owned(),
+        ),
+        ("${{ github.event_name }}", ev_name.to_owned()),
+        (
+            "${{ github.event.pull_request.number }}",
+            pr_number.to_string(),
+        ),
+        ("${{ github.run_id }}", run_id.to_string()),
+        ("${{ github.run_attempt }}", attempt.to_string()),
+    ] {
+        resolved = resolved.replace(token, &value);
+    }
+    if resolved.contains("${{") {
+        return Err(CiOpsError::new(
+            "refused",
+            format!("unresolved concurrency group expression: {group_expr}"),
+        ));
+    }
+    Ok(resolved)
+}
+
+fn eval_yaml_concurrency(doc: &Value, event: &Value) -> CiResult<Option<(String, bool)>> {
+    let Some(conc) = doc.get("concurrency") else {
+        return Ok(None);
+    };
+    if conc.is_null() {
+        return Ok(None);
+    }
+    let obj = conc
+        .as_object()
+        .ok_or_else(|| CiOpsError::new("refused", "unexpected non-mapping concurrency block"))?;
+    let group_expr = obj
+        .get("group")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CiOpsError::new("refused", "missing concurrency.group"))?;
+    let group = resolve_concurrency_group(group_expr, event)?;
+    let ev_name = event["event"].as_str().unwrap_or("");
+    let attempt = event
+        .get("run_attempt")
+        .and_then(Value::as_i64)
+        .unwrap_or(1);
+    let cancel = match obj.get("cancel-in-progress") {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+        Some(Value::Bool(true)) => true,
+        Some(Value::String(s)) if s == "false" => false,
+        Some(Value::String(s)) if s == "true" => true,
+        Some(Value::String(s)) if s == PHASE_CHECKS_CANCEL_EXPR => {
+            ev_name == "pull_request" && attempt == 1
+        }
+        Some(Value::String(s)) if s == "${{ github.event_name == 'pull_request' }}" => {
+            ev_name == "pull_request"
+        }
+        other => {
+            return Err(CiOpsError::new(
+                "refused",
+                format!("unsupported YAML cancel-in-progress expression: {other:?}"),
+            ));
+        }
+    };
+    Ok(Some((group, cancel)))
+}
+
+/// Evaluate converted `admission.json` concurrency rule for an event.
+pub fn eval_converted_concurrency(adm: &Value, event: &Value) -> CiResult<Option<(String, bool)>> {
+    let Some(conc) = adm.get("concurrency") else {
+        return Ok(None);
+    };
+    if conc.is_null() {
+        return Ok(None);
+    }
+    let group_expr = conc["group"]
+        .as_str()
+        .ok_or_else(|| CiOpsError::new("refused", "missing converted concurrency.group"))?;
+    let group = resolve_concurrency_group(group_expr, event)?;
+    let ev_name = event["event"].as_str().unwrap_or("");
+    let attempt = event
+        .get("run_attempt")
+        .and_then(Value::as_i64)
+        .unwrap_or(1);
+    let cancel = match conc.get("cancel_in_progress") {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(s)) if s == "pull_request_attempt_1" => {
+            ev_name == "pull_request" && attempt == 1
+        }
+        Some(Value::String(s)) if s == "pull_request" => ev_name == "pull_request",
+        other => {
+            return Err(CiOpsError::new(
+                "refused",
+                format!("unsupported converted cancel_in_progress token: {other:?}"),
+            ));
+        }
+    };
+    Ok(Some((group, cancel)))
+}
+
+fn extract_yaml_write_scopes(doc: &Value) -> CiResult<Vec<String>> {
+    let mut writes = BTreeSet::new();
+    let mut scopes = Vec::new();
+    if let Some(p) = doc.get("permissions") {
+        scopes.push(p);
+    }
+    if let Some(jobs) = doc.get("jobs").and_then(Value::as_object) {
+        for job in jobs.values() {
+            if let Some(p) = job.get("permissions") {
+                scopes.push(p);
+            }
+        }
+    }
+    for perm in scopes {
+        if perm.is_null() {
+            continue;
+        }
+        if let Some(s) = perm.as_str() {
+            if s == "write-all" {
+                writes.insert("*".to_owned());
+            } else if s != "read-all" {
+                return Err(CiOpsError::new(
+                    "refused",
+                    format!("unsupported string permissions value: {s}"),
+                ));
+            }
+        } else if let Some(obj) = perm.as_object() {
+            for (k, level) in obj {
+                if level.as_str() == Some("write") {
+                    writes.insert(k.clone());
+                }
+            }
+        } else {
+            return Err(CiOpsError::new(
+                "refused",
+                format!("unsupported permissions value: {perm}"),
+            ));
+        }
+    }
+    Ok(writes.into_iter().collect())
+}
+
+fn eval_yaml_workflow(doc: &Value, event: &Value) -> bool {
+    let ev_name = event["event"].as_str().unwrap_or("");
+    let on_val = doc.get("on").unwrap_or(&Value::Null);
+    let cfg: Option<&Value> = match on_val {
+        Value::String(s) => (s == ev_name).then_some(&Value::Null),
+        Value::Array(arr) => arr
+            .iter()
+            .any(|v| v.as_str() == Some(ev_name))
+            .then_some(&Value::Null),
+        Value::Object(map) => map.get(ev_name),
+        _ => None,
+    };
+    let Some(cfg) = cfg else {
+        return false;
+    };
+    let ref_s = event.get("ref").and_then(Value::as_str).unwrap_or("");
+    let changed: Vec<&str> = event
+        .get("changed_paths")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    match ev_name {
+        "push" => {
+            let branches = cfg.get("branches").and_then(Value::as_array);
+            if let Some(brs) = branches
+                && !brs.is_empty()
+                && !brs
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|b| ref_s == format!("refs/heads/{b}"))
+            {
+                return false;
+            }
+            if let Some(paths) = cfg.get("paths").and_then(Value::as_array)
+                && !paths.is_empty()
+                && !paths
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|p| changed.iter().any(|c| checks::match_pr_path(p, c)))
+            {
+                return false;
+            }
+            ref_s == "refs/heads/main" || branches.is_none_or(Vec::is_empty)
+        }
+        "pull_request" => {
+            if !event
+                .get("same_repo")
+                .and_then(Value::as_bool)
+                .unwrap_or(true)
+            {
+                return false;
+            }
+            if let Some(brs) = cfg.get("branches").and_then(Value::as_array)
+                && !brs.is_empty()
+            {
+                let base_ref = event
+                    .get("base_ref")
+                    .and_then(Value::as_str)
+                    .unwrap_or("main");
+                if !brs.iter().any(|b| b.as_str() == Some(base_ref)) {
+                    return false;
+                }
+            }
+            let action = event
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or("opened");
+            let type_ok = if let Some(types) = cfg.get("types").and_then(Value::as_array)
+                && !types.is_empty()
+            {
+                types.iter().any(|t| t.as_str() == Some(action))
+            } else {
+                DEFAULT_PR_TYPES.contains(&action)
+            };
+            if !type_ok {
+                return false;
+            }
+            if let Some(paths) = cfg.get("paths").and_then(Value::as_array)
+                && !paths.is_empty()
+                && !paths
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|p| changed.iter().any(|c| checks::match_pr_path(p, c)))
+            {
+                return false;
+            }
+            true
+        }
+        "workflow_dispatch" => ref_s == "refs/heads/main",
+        "workflow_call" => true,
+        _ => false,
+    }
+}
+
+fn eval_converted_admission(adm: &Value, event: &Value) -> bool {
+    let ev_name = event["event"].as_str().unwrap_or("");
+    let allowed = adm["events"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(ev_name)));
+    if !allowed {
+        return false;
+    }
+    let ref_s = event.get("ref").and_then(Value::as_str).unwrap_or("");
+    if let Some(guard) = adm.get("ref_guard").and_then(Value::as_str)
+        && ref_s != guard
+    {
+        return false;
+    }
+    match ev_name {
+        "push" => {
+            let Some(push_cfg) = adm.get("push").and_then(Value::as_object) else {
+                return false;
+            };
+            if let Some(brs) = push_cfg.get("branches").and_then(Value::as_array) {
+                let Some(branch) = ref_s.strip_prefix("refs/heads/") else {
+                    return false;
+                };
+                if !brs.iter().any(|b| b.as_str() == Some(branch)) {
+                    return false;
+                }
+            }
+            if let Some(paths) = push_cfg.get("paths").and_then(Value::as_array) {
+                let changed: Vec<&str> = event
+                    .get("changed_paths")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(Value::as_str).collect())
+                    .unwrap_or_default();
+                if !paths
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|p| changed.iter().any(|c| checks::match_pr_path(p, c)))
+                {
+                    return false;
+                }
+            }
+            true
+        }
+        "workflow_dispatch" => images::evaluate_trigger(adm, event)["admitted"]
+            .as_bool()
+            .unwrap_or(false),
+        "pull_request" => {
+            let pr_cfg = adm.get("pull_request").and_then(Value::as_object);
+            if let Some(cfg) = pr_cfg {
+                if cfg
+                    .get("same_repo_only")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                    && !event
+                        .get("same_repo")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true)
+                {
+                    return false;
+                }
+                if let Some(brs) = cfg.get("branches").and_then(Value::as_array) {
+                    let base_ref = event
+                        .get("base_ref")
+                        .and_then(Value::as_str)
+                        .unwrap_or("main");
+                    if !brs.iter().any(|b| b.as_str() == Some(base_ref)) {
+                        return false;
+                    }
+                }
+                let action = event
+                    .get("action")
+                    .and_then(Value::as_str)
+                    .unwrap_or("opened");
+                let type_ok = if let Some(types) = cfg.get("types").and_then(Value::as_array) {
+                    types.iter().any(|t| t.as_str() == Some(action))
+                } else {
+                    DEFAULT_PR_TYPES.contains(&action)
+                };
+                if !type_ok {
+                    return false;
+                }
+                if let Some(paths) = cfg.get("paths").and_then(Value::as_array) {
+                    let changed: Vec<&str> = event
+                        .get("changed_paths")
+                        .and_then(Value::as_array)
+                        .map(|a| a.iter().filter_map(Value::as_str).collect())
+                        .unwrap_or_default();
+                    if !paths
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .any(|p| changed.iter().any(|c| checks::match_pr_path(p, c)))
+                    {
+                        return false;
+                    }
+                }
+                true
+            } else {
+                DEFAULT_PR_TYPES.contains(
+                    &event
+                        .get("action")
+                        .and_then(Value::as_str)
+                        .unwrap_or("opened"),
+                )
+            }
+        }
+        "workflow_call" => true,
+        _ => false,
+    }
+}
+
+fn is_valid_preview_check_name(name: &str) -> bool {
+    let Some(hex_part) = name.strip_prefix("Tix shadow preview ") else {
+        return false;
+    };
+    hex_part.len() == 24
+        && hex_part
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// Compare original YAML definitions and converted admission, concurrency,
+/// privilege boundaries, and check identities across all 16 events × 8 workflows (128 cases).
 pub fn evaluate_side_by_side(root: &Path) -> CiResult<Value> {
     let root = fs::canonicalize(root)?;
     let root = root.as_path();
-    let policy = build_combined_policy(root, DEFAULT_SHADOW_REPO)?;
-    let _ = checks::load_sources(root)?;
-    let cases = [
-        (
-            "ci-images-dockerfile-push",
-            json!({ "event": "push", "ref": "refs/heads/main", "changed_paths": [".github/ci/Dockerfile"] }),
-            true,
-        ),
-        (
-            "ci-images-readme-ignored",
-            json!({ "event": "push", "ref": "refs/heads/main", "changed_paths": ["README.md"] }),
-            false,
-        ),
-        (
-            "release-notes-glob-match",
-            json!({ "event": "push", "ref": "refs/heads/main", "changed_paths": ["releases/v1.52.0.md"] }),
-            true,
-        ),
-        (
-            "release-non-notes-ignored",
-            json!({ "event": "push", "ref": "refs/heads/main", "changed_paths": ["docs/ci-migration/parity.md"] }),
-            false,
-        ),
+    let mut yaml_docs: BTreeMap<&'static str, Value> = BTreeMap::new();
+    for rel in ORIGINAL_WORKFLOWS {
+        let text = fs::read_to_string(root.join(rel))?;
+        yaml_docs.insert(rel, evidence::parse_yaml_base(&text)?);
+    }
+    let phase_pr_paths =
+        yaml_docs[".github/workflows/phase-checks.yml"]["on"]["pull_request"]["paths"].clone();
+    let mci09_cat = profiles::publish_build_catalog(root)?;
+    let specs = workflow_admission_specs(&mci09_cat["admission"]);
+    let mut converted_adm: BTreeMap<&'static str, Value> = BTreeMap::new();
+    for rel in ORIGINAL_WORKFLOWS {
+        let mut entry = specs[rel].clone();
+        if rel == ".github/workflows/phase-checks.yml" {
+            entry["pull_request"]["paths"] = phase_pr_paths.clone();
+        }
+        converted_adm.insert(rel, entry);
+    }
+
+    let events = vec![
+        json!({
+            "name": "internal_pr_rust_and_ci", "event": "pull_request", "action": "synchronize",
+            "base_ref": "main", "ref": "refs/pull/42/merge", "pr_number": 42, "run_id": 100,
+            "run_attempt": 1, "same_repo": true,
+            "changed_paths": ["crates/cli/src/main.rs", ".github/scripts/tix_event.py"],
+        }),
+        json!({
+            "name": "internal_pr_rust_attempt_2", "event": "pull_request", "action": "synchronize",
+            "base_ref": "main", "ref": "refs/pull/42/merge", "pr_number": 42, "run_id": 101,
+            "run_attempt": 2, "same_repo": true, "changed_paths": ["crates/cli/src/main.rs"],
+        }),
+        json!({
+            "name": "internal_pr_rust_labeled", "event": "pull_request", "action": "labeled",
+            "base_ref": "main", "ref": "refs/pull/42/merge", "pr_number": 42, "run_id": 102,
+            "run_attempt": 1, "same_repo": true, "changed_paths": ["crates/cli/src/main.rs"],
+        }),
+        json!({
+            "name": "internal_pr_docs_only", "event": "pull_request", "action": "opened",
+            "base_ref": "main", "ref": "refs/pull/43/merge", "pr_number": 43, "run_id": 103,
+            "run_attempt": 1, "same_repo": true, "changed_paths": ["docs/ci-migration/parity.md"],
+        }),
+        json!({
+            "name": "untrusted_fork_pr_workflows_and_notes", "event": "pull_request", "action": "opened",
+            "base_ref": "main", "ref": "refs/pull/44/merge", "pr_number": 44, "run_id": 104,
+            "run_attempt": 1, "same_repo": false,
+            "changed_paths": [".github/workflows/release.yml", "releases/v1.52.0.md"],
+        }),
+        json!({
+            "name": "release_notes_pr_opened", "event": "pull_request", "action": "opened",
+            "base_ref": "main", "ref": "refs/pull/45/merge", "pr_number": 45, "run_id": 105,
+            "run_attempt": 1, "same_repo": true, "changed_paths": ["releases/v1.52.0.md"],
+        }),
+        json!({
+            "name": "release_notes_pr_labeled", "event": "pull_request", "action": "labeled",
+            "base_ref": "main", "ref": "refs/pull/45/merge", "pr_number": 45, "run_id": 106,
+            "run_attempt": 1, "same_repo": true, "changed_paths": ["releases/v1.52.0.md"],
+        }),
+        json!({
+            "name": "release_notes_pr_unlabeled", "event": "pull_request", "action": "unlabeled",
+            "base_ref": "main", "ref": "refs/pull/45/merge", "pr_number": 45, "run_id": 107,
+            "run_attempt": 1, "same_repo": true, "changed_paths": ["releases/v1.52.0.md"],
+        }),
+        json!({
+            "name": "release_notes_pr_ready_for_review", "event": "pull_request", "action": "ready_for_review",
+            "base_ref": "main", "ref": "refs/pull/45/merge", "pr_number": 45, "run_id": 108,
+            "run_attempt": 1, "same_repo": true, "changed_paths": ["releases/v1.52.0.md"],
+        }),
+        json!({
+            "name": "release_notes_pr_closed_ignored", "event": "pull_request", "action": "closed",
+            "base_ref": "main", "ref": "refs/pull/45/merge", "pr_number": 45, "run_id": 109,
+            "run_attempt": 1, "same_repo": true, "changed_paths": ["releases/v1.52.0.md"],
+        }),
+        json!({
+            "name": "push_main_dockerfile", "event": "push", "ref": "refs/heads/main",
+            "sha": "a".repeat(40), "run_id": 110, "run_attempt": 1, "same_repo": true,
+            "changed_paths": [".github/ci/Dockerfile"],
+        }),
+        json!({
+            "name": "push_main_release_notes", "event": "push", "ref": "refs/heads/main",
+            "sha": "b".repeat(40), "run_id": 111, "run_attempt": 1, "same_repo": true,
+            "changed_paths": ["releases/v1.52.0.md"],
+        }),
+        json!({
+            "name": "push_feature_branch_dockerfile_and_notes", "event": "push",
+            "ref": "refs/heads/feature/test", "sha": "c".repeat(40), "run_id": 112,
+            "run_attempt": 1, "same_repo": true,
+            "changed_paths": [".github/ci/Dockerfile", "releases/v1.52.0.md"],
+        }),
+        json!({
+            "name": "workflow_dispatch_main", "event": "workflow_dispatch", "ref": "refs/heads/main",
+            "sha": "d".repeat(40), "run_id": 113, "run_attempt": 1, "same_repo": true,
+            "changed_paths": [],
+        }),
+        json!({
+            "name": "workflow_dispatch_feature_branch", "event": "workflow_dispatch",
+            "ref": "refs/heads/feature/test", "sha": "e".repeat(40), "run_id": 114,
+            "run_attempt": 1, "same_repo": true, "changed_paths": [],
+        }),
+        json!({
+            "name": "workflow_call_main", "event": "workflow_call", "ref": "refs/heads/main",
+            "sha": "f".repeat(40), "run_id": 115, "run_attempt": 1, "same_repo": true,
+            "changed_paths": [],
+        }),
     ];
-    let mut results = Vec::new();
-    let ci_images_adm = policy["admission"]
-        .as_object()
-        .and_then(|m| {
-            m.values().find(|v| {
-                v["push"]["paths"].as_array().is_some_and(|a| {
-                    a.iter()
-                        .any(|p| p.as_str() == Some(".github/ci/Dockerfile"))
-                })
-            })
-        })
-        .ok_or_else(|| CiOpsError::new("refused", "missing ci-images admission entry"))?;
-    for (name, ev, expected) in cases {
-        let matched = if name.starts_with("ci-images") {
-            images::evaluate_trigger(ci_images_adm, &ev)["admitted"]
-                .as_bool()
-                .unwrap_or(false)
-        } else {
-            let paths = ev["changed_paths"].as_array().unwrap();
-            paths.iter().any(|p| {
-                p.as_str()
-                    .is_some_and(|s| checks::match_pr_path("releases/v*.md", s))
-            })
+
+    let mut external_trigger_workflows = 0usize;
+    let mut workflow_call_only_workflows = 0usize;
+    for rel in ORIGINAL_WORKFLOWS {
+        let on_val = &yaml_docs[rel]["on"];
+        let is_call_only = match on_val {
+            Value::String(s) => s == "workflow_call",
+            Value::Array(a) => a.len() == 1 && a[0].as_str() == Some("workflow_call"),
+            Value::Object(m) => m.len() == 1 && m.contains_key("workflow_call"),
+            _ => false,
         };
-        if matched != expected {
-            return Err(CiOpsError::new(
-                "refused",
-                format!(
-                    "side-by-side parity mismatch for {name}: got {matched}, expected {expected}"
-                ),
+        if is_call_only {
+            workflow_call_only_workflows += 1;
+        } else {
+            external_trigger_workflows += 1;
+        }
+    }
+
+    let mut mismatches = Vec::new();
+    let mut concurrency_checked_events = BTreeSet::new();
+    let mut rejected_by_default_pr_types = BTreeSet::new();
+    let mut comparisons = 0usize;
+
+    for ev in &events {
+        let ev_name = ev["name"].as_str().unwrap_or("");
+        for rel in ORIGINAL_WORKFLOWS {
+            comparisons += 1;
+            let yaml_ok = eval_yaml_workflow(&yaml_docs[rel], ev);
+            let conv_ok = eval_converted_admission(&converted_adm[rel], ev);
+
+            if rel == ".github/workflows/release-preview.yml"
+                && ev["event"].as_str() == Some("pull_request")
+            {
+                let notes_match = ev["changed_paths"].as_array().is_some_and(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .any(release_prepare::matches_release_notes_path)
+                });
+                if !notes_match && conv_ok {
+                    mismatches.push(format!("notes_filter_mismatch:{ev_name}"));
+                }
+            }
+            if rel == ".github/workflows/phase-checks.yml" && ev_name == "internal_pr_rust_labeled"
+            {
+                if yaml_ok || conv_ok {
+                    mismatches.push(format!("default_pr_types_mismatch:{ev_name}:{rel}"));
+                } else {
+                    rejected_by_default_pr_types.insert(ev_name.to_owned());
+                }
+            }
+            if yaml_ok && conv_ok {
+                let yc = eval_yaml_concurrency(&yaml_docs[rel], ev)?;
+                let cc = eval_converted_concurrency(&converted_adm[rel], ev)?;
+                if rel == ".github/workflows/phase-checks.yml" {
+                    concurrency_checked_events.insert(ev_name.to_owned());
+                }
+                if yc != cc {
+                    mismatches.push(format!(
+                        "concurrency_mismatch:{ev_name}:{rel}:yaml={yc:?}:conv={cc:?}"
+                    ));
+                }
+            }
+            if yaml_ok != conv_ok {
+                mismatches.push(format!("{ev_name}:{rel}:yaml={yaml_ok}:conv={conv_ok}"));
+            }
+        }
+    }
+
+    let mut privilege_boundaries = Map::new();
+    for rel in ORIGINAL_WORKFLOWS {
+        let yaml_writes = extract_yaml_write_scopes(&yaml_docs[rel])?;
+        let mut declared_writes: Vec<String> = converted_adm[rel]["permissions"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|&(_, v)| v.as_str() == Some("write"))
+            .map(|(k, _)| k.clone())
+            .collect();
+        declared_writes.sort();
+        let shadow_iso = converted_adm[rel]["shadow_isolation"]
+            .as_bool()
+            .unwrap_or(false);
+        if declared_writes != yaml_writes {
+            mismatches.push(format!(
+                "privilege_mismatch:{rel}:conv={declared_writes:?}:yaml={yaml_writes:?}"
             ));
         }
-        results.push(json!({ "case": name, "matched": matched, "parity": true }));
+        if !yaml_writes.is_empty() && !shadow_iso {
+            mismatches.push(format!("missing_shadow_isolation:{rel}"));
+        }
+        privilege_boundaries.insert(
+            rel.to_owned(),
+            json!({
+                "write_scopes": yaml_writes,
+                "shadow_isolation": shadow_iso,
+                "guest_tokens": false,
+            }),
+        );
     }
+
+    let shadow_gate_checks = vec![
+        json!({
+            "check_id": "phase-checks/smoke",
+            "github_check_name": "smoke",
+            "shadow_check_name": "Tix shadow / smoke",
+        }),
+        json!({
+            "check_id": "release/publish",
+            "github_check_name": "publish",
+            "shadow_check_name": "Tix shadow / release-publish",
+        }),
+    ];
+    let existing_gh_checks = vec![
+        "smoke".to_owned(),
+        "preview".to_owned(),
+        "publish".to_owned(),
+    ];
+    let protected_contexts = vec!["smoke".to_owned()];
+    event::validate_identities(
+        &shadow_gate_checks,
+        &existing_gh_checks,
+        &protected_contexts,
+    )?;
+
+    let preview_check_name = format!(
+        "Tix shadow preview {}",
+        &sha256_hex(b"mci11-preview-identity")[..24]
+    );
+    let shadow_names: BTreeSet<&str> = shadow_gate_checks
+        .iter()
+        .filter_map(|c| c["shadow_check_name"].as_str())
+        .collect();
+    let preview_check_disjoint = is_valid_preview_check_name(&preview_check_name)
+        && !existing_gh_checks.iter().any(|s| s == &preview_check_name)
+        && !protected_contexts.iter().any(|s| s == &preview_check_name)
+        && !shadow_names.contains(preview_check_name.as_str());
+    if !preview_check_disjoint {
+        mismatches.push(format!(
+            "preview_check_identity_invalid_or_collides:{preview_check_name}"
+        ));
+    }
+    if !mismatches.is_empty() {
+        return Err(CiOpsError::new(
+            "refused",
+            format!("side-by-side parity mismatches: {mismatches:?}"),
+        ));
+    }
+
     Ok(json!({
-        "ok": true,
-        "cases": results,
+        "events_tested": events.len(),
+        "external_trigger_workflows": external_trigger_workflows,
+        "workflow_call_only_workflows": workflow_call_only_workflows,
+        "comparisons": comparisons,
+        "concurrency_checked_events": concurrency_checked_events,
+        "rejected_by_default_pr_types": rejected_by_default_pr_types,
+        "mismatches": mismatches,
+        "privilege_boundaries": Value::Object(privilege_boundaries),
+        "artifacts": {
+            "phase_quality": {
+                "pattern": "phase-<suite>-<attempt>",
+                "retention_days": 30,
+                "required_files": ["suite.log", "result.md"],
+            },
+            "release_publication": {
+                "binaries": [
+                    "tix-aarch64-apple-darwin",
+                    "tix-aarch64-unknown-linux-gnu",
+                    "tix-x86_64-apple-darwin",
+                    "tix-x86_64-unknown-linux-gnu",
+                ],
+                "bundle": "tix-agent-turn.zip",
+                "provenance_statement": "statement.json",
+                "optional_post_publish": "tix-macos-developer-id.zip",
+            },
+        },
+        "shadow_checks_disjoint": true,
+        "preview_check_disjoint": preview_check_disjoint,
     }))
+}
+
+fn dir_contains_bytes(dir: &Path, needle: &[u8]) -> CiResult<bool> {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(cur) = stack.pop() {
+        for entry in fs::read_dir(&cur)? {
+            let entry = entry?;
+            let p = entry.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.is_file() {
+                let bytes = fs::read(&p)?;
+                if bytes.windows(needle.len()).any(|w| w == needle) {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Exercise native `crate::convert` on a separate sample repository including
+/// diagnostic checks, canary non-leakage, v2 -> v1 rollback, and tamper refusal.
+pub fn verify_sample_repo_with_validator<F>(mut validate_turtle: F) -> CiResult<Value>
+where
+    F: FnMut(&str) -> Result<(), String>,
+{
+    let tmp = tempfile::Builder::new()
+        .prefix("mci11-sample-repo-")
+        .tempdir()?;
+    let base = fs::canonicalize(tmp.path())?;
+    let repo = base.join("sample-repo");
+    fs::create_dir_all(repo.join(".github/workflows"))?;
+    fs::create_dir_all(repo.join(".github/actions/setup-env"))?;
+    fs::create_dir_all(repo.join("src"))?;
+    fs::write(repo.join("Cargo.lock"), "sample-lock-v1\n")?;
+    fs::write(repo.join("Dockerfile"), "FROM scratch\n")?;
+    fs::write(repo.join("build_image.py"), "print('ok')\n")?;
+
+    let action_yml = "name: Setup sample env\ndescription: Local composite action for sample parity check\nruns:\n  using: composite\n  steps:\n    - shell: bash\n      run: echo CANARY_ACTION\n";
+    fs::write(
+        repo.join(".github/actions/setup-env/action.yml"),
+        action_yml,
+    )?;
+
+    let reusable_lint = "name: Reusable lint\non: workflow_call\npermissions:\n  contents: read\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cargo fmt --check\n      - run: cargo check --frozen\n";
+    fs::write(
+        repo.join(".github/workflows/reusable-lint.yml"),
+        reusable_lint,
+    )?;
+
+    let ci_v1 = r#"name: Sample CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths: ['src/**']
+    types: [opened, synchronize]
+concurrency:
+  group: sample-ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions:
+  contents: read
+jobs:
+  lint:
+    uses: ./.github/workflows/reusable-lint.yml
+  test:
+    needs: lint
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        profile: [fast, full]
+        target: [x64, arm64]
+        exclude:
+          - profile: fast
+            target: arm64
+        include:
+          - profile: extra
+            target: x64
+    steps:
+      - uses: ./.github/actions/setup-env
+      - run: cargo test --frozen
+      - run: echo CANARY_STEP
+"#;
+    fs::write(repo.join(".github/workflows/ci.yml"), ci_v1)?;
+
+    let release_sample = r#"name: Sample Image Release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [Dockerfile]
+permissions:
+  contents: read
+  packages: write
+jobs:
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64]
+    runs-on: [self-hosted, Linux, X64, sample-ci]
+    steps:
+      - run: echo CANARY_IMAGE
+      - if: always() && steps.build.outputs.tag != ''
+        run: echo CANARY_CLEANUP
+"#;
+    fs::write(
+        repo.join(".github/workflows/release-sample.yml"),
+        release_sample,
+    )?;
+
+    let preview = convert::convert_workflows_with_validator(
+        &repo,
+        &ConvertOptions::default(),
+        &mut validate_turtle,
+    )?;
+    if preview["files"].as_array().map(Vec::len) != Some(4)
+        || preview["jobs"].as_array().map(Vec::len) != Some(4)
+    {
+        return Err(CiOpsError::new(
+            "refused",
+            "unexpected sample repository graph shape",
+        ));
+    }
+    let ci_review: BTreeSet<&str> = preview["files"][1]["review"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    if !ci_review.contains("dynamic-concurrency") {
+        return Err(CiOpsError::new(
+            "refused",
+            "expected dynamic-concurrency diagnostic on sample ci.yml",
+        ));
+    }
+    let rel_review: BTreeSet<&str> = preview["jobs"][2]["review"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    for tag in ["self-hosted-runner", "fail-fast-false", "always-cleanup"] {
+        if !rel_review.contains(tag) {
+            return Err(CiOpsError::new(
+                "refused",
+                format!("missing {tag} diagnostic on sample release-sample.yml"),
+            ));
+        }
+    }
+
+    let test_rows = preview["jobs"][1]["rows"].as_array().unwrap();
+    if test_rows.len() != 4 {
+        return Err(CiOpsError::new(
+            "refused",
+            format!(
+                "expected 4 matrix rows in sample test job, got {}",
+                test_rows.len()
+            ),
+        ));
+    }
+    let container_profile = json!({
+        "version": 1,
+        "platform": "linux/amd64",
+        "image": format!("example/sample-ci@sha256:{}", "a".repeat(64)),
+        "tools": { "cargo": "1.100.1" },
+        "inputs": ["Cargo.lock"],
+        "fixtures": [],
+        "fetch_refs": [],
+        "checks": [{
+            "check_id": "unit", "version": "1",
+            "argv": ["cargo", "test", "--frozen"], "cwd": ".", "timeout": 600,
+        }],
+    });
+    let builder_profile = json!({
+        "kind": "image-builder",
+        "version": 1,
+        "platform": "linux/amd64",
+        "runner_group": "sample-group",
+        "runner_labels": ["self-hosted", "Linux", "X64", "sample-ci"],
+        "recipe": "Dockerfile",
+        "context": "none",
+        "offline_verify": true,
+        "cleanup_always": true,
+        "registry": {
+            "mode": "shadow",
+            "target": "127.0.0.1:5000/shadow/sample-app",
+            "forbidden_targets": PRODUCTION_PREFIXES,
+            "credential_broker": "sample-shadow-broker",
+        },
+        "tools": { "python3": "3.12.3" },
+        "inputs": ["Dockerfile", "build_image.py"],
+        "fixtures": [],
+        "fetch_refs": [],
+        "checks": [{
+            "check_id": "build-sample", "version": "1",
+            "argv": ["python3", "-B", "build_image.py"], "cwd": ".", "timeout": 600,
+        }],
+    });
+    let reusable_profile = json!({
+        "version": 1,
+        "platform": "linux/amd64",
+        "image": format!("example/sample-ci@sha256:{}", "a".repeat(64)),
+        "tools": { "cargo": "1.100.1" },
+        "inputs": ["Cargo.lock"],
+        "fixtures": [],
+        "fetch_refs": [],
+        "checks": [
+            { "check_id": "fmt", "version": "1", "argv": ["cargo", "fmt", "--check"], "cwd": ".", "timeout": 120 },
+            { "check_id": "check", "version": "1", "argv": ["cargo", "check", "--frozen"], "cwd": ".", "timeout": 300 },
+        ],
+    });
+    let mut profs = Map::new();
+    for rk in test_rows {
+        profs.insert(rk.as_str().unwrap().to_owned(), container_profile.clone());
+    }
+    profs.insert(
+        preview["jobs"][2]["rows"][0].as_str().unwrap().to_owned(),
+        builder_profile,
+    );
+    profs.insert(
+        preview["jobs"][3]["rows"][0].as_str().unwrap().to_owned(),
+        reusable_profile,
+    );
+    let admission = json!({
+        "1": {
+            "events": ["push", "pull_request"],
+            "push": { "branches": ["main"] },
+            "pull_request": {
+                "branches": ["main"],
+                "paths": ["src/**"],
+                "types": ["opened", "synchronize"],
+                "same_repo_only": true,
+            },
+            "workflow_dispatch": false,
+            "ref_guard": Value::Null,
+            "concurrency": {
+                "group": "sample-ci-${{ github.event_name }}-${{ github.ref }}",
+                "cancel_in_progress": "pull_request",
+            },
+            "fail_fast": true,
+            "permissions": { "contents": "read" },
+            "shadow_isolation": false,
+        },
+        "2": {
+            "events": ["workflow_dispatch", "push"],
+            "push": { "branches": ["main"], "paths": ["Dockerfile"] },
+            "workflow_dispatch": true,
+            "ref_guard": "refs/heads/main",
+            "concurrency": Value::Null,
+            "fail_fast": false,
+            "permissions": { "contents": "read", "packages": "write" },
+            "shadow_isolation": true,
+        },
+        "3": {
+            "events": ["workflow_call"],
+            "workflow_dispatch": false,
+            "ref_guard": "refs/heads/main",
+            "concurrency": Value::Null,
+            "fail_fast": true,
+            "permissions": { "contents": "read" },
+            "shadow_isolation": false,
+        },
+    });
+
+    let p1_path = base.join("policy-v1.json");
+    let v1_dir = base.join("v1");
+    let policy_v1 = json!({
+        "source": preview["source"],
+        "profiles": profs,
+        "admission": admission,
+    });
+    fs::write(&p1_path, serde_json::to_vec(&policy_v1)?)?;
+    let v1_opts = ConvertOptions {
+        policy: Some(&p1_path),
+        out: Some(&v1_dir),
+        ..Default::default()
+    };
+    let plan_v1 = convert::convert_workflows_with_validator(&repo, &v1_opts, &mut validate_turtle)?;
+    let plan_v1_again =
+        convert::convert_workflows_with_validator(&repo, &v1_opts, &mut validate_turtle)?;
+    if plan_v1 != plan_v1_again {
+        return Err(CiOpsError::new(
+            "refused",
+            "sample v1 conversion not idempotent",
+        ));
+    }
+    let digest_v1 = plan_v1["digest"].as_str().unwrap().to_owned();
+    let _ = convert::convert_workflows_with_validator(
+        &repo,
+        &ConvertOptions {
+            policy: Some(&p1_path),
+            out: Some(&v1_dir),
+            verify: Some(&digest_v1),
+            ..Default::default()
+        },
+        &mut validate_turtle,
+    )?;
+    if !plan_v1["missing"].as_array().is_some_and(Vec::is_empty) {
+        return Err(CiOpsError::new(
+            "refused",
+            "expected empty missing list for sample repo",
+        ));
+    }
+    if dir_contains_bytes(&v1_dir, b"CANARY")? {
+        return Err(CiOpsError::new(
+            "refused",
+            "scalar canary leaked into v1 bundle",
+        ));
+    }
+
+    // Mutate ci.yml -> v2 bundle.
+    let ci_v2 = ci_v1.replace("echo CANARY_STEP", "echo CANARY_STEP_V2");
+    fs::write(repo.join(".github/workflows/ci.yml"), &ci_v2)?;
+    let preview_v2 = convert::convert_workflows_with_validator(
+        &repo,
+        &ConvertOptions::default(),
+        &mut validate_turtle,
+    )?;
+    if preview_v2["source"] == preview["source"] {
+        return Err(CiOpsError::new(
+            "refused",
+            "expected distinct source hash after sample workflow update",
+        ));
+    }
+    let p2_path = base.join("policy-v2.json");
+    let v2_dir = base.join("v2");
+    let policy_v2 = json!({
+        "source": preview_v2["source"],
+        "profiles": policy_v1["profiles"],
+        "admission": admission,
+    });
+    fs::write(&p2_path, serde_json::to_vec(&policy_v2)?)?;
+    let plan_v2 = convert::convert_workflows_with_validator(
+        &repo,
+        &ConvertOptions {
+            policy: Some(&p2_path),
+            out: Some(&v2_dir),
+            ..Default::default()
+        },
+        &mut validate_turtle,
+    )?;
+    let digest_v2 = plan_v2["digest"].as_str().unwrap().to_owned();
+    if digest_v2 == digest_v1 {
+        return Err(CiOpsError::new(
+            "refused",
+            "expected distinct candidate digest for sample v2 bundle",
+        ));
+    }
+    let _ = convert::convert_workflows_with_validator(
+        &repo,
+        &ConvertOptions {
+            policy: Some(&p2_path),
+            out: Some(&v2_dir),
+            verify: Some(&digest_v2),
+            ..Default::default()
+        },
+        &mut validate_turtle,
+    )?;
+    if dir_contains_bytes(&v2_dir, b"CANARY")? {
+        return Err(CiOpsError::new(
+            "refused",
+            "scalar canary leaked into v2 bundle",
+        ));
+    }
+
+    // Roll back ci.yml to v1.
+    fs::write(repo.join(".github/workflows/ci.yml"), ci_v1)?;
+    let _ = convert::convert_workflows_with_validator(
+        &repo,
+        &ConvertOptions {
+            policy: Some(&p1_path),
+            out: Some(&v1_dir),
+            verify: Some(&digest_v1),
+            ..Default::default()
+        },
+        &mut validate_turtle,
+    )?;
+    let stale_v2_rejected = convert::convert_workflows_with_validator(
+        &repo,
+        &ConvertOptions {
+            policy: Some(&p1_path),
+            out: Some(&v2_dir),
+            verify: Some(&digest_v1),
+            ..Default::default()
+        },
+        &mut validate_turtle,
+    )
+    .is_err();
+    if !stale_v2_rejected {
+        return Err(CiOpsError::new(
+            "refused",
+            "v2 bundle unexpectedly passed verification against v1 digest",
+        ));
+    }
+
+    fs::write(v1_dir.join("admission.json"), "{}")?;
+    let tamper_rejected = convert::convert_workflows_with_validator(
+        &repo,
+        &ConvertOptions {
+            policy: Some(&p1_path),
+            out: Some(&v1_dir),
+            verify: Some(&digest_v1),
+            ..Default::default()
+        },
+        &mut validate_turtle,
+    )
+    .is_err();
+    if !tamper_rejected {
+        return Err(CiOpsError::new(
+            "refused",
+            "sample tamper check failed to reject modified admission.json",
+        ));
+    }
+
+    let mut profiles_rendered: Vec<String> = plan_v1["profiles"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    profiles_rendered.sort();
+
+    Ok(json!({
+        "source_v1": plan_v1["source"],
+        "source_v2": preview_v2["source"],
+        "digest_v1": digest_v1,
+        "digest_v2": digest_v2,
+        "files_count": plan_v1["files"].as_array().unwrap().len(),
+        "jobs_count": plan_v1["jobs"].as_array().unwrap().len(),
+        "profiles_rendered": profiles_rendered,
+        "missing": plan_v1["missing"],
+        "canary_leaked": false,
+        "rollback_v2_to_v1_verified": true,
+        "tamper_rejected": tamper_rejected,
+    }))
+}
+
+pub fn verify_sample_repo() -> CiResult<Value> {
+    verify_sample_repo_with_validator(default_turtle_check)
 }
 
 /// Zero-gap rollback controller preserving branch protection and single-publisher lock.
@@ -806,7 +2209,6 @@ pub fn rehearse_rollback(
     r.verify_install(true)?;
     let mut summary = r.summary();
     summary["expected_sha"] = json!(sha);
-    summary["remote_state"] = json!(remote_state);
     summary["missing_assets"] = json!(missing);
     Ok(summary)
 }

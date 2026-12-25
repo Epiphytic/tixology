@@ -1,10 +1,27 @@
 """Keep qualification manual, read-only and separate from required checks."""
+import json
+import os
 from pathlib import Path
+import subprocess
 import unittest
 
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _resolve_tix_bin():
+    candidates = []
+    if os.environ.get("TIXOLOGY_TEST_TIX_BIN"):
+        candidates.append(Path(os.environ["TIXOLOGY_TEST_TIX_BIN"]))
+    if os.environ.get("CARGO_TARGET_DIR"):
+        candidates.append(Path(os.environ["CARGO_TARGET_DIR"]) / "debug" / "tix")
+    candidates.append(ROOT / "crates" / "cli" / "target" / "debug" / "tix")
+    for cand in candidates:
+        resolved = cand.resolve()
+        if resolved.is_file() and os.access(resolved, os.X_OK):
+            return resolved
+    raise RuntimeError(f"Could not find executable tix binary in: {[str(c) for c in candidates]}")
 
 
 class Shadow(unittest.TestCase):
@@ -39,8 +56,19 @@ class Shadow(unittest.TestCase):
         self.assertIn("unittest discover -s .devcontainer/tix-ci", script)
 
     def test_inventory_preserves_historical_jobs(self):
-        import inventory
-        plan = inventory.inventory(inventory.BASE)
-        self.assertNotIn("tix-shadow/qualify", plan["jobs"])
-        self.assertIn("tix-shadow/qualify", inventory.TARGET)
-        self.assertTrue(inventory.TARGET["tix-shadow/qualify"].startswith("05 "))
+        tix = _resolve_tix_bin()
+        base_plan = json.loads(
+            subprocess.check_output(
+                [str(tix), "ci", "migration", "inventory", "--repo-root", str(ROOT)],
+                text=True,
+            )
+        )
+        self.assertNotIn("tix-shadow/qualify", base_plan["jobs"])
+        head_plan = json.loads(
+            subprocess.check_output(
+                [str(tix), "ci", "migration", "inventory", "--repo-root", str(ROOT), "--git-ref", "HEAD"],
+                text=True,
+            )
+        )
+        self.assertIn("tix-shadow/qualify", head_plan["jobs"])
+        self.assertTrue(head_plan["jobs"]["tix-shadow/qualify"]["target"].startswith("05 "))

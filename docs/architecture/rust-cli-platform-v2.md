@@ -187,7 +187,7 @@ enabled = ["agy", "claude", "codex", "opencode", "cloudflare", "devcontainer", "
 - `schemas/plugin-manifest/v1/schema.json`: validates every `plugin.toml` manifest.
 - `schemas/harness-mappings/v1/{agy,claude,codex,opencode}.json`: externalized event names, tool names, hook timeouts, and output envelopes.
 - `schemas/plugins/codex-releases.v1.json`: immutable Codex release digest data consumed by `crates/plugin-harness` (the mutable locked reserve/bind/reject/retire/collect lifecycle from `codex_release_registry.py` moves into `crates/plugin-harness`, not JSON).
-- `schemas/ci-migration/v1/*.json`: CI workflow catalog, image policy data, prepare/publish profiles, and source contract consumed by `crates/ci-ops` (executable image builds and process supervision from `docs/ci-migration/images.py` move into `crates/ci-ops`).
+- `schemas/ci-migration/v1/*.json`: CI workflow catalog, image policy data, prepare/publish profiles, and source contract consumed by `crates/ci-ops` (executable image builds and process supervision from retired `docs/ci-migration/images.py` moved into `crates/ci-ops`).
 
 ## 5. Unified plugin architecture
 

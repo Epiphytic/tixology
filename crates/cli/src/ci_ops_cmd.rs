@@ -717,7 +717,7 @@ pub enum MigrationCmd {
         #[arg(long, default_value = ".")]
         repo_root: PathBuf,
     },
-    /// Emit the 19-row MCI-07 checks catalog
+    /// Run MCI-07 checks catalog (19 rows, 80 checkpoints)
     ChecksCatalog {
         #[arg(long, default_value = ".")]
         repo_root: PathBuf,
@@ -756,16 +756,18 @@ pub enum MigrationCmd {
         #[arg(long)]
         work_dir: Option<PathBuf>,
     },
-    /// Run MCI-11 combined workflow conversion check
+    /// Run MCI-11 combined 8-workflow conversion check (16 jobs, 33 rows, tamper/wave checks)
     ParityVerifyAll {
         #[arg(long, default_value = ".")]
         repo_root: PathBuf,
     },
-    /// Run MCI-11 side-by-side glob/admission parity checks
+    /// Run MCI-11 128-case (16x8) side-by-side event, concurrency, privilege, and check parity
     ParitySideBySide {
         #[arg(long, default_value = ".")]
         repo_root: PathBuf,
     },
+    /// Run MCI-11 sample repository conversion, canary check, and v2->v1 rollback rehearsal
+    ParityVerifySampleRepo,
     /// Run MCI-11 deterministic zero-gap rollback rehearsal
     ParityRehearseRollback {
         #[arg(long, default_value = ".")]
@@ -778,6 +780,41 @@ pub enum MigrationCmd {
         already_uploaded: Vec<String>,
         #[arg(long, default_value = "partial_draft")]
         remote_state: String,
+    },
+    /// Export sanitized live release attempts and jobs CSVs
+    EvidenceExportLive {
+        source: PathBuf,
+        #[arg(long)]
+        dest: PathBuf,
+        #[arg(long)]
+        api_base: Option<String>,
+    },
+    /// Export sanitized December 2026 Actions billing usage CSV
+    EvidenceExportBilling {
+        #[arg(long)]
+        dest: PathBuf,
+        #[arg(long)]
+        api_base: Option<String>,
+    },
+    /// Export pinned Git commits, toolchains, release assets, and runner config JSON
+    EvidenceExportPins {
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
+        #[arg(long)]
+        dest: PathBuf,
+        #[arg(long)]
+        supervisor: Option<PathBuf>,
+        #[arg(long)]
+        api_base: Option<String>,
+    },
+    /// Collect sanitized historical baseline attempts, jobs, and cancellations CSVs
+    BaselineExport {
+        #[arg(long, default_value = ".")]
+        repo_root: PathBuf,
+        #[arg(long)]
+        dest: PathBuf,
+        #[arg(long)]
+        api_base: Option<String>,
     },
     /// Reconcile unsigned listener shadow event and cost JSONL files
     Observations {
@@ -1996,7 +2033,21 @@ fn validate_same_origin(next_url: &str, api_base: &str) -> CiResult<String> {
             "pagination next URL origin mismatch",
         ));
     }
-    let mut rebuilt = format!("{}{}", api_base.trim_end_matches('/'), next.path());
+    let base_prefix = base.path().trim_end_matches('/');
+    if !base_prefix.is_empty() {
+        let np = next.path();
+        let within_prefix = np == base_prefix
+            || np
+                .strip_prefix(base_prefix)
+                .is_some_and(|rest| rest.starts_with('/'));
+        if !within_prefix {
+            return Err(CiOpsError::new(
+                "refused",
+                "pagination next URL escapes API base path prefix",
+            ));
+        }
+    }
+    let mut rebuilt = format!("{}{}", base.origin().ascii_serialization(), next.path());
     if let Some(q) = next.query() {
         rebuilt.push('?');
         rebuilt.push_str(q);
@@ -3342,6 +3393,254 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
     }
 }
 
+static CAUGHT_SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+extern "C" fn handle_cancel_signal(sig: libc::c_int) {
+    let _ = CAUGHT_SIGNAL.compare_exchange(
+        0,
+        sig,
+        std::sync::atomic::Ordering::SeqCst,
+        std::sync::atomic::Ordering::SeqCst,
+    );
+}
+
+struct SignalCancelGuard {
+    previous: Vec<(libc::c_int, libc::sigaction)>,
+}
+
+impl SignalCancelGuard {
+    fn install() -> Self {
+        CAUGHT_SIGNAL.store(0, std::sync::atomic::Ordering::SeqCst);
+        let mut previous = Vec::new();
+        for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            unsafe {
+                let mut new_act: libc::sigaction = std::mem::zeroed();
+                new_act.sa_sigaction = handle_cancel_signal as *const () as usize;
+                libc::sigemptyset(&mut new_act.sa_mask);
+                new_act.sa_flags = 0;
+                let mut old_act: libc::sigaction = std::mem::zeroed();
+                if libc::sigaction(sig, &new_act, &mut old_act) == 0 {
+                    previous.push((sig, old_act));
+                }
+            }
+        }
+        Self { previous }
+    }
+
+    fn caught(&self) -> i32 {
+        CAUGHT_SIGNAL.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn is_cancelled() -> bool {
+        CAUGHT_SIGNAL.load(std::sync::atomic::Ordering::SeqCst) != 0
+    }
+}
+
+impl Drop for SignalCancelGuard {
+    fn drop(&mut self) {
+        for (sig, old_act) in self.previous.drain(..) {
+            unsafe {
+                libc::sigaction(sig, &old_act, std::ptr::null_mut());
+            }
+        }
+    }
+}
+
+fn download_buildx_ureq(
+    url: &str,
+    dest: &Path,
+    cancelled: &mut dyn FnMut() -> bool,
+) -> CiResult<bool> {
+    if !url.starts_with("https://") {
+        return Err(CiOpsError::new("refused", "buildx URL must use https://"));
+    }
+    let parent = dest
+        .parent()
+        .ok_or_else(|| CiOpsError::new("io_error", "buildx dest missing parent"))?;
+    let timeout = Duration::from_secs(images::BUILDX_DOWNLOAD_TIMEOUT_SECS);
+    let config = ureq::Agent::config_builder()
+        .https_only(true)
+        .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(timeout))
+        .timeout_per_read(Some(timeout))
+        .build();
+    let agent: ureq::Agent = config.into();
+    let mut last_err = None;
+    for attempt in 0..=images::BUILDX_DOWNLOAD_RETRIES {
+        if cancelled() {
+            return Ok(false);
+        }
+        let step = (|| -> CiResult<bool> {
+            let mut resp = agent
+                .get(url)
+                .call()
+                .map_err(|e| CiOpsError::new("download_failed", format!("HTTP GET failed: {e}")))?;
+            if resp.status().as_u16() != 200 {
+                return Err(CiOpsError::new(
+                    "download_failed",
+                    format!("HTTP status {}", resp.status().as_u16()),
+                ));
+            }
+            let mut tmp = tempfile::Builder::new()
+                .prefix(".buildx.")
+                .tempfile_in(parent)?;
+            let mut reader = resp.body_mut().as_reader();
+            let mut buf = [0u8; 65536];
+            loop {
+                if cancelled() {
+                    return Ok(false);
+                }
+                let n = std::io::Read::read(&mut reader, &mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                std::io::Write::write_all(tmp.as_file_mut(), &buf[..n])?;
+            }
+            tmp.persist(dest).map_err(|e| e.error)?;
+            Ok(true)
+        })();
+        match step {
+            Ok(val) => return Ok(val),
+            Err(e) => last_err = Some(e),
+        }
+        if attempt >= images::BUILDX_DOWNLOAD_RETRIES {
+            break;
+        }
+        let backoff = (1u64 << attempt.min(4)).min(10);
+        let sleep_end = std::time::Instant::now() + Duration::from_secs(backoff);
+        while std::time::Instant::now() < sleep_end {
+            if cancelled() {
+                return Ok(false);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    Err(last_err.unwrap_or_else(|| CiOpsError::new("download_failed", "buildx download failed")))
+}
+
+fn validate_workflow_turtle(ttl: &str) -> Result<(), String> {
+    tixology_workflow::Package::parse_turtle(ttl)
+        .map(|_| ())
+        .map_err(|_| "invalid generated workflow Turtle".to_owned())
+}
+
+struct GhCliApiClient {
+    api_base: Option<String>,
+}
+
+impl migration::evidence::GhApiClient for GhCliApiClient {
+    fn get_json(&mut self, endpoint: &str) -> CiResult<Value> {
+        if let Some(base) = &self.api_base {
+            let url = format!(
+                "{}/{}",
+                base.trim_end_matches('/'),
+                endpoint.trim_start_matches('/')
+            );
+            let agent = github_agent(false);
+            let mut resp = agent
+                .get(&url)
+                .call()
+                .map_err(|e| CiOpsError::new("refused", format!("GET failed: {e}")))?;
+            if resp.status().as_u16() != 200 {
+                return Err(CiOpsError::new(
+                    "refused",
+                    format!("GET {endpoint} returned HTTP {}", resp.status().as_u16()),
+                ));
+            }
+            let text = resp
+                .body_mut()
+                .read_to_string()
+                .map_err(|e| CiOpsError::new("refused", format!("body read failed: {e}")))?;
+            return parse_unique_json(&text);
+        }
+        let out = run_with_deadline(
+            "gh",
+            &["api".to_owned(), endpoint.to_owned()],
+            &ProcessOptions {
+                timeout: Duration::from_secs(60),
+                max_output_bytes: 16 * 1024 * 1024,
+                ..Default::default()
+            },
+            None,
+        )?;
+        check_tix_output_complete(&out)?;
+        let text = String::from_utf8(out.stdout)
+            .map_err(|_| CiOpsError::new("refused", "gh api output not UTF-8"))?;
+        parse_unique_json(&text)
+    }
+}
+
+fn require_json_str<'a>(v: &'a Value, field: &str) -> Result<&'a str, (u8, String)> {
+    v.get(field)
+        .and_then(Value::as_str)
+        .ok_or_else(|| (2, format!("missing or invalid required field: {field}")))
+}
+
+fn require_json_i64(v: &Value, field: &str) -> Result<i64, (u8, String)> {
+    v.get(field)
+        .and_then(Value::as_i64)
+        .ok_or_else(|| (2, format!("missing or invalid required field: {field}")))
+}
+
+fn require_json_bool(v: &Value, field: &str) -> Result<bool, (u8, String)> {
+    v.get(field)
+        .and_then(Value::as_bool)
+        .ok_or_else(|| (2, format!("missing or invalid required field: {field}")))
+}
+
+fn parse_compare_logs_input(v: &Value) -> Result<Value, (u8, String)> {
+    let suite = require_json_str(v, "suite")?;
+    let revision = require_json_str(v, "revision")?;
+    let attempt = require_json_i64(v, "attempt")?;
+    let outcome = require_json_str(v, "outcome")?;
+    let github_log = require_json_str(v, "github_log")?;
+    let github_result_md = require_json_str(v, "github_result_md")?;
+    let artifact_name = require_json_str(v, "artifact_name")?;
+    let retention_days = require_json_i64(v, "retention_days")?;
+    let artifact_suite_log = require_json_str(v, "artifact_suite_log")?;
+    let artifact_result_md = require_json_str(v, "artifact_result_md")?;
+    let tix_archive_complete = require_json_bool(v, "tix_archive_complete")?;
+    let tix_archive_sha256 = require_json_str(v, "tix_archive_sha256")?;
+    let tix_archive_bytes = require_json_str(v, "tix_archive_bytes")?;
+    let tail: Option<Vec<String>> = match v.get("error_tail") {
+        None | Some(Value::Null) => None,
+        Some(t) => {
+            let arr = t.as_array().ok_or_else(|| {
+                (
+                    2,
+                    "missing or invalid required field: error_tail".to_owned(),
+                )
+            })?;
+            let mut out = Vec::with_capacity(arr.len());
+            for item in arr {
+                let s = item
+                    .as_str()
+                    .ok_or_else(|| (2, "error_tail entries must be strings".to_owned()))?;
+                out.push(s.to_owned());
+            }
+            Some(out)
+        }
+    };
+    migration::checks::compare_logs_and_artifacts(
+        suite,
+        revision,
+        attempt,
+        outcome,
+        github_log.as_bytes(),
+        github_result_md.as_bytes(),
+        artifact_name,
+        retention_days,
+        artifact_suite_log.as_bytes(),
+        artifact_result_md.as_bytes(),
+        tix_archive_complete,
+        tix_archive_sha256,
+        tix_archive_bytes.as_bytes(),
+        tail.as_deref(),
+    )
+    .map_err(map_err)
+}
+
 fn execute_images_cmd(cmd: &ImagesCmd) -> Result<(), (u8, String)> {
     match cmd {
         ImagesCmd::ValidatePins { file } => {
@@ -3381,11 +3680,12 @@ fn execute_images_cmd(cmd: &ImagesCmd) -> Result<(), (u8, String)> {
             shadow_repo,
             expected_head,
         } => {
-            let out = images::convert_and_verify(
+            let out = images::convert_and_verify_with_validator(
                 repo_root,
                 work_dir,
                 shadow_repo,
                 expected_head.as_deref(),
+                validate_workflow_turtle,
             )
             .map_err(map_err)?;
             print_json(&json!({
@@ -3405,6 +3705,7 @@ fn execute_images_cmd(cmd: &ImagesCmd) -> Result<(), (u8, String)> {
             actor,
             expected_digest,
         } => {
+            let sig_guard = SignalCancelGuard::install();
             let temp = runner_temp
                 .clone()
                 .or_else(|| std::env::var_os("RUNNER_TEMP").map(PathBuf::from))
@@ -3420,12 +3721,21 @@ fn execute_images_cmd(cmd: &ImagesCmd) -> Result<(), (u8, String)> {
                 phase,
                 expected_digest: expected_digest.as_deref(),
             };
-            let out = images::run_image_pipeline(&params, None).map_err(map_err)?;
+            let mut cancel_cb = SignalCancelGuard::is_cancelled;
+            let mut fetcher = download_buildx_ureq;
+            let out = images::run_image_pipeline_with_fetcher(
+                &params,
+                Some(&mut cancel_cb),
+                Some(&mut fetcher),
+            )
+            .map_err(map_err)?;
             print_json(&out)?;
             if out["outcome"].as_str() == Some("passed") {
                 Ok(())
             } else {
-                Err((1, "image pipeline failed".to_owned()))
+                let sig = sig_guard.caught();
+                let code = if sig > 0 { (128 + sig) as u8 } else { 1 };
+                Err((code, "image pipeline failed".to_owned()))
             }
         }
         ImagesCmd::ImageMatrix {
@@ -3436,6 +3746,7 @@ fn execute_images_cmd(cmd: &ImagesCmd) -> Result<(), (u8, String)> {
             arches,
             previous,
         } => {
+            let sig_guard = SignalCancelGuard::install();
             let temp = runner_temp
                 .clone()
                 .or_else(|| std::env::var_os("RUNNER_TEMP").map(PathBuf::from))
@@ -3451,14 +3762,24 @@ fn execute_images_cmd(cmd: &ImagesCmd) -> Result<(), (u8, String)> {
                 &token,
                 only,
                 prev.as_ref(),
-                &mut |p| images::run_image_pipeline(p, None),
+                &mut |p| {
+                    let mut cancel_cb = SignalCancelGuard::is_cancelled;
+                    let mut fetcher = download_buildx_ureq;
+                    images::run_image_pipeline_with_fetcher(
+                        p,
+                        Some(&mut cancel_cb),
+                        Some(&mut fetcher),
+                    )
+                },
             )
             .map_err(map_err)?;
             print_json(&out)?;
             if out["outcome"].as_str() == Some("passed") {
                 Ok(())
             } else {
-                Err((1, "image matrix failed".to_owned()))
+                let sig = sig_guard.caught();
+                let code = if sig > 0 { (128 + sig) as u8 } else { 1 };
+                Err((code, "image matrix failed".to_owned()))
             }
         }
         ImagesCmd::QualifyMacos {
@@ -3468,20 +3789,24 @@ fn execute_images_cmd(cmd: &ImagesCmd) -> Result<(), (u8, String)> {
             skip_rust_setup,
             timeout,
         } => {
+            let sig_guard = SignalCancelGuard::install();
+            let mut cancel_cb = SignalCancelGuard::is_cancelled;
             let out = images::qualify_macos(
                 repo_root,
                 expected_head.as_deref(),
                 probe.as_deref(),
                 Some(!*skip_rust_setup),
                 Duration::from_secs(*timeout),
-                None,
+                Some(&mut cancel_cb),
             )
             .map_err(map_err)?;
             print_json(&out)?;
             if out["outcome"].as_str() == Some("passed") {
                 Ok(())
             } else {
-                Err((1, "macOS qualification failed".to_owned()))
+                let sig = sig_guard.caught();
+                let code = if sig > 0 { (128 + sig) as u8 } else { 1 };
+                Err((code, "macOS qualification failed".to_owned()))
             }
         }
     }
@@ -3506,7 +3831,11 @@ fn execute_migration_cmd(cmd: &MigrationCmd) -> Result<(), (u8, String)> {
             print_json(&out)
         }
         MigrationCmd::ChecksVerifyConversion { repo_root } => {
-            let out = migration::checks::verify_conversion(repo_root).map_err(map_err)?;
+            let out = migration::checks::verify_conversion_with_validator(
+                repo_root,
+                validate_workflow_turtle,
+            )
+            .map_err(map_err)?;
             print_json(&out)
         }
         MigrationCmd::ChecksEvaluate {
@@ -3521,30 +3850,7 @@ fn execute_migration_cmd(cmd: &MigrationCmd) -> Result<(), (u8, String)> {
         }
         MigrationCmd::ChecksCompareLogs { input } => {
             let v = read_json(input)?;
-            let tail: Option<Vec<String>> = v.get("error_tail").and_then(|t| {
-                t.as_array().map(|a| {
-                    a.iter()
-                        .filter_map(|x| x.as_str().map(str::to_owned))
-                        .collect()
-                })
-            });
-            let out = migration::checks::compare_logs_and_artifacts(
-                v["suite"].as_str().unwrap_or(""),
-                v["revision"].as_str().unwrap_or(""),
-                v["attempt"].as_i64().unwrap_or(1),
-                v["outcome"].as_str().unwrap_or(""),
-                v["github_log"].as_str().unwrap_or("").as_bytes(),
-                v["github_result_md"].as_str().unwrap_or("").as_bytes(),
-                v["artifact_name"].as_str().unwrap_or(""),
-                v["retention_days"].as_i64().unwrap_or(30),
-                v["artifact_suite_log"].as_str().unwrap_or("").as_bytes(),
-                v["artifact_result_md"].as_str().unwrap_or("").as_bytes(),
-                v["tix_archive_complete"].as_bool().unwrap_or(false),
-                v["tix_archive_sha256"].as_str().unwrap_or(""),
-                v["tix_archive_bytes"].as_str().unwrap_or("").as_bytes(),
-                tail.as_deref(),
-            )
-            .map_err(map_err)?;
+            let out = parse_compare_logs_input(&v)?;
             print_json(&out)
         }
         MigrationCmd::PrepareProfile { repo_root, out } => {
@@ -3573,21 +3879,40 @@ fn execute_migration_cmd(cmd: &MigrationCmd) -> Result<(), (u8, String)> {
                     let wd = work_dir
                         .as_deref()
                         .ok_or_else(|| (2, "--work-dir required for convert".to_owned()))?;
-                    migration::profiles::publish_run_conversion(repo_root, wd).map_err(map_err)?
+                    migration::profiles::publish_run_conversion_with_validator(
+                        repo_root,
+                        wd,
+                        validate_workflow_turtle,
+                    )
+                    .map_err(map_err)?
                 }
                 "verify-conversion" => {
-                    migration::profiles::publish_verify_conversion(repo_root).map_err(map_err)?
+                    migration::profiles::publish_verify_conversion_with_validator(
+                        repo_root,
+                        validate_workflow_turtle,
+                    )
+                    .map_err(map_err)?
                 }
                 other => return Err((2, format!("unknown publish-profile action: {other}"))),
             };
             print_json(&out)
         }
         MigrationCmd::ParityVerifyAll { repo_root } => {
-            let out = migration::parity::verify_all_workflows(repo_root).map_err(map_err)?;
+            let out = migration::parity::verify_all_workflows_with_validator(
+                repo_root,
+                validate_workflow_turtle,
+            )
+            .map_err(map_err)?;
             print_json(&out)
         }
         MigrationCmd::ParitySideBySide { repo_root } => {
             let out = migration::parity::evaluate_side_by_side(repo_root).map_err(map_err)?;
+            print_json(&out)
+        }
+        MigrationCmd::ParityVerifySampleRepo => {
+            let out =
+                migration::parity::verify_sample_repo_with_validator(validate_workflow_turtle)
+                    .map_err(map_err)?;
             print_json(&out)
         }
         MigrationCmd::ParityRehearseRollback {
@@ -3608,28 +3933,92 @@ fn execute_migration_cmd(cmd: &MigrationCmd) -> Result<(), (u8, String)> {
             .map_err(map_err)?;
             print_json(&out)
         }
+        MigrationCmd::EvidenceExportLive {
+            source,
+            dest,
+            api_base,
+        } => {
+            let base = api_base
+                .as_deref()
+                .map(validate_github_base_url)
+                .transpose()?;
+            let mut gh = GhCliApiClient { api_base: base };
+            let out = migration::evidence::export_live(source, dest, &mut gh).map_err(map_err)?;
+            print_json(&out)
+        }
+        MigrationCmd::EvidenceExportBilling { dest, api_base } => {
+            let base = api_base
+                .as_deref()
+                .map(validate_github_base_url)
+                .transpose()?;
+            let mut gh = GhCliApiClient { api_base: base };
+            let out = migration::evidence::export_billing(dest, &mut gh).map_err(map_err)?;
+            print_json(&out)
+        }
+        MigrationCmd::EvidenceExportPins {
+            repo_root,
+            dest,
+            supervisor,
+            api_base,
+        } => {
+            let base = api_base
+                .as_deref()
+                .map(validate_github_base_url)
+                .transpose()?;
+            let mut gh = GhCliApiClient { api_base: base };
+            let out =
+                migration::evidence::export_pins(repo_root, dest, supervisor.as_deref(), &mut gh)
+                    .map_err(map_err)?;
+            print_json(&out)
+        }
+        MigrationCmd::BaselineExport {
+            repo_root,
+            dest,
+            api_base,
+        } => {
+            let base = api_base
+                .as_deref()
+                .map(validate_github_base_url)
+                .transpose()?;
+            let mut gh = GhCliApiClient { api_base: base };
+            let out =
+                migration::evidence::export_baseline(repo_root, dest, &mut gh).map_err(map_err)?;
+            print_json(&out)
+        }
         MigrationCmd::Observations {
             inventory,
             snapshot,
             inventory_sha256,
         } => {
-            let inv_raw =
-                fs::read(inventory).map_err(|_| (2, "cannot read inventory".to_owned()))?;
+            use std::io::Read as _;
+            let read_capped = |p: &Path, label: &str| -> Result<Vec<u8>, (u8, String)> {
+                let mut f = fs::File::open(p).map_err(|_| (2, format!("cannot read {label}")))?;
+                let cap = migration::shadow_audit::MAX_OBSERVATION_BYTES as u64;
+                let mut buf = Vec::new();
+                f.by_ref()
+                    .take(cap + 1)
+                    .read_to_end(&mut buf)
+                    .map_err(|_| (2, format!("cannot read {label}")))?;
+                if (buf.len() as u64) > cap {
+                    return Err((2, format!("{label} exceeds maximum size")));
+                }
+                Ok(buf)
+            };
+            let inv_raw = read_capped(inventory, "inventory")?;
             if sha256_hex(&inv_raw) != *inventory_sha256 {
                 return Err((2, "inventory SHA-256 mismatch".to_owned()));
             }
-            let ev_raw = fs::read_to_string(snapshot.join("shadow-events.jsonl"))
-                .map_err(|_| (2, "cannot read shadow-events.jsonl".to_owned()))?;
-            let cost_raw = fs::read_to_string(snapshot.join("shadow-costs.jsonl"))
-                .map_err(|_| (2, "cannot read shadow-costs.jsonl".to_owned()))?;
-            let inv_s =
-                String::from_utf8(inv_raw).map_err(|_| (2, "inventory not utf8".to_owned()))?;
-            let inv_lines: Vec<&str> = inv_s.lines().collect();
-            let ev_lines: Vec<&str> = ev_raw.lines().collect();
-            let cost_lines: Vec<&str> = cost_raw.lines().collect();
-            let out =
-                migration::shadow_audit::reconcile_observations(&inv_lines, &ev_lines, &cost_lines)
-                    .map_err(map_err)?;
+            let ev_raw = read_capped(&snapshot.join("shadow-events.jsonl"), "shadow-events.jsonl")?;
+            let cost_raw = read_capped(&snapshot.join("shadow-costs.jsonl"), "shadow-costs.jsonl")?;
+            let inv_lines = migration::shadow_audit::split_jsonl_lines(&inv_raw);
+            let ev_lines = migration::shadow_audit::split_jsonl_lines(&ev_raw);
+            let cost_lines = migration::shadow_audit::split_jsonl_lines(&cost_raw);
+            let out = migration::shadow_audit::reconcile_observations_bytes(
+                &inv_lines,
+                &ev_lines,
+                &cost_lines,
+            )
+            .map_err(map_err)?;
             print_json(&out)
         }
         MigrationCmd::ClaimsFreeze {
@@ -4026,14 +4415,27 @@ mod tests {
 
         let api_listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let api_port = api_listener.local_addr().unwrap().port();
+        api_listener.set_nonblocking(true).unwrap();
+        let api_done = Arc::new(AtomicBool::new(false));
+        let api_done_bg = api_done.clone();
         let api_thread = std::thread::spawn(move || {
-            let (mut s, _) = api_listener.accept().unwrap();
-            let mut buf = [0u8; 4096];
-            let _ = s.read(&mut buf);
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nLink: <http://127.0.0.1:{evil_port}/steal>; rel=\"next\"\r\nContent-Length: 10\r\n\r\n[{{\"id\":1}}]"
-            );
-            let _ = s.write_all(resp.as_bytes());
+            while !api_done_bg.load(Ordering::Relaxed) {
+                match api_listener.accept() {
+                    Ok((mut s, _)) => {
+                        let mut buf = [0u8; 4096];
+                        let _ = s.read(&mut buf);
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nLink: <http://127.0.0.1:{evil_port}/steal>; rel=\"next\"\r\nContent-Length: 10\r\n\r\n[{{\"id\":1}}]"
+                        );
+                        let _ = s.write_all(resp.as_bytes());
+                        break;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
         });
 
         let api_base = format!("http://127.0.0.1:{api_port}");
@@ -4044,6 +4446,7 @@ mod tests {
             Some(Zeroizing::new("FAKE-TOKEN-123".into())),
         );
         let res = client.get_paginated("releases");
+        api_done.store(true, Ordering::SeqCst);
         let _ = api_thread.join();
         evil_done.store(true, Ordering::SeqCst);
         let _ = evil_thread.join();
@@ -4210,5 +4613,124 @@ mod tests {
             truncated: false,
         };
         assert!(check_tix_output_complete(&ok).is_ok());
+    }
+
+    #[test]
+    fn validate_same_origin_handles_path_prefixed_api_base_without_duplication() {
+        let got = validate_same_origin(
+            "https://ghe.example.com/api/v3/repos/o/r/pulls?page=2",
+            "https://ghe.example.com/api/v3",
+        )
+        .unwrap();
+        assert_eq!(got, "https://ghe.example.com/api/v3/repos/o/r/pulls?page=2");
+
+        // Trailing slash on api_base must also not duplicate prefix.
+        let got_slash = validate_same_origin(
+            "https://ghe.example.com/api/v3/repos/o/r/pulls?page=3",
+            "https://ghe.example.com/api/v3/",
+        )
+        .unwrap();
+        assert_eq!(
+            got_slash,
+            "https://ghe.example.com/api/v3/repos/o/r/pulls?page=3"
+        );
+
+        // Escape outside path-prefix must be refused.
+        assert!(
+            validate_same_origin(
+                "https://ghe.example.com/other/repos/o/r/pulls?page=2",
+                "https://ghe.example.com/api/v3",
+            )
+            .is_err()
+        );
+        // Cross-origin and userinfo must be refused.
+        assert!(
+            validate_same_origin(
+                "https://evil.example.com/api/v3/repos/o/r/pulls?page=2",
+                "https://ghe.example.com/api/v3",
+            )
+            .is_err()
+        );
+        assert!(
+            validate_same_origin(
+                "https://user:pass@ghe.example.com/api/v3/repos/o/r/pulls?page=2",
+                "https://ghe.example.com/api/v3",
+            )
+            .is_err()
+        );
+        // Non-prefixed api_base works normally.
+        let plain = validate_same_origin(
+            "https://api.github.com/repos/o/r/releases?page=2",
+            "https://api.github.com",
+        )
+        .unwrap();
+        assert_eq!(plain, "https://api.github.com/repos/o/r/releases?page=2");
+        // Prefix boundary: /api/v30 must NOT match /api/v3.
+        assert!(
+            validate_same_origin(
+                "https://ghe.example.com/api/v30/repos/o/r",
+                "https://ghe.example.com/api/v3",
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn parse_compare_logs_input_rejects_missing_and_wrong_type_fields() {
+        let log = "native signed read n=10 p95=1 ms\n";
+        let sha = sha256_hex(log.as_bytes());
+        let md = "### profile at `aaa` \u{2014} success\n\n    native signed read n=10 p95=1 ms\n";
+        let valid = json!({
+            "suite": "profile",
+            "revision": "aaa",
+            "attempt": 1,
+            "outcome": "success",
+            "github_log": log,
+            "github_result_md": md,
+            "artifact_name": "phase-profile-1",
+            "retention_days": 30,
+            "artifact_suite_log": log,
+            "artifact_result_md": md,
+            "tix_archive_complete": true,
+            "tix_archive_sha256": sha,
+            "tix_archive_bytes": log,
+        });
+        assert!(parse_compare_logs_input(&valid).is_ok());
+
+        for field in [
+            "suite",
+            "revision",
+            "attempt",
+            "outcome",
+            "github_log",
+            "github_result_md",
+            "artifact_name",
+            "retention_days",
+            "artifact_suite_log",
+            "artifact_result_md",
+            "tix_archive_complete",
+            "tix_archive_sha256",
+            "tix_archive_bytes",
+        ] {
+            let mut missing = valid.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(
+                parse_compare_logs_input(&missing).is_err(),
+                "missing field {field} must be rejected"
+            );
+        }
+
+        // Absent fields must NOT silently match empty-string hash.
+        let empty_sha = sha256_hex(b"");
+        let empty_exploit = json!({
+            "tix_archive_complete": true,
+            "tix_archive_sha256": empty_sha,
+        });
+        assert!(parse_compare_logs_input(&empty_exploit).is_err());
+
+        // Non-string error_tail element must be rejected.
+        let mut bad_tail = valid.clone();
+        bad_tail["error_tail"] = json!(["ok", 42]);
+        assert!(parse_compare_logs_input(&bad_tail).is_err());
     }
 }

@@ -470,6 +470,7 @@ fn run_git_query_bounded(workspace: &Path, args: &[&str], limit: usize) -> CiRes
         clear_env: true,
         stdin: None,
         timeout: Duration::from_secs(10),
+        cancel_grace: Duration::ZERO,
         max_output_bytes: limit,
     };
     let out = run_with_deadline("git", &arg_strings, &opts, None)?;
@@ -857,6 +858,7 @@ impl ReviewCommandRunner for LocalProcessReviewRunner {
             clear_env: true,
             stdin: None,
             timeout: timeout.min(Duration::from_secs(10)),
+            cancel_grace: Duration::ZERO,
             max_output_bytes: 16 * 1024,
         };
         let out = run_with_deadline(executable, &args, &opts, None)?;
@@ -884,6 +886,7 @@ impl ReviewCommandRunner for LocalProcessReviewRunner {
             clear_env: true,
             stdin: Some(stdin),
             timeout,
+            cancel_grace: Duration::ZERO,
             max_output_bytes: MAX_REVIEW_OUTPUT_BYTES,
         };
         run_with_deadline(&plan.executable, &plan.args, &opts, Some(cancelled))

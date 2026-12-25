@@ -249,12 +249,13 @@ fn migration_checks_catalog_profiles_parity_and_rollback_rehearsal() {
 
     let all_ver = parity::verify_all_workflows(root).unwrap();
     assert_eq!(all_ver["active"], json!(false));
-    assert_eq!(all_ver["rendered_rows"], json!(7));
-    assert_eq!(all_ver["missing_rows"], json!(23));
+    assert_eq!(all_ver["rendered_rows"].as_array().unwrap().len(), 7);
+    assert_eq!(all_ver["missing_rows"].as_array().unwrap().len(), 23);
 
     // Side-by-side glob parity
     let sbs = parity::evaluate_side_by_side(root).unwrap();
-    assert_eq!(sbs["ok"], json!(true));
+    assert_eq!(sbs["comparisons"], json!(128));
+    assert_eq!(sbs["mismatches"], json!([]));
 }
 
 #[test]
@@ -356,6 +357,36 @@ fn evaluate_admission_fails_closed_on_missing_repo_ids_and_unknown_system() {
     assert_eq!(ok_gh["admitted_checks"], json!(["smoke"]));
     let ok_tix = checks::evaluate_admission("tix", root, &valid_pr).unwrap();
     assert_eq!(ok_tix["admitted_checks"], json!(["smoke"]));
+
+    // Malformed/non-object/null upstream_dependencies and non-string states must fail closed.
+    for bad_deps in [
+        json!(null),
+        json!("failed"),
+        json!(["failed"]),
+        json!(123),
+        json!(true),
+        json!({"smoke": 123}),
+        json!({"smoke": null}),
+    ] {
+        let mut ev = valid_pr.clone();
+        ev["upstream_dependencies"] = bad_deps.clone();
+        assert!(
+            checks::evaluate_admission("github", root, &ev).is_err(),
+            "malformed upstream_dependencies {bad_deps} must fail closed"
+        );
+    }
+
+    // Absent upstream_dependencies is accepted; failing string blocks.
+    assert_eq!(
+        checks::evaluate_admission("github", root, &valid_pr).unwrap()["admitted_checks"],
+        json!(["smoke"])
+    );
+    let mut failed_deps = valid_pr.clone();
+    failed_deps["upstream_dependencies"] = json!({"install": "failed"});
+    assert_eq!(
+        checks::evaluate_admission("github", root, &failed_deps).unwrap()["blocked_reason"],
+        json!("upstream install failed")
+    );
 }
 
 #[test]

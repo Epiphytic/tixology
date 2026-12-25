@@ -126,6 +126,16 @@ class Admission(unittest.TestCase):
             self.run_event()
         self.assertFalse(self.calls)
 
+    def test_moved_pr_head_raises_awaiting_plan(self):
+        from tix_event import AwaitingPlan
+        stale_pull = {**self.pull, "head": {**self.pull["head"], "sha": "9" * 40}}
+        self.live = stale_pull
+        self.event["action"] = "synchronize"
+        self.event["pull_request"] = stale_pull
+        with self.assertRaises(AwaitingPlan):
+            self.run_event()
+        self.assertFalse(self.calls)
+
     def test_move_after_submit(self):
         original = self.tix
         def move(*args):

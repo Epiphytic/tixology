@@ -33,9 +33,24 @@ if str(SCRIPT_DIR) not in sys.path:
 if str(GH_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(GH_SCRIPTS))
 
-import publish_profile  # noqa: E402
 import tix_release_publish as pub  # noqa: E402
 from tix_shadow import Refused  # noqa: E402
+
+WORKFLOW_PATH = ".github/workflows/release.yml"
+
+
+def _resolve_tix_bin():
+    candidates = []
+    if os.environ.get("TIXOLOGY_TEST_TIX_BIN"):
+        candidates.append(Path(os.environ["TIXOLOGY_TEST_TIX_BIN"]))
+    if os.environ.get("CARGO_TARGET_DIR"):
+        candidates.append(Path(os.environ["CARGO_TARGET_DIR"]) / "debug" / "tix")
+    candidates.append(REPO_ROOT / "crates" / "cli" / "target" / "debug" / "tix")
+    for cand in candidates:
+        resolved = cand.resolve()
+        if resolved.is_file() and os.access(resolved, os.X_OK):
+            return resolved
+    raise RuntimeError(f"Could not find executable tix binary in: {[str(c) for c in candidates]}")
 
 DISP_REPO = "disposable-org/tixology-rehearsal"
 DISP_REPO_ID = 999001
@@ -426,8 +441,14 @@ def _sign_approval(fx, original_obj):
 
 class PublishProfileTests(unittest.TestCase):
     def test_catalog_and_source_drift(self):
-        catalog = publish_profile.build_catalog()
-        self.assertEqual(catalog["workflow"], ".github/workflows/release.yml")
+        tix = _resolve_tix_bin()
+        catalog = json.loads(
+            subprocess.check_output(
+                [str(tix), "ci", "migration", "publish-profile", "catalog", "--repo-root", str(REPO_ROOT)],
+                text=True,
+            )
+        )
+        self.assertEqual(catalog["workflow"], WORKFLOW_PATH)
         self.assertEqual(len(catalog["jobs"]["build"]["rows"]), 4)
         self.assertEqual(len(catalog["rendered_rows"]), 2)
         self.assertEqual(catalog["jobs"]["checks"]["conversion_status"], "delegated_to_mci07")
@@ -436,24 +457,44 @@ class PublishProfileTests(unittest.TestCase):
             wf = fake / ".github/workflows"
             wf.mkdir(parents=True)
             (wf / "release.yml").write_text("name: drifted\n")
-            with self.assertRaises(ValueError):
-                publish_profile.load_source_digest(fake)
+            proc = subprocess.run(
+                [str(tix), "ci", "migration", "publish-profile", "catalog", "--repo-root", str(fake)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(proc.returncode, 0)
 
     def test_convert_validate_idempotent_and_tamper_rejected(self):
+        tix = _resolve_tix_bin()
+        catalog = json.loads(
+            subprocess.check_output(
+                [str(tix), "ci", "migration", "publish-profile", "catalog", "--repo-root", str(REPO_ROOT)],
+                text=True,
+            )
+        )
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp).resolve()
-            result = publish_profile.run_conversion(work)
+            result = json.loads(
+                subprocess.check_output(
+                    [
+                        str(tix), "ci", "migration", "publish-profile", "convert",
+                        "--repo-root", str(REPO_ROOT),
+                        "--work-dir", str(work),
+                    ],
+                    text=True,
+                )
+            )
             self.assertFalse(result["active"])
-            self.assertEqual(set(result["rendered_rows"]), set(publish_profile.build_catalog()["rendered_rows"]))
-            for row in publish_profile.build_catalog()["missing_build_rows"]:
+            self.assertEqual(set(result["rendered_rows"]), set(catalog["rendered_rows"]))
+            for row in catalog["missing_build_rows"]:
                 self.assertIn(row, result["missing"])
             # Tamper with generated workflow.ttl and verify refusal.
             ttl = work / "bundle/workflow.ttl"
             ttl.write_text(ttl.read_text("utf-8") + "\n# tamper\n", "utf-8")
             proc = subprocess.run(
                 [
-                    sys.executable, "-I", "-B", str(publish_profile.CONVERT_SCRIPT),
-                    str(REPO_ROOT), "--workflow", publish_profile.WORKFLOW_PATH,
+                    str(tix), "ci", "convert",
+                    str(REPO_ROOT), "--workflow", WORKFLOW_PATH,
                     "--policy", str(work / "policy.json"),
                     "--out", str(work / "bundle"),
                     "--verify", result["digest"],
@@ -463,13 +504,23 @@ class PublishProfileTests(unittest.TestCase):
             self.assertNotEqual(proc.returncode, 0)
 
     def test_tar_staged_offline_profiles_execute_without_git(self):
+        tix = _resolve_tix_bin()
         tix_ci_dir = REPO_ROOT / ".devcontainer/tix-ci"
         if str(tix_ci_dir) not in sys.path:
             sys.path.insert(0, str(tix_ci_dir))
         import runner as ci_runner  # noqa: E402
         ci_lock = ci_runner.lock
 
-        policy = publish_profile.build_policy()
+        with tempfile.TemporaryDirectory() as policy_tmp:
+            subprocess.check_output(
+                [
+                    str(tix), "ci", "migration", "publish-profile", "convert",
+                    "--repo-root", str(REPO_ROOT),
+                    "--work-dir", policy_tmp,
+                ],
+                text=True,
+            )
+            policy = json.loads((Path(policy_tmp) / "policy.json").read_text("utf-8"))
         for row_id, profile in policy["profiles"].items():
             with self.subTest(row_id=row_id):
                 with tempfile.TemporaryDirectory() as tmp:

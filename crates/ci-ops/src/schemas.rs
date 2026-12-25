@@ -73,11 +73,11 @@ pub struct BuildTargetSpec {
     pub target: String,
     pub labels: Vec<String>,
     pub image: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glibc_baseline: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mach_o_check: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rosetta_optional: Option<bool>,
     pub max_checkpoint_seconds: u64,
     pub blocking_reasons: Vec<String>,
