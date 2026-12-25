@@ -64,10 +64,10 @@ tx:macosNativeFileEventQualification a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/incidents/macos-file-events-timeout.md> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/qa/macos_file_events.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/macos-file-events.yml>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/images.py> ;
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/images.rs> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_workflows.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/incidents/macos-file-events-timeout.md#local-evidence>,
-        <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/test_images.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/driver_and_ops.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/ci_images_qualification.py> .
 
 tx:boundFileActivity a tx:Capability ;

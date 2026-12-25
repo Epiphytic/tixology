@@ -44,6 +44,8 @@ github_token_ref = "secret://bridges/github-events/token"
 ## Configuration keys
 
 Configure this plugin under `[plugins.settings.github-events]`.
+These settings are validated during configuration and plugin checks only.
+Runtime `ingest` reads webhook payloads and injected backend settings from the bridge envelope and runtime host.
 
 - `repository` (optional string): GitHub repository matching `owner/repo`.
 - `origin` (optional string, 1 to 256 characters): Tix server origin URL.

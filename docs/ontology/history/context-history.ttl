@@ -202,8 +202,8 @@ tx:configuredNativePoolReviewerSetupChange a tx:PullRequest ;
         tx:phasedCoordinatorGuidance,
         tx:repositoryOntologies ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/enroll-monitor.py>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/setup-phase.py>,
+        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/enroll-monitor.py>,
+        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/setup-phase.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_listener.py>,
@@ -322,7 +322,7 @@ tx:letTheProposalReviewerStopItsTools a tx:Decision ;
         "Use signals only for the original reviewer process group. A tool in another group can continue if the reviewer does not stop it." ;
     tx:affects tx:nativePoolProposalReviewTimeout,
         tx:reviewedProposals ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-review-timeout.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/install-review-timeout.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_proposal_review_timeout.py>,
         <https://tix.dev.epiphytic.org/projects/tixology/tasks/pool-review-timeout-child-custody/turns?after=1755> ;
     tx:recordedIn tx:nativePoolProposalReviewTimeoutChange ;
@@ -864,7 +864,7 @@ tx:nativePoolProposalReviewTimeoutChange a tx:PullRequest ;
     tx:affects tx:nativePoolProposalReviewTimeout,
         tx:repositoryOntologies,
         tx:reviewedProposals ;
-    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-review-timeout.py>,
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/deploy/native-pool/install-review-timeout.py>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/review-timeout.md>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,

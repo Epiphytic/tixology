@@ -1,5 +1,12 @@
 # Local Codex, Claude Code or Antigravity and remote tests
 
+> Note (RCP-11): The Python `harness.py`, `placement.py`, `receipt.py`, and
+> `subscription.py` helpers are retired. Their Rust replacements live in
+> `crates/config-core/src/placement.rs`, `crates/plugin-harness/src/preflight.rs`,
+> and `crates/plugin-sandbox-devcontainer/src/{receipt,subscription}.rs`.
+> Only `launch.py` (used by `Makefile` `devcontainer-worker`) and
+> `test_launch.py` remain in `.devcontainer/tix-worker/`.
+
 Use this pilot from a trusted, enrolled operator worktree on macOS or Linux.
 Sign in locally with the native CLI for your selected subscription.
 Use a claimed task that needs no secret references.

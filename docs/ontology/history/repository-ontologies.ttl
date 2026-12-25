@@ -48,7 +48,7 @@ tx:poolConcurrentOntologyChange a tx:PullRequest ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/ontology-merge-preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/agent-turn/scripts/ontology-merge-preview.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_ontology_merge_preview.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs>,
         commit:037fc3e13d333374510a24f1880d54d3f90326b3,
@@ -92,7 +92,7 @@ tx:aggregateRepositoryOntologyModulesChange a tx:PullRequest ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/.claude-plugin/plugin.json>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/plugin.json>,
-        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/ontology-merge-preview.py>,
+        <https://github.com/Epiphytic/tixology/blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/integrations/agent-turn/scripts/ontology-merge-preview.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/scripts/repository_ontology.py>,
         <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/detached_reviewer.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/support/repository_ontology.rs>,
@@ -1540,7 +1540,9 @@ tx:history tx:includes tx:rcp10PluginDocsAndSkillsChange .
 
 tx:rcp10PluginDocsAndSkillsChange a tx:PullRequest ;
     tx:number 800 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:641a2bb01249ed08c7d2b79ce225f72f00a9109d ;
+    tx:mergedAt "2026-12-25T09:26:30Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/800> ;
     rdfs:label "docs(plugins): add ASD-STE100 authoring guide, standardized skills for all 12 plugins, and scaffold tests (RCP-10)" ;
     tx:workItem "plan-177790a7b49594bb8fedaa1066b500243774a1e75746bd2f3b6f69d13576fc6a" ;
@@ -1603,3 +1605,39 @@ tx:standardizePluginAuthoringGuideAndTwelveSkills a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/plugins.md>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-sdk/tests/scaffold_and_skills.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/ontology_drift.rs> .
+
+tx:history tx:includes tx:rcp11PythonRetirementAndBenchmarkParityChange .
+
+tx:rcp11PythonRetirementAndBenchmarkParityChange a tx:Change ;
+    rdfs:label "chore(platform): retire 80 migrated Python scripts, normalize structure, and benchmark parity (RCP-11)" ;
+    tx:workItem "plan-4cd6aca7e14b79220e0e013de0cb09503f1815f5dc6a832155ba3784e9c6d626" ;
+    tx:phase "rust-cli-platform-v2" ;
+    tx:follows tx:rcp10PluginDocsAndSkillsChange ;
+    tx:affects tx:rustCliPlatformArchitecture,
+        tx:dashboardPlatformWasmIntegration,
+        tx:ciOpsAndEventBridges,
+        tx:ontologyOpsRuntime,
+        tx:poolOpsSupervision,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #800 (RCP-10) to merged at commit 641a2bb01249ed08c7d2b79ce225f72f00a9109d (2026-12-25T09:26:30Z). Retire 80 migrated runtime and superseded test Python files (28,739 lines, 45.2% reduction from the 210-file / 63,604-line RCP-01 baseline) across .agents/skills/actions-to-tix/scripts/ (2), .devcontainer/tix-worker/ (12), .github/scripts/ (3), deploy/cloudflare/ (6), deploy/hourly-build-check/ (6), deploy/native-pool/ (13), docs/ci-migration/ (23), integrations/agent-turn/scripts/ (1), integrations/native-pool/ (13), and integrations/queue-watcher/ (1). Preserve 130 justified tracked non-QA Python files (34,865 lines) for live CI workflows, deploy.sh/setup.sh, the embedded Codex release selector, active agent-turn@tixology hooks, and differential parity harnesses. Update .agents/skills/actions-to-tix/SKILL.md, .devcontainer/tix-worker/subscription.md, deploy/cloudflare/credentials.md, deploy/cloudflare/write-budget.md, and crates/code-search/tests/search.rs. Regenerate docs/architecture/python-migration-inventory.{json,md} with a retired audit section and document the 4-layer crate/plugin naming and ownership convention in docs/architecture/rust-cli-platform-v2.md. Fold in two Wave 6 non-blocking documentation follow-ups: add the validated-only sentence to plugins/bridge/github-events/SKILL.md and sync docs/workflow/browser-dashboard-client.md benchmark table to commit 04dbcd50 (230,401 B / 8.00 ms p50 / 8.60 ms p95). Rewrite 104 history ontology links to immutable blob/641a2bb01249ed08c7d2b79ce225f72f00a9109d/ URLs and 105 specification ontology links to live Rust replacements. Add qa/benchmark_rcp11_parity.py and publish docs/benchmarks/rcp11-parity.{json,md} with clean release binary-size and 12-scenario Python-vs-Rust latency parity measurements. Zero Cargo.lock changes. This entry also covers the ontology maintenance edits reconciling specification/repository-ontologies.ttl and history/repository-ontologies.ttl for PR #800 merge status and RCP-11." ;
+    tx:verification "Pending final clean-commit verification run." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/rust-cli-platform-v2.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/plugins/bridge/github-events/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/workflow/browser-dashboard-client.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/tests/search.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/.agents/skills/actions-to-tix/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/benchmark_rcp11_parity.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/rcp11-parity.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/rcp11-parity.md> .
+
+tx:retireMigratedPythonWhilePreservingActiveCiAndParityReferences a tx:Decision ;
+    rdfs:label "Retire 80 migrated Python scripts while preserving active CI, deploy, hook, and parity files" ;
+    tx:recordedIn tx:rcp11PythonRetirementAndBenchmarkParityChange ;
+    tx:affects tx:rustCliPlatformArchitecture,
+        tx:repositoryOntologies ;
+    rdfs:comment "Retire every migrated runtime and superseded unit-test Python script with zero active CI, workflow, deploy, hook, embedded-selector, or parity callers, keeping 130 justified files tracked in docs/architecture/python-migration-inventory.json with explicit rationale and recording all 80 retired entries in the retired audit section. Rewrite historical ontology links to immutable base commit blob URLs and specification ontology links to live Rust replacements so repository_ontology and Lean 4.36.0 drift proofs pass without broken references." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/python-migration-inventory.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/rust-cli-platform-v2.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/benchmarks/rcp11-parity.md> .

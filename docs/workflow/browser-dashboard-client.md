@@ -226,19 +226,19 @@ Browser JavaScript contains no configuration, plugin, or policy validation
 logic. It forwards raw inputs to the worker and renders the returned status,
 digest, diagnostics, and output text with `textContent`.
 
-Release builds with `wasm-bindgen 0.2.130`, `wasm-opt -Oz`, and Brotli quality
+Release builds at commit `04dbcd50` with `wasm-bindgen 0.2.130`, `wasm-opt -Oz`, and Brotli quality
 11 measured these sizes and Chrome 159 load times across 20 cold profiles (see
 [dashboard-web-wasm.md](../benchmarks/dashboard-web-wasm.md)):
 
 | Gate | Measured | Budget |
 | --- | ---: | ---: |
-| Public shell (Brotli) | 9,573 bytes | 25,600 bytes |
-| Authorized startup JS (Brotli) | 16,787 bytes | 76,800 bytes |
-| Authorized startup WASM (`auth_bg.wasm`, Brotli) | 46,385 bytes | 51,200 bytes |
+| Public shell (Brotli) | 9,583 bytes | 25,600 bytes |
+| Authorized startup JS (Brotli) | 16,805 bytes | 76,800 bytes |
+| Authorized startup WASM (`auth_bg.wasm`, Brotli) | 46,350 bytes | 51,200 bytes |
 | Deferred `platform.js` (Brotli) | 2,277 bytes | 10,240 bytes |
-| Deferred `platform_bg.wasm` (Brotli) | 230,055 bytes | 266,240 bytes |
-| Cold deferred `platform_bg.wasm` load + first check | 9.90 ms p50, 12.00 ms p95 | 250.00 ms p95 |
-| Warm operation latency (7 ops, 30 calls each) | <= 1.00 ms p95 | 25.00 ms p95 |
+| Deferred `platform_bg.wasm` (Brotli) | 230,401 bytes | 266,240 bytes |
+| Cold deferred `platform_bg.wasm` load + first check | 8.00 ms p50, 8.60 ms p95 | 250.00 ms p95 |
+| Warm operation latency (7 ops, 30 calls each) | <= 0.90 ms p95 | 25.00 ms p95 |
 
 Reproduce the parity checks and benchmark with:
 

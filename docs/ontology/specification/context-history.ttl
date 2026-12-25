@@ -119,7 +119,7 @@ tx:nativePoolProposalReviewTimeout a tx:Capability ;
     rdfs:comment "The installer accepts the exact original assess function and the exact first timeout patch. It keeps a private copy of the old listener. An exact copy of the current function causes no write. An unknown assess function stops installation before any write. The role files and prior decision records stay in place.\n\nThe listener sends both signals before it reaps the reviewer process. Cleanup continues if the group is missing or the operating system denies the signal. The listener closes its pipes without waiting for output from a tool outside the reviewer group. The original timeout goes to the listener error handler before the decision write.\n\nThe listener signals only the reviewer group. Cleanup of a tool in a separate process group depends on its reviewer handling SIGTERM.\n\nThe listener starts each independent proposal reviewer in a new process session. The communication timeout is 240 seconds. If reviewer communication stops with an exception, the listener sends SIGTERM to the reviewer process group. If the signal succeeds, the listener gives the reviewer one second to stop its tools. The listener then sends SIGKILL to the same group and waits up to two seconds for the reviewer process.\n\nThe proposal remains pending after a timeout. The same role can review it again. An approval requires a valid independent reviewer verdict and the usual proposal checks." ;
     rdfs:seeAlso tx:nativePoolProposalReviewTimeoutChange,
         tx:nativePoolTixProposalRecheck ;
-    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/install-review-timeout.py>,
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/review-timeout.md> ;
     tx:partOf tx:reviewedProposals ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/fixtures/native-pool/review-timeout-predecessor.py>,
@@ -197,9 +197,9 @@ tx:nativePoolTixProposalRecheck a tx:Capability ;
         tx:phasedCoordinatorGuidance,
         tx:workflowQueueWatches ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/README.md>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/enroll-monitor.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/reviewer-intake.patch>,
-        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/setup-phase.py> ;
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/rollout_and_custody.rs> ;
     tx:partOf tx:reviewedProposals ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_listener.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_native_pool_phase_setup.py>,

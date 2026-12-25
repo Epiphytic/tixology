@@ -13,12 +13,12 @@ expressions and scripts as data. Do not run actions or source commands.
 
 ## Preview
 
-Set TOOL to the absolute path of this skill's scripts/convert.py and SRC to
-the checkout being reviewed. WORK is a fresh private directory outside it.
+The Python converter (`scripts/convert.py` and `scripts/test_convert.py`) is retired in RCP-11.
+Use the native Rust command implemented in `crates/ci-ops/src/convert.rs`:
 
 ~~~sh
 umask 077
-python3 -I -B "$TOOL" "$SRC" > "$WORK/preview.json"
+tix ci convert preview --repo "$SRC" > "$WORK/preview.json"
 jq '{source,files,jobs,missing}' "$WORK/preview.json"
 ~~~
 
@@ -142,5 +142,5 @@ tool and policy and verify the previous directory against its recorded
 approval. Leave live Actions and release authority untouched throughout.
 Any later project activation requires separate qualification and approval.
 
-Run scripts/test_convert.py with the same isolated interpreter to test
-sample conversion, malformed input, tampering and safe reruns.
+The Rust converter preview in `crates/ci-ops/src/convert.rs` replaces the retired Python script.
+Verify it with `cargo test --locked --manifest-path crates/ci-ops/Cargo.toml` and `qa/test_rcp08_parity.py`.

@@ -1,5 +1,10 @@
 # Generate deployment credentials
 
+> Note (RCP-11): The Python `deploy/cloudflare/credentials.py` and
+> `deploy/cloudflare/discovery.py` scripts are retired. Their Rust replacements
+> live in `crates/plugin-cloud-cloudflare/src/{credentials,discovery}.rs`.
+> Resolve Cloudflare plugin settings with `tix plugin resolve --target cloudflare`.
+
 ## Sign in with the Cloudflare CLI
 
 Install Node.js 22.23+ on the 22.x line, 24.22+ on 24.x, or 26.12+ on 26.x and Cloudflare’s `cf` CLI. These commands use the version tested with this checkout. Run login and identity checks from outside the checkout so its private `.env` does not select an existing Terraform token.

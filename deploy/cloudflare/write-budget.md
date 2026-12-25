@@ -1,5 +1,10 @@
 # Watch Durable Object SQLite writes
 
+> Note (RCP-11): The Python `deploy/cloudflare/write_budget.py` script and
+> `deploy/cloudflare/tests/test_write_budget.py` suite are retired. Their Rust
+> replacement lives in `crates/plugin-cloud-cloudflare/src/write_budget.rs` and
+> is verified by `crates/plugin-cloud-cloudflare/tests/conformance.rs`.
+
 Run the check on a trusted operator machine. Supply
 `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` through the local
 credential manager. Limit the token to Account Analytics Read on the
