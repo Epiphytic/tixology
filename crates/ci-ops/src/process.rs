@@ -494,6 +494,31 @@ pub fn flock_dir_exclusive(dir: &Path) -> CiResult<FileLock> {
     Ok(FileLock { _file: file })
 }
 
+/// Acquire an exclusive non-blocking flock on a private directory (fails immediately if busy).
+pub fn flock_dir_exclusive_nonblocking(dir: &Path) -> CiResult<FileLock> {
+    ensure_private_dir(dir)?;
+    let mut opts = OpenOptions::new();
+    opts.read(true)
+        .custom_flags(libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC);
+    let file = opts.open(dir)?;
+    let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    if rc != 0 {
+        let err = std::io::Error::last_os_error();
+        if err.raw_os_error() == Some(libc::EWOULDBLOCK) || err.raw_os_error() == Some(libc::EAGAIN)
+        {
+            return Err(CiOpsError::retryable(
+                "busy",
+                "state directory is locked by another publisher",
+            ));
+        }
+        return Err(CiOpsError::new(
+            "io_error",
+            "failed to acquire directory lock",
+        ));
+    }
+    Ok(FileLock { _file: file })
+}
+
 /// SHA-256 hex digest of raw bytes.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
