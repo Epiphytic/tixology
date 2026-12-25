@@ -23,8 +23,9 @@ use tixology_ci_ops::{
         CloseoutWorkItem, DetachedIntegratorConfigOverrides, IntegratorKey, IntegratorMergeClient,
         IntegratorOntologyClient, IntegratorReservation, IntegratorServerClient,
         IntegratorStateStore, IntegratorStepState, LocalReadOnlyGitVerifier,
-        LocalSlotCleanupClient, MergeBrokerStatus, resolve_detached_integrator_config,
-        run_detached_integrator_tick, verify_three_party_separation,
+        LocalSlotCleanupClient, MergeBrokerStatus, RevocationHandoff,
+        resolve_detached_integrator_config, run_detached_integrator_tick, validate_cleanup_root,
+        verify_three_party_separation,
     },
     driver, event, images, migration,
     process::{
@@ -2399,7 +2400,19 @@ fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
             }
             cli_prefix.push("--project".to_owned());
             cli_prefix.push(project.clone());
-            let mut server = SubprocessDetachedReviewClient { cli: cli_prefix };
+            // R5: When --origin is provided without a --tix-bin override, authenticate ALL
+            // server calls directly with --key-file (NIP-98, max_redirects(0), 30s timeout).
+            // When --tix-bin IS used, verify ambient signer pubkey matches --key-file BEFORE acquire!
+            let mut server: Box<dyn DetachedReviewServerClient> =
+                if let (Some(orig), None) = (origin.as_deref(), tix_bin.as_ref()) {
+                    Box::new(
+                        HttpDetachedReviewServerClient::new(orig, project, listener_secret.clone())
+                            .map_err(map_err)?,
+                    )
+                } else {
+                    verify_subprocess_signer_matches(&cli_prefix, &derived_rev_bytes)?;
+                    Box::new(SubprocessDetachedReviewClient { cli: cli_prefix })
+                };
             let (adapter, preflight_ctx) = build_harness_for_review(
                 &loaded.config,
                 &resolved,
@@ -2408,6 +2421,7 @@ fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
                 (*timeout_seconds).min(u32::MAX as u64) as u32,
             )?;
             let runner = LocalProcessReviewRunner;
+            let mut is_cancelled = || SignalCancelGuard::is_cancelled();
             let outcome = run_detached_review_tick(DetachedReviewTickParams {
                 project: project.clone(),
                 repository: repository.clone(),
@@ -2419,7 +2433,7 @@ fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
                 harness: &adapter,
                 harness_preflight_ctx: preflight_ctx,
                 runner: &runner,
-                server: &mut server,
+                server: server.as_mut(),
                 source_repo: source_repo.clone(),
                 scratch_root: scratch_root.clone(),
                 instructions: instr_text,
@@ -2427,6 +2441,7 @@ fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
                 timeout: Duration::from_secs(*timeout_seconds),
                 redaction_literals: vec![],
                 now_secs: now_unix_secs().max(0) as u64,
+                cancelled: Some(&mut is_cancelled),
             })
             .map_err(map_err)?;
             let out_val = serde_json::to_value(&outcome)
@@ -3752,6 +3767,146 @@ fn execute_review_fix_cmd(cmd: &ReviewFixCmd) -> Result<(), (u8, String)> {
     }
 }
 
+/// Verify that a subprocess `tix` invocation's active signer matches the canonical
+/// BIP-340 pubkey derived from `--key-file` before sending any mutation (`R5`).
+fn verify_subprocess_signer_matches(
+    cli_prefix: &[String],
+    expected_pubkey_bytes: &[u8; 32],
+) -> Result<(), (u8, String)> {
+    let mut args: Vec<String> = cli_prefix[1..].to_vec();
+    args.push("whoami".to_owned());
+    let opts = ProcessOptions {
+        cwd: None,
+        env: None,
+        clear_env: false,
+        stdin: None,
+        timeout: Duration::from_secs(30),
+        cancel_grace: Duration::ZERO,
+        max_output_bytes: 64 * 1024,
+    };
+    let out = run_with_deadline(&cli_prefix[0], &args, &opts, None)
+        .map_err(|e| (2, format!("signer_key_mismatch: failed to run whoami: {e}")))?;
+    if out.timed_out || out.cancelled || out.status != 0 {
+        return Err((
+            2,
+            format!(
+                "signer_key_mismatch: subprocess whoami failed before request: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ),
+        ));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let candidate = if let Ok(val) = serde_json::from_str::<Value>(&text) {
+        val.get("pubkey")
+            .or_else(|| val.get("principal"))
+            .or_else(|| val.get("npub"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned()
+    } else {
+        text.trim().to_owned()
+    };
+    let actual_bytes = tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+        &candidate,
+    )
+    .map_err(|_| {
+        (
+            2,
+            "signer_key_mismatch: could not decode active signer pubkey from subprocess whoami"
+                .to_owned(),
+        )
+    })?;
+    if actual_bytes != *expected_pubkey_bytes {
+        return Err((
+            2,
+            "signer_key_mismatch: subprocess ambient signer pubkey does not match --key-file"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Authenticated HTTP client for `detached-review-v1` server calls using NIP-98
+/// `Authorization` signed by `--key-file`, `.max_redirects(0)`, and 30s timeouts (`R5`).
+struct HttpDetachedReviewServerClient {
+    agent: ureq::Agent,
+    base_url: String,
+    signer_secret: Zeroizing<String>,
+}
+
+impl HttpDetachedReviewServerClient {
+    fn new(origin: &str, project: &str, signer_secret: Zeroizing<String>) -> CiResult<Self> {
+        let sample = tixology_identity::client::project_url(origin, project, "/tasks")
+            .map_err(|e| CiOpsError::new("invalid_config", e))?;
+        let base_url = sample
+            .as_str()
+            .strip_suffix("/tasks")
+            .ok_or_else(|| CiOpsError::new("invalid_config", "unexpected project URL shape"))?
+            .to_owned();
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(30)))
+                .max_redirects(0)
+                .http_status_as_error(false)
+                .build(),
+        );
+        Ok(Self {
+            agent,
+            base_url,
+            signer_secret,
+        })
+    }
+
+    fn call(&self, method: &str, route: &str, body: Option<&Value>) -> CiResult<Value> {
+        signed_json_http_call(
+            &self.agent,
+            &self.base_url,
+            method,
+            route,
+            body,
+            Some(&self.signer_secret),
+        )
+    }
+}
+
+impl DetachedReviewServerClient for HttpDetachedReviewServerClient {
+    fn queue(&mut self, after: Option<&str>) -> CiResult<Value> {
+        let route = match after {
+            Some(cursor) => format!("/tasks/detached-review/queue?after={cursor}"),
+            None => "/tasks/detached-review/queue".to_owned(),
+        };
+        self.call("GET", &route, None)
+    }
+
+    fn inspect(&self, task_id: &str) -> CiResult<Value> {
+        self.call("GET", &format!("/tasks/{task_id}/detached-review"), None)
+    }
+
+    fn acquire(&mut self, task_id: &str, body: &Value) -> CiResult<Value> {
+        self.call(
+            "POST",
+            &format!("/tasks/{task_id}/detached-review/acquire"),
+            Some(body),
+        )
+    }
+
+    fn decide(&mut self, task_id: &str, body: &Value) -> CiResult<Value> {
+        self.call(
+            "POST",
+            &format!("/tasks/{task_id}/detached-review/decision"),
+            Some(body),
+        )
+    }
+
+    fn inspect_receipt(&self, task_id: &str, operation_id: &str) -> CiResult<Value> {
+        self.call(
+            "GET",
+            &format!("/tasks/{task_id}/detached-review/receipts/{operation_id}"),
+            None,
+        )
+    }
+}
+
 struct SubprocessDetachedReviewClient {
     cli: Vec<String>,
 }
@@ -3843,10 +3998,33 @@ impl AgentdIntegratorStore {
         }
     }
 
+    fn map_handoff_in(
+        h: &RevocationHandoff,
+    ) -> tixology_agentd::detached_integrator::StoredRevocationHandoff {
+        tixology_agentd::detached_integrator::StoredRevocationHandoff {
+            builder_pubkey: h.builder_pubkey.clone(),
+            task_id: h.task_id.clone(),
+            closeout_merge_commit: h.closeout_merge_commit.clone(),
+            handoff_operation_id: h.handoff_operation_id.clone(),
+        }
+    }
+
+    fn map_handoff_out(
+        h: tixology_agentd::detached_integrator::StoredRevocationHandoff,
+    ) -> RevocationHandoff {
+        RevocationHandoff {
+            builder_pubkey: h.builder_pubkey,
+            task_id: h.task_id,
+            closeout_merge_commit: h.closeout_merge_commit,
+            handoff_operation_id: h.handoff_operation_id,
+        }
+    }
+
     fn map_steps_in(
         s: &IntegratorStepState,
     ) -> tixology_agentd::detached_integrator::StepCheckpoints {
         tixology_agentd::detached_integrator::StepCheckpoints {
+            pre_merge_base_tip: s.pre_merge_base_tip.clone(),
             merged_commit: s.merged_commit.clone(),
             merge_recorded: s.merge_recorded,
             ontology_published: s.ontology_published,
@@ -3856,6 +4034,7 @@ impl AgentdIntegratorStore {
             disposition_operation_id: s.disposition_operation_id.clone(),
             revocation_requested: s.revocation_requested,
             revocation_handoff_operation_id: s.revocation_handoff_operation_id.clone(),
+            revocation_handoff: s.revocation_handoff.as_ref().map(Self::map_handoff_in),
             revocation_recorded: s.revocation_recorded,
             cleaned_up: s.cleaned_up,
             cleanup_recorded: s.cleanup_recorded,
@@ -3866,6 +4045,7 @@ impl AgentdIntegratorStore {
         s: tixology_agentd::detached_integrator::StepCheckpoints,
     ) -> IntegratorStepState {
         IntegratorStepState {
+            pre_merge_base_tip: s.pre_merge_base_tip,
             merged_commit: s.merged_commit,
             merge_recorded: s.merge_recorded,
             ontology_published: s.ontology_published,
@@ -3875,6 +4055,7 @@ impl AgentdIntegratorStore {
             disposition_operation_id: s.disposition_operation_id,
             revocation_requested: s.revocation_requested,
             revocation_handoff_operation_id: s.revocation_handoff_operation_id,
+            revocation_handoff: s.revocation_handoff.map(Self::map_handoff_out),
             revocation_recorded: s.revocation_recorded,
             cleaned_up: s.cleaned_up,
             cleanup_recorded: s.cleanup_recorded,
@@ -3903,6 +4084,7 @@ impl IntegratorStateStore for AgentdIntegratorStore {
                 attempt,
                 action: outcome.action,
                 merge_commit: outcome.merge_commit,
+                revocation_handoff: outcome.revocation_handoff.map(Self::map_handoff_out),
             },
             tixology_agentd::detached_integrator::IntegratorReservation::InFlight { attempt } => {
                 IntegratorReservation::InFlight { attempt }
@@ -3943,12 +4125,25 @@ impl IntegratorStateStore for AgentdIntegratorStore {
         summary: &str,
         now_secs: u64,
     ) -> CiResult<()> {
+        self.complete_with_handoff(key, action, merge_commit, None, summary, now_secs)
+    }
+
+    fn complete_with_handoff(
+        &mut self,
+        key: &IntegratorKey,
+        action: &str,
+        merge_commit: Option<String>,
+        revocation_handoff: Option<RevocationHandoff>,
+        summary: &str,
+        now_secs: u64,
+    ) -> CiResult<()> {
         self.ledger
             .complete(
                 &Self::map_key(key),
                 tixology_agentd::detached_integrator::RecordedIntegratorOutcome {
                     action: action.to_owned(),
                     merge_commit,
+                    revocation_handoff: revocation_handoff.as_ref().map(Self::map_handoff_in),
                     summary: summary.to_owned(),
                 },
                 now_secs,
@@ -4250,6 +4445,10 @@ impl IntegratorMergeClient for HttpIntegratorMergeClient {
         self.verifier.fetch_base(base_branch)
     }
 
+    fn resolve_base_tip(&self, base_branch: &str) -> CiResult<Option<String>> {
+        Ok(Some(self.verifier.resolve_base_tip(base_branch)?))
+    }
+
     fn inspect_pr_head_and_checks(&self, pr_number: u32) -> CiResult<CiStatusReport> {
         let route = format!("/prs/{pr_number}/status");
         let val = signed_json_http_call(
@@ -4406,9 +4605,15 @@ impl IntegratorMergeClient for HttpIntegratorMergeClient {
         merge_commit: &str,
         base_branch: &str,
         broker: Option<&MergeBrokerStatus>,
+        pre_merge_base_tip: Option<&str>,
     ) -> CiResult<String> {
-        self.verifier
-            .verify_landing_with_broker(artifact_head, merge_commit, base_branch, broker)
+        self.verifier.verify_landing_with_broker_and_pre_base(
+            artifact_head,
+            merge_commit,
+            base_branch,
+            broker,
+            pre_merge_base_tip,
+        )
     }
 }
 
@@ -4659,9 +4864,9 @@ fn execute_integrator_cmd(cmd: &IntegratorCmd) -> Result<(), (u8, String)> {
                 cli_prefix.push(proj.clone());
             }
 
-            // B4: When --origin and --project are provided without a --tix-bin override,
+            // B4 / R5: When --origin and --project are provided without a --tix-bin override,
             // send NIP-98 signed HTTP requests directly with --key-file, max_redirects(0),
-            // and bounded timeouts.
+            // and bounded timeouts. Otherwise verify ambient subprocess signer matches --key-file!
             let mut server: Box<dyn IntegratorServerClient> =
                 if let (Some(orig), Some(proj), None) =
                     (origin.as_deref(), project.as_deref(), tix_bin.as_ref())
@@ -4671,32 +4876,83 @@ fn execute_integrator_cmd(cmd: &IntegratorCmd) -> Result<(), (u8, String)> {
                             .map_err(map_err)?,
                     )
                 } else {
+                    verify_subprocess_signer_matches(&cli_prefix, &derived_int_bytes)?;
                     Box::new(SubprocessIntegratorServerClient {
                         cli: cli_prefix.clone(),
                     })
                 };
 
-            // S5: Wire --from-queue using `poll_queue` + `inspect_task_status`.
+            let ledger = tixology_agentd::detached_integrator::IntegratorLedger::open(
+                state_dir,
+                resolved.max_retries,
+            )
+            .map_err(|e| (2, e.to_string()))?;
+
+            // R6: Paginate across ALL detached-review queue pages with cycle protection.
+            let poll_all_queue_pages =
+                |srv: &mut dyn IntegratorServerClient| -> Result<Vec<Value>, (u8, String)> {
+                    let mut all = Vec::new();
+                    let mut cursor: Option<String> = None;
+                    let mut seen = BTreeSet::new();
+                    for _ in 0..100 {
+                        let q = srv.poll_queue(cursor.as_deref()).map_err(map_err)?;
+                        let reviews =
+                            q.get("reviews").and_then(Value::as_array).ok_or_else(|| {
+                                (2, "queue response missing reviews array".to_owned())
+                            })?;
+                        all.extend(reviews.iter().cloned());
+                        let next = q
+                            .get("next_cursor")
+                            .or_else(|| q.get("next"))
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_owned);
+                        match next {
+                            Some(n) if seen.insert(n.clone()) => cursor = Some(n),
+                            _ => break,
+                        }
+                    }
+                    Ok(all)
+                };
+
+            // S5 / R6 / R7: Wire --from-queue across ALL pages; resume partial ledger checkpoints
+            // even after the item leaves the `accepted` queue.
             let item: CloseoutWorkItem = if let Some(wi_path) = work_item {
                 let item_raw = fs::read_to_string(wi_path)
                     .map_err(|_| (2, "cannot read integrator work item file".to_owned()))?;
                 let parsed: CloseoutWorkItem = serde_json::from_str(&item_raw)
                     .map_err(|_| (2, "invalid integrator work item JSON".to_owned()))?;
                 if *from_queue {
-                    let q = server.poll_queue(None).map_err(map_err)?;
-                    let reviews = q
-                        .get("reviews")
-                        .and_then(Value::as_array)
-                        .ok_or_else(|| (2, "queue response missing reviews array".to_owned()))?;
-                    let present = reviews.iter().any(|row| {
-                        row["task_id"] == parsed.task_id
-                            && row["handoff_operation_id"] == parsed.handoff_operation_id
-                    });
-                    if !present {
-                        return print_json(&json!({
-                            "outcome": "idle",
-                            "reason": "work_item_not_in_queue",
-                        }));
+                    let attempt_key = tixology_agentd::detached_integrator::IntegratorAttemptKey {
+                        task_id: parsed.task_id.clone(),
+                        handoff_operation_id: parsed.handoff_operation_id.clone(),
+                        artifact_head: parsed.artifact_head.clone(),
+                        revision: parsed.revision,
+                    };
+                    let has_partial = ledger
+                        .checkpoints_for(&attempt_key)
+                        .map_err(|e| (2, e.to_string()))?
+                        .is_some_and(|cp| {
+                            cp.merge_recorded
+                                || cp.closed_out
+                                || cp.disposition_applied
+                                || cp.revocation_requested
+                                || cp.revocation_recorded
+                                || cp.cleaned_up
+                                || cp.cleanup_recorded
+                        });
+                    if !has_partial {
+                        let reviews = poll_all_queue_pages(server.as_mut())?;
+                        let present = reviews.iter().any(|row| {
+                            row["task_id"] == parsed.task_id
+                                && row["handoff_operation_id"] == parsed.handoff_operation_id
+                        });
+                        if !present {
+                            return print_json(&json!({
+                                "outcome": "idle",
+                                "reason": "work_item_not_in_queue",
+                            }));
+                        }
                     }
                     let _status = server
                         .inspect_task_status(&parsed.task_id)
@@ -4704,11 +4960,7 @@ fn execute_integrator_cmd(cmd: &IntegratorCmd) -> Result<(), (u8, String)> {
                 }
                 parsed
             } else if *from_queue {
-                let q = server.poll_queue(None).map_err(map_err)?;
-                let reviews = q
-                    .get("reviews")
-                    .and_then(Value::as_array)
-                    .ok_or_else(|| (2, "queue response missing reviews array".to_owned()))?;
+                let reviews = poll_all_queue_pages(server.as_mut())?;
                 let next_row = reviews.iter().find(|row| {
                     let st = row["state"].as_str().unwrap_or("");
                     if st != "accepted" && st != "held" {
@@ -4731,6 +4983,7 @@ fn execute_integrator_cmd(cmd: &IntegratorCmd) -> Result<(), (u8, String)> {
                     "revision": row["revision"],
                     "artifact_head": row["artifact_head"],
                     "task_status": task_status,
+                    "detail": "pass --work-item with the reviewer-signed DSSE ReviewRecord envelope and PR metadata to execute integration",
                 }));
             } else {
                 return Err((
@@ -4738,6 +4991,12 @@ fn execute_integrator_cmd(cmd: &IntegratorCmd) -> Result<(), (u8, String)> {
                     "either --work-item or --from-queue is required for integrator tick".to_owned(),
                 ));
             };
+
+            // R15: Validate --cleanup-root BEFORE reserving or merging whenever
+            // credential_dir or slot_worktree is present on the work item.
+            if item.credential_dir.is_some() || item.slot_worktree.is_some() {
+                validate_cleanup_root(cleanup_root.as_deref(), repo_root).map_err(map_err)?;
+            }
 
             let endpoint_str = merge_endpoint
                 .as_deref()
@@ -4751,11 +5010,6 @@ fn execute_integrator_cmd(cmd: &IntegratorCmd) -> Result<(), (u8, String)> {
             let parsed_ep = parse_broker_endpoint_url(endpoint_str, *allow_loopback_http)
                 .map_err(map_err)?
                 .ok_or_else(|| (2, "HTTP/HTTPS merge_endpoint is required".to_owned()))?;
-            let ledger = tixology_agentd::detached_integrator::IntegratorLedger::open(
-                state_dir,
-                resolved.max_retries,
-            )
-            .map_err(|e| (2, e.to_string()))?;
             if *recover_abandoned {
                 let _ = ledger
                     .recover_abandoned(now_unix_secs().max(0) as u64)

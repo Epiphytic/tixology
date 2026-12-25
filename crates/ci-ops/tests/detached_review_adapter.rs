@@ -421,6 +421,7 @@ fn detached_review_adapter_accepts_signs_dsse_and_tears_down_disposable_checkout
         timeout: Duration::from_secs(30),
         redaction_literals: vec![],
         now_secs: 1000,
+        cancelled: None,
     })
     .unwrap();
 
@@ -464,6 +465,7 @@ fn detached_review_adapter_accepts_signs_dsse_and_tears_down_disposable_checkout
         timeout: Duration::from_secs(30),
         redaction_literals: vec![],
         now_secs: 1000,
+        cancelled: None,
     })
     .unwrap_err();
     assert_eq!(err.code, "forbidden_self_review");
@@ -500,6 +502,7 @@ fn detached_review_adapter_accepts_signs_dsse_and_tears_down_disposable_checkout
         timeout: Duration::from_secs(30),
         redaction_literals: vec![],
         now_secs: 1000,
+        cancelled: None,
     })
     .unwrap_err();
     assert_eq!(err.code, "refused");
@@ -688,6 +691,7 @@ fn b6_s6_n2_replay_after_expiry_fresh_op_id_three_dot_diff_and_nested_checkout_r
         timeout: Duration::from_secs(30),
         redaction_literals: vec![],
         now_secs: 1000,
+        cancelled: None,
     })
     .unwrap();
     assert!(matches!(
@@ -723,6 +727,7 @@ fn b6_s6_n2_replay_after_expiry_fresh_op_id_three_dot_diff_and_nested_checkout_r
         timeout: Duration::from_secs(30),
         redaction_literals: vec![],
         now_secs: 1000,
+        cancelled: None,
     })
     .unwrap();
     assert!(matches!(out2, DetachedReviewTickOutcome::Decided { .. }));
@@ -740,5 +745,141 @@ fn b6_s6_n2_replay_after_expiry_fresh_op_id_three_dot_diff_and_nested_checkout_r
     assert!(
         !captured_prompt.contains("later.txt"),
         "S6: 3-dot diff base...head must not include unrelated commits landed on main: {captured_prompt}"
+    );
+}
+
+#[test]
+fn r4_r13_cancellation_aborts_before_decide_and_nested_scratch_rejected_before_acquire() {
+    let repo = tempfile::tempdir().unwrap();
+    let (base, head, _tree) = seed_repo(repo.path());
+    let scratch = tempfile::tempdir().unwrap();
+    let owner_sec = format!("{:064x}", 1u64);
+    let rev_sec = format!("{:064x}", 2u64);
+    let owner_pk = tixology_identity::public_key(&owner_sec).unwrap();
+    let rev_pk = tixology_identity::public_key(&rev_sec).unwrap();
+    let harness = FakeHarness::new();
+
+    // R13: Non-existent scratch_root inside source_repo must fail BEFORE acquire and leave no dir.
+    let nested_scratch = repo.path().join("does-not-exist-nested");
+    struct CountingServer {
+        inner: FakeDetachedServer,
+        acquires: usize,
+        decides: usize,
+    }
+    impl DetachedReviewServerClient for CountingServer {
+        fn queue(&mut self, a: Option<&str>) -> CiResult<Value> {
+            self.inner.queue(a)
+        }
+        fn inspect(&self, t: &str) -> CiResult<Value> {
+            self.inner.inspect(t)
+        }
+        fn acquire(&mut self, t: &str, b: &Value) -> CiResult<Value> {
+            self.acquires += 1;
+            self.inner.acquire(t, b)
+        }
+        fn decide(&mut self, t: &str, b: &Value) -> CiResult<Value> {
+            self.decides += 1;
+            self.inner.decide(t, b)
+        }
+        fn inspect_receipt(&self, t: &str, op: &str) -> CiResult<Value> {
+            self.inner.inspect_receipt(t, op)
+        }
+    }
+    let mut server = CountingServer {
+        inner: FakeDetachedServer {
+            queue_rows: vec![json!({
+                "task_id": "t1",
+                "handoff_operation_id": "h-1",
+                "owner": owner_pk,
+                "artifact_head": head,
+                "revision": 1,
+                "state": "awaiting_review",
+                "protocol": "detached-review-v1",
+                "supported": true,
+            })],
+            receipts: BTreeMap::new(),
+            reviewer_hex: rev_pk.clone(),
+            owner_hex: owner_pk,
+            last_decision: None,
+        },
+        acquires: 0,
+        decides: 0,
+    };
+    let runner = FakeRunner {
+        stdout: serde_json::to_vec(&json!({
+            "verdict": "approved",
+            "summary": "Clean",
+            "model": "claude-opus-4-6",
+            "findings": []
+        }))
+        .unwrap(),
+        exit_code: 0,
+        dirty_checkout: false,
+    };
+    let err = run_detached_review_tick(DetachedReviewTickParams {
+        project: "tixology".into(),
+        repository: "epiphytic/tixology".into(),
+        base_branch: base.clone(),
+        pr_number: 811,
+        resolved: resolved_cfg(),
+        reviewer_pubkey: rev_pk.clone(),
+        listener_secret_hex: rev_sec.clone(),
+        harness: &harness,
+        harness_preflight_ctx: preflight_ctx(),
+        runner: &runner,
+        server: &mut server,
+        source_repo: repo.path().to_path_buf(),
+        scratch_root: nested_scratch.clone(),
+        instructions: "Review diff carefully".into(),
+        lease_seconds: 900,
+        timeout: Duration::from_secs(30),
+        redaction_literals: vec![],
+        now_secs: 1000,
+        cancelled: None,
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "non_disposable_checkout");
+    assert_eq!(
+        server.acquires, 0,
+        "R13: must not acquire lease before scratch check"
+    );
+    assert!(
+        !nested_scratch.exists(),
+        "R13: must not create nested scratch directory"
+    );
+
+    // R4: Cancellation after runner completes must abort as review_cancelled WITHOUT deciding!
+    let mut cancel_now = || true;
+    let out = run_detached_review_tick(DetachedReviewTickParams {
+        project: "tixology".into(),
+        repository: "epiphytic/tixology".into(),
+        base_branch: base,
+        pr_number: 811,
+        resolved: resolved_cfg(),
+        reviewer_pubkey: rev_pk,
+        listener_secret_hex: rev_sec,
+        harness: &harness,
+        harness_preflight_ctx: preflight_ctx(),
+        runner: &runner,
+        server: &mut server,
+        source_repo: repo.path().to_path_buf(),
+        scratch_root: scratch.path().to_path_buf(),
+        instructions: "Review diff carefully".into(),
+        lease_seconds: 900,
+        timeout: Duration::from_secs(30),
+        redaction_literals: vec![],
+        now_secs: 1000,
+        cancelled: Some(&mut cancel_now),
+    })
+    .unwrap();
+    match out {
+        DetachedReviewTickOutcome::Inconclusive { reason, .. } => {
+            assert_eq!(reason, "review_cancelled");
+        }
+        other => panic!("expected review_cancelled, got {other:?}"),
+    }
+    assert_eq!(
+        server.decides, 0,
+        "R4: cancelled tick must never post decision"
     );
 }

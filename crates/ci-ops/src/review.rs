@@ -2222,6 +2222,8 @@ pub struct DetachedReviewTickParams<'a> {
     pub timeout: Duration,
     pub redaction_literals: Vec<Vec<u8>>,
     pub now_secs: u64,
+    /// Optional cancellation callback wired to `SignalCancelGuard` (`R4`).
+    pub cancelled: Option<&'a mut dyn FnMut() -> bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2290,6 +2292,42 @@ fn redact_feedback_text(text: &str, literals: &[Vec<u8>]) -> String {
         }
     }
     out.chars().take(4096).collect()
+}
+
+fn check_scratch_outside_source(source_repo: &Path, scratch_root: &Path) -> CiResult<()> {
+    let src_canon = source_repo
+        .canonicalize()
+        .map_err(|_| CiOpsError::new("refused", "source repo path cannot be canonicalized"))?;
+    // Walk up to the nearest existing ancestor so we can reject nested scratch_root
+    // BEFORE creating directories or acquiring any review lease (R13).
+    let mut probe = scratch_root.to_path_buf();
+    let mut suffix = Vec::new();
+    while !probe.exists() {
+        let Some(name) = probe.file_name() else {
+            break;
+        };
+        suffix.push(name.to_os_string());
+        if !probe.pop() {
+            break;
+        }
+    }
+    let mut resolved = if probe.exists() {
+        probe
+            .canonicalize()
+            .map_err(|_| CiOpsError::new("io_error", "cannot canonicalize scratch root"))?
+    } else {
+        scratch_root.to_path_buf()
+    };
+    for part in suffix.into_iter().rev() {
+        resolved.push(part);
+    }
+    if resolved == src_canon || resolved.starts_with(&src_canon) {
+        return Err(CiOpsError::new(
+            "non_disposable_checkout",
+            "disposable review scratch root must not be inside the source/builder repository",
+        ));
+    }
+    Ok(())
 }
 
 /// Execute one `detached-review-v1` acquire/review/decision cycle reusing the
@@ -2394,6 +2432,10 @@ pub fn run_detached_review_tick(
         ));
     }
 
+    // R13: Validate scratch_root is outside source_repo BEFORE acquiring any lease
+    // or creating the directory.
+    check_scratch_outside_source(&params.source_repo, &params.scratch_root)?;
+
     // B6: Fresh per-attempt operation_id so post-expiry re-acquisition receives a
     // fresh review_generation instead of replaying an expired lease receipt.
     let attempt_nonce = uuid::Uuid::new_v4().simple().to_string();
@@ -2468,13 +2510,17 @@ pub fn run_detached_review_tick(
             .harness
             .launch_command(&launch_spec)
             .map_err(|e| CiOpsError::new("launch_failed", e.message))?;
-        let mut never_cancel = || false;
+        let mut default_cancel = || false;
+        let cancel_cb: &mut dyn FnMut() -> bool = match params.cancelled.as_deref_mut() {
+            Some(cb) => cb,
+            None => &mut default_cancel,
+        };
         let out = params.runner.run(
             &plan,
             checkout.path(),
             prompt.as_bytes(),
             params.timeout,
-            &mut never_cancel,
+            cancel_cb,
         )?;
         // Enforce that the review harness never mutated the disposable checkout.
         checkout.verify_unmodified()?;
@@ -2486,13 +2532,19 @@ pub fn run_detached_review_tick(
     cleanup_res?;
 
     let (output, plan, diff_bytes, prompt) = run_result?;
-    if output.cancelled || output.timed_out || output.truncated || output.status != 0 {
+    let post_run_cancelled = params.cancelled.as_deref_mut().is_some_and(|cb| cb());
+    if post_run_cancelled
+        || output.cancelled
+        || output.timed_out
+        || output.truncated
+        || output.status != 0
+    {
         return Ok(DetachedReviewTickOutcome::Inconclusive {
             task_id,
             handoff_operation_id: handoff_op,
             reason: if output.timed_out {
                 "review_timeout".to_owned()
-            } else if output.cancelled {
+            } else if post_run_cancelled || output.cancelled {
                 "review_cancelled".to_owned()
             } else if output.truncated {
                 "output_truncated".to_owned()

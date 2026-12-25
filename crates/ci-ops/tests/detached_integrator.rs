@@ -85,10 +85,15 @@ impl IntegratorStateStore for MemStore {
     fn reserve(&mut self, key: &IntegratorKey, _now: u64) -> CiResult<IntegratorReservation> {
         let k = format!("{}:{}", key.task_id, key.handoff_operation_id);
         if let Some((a, act, mc)) = self.completed.get(&k) {
+            let handoff = self
+                .steps
+                .get(&k)
+                .and_then(|s| s.revocation_handoff.clone());
             return Ok(IntegratorReservation::AlreadyCompleted {
                 attempt: *a,
                 action: act.clone(),
                 merge_commit: mc.clone(),
+                revocation_handoff: handoff,
             });
         }
         let next = self.attempts.entry(key.task_id.clone()).or_insert(0);
@@ -1004,18 +1009,22 @@ fn b2_b3_squash_merge_onto_moved_base_requires_broker_confirmation_and_ancestry(
         ],
     );
 
-    // Create feature branch with artifact_head.
+    // Create feature branch with artifact_head and push PR head so verifier can read it.
     git(&work, &["checkout", "-q", "-b", "feat"]);
     fs::write(work.join("feat.txt"), "feature\n").unwrap();
     git(&work, &["add", "."]);
     git(&work, &["commit", "-q", "-m", "feat"]);
     let artifact_head = git(&work, &["rev-parse", "HEAD"]);
+    git(&work, &["push", "-q", "origin", "feat"]);
+    git(&local, &["fetch", "-q", "origin", "feat"]);
 
     // Advance main with an unrelated commit AND squash-merge feat onto moved main.
     git(&work, &["checkout", "-q", "main"]);
+    let pre_merge_base = git(&work, &["rev-parse", "HEAD"]);
     fs::write(work.join("other.txt"), "other PR landed\n").unwrap();
     git(&work, &["add", "."]);
     git(&work, &["commit", "-q", "-m", "other PR"]);
+    let unrelated_main = git(&work, &["rev-parse", "HEAD"]);
     fs::write(work.join("feat.txt"), "feature\n").unwrap();
     git(&work, &["add", "."]);
     git(&work, &["commit", "-q", "-m", "squash feat"]);
@@ -1026,7 +1035,13 @@ fn b2_b3_squash_merge_onto_moved_base_requires_broker_confirmation_and_ancestry(
     // Before fetch, local does not know squash_commit.
     assert!(
         verifier
-            .verify_landing_with_broker(&artifact_head, &squash_commit, "origin/main", None)
+            .verify_landing_with_broker_and_pre_base(
+                &artifact_head,
+                &squash_commit,
+                "origin/main",
+                None,
+                Some(&pre_merge_base),
+            )
             .is_err()
     );
 
@@ -1034,18 +1049,68 @@ fn b2_b3_squash_merge_onto_moved_base_requires_broker_confirmation_and_ancestry(
     verifier.fetch_base("origin/main").unwrap();
     assert!(
         verifier
-            .verify_landing_with_broker(&artifact_head, &squash_commit, "origin/main", None)
+            .verify_landing_with_broker_and_pre_base(
+                &artifact_head,
+                &squash_commit,
+                "origin/main",
+                None,
+                Some(&pre_merge_base),
+            )
             .is_err()
     );
 
-    // WITH broker confirmation matching exact head & merge commit, succeeds!
+    // R3: Forged OLD base commit must be refused even when broker vouches for it!
+    let forged_old = MergeBrokerStatus {
+        merged: true,
+        head_sha: artifact_head.clone(),
+        merge_commit: Some(pre_merge_base.clone()),
+    };
+    assert!(
+        verifier
+            .verify_landing_with_broker_and_pre_base(
+                &artifact_head,
+                &pre_merge_base,
+                "origin/main",
+                Some(&forged_old),
+                Some(&pre_merge_base),
+            )
+            .is_err(),
+        "R3: forged pre-merge base commit MUST be rejected"
+    );
+
+    // R3: Unrelated NEW commit on main (wrong patch-id) must be refused even when broker vouches!
+    let forged_unrelated = MergeBrokerStatus {
+        merged: true,
+        head_sha: artifact_head.clone(),
+        merge_commit: Some(unrelated_main.clone()),
+    };
+    assert!(
+        verifier
+            .verify_landing_with_broker_and_pre_base(
+                &artifact_head,
+                &unrelated_main,
+                "origin/main",
+                Some(&forged_unrelated),
+                Some(&pre_merge_base),
+            )
+            .is_err(),
+        "R3: unrelated main commit with mismatched patch-id MUST be rejected"
+    );
+
+    // R3: Genuine squash merge onto moved main (new commit + broker + identical patch-id) succeeds!
     let status = MergeBrokerStatus {
         merged: true,
         head_sha: artifact_head.clone(),
         merge_commit: Some(squash_commit.clone()),
     };
     let rel = verifier
-        .verify_landing_with_broker(&artifact_head, &squash_commit, "origin/main", Some(&status))
+        .verify_landing_with_broker_and_pre_base(
+            &artifact_head,
+            &squash_commit,
+            "origin/main",
+            Some(&status),
+            Some(&pre_merge_base),
+        )
         .unwrap();
     assert_eq!(rel, "verified squash merge");
 
@@ -1057,7 +1122,13 @@ fn b2_b3_squash_merge_onto_moved_base_requires_broker_confirmation_and_ancestry(
     };
     assert!(
         verifier
-            .verify_landing_with_broker(&artifact_head, &squash_commit, "origin/main", Some(&bad))
+            .verify_landing_with_broker_and_pre_base(
+                &artifact_head,
+                &squash_commit,
+                "origin/main",
+                Some(&bad),
+                Some(&pre_merge_base),
+            )
             .is_err()
     );
 }
@@ -1407,7 +1478,10 @@ fn b7_dependents_check_and_s1_s2_closeout_before_ontology_and_s3_cancel() {
                 !ontology_published,
                 "S1: waiting must not report ontology_published=true"
             );
-            assert_eq!(unlocked_dependents, vec!["t-next"]);
+            assert!(
+                unlocked_dependents.is_empty(),
+                "R14: dependent still blocked by unrelated open task must not appear in unlocked_dependents"
+            );
         }
         other => panic!("unexpected: {other:?}"),
     }
@@ -1530,4 +1604,225 @@ fn b9_cleanup_refuses_uncontained_symlink_wrong_mode_and_unmarked_dirs() {
     fs::write(valid.join("identity.json"), "{}").unwrap();
     assert!(remove_ephemeral_credential_dir(&valid, Some(&cleanup_root), &repo_root).unwrap());
     assert!(!valid.exists());
+
+    // R9: Ancestor of repo_root MUST be rejected as cleanup_root!
+    assert!(
+        remove_ephemeral_credential_dir(&unrelated, Some(tmp.path()), &repo_root).is_err(),
+        "R9: cleanup_root that is an ancestor of repo_root MUST be refused"
+    );
+    assert!(unrelated.exists());
+}
+
+#[test]
+fn r1_r2_r10_non_fatal_ontology_error_pre_merge_status_adoption_and_bare_base_rejected() {
+    use tixology_ci_ops::detached_integrator::MergeBrokerStatus;
+
+    let b_pk = tixology_identity::public_key(&format!("{:064x}", 1u8)).unwrap();
+    let r_sec = format!("{:064x}", 2u8);
+    let r_pk = tixology_identity::public_key(&r_sec).unwrap();
+    let i_pk = tixology_identity::public_key(&format!("{:064x}", 3u8)).unwrap();
+    let head = "a".repeat(40);
+    let merge = "b".repeat(40);
+    let rec = make_record(
+        "tixology",
+        "epiphytic/tixology",
+        817,
+        1,
+        "h-r1",
+        "t-r1",
+        &head,
+        Verdict::Approved,
+    );
+    let env = sign_review_record_deterministic(&r_sec, &rec).unwrap();
+    let mut cfg = default_cfg();
+    let grants = default_grants();
+    let item = CloseoutWorkItem {
+        task_id: "t-r1".into(),
+        handoff_operation_id: "h-r1".into(),
+        project: "tixology".into(),
+        repository: "epiphytic/tixology".into(),
+        pr_number: 817,
+        revision: 1,
+        artifact_head: head.clone(),
+        signed_review_envelope: env,
+        slot_worktree: None,
+        credential_dir: None,
+        release_notes_path: None,
+        release_agent_pubkey: None,
+        reviewer_pubkey: None,
+        retire_binding: None,
+        retire_authorization_operation_id: None,
+    };
+
+    // R10: Bare base_branch ("main") rejected BEFORE reserving or merging.
+    cfg.base_branch = "main".into();
+    let mut store = MemStore::default();
+    let mut server = MockServer {
+        review: json!({
+            "task_id": "t-r1", "handoff_operation_id": "h-r1",
+            "owner": b_pk, "reviewer": r_pk, "revision": 1,
+            "artifact_head": head, "state": "accepted",
+            "protocol": "detached-review-v1", "supported": true,
+        }),
+        receipts: BTreeMap::new(),
+        dependents: vec![],
+        closeout_calls: 0,
+        invalidate_calls: 0,
+        retire_calls: 0,
+        resume_calls: 0,
+    };
+    let mut merger = MockMerger {
+        pr_status: CiStatusReport {
+            head: head.clone(),
+            state: CiCheckState::Passed,
+            required_checks: vec!["ci".into()],
+            failed_checks: vec![],
+        },
+        changed_files: vec![],
+        merge_commit: merge.clone(),
+        fetch_calls: 0,
+        merge_calls: 0,
+    };
+    let mut ont = MockOntology { calls: 0 };
+    let mut cleanup = MockCleanup {
+        revoked: vec![],
+        cleaned: 0,
+    };
+    let err = run_detached_integrator_tick(IntegratorTickParams {
+        config: &cfg,
+        grants: &grants,
+        integrator_pubkey: &i_pk,
+        item: &item,
+        store: &mut store,
+        server: &mut server,
+        merger: &mut merger,
+        ontology: &mut ont,
+        cleanup: &mut cleanup,
+        now_secs: 1000,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: None,
+        trusted_release_agent_pubkey: None,
+        cancelled: None,
+    })
+    .unwrap_err();
+    assert_eq!(err.code, "invalid_config");
+    assert_eq!(merger.merge_calls, 0);
+
+    // R1 + R2: Already-merged status adopted without calling merge; failing ontology
+    // publish happens AFTER handoff+cleanup and does NOT fail the tick!
+    cfg.base_branch = "origin/main".into();
+    struct AlreadyMergedMerger {
+        status: MergeBrokerStatus,
+        merge_calls: usize,
+    }
+    impl IntegratorMergeClient for AlreadyMergedMerger {
+        fn fetch_base(&mut self, _b: &str) -> CiResult<()> {
+            Ok(())
+        }
+        fn inspect_pr_head_and_checks(&self, _pr: u32) -> CiResult<CiStatusReport> {
+            panic!("should not poll checks after adopting merged status");
+        }
+        fn inspect_merge_status(&self, _pr: u32) -> CiResult<Option<MergeBrokerStatus>> {
+            Ok(Some(self.status.clone()))
+        }
+        fn merge_head_conditional(&mut self, _pr: u32, _h: &str, _s: &str) -> CiResult<String> {
+            self.merge_calls += 1;
+            Err(CiOpsError::new("http_error", "HTTP 405 already merged"))
+        }
+        fn verify_merge_on_base(&self, _a: &str, _m: &str, _b: &str) -> CiResult<String> {
+            Ok("verified".into())
+        }
+    }
+    struct FailingOntology;
+    impl IntegratorOntologyClient for FailingOntology {
+        fn publish_post_merge(&mut self, _mc: &str) -> CiResult<Value> {
+            Err(CiOpsError::new("ontology_publish_failed", "main_moved"))
+        }
+    }
+    let mut am_merger = AlreadyMergedMerger {
+        status: MergeBrokerStatus {
+            merged: true,
+            head_sha: head,
+            merge_commit: Some(merge.clone()),
+        },
+        merge_calls: 0,
+    };
+    let mut fail_ont = FailingOntology;
+    let out = run_detached_integrator_tick(IntegratorTickParams {
+        config: &cfg,
+        grants: &grants,
+        integrator_pubkey: &i_pk,
+        item: &item,
+        store: &mut store,
+        server: &mut server,
+        merger: &mut am_merger,
+        ontology: &mut fail_ont,
+        cleanup: &mut cleanup,
+        now_secs: 1010,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: None,
+        trusted_release_agent_pubkey: None,
+        cancelled: None,
+    })
+    .unwrap();
+    assert_eq!(
+        am_merger.merge_calls, 0,
+        "R2: must adopt existing merge without HTTP 405"
+    );
+    match out {
+        IntegratorOutcome::ClosedOut {
+            ontology_published,
+            ontology_publish_error,
+            revocation_handoff,
+            worktree_cleaned,
+            ..
+        } => {
+            assert!(!ontology_published);
+            assert!(
+                ontology_publish_error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("main_moved")),
+                "R1: must surface non-fatal ontology publish error"
+            );
+            assert!(
+                revocation_handoff.is_some(),
+                "R1: handoff must complete despite ontology error"
+            );
+            assert!(
+                worktree_cleaned,
+                "R1: cleanup must complete despite ontology error"
+            );
+        }
+        other => panic!("expected ClosedOut, got {other:?}"),
+    }
+    assert_eq!(cleanup.cleaned, 1);
+
+    // R8: Replayed outcome preserves full RevocationHandoff from ledger!
+    let replay = run_detached_integrator_tick(IntegratorTickParams {
+        config: &cfg,
+        grants: &grants,
+        integrator_pubkey: &i_pk,
+        item: &item,
+        store: &mut store,
+        server: &mut server,
+        merger: &mut am_merger,
+        ontology: &mut fail_ont,
+        cleanup: &mut cleanup,
+        now_secs: 1020,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: None,
+        trusted_release_agent_pubkey: None,
+        cancelled: None,
+    })
+    .unwrap();
+    match replay {
+        IntegratorOutcome::Replayed {
+            revocation_handoff, ..
+        } => {
+            let h = revocation_handoff.expect("R8: replayed must include RevocationHandoff");
+            assert_eq!(h.builder_pubkey, b_pk);
+            assert_eq!(h.closeout_merge_commit.as_deref(), Some(merge.as_str()));
+        }
+        other => panic!("expected Replayed, got {other:?}"),
+    }
 }

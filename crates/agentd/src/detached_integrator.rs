@@ -185,9 +185,21 @@ impl IntegratorAttemptKey {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoredRevocationHandoff {
+    pub builder_pubkey: String,
+    pub task_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closeout_merge_commit: Option<String>,
+    pub handoff_operation_id: String,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct StepCheckpoints {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_merge_base_tip: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_commit: Option<String>,
     #[serde(default)]
@@ -206,6 +218,8 @@ pub struct StepCheckpoints {
     pub revocation_requested: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revocation_handoff_operation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocation_handoff: Option<StoredRevocationHandoff>,
     #[serde(default)]
     pub revocation_recorded: bool,
     #[serde(default)]
@@ -220,6 +234,8 @@ pub struct RecordedIntegratorOutcome {
     pub action: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocation_handoff: Option<StoredRevocationHandoff>,
     pub summary: String,
 }
 
@@ -291,6 +307,8 @@ pub struct IntegratorLedgerSummary {
     pub in_flight: usize,
     pub completed: usize,
     pub failed: usize,
+    #[serde(default)]
+    pub revocation_handoffs: Vec<StoredRevocationHandoff>,
 }
 
 /// Durable, single-host, crash-safe retry and step-checkpoint ledger for the
@@ -637,16 +655,37 @@ impl IntegratorLedger {
         })
     }
 
+    pub fn checkpoints_for(&self, key: &IntegratorAttemptKey) -> Result<Option<StepCheckpoints>> {
+        key.validate()?;
+        let digest = key.digest();
+        self.with_lock(|state| {
+            Ok((
+                state.records.get(&digest).map(|r| r.checkpoints.clone()),
+                false,
+            ))
+        })
+    }
+
     pub fn summary(&self) -> Result<IntegratorLedgerSummary> {
         self.with_lock(|state| {
             let mut in_flight = 0usize;
             let mut completed = 0usize;
             let mut failed = 0usize;
+            let mut revocation_handoffs = Vec::new();
             for record in state.records.values() {
                 match record.state {
                     AttemptState::InFlight => in_flight += 1,
                     AttemptState::Completed => completed += 1,
                     AttemptState::Failed => failed += 1,
+                }
+                if let Some(ref h) = record.checkpoints.revocation_handoff {
+                    revocation_handoffs.push(h.clone());
+                } else if let Some(h) = record
+                    .outcome
+                    .as_ref()
+                    .and_then(|o| o.revocation_handoff.as_ref())
+                {
+                    revocation_handoffs.push(h.clone());
                 }
             }
             Ok((
@@ -658,6 +697,7 @@ impl IntegratorLedger {
                     in_flight,
                     completed,
                     failed,
+                    revocation_handoffs,
                 },
                 false,
             ))

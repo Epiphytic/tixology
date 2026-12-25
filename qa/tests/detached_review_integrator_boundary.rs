@@ -228,9 +228,35 @@ fn aaf03_detached_integrator_full_server_lifecycle_and_separation() {
         closed
     );
 
-    // Verify task is completed and dependent successor is no longer blocked.
+    // Verify task is completed and dependent successor is no longer blocked via
+    // both `POST /graph/dependencies` and task status `dependency_blocked` (R11).
+    let deps = p.check(
+        4,
+        "POST",
+        "/graph/dependencies",
+        Some(json!({
+            "task": "aaf03-task",
+            "direction": "downstream",
+            "depth": 1,
+            "limit": 100,
+            "include_completed": true,
+        })),
+        200,
+    );
+    let rows = deps["rows"].as_array().expect("rows array");
+    let edge = rows
+        .iter()
+        .find(|r| {
+            r["kind"] == "depends_on"
+                && r["producer"]["id"] == "aaf03-task"
+                && r["consumer"]["id"] == "aaf03-next"
+        })
+        .expect("downstream depends_on edge must be present");
+    assert_eq!(edge["blocking"], false);
+
     let t_status = p.check(4, "GET", "/tasks/aaf03-task/status", None, 200);
     assert_eq!(t_status["status"], "completed");
     let next_status = p.check(4, "GET", "/tasks/aaf03-next/status", None, 200);
     assert_ne!(next_status["status"], "blocked");
+    assert_eq!(next_status["dependency_blocked"], false);
 }

@@ -243,6 +243,8 @@ pub fn verify_three_party_separation(
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntegratorStepState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pre_merge_base_tip: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_commit: Option<String>,
     #[serde(default)]
     pub merge_recorded: bool,
@@ -260,6 +262,8 @@ pub struct IntegratorStepState {
     pub revocation_requested: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revocation_handoff_operation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revocation_handoff: Option<RevocationHandoff>,
     #[serde(default)]
     pub revocation_recorded: bool,
     #[serde(default)]
@@ -306,6 +310,7 @@ pub enum IntegratorReservation {
         attempt: u32,
         action: String,
         merge_commit: Option<String>,
+        revocation_handoff: Option<RevocationHandoff>,
     },
     InFlight {
         attempt: u32,
@@ -333,6 +338,17 @@ pub trait IntegratorStateStore {
         summary: &str,
         now_secs: u64,
     ) -> CiResult<()>;
+    fn complete_with_handoff(
+        &mut self,
+        key: &IntegratorKey,
+        action: &str,
+        merge_commit: Option<String>,
+        _revocation_handoff: Option<RevocationHandoff>,
+        summary: &str,
+        now_secs: u64,
+    ) -> CiResult<()> {
+        self.complete(key, action, merge_commit, summary, now_secs)
+    }
     fn record_failure(&mut self, key: &IntegratorKey, code: &str, now_secs: u64) -> CiResult<()>;
 }
 
@@ -352,6 +368,9 @@ pub trait IntegratorServerClient {
 pub trait IntegratorMergeClient {
     fn fetch_base(&mut self, _base_branch: &str) -> CiResult<()> {
         Ok(())
+    }
+    fn resolve_base_tip(&self, _base_branch: &str) -> CiResult<Option<String>> {
+        Ok(None)
     }
     fn inspect_pr_head_and_checks(&self, pr_number: u32) -> CiResult<CiStatusReport>;
     fn inspect_pr_changed_files(&self, _pr_number: u32) -> CiResult<Vec<String>> {
@@ -390,6 +409,7 @@ pub trait IntegratorMergeClient {
         merge_commit: &str,
         base_branch: &str,
         _broker: Option<&MergeBrokerStatus>,
+        _pre_merge_base_tip: Option<&str>,
     ) -> CiResult<String> {
         self.verify_merge_on_base(artifact_head, merge_commit, base_branch)
     }
@@ -422,10 +442,40 @@ pub struct LocalReadOnlyGitVerifier {
     pub repo_path: PathBuf,
 }
 
+/// Validate that `base_branch` carries an explicit remote prefix (e.g. `origin/main`
+/// or `refs/remotes/origin/main`), rejecting bare branch names like `"main"` before merge (`R10`).
+pub fn validate_remote_base_branch(base_branch: &str) -> CiResult<(&str, &str)> {
+    if !is_valid_git_ref(base_branch) {
+        return Err(CiOpsError::new(
+            "invalid_config",
+            "base_branch must be a safe git ref",
+        ));
+    }
+    let pair = if let Some(rest) = base_branch.strip_prefix("refs/remotes/") {
+        rest.split_once('/')
+    } else {
+        base_branch.split_once('/')
+    };
+    let Some((remote, branch)) = pair else {
+        return Err(CiOpsError::new(
+            "invalid_config",
+            "base_branch must include an explicit remote prefix (e.g. 'origin/main')",
+        ));
+    };
+    if remote.is_empty() || branch.is_empty() {
+        return Err(CiOpsError::new(
+            "invalid_config",
+            "base_branch remote and branch segments must be non-empty",
+        ));
+    }
+    Ok((remote, branch))
+}
+
 impl LocalReadOnlyGitVerifier {
-    fn git(&self, args: &[&str]) -> CiResult<String> {
+    fn git_raw(&self, args: &[&str], stdin: Option<&[u8]>, max_bytes: usize) -> CiResult<Vec<u8>> {
         let mut env = BTreeMap::new();
-        for key in ["PATH", "HOME", "USER", "LANG"] {
+        // R12: preserve SSH_AUTH_SOCK so agent-only SSH fetches succeed.
+        for key in ["PATH", "HOME", "USER", "LANG", "SSH_AUTH_SOCK"] {
             if let Ok(v) = std::env::var(key) {
                 env.insert(key.to_owned(), v);
             }
@@ -438,10 +488,10 @@ impl LocalReadOnlyGitVerifier {
             cwd: Some(&self.repo_path),
             env: Some(&env),
             clear_env: true,
-            stdin: None,
+            stdin,
             timeout: Duration::from_secs(30),
             cancel_grace: Duration::ZERO,
-            max_output_bytes: 64 * 1024,
+            max_output_bytes: max_bytes,
         };
         let out = run_with_deadline("git", &owned, &opts, None)?;
         if out.timed_out || out.cancelled || out.status != 0 {
@@ -450,28 +500,57 @@ impl LocalReadOnlyGitVerifier {
                 format!("git {} failed during landing verification", args.join(" ")),
             ));
         }
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        Ok(out.stdout)
+    }
+
+    fn git(&self, args: &[&str]) -> CiResult<String> {
+        let bytes = self.git_raw(args, None, 64 * 1024)?;
+        Ok(String::from_utf8_lossy(&bytes).trim().to_owned())
+    }
+
+    fn patch_id_for_range(&self, from_ref: &str, to_ref: &str) -> CiResult<String> {
+        let range = format!("{from_ref}..{to_ref}");
+        let diff = self.git_raw(
+            &["diff", "--binary", "--no-ext-diff", "--no-color", &range],
+            None,
+            16 * 1024 * 1024,
+        )?;
+        if diff.is_empty() {
+            return Err(CiOpsError::new(
+                "landing_verification_failed",
+                "empty diff cannot establish patch-id equivalence",
+            ));
+        }
+        let out = self.git_raw(&["patch-id", "--stable"], Some(&diff), 64 * 1024)?;
+        let line = String::from_utf8_lossy(&out);
+        let id = line
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_owned();
+        if !is_sha1_hex(&id) {
+            return Err(CiOpsError::new(
+                "landing_verification_failed",
+                "git patch-id --stable did not produce a valid digest",
+            ));
+        }
+        Ok(id)
+    }
+
+    pub fn resolve_base_tip(&self, base_branch: &str) -> CiResult<String> {
+        self.git(&[
+            "rev-parse",
+            "--verify",
+            &format!("{base_branch}^{{commit}}"),
+        ])
     }
 
     pub fn fetch_base(&self, base_branch: &str) -> CiResult<()> {
         if is_sha1_hex(base_branch) {
             return Ok(());
         }
-        if !is_valid_git_ref(base_branch) {
-            return Err(CiOpsError::new(
-                "invalid_config",
-                "base_branch must be a safe git ref",
-            ));
-        }
-        let (remote, branch) = if let Some(rest) = base_branch.strip_prefix("refs/remotes/") {
-            rest.split_once('/').ok_or_else(|| {
-                CiOpsError::new("invalid_config", "invalid refs/remotes/ base_branch")
-            })?
-        } else if let Some((r, b)) = base_branch.split_once('/') {
-            (r, b)
-        } else {
-            return Ok(());
-        };
+        let (remote, branch) = validate_remote_base_branch(base_branch)?;
         let refspec = format!("refs/heads/{branch}:refs/remotes/{remote}/{branch}");
         self.git(&["fetch", "--no-tags", "--", remote, &refspec])?;
         Ok(())
@@ -483,7 +562,13 @@ impl LocalReadOnlyGitVerifier {
         merge_commit: &str,
         base_branch: &str,
     ) -> CiResult<String> {
-        self.verify_landing_with_broker(artifact_head, merge_commit, base_branch, None)
+        self.verify_landing_with_broker_and_pre_base(
+            artifact_head,
+            merge_commit,
+            base_branch,
+            None,
+            None,
+        )
     }
 
     pub fn verify_landing_with_broker(
@@ -493,17 +578,30 @@ impl LocalReadOnlyGitVerifier {
         base_branch: &str,
         broker: Option<&MergeBrokerStatus>,
     ) -> CiResult<String> {
+        self.verify_landing_with_broker_and_pre_base(
+            artifact_head,
+            merge_commit,
+            base_branch,
+            broker,
+            None,
+        )
+    }
+
+    pub fn verify_landing_with_broker_and_pre_base(
+        &self,
+        artifact_head: &str,
+        merge_commit: &str,
+        base_branch: &str,
+        broker: Option<&MergeBrokerStatus>,
+        pre_merge_base_tip: Option<&str>,
+    ) -> CiResult<String> {
         if !is_sha1_hex(artifact_head) || !is_sha1_hex(merge_commit) {
             return Err(CiOpsError::new(
                 "invalid_commit",
                 "artifact_head and merge_commit must be full 40-hex SHAs",
             ));
         }
-        let base_tip = self.git(&[
-            "rev-parse",
-            "--verify",
-            &format!("{base_branch}^{{commit}}"),
-        ])?;
+        let base_tip = self.resolve_base_tip(base_branch)?;
         let merge_obj = self.git(&[
             "rev-parse",
             "--verify",
@@ -525,8 +623,7 @@ impl LocalReadOnlyGitVerifier {
                 "merge_commit is not contained in base_branch",
             ));
         }
-        // artifact_head must match merge_commit by exact tree equality (squash merge),
-        // ancestry (merge/fast-forward), OR verified broker confirmation for squash onto moved base (B3).
+        // Exact tree equality (squash merge onto unmoved base) or ancestry (merge/FF).
         let art_tree_res = self.git(&[
             "rev-parse",
             "--verify",
@@ -545,16 +642,54 @@ impl LocalReadOnlyGitVerifier {
         {
             return Ok("ancestor".to_owned());
         }
+        // R3: For a squash merge onto a moved base, require ALL THREE:
+        //  1. Broker confirmation matching exact head_sha and merge_commit.
+        //  2. `merge_commit` is strictly NEW relative to `pre_merge_base_tip`
+        //     (rejects forged old base commits).
+        //  3. Stable Git `patch-id` equivalence between the artifact diff
+        //     (`merge-base(pre_merge_base_tip, artifact_head)..artifact_head`) and
+        //     the landed commit (`merge_commit^1..merge_commit`).
         if let Some(status) = broker
             && status.merged
             && status.head_sha == artifact_head
             && status.merge_commit.as_deref() == Some(merge_commit)
         {
+            let pre_base = pre_merge_base_tip.ok_or_else(|| {
+                CiOpsError::new(
+                    "landing_verification_failed",
+                    "squash-merge verification onto moved base requires pre_merge_base_tip",
+                )
+            })?;
+            if !is_sha1_hex(pre_base) {
+                return Err(CiOpsError::new(
+                    "landing_verification_failed",
+                    "pre_merge_base_tip must be a full 40-hex commit SHA",
+                ));
+            }
+            if self
+                .git(&["merge-base", "--is-ancestor", merge_commit, pre_base])
+                .is_ok()
+            {
+                return Err(CiOpsError::new(
+                    "landing_verification_failed",
+                    "merge_commit was already an ancestor of pre-merge base (forged/stale commit)",
+                ));
+            }
+            let art_base = self.git(&["merge-base", pre_base, artifact_head])?;
+            let art_patch = self.patch_id_for_range(&art_base, artifact_head)?;
+            let mrg_parent = format!("{merge_commit}^1");
+            let mrg_patch = self.patch_id_for_range(&mrg_parent, merge_commit)?;
+            if art_patch != mrg_patch {
+                return Err(CiOpsError::new(
+                    "landing_verification_failed",
+                    "landed commit patch-id does not match reviewed artifact patch-id",
+                ));
+            }
             return Ok("verified squash merge".to_owned());
         }
         Err(CiOpsError::new(
             "landing_verification_failed",
-            "artifact_head is neither an ancestor of, tree-identical to, nor broker-confirmed squash merge at merge_commit",
+            "artifact_head is neither an ancestor of, tree-identical to, nor patch-id-verified squash merge at merge_commit",
         ))
     }
 }
@@ -563,36 +698,14 @@ pub type RevokeFn = Box<dyn FnMut(&str) -> CiResult<Value>>;
 
 const SLOT_MARKER_FILES: &[&str] = &["identity.json", "receipt.json", ".tix-slot-marker"];
 
-/// Strictly validate and remove an ephemeral slot credential directory (`B9`).
-/// Requires an explicit `cleanup_root` (not `/`, not `repo_root`, not `$HOME`),
-/// rejects symlinks, verifies current-user ownership and `0700` mode, enforces
-/// strict canonical containment inside `cleanup_root`, and requires a known slot
-/// marker file directly inside the directory before calling `remove_dir_all`.
-pub fn remove_ephemeral_credential_dir(
-    cd: &Path,
-    cleanup_root: Option<&Path>,
-    repo_root: &Path,
-) -> CiResult<bool> {
-    let cd_meta = match fs::symlink_metadata(cd) {
-        Ok(m) => m,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(_) => {
-            return Err(CiOpsError::new(
-                "cleanup_refused",
-                "cannot inspect credential_dir metadata",
-            ));
-        }
-    };
-    if cd_meta.file_type().is_symlink() || !cd_meta.is_dir() {
-        return Err(CiOpsError::new(
-            "cleanup_refused",
-            "credential_dir must be a real directory, not a symlink",
-        ));
-    }
+/// Validate an explicit `cleanup_root` (`B9`, `R9`, `R15`):
+/// non-empty, real non-symlink directory, not `/`, and neither equal to nor an
+/// ancestor of `repo_root` or `$HOME`.
+pub fn validate_cleanup_root(cleanup_root: Option<&Path>, repo_root: &Path) -> CiResult<PathBuf> {
     let root = cleanup_root.ok_or_else(|| {
         CiOpsError::new(
             "cleanup_refused",
-            "explicit --cleanup-root is required before removing credential_dir",
+            "explicit --cleanup-root is required before removing slot_worktree or credential_dir",
         )
     })?;
     if root.as_os_str().is_empty() {
@@ -623,32 +736,77 @@ pub fn remove_ephemeral_credential_dir(
         ));
     }
     if let Ok(repo_canon) = repo_root.canonicalize()
-        && root_canon == repo_canon
+        && (root_canon == repo_canon || repo_canon.starts_with(&root_canon))
     {
         return Err(CiOpsError::new(
             "cleanup_refused",
-            "cleanup_root must not equal repo_root",
+            "cleanup_root must not equal or be an ancestor of repo_root",
         ));
     }
     if let Ok(home_str) = std::env::var("HOME")
         && !home_str.is_empty()
         && let Ok(home_canon) = PathBuf::from(home_str).canonicalize()
-        && root_canon == home_canon
+        && (root_canon == home_canon || home_canon.starts_with(&root_canon))
     {
         return Err(CiOpsError::new(
             "cleanup_refused",
-            "cleanup_root must not equal $HOME",
+            "cleanup_root must not equal or be an ancestor of $HOME",
         ));
     }
-    let cd_canon = cd
-        .canonicalize()
-        .map_err(|_| CiOpsError::new("cleanup_refused", "cannot canonicalize credential_dir"))?;
-    if cd_canon == root_canon || !cd_canon.starts_with(&root_canon) {
+    Ok(root_canon)
+}
+
+fn validate_contained_target(
+    target: &Path,
+    cleanup_root: Option<&Path>,
+    repo_root: &Path,
+    label: &str,
+) -> CiResult<Option<(PathBuf, fs::Metadata)>> {
+    let meta = match fs::symlink_metadata(target) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => {
+            return Err(CiOpsError::new(
+                "cleanup_refused",
+                format!("cannot inspect {label} metadata"),
+            ));
+        }
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
         return Err(CiOpsError::new(
             "cleanup_refused",
-            "credential_dir must be strictly contained inside cleanup_root",
+            format!("{label} must be a real directory, not a symlink"),
         ));
     }
+    let root_canon = validate_cleanup_root(cleanup_root, repo_root)?;
+    let canon = target
+        .canonicalize()
+        .map_err(|_| CiOpsError::new("cleanup_refused", format!("cannot canonicalize {label}")))?;
+    if canon == root_canon || !canon.starts_with(&root_canon) {
+        return Err(CiOpsError::new(
+            "cleanup_refused",
+            format!("{label} must be strictly contained inside cleanup_root"),
+        ));
+    }
+    Ok(Some((canon, meta)))
+}
+
+/// Strictly validate and remove an ephemeral slot credential directory (`B9`, `R9`).
+/// Requires an explicit `cleanup_root` (not `/`, not equal to or an ancestor of
+/// `repo_root` or `$HOME`), rejects symlinks, verifies current-user ownership and
+/// `0700` mode, enforces strict canonical containment inside `cleanup_root`, and
+/// requires a known slot marker file directly inside the directory before calling
+/// `remove_dir_all`.
+pub fn remove_ephemeral_credential_dir(
+    cd: &Path,
+    cleanup_root: Option<&Path>,
+    repo_root: &Path,
+) -> CiResult<bool> {
+    let Some((cd_canon, cd_meta)) =
+        validate_contained_target(cd, cleanup_root, repo_root, "credential_dir")?
+    else {
+        return Ok(false);
+    };
     #[cfg(unix)]
     {
         let current_uid = unsafe { libc::geteuid() };
@@ -710,7 +868,12 @@ impl IntegratorCleanupClient for LocalSlotCleanupClient {
         let mut notes = Vec::new();
 
         if let Some(wt) = slot_worktree
-            && wt.exists()
+            && let Some((wt_canon, _wt_meta)) = validate_contained_target(
+                wt,
+                self.cleanup_root.as_deref(),
+                &self.repo_root,
+                "slot_worktree",
+            )?
         {
             let mut env = BTreeMap::new();
             for key in ["PATH", "HOME", "USER", "LANG"] {
@@ -724,7 +887,7 @@ impl IntegratorCleanupClient for LocalSlotCleanupClient {
                 "--untracked-files=all".to_owned(),
             ];
             let status_opts = ProcessOptions {
-                cwd: Some(wt),
+                cwd: Some(&wt_canon),
                 env: Some(&env),
                 clear_env: true,
                 stdin: None,
@@ -742,7 +905,7 @@ impl IntegratorCleanupClient for LocalSlotCleanupClient {
             let rm_args = vec![
                 "worktree".to_owned(),
                 "remove".to_owned(),
-                wt.to_string_lossy().into_owned(),
+                wt_canon.to_string_lossy().into_owned(),
             ];
             let rm_opts = ProcessOptions {
                 cwd: Some(&self.repo_root),
@@ -814,6 +977,8 @@ pub enum IntegratorOutcome {
         attempt: u32,
         previous_action: String,
         merge_commit: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revocation_handoff: Option<RevocationHandoff>,
     },
     ClosedOut {
         task_id: String,
@@ -823,6 +988,8 @@ pub enum IntegratorOutcome {
         merge_commit: String,
         landing_relation: String,
         ontology_published: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ontology_publish_error: Option<String>,
         unlocked_dependents: Vec<String>,
         builder_revoked: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -856,6 +1023,8 @@ pub enum IntegratorOutcome {
         pr_number: u32,
         merge_commit: String,
         ontology_published: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ontology_publish_error: Option<String>,
     },
     BlockedOnCi {
         pr_number: u32,
@@ -1023,11 +1192,13 @@ fn verify_dependents_unlocked(
     task_id: &str,
 ) -> CiResult<Vec<String>> {
     let rows = server.inspect_dependents(task_id)?;
-    let mut unlocked = Vec::new();
+    let mut blocked_by_other = std::collections::BTreeSet::new();
+    let mut candidates = std::collections::BTreeSet::new();
     for row in rows {
-        // Real `POST /graph/dependencies` row schema (`B7`):
-        // only flag unlock failure when a `depends_on` edge whose `producer.id == task_id`
-        // remains `blocking == true` (ignoring dependents blocked by unrelated open tasks).
+        // Real `POST /graph/dependencies` row schema (`B7`, `R14`):
+        // - Fail closeout ONLY when a `depends_on` edge whose `producer.id == task_id`
+        //   remains `blocking == true`.
+        // - Exclude consumers still blocked by ANY other open row from `unlocked_dependents`.
         if let Some(kind) = row.get("kind").and_then(Value::as_str) {
             if kind != "depends_on" {
                 continue;
@@ -1037,9 +1208,6 @@ fn verify_dependents_unlocked(
                 .and_then(|p| p.get("id"))
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            if producer_id != task_id {
-                continue;
-            }
             let consumer_id = row
                 .get("consumer")
                 .and_then(|c| c.get("id"))
@@ -1049,19 +1217,23 @@ fn verify_dependents_unlocked(
             if consumer_id.is_empty() {
                 continue;
             }
-            if row
+            let is_blocking = row
                 .get("blocking")
                 .and_then(Value::as_bool)
-                .unwrap_or(false)
-            {
-                return Err(CiOpsError::new(
-                    "downstream_still_blocked",
-                    format!(
-                        "dependent ticket '{consumer_id}' remains blocked by completed task '{task_id}'"
-                    ),
-                ));
+                .unwrap_or(false);
+            if producer_id == task_id {
+                if is_blocking {
+                    return Err(CiOpsError::new(
+                        "downstream_still_blocked",
+                        format!(
+                            "dependent ticket '{consumer_id}' remains blocked by completed task '{task_id}'"
+                        ),
+                    ));
+                }
+                candidates.insert(consumer_id);
+            } else if is_blocking {
+                blocked_by_other.insert(consumer_id);
             }
-            unlocked.push(consumer_id);
         } else {
             return Err(CiOpsError::new(
                 "invalid_graph_response",
@@ -1069,7 +1241,10 @@ fn verify_dependents_unlocked(
             ));
         }
     }
-    Ok(unlocked)
+    Ok(candidates
+        .into_iter()
+        .filter(|id| !blocked_by_other.contains(id))
+        .collect())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1099,31 +1274,35 @@ fn handle_builder_revocation(
         }
         return Ok((revoked, None));
     }
-    // B1 Option A: keep strict issuer custody; record durable revocation_requested
-    // checkpoint and emit structured RevocationHandoff for AAF-05 original issuer.
-    let handoff_id = steps
-        .revocation_handoff_operation_id
-        .clone()
-        .unwrap_or_else(|| {
-            format!(
-                "rev-hnd-{}",
-                &sha256_hex(format!("{task_id}:{handoff_op}:{owner_hex}").as_bytes())[..24]
-            )
-        });
-    if !steps.revocation_requested || steps.revocation_handoff_operation_id.is_none() {
-        steps.revocation_requested = true;
-        steps.revocation_handoff_operation_id = Some(handoff_id.clone());
-        store.save_steps(key, steps, now_secs)?;
-    }
-    Ok((
-        false,
-        Some(RevocationHandoff {
+    // B1 Option A / R8: keep strict issuer custody; persist durable revocation_requested
+    // checkpoint WITH full RevocationHandoff payload for AAF-05 original issuer.
+    let handoff = steps.revocation_handoff.clone().unwrap_or_else(|| {
+        let handoff_id = steps
+            .revocation_handoff_operation_id
+            .clone()
+            .unwrap_or_else(|| {
+                format!(
+                    "rev-hnd-{}",
+                    &sha256_hex(format!("{task_id}:{handoff_op}:{owner_hex}").as_bytes())[..24]
+                )
+            });
+        RevocationHandoff {
             builder_pubkey: owner_hex.to_owned(),
             task_id: task_id.to_owned(),
             closeout_merge_commit: merge_commit.map(str::to_owned),
             handoff_operation_id: handoff_id,
-        }),
-    ))
+        }
+    });
+    if !steps.revocation_requested
+        || steps.revocation_handoff_operation_id.is_none()
+        || steps.revocation_handoff.is_none()
+    {
+        steps.revocation_requested = true;
+        steps.revocation_handoff_operation_id = Some(handoff.handoff_operation_id.clone());
+        steps.revocation_handoff = Some(handoff.clone());
+        store.save_steps(key, steps, now_secs)?;
+    }
+    Ok((false, Some(handoff)))
 }
 
 fn check_ontology_published(ont_val: &Value) -> bool {
@@ -1149,6 +1328,10 @@ pub fn run_detached_integrator_tick(
             "invalid_commit",
             "artifact_head must be a full 40-hex commit SHA",
         ));
+    }
+    // R10: Reject bare base_branch values (e.g. "main") without a remote prefix BEFORE merging.
+    if !is_sha1_hex(&params.config.base_branch) {
+        let _ = validate_remote_base_branch(&params.config.base_branch)?;
     }
 
     let key = IntegratorKey {
@@ -1220,11 +1403,13 @@ pub fn run_detached_integrator_tick(
                 attempt,
                 action,
                 merge_commit,
+                revocation_handoff,
             } => {
                 return Ok(IntegratorOutcome::Replayed {
                     attempt,
                     previous_action: action,
                     merge_commit,
+                    revocation_handoff,
                 });
             }
             IntegratorReservation::InFlight { attempt } => {
@@ -1287,52 +1472,90 @@ pub fn run_detached_integrator_tick(
                     existing,
                     &params.config.base_branch,
                     broker_status.as_ref(),
+                    steps.pre_merge_base_tip.as_deref(),
                 )?;
                 existing.clone()
             } else {
                 params.merger.fetch_base(&params.config.base_branch)?;
-                let pr_status = params.merger.inspect_pr_head_and_checks(item.pr_number)?;
-                if pr_status.head != item.artifact_head {
-                    return Err(CiOpsError::new(
-                        "stale_pr_head",
-                        "release-notes PR head does not match reviewed artifact_head",
-                    ));
-                }
-                if pr_status.required_checks.is_empty() || pr_status.state != CiCheckState::Passed {
-                    let _ = params.store.release_in_flight(&key, params.now_secs);
-                    released = true;
-                    return Ok(IntegratorOutcome::BlockedOnCi {
-                        pr_number: item.pr_number,
-                        head: pr_status.head,
-                        state: pr_status.state,
-                        failed_checks: pr_status.failed_checks,
-                    });
-                }
-                check_cancelled(&mut params.cancelled, "release-notes merge")?;
-                let (merged, broker_status) = params.merger.merge_head_conditional_with_status(
-                    item.pr_number,
-                    &item.artifact_head,
-                    &params.config.merge_strategy,
-                )?;
-                steps.merged_commit = Some(merged.clone());
-                steps.merge_recorded = true;
-                params.store.save_steps(&key, &steps, params.now_secs)?;
-                params.merger.fetch_base(&params.config.base_branch)?;
-                let _ = params.merger.verify_merge_on_base_with_broker(
-                    &item.artifact_head,
-                    &merged,
-                    &params.config.base_branch,
-                    broker_status.as_ref(),
-                )?;
-                merged
-            };
-            let mut ont_published = steps.ontology_published;
-            if params.config.publish_ontology_on_merge && !ont_published {
-                let ont_val = params.ontology.publish_post_merge(&merge_commit)?;
-                if check_ontology_published(&ont_val) {
-                    ont_published = true;
-                    steps.ontology_published = true;
+                if steps.pre_merge_base_tip.is_none()
+                    && let Some(tip) = params.merger.resolve_base_tip(&params.config.base_branch)?
+                {
+                    steps.pre_merge_base_tip = Some(tip);
                     params.store.save_steps(&key, &steps, params.now_secs)?;
+                }
+                // R2: Check merge status BEFORE calling merge so a lost response never resends HTTP 405.
+                if let Some(existing_status) = params.merger.inspect_merge_status(item.pr_number)?
+                    && existing_status.merged
+                    && existing_status.head_sha == item.artifact_head
+                    && let Some(ref mc) = existing_status.merge_commit
+                {
+                    steps.merged_commit = Some(mc.clone());
+                    steps.merge_recorded = true;
+                    params.store.save_steps(&key, &steps, params.now_secs)?;
+                    let _ = params.merger.verify_merge_on_base_with_broker(
+                        &item.artifact_head,
+                        mc,
+                        &params.config.base_branch,
+                        Some(&existing_status),
+                        steps.pre_merge_base_tip.as_deref(),
+                    )?;
+                    mc.clone()
+                } else {
+                    let pr_status = params.merger.inspect_pr_head_and_checks(item.pr_number)?;
+                    if pr_status.head != item.artifact_head {
+                        return Err(CiOpsError::new(
+                            "stale_pr_head",
+                            "release-notes PR head does not match reviewed artifact_head",
+                        ));
+                    }
+                    if pr_status.required_checks.is_empty()
+                        || pr_status.state != CiCheckState::Passed
+                    {
+                        let _ = params.store.release_in_flight(&key, params.now_secs);
+                        released = true;
+                        return Ok(IntegratorOutcome::BlockedOnCi {
+                            pr_number: item.pr_number,
+                            head: pr_status.head,
+                            state: pr_status.state,
+                            failed_checks: pr_status.failed_checks,
+                        });
+                    }
+                    check_cancelled(&mut params.cancelled, "release-notes merge")?;
+                    let (merged, broker_status) =
+                        params.merger.merge_head_conditional_with_status(
+                            item.pr_number,
+                            &item.artifact_head,
+                            &params.config.merge_strategy,
+                        )?;
+                    steps.merged_commit = Some(merged.clone());
+                    steps.merge_recorded = true;
+                    params.store.save_steps(&key, &steps, params.now_secs)?;
+                    params.merger.fetch_base(&params.config.base_branch)?;
+                    let _ = params.merger.verify_merge_on_base_with_broker(
+                        &item.artifact_head,
+                        &merged,
+                        &params.config.base_branch,
+                        broker_status.as_ref(),
+                        steps.pre_merge_base_tip.as_deref(),
+                    )?;
+                    merged
+                }
+            };
+            // R1: Ontology publish errors on release-notes flow are recorded non-fatally.
+            let mut ont_published = steps.ontology_published;
+            let mut ont_error: Option<String> = None;
+            if params.config.publish_ontology_on_merge && !ont_published {
+                match params.ontology.publish_post_merge(&merge_commit) {
+                    Ok(ont_val) => {
+                        if check_ontology_published(&ont_val) {
+                            ont_published = true;
+                            steps.ontology_published = true;
+                            params.store.save_steps(&key, &steps, params.now_secs)?;
+                        }
+                    }
+                    Err(err) => {
+                        ont_error = Some(err.to_string());
+                    }
                 }
             }
             params.store.complete(
@@ -1346,6 +1569,7 @@ pub fn run_detached_integrator_tick(
                 pr_number: item.pr_number,
                 merge_commit,
                 ontology_published: ont_published,
+                ontology_publish_error: ont_error,
             })
         })();
         if let Err(ref err) = res
@@ -1363,11 +1587,13 @@ pub fn run_detached_integrator_tick(
             attempt,
             action,
             merge_commit,
+            revocation_handoff,
         } => {
             return Ok(IntegratorOutcome::Replayed {
                 attempt,
                 previous_action: action,
                 merge_commit,
+                revocation_handoff,
             });
         }
         IntegratorReservation::InFlight { attempt } => {
@@ -1564,10 +1790,11 @@ pub fn run_detached_integrator_tick(
                 steps.cleanup_recorded = true;
                 params.store.save_steps(&key, &steps, params.now_secs)?;
             }
-            params.store.complete(
+            params.store.complete_with_handoff(
                 &key,
                 "retired",
                 None,
+                revocation_handoff.clone(),
                 "Retired accepted detached handoff",
                 params.now_secs,
             )?;
@@ -1655,7 +1882,7 @@ pub fn run_detached_integrator_tick(
             }
         }
 
-        // Check PR head & required CI status; fetch before merge and before verify_landing (B2, B3).
+        // Check PR head & required CI status; fetch before merge and before verify_landing (B2, B3, R2, R3).
         let (merge_commit, landing_relation) = if let Some(ref existing_merge) = steps.merged_commit
         {
             params.merger.fetch_base(&params.config.base_branch)?;
@@ -1665,6 +1892,7 @@ pub fn run_detached_integrator_tick(
                 existing_merge,
                 &params.config.base_branch,
                 broker_status.as_ref(),
+                steps.pre_merge_base_tip.as_deref(),
             )?;
             if !steps.merge_recorded {
                 steps.merge_recorded = true;
@@ -1673,97 +1901,123 @@ pub fn run_detached_integrator_tick(
             (existing_merge.clone(), rel)
         } else {
             params.merger.fetch_base(&params.config.base_branch)?;
-            let pr_status = params.merger.inspect_pr_head_and_checks(item.pr_number)?;
-            if pr_status.head != item.artifact_head {
-                // Post-accepted head change: NEVER call retire; call invalidate_acceptance_and_requeue.
-                let inv_op = format!(
-                    "int-inv-{}",
-                    &sha256_hex(
-                        format!(
-                            "{}:{}:{}:{}",
-                            item.task_id,
-                            item.handoff_operation_id,
-                            item.artifact_head,
-                            pr_status.head
-                        )
-                        .as_bytes()
-                    )[..24]
-                );
-                if !steps.disposition_applied {
-                    check_cancelled(&mut params.cancelled, "invalidate-acceptance")?;
-                    steps.disposition_operation_id = Some(inv_op.clone());
-                    params.store.save_steps(&key, &steps, params.now_secs)?;
-                    let inv_body = json!({
-                        "handoff_operation_id": item.handoff_operation_id,
-                        "operation_id": inv_op,
-                        "artifact_head": item.artifact_head,
-                        "observed_head": pr_status.head,
-                        "evidence": format!(
-                            "PR #{} head moved from {} to {} after acceptance; requeuing for fresh review",
-                            item.pr_number, item.artifact_head, pr_status.head
-                        ),
-                    });
-                    params
-                        .server
-                        .invalidate_acceptance(&item.task_id, &inv_body)?;
-                    let receipt = params.server.inspect_receipt(&item.task_id, &inv_op)?;
-                    if receipt["state"] != "requeued"
-                        || receipt["requeue_reason"] != "acceptance_invalidated"
-                        || !receipt["reviewer"].is_string()
-                    {
-                        return Err(CiOpsError::new(
-                            "receipt_mismatch",
-                            "invalidate-acceptance receipt failed verification",
-                        ));
-                    }
-                    steps.disposition_applied = true;
-                    params.store.save_steps(&key, &steps, params.now_secs)?;
-                }
-                params.store.complete(
-                    &key,
-                    "acceptance_invalidated",
-                    None,
-                    "Invalidated acceptance after PR head moved",
-                    params.now_secs,
+            if steps.pre_merge_base_tip.is_none()
+                && let Some(tip) = params.merger.resolve_base_tip(&params.config.base_branch)?
+            {
+                steps.pre_merge_base_tip = Some(tip);
+                params.store.save_steps(&key, &steps, params.now_secs)?;
+            }
+            // R2: Check broker merge status BEFORE sending merge so a lost response never resends HTTP 405.
+            if let Some(existing_status) = params.merger.inspect_merge_status(item.pr_number)?
+                && existing_status.merged
+                && existing_status.head_sha == item.artifact_head
+                && let Some(ref mc) = existing_status.merge_commit
+            {
+                steps.merged_commit = Some(mc.clone());
+                steps.merge_recorded = true;
+                params.store.save_steps(&key, &steps, params.now_secs)?;
+                let rel = params.merger.verify_merge_on_base_with_broker(
+                    &item.artifact_head,
+                    mc,
+                    &params.config.base_branch,
+                    Some(&existing_status),
+                    steps.pre_merge_base_tip.as_deref(),
                 )?;
-                return Ok(IntegratorOutcome::AcceptanceInvalidated {
-                    task_id: item.task_id.clone(),
-                    handoff_operation_id: item.handoff_operation_id.clone(),
-                    invalidation_operation_id: inv_op,
-                    accepted_head: item.artifact_head.clone(),
-                    observed_head: pr_status.head,
-                    requeue_reason: "acceptance_invalidated".to_owned(),
-                });
+                (mc.clone(), rel)
+            } else {
+                let pr_status = params.merger.inspect_pr_head_and_checks(item.pr_number)?;
+                if pr_status.head != item.artifact_head {
+                    // Post-accepted head change: NEVER call retire; call invalidate_acceptance_and_requeue.
+                    let inv_op = format!(
+                        "int-inv-{}",
+                        &sha256_hex(
+                            format!(
+                                "{}:{}:{}:{}",
+                                item.task_id,
+                                item.handoff_operation_id,
+                                item.artifact_head,
+                                pr_status.head
+                            )
+                            .as_bytes()
+                        )[..24]
+                    );
+                    if !steps.disposition_applied {
+                        check_cancelled(&mut params.cancelled, "invalidate-acceptance")?;
+                        steps.disposition_operation_id = Some(inv_op.clone());
+                        params.store.save_steps(&key, &steps, params.now_secs)?;
+                        let inv_body = json!({
+                            "handoff_operation_id": item.handoff_operation_id,
+                            "operation_id": inv_op,
+                            "artifact_head": item.artifact_head,
+                            "observed_head": pr_status.head,
+                            "evidence": format!(
+                                "PR #{} head moved from {} to {} after acceptance; requeuing for fresh review",
+                                item.pr_number, item.artifact_head, pr_status.head
+                            ),
+                        });
+                        params
+                            .server
+                            .invalidate_acceptance(&item.task_id, &inv_body)?;
+                        let receipt = params.server.inspect_receipt(&item.task_id, &inv_op)?;
+                        if receipt["state"] != "requeued"
+                            || receipt["requeue_reason"] != "acceptance_invalidated"
+                            || !receipt["reviewer"].is_string()
+                        {
+                            return Err(CiOpsError::new(
+                                "receipt_mismatch",
+                                "invalidate-acceptance receipt failed verification",
+                            ));
+                        }
+                        steps.disposition_applied = true;
+                        params.store.save_steps(&key, &steps, params.now_secs)?;
+                    }
+                    params.store.complete(
+                        &key,
+                        "acceptance_invalidated",
+                        None,
+                        "Invalidated acceptance after PR head moved",
+                        params.now_secs,
+                    )?;
+                    return Ok(IntegratorOutcome::AcceptanceInvalidated {
+                        task_id: item.task_id.clone(),
+                        handoff_operation_id: item.handoff_operation_id.clone(),
+                        invalidation_operation_id: inv_op,
+                        accepted_head: item.artifact_head.clone(),
+                        observed_head: pr_status.head,
+                        requeue_reason: "acceptance_invalidated".to_owned(),
+                    });
+                }
+                if pr_status.required_checks.is_empty() || pr_status.state != CiCheckState::Passed {
+                    let _ = params.store.release_in_flight(&key, params.now_secs);
+                    released_for_ci = true;
+                    return Ok(IntegratorOutcome::BlockedOnCi {
+                        pr_number: item.pr_number,
+                        head: pr_status.head,
+                        state: pr_status.state,
+                        failed_checks: pr_status.failed_checks,
+                    });
+                }
+                check_cancelled(&mut params.cancelled, "PR merge")?;
+                let (merged, broker_status) = params.merger.merge_head_conditional_with_status(
+                    item.pr_number,
+                    &item.artifact_head,
+                    &params.config.merge_strategy,
+                )?;
+                // Persist merge_commit immediately so a crash after merge never re-merges (S3).
+                steps.merged_commit = Some(merged.clone());
+                steps.merge_recorded = true;
+                params.store.save_steps(&key, &steps, params.now_secs)?;
+                // B2: fetch updated origin/<base> before verify_landing!
+                params.merger.fetch_base(&params.config.base_branch)?;
+                let rel = params.merger.verify_merge_on_base_with_broker(
+                    &item.artifact_head,
+                    &merged,
+                    &params.config.base_branch,
+                    broker_status.as_ref(),
+                    steps.pre_merge_base_tip.as_deref(),
+                )?;
+                (merged, rel)
             }
-            if pr_status.required_checks.is_empty() || pr_status.state != CiCheckState::Passed {
-                let _ = params.store.release_in_flight(&key, params.now_secs);
-                released_for_ci = true;
-                return Ok(IntegratorOutcome::BlockedOnCi {
-                    pr_number: item.pr_number,
-                    head: pr_status.head,
-                    state: pr_status.state,
-                    failed_checks: pr_status.failed_checks,
-                });
-            }
-            check_cancelled(&mut params.cancelled, "PR merge")?;
-            let (merged, broker_status) = params.merger.merge_head_conditional_with_status(
-                item.pr_number,
-                &item.artifact_head,
-                &params.config.merge_strategy,
-            )?;
-            // Persist merge_commit immediately so a crash after merge never re-merges (S3).
-            steps.merged_commit = Some(merged.clone());
-            steps.merge_recorded = true;
-            params.store.save_steps(&key, &steps, params.now_secs)?;
-            // B2: fetch updated origin/<base> before verify_landing!
-            params.merger.fetch_base(&params.config.base_branch)?;
-            let rel = params.merger.verify_merge_on_base_with_broker(
-                &item.artifact_head,
-                &merged,
-                &params.config.base_branch,
-                broker_status.as_ref(),
-            )?;
-            (merged, rel)
         };
 
         // S2: Run idempotent closeout + signed receipt readback BEFORE optional ontology
@@ -1823,19 +2077,9 @@ pub fn run_detached_integrator_tick(
         // Verify downstream dependent ticket unlocks via POST /graph/dependencies (B7).
         let unlocked = verify_dependents_unlocked(params.server, &item.task_id)?;
 
-        // S1 & S2: Optional post-merge ontology batch publication runs AFTER closeout,
-        // and records `ontology_published = true` ONLY when `reason == "published"`.
-        let mut ont_published = steps.ontology_published;
-        if params.config.publish_ontology_on_merge && !ont_published {
-            let ont_val = params.ontology.publish_post_merge(&merge_commit)?;
-            if check_ontology_published(&ont_val) {
-                ont_published = true;
-                steps.ontology_published = true;
-                params.store.save_steps(&key, &steps, params.now_secs)?;
-            }
-        }
-
-        // B1 Option A: emit RevocationHandoff by default; direct revoke only when opted in.
+        // R1: Emit RevocationHandoff (or explicit direct revoke) and run strictly
+        // contained cleanup BEFORE optional ontology publication so another PR landing
+        // on origin/main can never block handoff or credential cleanup!
         let (builder_revoked, revocation_handoff) = handle_builder_revocation(
             params.config,
             params.execute_direct_revoke,
@@ -1850,7 +2094,7 @@ pub fn run_detached_integrator_tick(
             params.now_secs,
         )?;
 
-        // B9: Strictly contained slot worktree & credential cleanup.
+        // B9 / R9: Strictly contained slot worktree & credential cleanup.
         let mut worktree_cleaned = steps.cleaned_up || steps.cleanup_recorded;
         if !worktree_cleaned {
             let _ = params.cleanup.cleanup_slot_worktree_and_credentials(
@@ -1863,10 +2107,31 @@ pub fn run_detached_integrator_tick(
             params.store.save_steps(&key, &steps, params.now_secs)?;
         }
 
-        params.store.complete(
+        // S1 & S2 & R1: Optional post-merge ontology batch publication runs AFTER
+        // closeout, revocation handoff, and cleanup. Any failure (e.g. `main_moved`)
+        // is recorded non-fatally in `ontology_publish_error` and never blocks completion.
+        let mut ont_published = steps.ontology_published;
+        let mut ont_error: Option<String> = None;
+        if params.config.publish_ontology_on_merge && !ont_published {
+            match params.ontology.publish_post_merge(&merge_commit) {
+                Ok(ont_val) => {
+                    if check_ontology_published(&ont_val) {
+                        ont_published = true;
+                        steps.ontology_published = true;
+                        params.store.save_steps(&key, &steps, params.now_secs)?;
+                    }
+                }
+                Err(err) => {
+                    ont_error = Some(err.to_string());
+                }
+            }
+        }
+
+        params.store.complete_with_handoff(
             &key,
             "closed_out",
             Some(merge_commit.clone()),
+            revocation_handoff.clone(),
             &closeout_evidence,
             params.now_secs,
         )?;
@@ -1879,6 +2144,7 @@ pub fn run_detached_integrator_tick(
             merge_commit,
             landing_relation,
             ontology_published: ont_published,
+            ontology_publish_error: ont_error,
             unlocked_dependents: unlocked,
             builder_revoked,
             revocation_handoff,

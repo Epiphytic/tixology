@@ -97,7 +97,14 @@ fn integrator_ledger_persists_step_checkpoints_and_replays_idempotently() {
     assert!(checkpoints.merged_commit.is_none());
 
     // Save merge checkpoint, simulate failure before closeout, then re-reserve.
+    let handoff = tixology_agentd::detached_integrator::StoredRevocationHandoff {
+        builder_pubkey: "1".repeat(64),
+        task_id: "plan-1".into(),
+        closeout_merge_commit: Some("b".repeat(40)),
+        handoff_operation_id: "rev-hnd-1".into(),
+    };
     let cp = StepCheckpoints {
+        pre_merge_base_tip: Some("0".repeat(40)),
         merged_commit: Some("b".repeat(40)),
         merge_recorded: true,
         ontology_published: true,
@@ -107,6 +114,7 @@ fn integrator_ledger_persists_step_checkpoints_and_replays_idempotently() {
         disposition_operation_id: None,
         revocation_requested: true,
         revocation_handoff_operation_id: Some("rev-hnd-1".into()),
+        revocation_handoff: Some(handoff.clone()),
         revocation_recorded: false,
         cleaned_up: false,
         cleanup_recorded: false,
@@ -130,6 +138,7 @@ fn integrator_ledger_persists_step_checkpoints_and_replays_idempotently() {
             RecordedIntegratorOutcome {
                 action: "closed_out".into(),
                 merge_commit: Some("b".repeat(40)),
+                revocation_handoff: Some(handoff.clone()),
                 summary: "done".into(),
             },
             120,
@@ -140,10 +149,12 @@ fn integrator_ledger_persists_step_checkpoints_and_replays_idempotently() {
         IntegratorReservation::AlreadyCompleted { attempt, outcome } => {
             assert_eq!(attempt, 2);
             assert_eq!(outcome.action, "closed_out");
+            assert_eq!(outcome.revocation_handoff, Some(handoff.clone()));
         }
         other => panic!("expected AlreadyCompleted, got {other:?}"),
     }
     let summary = ledger.summary().unwrap();
     assert_eq!(summary.completed, 1);
     assert_eq!(summary.in_flight, 0);
+    assert_eq!(summary.revocation_handoffs, vec![handoff]);
 }
