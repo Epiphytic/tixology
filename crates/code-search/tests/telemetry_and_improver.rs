@@ -10,10 +10,10 @@ use tixology_code_search::{
     improver::{
         BenchmarkSnapshot, CandidateProposal, ExistingTicketSummary, GeneralizabilityVerdict,
         ImprovementCategory, ImprovementTicketProof, ImproverRunOutcome, SplitMetrics,
-        TicketClient, TicketDraft, analyze_observations, apply_run_outcome,
+        TicketClient, TicketDraft, TixCliClient, analyze_observations, apply_run_outcome,
         evaluate_benchmark_improvement, evaluate_generalizability,
         evaluate_generalizability_with_queries, format_improvement_ticket, is_duplicate_ticket,
-        run_improver_cycle, ticket_idempotency_key, validate_proof_gate,
+        parse_list_page, run_improver_cycle, ticket_idempotency_key, validate_proof_gate,
         validate_ticket_requirements,
     },
     rank::{ScoreBreakdown, search_records, search_records_detailed},
@@ -22,7 +22,7 @@ use tixology_code_search::{
         TelemetryConfig, TelemetryFilters, TelemetryHit, append_telemetry_event,
         effective_improver_enabled, effective_telemetry_enabled, is_refinement, is_sensitive_path,
         load_state_checked, read_telemetry_events, reset_convergence, reset_convergence_file,
-        sanitize_path_opt, sanitize_query, save_state,
+        sanitize_filters, sanitize_path_opt, sanitize_query, save_state,
     },
 };
 
@@ -176,6 +176,42 @@ fn sanitize_query_and_path_block_all_b1_secret_and_private_path_vectors() {
         ("path=/Users/alice/x", "/Users/alice/x"),
         ("file:///Users/alice/x", "/Users/alice/x"),
         ("C:\\Users\\alice\\secret.txt", "alice\\secret"),
+        // Claude v2 B1 table rows:
+        ("{\"password\":\"x\"}", "\"x\""),
+        ("{\"user\":\"bob\",\"password\":\"x\"}", "\"x\""),
+        ("host=db;password=x", "password=x"),
+        ("user=bob&password=x", "password=x"),
+        (
+            "foo(ghp_abcdefghijklmnopqrstuvwxyz0123456789)",
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        ),
+        (
+            "x=1,ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        ),
+        (
+            "https://h/ghp_abcdefghijklmnopqrstuvwxyz0123456789/x",
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        ),
+        (
+            "conn(ghp_abcdefghijklmnopqrstuvwxyz0123456789)",
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+        ),
+        ("password=\"correct horse battery\"", "horse battery"),
+        ("Authorization=Bearer x", "Bearer x"),
+        ("Authorization = Bearer x", "Bearer x"),
+        ("Authorization: token x", "token x"),
+        ("password= x", "= x"),
+        ("password =x", "=x"),
+        ("password => x", "=> x"),
+        ("accessToken=secret", "=secret"),
+        ("clientSecret:secret", ":secret"),
+        ("dbPassword=secret", "=secret"),
+        ("PGPASSWORD=secret", "=secret"),
+        ("DB_PASS=secret", "=secret"),
+        ("pwd=secret", "=secret"),
+        ("https://h/#access_token=x", "access_token=x"),
+        ("https://h/?access_token=x", "access_token=x"),
     ];
     for (raw, forbidden) in secret_cases {
         let out = sanitize_query(raw);
@@ -190,6 +226,81 @@ fn sanitize_query_and_path_block_all_b1_secret_and_private_path_vectors() {
             out.text
         );
     }
+
+    // Advisory #8: ordinary non-secret code identifiers and bare type annotations stay unredacted.
+    for safe_code in [
+        "sort_key: usize",
+        "primary_key = id",
+        "fn token: String",
+        "foreign_key: u64",
+        "cache_key: &str",
+        "map_key = k",
+        "hash_key: i32",
+        "Custody::acknowledge",
+    ] {
+        let out = sanitize_query(safe_code);
+        assert!(
+            !out.redacted,
+            "expected redacted=false for ordinary code {safe_code:?}, got {:?} (redacted={})",
+            out.text, out.redacted
+        );
+        assert_eq!(out.text, safe_code);
+    }
+
+    // Unterminated quoted secret fails closed to "<redacted>".
+    let unterminated = sanitize_query("password=\"unterminated secret café");
+    assert!(unterminated.redacted);
+    assert_eq!(unterminated.text, "<redacted>");
+
+    // Multibyte UTF-8 surrounding secret and clean text never panics.
+    let utf8_secret = sanitize_query("café {\"password\":\"héllo\"} naïve");
+    assert!(utf8_secret.redacted);
+    assert!(!utf8_secret.text.contains("héllo"));
+    let utf8_clean = sanitize_query("café naïve 日本語");
+    assert!(!utf8_clean.redacted);
+    assert_eq!(utf8_clean.text, "café naïve 日本語");
+
+    // Advisory #7: lang and path filters are scrubbed and set redacted=true when triggered.
+    let (safe_lang_f, lang_redacted) = sanitize_filters(TelemetryFilters {
+        lang: Some("ghp_abcdefghijklmnopqrstuvwxyz0123456789".into()),
+        path: Some("crates/code-search/src".into()),
+        ..Default::default()
+    });
+    assert!(lang_redacted);
+    assert!(
+        !safe_lang_f
+            .lang
+            .as_deref()
+            .unwrap_or_default()
+            .contains("ghp_abcdefghijklmnopqrstuvwxyz0123456789")
+    );
+    assert_eq!(safe_lang_f.path.as_deref(), Some("crates/code-search/src"));
+
+    let (safe_path_secret_f, path_secret_redacted) = sanitize_filters(TelemetryFilters {
+        lang: Some("rust".into()),
+        path: Some("conn(ghp_abcdefghijklmnopqrstuvwxyz0123456789)".into()),
+        ..Default::default()
+    });
+    assert!(path_secret_redacted);
+    assert_eq!(safe_path_secret_f.path, None);
+    assert_eq!(safe_path_secret_f.lang.as_deref(), Some("rust"));
+
+    let (safe_priv_path_f, priv_path_redacted) = sanitize_filters(TelemetryFilters {
+        lang: Some("rust".into()),
+        path: Some("/Users/alice/secret.rs".into()),
+        ..Default::default()
+    });
+    assert!(priv_path_redacted);
+    assert_eq!(safe_priv_path_f.path, None);
+
+    let (clean_f, clean_redacted) = sanitize_filters(TelemetryFilters {
+        lang: Some("rust".into()),
+        path: Some("crates/code-search/src".into()),
+        ..Default::default()
+    });
+    assert!(!clean_redacted);
+    assert_eq!(clean_f.lang.as_deref(), Some("rust"));
+    assert_eq!(clean_f.path.as_deref(), Some("crates/code-search/src"));
 
     for sensitive in [
         ".ssh/config",
@@ -486,6 +597,27 @@ fn anti_overfitting_gate_rejects_overfit_and_accepts_generalizable() {
         evaluate_generalizability_with_queries(&raw_query_ref, &["custody acknowledge".into()]),
         GeneralizabilityVerdict::RejectedOverfit(_)
     ));
+
+    // Advisory #3: trailing punctuation on file extensions must still be rejected as overfit.
+    for title in [
+        "Weight search.rs: improve exact hit ranking",
+        "Weight search.rs.",
+        "Adjust rank.py, for better recall",
+        "Check schema.ttl?",
+        "Fix parser.rs!",
+    ] {
+        let c = CandidateProposal {
+            title: title.into(),
+            ..valid_generalizable_candidate()
+        };
+        assert!(
+            matches!(
+                evaluate_generalizability(&c),
+                GeneralizabilityVerdict::RejectedOverfit(_)
+            ),
+            "expected RejectedOverfit for title: {title}"
+        );
+    }
 }
 
 #[test]
@@ -783,6 +915,7 @@ fn run_improver_cycle_analyzes_events_and_stops_when_converged() {
 fn base_snapshot(commit: &str) -> BenchmarkSnapshot {
     BenchmarkSnapshot {
         commit_sha: commit.into(),
+        workload_hash: Some("workload-v1".into()),
         dev: SplitMetrics {
             exact_at_1: 0.70,
             exact_at_5: 0.90,
@@ -1055,4 +1188,267 @@ fn dry_run_never_mutates_and_filing_errors_do_not_block_shutoff() {
     }
     assert_eq!(last_status, "converged_shutoff");
     assert!(last_converged);
+}
+
+fn write_benchmark_report(path: &Path, commit_sha: &str, dev_queries: usize, dev_mrr: f64) {
+    let report = serde_json::json!({
+        "schema_version": 1,
+        "updated_at_utc": "2026-12-24T00:00:00Z",
+        "latest": {
+            "commit_sha": commit_sha,
+            "recorded_at_utc": "2026-12-24T00:00:00Z",
+            "commands": {},
+            "workload": {
+                "tracked_files": 100,
+                "dev_queries": dev_queries,
+                "held_out_queries": 10,
+                "unified_queries": 5,
+                "warm_rounds": 3,
+                "ontology_modules_imported": 2
+            },
+            "dev": {
+                "tix": {
+                    "queries": dev_queries,
+                    "positive_queries": dev_queries.saturating_sub(1),
+                    "negative_queries": 1,
+                    "exact_at_1": 0.70,
+                    "exact_at_5": 0.90,
+                    "recall_at_5": 0.90,
+                    "mrr": dev_mrr,
+                    "ndcg_at_5": 0.80,
+                    "precision_at_5": 0.50,
+                    "true_negative_rate": 1.0,
+                    "mean_bytes": 400.0,
+                    "p95_bytes": 600.0,
+                    "mean_estimated_tokens": 100.0,
+                    "p95_estimated_tokens": 150.0,
+                    "cold_ms": 10.0,
+                    "p50_ms": 5.0,
+                    "p95_ms": 9.0,
+                    "mean_ms": 6.0
+                }
+            },
+            "held_out": {
+                "tix": {
+                    "queries": 10,
+                    "positive_queries": 9,
+                    "negative_queries": 1,
+                    "exact_at_1": 0.80,
+                    "exact_at_5": 1.0,
+                    "recall_at_5": 1.0,
+                    "mrr": 0.90,
+                    "ndcg_at_5": 0.90,
+                    "precision_at_5": 0.50,
+                    "true_negative_rate": 1.0,
+                    "mean_bytes": 400.0,
+                    "p95_bytes": 600.0,
+                    "mean_estimated_tokens": 100.0,
+                    "p95_estimated_tokens": 150.0,
+                    "cold_ms": 10.0,
+                    "p50_ms": 5.0,
+                    "p95_ms": 9.0,
+                    "mean_ms": 6.0
+                }
+            },
+            "categories": {},
+            "unified_hosts": {}
+        },
+        "history": []
+    });
+    std::fs::write(path, serde_json::to_vec(&report).unwrap()).expect("write benchmark");
+}
+
+#[test]
+fn best_baseline_preserved_across_oscillating_regressions_and_shutoff_at_six() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let state_path = tmp.path().join("state.json");
+    let telemetry_path = tmp.path().join("telemetry.jsonl");
+    let bench_path = tmp.path().join("bench.json");
+
+    let mut cfg = CodeSearchConfig::default();
+    cfg.telemetry.enabled = true;
+    cfg.improver.enabled = true;
+    cfg.improver.no_improvement_threshold = 6;
+
+    // Seed initial accepted baseline at dev MRR 0.76 (commit c0).
+    write_benchmark_report(&bench_path, "c0", 25, 0.76);
+    let seed = run_improver_cycle(
+        &cfg,
+        &state_path,
+        &telemetry_path,
+        Some(&bench_path),
+        tmp.path(),
+        "c0",
+        false,
+        true,
+        None,
+        None,
+    )
+    .expect("seed run");
+    assert_eq!(seed.outcome, ImproverRunOutcome::NoImprovement);
+    assert_eq!(seed.consecutive_no_improvement, 1);
+
+    // Alternating dev MRR 0.70 -> 0.76 -> 0.70 -> 0.76 -> 0.70 must yield ZERO VerifiedImprovement
+    // and trigger dual shutoff on run #6 total (5 more runs after seed).
+    let sequence = [0.70, 0.76, 0.70, 0.76, 0.70];
+    let mut last_status = String::new();
+    let mut last_converged = false;
+    for (idx, mrr) in sequence.iter().enumerate() {
+        let sha = format!("c{}", idx + 1);
+        write_benchmark_report(&bench_path, &sha, 25, *mrr);
+        let r = run_improver_cycle(
+            &cfg,
+            &state_path,
+            &telemetry_path,
+            Some(&bench_path),
+            tmp.path(),
+            &sha,
+            false,
+            true,
+            None,
+            None,
+        )
+        .expect("alternating run");
+        assert_ne!(
+            r.outcome,
+            ImproverRunOutcome::VerifiedImprovement,
+            "oscillating run {sha} (mrr={mrr}) must not claim VerifiedImprovement"
+        );
+        last_status = r.status;
+        last_converged = r.converged;
+    }
+    assert_eq!(last_status, "converged_shutoff");
+    assert!(last_converged);
+
+    let StateLoad::Loaded(state) = load_state_checked(&state_path) else {
+        panic!("expected loaded state");
+    };
+    assert_eq!(state.convergence.total_improvements, 0);
+    let best = state
+        .convergence
+        .last_benchmark_snapshot
+        .expect("best snapshot");
+    assert_eq!(best.commit_sha, "c0");
+    assert!((best.dev.mrr - 0.76).abs() < 1e-9);
+}
+
+#[test]
+fn workload_hash_change_rebaselines_without_claiming_improvement() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let state_path = tmp.path().join("state.json");
+    let telemetry_path = tmp.path().join("telemetry.jsonl");
+    let bench_path = tmp.path().join("bench.json");
+
+    let mut cfg = CodeSearchConfig::default();
+    cfg.telemetry.enabled = true;
+    cfg.improver.enabled = true;
+    cfg.improver.no_improvement_threshold = 6;
+
+    // Initial baseline on 25 dev queries, MRR 0.70.
+    write_benchmark_report(&bench_path, "w1", 25, 0.70);
+    let r1 = run_improver_cycle(
+        &cfg,
+        &state_path,
+        &telemetry_path,
+        Some(&bench_path),
+        tmp.path(),
+        "w1",
+        false,
+        true,
+        None,
+        None,
+    )
+    .expect("baseline w1");
+    assert_eq!(r1.outcome, ImproverRunOutcome::NoImprovement);
+
+    let StateLoad::Loaded(s1) = load_state_checked(&state_path) else {
+        panic!("expected loaded state");
+    };
+    let h1 = s1
+        .convergence
+        .last_benchmark_snapshot
+        .expect("snap 1")
+        .workload_hash
+        .expect("hash 1");
+
+    // Workload changes from 25 -> 3 dev queries with higher MRR 0.99: must re-baseline cleanly, NOT claim improvement.
+    write_benchmark_report(&bench_path, "w2", 3, 0.99);
+    let r2 = run_improver_cycle(
+        &cfg,
+        &state_path,
+        &telemetry_path,
+        Some(&bench_path),
+        tmp.path(),
+        "w2",
+        false,
+        true,
+        None,
+        None,
+    )
+    .expect("rebaseline w2");
+    assert_eq!(r2.outcome, ImproverRunOutcome::NoImprovement);
+
+    let StateLoad::Loaded(s2) = load_state_checked(&state_path) else {
+        panic!("expected loaded state");
+    };
+    let snap2 = s2.convergence.last_benchmark_snapshot.expect("snap 2");
+    assert_eq!(snap2.commit_sha, "w2");
+    assert_ne!(snap2.workload_hash.as_deref(), Some(h1.as_str()));
+
+    // Direct call to evaluate_benchmark_improvement also rejects mismatched workload hashes.
+    let mut a = base_snapshot("a");
+    let mut b = base_snapshot("b");
+    b.dev.mrr = 0.95;
+    a.workload_hash = Some("hash-25".into());
+    b.workload_hash = Some("hash-3".into());
+    assert!(evaluate_benchmark_improvement(&a, &b).is_err());
+}
+
+#[test]
+fn parse_list_page_and_pagination_fail_closed() {
+    // Missing "items" array -> Err.
+    assert!(parse_list_page(br#"{"next_cursor":null}"#).is_err());
+    // Non-array "items" -> Err.
+    assert!(parse_list_page(br#"{"items":{}}"#).is_err());
+    // Invalid "next_cursor" type -> Err.
+    assert!(parse_list_page(br#"{"items":[],"next_cursor":123}"#).is_err());
+
+    // Valid page.
+    let (items, cursor) = parse_list_page(
+        br#"{"items":[{"id":"t-1","title":"Test ticket","document":{"description":"desc"}}],"next_cursor":"cur-2"}"#,
+    )
+    .expect("valid page");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].id, "t-1");
+    assert_eq!(cursor.as_deref(), Some("cur-2"));
+
+    // Exceeding 100 pages with a non-null advancing cursor must fail closed (Err).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let counter_path = tmp.path().join("count");
+        std::fs::write(&counter_path, "0").expect("init counter");
+        let script_path = tmp.path().join("fake-tix.sh");
+        let script = format!(
+            "#!/bin/sh\nn=$(cat '{}')\nn=$((n+1))\necho \"$n\" > '{}'\nprintf '{{\"items\":[{{\"id\":\"id-%s\",\"title\":\"title %s\"}}],\"next_cursor\":\"c-%s\"}}\\n' \"$n\" \"$n\" \"$n\"\n",
+            counter_path.display(),
+            counter_path.display()
+        );
+        std::fs::write(&script_path, script).expect("write script");
+        let mut perms = std::fs::metadata(&script_path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script_path, perms).expect("chmod");
+
+        let client = TixCliClient {
+            tix_bin: script_path.display().to_string(),
+        };
+        let err = client
+            .list_existing()
+            .expect_err("pagination > 100 pages must fail closed");
+        assert!(
+            err.contains("100 pages"),
+            "expected pagination limit error, got: {err}"
+        );
+    }
 }

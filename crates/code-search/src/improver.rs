@@ -74,6 +74,8 @@ pub struct SplitMetrics {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BenchmarkSnapshot {
     pub commit_sha: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workload_hash: Option<String>,
     pub dev: SplitMetrics,
     pub held_out: SplitMetrics,
 }
@@ -230,9 +232,15 @@ fn contains_repo_path_or_ext(lower: &str) -> Option<String> {
             ));
         }
     }
-    for token in lower.split(|c: char| {
+    for raw_token in lower.split(|c: char| {
         c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ',' | ';' | '(' | ')' | '[' | ']')
     }) {
+        let token = raw_token.trim_end_matches(|c: char| {
+            matches!(
+                c,
+                '.' | ':' | ',' | ';' | ')' | ']' | '"' | '\'' | '?' | '!'
+            )
+        });
         if token.is_empty() {
             continue;
         }
@@ -434,6 +442,13 @@ pub fn evaluate_benchmark_improvement(
     prev: &BenchmarkSnapshot,
     next: &BenchmarkSnapshot,
 ) -> Result<String, String> {
+    if prev.workload_hash != next.workload_hash {
+        return Err(
+            "benchmark workload changed; cannot claim improvement across incompatible workloads"
+                .to_owned(),
+        );
+    }
+
     // Zero held-out accuracy/relevance regression.
     let held_out_checks = [
         (
@@ -837,6 +852,55 @@ mod native {
         }
     }
 
+    /// Parse a single JSON page returned by `tix list --json`, failing closed on malformed or incomplete schemas.
+    pub fn parse_list_page(
+        bytes: &[u8],
+    ) -> Result<(Vec<ExistingTicketSummary>, Option<String>), String> {
+        let value: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(|e| format!("parse tix list json: {e}"))?;
+        let items = value
+            .get("items")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| "tix list response missing 'items' array".to_owned())?;
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            let id = item
+                .get("id")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_owned();
+            let title = item
+                .get("title")
+                .or_else(|| item.get("document").and_then(|d| d.get("title")))
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_owned();
+            let description = item
+                .get("document")
+                .and_then(|d| d.get("description"))
+                .and_then(|v| v.as_str())
+                .map(str::to_owned);
+            if !id.is_empty() && !title.is_empty() {
+                out.push(ExistingTicketSummary {
+                    id,
+                    title,
+                    description,
+                });
+            }
+        }
+        let next_cursor = match value.get("next_cursor") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(s)) if s.is_empty() => None,
+            Some(serde_json::Value::String(s)) => Some(s.clone()),
+            Some(other) => {
+                return Err(format!(
+                    "tix list response has invalid 'next_cursor': {other}"
+                ));
+            }
+        };
+        Ok((out, next_cursor))
+    }
+
     impl TicketClient for TixCliClient {
         fn list_existing(&self) -> Result<Vec<ExistingTicketSummary>, String> {
             let mut out = Vec::new();
@@ -854,47 +918,23 @@ mod native {
                         String::from_utf8_lossy(&output.stderr).trim()
                     ));
                 }
-                let value: serde_json::Value =
-                    serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
-                if let Some(items) = value.get("items").and_then(|v| v.as_array()) {
-                    for item in items {
-                        let id = item
-                            .get("id")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or_default()
-                            .to_owned();
-                        let title = item
-                            .get("title")
-                            .or_else(|| item.get("document").and_then(|d| d.get("title")))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or_default()
-                            .to_owned();
-                        let description = item
-                            .get("document")
-                            .and_then(|d| d.get("description"))
-                            .and_then(|v| v.as_str())
-                            .map(str::to_owned);
-                        if !id.is_empty() && !title.is_empty() {
-                            out.push(ExistingTicketSummary {
-                                id,
-                                title,
-                                description,
-                            });
-                        }
+                let (items, next_cursor) = parse_list_page(&output.stdout)?;
+                out.extend(items);
+                match next_cursor {
+                    Some(next) if cursor.as_deref() == Some(next.as_str()) => {
+                        return Err(format!(
+                            "tix list pagination stalled at repeated cursor '{next}'"
+                        ));
                     }
-                }
-                match value
-                    .get("next_cursor")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-                {
-                    Some(next) if cursor.as_deref() != Some(next) => {
-                        cursor = Some(next.to_owned());
+                    Some(next) => {
+                        cursor = Some(next);
                     }
-                    _ => break,
+                    None => return Ok(out),
                 }
             }
-            Ok(out)
+            Err(format!(
+                "tix list pagination did not finish within {MAX_LIST_PAGES} pages"
+            ))
         }
 
         fn file_ticket(
@@ -928,13 +968,58 @@ mod native {
         }
     }
 
+    /// Compute a canonical SHA-256 fingerprint of benchmark workload and query/category counts.
+    pub fn compute_workload_hash(report: &PublishedBenchmarkReport) -> String {
+        let mut canonical = String::new();
+        let w = &report.latest.workload;
+        let _ = writeln!(
+            canonical,
+            "workload:files={},dev={},held_out={},unified={},warm_rounds={},ontology_modules={}",
+            w.tracked_files,
+            w.dev_queries,
+            w.held_out_queries,
+            w.unified_queries,
+            w.warm_rounds,
+            w.ontology_modules_imported
+        );
+        for (tool, summary) in &report.latest.dev {
+            let _ = writeln!(
+                canonical,
+                "dev:{tool}:q={},pos={},neg={}",
+                summary.queries, summary.positive_queries, summary.negative_queries
+            );
+        }
+        for (tool, summary) in &report.latest.held_out {
+            let _ = writeln!(
+                canonical,
+                "held_out:{tool}:q={},pos={},neg={}",
+                summary.queries, summary.positive_queries, summary.negative_queries
+            );
+        }
+        for (category, tools) in &report.latest.categories {
+            for (tool, summary) in tools {
+                let _ = writeln!(canonical, "cat:{category}:{tool}:q={}", summary.queries);
+            }
+        }
+        for (host, summary) in &report.latest.unified_hosts {
+            let _ = writeln!(
+                canonical,
+                "host:{host}:q={},pos={},neg={}",
+                summary.queries, summary.positive_queries, summary.negative_queries
+            );
+        }
+        hex::encode(Sha256::digest(canonical.as_bytes()))
+    }
+
     pub fn benchmark_snapshot_from_file(path: &Path) -> Option<BenchmarkSnapshot> {
         let raw = std::fs::read_to_string(path).ok()?;
         let report: PublishedBenchmarkReport = serde_json::from_str(&raw).ok()?;
+        let workload_hash = compute_workload_hash(&report);
         let tix_dev = report.latest.dev.get("tix")?;
         let tix_held = report.latest.held_out.get("tix")?;
         Some(BenchmarkSnapshot {
             commit_sha: report.latest.commit_sha,
+            workload_hash: Some(workload_hash),
             dev: SplitMetrics {
                 exact_at_1: tix_dev.exact_at_1,
                 exact_at_5: tix_dev.exact_at_5,
@@ -1091,20 +1176,37 @@ mod native {
         if let Some(bp) = benchmark_path
             && let Some(next_snap) = benchmark_snapshot_from_file(bp)
         {
-            if let Some(prev_snap) = &state.convergence.last_benchmark_snapshot
-                && prev_snap.commit_sha != next_snap.commit_sha
-            {
-                match evaluate_benchmark_improvement(prev_snap, &next_snap) {
-                    Ok(reason) => {
-                        verified_improvement = true;
-                        improvement_reason = Some(reason);
-                    }
-                    Err(err) => {
-                        improvement_reason = Some(err);
+            let mut should_update_baseline = false;
+            match &state.convergence.last_benchmark_snapshot {
+                None => {
+                    // (a) No baseline exists yet.
+                    should_update_baseline = true;
+                }
+                Some(prev_snap) if prev_snap.workload_hash != next_snap.workload_hash => {
+                    // (b) Workload changed: re-baseline cleanly without claiming improvement.
+                    improvement_reason = Some(
+                        "benchmark workload changed; re-baselined without claiming improvement"
+                            .to_owned(),
+                    );
+                    should_update_baseline = true;
+                }
+                Some(prev_snap) if prev_snap.commit_sha != next_snap.commit_sha => {
+                    match evaluate_benchmark_improvement(prev_snap, &next_snap) {
+                        Ok(reason) => {
+                            // (c) Verified improvement: promote candidate to new best baseline.
+                            verified_improvement = true;
+                            improvement_reason = Some(reason);
+                            should_update_baseline = true;
+                        }
+                        Err(err) => {
+                            // Keep best accepted baseline; never downgrade on regression.
+                            improvement_reason = Some(err);
+                        }
                     }
                 }
+                Some(_) => {}
             }
-            if !dry_run {
+            if !dry_run && should_update_baseline {
                 state.convergence.last_benchmark_commit = Some(next_snap.commit_sha.clone());
                 state.convergence.last_benchmark_snapshot = Some(next_snap);
             }
@@ -1219,4 +1321,7 @@ mod native {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{TicketClient, TixCliClient, benchmark_snapshot_from_file, run_improver_cycle};
+pub use native::{
+    TicketClient, TixCliClient, benchmark_snapshot_from_file, compute_workload_hash,
+    parse_list_page, run_improver_cycle,
+};
