@@ -81,9 +81,9 @@ Format every secret reference property as a `secret://...` pattern.
 
 ### 4. Add central configuration defaults
 
-Add defaults under `[plugins.settings.<id>]` in `.tixology/config.toml` or a private `0600` host overlay (`~/.config/tixology/config.toml`).
+Add `<id>` to `[plugins].enabled` and add defaults under `[plugins.settings.<id>]` in `.tixology/config.toml` or a private `0600` host overlay (`~/.config/tixology/config.toml`).
 Do not store inline tokens or passwords in TOML files.
-If you add a new top-level section under `[clouds]` or `[sandboxes]`, update `schemas/central-config/v1/schema.json` and `crates/config-core/src/schema_contract.rs` together.
+If you add a new top-level section under `[clouds]` or `[sandboxes]`, update `schemas/central-config/v1/schema.json`, `crates/config-core/src/schema_contract.rs`, and `crates/config-core/src/model.rs` (`CloudsConfig` or `SandboxesConfig`, both with `deny_unknown_fields`) together.
 
 ### 5. Author the standardized skill file (`SKILL.md`)
 
@@ -116,6 +116,7 @@ Run the matching conformance runner (`run_harness_conformance`, `run_cloud_confo
 ### 8. Wire CLI, release inputs, and ontologies
 
 - Register the plugin in `crates/cli/src/plugin_cmd.rs` so `tix plugin list`, `tix plugin validate`, and `tix plugin resolve` recognize it.
+- Update the `len() == 12` assertions in `crates/cli/src/plugin_cmd.rs` tests when you add a built-in plugin.
 - If a Rust crate embeds plugin files with `include_str!`, list every embedded file path in `.github/scripts/release.py` (`RELEASE_INPUTS`) and `.github/scripts/test_release_inputs.py`.
 - Add any new Rust crate to `qa/ci_qualification.py` and `Makefile` (`UNIT_CRATES`).
 - Update `docs/ontology/specification/` and `docs/ontology/history/` with the new plugin files, capabilities, and verification links.
@@ -127,7 +128,7 @@ Run the commands below from the repository root:
 ```sh
 tix plugin check-template --json
 tix plugin list --json
-tix plugin validate --plugins-dir plugins --no-overlay --json
+tix plugin validate --plugins-dir plugins --no-overlay --require-enabled --json
 tix plugin resolve --target <id> --no-overlay --json
 cargo test --locked --manifest-path crates/plugin-sdk/Cargo.toml --features native --test scaffold_and_skills
 cargo run --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflow-lean -- \
@@ -220,7 +221,7 @@ Run the commands below from a repository checkout:
 
 - `tix plugin check-template --json`: validate `plugins/_template/`.
 - `tix plugin list --json`: list plugins discovered under `plugins/<kind>/<id>/`.
-- `tix plugin validate --plugins-dir plugins --no-overlay --json`: validate manifests and startup bindings against `.tixology/config.toml`.
+- `tix plugin validate --plugins-dir plugins --no-overlay --require-enabled --json`: validate manifests and startup bindings against `.tixology/config.toml`.
 - `tix plugin resolve --target <id> --no-overlay --json`: resolve central configuration for a built-in plugin target (add `--profile <name>` or `--preset <name>` when supported).
 - `tix plugin schema`: print the embedded Draft 2020-12 manifest JSON Schema.
 

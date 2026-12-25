@@ -416,6 +416,36 @@ fn phased_plugin_skill_policy_warns_by_default_and_fails_when_enforced_in_lean()
         lean.to_str().unwrap(),
     ]);
     assert_drift_failure(enforced, "missing_plugin_skill");
+
+    let empty_skill = Scratch::minimal_repo("empty-skill");
+    empty_skill.write("plugins/harness/demo/SKILL.md", "");
+    let headingless_skill = Scratch::minimal_repo("headingless-skill");
+    headingless_skill.write(
+        "plugins/harness/demo/SKILL.md",
+        "Plain prose without Markdown headings.\n",
+    );
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = [&empty_skill.0, &headingless_skill.0]
+            .into_iter()
+            .map(|dir| {
+                let lean = &lean;
+                scope.spawn(move || {
+                    let output = run_bin(&[
+                        "verify-ontology-drift",
+                        "--repo",
+                        dir.to_str().unwrap(),
+                        "--require-plugin-skills",
+                        "--lean",
+                        lean.to_str().unwrap(),
+                    ]);
+                    assert_drift_failure(output, "missing_plugin_skill");
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+    });
 }
 
 #[test]

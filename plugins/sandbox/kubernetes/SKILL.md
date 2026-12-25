@@ -43,8 +43,8 @@ Configure this plugin under `[sandboxes.kubernetes]` in `.tixology/config.toml` 
 - `context` (optional string, 1 to 128 characters): Kubernetes client context name.
 - `profiles` (optional object): named profile override tables for `namespace` and `context`.
 
-Use `secret://sandboxes/kubernetes/...` secret references for any credential value.
-Do not store inline kubeconfig tokens or certificates in configuration files.
+This plugin declares no secret key in `schema.json`, and unknown keys are rejected.
+Do not add inline tokens, passwords, or `secret://` values in unknown keys.
 
 ## Preflight checks
 

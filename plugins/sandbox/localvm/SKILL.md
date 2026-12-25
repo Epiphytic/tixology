@@ -41,8 +41,8 @@ Configure this plugin under `[sandboxes.localvm]` in `.tixology/config.toml` or 
 - `profile` (required string): LocalVM profile identifier matching `^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$`.
 - `profiles` (optional object): named profile override tables selecting an alternate `profile` value.
 
-Use `secret://sandboxes/localvm/...` secret references for any credential value.
-Do not store inline tokens or passwords in configuration files.
+This plugin declares no secret key in `schema.json`, and unknown keys are rejected.
+Do not add inline tokens, passwords, or `secret://` values in unknown keys.
 
 ## Preflight checks
 

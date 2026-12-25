@@ -65,7 +65,7 @@ Do not store inline passwords or tokens in configuration files.
 
 Run `tix plugin validate --plugins-dir plugins --no-overlay --json` to verify the manifest, configuration schema, and permission ceiling.
 Confirm that `server_url` uses `http://127.0.0.1:<port>` with no userinfo, query string, fragment, or extra path segment.
-Confirm that `server_password_ref` resolves in the runtime secret store when declared.
+Confirm that `server_password_ref` resolves in the runtime secret store whenever `server_url` is set (the manifest `default_ref` applies when the key is omitted).
 Verify that `render_hook_config` and `launch_command` reuse the exact revision and configuration digest approved during preflight.
 
 ## Troubleshooting

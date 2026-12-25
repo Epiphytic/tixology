@@ -57,8 +57,8 @@ The launcher omits the literal model value `configured-default` from argv.
 - `timeout_seconds` (optional integer, 1 to 300): operation timeout in seconds.
 - `release_pin` (optional string): pinned release formatted as `^[a-f0-9]{40}:[a-f0-9]{64}$`.
 
-Use `secret://plugins/codex/...` secret references for any credential value.
-Do not store inline tokens or passwords in configuration files.
+This plugin declares no secret key in `schema.json`, and unknown keys are rejected.
+Do not add inline tokens, passwords, or `secret://` values in unknown keys.
 
 ## Preflight checks
 
@@ -75,5 +75,4 @@ Verify that any `release_pin` matches the immutable entries in `schemas/plugins/
 - `config_digest_mismatch`: run `preflight` again after any configuration value changes.
 - `invalid_harness_model`: remove any leading `-` character from the `model` value.
 - `launch_args_mismatch`: keep launch arguments equal to the arguments approved during preflight.
-- `missing_secret_ref`: bind every required `secret://plugins/codex/...` reference in the secret store.
 - `permission_denied`: confirm the host policy grants `workspace_write`, `process_exec`, `CODEX_HOME`, and `secret://plugins/codex`.

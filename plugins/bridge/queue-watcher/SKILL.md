@@ -32,7 +32,7 @@ Configure settings in `.tixology/config.toml` or a private `0600` host overlay (
 ```toml
 [plugins.settings.queue-watcher]
 state_path = ".tixology/bridge/queue-watcher/state.json"
-model = "configured-default"
+model = "local"
 port = 11434
 seconds = 1800
 observations = 3
@@ -43,6 +43,9 @@ signer_ref = "secret://bridges/queue-watcher/signer"
 ## Configuration keys
 
 Configure this plugin under `[plugins.settings.queue-watcher]`.
+These settings are validated during configuration and plugin checks only.
+Runtime `ingest` reads `rules` and `state_path` from the event envelope payload, and `tix ci bridge queue-watcher-poll` reads CLI flags with built-in defaults (`1800`, `3`, and `660`).
+The `model` and `port` keys are not wired to a local model caller yet (`query_local_model` has no caller).
 
 - `state_path` (optional string, 1 to 512 characters): private `0600` state file path.
 - `model` (optional string, 1 to 128 characters): local advisory model identifier.

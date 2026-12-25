@@ -44,14 +44,14 @@ Configure this plugin under `[sandboxes.devcontainer]` in `.tixology/config.toml
 The plugin defines no hardcoded resource limits.
 
 - `image_digest` (required string): container image digest matching `^sha256:(?:placeholder|[a-f0-9]{64})$`.
-- `network` (optional string): allowlisted network mode (`none`, `slirp4netns`, `pasta`, `bridge`, or `bridge:<name>`).
+- `network` (optional string): allowlisted network mode (`none`, `slirp4netns`, `pasta`, `bridge`, or `bridge:<name>`). The manifest declares `loopback`, which allows only `none`; `slirp4netns`, `pasta`, and `bridge` modes require an `outbound` network grant.
 - `memory` (optional in schema, required positive size in preflight): memory limit string (1 to 32 characters), such as `"4g"`.
 - `cpus` (optional in schema, required positive number in preflight): CPU limit from `0.01` to `128`.
 - `pids_limit` (optional in schema, required positive integer in preflight): process limit from `1` to `65536`.
 - `profiles` (optional object): named profile override tables.
 
-Use `secret://sandboxes/devcontainer/...` secret references for any credential value.
-Do not store inline tokens or passwords in configuration files.
+This plugin declares no secret key in `schema.json`, and unknown keys are rejected.
+Do not add inline tokens, passwords, or `secret://` values in unknown keys.
 
 ## Preflight checks
 
@@ -65,6 +65,7 @@ Confirm that `network` matches the granted network permission ceiling and that P
 - `placeholder_config_value`: replace `sha256:placeholder` with a real 64-hex `sha256:` image digest.
 - `missing_resource_limit`: set positive values for `memory`, `cpus`, and `pids_limit` in `[sandboxes.devcontainer]` or the selected profile.
 - `exec_outcome_unknown`: inspect container state before retrying after a timed-out `exec` call.
+- `network_permission_exceeded`: grant `outbound` network permission before using `slirp4netns`, `pasta`, or `bridge` modes, or set `network = "none"`.
 - `permission_denied`: confirm the host policy grants `workspace_write`, `loopback` network, `process_exec`, and the required environment variables.
 - `invalid_manifest`: check `plugin.toml` against `schemas/plugin-manifest/v1/schema.json`.
 - `stale_revision`: run `preflight` again with the current configuration revision.

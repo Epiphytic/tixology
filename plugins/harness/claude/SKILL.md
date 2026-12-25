@@ -56,8 +56,8 @@ The launcher omits the literal model value `configured-default` from argv.
 - `preset` (optional string, 1 to 64 characters): named preset key defined under `[agents.presets.<name>]`.
 - `timeout_seconds` (optional integer, 1 to 300): operation timeout in seconds.
 
-Use `secret://plugins/claude/...` secret references for any credential value.
-Do not store inline tokens or passwords in configuration files.
+This plugin declares no secret key in `schema.json`, and unknown keys are rejected.
+Do not add inline tokens, passwords, or `secret://` values in unknown keys.
 
 ## Preflight checks
 
@@ -73,6 +73,5 @@ Verify that `render_hook_config` and `launch_command` reuse the exact revision a
 - `invalid_harness_model`: remove any leading `-` character from the `model` value.
 - `launch_args_mismatch`: keep launch arguments equal to the arguments approved during preflight.
 - `launch_model_mismatch`: remove conflicting `--model` flags between `args` and the launch specification.
-- `missing_secret_ref`: bind every required `secret://plugins/claude/...` reference in the secret store.
 - `permission_denied`: confirm the host policy grants `workspace_write`, `process_exec`, the required environment variables, and `secret://plugins/claude`.
 - `shutdown_incomplete`: inspect leaked launch handles when cleanup returns an error during `shutdown`.

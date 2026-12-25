@@ -1,10 +1,12 @@
-//! End-to-end dummy plugin scaffold test on `plugins/_template/` plus skill
-//! inventory, config-key coverage, authoring-guide links, and ASD-STE100 checks
-//! across all 12 built-in plugins and the template.
+//! End-to-end dummy plugin scaffold test on `plugins/_template/` plus dynamic
+//! plugin discovery, skill inventory, config-key coverage, authoring-guide
+//! links, and ASD-STE100 checks across every built-in plugin and the template.
 
-use std::{fs, path::Path};
+use std::{collections::BTreeSet, fs, path::Path};
 
-use tixology_plugin_sdk::manifest::parse_manifest_toml;
+use tixology_plugin_sdk::manifest::{PluginManifest, parse_manifest_toml};
+
+const PLUGIN_KIND_DIRS: [&str; 4] = ["harness", "cloud", "sandbox", "bridge"];
 
 const ALL_BUILTIN_PLUGINS: [(&str, &str); 12] = [
     ("harness", "agy"),
@@ -137,12 +139,89 @@ fn check_skill_headings_in_order(label: &str, markdown: &str, failures: &mut Vec
     }
 }
 
+fn discover_plugins(root: &Path) -> Vec<(String, String)> {
+    let mut plugins = BTreeSet::new();
+    for kind in PLUGIN_KIND_DIRS {
+        let kind_dir = root.join("plugins").join(kind);
+        let Ok(entries) = fs::read_dir(&kind_dir) else {
+            continue;
+        };
+        for entry in entries {
+            let entry =
+                entry.unwrap_or_else(|err| panic!("failed to read {}: {err}", kind_dir.display()));
+            let path = entry.path();
+            let file_type = entry
+                .file_type()
+                .unwrap_or_else(|err| panic!("failed to stat {}: {err}", path.display()));
+            if !file_type.is_dir() {
+                continue;
+            }
+            let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
+                continue;
+            };
+            if id.starts_with('.') || id == "_template" {
+                continue;
+            }
+            plugins.insert((kind.to_owned(), id));
+        }
+    }
+    plugins.into_iter().collect()
+}
+
+fn validate_skill_markdown(
+    label: &str,
+    skill: &str,
+    manifest: &PluginManifest,
+    failures: &mut Vec<String>,
+) {
+    check_skill_headings_in_order(label, skill, failures);
+
+    if !skill.contains(&manifest.config.section) {
+        failures.push(format!(
+            "{label}: missing config section '{}'",
+            manifest.config.section
+        ));
+    }
+
+    for key in manifest
+        .config
+        .required_keys
+        .iter()
+        .chain(manifest.config.optional_keys.iter())
+        .chain(manifest.config.secret_refs.iter().map(|r| &r.config_key))
+    {
+        let needle = format!("`{key}`");
+        if !skill.contains(&needle) {
+            failures.push(format!("{label}: missing config key {needle}"));
+        }
+    }
+
+    if !skill.contains("secret://") {
+        failures.push(format!("{label}: must document secret:// hygiene"));
+    }
+    if !skill.contains("tix plugin ") {
+        failures.push(format!("{label}: must include a 'tix plugin ' command"));
+    }
+
+    check_ste_prose(label, skill, failures);
+}
+
 #[test]
 fn all_twelve_builtin_plugins_and_template_ship_consistent_ste_skills() {
     let root = repo_root();
     let mut failures = Vec::new();
+    let discovered = discover_plugins(root);
+    let discovered_set: BTreeSet<(String, String)> = discovered.iter().cloned().collect();
 
     for (kind, id) in ALL_BUILTIN_PLUGINS {
+        if !discovered_set.contains(&(kind.to_owned(), id.to_owned())) {
+            failures.push(format!(
+                "plugins/{kind}/{id}: expected built-in plugin directory missing on disk"
+            ));
+        }
+    }
+
+    for (kind, id) in &discovered {
         let plugin_dir = root.join("plugins").join(kind).join(id);
         let manifest_path = plugin_dir.join("plugin.toml");
         let manifest_raw = fs::read_to_string(&manifest_path)
@@ -173,42 +252,21 @@ fn all_twelve_builtin_plugins_and_template_ship_consistent_ste_skills() {
             continue;
         }
         let skill = fs::read_to_string(&skill_path).unwrap();
-        check_skill_headings_in_order(&label, &skill, &mut failures);
-
-        if !skill.contains(&manifest.config.section) {
-            failures.push(format!(
-                "{label}: missing config section '{}'",
-                manifest.config.section
-            ));
-        }
-
-        for key in manifest
-            .config
-            .required_keys
-            .iter()
-            .chain(manifest.config.optional_keys.iter())
-            .chain(manifest.config.secret_refs.iter().map(|r| &r.config_key))
-        {
-            let needle = format!("`{key}`");
-            if !skill.contains(&needle) {
-                failures.push(format!("{label}: missing config key {needle}"));
-            }
-        }
-
-        if !skill.contains("secret://") {
-            failures.push(format!("{label}: must document secret:// hygiene"));
-        }
-        if !skill.contains("tix plugin ") {
-            failures.push(format!("{label}: must include a 'tix plugin ' command"));
-        }
-
-        check_ste_prose(&label, &skill, &mut failures);
+        validate_skill_markdown(&label, &skill, &manifest, &mut failures);
     }
 
+    let template_manifest_raw = fs::read_to_string(root.join("plugins/_template/plugin.toml"))
+        .expect("failed to read plugins/_template/plugin.toml");
+    let template_manifest =
+        parse_manifest_toml(&template_manifest_raw).expect("invalid plugins/_template/plugin.toml");
     let template_skill_path = root.join("plugins/_template/SKILL.md");
     let template_skill = fs::read_to_string(&template_skill_path).unwrap();
-    check_skill_headings_in_order("plugins/_template/SKILL.md", &template_skill, &mut failures);
-    check_ste_prose("plugins/_template/SKILL.md", &template_skill, &mut failures);
+    validate_skill_markdown(
+        "plugins/_template/SKILL.md",
+        &template_skill,
+        &template_manifest,
+        &mut failures,
+    );
 
     let guide_path = root.join("docs/plugins.md");
     let guide = fs::read_to_string(&guide_path).unwrap();
@@ -265,7 +323,7 @@ mod native_scaffold_tests {
         validate::permissions_within, validate_plugin_config,
     };
 
-    use super::repo_root;
+    use super::{repo_root, validate_skill_markdown};
 
     fn copy_dir_recursive(src: &Path, dst: &Path) {
         fs::create_dir_all(dst).unwrap();
@@ -394,9 +452,14 @@ mod native_scaffold_tests {
                     .secret_refs
                     .get(&binding.config_key)
                     .or(binding.default_ref.as_ref());
-                if let Some(secret_ref) = ref_val
-                    && !ctx.available_secrets.contains(secret_ref)
-                {
+                let Some(secret_ref) = ref_val else {
+                    return Err(PluginError::new(
+                        PluginErrorKind::MissingSecretRef,
+                        "missing_secret_ref",
+                        "required secret reference is not configured",
+                    ));
+                };
+                if !ctx.available_secrets.contains(secret_ref) {
                     return Err(PluginError::new(
                         PluginErrorKind::MissingSecretRef,
                         "missing_secret_ref",
@@ -535,6 +598,23 @@ mod native_scaffold_tests {
             .manifest
             .clone();
         assert_eq!(manifest.skill_path.as_deref(), Some("SKILL.md"));
+        assert!(
+            dummy_dir.join("mappings").is_dir(),
+            "dummy scaffold must preserve mappings/ directory"
+        );
+        let dummy_skill = fs::read_to_string(dummy_dir.join("SKILL.md")).unwrap();
+        let mut skill_failures = Vec::new();
+        validate_skill_markdown(
+            "dummy-scaffold/SKILL.md",
+            &dummy_skill,
+            &manifest,
+            &mut skill_failures,
+        );
+        assert!(
+            skill_failures.is_empty(),
+            "dummy scaffold SKILL.md failed checks:\n{}",
+            skill_failures.join("\n")
+        );
 
         let central_raw = r#"
 schema_version = 1
@@ -596,6 +676,7 @@ api_key_ref = "secret://plugins/dummy-scaffold/api-key"
             fs::read_to_string(dummy_dir.join("conformance/scenarios.json")).unwrap();
         let descriptor: ConformanceFixtureManifest = serde_json::from_str(&scenarios_raw).unwrap();
         assert_eq!(descriptor.plugin_id, "dummy-scaffold");
+        assert_eq!(descriptor.kind, manifest.kind);
         assert_eq!(descriptor.scenarios.len(), ConformanceScenario::ALL.len());
         for expected in ConformanceScenario::ALL {
             assert!(descriptor.scenarios.contains(&expected));
@@ -603,7 +684,7 @@ api_key_ref = "secret://plugins/dummy-scaffold/api-key"
 
         let schema_raw = fs::read_to_string(dummy_dir.join("schema.json")).unwrap();
         let schema: serde_json::Value = serde_json::from_str(&schema_raw).unwrap();
-        let mut dummy = DummyScaffoldPlugin::new(manifest.clone(), schema);
+        let mut dummy = DummyScaffoldPlugin::new(manifest.clone(), schema.clone());
 
         let mut values = serde_json::Map::new();
         values.insert("mode".to_owned(), json!("local"));
@@ -647,5 +728,26 @@ api_key_ref = "secret://plugins/dummy-scaffold/api-key"
         assert_conformance_passed(&conf_report)
             .unwrap_or_else(|e| panic!("dummy scaffold failed conformance: {}", e.message));
         assert_eq!(conf_report.results.len(), 8);
+
+        // Also exercise the required-secret refusal branch (required = true).
+        let mut required_manifest = manifest.clone();
+        assert!(!required_manifest.config.secret_refs.is_empty());
+        required_manifest.config.secret_refs[0].required = true;
+        let mut required_dummy = DummyScaffoldPlugin::new(required_manifest, schema);
+        let mut missing_secret_ctx = fixture.preflight_context.clone();
+        missing_secret_ctx.available_secrets.clear();
+        let missing_err = required_dummy
+            .preflight(&missing_secret_ctx)
+            .expect_err("required secret missing from store must refuse preflight");
+        assert_eq!(missing_err.kind, PluginErrorKind::MissingSecretRef);
+        assert_eq!(missing_err.code, "missing_secret_ref");
+        let required_report = run_harness_conformance(&mut required_dummy, &fixture);
+        assert_conformance_passed(&required_report).unwrap_or_else(|e| {
+            panic!(
+                "required-secret dummy scaffold failed conformance: {}",
+                e.message
+            )
+        });
+        assert_eq!(required_report.results.len(), 8);
     }
 }
