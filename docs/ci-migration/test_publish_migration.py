@@ -52,6 +52,11 @@ def _resolve_tix_bin():
             return resolved
     raise RuntimeError(f"Could not find executable tix binary in: {[str(c) for c in candidates]}")
 
+
+def setUpModule():
+    if not os.environ.get("TIX_BIN"):
+        os.environ["TIX_BIN"] = str(_resolve_tix_bin())
+
 DISP_REPO = "disposable-org/tixology-rehearsal"
 DISP_REPO_ID = 999001
 BOT_ID = 777001

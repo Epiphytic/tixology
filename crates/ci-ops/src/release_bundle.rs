@@ -27,6 +27,7 @@ pub const CODEX_VERSIONS: [&str; 4] = ["0.177.1", "0.177.4", "0.178.0", "0.179.0
 
 const ZIP_METHOD_STORED: u16 = 0;
 const ZIP_VERSION: u16 = 20;
+const ZIP_VERSION_MADE_BY_UNIX: u16 = (3 << 8) | ZIP_VERSION;
 const ZIP_DOS_TIME: u16 = 0x0000; // 00:00:00
 const ZIP_DOS_DATE: u16 = 0x0021; // 1980-01-01
 const ZIP_EXTERNAL_ATTR: u32 = 0o600 << 16;
@@ -123,7 +124,7 @@ pub fn write_deterministic_zip(target: &Path, entries: &[(&str, &[u8])]) -> CiRe
 
         // Central directory header (46 bytes + name).
         central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
-        central.extend_from_slice(&ZIP_VERSION.to_le_bytes()); // version made by
+        central.extend_from_slice(&ZIP_VERSION_MADE_BY_UNIX.to_le_bytes()); // version made by (Unix)
         central.extend_from_slice(&ZIP_VERSION.to_le_bytes()); // version needed
         central.extend_from_slice(&0u16.to_le_bytes()); // flags
         central.extend_from_slice(&ZIP_METHOD_STORED.to_le_bytes());

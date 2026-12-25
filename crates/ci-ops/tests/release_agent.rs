@@ -233,11 +233,16 @@ impl LocalCliInstaller for MockInstaller {
         &mut self,
         tag: &str,
         _commit: &str,
+        expected_asset_sha256: &str,
     ) -> CiResult<LocalCliInstallEvidence> {
         self.calls += 1;
         if self.fail {
             return Err(CiOpsError::new("cli_install_failed", "simulated failure"));
         }
+        let hex_digest = expected_asset_sha256
+            .strip_prefix("sha256:")
+            .unwrap_or(expected_asset_sha256)
+            .to_owned();
         Ok(LocalCliInstallEvidence {
             tag: tag.into(),
             expected_version: self.version.clone(),
@@ -245,6 +250,8 @@ impl LocalCliInstaller for MockInstaller {
             tixology_bin: "/bin/tixology".into(),
             tix_version_output: format!("tix {}", self.version),
             tixology_version_output: format!("tixology {}", self.version),
+            installed_tix_sha256: Some(hex_digest.clone()),
+            installed_tixology_sha256: Some(hex_digest),
         })
     }
 }
@@ -491,4 +498,77 @@ fn verify_local_cli_installation_checks_both_binaries() {
     assert!(verify_local_cli_installation(&tix, &tixology, "v1.53.0").is_err());
     fs::write(&tixology, "#!/bin/sh\necho 'tixology 1.51.0'\n").unwrap();
     assert!(verify_local_cli_installation(&tix, &tixology, "v1.52.0").is_err());
+}
+
+#[test]
+fn setup_sh_installer_scrubs_env_pins_release_and_checks_sha256() {
+    use tixology_ci_ops::process::sha256_hex;
+    use tixology_ci_ops::release_agent::SetupShLocalCliInstaller;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let install_dir = tmp.path().join("bin");
+    fs::create_dir_all(&install_dir).unwrap();
+    let script = tmp.path().join("setup.sh");
+    let body = r#"#!/bin/sh
+set -eu
+if [ -n "${TIX_TRUST_POLICY_FILE:-}" ]; then
+  echo "leaked TIX_TRUST_POLICY_FILE" >&2
+  exit 9
+fi
+if [ "${TIX_EXPECTED_RELEASE_TAG:-}" != "v1.52.0" ]; then
+  echo "missing tag" >&2
+  exit 10
+fi
+if [ "${TIX_EXPECTED_RELEASE_COMMIT:-}" != "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]; then
+  echo "missing commit" >&2
+  exit 11
+fi
+printf '#!/bin/sh\nif [ "$0" = "%s/tix" ]; then echo "tix 1.52.0"; else echo "tixology 1.52.0"; fi\n' "$TIX_INSTALL_DIR" > "$TIX_INSTALL_DIR/tix"
+cp "$TIX_INSTALL_DIR/tix" "$TIX_INSTALL_DIR/tixology"
+chmod 755 "$TIX_INSTALL_DIR/tix" "$TIX_INSTALL_DIR/tixology"
+"#;
+    fs::write(&script, body).unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // SAFETY: unit test runs scoped check verifying SetupShLocalCliInstaller clears env.
+    unsafe {
+        std::env::set_var("TIX_TRUST_POLICY_FILE", "/tmp/evil-trust-policy.toml");
+    }
+    let mut installer = SetupShLocalCliInstaller {
+        setup_script: script,
+        install_dir: install_dir.clone(),
+    };
+    // Run once with wrong digest -> fails with cli_digest_mismatch (env check already passed!).
+    let err = installer
+        .install_and_verify("v1.52.0", &"a".repeat(40), &"0".repeat(64))
+        .unwrap_err();
+    assert_eq!(err.code, "cli_digest_mismatch");
+
+    // Hash the installed binary and run again with the matching digest -> succeeds.
+    let actual_sha = sha256_hex(&fs::read(install_dir.join("tix")).unwrap());
+    let ev = installer
+        .install_and_verify("v1.52.0", &"a".repeat(40), &actual_sha)
+        .unwrap();
+    assert_eq!(
+        ev.installed_tix_sha256.as_deref(),
+        Some(actual_sha.as_str())
+    );
+    assert_eq!(
+        ev.installed_tixology_sha256.as_deref(),
+        Some(actual_sha.as_str())
+    );
+}
+
+#[test]
+fn eligibility_rejects_flag_like_ticket_id() {
+    let cfg = resolved_config();
+    let owned_peers = peer_keys();
+    let peers: Vec<(&str, &str)> = owned_peers.iter().map(|(r, k)| (*r, k.as_str())).collect();
+    let mut item = sample_item(ReleaseWorkKind::PublishAndVerify);
+    item.release_ticket_id = "--help".into();
+    let decision = evaluate_release_eligibility(&cfg, &item, &pk(1), &peers, &valid_grants());
+    assert!(matches!(
+        decision,
+        ReleaseEligibilityDecision::Refuse { code, .. } if code == "invalid_ticket_id"
+    ));
 }

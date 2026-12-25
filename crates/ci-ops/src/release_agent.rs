@@ -26,12 +26,15 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::Read,
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tixology_config_core::{
     model::CentralConfig,
     validate::{
@@ -363,6 +366,64 @@ pub struct LocalCliInstallEvidence {
     pub tixology_bin: PathBuf,
     pub tix_version_output: String,
     pub tixology_version_output: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_tix_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed_tixology_sha256: Option<String>,
+}
+
+/// Resolve the published release asset name for the current host platform.
+pub fn host_cli_asset_name() -> CiResult<&'static str> {
+    match (std::env::consts::ARCH, std::env::consts::OS) {
+        ("aarch64", "macos") => Ok("tix-aarch64-apple-darwin"),
+        ("x86_64", "macos") => Ok("tix-x86_64-apple-darwin"),
+        ("aarch64", "linux") => Ok("tix-aarch64-unknown-linux-gnu"),
+        ("x86_64", "linux") => Ok("tix-x86_64-unknown-linux-gnu"),
+        (arch, os) => Err(CiOpsError::new(
+            "unsupported_host_target",
+            format!("no published CLI binary target for {arch}/{os}"),
+        )),
+    }
+}
+
+/// Validate a release-tracking ticket ID (must start with ASCII alphanumeric
+/// and contain only `[A-Za-z0-9._:-]`, preventing CLI flag injection).
+pub fn is_valid_release_ticket_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    (1..=128).contains(&bytes.len())
+        && bytes[0].is_ascii_alphanumeric()
+        && !id.contains("..")
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'.' | b'_' | b':' | b'-'))
+}
+
+fn sha256_file_hex(path: &Path) -> CiResult<String> {
+    let mut file = File::open(path).map_err(|e| {
+        CiOpsError::new(
+            "cli_install_verify_failed",
+            format!("cannot open installed binary {}: {e}", path.display()),
+        )
+    })?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 65_536];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| {
+            CiOpsError::new(
+                "cli_install_verify_failed",
+                format!("cannot read installed binary {}: {e}", path.display()),
+            )
+        })?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+fn normalize_sha256_hex(raw: &str) -> &str {
+    raw.strip_prefix("sha256:").unwrap_or(raw)
 }
 
 /// Verify that installed `tix` and `tixology` executables both report the exact
@@ -442,7 +503,48 @@ pub fn verify_local_cli_installation(
         tixology_bin: tixology_bin.to_path_buf(),
         tix_version_output: tix_out,
         tixology_version_output: tixology_out,
+        installed_tix_sha256: sha256_file_hex(tix_bin).ok(),
+        installed_tixology_sha256: sha256_file_hex(tixology_bin).ok(),
     })
+}
+
+/// Verify both installed CLI binaries' `--version` outputs AND assert their
+/// SHA-256 matches the verified host asset digest from `PublishedReleaseEvidence`.
+pub fn verify_local_cli_installation_with_digest(
+    tix_bin: &Path,
+    tixology_bin: &Path,
+    expected_tag: &str,
+    expected_asset_sha256: &str,
+) -> CiResult<LocalCliInstallEvidence> {
+    let expected_hex = normalize_sha256_hex(expected_asset_sha256).to_ascii_lowercase();
+    if expected_hex.len() != 64 || !expected_hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(CiOpsError::new(
+            "invalid_expected_digest",
+            "expected host CLI asset SHA-256 must be 64 hex characters",
+        ));
+    }
+    let mut ev = verify_local_cli_installation(tix_bin, tixology_bin, expected_tag)?;
+    let tix_sha = sha256_file_hex(tix_bin)?;
+    let tixology_sha = sha256_file_hex(tixology_bin)?;
+    if tix_sha != expected_hex {
+        return Err(CiOpsError::new(
+            "cli_digest_mismatch",
+            format!(
+                "installed tix SHA-256 {tix_sha} does not match verified release asset {expected_hex}"
+            ),
+        ));
+    }
+    if tixology_sha != expected_hex {
+        return Err(CiOpsError::new(
+            "cli_digest_mismatch",
+            format!(
+                "installed tixology SHA-256 {tixology_sha} does not match verified release asset {expected_hex}"
+            ),
+        ));
+    }
+    ev.installed_tix_sha256 = Some(tix_sha);
+    ev.installed_tixology_sha256 = Some(tixology_sha);
+    Ok(ev)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -450,7 +552,6 @@ pub struct ReleaseStepState {
     pub release_notes_pr_number: Option<u64>,
     pub release_notes_branch: Option<String>,
     pub pr_review_request_id: Option<String>,
-    pub pr_review_accepted: bool,
     pub merge_commit: Option<String>,
     pub workflow_verified: bool,
     pub tag_sha: Option<String>,
@@ -601,11 +702,18 @@ pub trait ReleaseExecutionBackend {
 }
 
 pub trait LocalCliInstaller {
-    fn install_and_verify(&mut self, tag: &str, commit: &str) -> CiResult<LocalCliInstallEvidence>;
+    fn install_and_verify(
+        &mut self,
+        tag: &str,
+        commit: &str,
+        expected_asset_sha256: &str,
+    ) -> CiResult<LocalCliInstallEvidence>;
 }
 
-/// Real `LocalCliInstaller` invoking `setup.sh` and verifying both
-/// `tix --version` and `tixology --version`.
+/// Real `LocalCliInstaller` invoking `setup.sh` in a scrubbed environment
+/// pinned to `TIX_EXPECTED_RELEASE_TAG` and `TIX_EXPECTED_RELEASE_COMMIT`,
+/// then verifying both `tix --version`, `tixology --version`, and SHA-256
+/// equality against the verified host asset digest in `PublishedReleaseEvidence`.
 pub struct SetupShLocalCliInstaller {
     pub setup_script: PathBuf,
     pub install_dir: PathBuf,
@@ -615,9 +723,19 @@ impl LocalCliInstaller for SetupShLocalCliInstaller {
     fn install_and_verify(
         &mut self,
         tag: &str,
-        _commit: &str,
+        commit: &str,
+        expected_asset_sha256: &str,
     ) -> CiResult<LocalCliInstallEvidence> {
-        let mut env: BTreeMap<String, String> = std::env::vars().collect();
+        let mut env = BTreeMap::new();
+        for key in ["PATH", "HOME", "TMPDIR", "USER", "LANG"] {
+            if let Ok(val) = std::env::var(key) {
+                env.insert(key.to_owned(), val);
+            }
+        }
+        env.entry("PATH".to_owned())
+            .or_insert_with(|| "/usr/bin:/bin".to_owned());
+        env.insert("TIX_EXPECTED_RELEASE_TAG".to_owned(), tag.to_owned());
+        env.insert("TIX_EXPECTED_RELEASE_COMMIT".to_owned(), commit.to_owned());
         env.insert(
             "TIX_INSTALL_DIR".to_owned(),
             self.install_dir.to_string_lossy().into_owned(),
@@ -639,10 +757,11 @@ impl LocalCliInstaller for SetupShLocalCliInstaller {
                 "setup.sh post-release CLI installation failed",
             ));
         }
-        verify_local_cli_installation(
+        verify_local_cli_installation_with_digest(
             &self.install_dir.join("tix"),
             &self.install_dir.join("tixology"),
             tag,
+            expected_asset_sha256,
         )
     }
 }
@@ -685,6 +804,12 @@ pub fn evaluate_release_eligibility(
         return ReleaseEligibilityDecision::Refuse {
             code: "invalid_commit".into(),
             reason: "release commit must be 40-char lowercase hex".into(),
+        };
+    }
+    if !is_valid_release_ticket_id(&item.release_ticket_id) {
+        return ReleaseEligibilityDecision::Refuse {
+            code: "invalid_ticket_id".into(),
+            reason: "release_ticket_id must match ^[A-Za-z0-9][A-Za-z0-9._:-]*$".into(),
         };
     }
     if !is_release_tracking_task_branch(&item.release_ticket_branch) {
@@ -962,16 +1087,42 @@ pub fn run_release_agent_tick(
         store.update_checkpoints(&key, &state, now_secs)?;
     }
 
-    // Step 3: Post-release local CLI installation & version verification BEFORE closeout.
+    // Step 3: Post-release local CLI installation, version, & SHA-256 digest verification BEFORE closeout.
     if config.verify_local_cli_install && !state.local_cli_installed {
-        let cli_ev = match installer.install_and_verify(&item.tag, &item.commit) {
-            Ok(ev) => ev,
+        let host_asset = match host_cli_asset_name() {
+            Ok(name) => name,
             Err(err) => {
                 let _ = store.record_failure(&key, &err.code, now_secs);
                 return Err(err);
             }
         };
+        let Some(expected_asset_digest) = state.asset_digests.get(host_asset).cloned() else {
+            let _ = store.record_failure(&key, "missing_host_asset_digest", now_secs);
+            return Err(CiOpsError::new(
+                "missing_host_asset_digest",
+                format!(
+                    "verified release evidence missing host target asset digest for {host_asset}"
+                ),
+            ));
+        };
+        let cli_ev =
+            match installer.install_and_verify(&item.tag, &item.commit, &expected_asset_digest) {
+                Ok(ev) => ev,
+                Err(err) => {
+                    let _ = store.record_failure(&key, &err.code, now_secs);
+                    return Err(err);
+                }
+            };
         let expected_semver = item.tag.trim_start_matches('v');
+        let expected_hex = normalize_sha256_hex(&expected_asset_digest).to_ascii_lowercase();
+        let digest_ok = cli_ev
+            .installed_tix_sha256
+            .as_deref()
+            .is_some_and(|s| s.eq_ignore_ascii_case(&expected_hex))
+            && cli_ev
+                .installed_tixology_sha256
+                .as_deref()
+                .is_some_and(|s| s.eq_ignore_ascii_case(&expected_hex));
         if cli_ev.expected_version != expected_semver
             || cli_ev.tix_version_output != format!("tix {expected_semver}")
             || cli_ev.tixology_version_output != format!("tixology {expected_semver}")
@@ -980,6 +1131,13 @@ pub fn run_release_agent_tick(
             return Err(CiOpsError::new(
                 "cli_version_mismatch",
                 "installed CLI versions do not match latest stable release tag",
+            ));
+        }
+        if !digest_ok {
+            let _ = store.record_failure(&key, "cli_digest_mismatch", now_secs);
+            return Err(CiOpsError::new(
+                "cli_digest_mismatch",
+                "installed CLI binary SHA-256 does not match verified release asset digest",
             ));
         }
         state.local_cli_installed = true;

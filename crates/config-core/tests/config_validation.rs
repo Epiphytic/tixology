@@ -1370,6 +1370,24 @@ allow_production_deploy = false
     assert!(resolved.config.listeners.release_agent.unwrap().enabled);
     assert!(!tixology_config_core::ReleaseAgentListenerConfig::default().enabled);
 
+    // S8: Minimal [listeners.release_agent] omitting mode/repo/id must default to valid shadow config.
+    let minimal_toml = r#"
+schema_version = 1
+[listeners.release_agent]
+enabled = false
+placement = "localvm"
+network_isolation_mode = "localvm-isolated"
+signer_ref = "secret://roles/release-agent"
+tag_key_ref = "secret://roles/release-agent/tag-signing"
+"#;
+    let minimal = resolve_central_config(Some(minimal_toml), None, &CliOverrides::default())
+        .expect("minimal release_agent config must default to valid shadow mode");
+    let ra_min = minimal.config.listeners.release_agent.unwrap();
+    assert_eq!(ra_min.release_mode, "shadow");
+    assert_eq!(ra_min.repository, "shadow/tixology-rehearsal");
+    assert_eq!(ra_min.repository_id, 1);
+    assert!(!ra_min.enabled);
+
     // Incompatible placement/isolation mode must fail.
     let bad_iso = valid_toml.replace("localvm-isolated", "kubernetes-network-policy");
     let err = resolve_central_config(Some(&bad_iso), None, &CliOverrides::default())

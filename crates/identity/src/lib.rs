@@ -280,18 +280,18 @@ pub fn validate_detached_integrator_grants_canonical(
 /// Check whether a `/task/...` branch path designates a release-tracking branch
 /// eligible for `write` under the AAF-01 Section 3.5 Isolated Release Agent ceiling.
 pub fn is_release_tracking_task_branch(branch: &str) -> bool {
-    let Some(rest) = branch.strip_prefix("/task/") else {
-        return false;
-    };
-    let trimmed = rest.trim_end_matches('/');
-    if trimmed.is_empty() {
+    const CANONICAL_ROOTS: [&str; 3] = [
+        "/task/release/",
+        "/task/releases/",
+        "/task/release-tracking/",
+    ];
+    if branch.contains("..")
+        || branch.contains("//")
+        || branch.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
         return false;
     }
-    trimmed.split('/').any(|seg| {
-        matches!(seg, "release" | "releases" | "release-tracking")
-            || seg.starts_with("release-")
-            || seg.ends_with("-release")
-    })
+    CANONICAL_ROOTS.iter().any(|root| branch.starts_with(root))
 }
 
 /// Canonical AAF-01 Section 3.5 Isolated Release Agent grant ceiling validation
@@ -1174,9 +1174,7 @@ mod detached_integrator_identity_tests {
         for alt_branch in [
             "/task/releases/",
             "/task/release-tracking/",
-            "/task/release-v1-52-0/",
-            "/task/phase-release/",
-            "/task/autonomous-agent-fleet-v2/aaf-04-release/",
+            "/task/release/v1-52-0/",
         ] {
             assert!(
                 validate_release_agent_grants_canonical(&[(
@@ -1186,6 +1184,27 @@ mod detached_integrator_identity_tests {
                 )])
                 .is_ok(),
                 "expected valid release tracking branch {alt_branch}"
+            );
+        }
+
+        for non_release_branch in [
+            "/task/delivery/release-notes-fix/",
+            "/task/release-v1-52-0/",
+            "/task/phase-release/",
+            "/task/autonomous-agent-fleet-v2/aaf-04-release/",
+        ] {
+            assert!(
+                !is_release_tracking_task_branch(non_release_branch),
+                "expected non-release branch rejection for {non_release_branch}"
+            );
+            assert!(
+                validate_release_agent_grants_canonical(&[(
+                    "task",
+                    non_release_branch,
+                    &["read", "write"][..]
+                )])
+                .is_err(),
+                "expected grant rejection for non-release branch {non_release_branch}"
             );
         }
 

@@ -3,10 +3,10 @@
 
 use std::{
     collections::BTreeSet,
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -112,7 +112,9 @@ fn read_regular(path: &Path, limit: u64, private: bool) -> CiResult<Vec<u8>> {
         return Err(withheld());
     }
     let after = file.metadata().map_err(|_| withheld())?;
-    if (after.len(), after.ctime_nsec()) != (info.len(), info.ctime_nsec()) {
+    if (after.len(), after.ctime(), after.ctime_nsec())
+        != (info.len(), info.ctime(), info.ctime_nsec())
+    {
         return Err(withheld());
     }
     Ok(data)
@@ -149,7 +151,9 @@ fn sha256_regular_streaming(path: &Path, limit: u64, private: bool) -> CiResult<
         return Err(withheld());
     }
     let after = file.metadata().map_err(|_| withheld())?;
-    if (after.len(), after.ctime_nsec()) != (info.len(), info.ctime_nsec()) {
+    if (after.len(), after.ctime(), after.ctime_nsec())
+        != (info.len(), info.ctime(), info.ctime_nsec())
+    {
         return Err(withheld());
     }
     Ok(hex::encode(hasher.finalize()))
@@ -185,9 +189,56 @@ fn is_lower_hex(s: &str, expected_len: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+fn resolve_path_for_overlap(p: &Path) -> PathBuf {
+    let abs = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(p)
+    };
+    if let Ok(canon) = abs.canonicalize() {
+        return canon;
+    }
+    // Walk up to the nearest existing ancestor, canonicalize it, and re-append
+    // the non-existing tail components (normalizing `.` and `..`).
+    let mut tail = Vec::new();
+    let mut cur = abs.as_path();
+    while let Some(parent) = cur.parent() {
+        if let Some(name) = cur.file_name() {
+            tail.push(name.to_os_string());
+        }
+        cur = parent;
+        if let Ok(canon) = cur.canonicalize() {
+            let mut out = canon;
+            for seg in tail.into_iter().rev() {
+                if seg == "." {
+                    continue;
+                } else if seg == ".." {
+                    out.pop();
+                } else {
+                    out.push(seg);
+                }
+            }
+            return out;
+        }
+    }
+    let mut out = PathBuf::new();
+    for comp in abs.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 fn paths_overlap(a: &Path, b: &Path) -> bool {
-    let ca = a.canonicalize().unwrap_or_else(|_| a.to_path_buf());
-    let cb = b.canonicalize().unwrap_or_else(|_| b.to_path_buf());
+    let ca = resolve_path_for_overlap(a);
+    let cb = resolve_path_for_overlap(b);
     ca.starts_with(&cb) || cb.starts_with(&ca)
 }
 
@@ -430,7 +481,3 @@ pub fn export_statement(
         "size": final_data.len() as u64,
     }))
 }
-
-/// Silence unused helper warning only where `File` isn't needed directly.
-#[allow(dead_code)]
-fn _keep_file_import(_: Option<File>) {}

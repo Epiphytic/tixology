@@ -76,11 +76,13 @@ fn lower_hex(value: &str, len: usize) -> bool {
 }
 
 fn valid_release_id(id: &str) -> bool {
-    (1..=MAX_RELEASE_ID_BYTES).contains(&id.len())
+    let bytes = id.as_bytes();
+    (1..=MAX_RELEASE_ID_BYTES).contains(&bytes.len())
+        && bytes[0].is_ascii_alphanumeric()
         && !id.contains("..")
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(*b, b'-' | b'_' | b'.' | b':'))
 }
 
 fn valid_release_tag(tag: &str) -> bool {
@@ -359,8 +361,6 @@ pub struct ReleaseStepCheckpoints {
     pub release_notes_branch: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pr_review_request_id: Option<String>,
-    #[serde(default)]
-    pub pr_review_accepted: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_commit: Option<String>,
     #[serde(default)]
@@ -389,8 +389,88 @@ pub struct ReleaseStepCheckpoints {
     pub closed_out: bool,
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TagCommitment {
+    pub commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag_sha: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub statement_sha256: Option<String>,
+    #[serde(default)]
+    pub asset_digests: BTreeMap<String, String>,
+}
+
+impl TagCommitment {
+    fn has_immutable_fields(&self) -> bool {
+        self.tag_sha.is_some()
+            || self.release_id.is_some()
+            || self.statement_sha256.is_some()
+            || !self.asset_digests.is_empty()
+    }
+
+    fn seed_checkpoints(&self, cp: &mut ReleaseStepCheckpoints) {
+        if cp.tag_sha.is_none() {
+            cp.tag_sha = self.tag_sha.clone();
+        }
+        if cp.release_id.is_none() {
+            cp.release_id = self.release_id;
+        }
+        if cp.statement_sha256.is_none() {
+            cp.statement_sha256 = self.statement_sha256.clone();
+        }
+        for (k, v) in &self.asset_digests {
+            cp.asset_digests
+                .entry(k.clone())
+                .or_insert_with(|| v.clone());
+        }
+    }
+
+    fn verify_matches(&self, commit: &str, next: &ReleaseStepCheckpoints) -> Result<()> {
+        if !self.commit.is_empty() && self.commit != commit {
+            return Err(format!(
+                "immutable release violation: tag already committed to commit {}, got {commit}",
+                self.commit
+            )
+            .into());
+        }
+        let prior = ReleaseStepCheckpoints {
+            tag_sha: self.tag_sha.clone(),
+            release_id: self.release_id,
+            statement_sha256: self.statement_sha256.clone(),
+            asset_digests: self.asset_digests.clone(),
+            ..ReleaseStepCheckpoints::default()
+        };
+        verify_immutable_release_commitment(&prior, next)
+    }
+
+    fn merge_from(&mut self, commit: &str, cp: &ReleaseStepCheckpoints) -> Result<()> {
+        if self.commit.is_empty() {
+            self.commit = commit.to_owned();
+        }
+        self.verify_matches(commit, cp)?;
+        if self.tag_sha.is_none() {
+            self.tag_sha = cp.tag_sha.clone();
+        }
+        if self.release_id.is_none() {
+            self.release_id = cp.release_id;
+        }
+        if self.statement_sha256.is_none() {
+            self.statement_sha256 = cp.statement_sha256.clone();
+        }
+        for (k, v) in &cp.asset_digests {
+            self.asset_digests
+                .entry(k.clone())
+                .or_insert_with(|| v.clone());
+        }
+        Ok(())
+    }
+}
+
 /// Refuse any update that mutates an already-recorded `tag_sha`,
-/// `statement_sha256`, or any entry in `asset_digests` on retry.
+/// `release_id`, `statement_sha256`, or any entry in `asset_digests` on retry.
 pub fn verify_immutable_release_commitment(
     prior: &ReleaseStepCheckpoints,
     next: &ReleaseStepCheckpoints,
@@ -402,6 +482,14 @@ pub fn verify_immutable_release_commitment(
     }
     if prior.tag_sha.is_some() && next.tag_sha.is_none() {
         return Err("immutable release violation: tag_sha was cleared across retry".into());
+    }
+    if let (Some(prev_rid), Some(new_rid)) = (prior.release_id, next.release_id)
+        && prev_rid != new_rid
+    {
+        return Err("immutable release violation: release_id changed across retry".into());
+    }
+    if prior.release_id.is_some() && next.release_id.is_none() {
+        return Err("immutable release violation: release_id was cleared across retry".into());
     }
     if let (Some(prev_stmt), Some(new_stmt)) = (&prior.statement_sha256, &next.statement_sha256)
         && prev_stmt != new_stmt
@@ -496,7 +584,36 @@ pub enum ReleaseReservation {
 struct LedgerState {
     version: u32,
     tag_attempts: BTreeMap<String, u32>,
+    #[serde(default)]
+    tag_commitments: BTreeMap<String, TagCommitment>,
     records: BTreeMap<String, ReleaseAttemptRecord>,
+}
+
+fn effective_tag_commitment(state: &LedgerState, tag: &str) -> Option<TagCommitment> {
+    if let Some(c) = state.tag_commitments.get(tag) {
+        return Some(c.clone());
+    }
+    // Backfill view for legacy ledgers written before `tag_commitments` existed.
+    let mut derived: Option<TagCommitment> = None;
+    for rec in state.records.values() {
+        if rec.key.tag != tag {
+            continue;
+        }
+        let cp = &rec.checkpoints;
+        if cp.tag_sha.is_none()
+            && cp.release_id.is_none()
+            && cp.statement_sha256.is_none()
+            && cp.asset_digests.is_empty()
+        {
+            continue;
+        }
+        let entry = derived.get_or_insert_with(|| TagCommitment {
+            commit: rec.key.commit.clone(),
+            ..TagCommitment::default()
+        });
+        let _ = entry.merge_from(&rec.key.commit, cp);
+    }
+    derived
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -579,6 +696,7 @@ impl ReleaseLedger {
                 return Ok(LedgerState {
                     version: 1,
                     tag_attempts: BTreeMap::new(),
+                    tag_commitments: BTreeMap::new(),
                     records: BTreeMap::new(),
                 });
             }
@@ -624,6 +742,17 @@ impl ReleaseLedger {
         key.validate()?;
         let digest = key.digest();
         self.with_lock(|state| {
+            let tag_commitment = effective_tag_commitment(state, &key.tag);
+            if let Some(commitment) = &tag_commitment
+                && !commitment.commit.is_empty()
+                && commitment.commit != key.commit
+            {
+                return Err(format!(
+                    "immutable release violation: tag '{}' already committed to commit {}, got {}",
+                    key.tag, commitment.commit, key.commit
+                )
+                .into());
+            }
             if let Some(existing) = state.records.get(&digest) {
                 return match existing.state {
                     AttemptState::Completed => Ok((
@@ -656,7 +785,11 @@ impl ReleaseLedger {
                         }
                         let next_attempt = used + 1;
                         state.tag_attempts.insert(key.tag.clone(), next_attempt);
-                        let checkpoints = existing.checkpoints.clone();
+                        let mut checkpoints = existing.checkpoints.clone();
+                        if let Some(commitment) = &tag_commitment {
+                            commitment.seed_checkpoints(&mut checkpoints);
+                            commitment.verify_matches(&key.commit, &checkpoints)?;
+                        }
                         state.records.insert(
                             digest,
                             ReleaseAttemptRecord {
@@ -695,7 +828,10 @@ impl ReleaseLedger {
             }
             let next_attempt = used + 1;
             state.tag_attempts.insert(key.tag.clone(), next_attempt);
-            let checkpoints = ReleaseStepCheckpoints::default();
+            let mut checkpoints = ReleaseStepCheckpoints::default();
+            if let Some(commitment) = &tag_commitment {
+                commitment.seed_checkpoints(&mut checkpoints);
+            }
             state.records.insert(
                 digest,
                 ReleaseAttemptRecord {
@@ -732,6 +868,10 @@ impl ReleaseLedger {
         key.validate()?;
         let digest = key.digest();
         self.with_lock(|state| {
+            let mut commitment = effective_tag_commitment(state, &key.tag).unwrap_or_default();
+            if commitment.has_immutable_fields() {
+                commitment.verify_matches(&key.commit, &checkpoints)?;
+            }
             let record = state
                 .records
                 .get_mut(&digest)
@@ -740,6 +880,10 @@ impl ReleaseLedger {
                 return Err("cannot release non-in-flight release-agent attempt".into());
             }
             verify_immutable_release_commitment(&record.checkpoints, &checkpoints)?;
+            commitment.merge_from(&key.commit, &checkpoints)?;
+            if commitment.has_immutable_fields() {
+                state.tag_commitments.insert(key.tag.clone(), commitment);
+            }
             record.checkpoints = checkpoints;
             record.state = AttemptState::Failed;
             record.updated_at = now_secs;
@@ -764,15 +908,27 @@ impl ReleaseLedger {
         key.validate()?;
         let digest = key.digest();
         self.with_lock(|state| {
+            let mut commitment = effective_tag_commitment(state, &key.tag).unwrap_or_default();
+            if commitment.has_immutable_fields() {
+                commitment.verify_matches(&key.commit, &checkpoints)?;
+            }
             let record = state
                 .records
                 .get_mut(&digest)
                 .ok_or("unknown release-agent attempt")?;
             verify_immutable_release_commitment(&record.checkpoints, &checkpoints)?;
+            commitment.merge_from(&key.commit, &checkpoints)?;
+            if commitment.has_immutable_fields() {
+                state.tag_commitments.insert(key.tag.clone(), commitment);
+            }
             record.checkpoints = checkpoints;
             record.updated_at = now_secs;
             Ok(((), true))
         })
+    }
+
+    pub fn tag_commitment(&self, tag: &str) -> Result<Option<TagCommitment>> {
+        self.with_lock(|state| Ok((effective_tag_commitment(state, tag), false)))
     }
 
     pub fn complete(
@@ -784,6 +940,7 @@ impl ReleaseLedger {
         key.validate()?;
         let digest = key.digest();
         self.with_lock(|state| {
+            let mut commitment = effective_tag_commitment(state, &key.tag).unwrap_or_default();
             let record = state
                 .records
                 .get_mut(&digest)
@@ -795,6 +952,22 @@ impl ReleaseLedger {
                     "immutable release violation: outcome tag_sha differs from checkpoint".into(),
                 );
             }
+            if let (Some(prev_tag), Some(new_tag)) = (&commitment.tag_sha, &outcome.tag_sha)
+                && prev_tag != new_tag
+            {
+                return Err(
+                    "immutable release violation: outcome tag_sha differs from tag commitment"
+                        .into(),
+                );
+            }
+            if let (Some(prev_rid), Some(new_rid)) = (commitment.release_id, outcome.release_id)
+                && prev_rid != new_rid
+            {
+                return Err(
+                    "immutable release violation: outcome release_id differs from tag commitment"
+                        .into(),
+                );
+            }
             if let (Some(prev_stmt), Some(new_stmt)) = (
                 &record.checkpoints.statement_sha256,
                 &outcome.statement_sha256,
@@ -804,6 +977,32 @@ impl ReleaseLedger {
                     "immutable release violation: outcome statement_sha256 differs from checkpoint"
                         .into(),
                 );
+            }
+            if let (Some(prev_stmt), Some(new_stmt)) = (
+                &commitment.statement_sha256,
+                &outcome.statement_sha256,
+            ) && prev_stmt != new_stmt
+            {
+                return Err(
+                    "immutable release violation: outcome statement_sha256 differs from tag commitment"
+                        .into(),
+                );
+            }
+            commitment.merge_from(&key.commit, &record.checkpoints)?;
+            if commitment.commit.is_empty() {
+                commitment.commit = key.commit.clone();
+            }
+            if commitment.tag_sha.is_none() {
+                commitment.tag_sha = outcome.tag_sha.clone();
+            }
+            if commitment.release_id.is_none() {
+                commitment.release_id = outcome.release_id;
+            }
+            if commitment.statement_sha256.is_none() {
+                commitment.statement_sha256 = outcome.statement_sha256.clone();
+            }
+            if commitment.has_immutable_fields() {
+                state.tag_commitments.insert(key.tag.clone(), commitment);
             }
             record.state = AttemptState::Completed;
             record.updated_at = now_secs;

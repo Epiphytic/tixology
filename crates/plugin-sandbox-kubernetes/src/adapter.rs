@@ -681,6 +681,7 @@ pub struct KubernetesPlugin<B: KubernetesSandboxBackend> {
     exec_cache: BTreeMap<(String, String), (Vec<String>, ExecReceipt)>,
     unknown_execs: BTreeSet<(String, String)>,
     config_digest: String,
+    release_egress_allowlist: Vec<String>,
 }
 
 impl KubernetesPlugin<MockKubernetesSandboxBackend> {
@@ -719,7 +720,15 @@ impl<B: KubernetesSandboxBackend> KubernetesPlugin<B> {
             exec_cache: BTreeMap::new(),
             unknown_execs: BTreeSet::new(),
             config_digest,
+            release_egress_allowlist: Vec::new(),
         })
+    }
+
+    /// Attach an explicit origin-only egress allowlist required when preparing
+    /// pods under the `"release"` profile (AAF-04).
+    pub fn with_release_egress_allowlist(mut self, allowlist: Vec<String>) -> Self {
+        self.release_egress_allowlist = allowlist;
+        self
     }
 
     pub fn backend(&self) -> &B {
@@ -999,6 +1008,12 @@ impl<B: KubernetesSandboxBackend> SandboxPlugin for KubernetesPlugin<B> {
                 "invalid_image_digest",
                 "kubernetes image_digest must be a valid sha256:<64-hex> digest",
             ));
+        }
+        if spec.profile == "release" {
+            let _policy = build_release_agent_network_policy_spec(
+                &approved.namespace,
+                &self.release_egress_allowlist,
+            )?;
         }
         if let Some(expected_ns) = self.backend.expected_namespace()
             && approved.namespace != expected_ns
@@ -1369,9 +1384,37 @@ pub fn build_release_agent_network_policy_spec(
             "ingress": [],
             "egress": [
                 {
+                    "to": [
+                        {
+                            "namespaceSelector": {
+                                "matchLabels": {
+                                    "kubernetes.io/metadata.name": "kube-system",
+                                },
+                            },
+                            "podSelector": {
+                                "matchLabels": {
+                                    "k8s-app": "kube-dns",
+                                },
+                            },
+                        },
+                    ],
                     "ports": [
                         { "protocol": "UDP", "port": 53 },
                         { "protocol": "TCP", "port": 53 },
+                    ],
+                },
+                {
+                    "to": [
+                        {
+                            "podSelector": {
+                                "matchLabels": {
+                                    "tixology.org/role": "release-egress-proxy",
+                                },
+                            },
+                        },
+                    ],
+                    "ports": [
+                        { "protocol": "TCP", "port": 3128 },
                     ],
                 },
             ],
@@ -1405,6 +1448,22 @@ mod release_agent_tests {
             ann,
             r#"["https://api.github.com","https://uploads.github.com"]"#
         );
+        let egress = policy["spec"]["egress"].as_array().unwrap();
+        assert_eq!(egress.len(), 2);
+        assert_eq!(
+            egress[0]["to"][0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"],
+            "kube-system"
+        );
+        assert_eq!(
+            egress[0]["to"][0]["podSelector"]["matchLabels"]["k8s-app"],
+            "kube-dns"
+        );
+        assert_eq!(
+            egress[1]["to"][0]["podSelector"]["matchLabels"]["tixology.org/role"],
+            "release-egress-proxy"
+        );
+        assert_eq!(egress[1]["ports"][0]["protocol"], "TCP");
+        assert_eq!(egress[1]["ports"][0]["port"], 3128);
 
         for shared in ["default", "kube-system", "tix-workers"] {
             assert!(
@@ -1420,5 +1479,41 @@ mod release_agent_tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn kubernetes_prepare_enforces_release_policy_when_profile_is_release() {
+        let cfg = KubernetesResolvedConfig {
+            namespace: "default".into(),
+            context: None,
+            profile: Some("release".into()),
+        };
+        let mut plugin = KubernetesPlugin::with_mock_backend(cfg.clone())
+            .unwrap()
+            .with_release_egress_allowlist(vec!["https://api.github.com".into()]);
+        let manifest = crate::manifest();
+        let pcfg = cfg.to_plugin_config(1, manifest.permissions.clone());
+        plugin
+            .preflight(&PreflightContext {
+                plugin_id: manifest.id.clone(),
+                config: pcfg,
+                expected_revision: 1,
+                available_secrets: BTreeSet::new(),
+                granted_permissions: manifest.permissions.clone(),
+                platform: tixology_plugin_sdk::PluginPlatform::Linux,
+            })
+            .unwrap();
+        let err = plugin
+            .prepare(&SandboxSpec {
+                operation_id: "op-rel-1".into(),
+                profile: "release".into(),
+                image_digest: format!("sha256:{}", "a".repeat(64)),
+                revision: 1,
+                workspace_path: "/tmp/work".into(),
+                requested_permissions: manifest.permissions,
+                secret_refs: Vec::new(),
+            })
+            .unwrap_err();
+        assert_eq!(err.code, "shared_release_namespace_forbidden");
     }
 }

@@ -491,6 +491,7 @@ def main():
         check=True,
     )
     cli = cargo_target(cli_manifest) / "debug/tix"
+    os.environ.setdefault("TIX_BIN", str(cli.resolve()))
 
     if both or args.sqlite:
         run_sqlite(signer, assignment_signer, cli)

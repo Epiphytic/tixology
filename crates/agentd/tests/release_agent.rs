@@ -131,7 +131,7 @@ fn grant_validation_enforces_release_tracking_write_only() {
 fn ledger_checkpoints_enforce_immutable_tag_and_asset_bytes() {
     let tmp = tempfile::tempdir().unwrap();
     fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
-    let ledger = ReleaseLedger::open(tmp.path(), 2).unwrap();
+    let ledger = ReleaseLedger::open(tmp.path(), 4).unwrap();
     let key = ReleaseAttemptKey {
         tag: "v1.52.0".into(),
         commit: "a".repeat(40),
@@ -199,11 +199,84 @@ fn ledger_checkpoints_enforce_immutable_tag_and_asset_bytes() {
             105,
         )
         .unwrap();
+
+    // B3: Revision 2 for the same tag must inherit the tag-level commitment and
+    // reject any mutated tag_sha or asset digest or different commit.
+    let key_rev2 = ReleaseAttemptKey {
+        tag: "v1.52.0".into(),
+        commit: "a".repeat(40),
+        release_ticket_id: "REL-1".into(),
+        revision: 2,
+    };
+    let ReleaseReservation::Reserved {
+        checkpoints: rev2_cp,
+        ..
+    } = ledger.reserve(&key_rev2, 106).unwrap()
+    else {
+        panic!("expected rev2 Reserved with inherited commitment");
+    };
+    assert_eq!(rev2_cp.tag_sha.as_deref(), Some(&*"b".repeat(40)));
+    assert_eq!(rev2_cp.statement_sha256.as_deref(), Some(&*"c".repeat(64)));
+    assert_eq!(
+        rev2_cp
+            .asset_digests
+            .get("tix-aarch64-apple-darwin")
+            .map(String::as_str),
+        Some(&*format!("sha256:{}", "1".repeat(64)))
+    );
+
+    let mut rev2_bad_tag = rev2_cp.clone();
+    rev2_bad_tag.tag_sha = Some("f".repeat(40));
+    assert!(
+        ledger
+            .update_checkpoints(&key_rev2, rev2_bad_tag, 107)
+            .is_err()
+    );
+
+    let mut rev2_bad_asset = rev2_cp.clone();
+    rev2_bad_asset.asset_digests.insert(
+        "tix-aarch64-apple-darwin".into(),
+        format!("sha256:{}", "8".repeat(64)),
+    );
+    assert!(
+        ledger
+            .update_checkpoints(&key_rev2, rev2_bad_asset, 107)
+            .is_err()
+    );
+
+    let mut rev2_cleared = rev2_cp.clone();
+    rev2_cleared.tag_sha = None;
+    assert!(
+        ledger
+            .update_checkpoints(&key_rev2, rev2_cleared, 107)
+            .is_err()
+    );
+
+    // Identical commitment update succeeds.
+    assert!(ledger.update_checkpoints(&key_rev2, rev2_cp, 107).is_ok());
+
+    // Different ticket with a different commit targeting the same tag must be rejected.
+    let key_other_commit = ReleaseAttemptKey {
+        tag: "v1.52.0".into(),
+        commit: "9".repeat(40),
+        release_ticket_id: "REL-2".into(),
+        revision: 1,
+    };
+    assert!(ledger.reserve(&key_other_commit, 108).is_err());
+
+    // S3: Leading '-' in ticket ID must be rejected.
+    let key_flag_id = ReleaseAttemptKey {
+        tag: "v1.52.1".into(),
+        commit: "a".repeat(40),
+        release_ticket_id: "--help".into(),
+        revision: 1,
+    };
+    assert!(key_flag_id.validate().is_err());
     assert!(matches!(
         ledger.reserve(&key, 106).unwrap(),
         ReleaseReservation::AlreadyCompleted { .. }
     ));
     let sum = ledger.summary().unwrap();
     assert_eq!(sum.completed, 1);
-    assert_eq!(sum.total_records, 1);
+    assert_eq!(sum.total_records, 2);
 }

@@ -74,10 +74,19 @@ PATCH_RELEASE_RE = re.compile(r"^releases/[1-9][0-9]*$")
 
 
 def _tix_bin():
-    candidate = os.environ.get("TIX_BIN") or shutil.which("tix")
+    candidate = os.environ.get("TIX_BIN")
     if not candidate:
-        raise Refused("native tix binary required (set TIX_BIN or add tix to PATH)")
-    return candidate
+        raise Refused("native tix binary required (set explicit absolute TIX_BIN)")
+    path = Path(candidate)
+    if not path.is_absolute():
+        raise Refused("TIX_BIN must be an explicit absolute path")
+    _trusted_parents(path)
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not (info.st_mode & 0o111):
+        raise Refused("TIX_BIN must be a regular executable file")
+    if info.st_mode & 0o022:
+        raise Refused("TIX_BIN must not be group- or world-writable")
+    return str(path)
 
 
 def _encode(value):
@@ -200,10 +209,13 @@ def _validate_repo(repository, repository_id):
 
 
 def assert_publication_target(repository, repository_id, *, mode="shadow"):
-    """Block production targets whenever mode is not explicitly production."""
+    """Enforce positive production allowlist and block production targets in shadow mode."""
     _validate_repo(repository, repository_id)
     require(mode in ("shadow", "production"))
-    if mode != "production":
+    if mode == "production":
+        if repository.lower() not in PRODUCTION_REPOSITORIES or repository_id != PRODUCTION_REPOSITORY_ID:
+            raise Refused("production mode only allows epiphytic/tixology (id 1481722192)")
+    else:
         if repository.lower() in PRODUCTION_REPOSITORIES or repository_id == PRODUCTION_REPOSITORY_ID:
             raise Refused("production publication is forbidden in shadow mode")
 

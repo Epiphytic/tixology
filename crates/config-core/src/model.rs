@@ -514,11 +514,11 @@ fn default_release_mode() -> String {
 }
 
 fn default_release_repository() -> String {
-    "epiphytic/tixology".into()
+    "shadow/tixology-rehearsal".into()
 }
 
 fn default_release_repository_id() -> i64 {
-    1_481_722_192
+    1
 }
 
 fn default_release_agent_max_retries() -> u32 {

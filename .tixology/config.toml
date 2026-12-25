@@ -101,7 +101,7 @@ publish_ontology_on_merge = true
 revoke_builder_on_closeout = true
 
 [listeners.release_agent]
-enabled = true
+enabled = false
 placement = "localvm"
 network_isolation_mode = "localvm-isolated"
 signer_ref = "secret://roles/release-agent"

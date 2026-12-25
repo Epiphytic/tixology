@@ -3,17 +3,17 @@
   "baseline_commit": "0890262254ee75326bd3cd847255fb1b216b4a2e",
   "task_id": "plan-4cd6aca7e14b79220e0e013de0cb09503f1815f5dc6a832155ba3784e9c6d626",
   "summary": {
-    "total_files": 169,
-    "total_lines": 50804,
+    "total_files": 170,
+    "total_lines": 50887,
     "by_classification": {
-      "modular-rust-crate": 115,
+      "modular-rust-crate": 116,
       "test-only-harness": 48,
       "wasm-shared-crate": 6
     },
     "by_directory": {
       ".devcontainer/tix-ci": 8,
       ".devcontainer/tix-worker": 6,
-      ".github/scripts": 20,
+      ".github/scripts": 21,
       "crates/agent-session": 1,
       "crates/agent-transport": 2,
       "crates/identity": 8,
@@ -35,8 +35,8 @@
     "original_baseline_commit": "0890262254ee75326bd3cd847255fb1b216b4a2e",
     "original_total_files": 210,
     "original_total_lines": 63463,
-    "retired_files": 41,
-    "retired_lines": 12814,
+    "retired_files": 40,
+    "retired_lines": 12753,
     "entries": [
       {
         "path": "integrations/agent-turn/scripts/ontology-merge-preview.py",
@@ -437,16 +437,6 @@
         "verification": "cargo test --locked --manifest-path crates/ci-ops/Cargo.toml --test release_statement_and_bundle",
         "owner_task": "aaf-04-isolated-release-agent",
         "rationale": "Retired in AAF-04 after native Rust replacement in crates/ci-ops."
-      },
-      {
-        "path": ".github/scripts/bundle_codex_release.py",
-        "directory_group": ".github/scripts",
-        "lines": 61,
-        "classification": "modular-rust-crate",
-        "replacement": "tix ci release bundle-plugin (crates/ci-ops/src/release_bundle.rs)",
-        "verification": "crates/ci-ops/tests/release_statement_and_bundle.rs; qa/installer.sh",
-        "owner_task": "aaf-04-isolated-release-agent",
-        "rationale": "Retired in AAF-04 after native Rust replacement in crates/ci-ops."
       }
     ]
   },
@@ -628,6 +618,15 @@
       "rationale": "Official Tix release puller for Apple Silicon signing gate; migrate to crates/ci-ops."
     },
     {
+      "path": ".github/scripts/bundle_codex_release.py",
+      "directory_group": ".github/scripts",
+      "lines": 66,
+      "classification": "modular-rust-crate",
+      "target": "crates/plugin-harness + crates/ci-ops",
+      "owner_task": "RCP-06, RCP-08",
+      "rationale": "Deprecated 1-release compatibility shim for legacy local auto-updaters (AAF-04); new workflows and setup.sh call native tix ci release bundle-plugin (crates/ci-ops/src/release_bundle.rs)."
+    },
+    {
       "path": ".github/scripts/check-apt-mirror.py",
       "directory_group": ".github/scripts",
       "lines": 219,
@@ -778,7 +777,7 @@
     {
       "path": ".github/scripts/tix_release_publish.py",
       "directory_group": ".github/scripts",
-      "lines": 1403,
+      "lines": 1415,
       "classification": "modular-rust-crate",
       "target": "crates/ci-ops",
       "owner_task": "RCP-08",
@@ -1393,7 +1392,7 @@
     {
       "path": "docs/ci-migration/test_publish_migration.py",
       "directory_group": "docs/ci-migration",
-      "lines": 1293,
+      "lines": 1298,
       "classification": "test-only-harness",
       "target": "crates/ci-ops tests (retained pending full Rust parity)",
       "owner_task": "RCP-11",
