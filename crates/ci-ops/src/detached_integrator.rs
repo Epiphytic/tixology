@@ -649,16 +649,11 @@ impl LocalReadOnlyGitVerifier {
             return Ok("merge parent".to_owned());
         }
 
-        // Exact tree equality (squash merge onto unmoved base / FF) or 1-parent ancestry.
+        // Exact tree equality (squash merge onto unmoved base / exact fast-forward).
+        // N4: Do not blindly accept arbitrary descendant commits on top of artifact_head
+        // without broker confirmation + deterministic `merge-tree --write-tree` verification.
         if art_tree == mrg_tree {
             return Ok("identical tree".to_owned());
-        }
-        if parents.len() < 2
-            && self
-                .git(&["merge-base", "--is-ancestor", artifact_head, merge_commit])
-                .is_ok()
-        {
-            return Ok("ancestor".to_owned());
         }
         // N1 / S3: For a moved-base squash commit (or non-matching merge), require exact
         // broker confirmation AND exact tree equivalence via deterministic `merge-tree`.
@@ -1546,8 +1541,11 @@ pub fn run_detached_integrator_tick(
                             failed_checks: pr_status.failed_checks,
                         });
                     }
-                    // Refuse unsupported `rebase` only when about to perform a fresh merge.
+                    // N2: Release reservation before returning unsupported_merge_strategy so
+                    // retries are not burned on a configuration error.
                     if params.config.merge_strategy == "rebase" {
+                        let _ = params.store.release_in_flight(&key, params.now_secs);
+                        released = true;
                         return Err(CiOpsError::new(
                             "unsupported_merge_strategy",
                             "merge_strategy 'rebase' is not supported for automated landing verification; use 'squash' or 'merge'",
@@ -2040,8 +2038,11 @@ pub fn run_detached_integrator_tick(
                         failed_checks: pr_status.failed_checks,
                     });
                 }
-                // Refuse unsupported `rebase` only when about to perform a fresh merge.
+                // N2: Release reservation before returning unsupported_merge_strategy so
+                // retries are not burned on a configuration error.
                 if params.config.merge_strategy == "rebase" {
+                    let _ = params.store.release_in_flight(&key, params.now_secs);
+                    released_for_ci = true;
                     return Err(CiOpsError::new(
                         "unsupported_merge_strategy",
                         "merge_strategy 'rebase' is not supported for automated landing verification; use 'squash' or 'merge'",

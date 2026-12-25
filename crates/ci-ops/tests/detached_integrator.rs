@@ -2108,6 +2108,44 @@ fn r1_r2_r10_non_fatal_ontology_error_pre_merge_status_adoption_and_bare_base_re
     .unwrap_err();
     assert_eq!(err_rebase.code, "unsupported_merge_strategy");
     assert_eq!(merger.merge_calls, 0);
+    assert!(
+        store.attempts.values().all(|&n| n == 0),
+        "N2: unsupported rebase refusal must release reservation without burning retries: {:?}",
+        store.attempts
+    );
+    assert!(
+        store.failures.is_empty(),
+        "N2: unsupported rebase refusal must not record a retry failure"
+    );
+    // Also verify release-notes flow releases reservation on rebase refusal!
+    let mut rel_rebase_item = item.clone();
+    rel_rebase_item.release_notes_path = Some("releases/v1.2.3.md".into());
+    rel_rebase_item.release_agent_pubkey = Some(b_pk.clone());
+    rel_rebase_item.reviewer_pubkey = Some(r_pk.clone());
+    let mut rel_store = MemStore::default();
+    let err_rel_rebase = run_detached_integrator_tick(IntegratorTickParams {
+        config: &cfg,
+        grants: &grants,
+        integrator_pubkey: &i_pk,
+        item: &rel_rebase_item,
+        store: &mut rel_store,
+        server: &mut server,
+        merger: &mut merger,
+        ontology: &mut ont,
+        cleanup: &mut cleanup,
+        now_secs: 1003,
+        execute_direct_revoke: false,
+        trusted_reviewer_pubkey: Some(&r_pk),
+        trusted_release_agent_pubkey: Some(&b_pk),
+        cancelled: None,
+    })
+    .unwrap_err();
+    assert_eq!(err_rel_rebase.code, "unsupported_merge_strategy");
+    assert!(
+        rel_store.attempts.values().all(|&n| n == 0) && rel_store.failures.is_empty(),
+        "N2: release-notes rebase refusal must release reservation without burning retries: {:?}",
+        rel_store.attempts
+    );
     cfg.merge_strategy = "squash".into();
 
     // S1: Force-pushed/pruned PR head MUST emit AcceptanceInvalidated WITHOUT calling fetch_commit!

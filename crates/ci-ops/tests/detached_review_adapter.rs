@@ -927,6 +927,43 @@ fn r4_r13_cancellation_aborts_before_decide_and_nested_scratch_rejected_before_a
         "must not acquire lease for lexically nested `..` scratch_root"
     );
 
+    // N1: Symlink `<ext>/link -> <repo>/sub` followed by `../new` must ALSO be rejected
+    // before acquire (component-by-component symlink resolution before handling `..`)!
+    let sub_in_repo = repo.path().join("sub");
+    fs::create_dir_all(&sub_in_repo).unwrap();
+    let ext_dir = tempfile::tempdir().unwrap();
+    let link_path = ext_dir.path().join("link");
+    std::os::unix::fs::symlink(&sub_in_repo, &link_path).unwrap();
+    let symlink_dotdot = link_path.join("..").join("new");
+    let err_sym = run_detached_review_tick(DetachedReviewTickParams {
+        project: "tixology".into(),
+        repository: "epiphytic/tixology".into(),
+        base_branch: base.clone(),
+        pr_number: 811,
+        resolved: resolved_cfg(),
+        reviewer_pubkey: rev_pk.clone(),
+        listener_secret_hex: rev_sec.clone(),
+        harness: &harness,
+        harness_preflight_ctx: preflight_ctx(),
+        runner: &runner,
+        server: &mut server,
+        source_repo: repo.path().to_path_buf(),
+        scratch_root: symlink_dotdot,
+        instructions: "Review diff carefully".into(),
+        lease_seconds: 900,
+        timeout: Duration::from_secs(30),
+        redaction_literals: vec![],
+        now_secs: 1000,
+        cancelled: None,
+    })
+    .unwrap_err();
+    assert_eq!(err_sym.code, "non_disposable_checkout");
+    assert_eq!(
+        server.acquires, 0,
+        "N1: must not acquire lease for symlink+`..` scratch_root resolving into source_repo"
+    );
+    assert!(!repo.path().join("new").exists());
+
     // R4: Cancellation after runner completes must abort as review_cancelled WITHOUT deciding!
     let mut cancel_now = || true;
     let out = run_detached_review_tick(DetachedReviewTickParams {

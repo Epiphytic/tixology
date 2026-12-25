@@ -2294,18 +2294,24 @@ fn redact_feedback_text(text: &str, literals: &[Vec<u8>]) -> String {
     out.chars().take(4096).collect()
 }
 
-fn normalize_lexical(path: &Path) -> PathBuf {
+fn resolve_path_preserving_symlinks(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {
             Component::CurDir => {}
             Component::ParentDir => {
-                if !out.pop() {
-                    out.push(comp.as_os_str());
+                out.pop();
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                out.push(comp.as_os_str());
+            }
+            Component::Normal(seg) => {
+                out.push(seg);
+                if let Ok(c) = out.canonicalize() {
+                    out = c;
                 }
             }
-            other => out.push(other.as_os_str()),
         }
     }
     out
@@ -2315,38 +2321,17 @@ fn check_scratch_outside_source(source_repo: &Path, scratch_root: &Path) -> CiRe
     let src_canon = source_repo
         .canonicalize()
         .map_err(|_| CiOpsError::new("refused", "source repo path cannot be canonicalized"))?;
-    // N4: Resolve relative scratch_root against cwd and lexically normalize `.`/`..`
-    // BEFORE walking to the nearest existing ancestor so paths like `nope/../repo/new`
-    // or relative `scratch-new` are rejected before lease acquisition.
+    // N1: Absolutize relative paths against cwd and resolve symlinks component-by-component
+    // BEFORE handling `..` so both `<ext>/link/../new` (where link -> <repo>/sub) and
+    // `nope/../<repo>/new` are rejected prior to lease acquisition.
     let abs_scratch = if scratch_root.is_absolute() {
-        normalize_lexical(scratch_root)
+        scratch_root.to_path_buf()
     } else {
-        let base = std::env::current_dir()
-            .map_err(|_| CiOpsError::new("io_error", "cannot resolve current working directory"))?;
-        normalize_lexical(&base.join(scratch_root))
+        std::env::current_dir()
+            .map_err(|_| CiOpsError::new("io_error", "cannot resolve current working directory"))?
+            .join(scratch_root)
     };
-    let mut probe = abs_scratch.clone();
-    let mut suffix = Vec::new();
-    while !probe.exists() {
-        let Some(name) = probe.file_name() else {
-            break;
-        };
-        suffix.push(name.to_os_string());
-        if !probe.pop() {
-            break;
-        }
-    }
-    let mut resolved = if probe.exists() {
-        probe
-            .canonicalize()
-            .map_err(|_| CiOpsError::new("io_error", "cannot canonicalize scratch root"))?
-    } else {
-        abs_scratch
-    };
-    for part in suffix.into_iter().rev() {
-        resolved.push(part);
-    }
-    let resolved = normalize_lexical(&resolved);
+    let resolved = resolve_path_preserving_symlinks(&abs_scratch);
     if resolved == src_canon || resolved.starts_with(&src_canon) {
         return Err(CiOpsError::new(
             "non_disposable_checkout",
