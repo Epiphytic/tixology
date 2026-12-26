@@ -39,6 +39,7 @@ tix ci review tick \
   --no-overlay \
   --listener-config listener.json \
   --issuer-endpoint http://127.0.0.1:PORT \
+  --allow-loopback-issuer-http \
   --workspace /path/to/clean-checkout \
   --diff diff.patch \
   --instructions instructions.txt

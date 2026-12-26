@@ -37,16 +37,14 @@ theorem headChangeBlocksCloseout (owner reviewer integrator acceptedHead observe
   simp [canCloseOutDetachedReview, hMoved]
 
 theorem invalidateAcceptancePreservesTaskOpenAndRoutesToReviewFix
-    (owner reviewer integrator acceptedHead observedHead : String)
+    (owner reviewer integrator acceptedHead : String)
+    (observedHead : Option String)
     (grants : RoleGrants)
     (res : InvalidationResult)
     (hInv : invalidateAcceptance owner reviewer integrator acceptedHead observedHead grants = some res) :
     res.taskOpen = true ∧ res.reviewer = reviewer ∧ routeRequeued res.requeueReason = .reviewFixer := by
   unfold invalidateAcceptance at hInv
-  split at hInv
-  · cases hInv
-    exact ⟨rfl, rfl, rfl⟩
-  · cases hInv
+  split at hInv <;> simp at hInv <;> rcases hInv with ⟨_, hEq⟩ <;> subst hEq <;> exact ⟨rfl, rfl, rfl⟩
 
 theorem reviewFixCannotSelfApproveOrCloseout
     (owner reviewer integrator acceptedHead observedHead : String) :
@@ -78,13 +76,43 @@ theorem agentDoctorCannotMutateDelivery :
     doctorMayMutateDelivery (canonicalGrants .agentDoctor) = false := by
   decide
 
-theorem externalCauseOrHumanHoldSuppressesBugFiling
-    (hasExternalCause hasHumanHold hasHarnessSymptom : Bool)
-    (hSuppress : hasExternalCause = true ∨ hasHumanHold = true) :
-    classifyDoctor hasExternalCause hasHumanHold hasHarnessSymptom ≠ .fileHarnessBug := by
-  rcases hSuppress with hExt | hHold
-  · simp [classifyDoctor, hExt]
-  · simp [classifyDoctor, hHold]
+theorem externalOnlySymptomsNeverFileBug
+    (symptoms : List SymptomKind)
+    (hOnlyExt : ∀ s ∈ symptoms, s ≠ .harnessBug) :
+    (summarizeDoctorTick symptoms).harnessBugCount = 0 ∧
+    (summarizeDoctorTick symptoms).filesBugProposal = false := by
+  unfold summarizeDoctorTick
+  have hZero : ((symptoms.map classifySymptom).filter (· == .harnessBug)).length = 0 := by
+    induction symptoms with
+    | nil => rfl
+    | cons hd tl ih =>
+      have hHead : hd ≠ .harnessBug := hOnlyExt hd (by simp)
+      have hTail : ((tl.map classifySymptom).filter (· == .harnessBug)).length = 0 :=
+        ih (fun s hs => hOnlyExt s (by simp [hs]))
+      cases hd
+      · change ((List.map classifySymptom tl).filter (· == .harnessBug)).length = 0
+        exact hTail
+      · change ((List.map classifySymptom tl).filter (· == .harnessBug)).length = 0
+        exact hTail
+      · exact absurd rfl hHead
+  simp [hZero]
+
+theorem independentHarnessBugStillFilesAlongsideExternal
+    (symptoms : List SymptomKind)
+    (hHasBug : SymptomKind.harnessBug ∈ symptoms) :
+    (summarizeDoctorTick symptoms).filesBugProposal = true ∧
+    (summarizeDoctorTick symptoms).backoffOnly = false := by
+  unfold summarizeDoctorTick
+  have hPos : 0 < ((symptoms.map classifySymptom).filter (· == .harnessBug)).length := by
+    have hMem : SymptomClass.harnessBug ∈ (symptoms.map classifySymptom).filter (· == .harnessBug) := by
+      rw [List.mem_filter]
+      refine ⟨?_, by decide⟩
+      rw [List.mem_map]
+      exact ⟨.harnessBug, hHasBug, rfl⟩
+    exact List.length_pos_of_mem hMem
+  have hNe : ((symptoms.map classifySymptom).filter (· == .harnessBug)).length ≠ 0 :=
+    Nat.ne_of_gt hPos
+  simp [hPos, hNe]
 
 #print axioms disjointSignersImpliesThreePartySeparation
 #print axioms noSelfApproval
@@ -95,6 +123,7 @@ theorem externalCauseOrHumanHoldSuppressesBugFiling
 #print axioms reviewFixCannotSelfApproveOrCloseout
 #print axioms releaseAgentEnforcesAllowlistAndNoProdDeploy
 #print axioms agentDoctorCannotMutateDelivery
-#print axioms externalCauseOrHumanHoldSuppressesBugFiling
+#print axioms externalOnlySymptomsNeverFileBug
+#print axioms independentHarnessBugStillFilesAlongsideExternal
 
 end Tixology.FleetSeparation

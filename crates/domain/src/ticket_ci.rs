@@ -339,8 +339,60 @@ impl Operation<'_> {
                     Check::PrReview { check_id, .. } => check_id.starts_with("release-notes"),
                     _ => false,
                 });
+            let execution_reused = if let Some(execution) = &plan.execution {
+                let wanted_exec =
+                    serde_json::to_value(execution).map_err(|_| Failure::internal())?;
+                let wanted_exec_canon = canonical_json(&wanted_exec)?;
+                // Allow delegated `release-notes*` pr_review plans to reuse an
+                // execution profile ONLY when an operator-approved plan row for
+                // the same repository (case-insensitive) already carries the
+                // exact matching `execution_sha256` and canonical `execution` JSON.
+                // Principals that ever held a delegation row cannot bootstrap a
+                // new operator execution profile even after revocation.
+                let candidates = self.query(
+                    "SELECT p.document FROM ticket_ci_plans p
+                     WHERE lower(json_extract(p.document,'$.repository'))=?1
+                       AND json_extract(p.document,'$.execution_sha256')=?2
+                       AND json_type(p.document,'$.execution')='object'
+                       AND (
+                           EXISTS (
+                               SELECT 1 FROM ticket_ci_plan_approvals a
+                               WHERE a.plan_digest=p.digest
+                                 AND (
+                                     a.approved_by=?3
+                                     OR NOT EXISTS (
+                                         SELECT 1 FROM ticket_ci_plan_delegations d
+                                         WHERE d.principal=a.approved_by
+                                     )
+                                 )
+                           )
+                           OR NOT EXISTS (
+                               SELECT 1 FROM ticket_ci_plan_approvals a
+                               WHERE a.plan_digest=p.digest
+                           )
+                       )",
+                    &[
+                        json!(repo_lower),
+                        json!(plan.execution_sha256),
+                        json!(self.req.operator),
+                    ],
+                )?;
+                let mut matched = false;
+                for candidate in &candidates {
+                    let doc = document(candidate)?;
+                    if let Some(existing_exec) = doc.get("execution")
+                        && canonical_json(existing_exec)? == wanted_exec_canon
+                    {
+                        matched = true;
+                        break;
+                    }
+                }
+                matched
+            } else {
+                true
+            };
             if !plan.repository.eq_ignore_ascii_case(delegated_repo)
-                || plan.execution.is_some()
+                || !execution_reused
                 || allowed_check_kind != "pr_review"
                 || !all_release_notes_pr_reviews
                 || self_review

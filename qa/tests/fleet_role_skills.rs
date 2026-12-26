@@ -2,7 +2,13 @@
 //! for the 7 standardized AAF-07 autonomous fleet role skills under
 //! `integrations/agent-turn/skills/fleet-*/SKILL.md`.
 
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{
+    collections::BTreeSet,
+    env, fs,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    time::{Duration, Instant},
+};
 
 const REQUIRED_HEADINGS: [&str; 5] = [
     "## Purpose",
@@ -403,4 +409,274 @@ fn validator_rejects_invalid_fleet_role_skill_mutations() {
         "record findings",
     );
     assert!(!validate_skill(spec, &bad, inventory, &mut s).is_empty());
+}
+
+fn extract_fenced_cli_commands(content: &str) -> Vec<Vec<String>> {
+    let mut commands = Vec::new();
+    let mut in_fence = false;
+    let mut logical = String::new();
+    let flush = |logical: &mut String, out: &mut Vec<Vec<String>>| {
+        let trimmed = logical.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            logical.clear();
+            return;
+        }
+        let mut tokens = Vec::new();
+        let mut current = String::new();
+        let mut quote: Option<char> = None;
+        for ch in trimmed.chars() {
+            match quote {
+                Some(q) if ch == q => quote = None,
+                Some(_) => current.push(ch),
+                None if ch == '"' || ch == '\'' => quote = Some(ch),
+                None if ch == '<' || ch == '>' => break,
+                None if ch.is_whitespace() => {
+                    if !current.is_empty() {
+                        tokens.push(std::mem::take(&mut current));
+                    }
+                }
+                None => current.push(ch),
+            }
+        }
+        if !current.is_empty() {
+            tokens.push(current);
+        }
+        if let Some(first) = tokens.first()
+            && matches!(first.as_str(), "tix" | "tix-agentd")
+        {
+            out.push(tokens);
+        }
+        logical.clear();
+    };
+    for line in content.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") {
+            if in_fence {
+                flush(&mut logical, &mut commands);
+            }
+            in_fence = !in_fence;
+            continue;
+        }
+        if !in_fence {
+            continue;
+        }
+        let trimmed_end = line.trim_end();
+        if let Some(prefix) = trimmed_end.strip_suffix('\\') {
+            logical.push_str(prefix);
+            logical.push(' ');
+        } else {
+            logical.push_str(trimmed_end);
+            flush(&mut logical, &mut commands);
+        }
+    }
+    flush(&mut logical, &mut commands);
+    commands
+}
+
+fn normalize_placeholder_token(tok: &str) -> String {
+    match tok {
+        "PR_NUMBER" | "PR_NUM" | "REVISION" | "GEN" => "1".to_owned(),
+        "EPOCH" => "1700000000".to_owned(),
+        "PORT" => "8080".to_owned(),
+        "ACCEPTED_SHA" | "MERGE_SHA" | "FULL_GIT_SHA" | "HEAD_SHA" => "0".repeat(40),
+        other => other.replace(":PORT", ":8080"),
+    }
+}
+
+fn target_binary_path(crate_dir: &str, bin_name: &str) -> PathBuf {
+    let target_dir = env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo_root().join("target"));
+    let bin = target_dir.join("debug").join(bin_name);
+    if !bin.is_file() {
+        let status = Command::new("cargo")
+            .current_dir(repo_root())
+            .args([
+                "build",
+                "--locked",
+                "--manifest-path",
+                &format!("{crate_dir}/Cargo.toml"),
+                "--bin",
+                bin_name,
+            ])
+            .status()
+            .expect("build CLI binary");
+        assert!(status.success(), "failed to build {bin_name}");
+    }
+    bin
+}
+
+fn run_with_timeout(bin: &Path, args: &[String], timeout: Duration) -> Output {
+    let mut child = Command::new(bin)
+        .args(args)
+        .current_dir(env::temp_dir())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn CLI binary");
+    let start = Instant::now();
+    loop {
+        if child.try_wait().expect("wait CLI binary").is_some() {
+            return child.wait_with_output().expect("collect CLI output");
+        }
+        if start.elapsed() >= timeout {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "documented command hung unexpectedly: {} {}",
+                bin.display(),
+                args.join(" ")
+            );
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+fn is_clap_parse_error(stderr: &str) -> bool {
+    let lower = stderr.to_ascii_lowercase();
+    lower.contains("error: unexpected argument")
+        || lower.contains("error: the following required arguments were not provided")
+        || lower.contains("error: unrecognized subcommand")
+        || lower.contains("error: invalid value")
+        || lower.contains("error: a value is required for")
+        || lower.contains("error: the argument")
+}
+
+#[test]
+fn all_documented_fenced_cli_commands_parse_against_real_binaries() {
+    let tix_bin = target_binary_path("crates/cli", "tix");
+    let agentd_bin = target_binary_path("crates/agentd", "tix-agentd");
+    let root = repo_root();
+
+    let mut total_checked = 0usize;
+    let mut failures = Vec::new();
+    for spec in &ROLE_SKILLS {
+        let path = root
+            .join("integrations/agent-turn/skills")
+            .join(spec.dir_name)
+            .join("SKILL.md");
+        let content = fs::read_to_string(&path).expect("read SKILL.md");
+        let cmds = extract_fenced_cli_commands(&content);
+        assert!(
+            !cmds.is_empty(),
+            "{}: expected at least one fenced CLI command",
+            spec.dir_name
+        );
+        for cmd in cmds {
+            let bin = match cmd[0].as_str() {
+                "tix" => &tix_bin,
+                "tix-agentd" => &agentd_bin,
+                _ => continue,
+            };
+            let args: Vec<String> = cmd[1..]
+                .iter()
+                .map(|t| normalize_placeholder_token(t))
+                .collect();
+            let out = run_with_timeout(bin, &args, Duration::from_secs(5));
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            total_checked += 1;
+            if is_clap_parse_error(&stderr) {
+                failures.push(format!(
+                    "{}: `{}` rejected by parser:\n{stderr}",
+                    spec.dir_name,
+                    cmd.join(" ")
+                ));
+            }
+            // Also verify B3 runtime-required flags explicitly for commands that fail
+            // before side effects only when those flags are present.
+            if cmd.starts_with(&["tix".into(), "pool".into(), "fleet".into(), "broker".into()]) {
+                if !args.iter().any(|a| a == "--allow-loopback-http") {
+                    failures.push(format!(
+                        "{}: `tix pool fleet broker` missing `--allow-loopback-http`",
+                        spec.dir_name
+                    ));
+                }
+                if args.iter().any(|a| a == "--issuer-key-file")
+                    && !args.iter().any(|a| a == "--tix-origin")
+                {
+                    failures.push(format!(
+                        "{}: `tix pool fleet broker --issuer-key-file` missing `--tix-origin`",
+                        spec.dir_name
+                    ));
+                }
+            }
+            if cmd.starts_with(&["tix".into(), "ci".into(), "review".into(), "tick".into()])
+                && args
+                    .windows(2)
+                    .any(|w| w[0] == "--issuer-endpoint" && w[1].starts_with("http://127.0.0.1"))
+                && !args.iter().any(|a| a == "--allow-loopback-issuer-http")
+            {
+                failures.push(format!(
+                    "{}: `tix ci review tick` loopback HTTP missing `--allow-loopback-issuer-http`",
+                    spec.dir_name
+                ));
+            }
+            if cmd.starts_with(&[
+                "tix".into(),
+                "ci".into(),
+                "review-fix".into(),
+                "tick".into(),
+            ]) && (!args.iter().any(|a| a == "--key-file")
+                || !args.iter().any(|a| a == "--project" || a == "--enrollment"))
+            {
+                failures.push(format!(
+                    "{}: `tix ci review-fix tick` missing `--key-file` or `--project`/`--enrollment`",
+                    spec.dir_name
+                ));
+            }
+            if cmd.starts_with(&[
+                "tix".into(),
+                "ci".into(),
+                "integrator".into(),
+                "tick".into(),
+            ]) && !args.iter().any(|a| a == "--work-item")
+            {
+                failures.push(format!(
+                    "{}: `tix ci integrator tick` missing `--work-item`",
+                    spec.dir_name
+                ));
+            }
+            if cmd.starts_with(&[
+                "tix".into(),
+                "ci".into(),
+                "release-agent".into(),
+                "tick".into(),
+            ]) && (!args.iter().any(|a| a == "--placement-attestation")
+                || !args
+                    .iter()
+                    .any(|a| a == "--prepare-inputs" || a == "--publish-inputs"))
+            {
+                failures.push(format!(
+                    "{}: `tix ci release-agent tick` missing `--placement-attestation` or `--prepare-inputs`/`--publish-inputs`",
+                    spec.dir_name
+                ));
+            }
+            if cmd.starts_with(&[
+                "tix".into(),
+                "pool".into(),
+                "doctor".into(),
+                "diagnose".into(),
+            ]) && args.iter().any(|a| a == "--safe-prune")
+                && (!args.iter().any(|a| a == "--repo-root")
+                    || !args.iter().any(|a| a == "--pool-root")
+                    || !args.iter().any(|a| a == "--fleet-state-dir"))
+            {
+                failures.push(format!(
+                    "{}: `tix pool doctor diagnose --safe-prune` missing `--repo-root`/`--pool-root`/`--fleet-state-dir`",
+                    spec.dir_name
+                ));
+            }
+        }
+    }
+
+    assert!(
+        total_checked >= 40,
+        "expected >=40 CLI commands, checked {total_checked}"
+    );
+    assert!(
+        failures.is_empty(),
+        "documented CLI command checks failed ({total_checked} checked):\n{}",
+        failures.join("\n")
+    );
 }

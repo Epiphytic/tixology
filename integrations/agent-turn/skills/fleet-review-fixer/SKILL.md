@@ -58,8 +58,10 @@ tix ci review-fix tick \
   --worktree-root /path/to/worktrees \
   --work-item work-item.json \
   --grants grants.json \
+  --project tixology \
   --reviewer-pubkey REVIEWER_PUBKEY \
-  --fixer-pubkey FIXER_PUBKEY
+  --fixer-pubkey FIXER_PUBKEY \
+  --key-file review-fixer.key
 tix ci review-fix ledger-status --state-dir /path/to/state
 ```
 

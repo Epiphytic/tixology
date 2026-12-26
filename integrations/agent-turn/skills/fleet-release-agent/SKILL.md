@@ -24,7 +24,8 @@ Do not write application code, approve reviews, merge pull requests, or execute 
 
 ## Common usage
 
-Resolve `[listeners.release_agent]` configuration and verify enrollment and local CLI versions:
+Resolve `[listeners.release_agent]` configuration and verify enrollment and local CLI versions.
+With the shipped `.tixology/config.toml`, `resolve` exits non-zero because `[listeners.release_agent]` has `enabled = false` until activated:
 
 ```sh
 tix ci release-agent resolve --config .tixology/config.toml --no-overlay
@@ -32,7 +33,7 @@ tix ci release-agent verify-enrollment --enrollment enrollment.json
 tix ci release-agent verify-cli-install --tag vX.Y.Z
 ```
 
-Execute one durable Isolated Release Agent tick and inspect ledger status:
+Execute one durable Isolated Release Agent tick (supply `--prepare-inputs` or `--publish-inputs` for the target work item) and inspect ledger status:
 
 ```sh
 tix ci release-agent tick \
@@ -42,7 +43,8 @@ tix ci release-agent tick \
   --enrollment enrollment.json \
   --work-item release-item.json \
   --grants grants.json \
-  --key-file release-agent.key
+  --placement-attestation placement-attestation.json \
+  --prepare-inputs prepare-inputs.json
 tix ci release-agent ledger-status --state-dir /path/to/state
 ```
 

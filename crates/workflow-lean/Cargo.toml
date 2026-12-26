@@ -12,6 +12,10 @@ path = "src/main.rs"
 tixology-workflow = { path = "../workflow", features = ["workflow-role-preview", "lean-model"] }
 tixology-config-core = { path = "../config-core", features = ["native"] }
 tixology-plugin-sdk = { path = "../plugin-sdk", features = ["native"] }
+tixology-identity = { path = "../identity", features = ["checks"] }
+tixology-agent-host = { path = "../agent-host" }
+tixology-agent-supervisor = { path = "../agent-supervisor" }
+tixology-ci-ops = { path = "../ci-ops" }
 oxrdf = "0.3"
 oxttl = "0.2"
 serde = { version = "1", features = ["derive"] }

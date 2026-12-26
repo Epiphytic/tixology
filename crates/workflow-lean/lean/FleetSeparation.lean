@@ -59,10 +59,22 @@ structure InvalidationResult where
   requeueReason : RequeueReason
   deriving BEq, DecidableEq, Repr
 
-inductive DoctorDecision where
-  | noOpHealthy
-  | backoffOnly
-  | fileHarnessBug
+inductive SymptomKind where
+  | external
+  | humanHold
+  | harnessBug
+  deriving BEq, DecidableEq, Repr
+
+inductive SymptomClass where
+  | externalFailure
+  | harnessBug
+  deriving BEq, DecidableEq, Repr
+
+structure DoctorTickSummary where
+  externalCount : Nat
+  harnessBugCount : Nat
+  backoffOnly : Bool
+  filesBugProposal : Bool
   deriving BEq, DecidableEq, Repr
 
 def officialRepository : String := "epiphytic/tixology"
@@ -151,12 +163,16 @@ def canCloseOutDetachedReview
   hasGrant grants .deliveryTask .write
 
 def invalidateAcceptance
-    (owner reviewer integrator acceptedHead observedHead : String)
+    (owner reviewer integrator acceptedHead : String)
+    (observedHead : Option String)
     (grants : RoleGrants) : Option InvalidationResult :=
+  let headMismatch := match observedHead with
+    | some obs => obs != acceptedHead
+    | none => true
   if owner != integrator &&
      reviewer != integrator &&
      owner != reviewer &&
-     observedHead != acceptedHead &&
+     headMismatch &&
      hasGrant grants .deliveryTask .write then
     some { taskOpen := true, reviewer := reviewer, requeueReason := .acceptanceInvalidated }
   else
@@ -188,9 +204,19 @@ def doctorMayMutateDelivery (grants : RoleGrants) : Bool :=
   hasGrant grants .deliveryTask .secretsManage ||
   hasGrant grants .deliveryTask .suggest
 
-def classifyDoctor (hasExternalCause hasHumanHold hasHarnessSymptom : Bool) : DoctorDecision :=
-  if hasExternalCause || hasHumanHold then .backoffOnly
-  else if hasHarnessSymptom then .fileHarnessBug
-  else .noOpHealthy
+def classifySymptom : SymptomKind → SymptomClass
+  | .external => .externalFailure
+  | .humanHold => .externalFailure
+  | .harnessBug => .harnessBug
+
+def summarizeDoctorTick (symptoms : List SymptomKind) : DoctorTickSummary :=
+  let classes := symptoms.map classifySymptom
+  let extCount := (classes.filter (· == .externalFailure)).length
+  let bugCount := (classes.filter (· == .harnessBug)).length
+  { externalCount := extCount
+  , harnessBugCount := bugCount
+  , backoffOnly := extCount > 0 && bugCount == 0
+  , filesBugProposal := bugCount > 0
+  }
 
 end Tixology.FleetSeparation

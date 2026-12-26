@@ -45,7 +45,7 @@ fn verify_fleet_separation_proves_theorems_and_replays_differential_vectors() {
         "verify-fleet-separation failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
     );
     assert!(
-        stdout.contains("10 theorems"),
+        stdout.contains("11 theorems"),
         "expected theorem count in stdout: {stdout}"
     );
     assert!(

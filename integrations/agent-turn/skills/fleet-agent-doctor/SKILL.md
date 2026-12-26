@@ -25,12 +25,21 @@ Never claim delivery tasks, approve reviews, comment on delivery tickets, revoke
 
 ## Common usage
 
-Resolve configuration, inspect status, and run read-first diagnostics:
+Resolve configuration, inspect status, and run read-first diagnostics.
+With the shipped `.tixology/config.toml`, `resolve` exits non-zero because `[listeners.agent_doctor]` has `enabled = false` until activated:
 
 ```sh
 tix pool doctor resolve --config .tixology/config.toml --no-overlay
 tix pool doctor status --state-dir /path/to/doctor-state
-tix pool doctor diagnose --input doctor-input.json --safe-prune --trigger stuck
+tix pool doctor diagnose \
+  --input doctor-input.json \
+  --config .tixology/config.toml \
+  --no-overlay \
+  --fleet-state-dir /path/to/fleet-state \
+  --repo-root /path/to/repo \
+  --pool-root /path/to/pool-root \
+  --safe-prune \
+  --trigger stuck
 ```
 
 Execute one diagnostic tick that backs off on external failures or files deduplicated `SUGGEST` harness-bug proposals:
@@ -54,7 +63,7 @@ Render dedicated launchd or systemd hourly timers without editing crontab, or qu
 tix pool doctor render-timer --root /path/to/daemon --manager launchd --interval-seconds 3600
 tix pool doctor render-timer --root /path/to/daemon --manager systemd --interval-seconds 3600
 tix-agentd --root /path/to/daemon doctor-status
-tix-agentd --root /path/to/daemon doctor-tick --trigger hourly < doctor-input.json
+tix-agentd --root /path/to/daemon doctor-tick --trigger hourly
 tix-agentd --root /path/to/daemon render-doctor-timer --manager launchd --interval-seconds 3600
 ```
 
@@ -69,9 +78,9 @@ tix pool doctor verify-signers --enrollment enrollment.json
 
 Confirm these conditions before you run `tick`:
 
-1. External outages (`429`, `5xx`, auth expiry, host exhaustion, or human holds) suppress harness-bug proposal creation.
+1. Each symptom is classified independently: external causes (`429`, `5xx`, auth expiry, host exhaustion, or human holds) never produce harness-bug proposals, while independent harness-bug symptoms in the same tick still file redacted proposals. Pure-external ticks enter backoff with zero bug proposals.
 2. Every proposal draft strips tokens, headers, and PEM blocks while preserving the `Error signature: <64hex>` line.
-3. Local cooldown and remote `duplicates` checks execute before every `SUGGEST` proposal call.
+3. Local cooldown and idempotent server replay checks prevent duplicate `SUGGEST` proposals.
 4. `--force` does not override `enabled = false` in `[listeners.agent_doctor]`.
 
 ## Escalation and troubleshooting

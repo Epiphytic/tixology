@@ -48,7 +48,8 @@ const FLEET_SEPARATION_THEOREMS: &[&str] = &[
     "reviewFixCannotSelfApproveOrCloseout",
     "releaseAgentEnforcesAllowlistAndNoProdDeploy",
     "agentDoctorCannotMutateDelivery",
-    "externalCauseOrHumanHoldSuppressesBugFiling",
+    "externalOnlySymptomsNeverFileBug",
+    "independentHarnessBugStillFilesAlongsideExternal",
 ];
 const ONTOLOGY_DRIFT_CERT_THEOREMS: &[&str] =
     &["repositorySnapshotVerified", "repositoryDiagnosticsEmpty"];

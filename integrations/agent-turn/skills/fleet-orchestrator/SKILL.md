@@ -25,7 +25,8 @@ Do not approve detached reviews, merge pull requests, or publish releases.
 
 ## Common usage
 
-Resolve configuration, route work items deterministically, and inspect status:
+Resolve configuration, route work items deterministically, and inspect status.
+With the shipped `.tixology/config.toml`, `resolve` exits non-zero because `[listeners.fleet_orchestrator]` has `enabled = false` until activated:
 
 ```sh
 tix pool fleet resolve --config .tixology/config.toml --no-overlay
@@ -53,11 +54,18 @@ tix pool fleet tick --state-dir /path/to/fleet-state --snapshot snap.json --trus
 Launch the authenticated push and PR broker and split CI issuer server, or control the daemon directly:
 
 ```sh
-tix pool fleet broker --bind 127.0.0.1:0 --bare-repo /path/to/bare.git --state-dir /path/to/broker-state --enrollment enrollment.json --issuer-key-file issuer.key
+tix pool fleet broker \
+  --bind 127.0.0.1:0 \
+  --bare-repo /path/to/bare.git \
+  --state-dir /path/to/broker-state \
+  --enrollment enrollment.json \
+  --issuer-key-file issuer.key \
+  --tix-origin https://tix.dev.epiphytic.org \
+  --allow-loopback-http
 tix-agentd --root /path/to/daemon fleet-status
 tix-agentd --root /path/to/daemon fleet-drain --reason "maintenance" --timeout-secs 300
 tix-agentd --root /path/to/daemon fleet-resume
-tix-agentd --root /path/to/daemon fleet-reconcile < signed-snapshot.json
+tix-agentd --root /path/to/daemon fleet-reconcile
 ```
 
 ## Preflight checks

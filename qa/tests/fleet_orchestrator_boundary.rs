@@ -395,9 +395,8 @@ fn aaf05_fleet_orchestrator_delegation_revocation_and_ci_plan_boundaries() {
     p.check(2, "POST", "/ci/plans", Some(plan_wrong_repo), 403);
     p.check(2, "POST", "/ci/plans", Some(plan_ok.clone()), 200);
 
-    // Denied: plan carrying execution profile.
-    let mut plan_exec = pr_review_plan("epiphytic/tixology");
-    plan_exec["execution"] = json!({
+    // Denied: plan carrying a novel execution profile (no operator-approved seed yet).
+    let novel_exec = json!({
         "approval": "a".repeat(64),
         "devcontainer": {
             "repository": "epiphytic/tixology",
@@ -408,10 +407,88 @@ fn aaf05_fleet_orchestrator_delegation_revocation_and_ci_plan_boundaries() {
         "image": format!("sha256:{}", "b".repeat(64)),
         "error_tail_limit": 5,
     });
+    let mut plan_exec = pr_review_plan("epiphytic/tixology");
+    plan_exec["execution"] = novel_exec.clone();
     p.check(2, "POST", "/ci/plans", Some(plan_exec), 403);
 
     // Denied: non-delegated roles still cannot approve.
     p.check(8, "POST", "/ci/plans", Some(plan_ok.clone()), 403);
+
+    // B2: Exact reuse of an operator-approved execution profile on the same repository
+    // succeeds for the delegate and dispatches cleanly, while novel, modified, and
+    // cross-repository profiles remain HTTP 403.
+    let seed_img = format!("sha256:{}", "4".repeat(64));
+    let seed_exec = json!({
+        "approval": "5".repeat(64),
+        "devcontainer": {
+            "repository": "epiphytic/tixology",
+            "commit": HEAD,
+            "version": "1",
+            "platform": "local",
+        },
+        "image": seed_img,
+        "error_tail_limit": 5,
+    });
+    let mut operator_seed = pr_review_plan("epiphytic/tixology");
+    operator_seed["execution"] = seed_exec.clone();
+    operator_seed["review_accounts"] = json!({
+        "release-notes-review": {
+            "author": pubkey(8),
+            "reviewer": pubkey(5),
+        }
+    });
+    p.check(1, "POST", "/ci/plans", Some(operator_seed), 200);
+
+    // Modified field on operator-approved execution -> 403 (even with identical execution_sha256).
+    let mut modified_exec = seed_exec.clone();
+    modified_exec["error_tail_limit"] = json!(6);
+    let mut plan_modified = pr_review_plan("epiphytic/tixology");
+    plan_modified["execution"] = modified_exec;
+    p.check(2, "POST", "/ci/plans", Some(plan_modified), 403);
+
+    // Mismatched execution_sha256 -> 403.
+    let mut plan_bad_sha = pr_review_plan("epiphytic/tixology");
+    plan_bad_sha["execution_sha256"] = json!("9".repeat(64));
+    plan_bad_sha["execution"] = seed_exec.clone();
+    p.check(2, "POST", "/ci/plans", Some(plan_bad_sha), 403);
+
+    // Cross-repo reuse -> 403 even when the delegate holds a delegation for other/repo.
+    p.check(
+        1,
+        "POST",
+        "/ci/plans/delegations",
+        Some(json!({
+            "principal": pubkey(2),
+            "repository": "other/repo",
+            "allowed_check_kind": "pr_review",
+        })),
+        200,
+    );
+    let mut plan_cross_repo = pr_review_plan("other/repo");
+    plan_cross_repo["execution"] = seed_exec.clone();
+    p.check(2, "POST", "/ci/plans", Some(plan_cross_repo), 403);
+    p.check(
+        1,
+        "POST",
+        "/ci/plans/delegations/revoke",
+        Some(json!({ "principal": pubkey(2), "repository": "other/repo" })),
+        200,
+    );
+
+    // Exact reuse on same repo (case-insensitive) for a new commit head -> 200.
+    let mut delegated_reused = pr_review_plan("Epiphytic/Tixology");
+    delegated_reused["head"] = json!("d".repeat(40));
+    delegated_reused["tree"] = json!("e".repeat(40));
+    delegated_reused["execution"] = seed_exec.clone();
+    delegated_reused["review_accounts"] = json!({
+        "release-notes-review": {
+            "author": pubkey(8),
+            "reviewer": pubkey(5),
+        }
+    });
+    let reused_resp = p.check(2, "POST", "/ci/plans", Some(delegated_reused), 200);
+    assert_eq!(reused_resp["approved_by"], pubkey(2));
+    let reused_plan_sha = reused_resp["plan_sha256"].as_str().unwrap().to_owned();
 
     // Revoke delegation -> Fleet Orchestrator can no longer approve.
     p.check(
@@ -424,13 +501,14 @@ fn aaf05_fleet_orchestrator_delegation_revocation_and_ci_plan_boundaries() {
     p.check(2, "POST", "/ci/plans", Some(plan_ok), 403);
 
     // V2-2: GET /ci/listeners/{pk}/assignments/pending on both SQLite & workerd,
-    // including full non-null end-to-end flow:
-    //   approve plan (check_id = "release-notes-review", kind = "pr_review")
+    // including full non-null end-to-end flow using the DELEGATE-approved plan
+    // reusing the operator-pinned execution profile!
+    //   delegate approves plan (check_id = "release-notes-review", kind = "pr_review")
     //   -> create CI request -> issuer lookup -> dual-sign -> POST /ci/claim 200!
     let reviewer_pk = pubkey(5);
     let issuer_pk = pubkey(7);
     let project_id = p.0.rsplit('/').next().unwrap();
-    let img_digest = format!("sha256:{}", "4".repeat(64));
+    let img_digest = seed_img;
     let policy_hex = "0".repeat(64);
     let enroll = json!({
         "id": "rev-listener-v2",
@@ -494,34 +572,14 @@ fn aaf05_fleet_orchestrator_delegation_revocation_and_ci_plan_boundaries() {
         400,
     );
 
-    // Non-null pending assignment end-to-end (SQLite + workerd).
-    let mut dispatchable_plan = pr_review_plan("epiphytic/tixology");
-    dispatchable_plan["execution"] = json!({
-        "approval": "5".repeat(64),
-        "devcontainer": {
-            "repository": "epiphytic/tixology",
-            "commit": HEAD,
-            "version": "1",
-            "platform": "local",
-        },
-        "image": img_digest,
-        "error_tail_limit": 5,
-    });
-    dispatchable_plan["review_accounts"] = json!({
-        "release-notes-review": {
-            "author": pubkey(8),
-            "reviewer": pubkey(5),
-        }
-    });
-    let plan_resp = p.check(1, "POST", "/ci/plans", Some(dispatchable_plan), 200);
-    let plan_sha = plan_resp["plan_sha256"].as_str().unwrap().to_owned();
+    // Non-null pending assignment end-to-end (SQLite + workerd) using the delegate-approved plan.
     let ci_req = p.check(
         1,
         "POST",
         "/tasks/delivery-t2/ci/requests",
         Some(json!({
             "revision": 1,
-            "plan_sha256": plan_sha,
+            "plan_sha256": reused_plan_sha,
             "check_ids": ["release-notes-review"],
         })),
         200,

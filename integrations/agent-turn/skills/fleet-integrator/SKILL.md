@@ -35,7 +35,7 @@ tix ci integrator verify-separation \
   --integrator-pubkey INTEGRATOR_PUBKEY
 ```
 
-Execute one durable Integrator tick and read ledger status:
+Execute one durable Integrator tick with an explicit `--work-item` (omitting `--work-item` with `--from-queue` only reports `queued` or `idle` without merging) and read ledger status:
 
 ```sh
 tix ci integrator tick \
@@ -43,6 +43,7 @@ tix ci integrator tick \
   --no-overlay \
   --state-dir /path/to/state \
   --repo-root /path/to/repo \
+  --work-item work-item.json \
   --from-queue \
   --grants grants.json \
   --integrator-pubkey INTEGRATOR_PUBKEY \
@@ -53,17 +54,17 @@ tix ci integrator ledger-status --state-dir /path/to/state
 Close out an integrated ticket and verify the durable receipt:
 
 ```sh
-tix review closeout TASK_ID --handoff HANDOFF_OP_ID --operation-id CLOSEOUT_OP_ID \
-  --artifact-head ACCEPTED_SHA --merge-commit MERGE_SHA --evidence "Merged and verified"
+tix review closeout TASK_ID --handoff-operation-id HANDOFF_OP_ID --operation-id CLOSEOUT_OP_ID \
+  --revision 1 --artifact-head ACCEPTED_SHA --merge-commit MERGE_SHA --evidence "Merged and verified"
 tix review inspect TASK_ID --operation-id CLOSEOUT_OP_ID
 ```
 
 Inspect or publish Dev ontology batches after merge:
 
 ```sh
-tix ontology batch status --origin https://tix.dev.epiphytic.org --project tixology
-tix ontology batch tick --origin https://tix.dev.epiphytic.org --project tixology
-tix ontology batch flush --origin https://tix.dev.epiphytic.org --project tixology
+tix ontology batch status --state-dir /path/to/ontology-state --tip MERGE_SHA --origin https://tix.dev.epiphytic.org --project tixology
+tix ontology batch tick --state-dir /path/to/ontology-state --tip MERGE_SHA --origin https://tix.dev.epiphytic.org --project tixology
+tix ontology batch flush --state-dir /path/to/ontology-state --tip MERGE_SHA --origin https://tix.dev.epiphytic.org --project tixology
 ```
 
 ## Preflight checks
