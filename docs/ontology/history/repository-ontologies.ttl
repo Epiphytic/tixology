@@ -2257,7 +2257,9 @@ tx:history tx:includes tx:aaf06AgentDoctorChange .
 
 tx:aaf06AgentDoctorChange a tx:PullRequest ;
     tx:number 814 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:2d79d89a9e037cdac5f99539bf6efb9872deb20b ;
+    tx:mergedAt "2026-12-26T08:21:41Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/814> ;
     rdfs:label "feat(agentd): implement Agent Doctor health-check backstop and self-filing harness bug detector (AAF-06)" ;
     tx:workItem "plan-bfe5fed1d5065bf93fb2d7d2a4e9428698e50aaa15b50ec4c5ae9ebf53536b68" ;
@@ -2303,3 +2305,84 @@ tx:enforceReadFirstAgentDoctorAndStrictBugClassification a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/agent_doctor.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/pool_cmd.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_doctor_boundary.rs> .
+
+tx:history tx:includes tx:aaf07FleetQualificationSkillsLeanChange .
+
+tx:aaf07FleetQualificationSkillsLeanChange a tx:PullRequest ;
+    tx:number 815 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/815> ;
+    rdfs:label "feat(fleet): qualify dual-host autonomous fleet, add role skills, and lock Lean proofs (AAF-07)" ;
+    tx:workItem "plan-a67bf5b7101e5edd9d515b393ca0d7c31529b219e63bee8474e0d8b51936e6f0" ;
+    tx:phase "autonomous-agent-fleet-v2" ;
+    tx:follows tx:aaf06AgentDoctorChange ;
+    tx:affects tx:autonomousFleetQualificationAndRoleSkills,
+        tx:autonomousAgentFleetArchitecture,
+        tx:agentDoctorBackstop,
+        tx:fleetOrchestratorDaemon,
+        tx:isolatedReleaseAgent,
+        tx:detachedReviewIntegratorAgent,
+        tx:reviewFixAgentListener,
+        tx:unifiedReviewListener,
+        tx:leanOntologyDriftGate,
+        tx:repositoryOntologies ;
+    rdfs:comment "Confirm PR #814 (AAF-06, tx:aaf06AgentDoctorChange) is reconciled as merged against GitHub at commit 2d79d89a9e037cdac5f99539bf6efb9872deb20b (2026-12-26T08:21:41Z) with no other prior open PR entries remaining in docs/ontology/history/. Upgrade this stable IRI from tx:Change to tx:PullRequest associating open PR #815 on branch build/aaf-07-v2 (base 2d79d89a9e037cdac5f99539bf6efb9872deb20b; implementation head 800ec73af3d3dd63d48ac56894f7a66279c15245 before this ontology maintenance commit; no merge commit or merge time recorded yet). Record Claude Opus v3 VERDICT: APPROVE at 800ec73af with three non-blocking notes: PATH is inherited in the qa/tests/fleet_role_skills.rs sandbox, skill docs retain literal /path/to/... placeholders, and docs/ontology/specification/repository-ontologies.ttl:990 wording was narrowed in this commit to disclose that 4 of the 51 differential vectors are model-level head-comparison closeout and invalidation literal invariants in crates/workflow-lean/src/fleet_separation.rs rather than calls into production Rust functions. Retain the AAF-07 delivery summary (including review v1 remediations B1-B5, S1-S5, N2, N4-N6, N8, N9): fix all eight invalid CLI commands across the seven ASD-STE100 role skills, disclose non-zero resolve exit under default enabled = false config, and upgrade qa/tests/fleet_role_skills.rs to validate all 63 fenced tix and tix-agentd commands against the real CLI parsers. Close B2 in crates/domain/src/ticket_ci.rs (no DB migration): delegated release-notes* pr_review plans may reuse an operator-approved execution profile for the same repository (case-insensitive) only with exact matching execution_sha256 and canonical execution JSON (verified in qa/tests/fleet_orchestrator_boundary.rs; novel, modified, mismatched-SHA, and cross-repo profiles return HTTP 403). Update Lean 4.36.0 FleetSeparation.lean and FleetSeparationProof.lean to 11 kernel-replayed theorems with optional observed_head invalidation (N2) and per-symptom Agent Doctor classification (externalOnlySymptomsNeverFileBug and independentHarnessBugStillFilesAlongsideExternal, replacing the superseded false theorem externalCauseOrHumanHoldSuppressesBugFiling), and wire crates/workflow-lean/src/fleet_separation.rs to production Rust functions in tixology-identity, tixology-agent-supervisor::fleet::route_work_item, tixology-ci-ops::release_agent::resolve_release_agent_config, and tixology-agent-host::doctor::diagnose (with 4 model-level head-comparison closeout/invalidation literal invariants). Add sign-prehash to tixology-sign (crates/identity/src/main.rs). Upgrade qa/test_aaf07_fleet_e2e_hosts.py to drive real tix pool fleet broker, tix-agentd run + fleet-reconcile (proving automatic Agent Doctor wakeup), tix pool fleet tick, tix ci review detached-tick, tix ci review-fix tick, broker-pushed head3 invalidation, tix ci integrator tick, delegated split-issuer tix ci review tick, and tix ci release-agent tick (PrepareReleaseNotesPr with signed placement attestation) against local fixture harnesses and stub GitHub endpoints on both native SQLite and rebuilt local workerd (with build/aaf07-worker and .wrangler cleanup, log-file redirection instead of unread pipes, all three orphan worktrees aged before safe-prune, and unconditional filed_proposal_id canary scans across proposal/ledger/stdout/stderr). Update docs/architecture/autonomous-agent-fleet-v2.md milestone statuses (N8). This entry also covers edits made by this ontology maintenance commit." ;
+    tx:verification "Claude Opus v3 VERDICT: APPROVE at 800ec73af (non-blocking notes: PATH inherited in qa/tests/fleet_role_skills.rs sandbox, literal /path/to/... placeholders in skill docs, specification/repository-ontologies.ttl:990 wording narrowed in this commit). Ontology maintenance verification on build/aaf-07-v2 (CARGO_TARGET_DIR=/tmp/tixqueue.ZvetTdPk/target-aaf07, Lean 4.36.0 at /Users/newuser/.local/opt/lean-4.36.0/bin/lean): qa --test repository_ontology passed (8 passed, 0 failed, 1 ignored); qa --test python_migration_inventory passed (3 passed, 0 failed, 0 ignored); qa --test autonomous_agent_fleet_architecture passed (2 passed, 0 failed, 0 ignored); workflow-lean verify-fleet-separation passed (11 theorems and 51 differential vectors verified); workflow-lean verify-ontology-drift --require-plugin-skills --require-enabled-registered passed (10 theorems, 618 capabilities, 54 tracked, 13 plugins, 10 hook events, 4 harness mappings, 18 agent-turn skills, 8 code links)." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/815>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-builder/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-reviewer/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-review-fixer/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-integrator/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-release-agent/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-orchestrator/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-agent-doctor/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/operating-inventory.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/FleetSeparation.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/FleetSeparationProof.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/fleet_separation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fleet_role_boundaries.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/fleet_separation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_aaf07_fleet_e2e_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/fleet_orchestrator_boundary.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/fleet_role_skills.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_inventory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/architecture/autonomous-agent-fleet-v2.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/repository-ontologies.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/repository-ontologies.ttl> .
+
+tx:lockFleetRoleSeparationLeanProofsAndDualHostQualification a tx:Decision ;
+    rdfs:label "Superseded: Lock fleet role separation with Lean 4 proofs, ASD-STE100 role skills, and dual-host qualification without changing the frozen check/v1 receipt contract" ;
+    tx:recordedIn tx:aaf07FleetQualificationSkillsLeanChange ;
+    tx:affects tx:autonomousFleetQualificationAndRoleSkills,
+        tx:autonomousAgentFleetArchitecture,
+        tx:fleetOrchestratorDaemon,
+        tx:agentDoctorBackstop ;
+    rdfs:comment "Superseded by tx:allowDelegatedExecutionProfileReuseAndVerifyRealFleetBinaries after review v1 requested closing the delegated release-notes execution-profile gap, aligning the Lean Agent Doctor theorem with per-symptom Rust classification, wiring differential vectors to real production crates, and driving real fleet CLI binaries and tix-agentd in the dual-host E2E." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/FleetSeparation.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/FleetSeparationProof.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_aaf07_fleet_e2e_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci.rs> .
+
+tx:allowDelegatedExecutionProfileReuseAndVerifyRealFleetBinaries a tx:Decision ;
+    rdfs:label "Allow delegated release-notes plans to reuse exact operator-approved execution profiles, align Lean proofs with production Rust code, and qualify real fleet binaries on dual hosts" ;
+    tx:supersedes tx:lockFleetRoleSeparationLeanProofsAndDualHostQualification ;
+    tx:recordedIn tx:aaf07FleetQualificationSkillsLeanChange ;
+    tx:affects tx:autonomousFleetQualificationAndRoleSkills,
+        tx:autonomousAgentFleetArchitecture,
+        tx:fleetOrchestratorDaemon,
+        tx:agentDoctorBackstop ;
+    rdfs:comment "Preserve the frozen https://tixology.org/check/v1 receipt contract with zero database migration by allowing delegated release-notes* pr_review plans in POST /ci/plans to reuse an execution profile strictly when an operator-approved ticket_ci_plans row on the same repository (case-insensitive) already holds the exact execution_sha256 and canonical execution JSON. Model Agent Doctor per-symptom classification faithfully in Lean (so external causes never file bugs while independent harness bugs in the same tick still file), generate Lean differential vectors from production Rust crates, validate all fenced skill commands against real CLI parsers, and execute every fleet role through its real Rust CLI or tix-agentd daemon on both native SQLite and rebuilt local workerd using local harness and GitHub fixtures." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/fleet_orchestrator_boundary.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/FleetSeparation.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/FleetSeparationProof.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/fleet_separation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/fleet_role_skills.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_aaf07_fleet_e2e_hosts.py> .

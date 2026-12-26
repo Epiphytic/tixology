@@ -253,3 +253,24 @@ ontologies, hooks, `.tixology/config.toml`, `config-core`, or `plugin-sdk`
 change.
 Main-branch CI runs the full `crates/workflow-lean` suite with the pinned Lean
 compiler on the `lean` matrix job.
+
+## Verify fleet role separation
+
+Run the autonomous fleet role separation proofs and differential vectors with the pinned compiler.
+
+```sh
+cargo run --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflow-lean -- \
+  verify-fleet-separation --lean /absolute/path/to/bin/lean
+```
+
+The command compiles [FleetSeparation.lean](lean/FleetSeparation.lean),
+[FleetSeparationProof.lean](lean/FleetSeparationProof.lean), and the generated
+`FleetSeparationCases` vectors, verifies that all 11 theorems use only the
+allowed standard axioms, and replays both proof objects in `leanchecker --fresh`.
+The theorems cover pairwise signer separation, non-self-approval,
+non-self-closeout, post-accepted head-change blocking and invalidation routing
+to Review-Fix (with optional `observedHead`), Review-Fix inability to
+self-approve or close out, Release Agent allowlist and production-deploy denial,
+Agent Doctor non-mutation of delivery tasks, and per-symptom Agent Doctor
+classification (`externalOnlySymptomsNeverFileBug` and
+`independentHarnessBugStillFilesAlongsideExternal`).

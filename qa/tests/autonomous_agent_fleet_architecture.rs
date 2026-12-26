@@ -19,37 +19,37 @@ const VALID_DECISIONS: [&str; 3] = ["Reuse as-is", "Extend", "Replace"];
 const EXPECTED_WAVES: [(&str, &str, &str); 7] = [
     (
         "AAF-01",
-        "Complete (this PR)",
+        "Complete (merged)",
         "plan-3bb78f8fc793bdb9af05d08bb6ee30f95dc1f177ede69f4066cb44593ed70b76",
     ),
     (
         "AAF-02",
-        "Planned",
+        "Complete (PR #810)",
         "plan-0d08885dd38264cafc15a071e1a283223302ad46ed30d5facfa852781f79a4df",
     ),
     (
         "AAF-03",
-        "Planned",
+        "Complete (PR #811)",
         "plan-a896a564c6239d38446f875943a0c7a4509897a5079e4834ba371cd128dba603",
     ),
     (
         "AAF-04",
-        "Planned",
+        "Complete (PR #812)",
         "plan-537cef1a73f9d3d77a9ef53d9dd8a865a9dc1eacaf89a9545dce1ed4870241c2",
     ),
     (
         "AAF-05",
-        "Planned",
+        "Complete (PR #813)",
         "plan-e54a3b1e131fb615465bff6a6e8744b86e94a0ecdb74a8e9abdddb4396b776e0",
     ),
     (
         "AAF-06",
-        "Planned",
+        "Complete (PR #814)",
         "plan-bfe5fed1d5065bf93fb2d7d2a4e9428698e50aaa15b50ec4c5ae9ebf53536b68",
     ),
     (
         "AAF-07",
-        "Planned",
+        "In review (PR pending)",
         "plan-a67bf5b7101e5edd9d515b393ca0d7c31529b219e63bee8474e0d8b51936e6f0",
     ),
 ];
@@ -767,14 +767,17 @@ fn parser_rejects_mutated_invalid_architecture_documents() {
     let missing_section = doc.replace("### 3.1 Builder", "### Removed");
     assert!(validate_role_matrix_and_sections(&missing_section).is_err());
 
-    // 8. Wave falsely marked `Complete`.
-    let wave_complete = doc.replace("| `AAF-02` | Planned |", "| `AAF-02` | Complete |");
+    // 8. Wave falsely marked `Planned`.
+    let wave_complete = doc.replace(
+        "| `AAF-02` | Complete (PR #810) |",
+        "| `AAF-02` | Planned |",
+    );
     assert!(validate_waves(&wave_complete).is_err());
 
     // 9. Blanked wave scope.
     let blank_wave = doc.replace(
-        "| `AAF-07` | Planned | `plan-a67bf5b7101e5edd9d515b393ca0d7c31529b219e63bee8474e0d8b51936e6f0` | Qualify end-to-end autonomous fleet on dual hosts, author role skills, and lock Lean ontology proofs |",
-        "| `AAF-07` | Planned | `plan-a67bf5b7101e5edd9d515b393ca0d7c31529b219e63bee8474e0d8b51936e6f0` |  |",
+        "| `AAF-07` | In review (PR pending) | `plan-a67bf5b7101e5edd9d515b393ca0d7c31529b219e63bee8474e0d8b51936e6f0` | Qualify end-to-end autonomous fleet on dual hosts, author role skills, allow delegated release-notes execution-profile reuse, and lock Lean ontology proofs with production-backed differential vectors |",
+        "| `AAF-07` | In review (PR pending) | `plan-a67bf5b7101e5edd9d515b393ca0d7c31529b219e63bee8474e0d8b51936e6f0` |  |",
     );
     assert!(validate_waves(&blank_wave).is_err());
 

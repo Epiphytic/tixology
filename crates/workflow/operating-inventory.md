@@ -38,6 +38,13 @@ applicable transition. The package supplies the selection rules.
 | `skill/dashboard-invite` | Adapter | Use the authorized issuer and the private host channel to send, replace or cancel a read-only invitation for the confirmed scope. |
 | `skill/devcontainer-setup` | Adapter | Fit the worker image to project toolchains and verify the isolated workspace. |
 | `skill/ci-setup` | Adapter | Prepare and verify approved deterministic CI profiles without executing project hooks. |
+| `skill/fleet-agent-doctor` | Adapter | Run read-first Agent Doctor diagnostics, classify external outages versus harness bugs, and file redacted investigation proposals. |
+| `skill/fleet-builder` | Adapter | Execute assigned delivery tickets inside an isolated builder slot with read and claim grants only. |
+| `skill/fleet-integrator` | Adapter | Merge independently accepted pull requests conditionally, publish Dev ontology batches, and close out detached reviews. |
+| `skill/fleet-orchestrator` | Adapter | Supervise fleet slots, exact-ID queue routing, delegable grants, release-notes dispatch, and the push and PR broker. |
+| `skill/fleet-release-agent` | Adapter | Prepare release-notes pull requests and verify official releases from an isolated environment. |
+| `skill/fleet-review-fixer` | Adapter | Apply review fixes, update pull requests and ontology files, and resubmit fresh commit SHAs without self-approval. |
+| `skill/fleet-reviewer` | Adapter | Run independent code and ontology reviews with a disjoint reviewer signer and deterministic ReviewRecord attestations. |
 | `skill/manage-agents` | Adapter | Check the operator scope and signed controls for the selected host. Use the same operation ID to check the result after a disconnect. |
 | `skill/phase-dependency-review` | Human decision | Review phase prerequisites and record the decision for `reviewPhaseDependencies`. Route separate ontology decisions to the independent reviewer. |
 | `skill/project-status-dashboard` | Adapter | Read the per-project status summary of in-process and queued tasks with dwell times and deep links to the interactive browser dashboard. |

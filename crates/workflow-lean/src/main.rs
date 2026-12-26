@@ -1,5 +1,6 @@
 mod agent_knowledge_cases;
 mod budget;
+mod fleet_separation;
 mod model;
 mod ontology_drift;
 mod qualification;
@@ -20,7 +21,7 @@ fn usage() -> io::Error {
     io::Error::other(
         "usage: workflow-lean PACKAGE.ttl NEW_OUTPUT_DIR\n       \
          workflow-lean {qualify,verify-qualification} PACKAGE.ttl OUTPUT_DIR --lean ABSOLUTE_LEAN\n       \
-         workflow-lean {verify-quality,verify-budget,verify-ratchet,verify-agent-knowledge,verify-graph-safety} --lean ABSOLUTE_LEAN\n       \
+         workflow-lean {verify-quality,verify-budget,verify-ratchet,verify-agent-knowledge,verify-graph-safety,verify-fleet-separation} --lean ABSOLUTE_LEAN\n       \
          workflow-lean export-ontology-drift [--repo REPO_ROOT] [--require-plugin-skills] [--require-enabled-registered] --out NEW_OUTPUT_DIR\n       \
          workflow-lean verify-ontology-drift [--repo REPO_ROOT] [--require-plugin-skills] [--require-enabled-registered] [--bundle EXPORTED_DIR] --lean ABSOLUTE_LEAN",
     )
@@ -118,6 +119,9 @@ fn run() -> Result<(), Box<dyn Error>> {
             Some("verify-quality") => return Ok(qualification::verify_quality(Path::new(lean))?),
             Some("verify-budget") => return Ok(qualification::verify_budget(Path::new(lean))?),
             Some("verify-ratchet") => return Ok(qualification::verify_ratchet(Path::new(lean))?),
+            Some("verify-fleet-separation") => {
+                return Ok(qualification::verify_fleet_separation(Path::new(lean))?);
+            }
             _ => {}
         }
     }

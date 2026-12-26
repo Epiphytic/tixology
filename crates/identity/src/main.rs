@@ -87,7 +87,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             };
             println!("{signed}");
         }
-        _ => return Err("usage: tixology-sign pubkey | sign METHOD URL < body | sign-registry-manifest < manifest.json | sign-registry-checkpoint < checkpoint.json | verify-registry-manifest PUBLISHER ORIGIN ENVELOPE | sign-managed-event < event.json | sign-managed-checkpoint < checkpoint.json | verify-decision AUTHORITY ENVELOPE UNIX_SECONDS".into()),
+        [command] if command == "sign-prehash" => {
+            use tixology_identity::sign_bip340_prehash;
+            let mut body = String::new();
+            io::stdin().read_to_string(&mut body)?;
+            let raw = hex::decode(body.trim())?;
+            let digest: [u8; 32] = raw
+                .try_into()
+                .map_err(|_| "sign-prehash expects a 32-byte lowercase hex digest on stdin")?;
+            println!("{}", sign_bip340_prehash(&secret, &digest)?);
+        }
+        _ => return Err("usage: tixology-sign pubkey | sign METHOD URL < body | sign-prehash < digest_hex | sign-registry-manifest < manifest.json | sign-registry-checkpoint < checkpoint.json | verify-registry-manifest PUBLISHER ORIGIN ENVELOPE | sign-managed-event < event.json | sign-managed-checkpoint < checkpoint.json | verify-decision AUTHORITY ENVELOPE UNIX_SECONDS".into()),
     }
     Ok(())
 }
