@@ -576,11 +576,7 @@ pub const CENTRAL_CONFIG_TYPES: &[SchemaTypeContract] = &[
     SchemaTypeContract::typed("listeners.fleet_orchestrator.base_branch", "string"),
     SchemaTypeContract::int_range("listeners.fleet_orchestrator.builder_slots", 1, 64),
     SchemaTypeContract::int_range("listeners.fleet_orchestrator.slot_lease_seconds", 60, 3600),
-    SchemaTypeContract::int_range(
-        "listeners.fleet_orchestrator.poll_interval_seconds",
-        1,
-        300,
-    ),
+    SchemaTypeContract::int_range("listeners.fleet_orchestrator.poll_interval_seconds", 1, 300),
     SchemaTypeContract::int_range(
         "listeners.fleet_orchestrator.drain_timeout_seconds",
         10,
@@ -631,11 +627,11 @@ mod tests {
     use crate::model::{
         AgentProfile, AgentsConfig, CentralConfig, CiListenerConfig, CloudflareCloudConfig,
         CloudflareProfileOverride, CloudsConfig, DetachedIntegratorListenerConfig,
-        DevcontainerProfileOverride, DevcontainerSandboxConfig, GcpCloudConfig, GcpProfileOverride,
-        KubernetesProfileOverride, KubernetesSandboxConfig, ListenersConfig,
-        LocalVmProfileOverride, LocalVmSandboxConfig, ModelArgPreset, PlacementConfig,
-        PluginsConfig, PoolConfig, ReleaseAgentListenerConfig, ReviewFixListenerConfig,
-        ReviewListenerConfig, FleetOrchestratorListenerConfig, SandboxesConfig, SearchConfig,
+        DevcontainerProfileOverride, DevcontainerSandboxConfig, FleetOrchestratorListenerConfig,
+        GcpCloudConfig, GcpProfileOverride, KubernetesProfileOverride, KubernetesSandboxConfig,
+        ListenersConfig, LocalVmProfileOverride, LocalVmSandboxConfig, ModelArgPreset,
+        PlacementConfig, PluginsConfig, PoolConfig, ReleaseAgentListenerConfig,
+        ReviewFixListenerConfig, ReviewListenerConfig, SandboxesConfig, SearchConfig,
         SearchImproverConfig, SearchTelemetryConfig,
     };
 

@@ -394,3 +394,40 @@ test("renderFleetStatus uses textContent only, surfaces drain banner, and wires 
     const empty = renderFleetStatus(null);
     assert.ok(empty.allText().includes("No fleet telemetry."));
 });
+
+test("statusBoard renders Fleet Orchestrator panel only when board.fleet is present", async () => {
+    installDom();
+    const rootWithout = new FakeElement("section");
+    const boardWithout = statusBoard(rootWithout, {
+        loadOverview: async () => sampleBoard,
+        loadTask: async () => null,
+        loadPhase: async () => null,
+        onNavigate: () => {},
+        onError: err => { throw err; },
+    });
+    await boardWithout.open();
+    assert.ok(!rootWithout.allText().includes("Fleet Orchestrator"));
+    boardWithout.close();
+
+    const rootWith = new FakeElement("section");
+    const boardWith = statusBoard(rootWith, {
+        loadOverview: async () => ({
+            ...sampleBoard,
+            fleet: {
+                reconcile_epoch: 7,
+                drain: { state: "active" },
+                queue_metrics: { ready: 1 },
+                slots: [{ slot_id: "slot-9", role: "builder", state: "idle", heartbeat_age_label: "3s" }],
+                fallback_events: [],
+            },
+        }),
+        loadTask: async () => null,
+        loadPhase: async () => null,
+        onNavigate: () => {},
+        onError: err => { throw err; },
+    });
+    await boardWith.open();
+    assert.ok(rootWith.allText().includes("Fleet Orchestrator"));
+    assert.ok(rootWith.allText().includes("slot-9"));
+    boardWith.close();
+});

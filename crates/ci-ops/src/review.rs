@@ -929,10 +929,7 @@ pub trait AssignmentIssuer {
     fn sign_issuer_assignment(&self, assignment: &Value) -> CiResult<Value>;
 }
 
-fn wire_assignment_request(
-    wire: &WireAssignment,
-    actor_hex: &str,
-) -> CiResult<AuthorityRequest> {
+fn wire_assignment_request(wire: &WireAssignment, actor_hex: &str) -> CiResult<AuthorityRequest> {
     let mut hash = Sha256::new();
     hash.update(b"tixology/agentd/ci-assignment/v1\0");
     let encoded = serde_json::to_vec(wire)?;

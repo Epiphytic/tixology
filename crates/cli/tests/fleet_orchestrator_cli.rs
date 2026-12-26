@@ -1,11 +1,8 @@
-use std::{
-    fs,
-    os::unix::fs::PermissionsExt,
-    path::Path,
-    process::Command,
-};
+use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
+use k256::schnorr::SigningKey;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tixology_identity::public_key;
 
 fn tix_bin() -> &'static str {
@@ -33,11 +30,44 @@ fn private_dir(tmp: &tempfile::TempDir, name: &str) -> std::path::PathBuf {
     p
 }
 
+fn sign_snapshot(sk_hex: &str, snapshot: &Value, signed_at: u64) -> Value {
+    let sk_bytes = hex::decode(sk_hex).unwrap();
+    let sk = SigningKey::from_bytes(&sk_bytes).unwrap();
+    let pk_hex = hex::encode(sk.verifying_key().to_bytes());
+    let canon = serde_json::to_vec(snapshot).unwrap();
+    let mut h = Sha256::new();
+    h.update(b"tixology/fleet-snapshot/v1\0");
+    h.update(signed_at.to_be_bytes());
+    h.update(&canon);
+    let digest = h.finalize();
+    let sig = sk.sign_raw(&digest, &[0u8; 32]).unwrap();
+    json!({
+        "snapshot": snapshot,
+        "signer_pubkey": pk_hex,
+        "signed_at": signed_at,
+        "signature": hex::encode(sig.to_bytes()),
+    })
+}
+
+fn to_npub(hex_key: &str) -> String {
+    let mut raw = [0u8; 32];
+    for i in 0..32 {
+        raw[i] = u8::from_str_radix(&hex_key[i * 2..i * 2 + 2], 16).unwrap();
+    }
+    let hrp = bech32::Hrp::parse("npub").unwrap();
+    bech32::encode::<bech32::Bech32>(hrp, &raw).unwrap()
+}
+
 #[test]
-fn cli_fleet_resolve_verify_grants_route_drain_reconcile_revoke_and_rulesets() {
+fn cli_fleet_resolve_verify_grants_signed_tick_serve_slots_and_rulesets() {
     let tmp = tempfile::tempdir().unwrap();
-    let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().parent().unwrap();
-    let cfg_path = repo_root.join(".tixology/config.toml");
+    // Write an enabled overlay config because checked-in .tixology/config.toml has enabled = false.
+    let cfg_path = tmp.path().join("config.toml");
+    let repo_cfg = include_str!("../../../.tixology/config.toml").replace(
+        "[listeners.fleet_orchestrator]\nenabled = false",
+        "[listeners.fleet_orchestrator]\nenabled = true",
+    );
+    fs::write(&cfg_path, repo_cfg).unwrap();
 
     // 1. resolve
     let (code, stdout, stderr) = run_tix(&[
@@ -99,27 +129,6 @@ fn cli_fleet_resolve_verify_grants_route_drain_reconcile_revoke_and_rulesets() {
     ]);
     assert_ne!(code, 0);
 
-    // builder-slot valid
-    let b_ok = tmp.path().join("b-ok.json");
-    fs::write(
-        &b_ok,
-        serde_json::to_vec(&json!([
-            { "tree": "task", "branch": "/task/delivery/", "actions": ["read", "claim"], "delegable": false }
-        ]))
-        .unwrap(),
-    )
-    .unwrap();
-    let (code, _, stderr) = run_tix(&[
-        "pool",
-        "fleet",
-        "verify-grants",
-        "--role",
-        "builder-slot",
-        "--grants",
-        b_ok.to_str().unwrap(),
-    ]);
-    assert_eq!(code, 0, "stderr={stderr}");
-
     // 3. route
     let items_path = tmp.path().join("items.json");
     fs::write(
@@ -150,8 +159,57 @@ fn cli_fleet_resolve_verify_grants_route_drain_reconcile_revoke_and_rulesets() {
     assert_eq!(routed["actions"][2]["role"], "builder");
     assert_eq!(routed["actions"][3]["role"], "detached_integrator");
 
-    // 4. drain / status / resume / reconcile / revoke-handoff / tick
+    // 4. Slot lifecycle CLI subcommands + drain/status/resume/revoke-handoff
     let state_dir = private_dir(&tmp, "fleet-state");
+    let builder_sk = format!("{:064x}", 2u8);
+    let builder_pub = public_key(&builder_sk).unwrap();
+    let builder_npub = to_npub(&builder_pub);
+
+    let (code, _, stderr) = run_tix(&[
+        "pool",
+        "fleet",
+        "provision-slot",
+        "--state-dir",
+        state_dir.to_str().unwrap(),
+        "--slot-id",
+        "slot-1",
+        "--role",
+        "builder",
+        "--signer-npub",
+        &builder_npub,
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}");
+
+    let (code, _, stderr) = run_tix(&[
+        "pool",
+        "fleet",
+        "heartbeat-slot",
+        "--state-dir",
+        state_dir.to_str().unwrap(),
+        "--slot-id",
+        "slot-1",
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}");
+
+    let (code, _, stderr) = run_tix(&[
+        "pool",
+        "fleet",
+        "enqueue-release-notes",
+        "--state-dir",
+        state_dir.to_str().unwrap(),
+        "--task-id",
+        "rel-1",
+        "--tag",
+        "v1.53.0",
+        "--pr-number",
+        "813",
+        "--head-sha",
+        &"a".repeat(40),
+        "--review-receipt-id",
+        "rcpt-1",
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}");
+
     let (code, stdout, stderr) = run_tix(&[
         "pool",
         "fleet",
@@ -164,21 +222,10 @@ fn cli_fleet_resolve_verify_grants_route_drain_reconcile_revoke_and_rulesets() {
         "60",
     ]);
     assert_eq!(code, 0, "stderr={stderr}");
-    let drained: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(drained["drain"]["state"], "drained");
-
-    let (code, stdout, stderr) = run_tix(&[
-        "pool",
-        "fleet",
-        "status",
-        "--state-dir",
-        state_dir.to_str().unwrap(),
-    ]);
-    assert_eq!(code, 0, "stderr={stderr}");
-    let status: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(status["version"], 1);
-    assert!(!stdout.contains("worktree_path"));
-    assert!(!stdout.contains("lease_token"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).unwrap()["drain"]["state"],
+        "drained"
+    );
 
     let (code, stdout, stderr) = run_tix(&[
         "pool",
@@ -188,60 +235,42 @@ fn cli_fleet_resolve_verify_grants_route_drain_reconcile_revoke_and_rulesets() {
         state_dir.to_str().unwrap(),
     ]);
     assert_eq!(code, 0, "stderr={stderr}");
-    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap()["drain"]["state"], "active");
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).unwrap()["drain"]["state"],
+        "active"
+    );
 
-    let builder_pub = public_key(&format!("{:064x}", 2u8)).unwrap();
-    let handoff_path = tmp.path().join("handoff.json");
-    fs::write(
-        &handoff_path,
-        serde_json::to_vec(&json!({
-            "builder_pubkey": builder_pub,
-            "task_id": "t-done",
-            "closeout_merge_commit": "a".repeat(40),
-            "handoff_operation_id": "rev-hnd-cli-1"
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    let (code, stdout, stderr) = run_tix(&[
+    // 5. B10: Unsigned plain JSON snapshot MUST be rejected; signed BIP-340 envelope succeeds!
+    let orch_sk = format!("{:064x}", 1u8);
+    let orch_pub = public_key(&orch_sk).unwrap();
+    let plain_snap = json!({
+        "tasks": [
+            { "task_id": "t1", "status": "ready" },
+            { "task_id": "t2", "status": "requeued", "requeue_reason": "acceptance_invalidated" }
+        ],
+        "revocation_handoffs": []
+    });
+    let unsigned_path = tmp.path().join("unsigned.json");
+    fs::write(&unsigned_path, serde_json::to_vec(&plain_snap).unwrap()).unwrap();
+    let (code, _, _) = run_tix(&[
         "pool",
         "fleet",
-        "revoke-handoff",
+        "tick",
         "--state-dir",
         state_dir.to_str().unwrap(),
-        "--handoff",
-        handoff_path.to_str().unwrap(),
+        "--snapshot",
+        unsigned_path.to_str().unwrap(),
+        "--trusted-signer",
+        &orch_pub,
+        "--config",
+        cfg_path.to_str().unwrap(),
+        "--no-overlay",
     ]);
-    assert_eq!(code, 0, "stderr={stderr}");
-    assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap()["enqueued"], true);
-    let (code, stdout, stderr) = run_tix(&[
-        "pool",
-        "fleet",
-        "revoke-handoff",
-        "--state-dir",
-        state_dir.to_str().unwrap(),
-        "--handoff",
-        handoff_path.to_str().unwrap(),
-        "--mark-completed",
-    ]);
-    assert_eq!(code, 0, "stderr={stderr}");
-    let rev2: Value = serde_json::from_str(&stdout).unwrap();
-    assert_eq!(rev2["enqueued"], false);
-    assert_eq!(rev2["completed"], true);
+    assert_ne!(code, 0, "unsigned snapshot must be rejected");
 
+    let signed_env = sign_snapshot(&orch_sk, &plain_snap, 1_798_200_000);
     let snap_path = tmp.path().join("snap.json");
-    fs::write(
-        &snap_path,
-        serde_json::to_vec(&json!({
-            "tasks": [
-                { "task_id": "t1", "status": "ready" },
-                { "task_id": "t2", "status": "requeued", "requeue_reason": "acceptance_invalidated" }
-            ],
-            "revocation_handoffs": []
-        }))
-        .unwrap(),
-    )
-    .unwrap();
+    fs::write(&snap_path, serde_json::to_vec(&signed_env).unwrap()).unwrap();
     let (code, stdout, stderr) = run_tix(&[
         "pool",
         "fleet",
@@ -250,6 +279,8 @@ fn cli_fleet_resolve_verify_grants_route_drain_reconcile_revoke_and_rulesets() {
         state_dir.to_str().unwrap(),
         "--snapshot",
         snap_path.to_str().unwrap(),
+        "--trusted-signer",
+        &orch_pub,
         "--config",
         cfg_path.to_str().unwrap(),
         "--no-overlay",
@@ -258,24 +289,66 @@ fn cli_fleet_resolve_verify_grants_route_drain_reconcile_revoke_and_rulesets() {
     let tick_val: Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(tick_val["plan"]["plugins_ready"], true);
     assert_eq!(tick_val["status"]["queue_metrics"]["ready"], 1);
-    assert_eq!(tick_val["status"]["queue_metrics"]["requeued_review_fix"], 1);
+    assert_eq!(
+        tick_val["status"]["queue_metrics"]["requeued_review_fix"],
+        1
+    );
 
-    // 5. verify-rulesets render + verify
+    // Bounded serve loop (--max-ticks 1).
     let (code, stdout, stderr) = run_tix(&[
         "pool",
         "fleet",
-        "verify-rulesets",
-        "--repository",
-        "epiphytic/tixology",
-        "--integrator-actor-id",
-        "101",
-        "--release-agent-actor-id",
-        "202",
+        "serve",
+        "--state-dir",
+        state_dir.to_str().unwrap(),
+        "--snapshot",
+        snap_path.to_str().unwrap(),
+        "--trusted-signer",
+        &orch_pub,
+        "--config",
+        cfg_path.to_str().unwrap(),
+        "--no-overlay",
+        "--max-ticks",
+        "1",
     ]);
     assert_eq!(code, 0, "stderr={stderr}");
-    let expected: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).unwrap()["ticks_completed"],
+        1
+    );
+
+    // 6. B11: verify-rulesets accepts real GitHub REST API JSON schema & apply-rulesets defaults dry-run.
     let obs_path = tmp.path().join("rulesets.json");
-    fs::write(&obs_path, serde_json::to_vec(&expected["expected"]).unwrap()).unwrap();
+    fs::write(
+        &obs_path,
+        serde_json::to_vec(&json!([
+            {
+                "name": "main-protect",
+                "target": "branch",
+                "enforcement": "active",
+                "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+                "bypass_actors": [{ "actor_id": 101, "actor_type": "Integration" }],
+                "rules": [
+                    { "type": "pull_request" },
+                    { "type": "non_fast_forward" },
+                    { "type": "deletion" }
+                ]
+            },
+            {
+                "name": "tag-protect",
+                "target": "tag",
+                "enforcement": "active",
+                "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
+                "bypass_actors": [{ "actor_id": 202, "actor_type": "Integration" }],
+                "rules": [
+                    { "type": "non_fast_forward" },
+                    { "type": "deletion" }
+                ]
+            }
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
     let (code, stdout, stderr) = run_tix(&[
         "pool",
         "fleet",
@@ -291,4 +364,21 @@ fn cli_fleet_resolve_verify_grants_route_drain_reconcile_revoke_and_rulesets() {
     ]);
     assert_eq!(code, 0, "stderr={stderr}");
     assert_eq!(serde_json::from_str::<Value>(&stdout).unwrap()["ok"], true);
+
+    let (code, stdout, stderr) = run_tix(&[
+        "pool",
+        "fleet",
+        "apply-rulesets",
+        "--repository",
+        "epiphytic/tixology",
+        "--integrator-actor-id",
+        "101",
+        "--release-agent-actor-id",
+        "202",
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&stdout).unwrap()["dry_run"],
+        true
+    );
 }

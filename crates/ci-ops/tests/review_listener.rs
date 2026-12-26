@@ -1272,7 +1272,7 @@ fn review_listener_refuses_invalid_config_output_and_kills_timed_out_process_gro
             redaction_literals: vec![b"LEAKED_SECRET_42".to_vec()],
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: None,
         })
@@ -1509,7 +1509,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -1591,7 +1591,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -1649,7 +1649,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -1715,7 +1715,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -1768,7 +1768,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -1835,7 +1835,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -1874,7 +1874,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -1916,7 +1916,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -1981,7 +1981,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2060,7 +2060,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: lits,
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2123,7 +2123,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2214,7 +2214,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2268,7 +2268,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2329,7 +2329,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2385,7 +2385,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2436,7 +2436,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2564,7 +2564,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2656,7 +2656,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
-        remote_issuer: None,
+            remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })

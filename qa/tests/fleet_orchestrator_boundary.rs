@@ -5,7 +5,7 @@
 //! - Fleet Orchestrator delegates non-delegable `/task/delivery/` `read`+`claim`
 //!   grants to builder-slot-1; builder-slot-1 claims & submits; reviewer requests
 //!   changes (`requeue_reason == "changes_requested"`).
-//! - Revoking builder-slot-1's grant yields HTTP 403 on subsequent claim.
+//! - Revoking builder-slot-1's grant yields HTTP 404 (zero-leak) on subsequent claim.
 //! - Fleet Orchestrator receives HTTP 403 on detached-review `acquire`/`decision`,
 //!   `secrets` management, `/spec/` `suggest`, and `/history/` `append`.
 //! - Scoped delegated CI plan approval (`POST /ci/plans/delegations`,
@@ -28,7 +28,13 @@ const TREE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 fn to_npub(hex_key: &str) -> String {
     const CHARSET: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
     let polymod = |values: &[u8]| -> u32 {
-        const GEN: [u32; 5] = [0x3b6a_57b2, 0x2650_8e6d, 0x1ea1_19fa, 0x3d42_33dd, 0x2a14_62b3];
+        const GEN: [u32; 5] = [
+            0x3b6a_57b2,
+            0x2650_8e6d,
+            0x1ea1_19fa,
+            0x3d42_33dd,
+            0x2a14_62b3,
+        ];
         let mut chk: u32 = 1;
         for &v in values {
             let b = chk >> 25;
@@ -251,13 +257,7 @@ fn aaf05_fleet_orchestrator_delegation_revocation_and_ci_plan_boundaries() {
     assert_eq!(dec["requeue_reason"], "changes_requested");
 
     // Fleet Orchestrator revokes builder-slot-1's delegated grant -> subsequent claim fails closed (404 zero-leak).
-    p.check(
-        2,
-        "POST",
-        "/grants/slot-1-rc/revoke",
-        Some(json!({})),
-        200,
-    );
+    p.check(2, "POST", "/grants/slot-1-rc/revoke", Some(json!({})), 200);
     p.check(
         3,
         "POST",
@@ -342,10 +342,58 @@ fn aaf05_fleet_orchestrator_delegation_revocation_and_ci_plan_boundaries() {
     // Allowed: pr_review plan on epiphytic/tixology without execution profile.
     let approved = p.check(2, "POST", "/ci/plans", Some(plan_ok.clone()), 200);
     assert!(approved["plan_sha256"].as_str().unwrap().len() == 64);
+    assert_eq!(approved["approved_by"], pubkey(2));
+
+    // S8: Denied when delegate names itself as reviewer in Check::PrReview or review_accounts.
+    let mut plan_self_reviewer = pr_review_plan("epiphytic/tixology");
+    plan_self_reviewer["checks"][0]["reviewer"] = json!(to_npub(&pubkey(2)));
+    p.check(2, "POST", "/ci/plans", Some(plan_self_reviewer), 403);
+
+    let mut plan_self_accounts = pr_review_plan("epiphytic/tixology");
+    plan_self_accounts["review_accounts"] = json!({
+        "release-notes-review": {
+            "author": pubkey(8),
+            "reviewer": pubkey(2),
+        }
+    });
+    p.check(2, "POST", "/ci/plans", Some(plan_self_accounts), 403);
+
+    // S8: Denied when check_id is outside release-notes scope for delegate.
+    let mut plan_non_release_notes = pr_review_plan("epiphytic/tixology");
+    plan_non_release_notes["checks"][0]["check_id"] = json!("general-pr-review");
+    p.check(2, "POST", "/ci/plans", Some(plan_non_release_notes), 403);
 
     // Denied: wrong repository.
     let plan_wrong_repo = pr_review_plan("other/repo");
+    p.check(2, "POST", "/ci/plans", Some(plan_wrong_repo.clone()), 403);
+
+    // N3: Granting a second repository preserves the first delegation.
+    p.check(
+        1,
+        "POST",
+        "/ci/plans/delegations",
+        Some(json!({
+            "principal": pubkey(2),
+            "repository": "other/repo",
+            "allowed_check_kind": "pr_review",
+        })),
+        200,
+    );
+    let listed2 = p.check(2, "GET", "/ci/plans/delegations", None, 200);
+    assert_eq!(listed2["delegations"].as_array().unwrap().len(), 2);
+    p.check(2, "POST", "/ci/plans", Some(plan_wrong_repo.clone()), 200);
+    p.check(2, "POST", "/ci/plans", Some(plan_ok.clone()), 200);
+
+    // Revoking only other/repo keeps epiphytic/tixology active.
+    p.check(
+        1,
+        "POST",
+        "/ci/plans/delegations/revoke",
+        Some(json!({ "principal": pubkey(2), "repository": "other/repo" })),
+        200,
+    );
     p.check(2, "POST", "/ci/plans", Some(plan_wrong_repo), 403);
+    p.check(2, "POST", "/ci/plans", Some(plan_ok.clone()), 200);
 
     // Denied: plan carrying execution profile.
     let mut plan_exec = pr_review_plan("epiphytic/tixology");

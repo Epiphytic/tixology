@@ -1584,13 +1584,41 @@ release_notes_delegated_ci_approval = true
 
     // Invalid bounds rejected.
     for (needle, repl, expected_code) in [
-        ("builder_slots = 3", "builder_slots = 0", "invalid_builder_slots"),
-        ("slot_lease_seconds = 900", "slot_lease_seconds = 30", "invalid_slot_lease_seconds"),
-        ("poll_interval_seconds = 15", "poll_interval_seconds = 0", "invalid_poll_interval_seconds"),
-        ("drain_timeout_seconds = 300", "drain_timeout_seconds = 5", "invalid_drain_timeout_seconds"),
-        ("max_recovery_attempts = 3", "max_recovery_attempts = 0", "invalid_max_recovery_attempts"),
-        ("broker_bind = \"http://127.0.0.1:9911\"", "broker_bind = \"http://evil.example/rpc\"", "invalid_broker_endpoint"),
-        ("github_repository = \"epiphytic/tixology\"", "github_repository = \"not-a-repo\"", "invalid_release_repository"),
+        (
+            "builder_slots = 3",
+            "builder_slots = 0",
+            "invalid_builder_slots",
+        ),
+        (
+            "slot_lease_seconds = 900",
+            "slot_lease_seconds = 30",
+            "invalid_slot_lease_seconds",
+        ),
+        (
+            "poll_interval_seconds = 15",
+            "poll_interval_seconds = 0",
+            "invalid_poll_interval_seconds",
+        ),
+        (
+            "drain_timeout_seconds = 300",
+            "drain_timeout_seconds = 5",
+            "invalid_drain_timeout_seconds",
+        ),
+        (
+            "max_recovery_attempts = 3",
+            "max_recovery_attempts = 0",
+            "invalid_max_recovery_attempts",
+        ),
+        (
+            "broker_bind = \"http://127.0.0.1:9911\"",
+            "broker_bind = \"http://evil.example/rpc\"",
+            "invalid_broker_endpoint",
+        ),
+        (
+            "github_repository = \"epiphytic/tixology\"",
+            "github_repository = \"not-a-repo\"",
+            "invalid_release_repository",
+        ),
     ] {
         let bad = valid_toml.replace(needle, repl);
         let err = resolve_central_config(Some(&bad), None, &CliOverrides::default())

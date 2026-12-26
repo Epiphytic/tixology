@@ -691,12 +691,8 @@ fn validate_canonical_bip340_hex_pubkey(
         ));
     }
     let mut bytes = [0u8; 32];
-    hex::decode_to_slice(value, &mut bytes).map_err(|_| {
-        (
-            "invalid_pubkey",
-            format!("{label} is not valid hex"),
-        )
-    })?;
+    hex::decode_to_slice(value, &mut bytes)
+        .map_err(|_| ("invalid_pubkey", format!("{label} is not valid hex")))?;
     VerifyingKey::from_bytes(&bytes).map_err(|_| {
         (
             "invalid_pubkey",
@@ -1665,19 +1661,49 @@ mod detached_integrator_identity_tests {
             vec![("task", "/task/", &["read", "claim", "write"][..], false)],
             vec![("task", "/task/", &["read", "write"][..], true)],
             vec![("task", "/task/", &["read", "claim"][..], true)],
-            vec![("task", "/task/", &["read", "claim", "write", "approve"][..], true)],
-            vec![("task", "/task/", &["read", "claim", "write", "secrets_manage"][..], true)],
-            vec![("task", "/task/", &["read", "claim", "write", "append"][..], true)],
-            vec![("task", "/task/", &["read", "claim", "write", "suggest"][..], true)],
+            vec![(
+                "task",
+                "/task/",
+                &["read", "claim", "write", "approve"][..],
+                true,
+            )],
+            vec![(
+                "task",
+                "/task/",
+                &["read", "claim", "write", "secrets_manage"][..],
+                true,
+            )],
+            vec![(
+                "task",
+                "/task/",
+                &["read", "claim", "write", "append"][..],
+                true,
+            )],
+            vec![(
+                "task",
+                "/task/",
+                &["read", "claim", "write", "suggest"][..],
+                true,
+            )],
             vec![
                 ("task", "/task/", &["read", "claim", "write"][..], true),
                 ("spec", "/spec/repository/", &["read", "write"][..], false),
             ],
             vec![
                 ("task", "/task/", &["read", "claim", "write"][..], true),
-                ("history", "/history/repository/", &["read", "append"][..], false),
+                (
+                    "history",
+                    "/history/repository/",
+                    &["read", "append"][..],
+                    false,
+                ),
             ],
-            vec![("task", "/task/../spec/", &["read", "claim", "write"][..], true)],
+            vec![(
+                "task",
+                "/task/../spec/",
+                &["read", "claim", "write"][..],
+                true,
+            )],
             vec![("unknown", "/task/", &["read", "claim", "write"][..], true)],
         ] {
             assert!(
@@ -1696,11 +1722,36 @@ mod detached_integrator_identity_tests {
         for forbidden in [
             vec![("task", "/task/", &["read", "claim"][..], false)],
             vec![("task", "/task/delivery/", &["read", "claim"][..], true)],
-            vec![("task", "/task/delivery/", &["read", "claim", "write"][..], false)],
-            vec![("task", "/task/delivery/", &["read", "claim", "approve"][..], false)],
-            vec![("task", "/task/delivery/", &["read", "claim", "suggest"][..], false)],
-            vec![("task", "/task/delivery/", &["read", "claim", "append"][..], false)],
-            vec![("task", "/task/delivery/", &["read", "claim", "secrets_manage"][..], false)],
+            vec![(
+                "task",
+                "/task/delivery/",
+                &["read", "claim", "write"][..],
+                false,
+            )],
+            vec![(
+                "task",
+                "/task/delivery/",
+                &["read", "claim", "approve"][..],
+                false,
+            )],
+            vec![(
+                "task",
+                "/task/delivery/",
+                &["read", "claim", "suggest"][..],
+                false,
+            )],
+            vec![(
+                "task",
+                "/task/delivery/",
+                &["read", "claim", "append"][..],
+                false,
+            )],
+            vec![(
+                "task",
+                "/task/delivery/",
+                &["read", "claim", "secrets_manage"][..],
+                false,
+            )],
             vec![("task", "/task/delivery/", &["read"][..], false)],
             vec![
                 ("task", "/task/delivery/", &["read", "claim"][..], false),
@@ -1712,7 +1763,12 @@ mod detached_integrator_identity_tests {
             ],
             vec![
                 ("task", "/task/delivery/", &["read", "claim"][..], false),
-                ("history", "/history/repository/", &["read", "append"][..], false),
+                (
+                    "history",
+                    "/history/repository/",
+                    &["read", "append"][..],
+                    false,
+                ),
             ],
         ] {
             assert!(

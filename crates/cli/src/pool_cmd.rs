@@ -135,12 +135,14 @@ pub enum FleetCmd {
         #[arg(long)]
         state_dir: PathBuf,
     },
-    /// Reconcile a Fleet Orchestrator ledger against a signed snapshot JSON
+    /// Reconcile a Fleet Orchestrator ledger against a BIP-340 signed snapshot envelope
     Reconcile {
         #[arg(long)]
         state_dir: PathBuf,
         #[arg(long)]
         snapshot: PathBuf,
+        #[arg(long)]
+        trusted_signer: String,
         #[arg(long)]
         config: Option<PathBuf>,
         #[arg(long)]
@@ -151,6 +153,103 @@ pub enum FleetCmd {
         repo_root: Option<PathBuf>,
         #[arg(long)]
         pool_root: Option<PathBuf>,
+    },
+    /// Provision a builder or peer slot in the Fleet Orchestrator ledger
+    ProvisionSlot {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        slot_id: String,
+        #[arg(long)]
+        role: String,
+        #[arg(long)]
+        signer_npub: String,
+        #[arg(long = "grant-id")]
+        grant_ids: Vec<String>,
+        #[arg(long)]
+        worktree_path: Option<String>,
+        #[arg(long)]
+        preset: Option<String>,
+    },
+    /// Assign a claimed task to an idle slot in the Fleet Orchestrator ledger
+    AssignSlot {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        slot_id: String,
+        #[arg(long)]
+        task_id: String,
+        #[arg(long)]
+        claim_id: String,
+        #[arg(long)]
+        generation: String,
+        #[arg(long)]
+        claim_revision: i64,
+        #[arg(long)]
+        requeue_reason: Option<String>,
+        #[arg(long)]
+        operation_id: String,
+        #[arg(long)]
+        lease_expires_at: u64,
+        #[arg(long)]
+        owner_pid: Option<u32>,
+    },
+    /// Record a liveness heartbeat for a slot in the Fleet Orchestrator ledger
+    HeartbeatSlot {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        slot_id: String,
+        #[arg(long)]
+        lease_expires_at: Option<u64>,
+    },
+    /// Release a non-revoked, non-live slot back to idle
+    ReleaseSlot {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        slot_id: String,
+        #[arg(long)]
+        reset_worktree: bool,
+    },
+    /// Quarantine a slot with a sanitized reason and increment recovery attempts
+    QuarantineSlot {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        slot_id: String,
+        #[arg(long)]
+        reason: String,
+    },
+    /// Revoke a slot's grants on the Tix server BEFORE marking the slot Revoked locally
+    RevokeSlot {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        handoff_operation_id: String,
+        #[arg(long = "grant-id")]
+        grant_ids: Vec<String>,
+        #[arg(long)]
+        origin: String,
+        #[arg(long)]
+        orchestrator_key_file: PathBuf,
+        #[arg(long)]
+        allow_loopback_http: bool,
+    },
+    /// Idempotently enqueue a release-notes PR integration item
+    EnqueueReleaseNotes {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        task_id: String,
+        #[arg(long)]
+        tag: String,
+        #[arg(long)]
+        pr_number: u32,
+        #[arg(long)]
+        head_sha: String,
+        #[arg(long)]
+        review_receipt_id: String,
     },
     /// Idempotently ingest and optionally complete an AAF-03 RevocationHandoff JSON
     RevokeHandoff {
@@ -168,6 +267,8 @@ pub enum FleetCmd {
         #[arg(long)]
         snapshot: PathBuf,
         #[arg(long)]
+        trusted_signer: String,
+        #[arg(long)]
         config: Option<PathBuf>,
         #[arg(long)]
         overlay: Option<PathBuf>,
@@ -177,6 +278,29 @@ pub enum FleetCmd {
         repo_root: Option<PathBuf>,
         #[arg(long)]
         pool_root: Option<PathBuf>,
+        #[arg(long)]
+        integrator_pubkey: Option<String>,
+    },
+    /// Run a bounded poll loop reading [listeners.fleet_orchestrator] config
+    Serve {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        snapshot: PathBuf,
+        #[arg(long)]
+        trusted_signer: String,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
+        max_ticks: u32,
+        #[arg(long)]
+        interval_secs: Option<u64>,
+        #[arg(long)]
+        integrator_pubkey: Option<String>,
     },
     /// Launch the authenticated AAF-05 push/PR broker and split CI issuer HTTP server
     Broker {
@@ -185,14 +309,45 @@ pub enum FleetCmd {
         #[arg(long)]
         bare_repo: PathBuf,
         #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
         enrollment: PathBuf,
         #[arg(long)]
         issuer_key_file: Option<PathBuf>,
         #[arg(long)]
+        tix_origin: Option<String>,
+        #[arg(long)]
+        orchestrator_key_file: Option<PathBuf>,
+        #[arg(long)]
+        github_token_file: Option<PathBuf>,
+        #[arg(long, default_value = "https://api.github.com")]
+        github_api_base: String,
+        #[arg(long, default_value = "main")]
+        default_base_branch: String,
+        #[arg(long)]
         allow_loopback_http: bool,
     },
-    /// Render or verify GitHub main-branch and v*-tag ruleset policy JSON
+    /// Verify GitHub main-branch and v*-tag rulesets against live API or observed API JSON
     VerifyRulesets {
+        #[arg(long, default_value = "epiphytic/tixology")]
+        repository: String,
+        #[arg(long, default_value = "main")]
+        default_branch: String,
+        #[arg(long)]
+        integrator_actor_id: u64,
+        #[arg(long)]
+        release_agent_actor_id: u64,
+        #[arg(long)]
+        observed: Option<PathBuf>,
+        #[arg(long)]
+        github_token_file: Option<PathBuf>,
+        #[arg(long, default_value = "https://api.github.com")]
+        github_api_base: String,
+        #[arg(long)]
+        allow_loopback_http: bool,
+    },
+    /// Preview (default dry-run) or apply required GitHub rulesets with --confirm-apply
+    ApplyRulesets {
         #[arg(long, default_value = "epiphytic/tixology")]
         repository: String,
         #[arg(long)]
@@ -200,7 +355,13 @@ pub enum FleetCmd {
         #[arg(long)]
         release_agent_actor_id: u64,
         #[arg(long)]
-        observed: Option<PathBuf>,
+        github_token_file: Option<PathBuf>,
+        #[arg(long, default_value = "https://api.github.com")]
+        github_api_base: String,
+        #[arg(long)]
+        allow_loopback_http: bool,
+        #[arg(long)]
+        confirm_apply: bool,
     },
 }
 
@@ -854,13 +1015,489 @@ fn load_fleet_cfg(
         &tixology_config_core::model::CliOverrides::default(),
     )
     .map_err(|e| (2, e.to_string()))?;
-    let resolved =
-        tixology_pool_ops::fleet_orchestrator::resolve_fleet_orchestrator_config(
-            &loaded.config,
-            overrides,
-        )
-        .map_err(map_err)?;
+    let resolved = tixology_pool_ops::fleet_orchestrator::resolve_fleet_orchestrator_config(
+        &loaded.config,
+        overrides,
+    )
+    .map_err(map_err)?;
     Ok((loaded.config, resolved))
+}
+
+fn read_private_regular_utf8(
+    path: &std::path::Path,
+    max_bytes: u64,
+    label: &str,
+) -> Result<zeroize::Zeroizing<String>, (u8, String)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::symlink_metadata(path).map_err(|_| (2, format!("cannot stat {label}")))?;
+    if !meta.file_type().is_file() || meta.file_type().is_symlink() {
+        return Err((2, format!("{label} must be a regular file (not a symlink)")));
+    }
+    let my_uid = unsafe { libc::geteuid() };
+    if meta.uid() != my_uid || (meta.mode() & 0o077) != 0 {
+        return Err((
+            2,
+            format!("{label} must be owned by current user with mode 0600"),
+        ));
+    }
+    if meta.len() > max_bytes {
+        return Err((2, format!("{label} exceeds size limit")));
+    }
+    let mut bytes = zeroize::Zeroizing::new(Vec::new());
+    fs::File::open(path)
+        .map_err(|_| (2, format!("cannot open {label}")))?
+        .take(max_bytes + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| (2, format!("cannot read {label}")))?;
+    let s = std::str::from_utf8(&bytes)
+        .map_err(|_| (2, format!("{label} must be valid UTF-8")))?
+        .trim()
+        .to_owned();
+    Ok(zeroize::Zeroizing::new(s))
+}
+
+fn read_private_hex_key(
+    path: &std::path::Path,
+    label: &str,
+) -> Result<zeroize::Zeroizing<String>, (u8, String)> {
+    let raw = read_private_regular_utf8(path, 4096, label)?;
+    let lower = raw.to_ascii_lowercase();
+    if lower.len() != 64 || !lower.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err((2, format!("{label} must contain exactly 64 hex characters")));
+    }
+    Ok(zeroize::Zeroizing::new(lower))
+}
+
+fn validate_http_base_url(
+    raw: &str,
+    allow_loopback_http: bool,
+    label: &str,
+) -> Result<String, (u8, String)> {
+    let parsed = url::Url::parse(raw).map_err(|_| (2, format!("invalid {label} URL")))?;
+    let scheme = parsed.scheme();
+    let is_loopback = matches!(
+        parsed.host_str(),
+        Some("127.0.0.1" | "localhost" | "::1" | "[::1]")
+    );
+    if scheme == "https" || (scheme == "http" && allow_loopback_http && is_loopback) {
+        Ok(raw.trim_end_matches('/').to_owned())
+    } else {
+        Err((
+            2,
+            format!("{label} must use HTTPS (or loopback HTTP with --allow-loopback-http)"),
+        ))
+    }
+}
+
+fn build_fleet_http_agent() -> ureq::Agent {
+    ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(30)))
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .build(),
+    )
+}
+
+fn read_ureq_json(mut resp: ureq::http::Response<ureq::Body>) -> Result<(u16, Value), String> {
+    let status = resp.status().as_u16();
+    let mut bytes = Vec::new();
+    resp.body_mut()
+        .as_reader()
+        .take(4 * 1024 * 1024)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("failed reading HTTP body: {e}"))?;
+    let val = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| json!({ "raw": String::from_utf8_lossy(&bytes) }))
+    };
+    Ok((status, val))
+}
+
+struct UreqGitHubPrBackend {
+    agent: ureq::Agent,
+    api_base: String,
+    token: zeroize::Zeroizing<String>,
+    repository: String,
+    default_base_branch: String,
+}
+
+impl UreqGitHubPrBackend {
+    fn new(
+        api_base: String,
+        token: zeroize::Zeroizing<String>,
+        repository: String,
+        default_base_branch: String,
+    ) -> Self {
+        Self {
+            agent: build_fleet_http_agent(),
+            api_base,
+            token,
+            repository,
+            default_base_branch,
+        }
+    }
+
+    fn gh_request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value), String> {
+        let url = format!("{}{path}", self.api_base);
+        let auth = format!("Bearer {}", self.token.as_str());
+        let resp = match (method, body) {
+            ("GET", _) => self
+                .agent
+                .get(&url)
+                .header("Authorization", &auth)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "tixology-fleet-broker")
+                .call(),
+            ("POST", Some(val)) => {
+                let bytes = serde_json::to_vec(val).map_err(|e| e.to_string())?;
+                self.agent
+                    .post(&url)
+                    .header("Authorization", &auth)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("Content-Type", "application/json")
+                    .header("User-Agent", "tixology-fleet-broker")
+                    .send(&bytes[..])
+            }
+            ("PATCH", Some(val)) => {
+                let bytes = serde_json::to_vec(val).map_err(|e| e.to_string())?;
+                self.agent
+                    .patch(&url)
+                    .header("Authorization", &auth)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("Content-Type", "application/json")
+                    .header("User-Agent", "tixology-fleet-broker")
+                    .send(&bytes[..])
+            }
+            _ => return Err("unsupported GitHub HTTP method".into()),
+        }
+        .map_err(|e| format!("GitHub API request failed: {e}"))?;
+        read_ureq_json(resp)
+    }
+}
+
+impl tixology_agentd::push_pr_broker::BrokerPrBackend for UreqGitHubPrBackend {
+    fn upsert_pr(
+        &self,
+        req: &tixology_agentd::push_pr_broker::PrUpsertRequest,
+    ) -> std::result::Result<
+        tixology_agentd::push_pr_broker::PrUpsertResponse,
+        Box<dyn std::error::Error + Send + Sync>,
+    > {
+        let (owner, _) = self
+            .repository
+            .split_once('/')
+            .ok_or("repository must be owner/repo")?;
+        let target_num = if let Some(n) = req.pr_number {
+            Some(n)
+        } else {
+            let (st, list) = self
+                .gh_request(
+                    "GET",
+                    &format!(
+                        "/repos/{}/pulls?state=open&head={owner}:{}",
+                        self.repository, req.branch
+                    ),
+                    None,
+                )
+                .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
+            if st != 200 {
+                return Err(format!("GitHub PR lookup failed with HTTP {st}").into());
+            }
+            list.as_array()
+                .and_then(|arr| arr.first())
+                .and_then(|item| item.get("number"))
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+        };
+        let (status, val) = if let Some(num) = target_num {
+            self.gh_request(
+                "PATCH",
+                &format!("/repos/{}/pulls/{num}", self.repository),
+                Some(&json!({ "title": req.title, "body": req.body })),
+            )
+        } else {
+            self.gh_request(
+                "POST",
+                &format!("/repos/{}/pulls", self.repository),
+                Some(&json!({
+                    "title": req.title,
+                    "body": req.body,
+                    "head": req.branch,
+                    "base": self.default_base_branch,
+                })),
+            )
+        }
+        .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
+        if !matches!(status, 200 | 201) {
+            return Err(format!("GitHub PR upsert failed with HTTP {status}").into());
+        }
+        let pr_number = val
+            .get("number")
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or("GitHub PR response missing number")?;
+        let url = val
+            .get("html_url")
+            .and_then(Value::as_str)
+            .ok_or("GitHub PR response missing html_url")?
+            .to_owned();
+        let head = val
+            .pointer("/head/sha")
+            .and_then(Value::as_str)
+            .unwrap_or(&req.head)
+            .to_owned();
+        Ok(tixology_agentd::push_pr_broker::PrUpsertResponse {
+            pr_number,
+            url,
+            head,
+        })
+    }
+
+    fn check_required_ci(
+        &self,
+        pr_number: u32,
+        head: &str,
+    ) -> std::result::Result<Value, Box<dyn std::error::Error + Send + Sync>> {
+        let (cr_status, cr_val) = self
+            .gh_request(
+                "GET",
+                &format!("/repos/{}/commits/{head}/check-runs", self.repository),
+                None,
+            )
+            .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
+        if cr_status != 200 {
+            return Err(format!("GitHub check-runs lookup failed with HTTP {cr_status}").into());
+        }
+        let (cs_status, cs_val) = self
+            .gh_request(
+                "GET",
+                &format!("/repos/{}/commits/{head}/status", self.repository),
+                None,
+            )
+            .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
+        if cs_status != 200 {
+            return Err(format!("GitHub commit status lookup failed with HTTP {cs_status}").into());
+        }
+
+        let mut required_checks = Vec::new();
+        let mut any_failed = false;
+        let mut any_pending = false;
+        if let Some(runs) = cr_val.get("check_runs").and_then(Value::as_array) {
+            for run in runs {
+                let name = run.get("name").and_then(Value::as_str).unwrap_or("unknown");
+                let status = run.get("status").and_then(Value::as_str).unwrap_or("");
+                let conclusion = run.get("conclusion").and_then(Value::as_str).unwrap_or("");
+                required_checks.push(json!({
+                    "name": name,
+                    "status": status,
+                    "conclusion": conclusion,
+                }));
+                if status != "completed" {
+                    any_pending = true;
+                } else if !matches!(conclusion, "success" | "skipped" | "neutral") {
+                    any_failed = true;
+                }
+            }
+        }
+        let combined_state = cs_val
+            .get("state")
+            .and_then(Value::as_str)
+            .unwrap_or("pending");
+        let total_statuses = cs_val
+            .get("total_count")
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        if total_statuses > 0 {
+            match combined_state {
+                "success" => {}
+                "failure" | "error" => any_failed = true,
+                _ => any_pending = true,
+            }
+        }
+        let state = if any_failed {
+            "failed"
+        } else if any_pending || (required_checks.is_empty() && total_statuses == 0) {
+            "pending"
+        } else {
+            "passed"
+        };
+        Ok(json!({
+            "pr_number": pr_number,
+            "head": head,
+            "state": state,
+            "combined_status": combined_state,
+            "required_checks": required_checks,
+        }))
+    }
+}
+
+struct UreqPendingAssignmentSource {
+    agent: ureq::Agent,
+    origin: String,
+    orchestrator_secret_hex: zeroize::Zeroizing<String>,
+}
+
+impl UreqPendingAssignmentSource {
+    fn new(origin: String, orchestrator_secret_hex: zeroize::Zeroizing<String>) -> Self {
+        Self {
+            agent: build_fleet_http_agent(),
+            origin,
+            orchestrator_secret_hex,
+        }
+    }
+}
+
+impl tixology_agentd::push_pr_broker::PendingAssignmentSource for UreqPendingAssignmentSource {
+    fn fetch_pending_assignment(
+        &self,
+        project: &str,
+        listener_pubkey: &str,
+        run: &str,
+    ) -> std::result::Result<Value, Box<dyn std::error::Error + Send + Sync>> {
+        let path = format!(
+            "/projects/{project}/ci/listeners/{listener_pubkey}/assignments/pending?run={run}"
+        );
+        let url = format!("{}{path}", self.origin);
+        let now = fleet_now_secs() as i64;
+        let nonce = format!("pending-{run}-{now}");
+        let auth =
+            tixology_identity::sign(&self.orchestrator_secret_hex, &url, "GET", b"", now, &nonce)
+                .map_err(|_| "failed to sign NIP-98 pending-assignment lookup")?;
+        let resp = self
+            .agent
+            .get(&url)
+            .header("Authorization", &auth)
+            .call()
+            .map_err(|e| format!("pending assignment lookup failed: {e}"))?;
+        let (status, val) = read_ureq_json(resp)?;
+        if status != 200 {
+            return Err(format!("Tix pending assignment lookup returned HTTP {status}").into());
+        }
+        Ok(val.get("assignment").cloned().unwrap_or(val))
+    }
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SignedSnapshotEnvelope {
+    snapshot: Value,
+    signer_pubkey: String,
+    signed_at: u64,
+    signature: String,
+}
+
+fn load_and_verify_signed_snapshot(
+    path: &std::path::Path,
+    trusted_signer: &str,
+) -> Result<tixology_agentd::fleet_orchestrator::SignedFleetSnapshot, (u8, String)> {
+    use k256::schnorr::{Signature, VerifyingKey};
+    use sha2::{Digest, Sha256};
+
+    let raw =
+        fs::read_to_string(path).map_err(|_| (2, "cannot read snapshot JSON file".to_owned()))?;
+    let env: SignedSnapshotEnvelope = serde_json::from_str(&raw).map_err(|_| {
+        (
+            2,
+            "snapshot must be a BIP-340 signed envelope (unsigned plain JSON is rejected)"
+                .to_owned(),
+        )
+    })?;
+    let trusted_hex = if trusted_signer.starts_with("npub1") {
+        let bytes =
+            tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(trusted_signer)
+                .map_err(|_| (2, "invalid --trusted-signer npub".to_owned()))?;
+        hex::encode(bytes)
+    } else {
+        trusted_signer.to_ascii_lowercase()
+    };
+    if env.signer_pubkey.to_ascii_lowercase() != trusted_hex {
+        return Err((
+            1,
+            "snapshot signer_pubkey does not match --trusted-signer".to_owned(),
+        ));
+    }
+    let pk_bytes =
+        hex::decode(&trusted_hex).map_err(|_| (2, "invalid trusted_signer hex".to_owned()))?;
+    let sig_bytes = hex::decode(&env.signature)
+        .map_err(|_| (1, "invalid snapshot signature hex".to_owned()))?;
+    let vk = VerifyingKey::from_bytes(&pk_bytes)
+        .map_err(|_| (1, "invalid BIP-340 verifying key".to_owned()))?;
+    let sig = Signature::try_from(sig_bytes.as_slice())
+        .map_err(|_| (1, "invalid BIP-340 signature length".to_owned()))?;
+    let canon_snap = serde_json::to_vec(&env.snapshot).map_err(fleet_err)?;
+    let mut h = Sha256::new();
+    h.update(b"tixology/fleet-snapshot/v1\0");
+    h.update(env.signed_at.to_be_bytes());
+    h.update(&canon_snap);
+    let digest = h.finalize();
+    vk.verify_raw(&digest, &sig).map_err(|_| {
+        (
+            1,
+            "snapshot BIP-340 signature verification failed".to_owned(),
+        )
+    })?;
+    serde_json::from_value(env.snapshot).map_err(|_| {
+        (
+            2,
+            "signed snapshot payload does not match SignedFleetSnapshot".to_owned(),
+        )
+    })
+}
+
+fn fetch_github_rulesets_live(
+    api_base: &str,
+    repository: &str,
+    default_branch: &str,
+    token: &str,
+) -> Result<Vec<tixology_agentd::push_pr_broker::GithubRulesetSpec>, (u8, String)> {
+    let agent = build_fleet_http_agent();
+    let auth = format!("Bearer {token}");
+    let list_url = format!("{api_base}/repos/{repository}/rulesets");
+    let list_resp = agent
+        .get(&list_url)
+        .header("Authorization", &auth)
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "tixology-fleet-rulesets")
+        .call()
+        .map_err(fleet_err)?;
+    let (status, list_val) = read_ureq_json(list_resp).map_err(fleet_err)?;
+    if status != 200 {
+        return Err((1, format!("GitHub rulesets list returned HTTP {status}")));
+    }
+    let summaries = list_val
+        .as_array()
+        .ok_or_else(|| (1, "GitHub rulesets response was not an array".to_owned()))?;
+    let mut out = Vec::new();
+    for item in summaries {
+        let Some(id) = item.get("id").and_then(Value::as_u64) else {
+            continue;
+        };
+        let detail_url = format!("{api_base}/repos/{repository}/rulesets/{id}");
+        let detail_resp = agent
+            .get(&detail_url)
+            .header("Authorization", &auth)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "tixology-fleet-rulesets")
+            .call()
+            .map_err(fleet_err)?;
+        let (dst, detail_val) = read_ureq_json(detail_resp).map_err(fleet_err)?;
+        if dst != 200 {
+            return Err((1, format!("GitHub ruleset {id} returned HTTP {dst}")));
+        }
+        out.push(
+            tixology_agentd::push_pr_broker::parse_github_api_ruleset(&detail_val, default_branch)
+                .map_err(fleet_err)?,
+        );
+    }
+    Ok(out)
 }
 
 fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
@@ -868,12 +1505,15 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
         detached_integrator::StoredRevocationHandoff,
         fleet_orchestrator::{
             DelegableTreeGrant, FleetDrainState, FleetOrchestratorEnrollment,
-            FleetOrchestratorLedger, SignedFleetSnapshot, WorktreeHygieneController,
-            validate_builder_slot_grants, validate_fleet_orchestrator_grants,
+            FleetOrchestratorLedger, ReleaseNotesIntegrationItem, SlotAssignment, SlotProvision,
+            WorktreeHygieneController, validate_builder_slot_grants,
+            validate_fleet_orchestrator_grants,
         },
         push_pr_broker::{
-            BrokerConfig, GithubRulesetSpec, LocalBareGitBackend, MemoryPrBackend,
-            PushPrBrokerState, expected_github_rulesets, serve_http, verify_github_ruleset_policy,
+            BrokerConfig, BrokerPrBackend, LedgerBranchAuthorizer, LocalBareGitBackend,
+            PendingAssignmentSource, PushPrBrokerState, ReplayCache, UnconfiguredPrBackend,
+            expected_github_rulesets, parse_github_api_ruleset, ruleset_to_github_api_payload,
+            serve_http, verify_github_ruleset_policy,
         },
     };
     use tixology_pool_ops::fleet_orchestrator::{
@@ -969,9 +1609,181 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
             ledger.resume(now).map_err(fleet_err)?;
             print_json(&ledger.sanitized_status(now))
         }
+        FleetCmd::ProvisionSlot {
+            state_dir,
+            slot_id,
+            role,
+            signer_npub,
+            grant_ids,
+            worktree_path,
+            preset,
+        } => {
+            let now = fleet_now_secs();
+            let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
+            ledger
+                .provision_slot(
+                    SlotProvision {
+                        slot_id,
+                        role,
+                        signer_npub,
+                        grant_ids: grant_ids.clone(),
+                        worktree_path: worktree_path.clone(),
+                        preset: preset.clone(),
+                    },
+                    now,
+                )
+                .map_err(fleet_err)?;
+            print_json(&ledger.sanitized_status(now))
+        }
+        FleetCmd::AssignSlot {
+            state_dir,
+            slot_id,
+            task_id,
+            claim_id,
+            generation,
+            claim_revision,
+            requeue_reason,
+            operation_id,
+            lease_expires_at,
+            owner_pid,
+        } => {
+            let now = fleet_now_secs();
+            let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
+            let assigned = ledger
+                .assign_slot(
+                    slot_id,
+                    SlotAssignment {
+                        task_id,
+                        claim_id,
+                        generation,
+                        claim_revision: *claim_revision,
+                        requeue_reason: requeue_reason.as_deref(),
+                        operation_id,
+                        lease_expires_at: *lease_expires_at,
+                        owner_pid: *owner_pid,
+                    },
+                    now,
+                )
+                .map_err(fleet_err)?;
+            print_json(&json!({ "assigned": assigned, "status": ledger.sanitized_status(now) }))
+        }
+        FleetCmd::HeartbeatSlot {
+            state_dir,
+            slot_id,
+            lease_expires_at,
+        } => {
+            let now = fleet_now_secs();
+            let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
+            ledger
+                .heartbeat_slot(slot_id, *lease_expires_at, now)
+                .map_err(fleet_err)?;
+            print_json(&ledger.sanitized_status(now))
+        }
+        FleetCmd::ReleaseSlot {
+            state_dir,
+            slot_id,
+            reset_worktree,
+        } => {
+            let now = fleet_now_secs();
+            let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
+            ledger
+                .release_slot(slot_id, *reset_worktree, now)
+                .map_err(fleet_err)?;
+            print_json(&ledger.sanitized_status(now))
+        }
+        FleetCmd::QuarantineSlot {
+            state_dir,
+            slot_id,
+            reason,
+        } => {
+            let now = fleet_now_secs();
+            let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
+            ledger
+                .quarantine_slot(slot_id, reason, now)
+                .map_err(fleet_err)?;
+            print_json(&ledger.sanitized_status(now))
+        }
+        FleetCmd::RevokeSlot {
+            state_dir,
+            handoff_operation_id,
+            grant_ids,
+            origin,
+            orchestrator_key_file,
+            allow_loopback_http,
+        } => {
+            if grant_ids.is_empty() {
+                return Err((
+                    2,
+                    "at least one --grant-id is required for revoke-slot".to_owned(),
+                ));
+            }
+            let base = validate_http_base_url(origin, *allow_loopback_http, "--origin")?;
+            let orch_key = read_private_hex_key(orchestrator_key_file, "--orchestrator-key-file")?;
+            let agent = build_fleet_http_agent();
+            let now = fleet_now_secs();
+            for gid in grant_ids {
+                let url = format!("{base}/grants/{gid}/revoke");
+                let body = b"{}";
+                let nonce = format!("revoke-{gid}-{now}");
+                let auth =
+                    tixology_identity::sign(&orch_key, &url, "POST", body, now as i64, &nonce)
+                        .map_err(|_| (1, "failed to sign grant revocation request".to_owned()))?;
+                let resp = agent
+                    .post(&url)
+                    .header("Authorization", &auth)
+                    .header("Content-Type", "application/json")
+                    .send(&body[..])
+                    .map_err(fleet_err)?;
+                let (st, _) = read_ureq_json(resp).map_err(fleet_err)?;
+                if st != 200 {
+                    return Err((
+                        1,
+                        format!(
+                            "server grant revocation failed for '{gid}' (HTTP {st}); local slot NOT marked revoked"
+                        ),
+                    ));
+                }
+            }
+            let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
+            let completed = ledger
+                .mark_revocation_completed(handoff_operation_id, now)
+                .map_err(fleet_err)?;
+            print_json(&json!({
+                "server_revoked_grants": grant_ids,
+                "completed": completed,
+                "status": ledger.sanitized_status(now),
+            }))
+        }
+        FleetCmd::EnqueueReleaseNotes {
+            state_dir,
+            task_id,
+            tag,
+            pr_number,
+            head_sha,
+            review_receipt_id,
+        } => {
+            let now = fleet_now_secs();
+            let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
+            let enqueued = ledger
+                .enqueue_release_notes_integration(
+                    ReleaseNotesIntegrationItem {
+                        task_id: task_id.clone(),
+                        tag: tag.clone(),
+                        pr_number: *pr_number,
+                        head_sha: head_sha.clone(),
+                        review_receipt_id: review_receipt_id.clone(),
+                        dispatched_at: now,
+                        completed: false,
+                    },
+                    now,
+                )
+                .map_err(fleet_err)?;
+            print_json(&json!({ "enqueued": enqueued, "status": ledger.sanitized_status(now) }))
+        }
         FleetCmd::Reconcile {
             state_dir,
             snapshot,
+            trusted_signer,
             config,
             overlay,
             no_overlay,
@@ -984,10 +1796,7 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 *no_overlay,
                 &FleetConfigOverrides::default(),
             )?;
-            let raw = fs::read_to_string(snapshot)
-                .map_err(|_| (2, "cannot read snapshot JSON file".to_owned()))?;
-            let snap: SignedFleetSnapshot =
-                serde_json::from_str(&raw).map_err(|_| (2, "invalid snapshot JSON".to_owned()))?;
+            let snap = load_and_verify_signed_snapshot(snapshot, trusted_signer)?;
             let now = fleet_now_secs();
             let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
             let outcome = ledger
@@ -1058,11 +1867,13 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
         FleetCmd::Tick {
             state_dir,
             snapshot,
+            trusted_signer,
             config,
             overlay,
             no_overlay,
             repo_root,
             pool_root,
+            integrator_pubkey,
         } => {
             let (central, resolved) = load_fleet_cfg(
                 config.as_ref(),
@@ -1070,10 +1881,7 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 *no_overlay,
                 &FleetConfigOverrides::default(),
             )?;
-            let raw = fs::read_to_string(snapshot)
-                .map_err(|_| (2, "cannot read snapshot JSON file".to_owned()))?;
-            let snap: SignedFleetSnapshot =
-                serde_json::from_str(&raw).map_err(|_| (2, "invalid snapshot JSON".to_owned()))?;
+            let snap = load_and_verify_signed_snapshot(snapshot, trusted_signer)?;
             let now = fleet_now_secs();
             let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
             let recon = ledger
@@ -1109,27 +1917,37 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 harness: harness.clone(),
                 placement: resolved.placement.clone(),
                 ready: central.plugins.enabled.iter().any(|p| p == harness)
-                    && central.placement.allowed.iter().any(|p| p == &resolved.placement),
+                    && central
+                        .placement
+                        .allowed
+                        .iter()
+                        .any(|p| p == &resolved.placement),
                 detail: None,
             }];
             let work_items: Vec<FleetWorkItem> = snap
                 .tasks
                 .iter()
-                .map(|t| FleetWorkItem {
-                    task_id: t.task_id.clone(),
-                    status: t.status.clone(),
-                    requeue_reason: t.requeue_reason.clone(),
-                    owner: t.owner.clone(),
-                    reviewer: t.reviewer.clone(),
-                    dwell_secs: 0,
-                    uncertain_write: false,
-                    worker_crashed: false,
-                    lease_expired: t.lease_expires_at.is_some_and(|exp| now >= exp),
-                    is_release_notes_pr: false,
-                    pr_review_accepted: false,
-                    pr_number: None,
-                    head_sha: None,
-                    phase_release_ready: false,
+                .map(|t| {
+                    let dwell_secs = t
+                        .dwell_secs
+                        .or_else(|| t.state_since.map(|since| now.saturating_sub(since)))
+                        .unwrap_or(0);
+                    FleetWorkItem {
+                        task_id: t.task_id.clone(),
+                        status: t.status.clone(),
+                        requeue_reason: t.requeue_reason.clone(),
+                        owner: t.owner.clone(),
+                        reviewer: t.reviewer.clone(),
+                        dwell_secs,
+                        uncertain_write: t.uncertain_write,
+                        worker_crashed: t.worker_crashed,
+                        lease_expired: t.lease_expires_at.is_some_and(|exp| now >= exp),
+                        is_release_notes_pr: t.is_release_notes_pr,
+                        pr_review_accepted: t.pr_review_accepted,
+                        pr_number: t.pr_number,
+                        head_sha: t.head_sha.clone(),
+                        phase_release_ready: t.phase_release_ready,
+                    }
                 })
                 .collect();
             let idle_slots = ledger
@@ -1146,7 +1964,7 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                     observed_at: now,
                     draining: !matches!(ledger.drain_state(), FleetDrainState::Active),
                     idle_builder_slots: idle_slots,
-                    integrator_pubkey: None,
+                    integrator_pubkey: integrator_pubkey.clone(),
                     plugin_readiness: readiness,
                     work_items,
                     pending_revocations: recon.revocations_pending.clone(),
@@ -1159,11 +1977,114 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 "status": ledger.sanitized_status(now),
             }))
         }
+        FleetCmd::Serve {
+            state_dir,
+            snapshot,
+            trusted_signer,
+            config,
+            overlay,
+            no_overlay,
+            max_ticks,
+            interval_secs,
+            integrator_pubkey,
+        } => {
+            if *max_ticks == 0 || *max_ticks > 1000 {
+                return Err((2, "--max-ticks must be within 1..=1000".to_owned()));
+            }
+            let (central, resolved) = load_fleet_cfg(
+                config.as_ref(),
+                overlay.as_ref(),
+                *no_overlay,
+                &FleetConfigOverrides::default(),
+            )?;
+            let sleep_secs = interval_secs.unwrap_or(resolved.poll_interval_seconds);
+            let mut ticks = Vec::new();
+            for tick_idx in 0..*max_ticks {
+                let snap = load_and_verify_signed_snapshot(snapshot, trusted_signer)?;
+                let now = fleet_now_secs();
+                let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
+                let recon = ledger
+                    .reconcile_against_signed_state(
+                        &snap,
+                        &resolved.fallback_presets,
+                        resolved.max_recovery_attempts,
+                        now,
+                    )
+                    .map_err(fleet_err)?;
+                let harness = &central.agents.default_harness;
+                let readiness = vec![PluginReadinessSummary {
+                    harness: harness.clone(),
+                    placement: resolved.placement.clone(),
+                    ready: central.plugins.enabled.iter().any(|p| p == harness)
+                        && central
+                            .placement
+                            .allowed
+                            .iter()
+                            .any(|p| p == &resolved.placement),
+                    detail: None,
+                }];
+                let work_items: Vec<FleetWorkItem> = snap
+                    .tasks
+                    .iter()
+                    .map(|t| FleetWorkItem {
+                        task_id: t.task_id.clone(),
+                        status: t.status.clone(),
+                        requeue_reason: t.requeue_reason.clone(),
+                        owner: t.owner.clone(),
+                        reviewer: t.reviewer.clone(),
+                        dwell_secs: t
+                            .dwell_secs
+                            .or_else(|| t.state_since.map(|since| now.saturating_sub(since)))
+                            .unwrap_or(0),
+                        uncertain_write: t.uncertain_write,
+                        worker_crashed: t.worker_crashed,
+                        lease_expired: t.lease_expires_at.is_some_and(|exp| now >= exp),
+                        is_release_notes_pr: t.is_release_notes_pr,
+                        pr_review_accepted: t.pr_review_accepted,
+                        pr_number: t.pr_number,
+                        head_sha: t.head_sha.clone(),
+                        phase_release_ready: t.phase_release_ready,
+                    })
+                    .collect();
+                let idle_slots = ledger
+                    .slots()
+                    .values()
+                    .filter(|s| {
+                        s.role == "builder"
+                            && s.state == tixology_agentd::fleet_orchestrator::SlotState::Idle
+                    })
+                    .count() as u32;
+                let plan = plan_orchestrator_tick(
+                    &resolved,
+                    &OrchestratorTickInput {
+                        observed_at: now,
+                        draining: !matches!(ledger.drain_state(), FleetDrainState::Active),
+                        idle_builder_slots: idle_slots,
+                        integrator_pubkey: integrator_pubkey.clone(),
+                        plugin_readiness: readiness,
+                        work_items,
+                        pending_revocations: recon.revocations_pending.clone(),
+                        worktrees_needing_reset: recon.worktrees_needing_reset.clone(),
+                    },
+                );
+                ticks.push(json!({ "tick": tick_idx, "reconcile": recon, "plan": plan }));
+                if tick_idx + 1 < *max_ticks && sleep_secs > 0 {
+                    std::thread::sleep(Duration::from_secs(sleep_secs));
+                }
+            }
+            print_json(&json!({ "ticks_completed": ticks.len(), "ticks": ticks }))
+        }
         FleetCmd::Broker {
             bind,
             bare_repo,
+            state_dir,
             enrollment,
             issuer_key_file,
+            tix_origin,
+            orchestrator_key_file,
+            github_token_file,
+            github_api_base,
+            default_base_branch,
             allow_loopback_http,
         } => {
             if !*allow_loopback_http {
@@ -1174,8 +2095,8 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
             }
             let raw = fs::read_to_string(enrollment)
                 .map_err(|_| (2, "cannot read enrollment JSON file".to_owned()))?;
-            let enr: FleetOrchestratorEnrollment =
-                serde_json::from_str(&raw).map_err(|_| (2, "invalid enrollment JSON".to_owned()))?;
+            let enr: FleetOrchestratorEnrollment = serde_json::from_str(&raw)
+                .map_err(|_| (2, "invalid enrollment JSON".to_owned()))?;
             enr.validate().map_err(fleet_err)?;
             let addr: std::net::SocketAddr = bind
                 .parse()
@@ -1183,19 +2104,69 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
             if !addr.ip().is_loopback() {
                 return Err((2, "HTTP broker may only bind to a loopback IP".to_owned()));
             }
+            let enrolled_all = enr.all_enrolled_pubkeys().map_err(fleet_err)?;
             let issuer_secret_hex = match issuer_key_file {
-                Some(p) => {
-                    let s = fs::read_to_string(p)
-                        .map_err(|_| (2, "cannot read --issuer-key-file".to_owned()))?
-                        .trim()
-                        .to_ascii_lowercase();
-                    Some(s)
-                }
+                Some(p) => Some(read_private_hex_key(p, "--issuer-key-file")?),
                 None => None,
             };
             let issuer_pubkey_hex = match issuer_secret_hex.as_deref() {
-                Some(sk) => Some(tixology_identity::public_key(sk).map_err(fleet_err)?),
+                Some(sk) => {
+                    let pk = tixology_identity::public_key(sk).map_err(fleet_err)?;
+                    // S7: Enforce issuer key is disjoint from EVERY enrolled role key.
+                    if enrolled_all.contains(&pk) {
+                        return Err((
+                            2,
+                            "issuer key must be disjoint from all enrolled fleet role keys"
+                                .to_owned(),
+                        ));
+                    }
+                    Some(pk)
+                }
                 None => None,
+            };
+            let pending_assignment_source: Option<std::sync::Arc<dyn PendingAssignmentSource>> =
+                if issuer_secret_hex.is_some() {
+                    let origin = tix_origin.as_deref().ok_or_else(|| {
+                        (
+                            2,
+                            "--issuer-key-file requires --tix-origin for pending assignment verification"
+                                .to_owned(),
+                        )
+                    })?;
+                    let orch_key_path = orchestrator_key_file.as_ref().ok_or_else(|| {
+                        (
+                            2,
+                            "--issuer-key-file requires --orchestrator-key-file for pending assignment lookup"
+                                .to_owned(),
+                        )
+                    })?;
+                    let valid_origin =
+                        validate_http_base_url(origin, *allow_loopback_http, "--tix-origin")?;
+                    let orch_key = read_private_hex_key(orch_key_path, "--orchestrator-key-file")?;
+                    Some(std::sync::Arc::new(UreqPendingAssignmentSource::new(
+                        valid_origin,
+                        orch_key,
+                    )))
+                } else {
+                    None
+                };
+            let repository = enr.repository_slug().to_owned();
+            let pr_backend: std::sync::Arc<dyn BrokerPrBackend> = match github_token_file {
+                Some(p) => {
+                    let api_base = validate_http_base_url(
+                        github_api_base,
+                        *allow_loopback_http,
+                        "--github-api-base",
+                    )?;
+                    let token = read_private_regular_utf8(p, 4096, "--github-token-file")?;
+                    std::sync::Arc::new(UreqGitHubPrBackend::new(
+                        api_base,
+                        token,
+                        repository.clone(),
+                        default_base_branch.clone(),
+                    ))
+                }
+                None => std::sync::Arc::new(UnconfiguredPrBackend),
             };
             let mut reviewer_set = std::collections::BTreeSet::new();
             if let Some(pk) = enr.peer_pubkey("reviewer").map_err(fleet_err)? {
@@ -1205,12 +2176,19 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
             if let Some(pk) = enr.peer_pubkey("review_fixer").map_err(fleet_err)? {
                 fixer_set.insert(pk);
             }
+            let authorizer = std::sync::Arc::new(LedgerBranchAuthorizer::new(
+                state_dir.clone(),
+                fixer_set.clone(),
+            ));
             let cfg = BrokerConfig {
-                repository: enr.project.clone(),
+                repository,
+                expected_project: Some(enr.project.clone()),
+                expected_audience: Some(enr.audience.clone()),
                 allowed_builder_pubkeys: enr.builder_pubkeys().map_err(fleet_err)?,
                 allowed_review_fixer_pubkeys: fixer_set,
                 allowed_reviewer_pubkeys: reviewer_set,
-                issuer_secret_hex,
+                forbidden_issuer_pubkeys: enrolled_all,
+                issuer_secret_hex: issuer_secret_hex.map(|z| z.as_str().to_owned()),
                 issuer_pubkey_hex,
             };
             let rt = tokio::runtime::Builder::new_current_thread()
@@ -1226,7 +2204,11 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 let state = std::sync::Arc::new(PushPrBrokerState {
                     config: cfg,
                     git_backend: std::sync::Arc::new(LocalBareGitBackend::new(bare_repo.clone())),
-                    pr_backend: std::sync::Arc::new(MemoryPrBackend::default()),
+                    pr_backend,
+                    branch_authorizer: authorizer,
+                    pending_assignment_source,
+                    replay_cache: ReplayCache::default(),
+                    pr_owners: std::sync::Mutex::new(std::collections::BTreeMap::new()),
                     base_url: base_url.clone(),
                 });
                 let (_tx, rx) = tokio::sync::watch::channel(false);
@@ -1236,25 +2218,94 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
         }
         FleetCmd::VerifyRulesets {
             repository,
+            default_branch,
             integrator_actor_id,
             release_agent_actor_id,
             observed,
+            github_token_file,
+            github_api_base,
+            allow_loopback_http,
         } => {
-            let expected = expected_github_rulesets(
-                repository,
-                *integrator_actor_id,
-                *release_agent_actor_id,
-            );
-            if let Some(obs_path) = observed {
+            let expected =
+                expected_github_rulesets(repository, *integrator_actor_id, *release_agent_actor_id);
+            let obs = if let Some(obs_path) = observed {
                 let raw = fs::read_to_string(obs_path)
                     .map_err(|_| (2, "cannot read observed rulesets JSON".to_owned()))?;
-                let obs: Vec<GithubRulesetSpec> = serde_json::from_str(&raw)
+                let vals: Vec<Value> = serde_json::from_str(&raw)
                     .map_err(|_| (2, "invalid observed rulesets JSON".to_owned()))?;
-                verify_github_ruleset_policy(&obs, &expected).map_err(fleet_err)?;
-                print_json(&json!({ "ok": true, "verified": expected.len() }))
+                vals.iter()
+                    .map(|v| parse_github_api_ruleset(v, default_branch))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(fleet_err)?
             } else {
-                print_json(&json!({ "expected": expected }))
+                let tok_path = github_token_file.as_ref().ok_or_else(|| {
+                    (
+                        2,
+                        "verify-rulesets requires --github-token-file for live GitHub API check (or --observed <file>)"
+                            .to_owned(),
+                    )
+                })?;
+                let api_base = validate_http_base_url(
+                    github_api_base,
+                    *allow_loopback_http,
+                    "--github-api-base",
+                )?;
+                let token = read_private_regular_utf8(tok_path, 4096, "--github-token-file")?;
+                fetch_github_rulesets_live(&api_base, repository, default_branch, token.as_str())?
+            };
+            verify_github_ruleset_policy(&obs, &expected).map_err(fleet_err)?;
+            print_json(&json!({ "ok": true, "verified": expected.len(), "repository": repository }))
+        }
+        FleetCmd::ApplyRulesets {
+            repository,
+            integrator_actor_id,
+            release_agent_actor_id,
+            github_token_file,
+            github_api_base,
+            allow_loopback_http,
+            confirm_apply,
+        } => {
+            let expected =
+                expected_github_rulesets(repository, *integrator_actor_id, *release_agent_actor_id);
+            let payloads: Vec<Value> = expected.iter().map(ruleset_to_github_api_payload).collect();
+            if !*confirm_apply {
+                return print_json(&json!({
+                    "dry_run": true,
+                    "repository": repository,
+                    "note": "pass --confirm-apply to create/update these rulesets on GitHub",
+                    "payloads": payloads,
+                }));
             }
+            let tok_path = github_token_file.as_ref().ok_or_else(|| {
+                (
+                    2,
+                    "apply-rulesets --confirm-apply requires --github-token-file".to_owned(),
+                )
+            })?;
+            let api_base =
+                validate_http_base_url(github_api_base, *allow_loopback_http, "--github-api-base")?;
+            let token = read_private_regular_utf8(tok_path, 4096, "--github-token-file")?;
+            let agent = build_fleet_http_agent();
+            let auth = format!("Bearer {}", token.as_str());
+            let mut applied = Vec::new();
+            for payload in &payloads {
+                let bytes = serde_json::to_vec(payload).map_err(fleet_err)?;
+                let url = format!("{api_base}/repos/{repository}/rulesets");
+                let resp = agent
+                    .post(&url)
+                    .header("Authorization", &auth)
+                    .header("Accept", "application/vnd.github+json")
+                    .header("Content-Type", "application/json")
+                    .header("User-Agent", "tixology-fleet-rulesets")
+                    .send(&bytes[..])
+                    .map_err(fleet_err)?;
+                let (st, val) = read_ureq_json(resp).map_err(fleet_err)?;
+                if !matches!(st, 200 | 201) {
+                    return Err((1, format!("GitHub ruleset apply failed with HTTP {st}")));
+                }
+                applied.push(json!({ "name": payload["name"], "status": st, "id": val["id"] }));
+            }
+            print_json(&json!({ "dry_run": false, "applied": applied }))
         }
     }
 }

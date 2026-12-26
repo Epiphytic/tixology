@@ -243,36 +243,59 @@ pub fn route_work_item(
         };
     }
 
-    // Explicit failure / crash / lease expiry / SLA breach handling runs before new dispatch.
-    if item.worker_crashed {
-        return route_anomaly(
-            &item.task_id,
-            policy,
-            active_recovery_attempts,
-            current_preset_index,
-            "worker process crashed",
-        );
-    }
-    if item.lease_expired {
-        return route_anomaly(
-            &item.task_id,
-            policy,
-            active_recovery_attempts,
-            current_preset_index,
-            "worker lease expired",
-        );
-    }
-    if policy.dwell_sla_secs > 0 && item.dwell_secs > policy.dwell_sla_secs {
-        return route_anomaly(
-            &item.task_id,
-            policy,
-            active_recovery_attempts,
-            current_preset_index,
-            &format!(
-                "dwell {}s exceeded SLA {}s",
-                item.dwell_secs, policy.dwell_sla_secs
-            ),
-        );
+    // Route terminal / accepted / requeued / held / awaiting_review statuses FIRST
+    // so stale lease timestamps or crash flags from prior runs never misroute them
+    // back to Builder. Stale-lease and crash recovery apply ONLY to `claimed`.
+    match item.status.as_str() {
+        "completed" | "resolved" | "closed" | "retired" => {
+            return RoutingDecision::NoOp {
+                task_id: item.task_id.clone(),
+                reason: format!("terminal status {}", item.status),
+            };
+        }
+        "claimed" => {
+            if item.worker_crashed {
+                return route_anomaly(
+                    &item.task_id,
+                    policy,
+                    active_recovery_attempts,
+                    current_preset_index,
+                    "worker process crashed",
+                );
+            }
+            if item.lease_expired {
+                return route_anomaly(
+                    &item.task_id,
+                    policy,
+                    active_recovery_attempts,
+                    current_preset_index,
+                    "worker lease expired",
+                );
+            }
+            if policy.dwell_sla_secs > 0 && item.dwell_secs > policy.dwell_sla_secs {
+                return route_anomaly(
+                    &item.task_id,
+                    policy,
+                    active_recovery_attempts,
+                    current_preset_index,
+                    &format!(
+                        "dwell {}s exceeded SLA {}s",
+                        item.dwell_secs, policy.dwell_sla_secs
+                    ),
+                );
+            }
+            return RoutingDecision::NoOp {
+                task_id: item.task_id.clone(),
+                reason: "in-flight status claimed".into(),
+            };
+        }
+        "reviewing" => {
+            return RoutingDecision::NoOp {
+                task_id: item.task_id.clone(),
+                reason: "in-flight status reviewing".into(),
+            };
+        }
+        _ => {}
     }
 
     // Respect graceful drain gate for all new work admissions.
@@ -317,11 +340,14 @@ pub fn route_work_item(
             reason: "fresh ready ticket".into(),
         },
         "requeued" => match item.requeue_reason.as_deref() {
-            Some("resumed") => RoutingDecision::Dispatch {
+            Some("resumed") | Some("open") => RoutingDecision::Dispatch {
                 task_id: item.task_id.clone(),
                 role: FleetRole::Builder,
                 exact_id: true,
-                reason: "requeue_reason=resumed".into(),
+                reason: format!(
+                    "requeue_reason={}",
+                    item.requeue_reason.as_deref().unwrap_or("resumed")
+                ),
             },
             Some("changes_requested") => RoutingDecision::Dispatch {
                 task_id: item.task_id.clone(),
@@ -373,18 +399,10 @@ pub fn route_work_item(
                 reason: "accepted review ready for integration".into(),
             }
         }
-        "completed" | "resolved" | "closed" | "retired" => RoutingDecision::NoOp {
-            task_id: item.task_id.clone(),
-            reason: format!("terminal status {}", item.status),
-        },
         "held" => RoutingDecision::HoldAndEscalate {
             task_id: item.task_id.clone(),
             target: EscalationTarget::AgentDoctor,
             reason: "ticket is held pending supervisor or operator action".into(),
-        },
-        "claimed" | "reviewing" => RoutingDecision::NoOp {
-            task_id: item.task_id.clone(),
-            reason: format!("in-flight status {}", item.status),
         },
         other => route_anomaly(
             &item.task_id,
@@ -396,43 +414,124 @@ pub fn route_work_item(
     }
 }
 
-const SECRET_MARKERS: [&str; 6] = [
-    "nsec1",
-    "ghp_",
-    "github_pat_",
-    "sk-",
-    "Bearer ",
-    "-----BEGIN ",
-];
-
-/// Scrub control characters and redact common inline secret tokens before
-/// emitting telemetry strings to CLI or dashboard-web WASM.
+/// Scrub control characters and redact common inline secret tokens and local
+/// home directory paths before emitting telemetry strings to CLI or
+/// dashboard-web WASM.
 pub fn sanitize_text(raw: &str, max_chars: usize) -> String {
     let cleaned: String = raw
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    let lower = cleaned.to_ascii_lowercase();
-    let redacted = if SECRET_MARKERS
-        .iter()
-        .any(|m| lower.contains(&m.to_ascii_lowercase()))
-        || contains_labeled_hex_secret(&lower)
-    {
+    if contains_secret_or_private_path(&cleaned) {
         "[REDACTED]".to_owned()
     } else {
-        cleaned
-    };
-    redacted.chars().take(max_chars).collect()
+        cleaned.chars().take(max_chars).collect()
+    }
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+
+fn has_token_prefix_with_min_len(haystack: &str, prefix: &str, min_tail: usize) -> bool {
+    let bytes = haystack.as_bytes();
+    let plen = prefix.len();
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(prefix) {
+        let idx = start + rel;
+        let left_ok = idx == 0 || !is_ident_byte(bytes[idx - 1]);
+        if left_ok {
+            let tail = &bytes[idx + plen..];
+            let count = tail.iter().take_while(|b| is_ident_byte(**b)).count();
+            if count >= min_tail {
+                return true;
+            }
+        }
+        start = idx + plen;
+    }
+    false
+}
+
+fn has_aws_key_id(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    for prefix in ["AKIA", "ASIA"] {
+        let mut start = 0;
+        while let Some(rel) = text[start..].find(prefix) {
+            let idx = start + rel;
+            let left_ok = idx == 0 || !is_ident_byte(bytes[idx - 1]);
+            let end = idx + 20;
+            if left_ok && end <= bytes.len() {
+                let tail = &bytes[idx + 4..end];
+                let right_ok = end == bytes.len() || !is_ident_byte(bytes[end]);
+                if right_ok
+                    && tail
+                        .iter()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                {
+                    return true;
+                }
+            }
+            start = idx + 4;
+        }
+    }
+    false
+}
+
+fn has_bare_64_hex_secret(lower: &str) -> bool {
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_hexdigit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_hexdigit() {
+                i += 1;
+            }
+            let len = i - start;
+            let left_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+            let right_ok = i == bytes.len() || !bytes[i].is_ascii_alphanumeric();
+            if left_ok && right_ok && len == 64 {
+                return true;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+fn contains_secret_or_private_path(cleaned: &str) -> bool {
+    let lower = cleaned.to_ascii_lowercase();
+    if lower.contains("-----begin ") || lower.contains("bearer ") {
+        return true;
+    }
+    if cleaned.contains("/Users/") || cleaned.contains("/home/") {
+        return true;
+    }
+    if has_token_prefix_with_min_len(&lower, "nsec1", 4) {
+        return true;
+    }
+    if has_token_prefix_with_min_len(&lower, "sk-", 16) {
+        return true;
+    }
+    for prefix in ["ghp_", "gho_", "ghs_", "ghr_", "ghu_", "github_pat_"] {
+        if has_token_prefix_with_min_len(&lower, prefix, 4) {
+            return true;
+        }
+    }
+    if has_aws_key_id(cleaned) {
+        return true;
+    }
+    if has_bare_64_hex_secret(&lower) {
+        return true;
+    }
+    contains_labeled_hex_secret(&lower)
 }
 
 fn contains_labeled_hex_secret(lower: &str) -> bool {
     for label in ["secret=", "secret:", "token=", "token:", "key=", "key:"] {
         if let Some(pos) = lower.find(label) {
             let after = lower[pos + label.len()..].trim_start();
-            let hex_len = after
-                .bytes()
-                .take_while(|b| b.is_ascii_hexdigit())
-                .count();
+            let hex_len = after.bytes().take_while(|b| b.is_ascii_hexdigit()).count();
             if hex_len >= 32 {
                 return true;
             }
@@ -611,10 +710,7 @@ mod tests {
         };
         assert!(matches!(
             route_work_item(&rel_notes, &p, 0, 0, &active),
-            RoutingDecision::DispatchReleaseNotesIntegration {
-                pr_number: 901,
-                ..
-            }
+            RoutingDecision::DispatchReleaseNotesIntegration { pr_number: 901, .. }
         ));
 
         let rel = WorkItemInput {
@@ -705,7 +801,13 @@ mod tests {
         // Drain completes only when active_slots == 0.
         assert!(!draining.try_finish(1, 120));
         assert!(draining.try_finish(0, 130));
-        assert!(matches!(draining, DrainState::Drained { completed_at: 130, .. }));
+        assert!(matches!(
+            draining,
+            DrainState::Drained {
+                completed_at: 130,
+                ..
+            }
+        ));
         draining.resume();
         assert!(draining.admits_new_work());
     }
@@ -713,12 +815,105 @@ mod tests {
     #[test]
     fn sanitizes_control_chars_and_redacts_secrets() {
         assert_eq!(sanitize_text("ok\nline\t2", 64), "ok line 2");
+        assert_eq!(sanitize_text("task-1", 64), "task-1");
+        assert_eq!(sanitize_text("disk-full", 64), "disk-full");
+        assert_eq!(sanitize_text("a".repeat(40).as_str(), 64), "a".repeat(40));
         assert_eq!(sanitize_text("nsec1supersecretkey", 64), "[REDACTED]");
         assert_eq!(sanitize_text("ghp_abc123", 64), "[REDACTED]");
+        assert_eq!(sanitize_text("gho_1234567890abcdef", 64), "[REDACTED]");
+        assert_eq!(sanitize_text("ghs_1234567890abcdef", 64), "[REDACTED]");
+        assert_eq!(sanitize_text("github_pat_12345678", 64), "[REDACTED]");
+        assert_eq!(sanitize_text("sk-proj-1234567890abcdef", 64), "[REDACTED]");
+        assert_eq!(sanitize_text("AKIAIOSFODNN7EXAMPLE", 64), "[REDACTED]");
+        assert_eq!(sanitize_text("ASIAIOSFODNN7EXAMPLE", 64), "[REDACTED]");
         assert_eq!(sanitize_text("Bearer eyJhbGciOi", 64), "[REDACTED]");
+        assert_eq!(
+            sanitize_text(&"0123456789abcdef".repeat(4), 128),
+            "[REDACTED]"
+        );
         assert_eq!(
             sanitize_text(&format!("token={}", "a".repeat(64)), 64),
             "[REDACTED]"
         );
+        assert_eq!(sanitize_text("/Users/alice/.config/key", 64), "[REDACTED]");
+        assert_eq!(sanitize_text("/home/bob/.local/state", 64), "[REDACTED]");
+    }
+
+    #[test]
+    fn stale_lease_only_recovers_claimed_tickets() {
+        let p = default_policy();
+        let active = DrainState::Active;
+
+        let completed = WorkItemInput {
+            task_id: "c1".into(),
+            status: "completed".into(),
+            lease_expired: true,
+            worker_crashed: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            route_work_item(&completed, &p, 0, 0, &active),
+            RoutingDecision::NoOp { .. }
+        ));
+
+        let accepted = WorkItemInput {
+            task_id: "a1".into(),
+            status: "accepted".into(),
+            owner: Some("2".repeat(64)),
+            reviewer: Some("3".repeat(64)),
+            lease_expired: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            route_work_item(&accepted, &p, 0, 0, &active),
+            RoutingDecision::Dispatch {
+                role: FleetRole::DetachedIntegrator,
+                ..
+            }
+        ));
+
+        let changes = WorkItemInput {
+            task_id: "rf1".into(),
+            status: "requeued".into(),
+            requeue_reason: Some("changes_requested".into()),
+            lease_expired: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            route_work_item(&changes, &p, 0, 0, &active),
+            RoutingDecision::Dispatch {
+                role: FleetRole::ReviewFix,
+                ..
+            }
+        ));
+
+        let open_rq = WorkItemInput {
+            task_id: "rq-open".into(),
+            status: "requeued".into(),
+            requeue_reason: Some("open".into()),
+            lease_expired: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            route_work_item(&open_rq, &p, 0, 0, &active),
+            RoutingDecision::Dispatch {
+                role: FleetRole::Builder,
+                ..
+            }
+        ));
+
+        let claimed_stale = WorkItemInput {
+            task_id: "cl1".into(),
+            status: "claimed".into(),
+            lease_expired: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            route_work_item(&claimed_stale, &p, 0, 0, &active),
+            RoutingDecision::Fallback {
+                action: FallbackAction::SwitchFallbackPreset,
+                ..
+            }
+        ));
     }
 }

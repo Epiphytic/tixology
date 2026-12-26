@@ -152,6 +152,8 @@ struct CiPlanDelegationGrant {
 #[serde(deny_unknown_fields)]
 struct CiPlanDelegationRevoke {
     principal: String,
+    #[serde(default)]
+    repository: Option<String>,
 }
 
 impl Operation<'_> {
@@ -172,8 +174,7 @@ impl Operation<'_> {
         self.query(
             "INSERT INTO ticket_ci_plan_delegations(principal,repository,allowed_check_kind,granted_by,granted_at,revoked_at)
              VALUES (?1,?2,?3,?4,?5,NULL)
-             ON CONFLICT(principal) DO UPDATE SET
-                 repository=excluded.repository,
+             ON CONFLICT(principal,repository) DO UPDATE SET
                  allowed_check_kind=excluded.allowed_check_kind,
                  granted_by=excluded.granted_by,
                  granted_at=excluded.granted_at,
@@ -200,28 +201,47 @@ impl Operation<'_> {
         }
         let input: CiPlanDelegationRevoke = self.parse()?;
         validate_principal(&input.principal)?;
+        if let Some(repo) = &input.repository
+            && !identifier(repo)
+        {
+            return Err(Failure::bad_request("invalid CI plan delegation repository"));
+        }
         self.consume_event()?;
-        self.query(
-            "UPDATE ticket_ci_plan_delegations SET revoked_at=?2 WHERE principal=?1 AND revoked_at IS NULL",
-            &[json!(input.principal), json!(self.req.now)],
-        )?;
-        Ok(json!({
-            "principal": input.principal,
-            "revoked_at": self.req.now,
-        }))
+        if let Some(repo) = input.repository {
+            let repo_lower = repo.to_ascii_lowercase();
+            self.query(
+                "UPDATE ticket_ci_plan_delegations SET revoked_at=?3
+                 WHERE principal=?1 AND repository=?2 AND revoked_at IS NULL",
+                &[json!(input.principal), json!(repo_lower), json!(self.req.now)],
+            )?;
+            Ok(json!({
+                "principal": input.principal,
+                "repository": repo_lower,
+                "revoked_at": self.req.now,
+            }))
+        } else {
+            self.query(
+                "UPDATE ticket_ci_plan_delegations SET revoked_at=?2 WHERE principal=?1 AND revoked_at IS NULL",
+                &[json!(input.principal), json!(self.req.now)],
+            )?;
+            Ok(json!({
+                "principal": input.principal,
+                "revoked_at": self.req.now,
+            }))
+        }
     }
 
     pub(super) fn list_ci_plan_delegations(&self) -> Result<Value, Failure> {
         let rows = if self.req.principal == self.req.operator {
             self.query(
                 "SELECT principal,repository,allowed_check_kind,granted_by,granted_at
-                 FROM ticket_ci_plan_delegations WHERE revoked_at IS NULL ORDER BY principal",
+                 FROM ticket_ci_plan_delegations WHERE revoked_at IS NULL ORDER BY principal,repository",
                 &[],
             )?
         } else {
             self.query(
                 "SELECT principal,repository,allowed_check_kind,granted_by,granted_at
-                 FROM ticket_ci_plan_delegations WHERE principal=?1 AND revoked_at IS NULL",
+                 FROM ticket_ci_plan_delegations WHERE principal=?1 AND revoked_at IS NULL ORDER BY repository",
                 &[json!(self.req.principal)],
             )?
         };
@@ -230,27 +250,16 @@ impl Operation<'_> {
 
     pub(super) fn approve_ci_plan(&self) -> Result<Value, Failure> {
         let is_operator = self.req.principal == self.req.operator;
-        let delegation = if is_operator {
-            None
-        } else {
-            let row = self
-                .query(
-                    "SELECT repository,allowed_check_kind FROM ticket_ci_plan_delegations
-                     WHERE principal=?1 AND revoked_at IS NULL",
-                    &[json!(self.req.principal)],
-                )?
-                .pop()
-                .ok_or_else(Failure::forbidden)?;
-            let repo = row["repository"]
-                .as_str()
-                .ok_or_else(Failure::internal)?
-                .to_owned();
-            let kind = row["allowed_check_kind"]
-                .as_str()
-                .ok_or_else(Failure::internal)?
-                .to_owned();
-            Some((repo, kind))
-        };
+        if !is_operator {
+            // Fast-fail principals with zero active delegations before parsing full body.
+            let any = self.query(
+                "SELECT 1 FROM ticket_ci_plan_delegations WHERE principal=?1 AND revoked_at IS NULL LIMIT 1",
+                &[json!(self.req.principal)],
+            )?;
+            if any.is_empty() {
+                return Err(Failure::forbidden());
+            }
+        }
         let plan: Plan = self.parse()?;
         if !identifier(&plan.repository)
             || !hex(&plan.head, 40)
@@ -284,15 +293,56 @@ impl Operation<'_> {
                 "profiled CI plans must include at least one required check",
             ));
         }
-        if let Some((delegated_repo, allowed_check_kind)) = delegation {
-            if !plan.repository.eq_ignore_ascii_case(&delegated_repo)
+        if !is_operator {
+            let repo_lower = plan.repository.to_ascii_lowercase();
+            let row = self
+                .query(
+                    "SELECT repository,allowed_check_kind FROM ticket_ci_plan_delegations
+                     WHERE principal=?1 AND repository=?2 AND revoked_at IS NULL",
+                    &[json!(self.req.principal), json!(repo_lower)],
+                )?
+                .pop()
+                .ok_or_else(Failure::forbidden)?;
+            let delegated_repo = row["repository"]
+                .as_str()
+                .ok_or_else(Failure::internal)?;
+            let allowed_check_kind = row["allowed_check_kind"]
+                .as_str()
+                .ok_or_else(Failure::internal)?;
+            let caller_bytes =
+                tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                    &self.req.principal,
+                )
+                .ok();
+            let matches_caller = |candidate: &str| {
+                candidate.eq_ignore_ascii_case(&self.req.principal)
+                    || (caller_bytes.is_some()
+                        && tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                            candidate,
+                        )
+                        .ok()
+                            == caller_bytes)
+            };
+            let self_review = plan
+                .review_accounts
+                .values()
+                .any(|accounts| matches_caller(&accounts.reviewer))
+                || plan.checks.iter().any(|check| match check {
+                    Check::PrReview { reviewer, .. } => matches_caller(reviewer),
+                    _ => false,
+                });
+            let all_release_notes_pr_reviews = !plan.checks.is_empty()
+                && plan.checks.iter().all(|check| match check {
+                    Check::PrReview { check_id, .. } => {
+                        check_id.starts_with("release-notes")
+                    }
+                    _ => false,
+                });
+            if !plan.repository.eq_ignore_ascii_case(delegated_repo)
                 || plan.execution.is_some()
                 || allowed_check_kind != "pr_review"
-                || plan.checks.is_empty()
-                || !plan
-                    .checks
-                    .iter()
-                    .all(|check| matches!(check, Check::PrReview { .. }))
+                || !all_release_notes_pr_reviews
+                || self_review
             {
                 return Err(Failure::forbidden());
             }
@@ -305,7 +355,15 @@ impl Operation<'_> {
             "INSERT INTO ticket_ci_plans(digest,document) VALUES (?1,?2) ON CONFLICT(digest) DO NOTHING",
             &[json!(key), json!(plan)],
         )?;
-        Ok(json!({"plan_sha256": key}))
+        self.query(
+            "INSERT INTO ticket_ci_plan_approvals(plan_digest,approved_by,approved_at)
+             VALUES (?1,?2,?3) ON CONFLICT(plan_digest,approved_by) DO NOTHING",
+            &[json!(key), json!(self.req.principal), json!(self.req.now)],
+        )?;
+        Ok(json!({
+            "plan_sha256": key,
+            "approved_by": self.req.principal,
+        }))
     }
 
     pub(super) fn ticket_ci(

@@ -122,7 +122,7 @@ verify_local_cli_install = true
 allow_production_deploy = false
 
 [listeners.fleet_orchestrator]
-enabled = true
+enabled = false
 placement = "local"
 signer_ref = "secret://roles/fleet-orchestrator"
 base_branch = "origin/main"

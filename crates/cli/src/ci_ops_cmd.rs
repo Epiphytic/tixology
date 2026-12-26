@@ -525,6 +525,52 @@ pub struct DetachedTickArgs {
     timeout_seconds: u64,
 }
 
+#[derive(clap::Args)]
+pub struct ReviewTickArgs {
+    #[arg(long)]
+    config: Option<PathBuf>,
+    #[arg(long)]
+    overlay: Option<PathBuf>,
+    #[arg(long)]
+    no_overlay: bool,
+    #[arg(long)]
+    listener_config: PathBuf,
+    #[arg(long)]
+    issuer_key_file: Option<PathBuf>,
+    #[arg(long)]
+    issuer_endpoint: Option<String>,
+    #[arg(long)]
+    allow_loopback_issuer_http: bool,
+    #[arg(long)]
+    workspace: PathBuf,
+    #[arg(long)]
+    diff: PathBuf,
+    #[arg(long)]
+    instructions: PathBuf,
+    #[arg(long)]
+    prompt_metadata: Option<PathBuf>,
+    #[arg(long)]
+    harness: Option<String>,
+    #[arg(long)]
+    mode: Option<String>,
+    #[arg(long)]
+    placement: Option<String>,
+    #[arg(long)]
+    model: Option<String>,
+    #[arg(long = "arg")]
+    args: Vec<String>,
+    #[arg(long)]
+    profile: Option<String>,
+    #[arg(long)]
+    preset: Option<String>,
+    #[arg(long = "redact-env")]
+    redact_envs: Vec<String>,
+    #[arg(long, default_value_t = 120)]
+    timeout_seconds: u64,
+    #[arg(long)]
+    shadow_timing: bool,
+}
+
 #[derive(clap::Subcommand)]
 pub enum ReviewCmd {
     /// Resolve effective review listener configuration from central config and overrides
@@ -551,50 +597,7 @@ pub enum ReviewCmd {
         preset: Option<String>,
     },
     /// Execute one unified review listener tick using injected Layer 3 plugins on driver::tick
-    Tick {
-        #[arg(long)]
-        config: Option<PathBuf>,
-        #[arg(long)]
-        overlay: Option<PathBuf>,
-        #[arg(long)]
-        no_overlay: bool,
-        #[arg(long)]
-        listener_config: PathBuf,
-        #[arg(long)]
-        issuer_key_file: Option<PathBuf>,
-        #[arg(long)]
-        issuer_endpoint: Option<String>,
-        #[arg(long)]
-        allow_loopback_issuer_http: bool,
-        #[arg(long)]
-        workspace: PathBuf,
-        #[arg(long)]
-        diff: PathBuf,
-        #[arg(long)]
-        instructions: PathBuf,
-        #[arg(long)]
-        prompt_metadata: Option<PathBuf>,
-        #[arg(long)]
-        harness: Option<String>,
-        #[arg(long)]
-        mode: Option<String>,
-        #[arg(long)]
-        placement: Option<String>,
-        #[arg(long)]
-        model: Option<String>,
-        #[arg(long = "arg")]
-        args: Vec<String>,
-        #[arg(long)]
-        profile: Option<String>,
-        #[arg(long)]
-        preset: Option<String>,
-        #[arg(long = "redact-env")]
-        redact_envs: Vec<String>,
-        #[arg(long, default_value_t = 120)]
-        timeout_seconds: u64,
-        #[arg(long)]
-        shadow_timing: bool,
-    },
+    Tick(Box<ReviewTickArgs>),
     /// Execute one detached-review-v1 acquire/decision tick inside a disposable checkout
     DetachedTick(Box<DetachedTickArgs>),
     /// Deterministically sign a canonical ReviewRecord JSON file with a private 0600 key file
@@ -2023,12 +2026,13 @@ impl HttpRemoteAssignmentIssuer {
         allow_loopback_http: bool,
         listener_secret_hex: Zeroizing<String>,
     ) -> CiResult<Self> {
-        let parsed = parse_broker_endpoint_url(&endpoint, allow_loopback_http)?.ok_or_else(|| {
-            CiOpsError::new(
-                "invalid_config",
-                "unix:// issuer transport is not supported by HttpRemoteAssignmentIssuer",
-            )
-        })?;
+        let parsed =
+            parse_broker_endpoint_url(&endpoint, allow_loopback_http)?.ok_or_else(|| {
+                CiOpsError::new(
+                    "invalid_config",
+                    "unix:// issuer transport is not supported by HttpRemoteAssignmentIssuer",
+                )
+            })?;
         let agent = ureq::Agent::new_with_config(
             ureq::Agent::config_builder()
                 .timeout_global(Some(Duration::from_secs(30)))
@@ -2337,29 +2341,30 @@ fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
                 }
             }))
         }
-        ReviewCmd::Tick {
-            config,
-            overlay,
-            no_overlay,
-            listener_config,
-            issuer_key_file,
-            issuer_endpoint,
-            allow_loopback_issuer_http,
-            workspace,
-            diff,
-            instructions,
-            prompt_metadata,
-            harness,
-            mode,
-            placement,
-            model,
-            args,
-            profile,
-            preset,
-            redact_envs,
-            timeout_seconds,
-            shadow_timing,
-        } => {
+        ReviewCmd::Tick(tick_args) => {
+            let ReviewTickArgs {
+                config,
+                overlay,
+                no_overlay,
+                listener_config,
+                issuer_key_file,
+                issuer_endpoint,
+                allow_loopback_issuer_http,
+                workspace,
+                diff,
+                instructions,
+                prompt_metadata,
+                harness,
+                mode,
+                placement,
+                model,
+                args,
+                profile,
+                preset,
+                redact_envs,
+                timeout_seconds,
+                shadow_timing,
+            } = tick_args.as_ref();
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             let loaded = load_workspace_config(
                 &cwd,

@@ -42,15 +42,6 @@ const PENDING_FILE: &str = ".fleet-orchestrator-ledger.json.pending";
 const MAX_LEDGER_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ID_BYTES: usize = 128;
 
-const SECRET_MARKERS: [&str; 6] = [
-    "nsec1",
-    "ghp_",
-    "github_pat_",
-    "sk-",
-    "Bearer ",
-    "-----BEGIN ",
-];
-
 fn real_now_secs() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -98,15 +89,83 @@ fn valid_fleet_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
 }
 
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+
+fn has_token_prefix_with_min_len(haystack: &str, prefix: &str, min_tail: usize) -> bool {
+    let bytes = haystack.as_bytes();
+    let plen = prefix.len();
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(prefix) {
+        let idx = start + rel;
+        let left_ok = idx == 0 || !is_ident_byte(bytes[idx - 1]);
+        if left_ok {
+            let count = bytes[idx + plen..]
+                .iter()
+                .take_while(|b| is_ident_byte(**b))
+                .count();
+            if count >= min_tail {
+                return true;
+            }
+        }
+        start = idx + plen;
+    }
+    false
+}
+
+fn has_aws_key_id(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    for prefix in ["AKIA", "ASIA"] {
+        let mut start = 0;
+        while let Some(rel) = text[start..].find(prefix) {
+            let idx = start + rel;
+            let left_ok = idx == 0 || !is_ident_byte(bytes[idx - 1]);
+            let end = idx + 20;
+            if left_ok && end <= bytes.len() {
+                let tail = &bytes[idx + 4..end];
+                let right_ok = end == bytes.len() || !is_ident_byte(bytes[end]);
+                if right_ok
+                    && tail
+                        .iter()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                {
+                    return true;
+                }
+            }
+            start = idx + 4;
+        }
+    }
+    false
+}
+
+fn has_bare_64_hex_secret(lower: &str) -> bool {
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_hexdigit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_hexdigit() {
+                i += 1;
+            }
+            let left_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+            let right_ok = i == bytes.len() || !bytes[i].is_ascii_alphanumeric();
+            if left_ok && right_ok && i - start == 64 {
+                return true;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
 pub fn sanitize_telemetry_text(raw: &str, max_chars: usize) -> String {
     let cleaned: String = raw
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let lower = cleaned.to_ascii_lowercase();
-    let has_marker = SECRET_MARKERS
-        .iter()
-        .any(|m| lower.contains(&m.to_ascii_lowercase()));
     let has_labeled_hex = ["secret=", "secret:", "token=", "token:", "key=", "key:"]
         .iter()
         .any(|label| {
@@ -115,7 +174,19 @@ pub fn sanitize_telemetry_text(raw: &str, max_chars: usize) -> String {
                 after.bytes().take_while(|b| b.is_ascii_hexdigit()).count() >= 32
             })
         });
-    if has_marker || has_labeled_hex {
+    let is_secret = lower.contains("-----begin ")
+        || lower.contains("bearer ")
+        || cleaned.contains("/Users/")
+        || cleaned.contains("/home/")
+        || has_token_prefix_with_min_len(&lower, "nsec1", 4)
+        || has_token_prefix_with_min_len(&lower, "sk-", 16)
+        || ["ghp_", "gho_", "ghs_", "ghr_", "ghu_", "github_pat_"]
+            .iter()
+            .any(|p| has_token_prefix_with_min_len(&lower, p, 4))
+        || has_aws_key_id(&cleaned)
+        || has_bare_64_hex_secret(&lower)
+        || has_labeled_hex;
+    if is_secret {
         "[REDACTED]".to_owned()
     } else {
         cleaned.chars().take(max_chars).collect()
@@ -205,11 +276,35 @@ pub fn validate_builder_slot_grants(grants: &[DelegableTreeGrant]) -> Result<()>
         .map_err(|(_code, msg)| msg.into())
 }
 
+pub fn valid_github_repository(repo: &str) -> bool {
+    let Some((owner, name)) = repo.split_once('/') else {
+        return false;
+    };
+    !name.contains('/')
+        && !owner.is_empty()
+        && !name.is_empty()
+        && owner.len() <= 64
+        && name.len() <= 100
+        && !owner.contains("..")
+        && !name.contains("..")
+        && !owner.starts_with('.')
+        && !name.starts_with('.')
+        && owner
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FleetOrchestratorEnrollment {
     pub id: String,
     pub project: String,
+    /// GitHub repository slug (`owner/repo`). When absent, falls back to `project`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
     pub audience: String,
     pub orchestrator_npub: String,
     /// Map of slot name (e.g. `slot-1`) -> dedicated BIP-340 npub.
@@ -238,6 +333,10 @@ impl FleetOrchestratorEnrollment {
     pub fn validate(&self) -> Result<()> {
         if !valid_id(&self.id)
             || !valid_id(&self.project)
+            || self
+                .repository
+                .as_deref()
+                .is_some_and(|r| !valid_github_repository(r))
             || !valid_id(&self.audience)
             || !(MIN_BUILDER_SLOTS..=MAX_BUILDER_SLOTS).contains(&self.builder_slot_npubs.len())
             || !(1..=MAX_RECOVERY_ATTEMPTS).contains(&self.max_recovery_attempts)
@@ -293,6 +392,20 @@ impl FleetOrchestratorEnrollment {
             .map(|n| principal(n))
             .transpose()
     }
+
+    pub fn repository_slug(&self) -> &str {
+        self.repository.as_deref().unwrap_or(&self.project)
+    }
+
+    pub fn all_enrolled_pubkeys(&self) -> Result<BTreeSet<String>> {
+        let mut all = BTreeSet::new();
+        all.insert(self.orchestrator_pubkey()?);
+        all.extend(self.builder_pubkeys()?);
+        for npub in self.peer_role_npubs.values() {
+            all.insert(principal(npub)?);
+        }
+        Ok(all)
+    }
 }
 
 fn valid_git_base_branch(branch: &str) -> bool {
@@ -307,9 +420,11 @@ fn valid_git_base_branch(branch: &str) -> bool {
         && !branch.ends_with(".lock")
         && branch != "HEAD"
         && branch != "@"
-        && !branch
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\'))
+        && !branch.chars().any(|c| {
+            c.is_control()
+                || c.is_whitespace()
+                || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+        })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -481,10 +596,14 @@ impl FleetDrainState {
     pub fn admits_new_work(&self) -> bool {
         matches!(self, Self::Active)
     }
+
+    pub fn is_deadline_exceeded(&self, now: u64) -> bool {
+        matches!(self, Self::Draining { deadline, .. } if now >= *deadline)
+    }
 }
 
 /// Signed task state item supplied to `reconcile_against_signed_state`.
-#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 pub struct SignedTaskSnapshot {
     pub task_id: String,
     pub status: String,
@@ -500,6 +619,24 @@ pub struct SignedTaskSnapshot {
     pub lease_expires_at: Option<u64>,
     #[serde(default)]
     pub effective_revision: Option<i64>,
+    #[serde(default)]
+    pub state_since: Option<u64>,
+    #[serde(default)]
+    pub dwell_secs: Option<u64>,
+    #[serde(default)]
+    pub uncertain_write: bool,
+    #[serde(default)]
+    pub worker_crashed: bool,
+    #[serde(default)]
+    pub is_release_notes_pr: bool,
+    #[serde(default)]
+    pub pr_review_accepted: bool,
+    #[serde(default)]
+    pub pr_number: Option<u32>,
+    #[serde(default)]
+    pub head_sha: Option<String>,
+    #[serde(default)]
+    pub phase_release_ready: bool,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -519,6 +656,8 @@ pub struct ReconcileOutcome {
     pub worktrees_needing_reset: Vec<String>,
     pub revocations_pending: Vec<String>,
     pub drain_finished: bool,
+    #[serde(default)]
+    pub drain_deadline_exceeded: bool,
     pub fallback_events_added: usize,
 }
 
@@ -585,7 +724,9 @@ fn acquire_flock_bounded(lock_path: &Path) -> Result<File> {
         .mode(0o600)
         .open(lock_path)?;
     let meta = file.metadata()?;
-    if !meta.file_type().is_file() || meta.uid() != uid() || (meta.permissions().mode() & 0o077) != 0
+    if !meta.file_type().is_file()
+        || meta.uid() != uid()
+        || (meta.permissions().mode() & 0o077) != 0
     {
         return Err("fleet orchestrator lock file has unsafe ownership or mode".into());
     }
@@ -597,8 +738,7 @@ fn acquire_flock_bounded(lock_path: &Path) -> Result<File> {
             return Ok(file);
         }
         let err = io::Error::last_os_error();
-        if err.raw_os_error() != Some(libc::EWOULDBLOCK)
-            && err.raw_os_error() != Some(libc::EAGAIN)
+        if err.raw_os_error() != Some(libc::EWOULDBLOCK) && err.raw_os_error() != Some(libc::EAGAIN)
         {
             return Err(err.into());
         }
@@ -707,16 +847,15 @@ impl FleetOrchestratorLedger {
         &self.doc.release_notes_items
     }
 
-    pub fn provision_slot(
-        &mut self,
-        slot_id: &str,
-        role: &str,
-        signer_npub: &str,
-        grant_ids: Vec<String>,
-        worktree_path: Option<String>,
-        preset: Option<String>,
-        now: u64,
-    ) -> Result<()> {
+    pub fn provision_slot(&mut self, spec: SlotProvision<'_>, now: u64) -> Result<()> {
+        let SlotProvision {
+            slot_id,
+            role,
+            signer_npub,
+            grant_ids,
+            worktree_path,
+            preset,
+        } = spec;
         if !valid_fleet_id(slot_id) || !valid_fleet_id(role) {
             return Err("invalid slot_id or role".into());
         }
@@ -756,20 +895,22 @@ impl FleetOrchestratorLedger {
         self.persist()
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn assign_slot(
         &mut self,
         slot_id: &str,
-        task_id: &str,
-        claim_id: &str,
-        generation: &str,
-        claim_revision: i64,
-        requeue_reason: Option<&str>,
-        operation_id: &str,
-        lease_expires_at: u64,
-        owner_pid: Option<u32>,
+        assignment: SlotAssignment<'_>,
         now: u64,
     ) -> Result<bool> {
+        let SlotAssignment {
+            task_id,
+            claim_id,
+            generation,
+            claim_revision,
+            requeue_reason,
+            operation_id,
+            lease_expires_at,
+            owner_pid,
+        } = assignment;
         if !self.doc.drain.admits_new_work() {
             return Err("fleet orchestrator is draining; new assignments are refused".into());
         }
@@ -845,6 +986,17 @@ impl FleetOrchestratorLedger {
             .slots
             .get_mut(slot_id)
             .ok_or("unknown fleet slot")?;
+        if matches!(slot.state, SlotState::Revoked | SlotState::Revoking) {
+            return Err("cannot release a revoked or revoking slot back to idle".into());
+        }
+        if let Some(pid) = slot.owner_pid
+            && !pid_is_definitely_dead(pid)
+        {
+            return Err(format!(
+                "refusing to release slot '{slot_id}' while PID {pid} is still alive"
+            )
+            .into());
+        }
         slot.state = SlotState::Idle;
         slot.task_id = None;
         slot.claim_id = None;
@@ -874,12 +1026,56 @@ impl FleetOrchestratorLedger {
     }
 
     pub fn mark_worktree_reset_done(&mut self, slot_id: &str, now: u64) -> Result<()> {
-        let slot = self
-            .doc
-            .slots
-            .get_mut(slot_id)
-            .ok_or("unknown fleet slot")?;
-        slot.needs_worktree_reset = false;
+        let (prior_task, prior_role, prior_rev, was_quarantined) = {
+            let slot = self
+                .doc
+                .slots
+                .get_mut(slot_id)
+                .ok_or("unknown fleet slot")?;
+            if let Some(pid) = slot.owner_pid
+                && !pid_is_definitely_dead(pid)
+            {
+                return Err(format!(
+                    "refusing to mark worktree reset done while PID {pid} is still alive"
+                )
+                .into());
+            }
+            slot.needs_worktree_reset = false;
+            let was_q = slot.state == SlotState::Quarantined;
+            let info = (
+                slot.task_id.clone(),
+                slot.role.clone(),
+                slot.claim_revision,
+                was_q,
+            );
+            if was_q {
+                // S2: Cleanly return quarantined slot to Idle once reset finishes,
+                // keeping `recovery_attempts` and `fallback_index` so retries advance
+                // toward fallback presets and escalation.
+                slot.state = SlotState::Idle;
+                slot.task_id = None;
+                slot.claim_id = None;
+                slot.generation = None;
+                slot.claim_revision = None;
+                slot.operation_id = None;
+                slot.lease_expires_at = None;
+                slot.owner_pid = None;
+                slot.owner_host = None;
+                slot.quarantine_reason = None;
+                slot.last_heartbeat_at = now;
+            }
+            info
+        };
+        if was_quarantined && let (Some(task_id), Some(rev)) = (prior_task, prior_rev) {
+            // Clear the prior dispatch key for this quarantined attempt so
+            // replacement re-dispatch at the same revision is allowed.
+            self.doc.dispatches.retain(|_, rec| {
+                !(rec.slot_id == slot_id
+                    && rec.task_id == task_id
+                    && rec.role == prior_role
+                    && rec.effective_revision == rev)
+            });
+        }
         self.doc.last_observed_at = self.doc.last_observed_at.max(now);
         self.persist()
     }
@@ -895,11 +1091,20 @@ impl FleetOrchestratorLedger {
             slot.state = SlotState::Quarantined;
             slot.quarantine_reason = Some(sanitized.clone());
             slot.recovery_attempts = slot.recovery_attempts.saturating_add(1);
-            slot.owner_pid = None;
+            // B6: retain owner_pid until process death is confirmed via ESRCH.
+            if slot.owner_pid.is_some_and(pid_is_definitely_dead) {
+                slot.owner_pid = None;
+            }
             slot.needs_worktree_reset = true;
             slot.task_id.clone()
         };
-        self.push_fallback_event(now, Some(slot_id), task_id.as_deref(), "quarantine", &sanitized);
+        self.push_fallback_event(
+            now,
+            Some(slot_id),
+            task_id.as_deref(),
+            "quarantine",
+            &sanitized,
+        );
         self.doc.last_observed_at = self.doc.last_observed_at.max(now);
         self.persist()
     }
@@ -916,7 +1121,11 @@ impl FleetOrchestratorLedger {
         {
             return Err("invalid revocation handoff payload".into());
         }
-        if self.doc.revocations.contains_key(&handoff.handoff_operation_id) {
+        if self
+            .doc
+            .revocations
+            .contains_key(&handoff.handoff_operation_id)
+        {
             return Ok(false);
         }
         self.doc.revocations.insert(
@@ -944,7 +1153,11 @@ impl FleetOrchestratorLedger {
 
     /// Idempotently mark a pending revocation handoff completed and update any
     /// matching slot record to `Revoked`.
-    pub fn mark_revocation_completed(&mut self, handoff_operation_id: &str, now: u64) -> Result<bool> {
+    pub fn mark_revocation_completed(
+        &mut self,
+        handoff_operation_id: &str,
+        now: u64,
+    ) -> Result<bool> {
         let builder_pubkey = {
             let entry = self
                 .doc
@@ -980,10 +1193,7 @@ impl FleetOrchestratorLedger {
         item: ReleaseNotesIntegrationItem,
         now: u64,
     ) -> Result<bool> {
-        if !valid_fleet_id(&item.task_id)
-            || !lower_hex(&item.head_sha, 40)
-            || item.pr_number == 0
-        {
+        if !valid_fleet_id(&item.task_id) || !lower_hex(&item.head_sha, 40) || item.pr_number == 0 {
             return Err("invalid release-notes integration item".into());
         }
         let key = format!("{}:{}:{}", item.task_id, item.pr_number, item.head_sha);
@@ -1111,18 +1321,38 @@ impl FleetOrchestratorLedger {
                         _ => true,
                     };
                 if !claim_matches {
-                    slot.state = SlotState::Idle;
-                    slot.task_id = None;
-                    slot.claim_id = None;
-                    slot.generation = None;
-                    slot.claim_revision = None;
-                    slot.operation_id = None;
-                    slot.lease_expires_at = None;
-                    slot.owner_pid = None;
-                    slot.owner_host = None;
-                    slot.needs_worktree_reset = true;
-                    slot.last_heartbeat_at = now;
-                    slots_released.push(slot_id);
+                    let pid_alive = slot.owner_host.as_deref() == Some(local_host.as_str())
+                        && slot.owner_pid.is_some_and(|p| !pid_is_definitely_dead(p));
+                    if pid_alive {
+                        // B6: server claim moved on, but local PID is still alive;
+                        // quarantine and preserve PID until worker exits/is fenced.
+                        slot.state = SlotState::Quarantined;
+                        slot.quarantine_reason = Some(
+                            "server claim no longer matches while local worker PID is still alive"
+                                .into(),
+                        );
+                        slot.needs_worktree_reset = true;
+                        new_events.push((
+                            Some(slot_id.clone()),
+                            Some(task_id),
+                            "quarantine_live_pid",
+                            "server claim changed while local worker PID is still alive".into(),
+                        ));
+                        slots_quarantined.push(slot_id);
+                    } else {
+                        slot.state = SlotState::Idle;
+                        slot.task_id = None;
+                        slot.claim_id = None;
+                        slot.generation = None;
+                        slot.claim_revision = None;
+                        slot.operation_id = None;
+                        slot.lease_expires_at = None;
+                        slot.owner_pid = None;
+                        slot.owner_host = None;
+                        slot.needs_worktree_reset = true;
+                        slot.last_heartbeat_at = now;
+                        slots_released.push(slot_id);
+                    }
                     changed = true;
                     continue;
                 }
@@ -1139,7 +1369,10 @@ impl FleetOrchestratorLedger {
                     slot.state = SlotState::Quarantined;
                     slot.quarantine_reason = Some(reason.to_owned());
                     slot.recovery_attempts = slot.recovery_attempts.saturating_add(1);
-                    slot.owner_pid = None;
+                    // B6: keep owner_pid until process death is confirmed via ESRCH.
+                    if local_dead || slot.owner_pid.is_some_and(pid_is_definitely_dead) {
+                        slot.owner_pid = None;
+                    }
                     slot.needs_worktree_reset = true;
                     let (kind, detail) = if slot.recovery_attempts <= max_recovery_attempts {
                         if let Some(next_preset) = fallback_presets.get(slot.fallback_index + 1) {
@@ -1230,21 +1463,38 @@ impl FleetOrchestratorLedger {
         }
 
         let mut drain_finished = false;
+        let mut drain_deadline_exceeded = false;
         let remaining_active = self
             .doc
             .slots
             .values()
             .filter(|s| s.state == SlotState::Active)
             .count();
-        if let FleetDrainState::Draining { reason, .. } = &self.doc.drain
-            && remaining_active == 0
-        {
-            self.doc.drain = FleetDrainState::Drained {
-                completed_at: now,
-                reason: reason.clone(),
-            };
-            drain_finished = true;
-            changed = true;
+        if let FleetDrainState::Draining { reason, .. } = &self.doc.drain {
+            if remaining_active == 0 {
+                self.doc.drain = FleetDrainState::Drained {
+                    completed_at: now,
+                    reason: reason.clone(),
+                };
+                drain_finished = true;
+                changed = true;
+            } else if self.doc.drain.is_deadline_exceeded(now) {
+                // S4: Enforce drain deadline by surfacing escalation event.
+                drain_deadline_exceeded = true;
+                let already_recorded = self
+                    .doc
+                    .fallback_events
+                    .last()
+                    .is_some_and(|e| e.kind == "drain_deadline_exceeded");
+                if !already_recorded {
+                    let detail = format!(
+                        "drain deadline exceeded with {remaining_active} active slot(s); escalation required"
+                    );
+                    self.push_fallback_event(now, None, None, "drain_deadline_exceeded", &detail);
+                    fallback_events_added += 1;
+                    changed = true;
+                }
+            }
         }
 
         let worktrees_needing_reset: Vec<String> = self
@@ -1269,6 +1519,7 @@ impl FleetOrchestratorLedger {
             worktrees_needing_reset,
             revocations_pending,
             drain_finished,
+            drain_deadline_exceeded,
             fallback_events_added,
         })
     }
@@ -1427,7 +1678,9 @@ impl WorktreeHygieneController {
         if let Some(pid) = active_pid
             && !pid_is_definitely_dead(pid)
         {
-            return Err(format!("refusing worktree reset while worker PID {pid} is still alive").into());
+            return Err(
+                format!("refusing worktree reset while worker PID {pid} is still alive").into(),
+            );
         }
         if !valid_git_base_branch(base_branch) {
             return Err("invalid base_branch for worktree reset".into());
@@ -1460,7 +1713,14 @@ impl WorktreeHygieneController {
                 run_git(repo_root, &["fetch", "--quiet", remote, &refspec])?;
             }
         }
-        let base_sha = run_git(repo_root, &["rev-parse", "--verify", &format!("{base_branch}^{{commit}}")])?;
+        let base_sha = run_git(
+            repo_root,
+            &[
+                "rev-parse",
+                "--verify",
+                &format!("{base_branch}^{{commit}}"),
+            ],
+        )?;
         if !lower_hex(&base_sha, 40) {
             return Err("base_branch did not resolve to a 40-hex commit SHA".into());
         }
@@ -1470,8 +1730,57 @@ impl WorktreeHygieneController {
                 fs::create_dir_all(parent)?;
             }
             let wt_str = wt.to_str().ok_or("worktree path not valid UTF-8")?;
-            run_git(repo_root, &["worktree", "add", "--detach", wt_str, &base_sha])?;
+            run_git(
+                repo_root,
+                &["worktree", "add", "--detach", wt_str, &base_sha],
+            )?;
         } else {
+            // B7: Verify BOTH rev-parse --show-toplevel == canonical(wt) AND wt is
+            // explicitly listed as a linked worktree in `git worktree list --porcelain`
+            // (never the main repo checkout!).
+            let canon_repo = fs::canonicalize(repo_root)?;
+            let toplevel = run_git(&wt, &["rev-parse", "--show-toplevel"])?;
+            let canon_top = fs::canonicalize(Path::new(&toplevel))?;
+            if canon_top != wt {
+                return Err(format!(
+                    "refusing worktree reset: git toplevel '{}' does not equal slot path '{}'",
+                    canon_top.display(),
+                    wt.display()
+                )
+                .into());
+            }
+            if canon_top == canon_repo {
+                return Err("refusing worktree reset on the main repository checkout".into());
+            }
+            let wt_list = run_git(repo_root, &["worktree", "list", "--porcelain"])?;
+            let listed_linked = wt_list
+                .lines()
+                .filter_map(|line| line.strip_prefix("worktree "))
+                .skip(1) // First entry is always the main repository working tree.
+                .filter_map(|p| fs::canonicalize(Path::new(p)).ok())
+                .any(|p| p == wt);
+            if !listed_linked {
+                return Err(format!(
+                    "refusing worktree reset: '{}' is not listed as a linked git worktree",
+                    wt.display()
+                )
+                .into());
+            }
+            // B6: Refuse wiping dirty or unpushed worktrees without explicit backup first.
+            let dirty = run_git(&wt, &["status", "--porcelain", "--untracked-files=all"])?;
+            if !dirty.is_empty() {
+                return Err(
+                    "refusing worktree reset: worktree has uncommitted or untracked changes; save/back up first"
+                        .into(),
+                );
+            }
+            let ahead = run_git(&wt, &["rev-list", "--count", &format!("{base_sha}..HEAD")])?;
+            if ahead.parse::<u64>().unwrap_or(1) > 0 {
+                return Err(
+                    "refusing worktree reset: worktree has unpushed commits ahead of base_branch; save/push first"
+                        .into(),
+                );
+            }
             run_git(&wt, &["checkout", "--detach", "--force", &base_sha])?;
             run_git(&wt, &["reset", "--hard", &base_sha])?;
             run_git(&wt, &["clean", "-fdx"])?;
@@ -1484,4 +1793,66 @@ impl WorktreeHygieneController {
         }
         Ok(base_sha)
     }
+
+    /// Save uncommitted diff and untracked files from a dirty worktree into a
+    /// private `0700` backup directory before resetting.
+    pub fn backup_worktree(worktree_path: &Path, backup_dir: &Path) -> Result<Option<PathBuf>> {
+        if !worktree_path.exists() {
+            return Ok(None);
+        }
+        let run_git = |args: &[&str]| -> Result<Vec<u8>> {
+            let out = Command::new("git")
+                .current_dir(worktree_path)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .args(args)
+                .output()?;
+            if !out.status.success() {
+                return Err(format!(
+                    "git {} failed: {}",
+                    args.join(" "),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                )
+                .into());
+            }
+            Ok(out.stdout)
+        };
+        let status = run_git(&["status", "--porcelain", "--untracked-files=all"])?;
+        if status.is_empty() {
+            return Ok(None);
+        }
+        ensure_private_dir(backup_dir)?;
+        let ts = real_now_secs();
+        let dest = backup_dir.join(format!("backup-{ts}-{}", std::process::id()));
+        fs::create_dir_all(&dest)?;
+        fs::set_permissions(&dest, fs::Permissions::from_mode(0o700))?;
+        fs::write(dest.join("status.txt"), &status)?;
+        let diff = run_git(&["diff", "HEAD"])?;
+        fs::write(dest.join("worktree.diff"), &diff)?;
+        Ok(Some(dest))
+    }
+}
+
+/// Parameters for `FleetOrchestratorLedger::provision_slot`.
+#[derive(Clone, Debug)]
+pub struct SlotProvision<'a> {
+    pub slot_id: &'a str,
+    pub role: &'a str,
+    pub signer_npub: &'a str,
+    pub grant_ids: Vec<String>,
+    pub worktree_path: Option<String>,
+    pub preset: Option<String>,
+}
+
+/// Parameters for `FleetOrchestratorLedger::assign_slot`.
+#[derive(Clone, Copy, Debug)]
+pub struct SlotAssignment<'a> {
+    pub task_id: &'a str,
+    pub claim_id: &'a str,
+    pub generation: &'a str,
+    pub claim_revision: i64,
+    pub requeue_reason: Option<&'a str>,
+    pub operation_id: &'a str,
+    pub lease_expires_at: u64,
+    pub owner_pid: Option<u32>,
 }

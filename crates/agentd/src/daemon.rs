@@ -407,42 +407,115 @@ pub async fn run(root: &Root) -> Result<()> {
                         }
                     }
                     Request::FleetStatus => {
-                        let now = crate::lifecycle::now()? / 1000;
-                        let ledger = crate::fleet_orchestrator::FleetOrchestratorLedger::open(&root.path().join("fleet"))?;
-                        Ok(Reply::Fleet { fleet: ledger.sanitized_status(now) })
+                        let fleet_dir = root.path().join("fleet");
+                        let reply = tokio::task::spawn_blocking(move || -> Result<Reply> {
+                            let now = crate::lifecycle::now()? / 1000;
+                            let ledger =
+                                crate::fleet_orchestrator::FleetOrchestratorLedger::open(
+                                    &fleet_dir,
+                                )?;
+                            Ok(Reply::Fleet {
+                                fleet: ledger.sanitized_status(now),
+                            })
+                        })
+                        .await;
+                        match reply {
+                            Ok(Ok(r)) => Ok(r),
+                            Ok(Err(e)) => Ok(Reply::Error {
+                                error: e.to_string(),
+                            }),
+                            Err(e) => Ok(Reply::Error {
+                                error: format!("fleet status task failed: {e}"),
+                            }),
+                        }
                     }
-                    Request::FleetDrain { reason, timeout_secs } => {
-                        let now = crate::lifecycle::now()? / 1000;
-                        let mut ledger = crate::fleet_orchestrator::FleetOrchestratorLedger::open(&root.path().join("fleet"))?;
-                        ledger.request_drain(&reason, timeout_secs, now)?;
-                        Ok(Reply::Fleet { fleet: ledger.sanitized_status(now) })
+                    Request::FleetDrain {
+                        reason,
+                        timeout_secs,
+                    } => {
+                        let fleet_dir = root.path().join("fleet");
+                        let reply = tokio::task::spawn_blocking(move || -> Result<Reply> {
+                            let now = crate::lifecycle::now()? / 1000;
+                            let mut ledger =
+                                crate::fleet_orchestrator::FleetOrchestratorLedger::open(
+                                    &fleet_dir,
+                                )?;
+                            ledger.request_drain(&reason, timeout_secs, now)?;
+                            Ok(Reply::Fleet {
+                                fleet: ledger.sanitized_status(now),
+                            })
+                        })
+                        .await;
+                        match reply {
+                            Ok(Ok(r)) => Ok(r),
+                            Ok(Err(e)) => Ok(Reply::Error {
+                                error: e.to_string(),
+                            }),
+                            Err(e) => Ok(Reply::Error {
+                                error: format!("fleet drain task failed: {e}"),
+                            }),
+                        }
                     }
                     Request::FleetResume => {
-                        let now = crate::lifecycle::now()? / 1000;
-                        let mut ledger = crate::fleet_orchestrator::FleetOrchestratorLedger::open(&root.path().join("fleet"))?;
-                        ledger.resume(now)?;
-                        Ok(Reply::Fleet { fleet: ledger.sanitized_status(now) })
+                        let fleet_dir = root.path().join("fleet");
+                        let reply = tokio::task::spawn_blocking(move || -> Result<Reply> {
+                            let now = crate::lifecycle::now()? / 1000;
+                            let mut ledger =
+                                crate::fleet_orchestrator::FleetOrchestratorLedger::open(
+                                    &fleet_dir,
+                                )?;
+                            ledger.resume(now)?;
+                            Ok(Reply::Fleet {
+                                fleet: ledger.sanitized_status(now),
+                            })
+                        })
+                        .await;
+                        match reply {
+                            Ok(Ok(r)) => Ok(r),
+                            Ok(Err(e)) => Ok(Reply::Error {
+                                error: e.to_string(),
+                            }),
+                            Err(e) => Ok(Reply::Error {
+                                error: format!("fleet resume task failed: {e}"),
+                            }),
+                        }
                     }
                     Request::FleetReconcile {
                         snapshot,
                         fallback_presets,
                         max_recovery_attempts,
                     } => {
-                        let now = crate::lifecycle::now()? / 1000;
-                        let mut ledger = crate::fleet_orchestrator::FleetOrchestratorLedger::open(&root.path().join("fleet"))?;
-                        let outcome = ledger.reconcile_against_signed_state(
-                            &snapshot,
-                            &fallback_presets,
-                            max_recovery_attempts,
-                            now,
-                        )?;
-                        let status = ledger.sanitized_status(now);
-                        Ok(Reply::Fleet {
-                            fleet: serde_json::json!({
-                                "outcome": outcome,
-                                "status": status,
-                            }),
+                        let fleet_dir = root.path().join("fleet");
+                        let reply = tokio::task::spawn_blocking(move || -> Result<Reply> {
+                            let now = crate::lifecycle::now()? / 1000;
+                            let mut ledger =
+                                crate::fleet_orchestrator::FleetOrchestratorLedger::open(
+                                    &fleet_dir,
+                                )?;
+                            let outcome = ledger.reconcile_against_signed_state(
+                                &snapshot,
+                                &fallback_presets,
+                                max_recovery_attempts,
+                                now,
+                            )?;
+                            let status = ledger.sanitized_status(now);
+                            Ok(Reply::Fleet {
+                                fleet: serde_json::json!({
+                                    "outcome": outcome,
+                                    "status": status,
+                                }),
+                            })
                         })
+                        .await;
+                        match reply {
+                            Ok(Ok(r)) => Ok(r),
+                            Ok(Err(e)) => Ok(Reply::Error {
+                                error: e.to_string(),
+                            }),
+                            Err(e) => Ok(Reply::Error {
+                                error: format!("fleet reconcile task failed: {e}"),
+                            }),
+                        }
                     }
                     Request::Reload => match supervisor.prepare_reload(root).and_then(|desired| {
                         let next = supervisor.ci.configured(&desired.config, false)?;

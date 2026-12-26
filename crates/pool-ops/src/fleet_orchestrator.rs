@@ -326,27 +326,39 @@ pub fn plan_orchestrator_tick(
             });
             continue;
         }
-        if item.worker_crashed || item.lease_expired || item.dwell_secs > DEFAULT_DWELL_SLA_SECS {
-            let preset = config.fallback_presets.first().cloned();
-            actions.push(PlannedAction {
-                task_id: item.task_id.clone(),
-                action: if preset.is_some() {
-                    "switch_fallback_preset".into()
-                } else {
-                    "quarantine_and_redispatch".into()
-                },
-                role: Some("builder".into()),
-                preset,
-                exact_id: true,
-                reason: if item.worker_crashed {
-                    "worker crashed".into()
-                } else if item.lease_expired {
-                    "lease expired".into()
-                } else {
-                    "dwell SLA exceeded".into()
-                },
-            });
-            continue;
+        // B8: Route terminal / in-flight statuses FIRST. Stale-lease, crash,
+        // and dwell SLA recovery apply ONLY to `status == "claimed"`.
+        match item.status.as_str() {
+            "completed" | "resolved" | "closed" | "retired" => continue,
+            "claimed" => {
+                if item.worker_crashed
+                    || item.lease_expired
+                    || item.dwell_secs > DEFAULT_DWELL_SLA_SECS
+                {
+                    let preset = config.fallback_presets.first().cloned();
+                    actions.push(PlannedAction {
+                        task_id: item.task_id.clone(),
+                        action: if preset.is_some() {
+                            "switch_fallback_preset".into()
+                        } else {
+                            "quarantine_and_redispatch".into()
+                        },
+                        role: Some("builder".into()),
+                        preset,
+                        exact_id: true,
+                        reason: if item.worker_crashed {
+                            "worker crashed".into()
+                        } else if item.lease_expired {
+                            "lease expired".into()
+                        } else {
+                            "dwell SLA exceeded".into()
+                        },
+                    });
+                }
+                continue;
+            }
+            "reviewing" => continue,
+            _ => {}
         }
         if input.draining {
             actions.push(PlannedAction {
@@ -416,7 +428,7 @@ pub fn plan_orchestrator_tick(
                 }
             }
             "requeued" => match item.requeue_reason.as_deref() {
-                Some("resumed") => {
+                Some("resumed") | Some("open") => {
                     if builder_slots_left > 0 {
                         builder_slots_left -= 1;
                         actions.push(PlannedAction {
@@ -425,7 +437,10 @@ pub fn plan_orchestrator_tick(
                             role: Some("builder".into()),
                             preset: None,
                             exact_id: true,
-                            reason: "requeue_reason=resumed".into(),
+                            reason: format!(
+                                "requeue_reason={}",
+                                item.requeue_reason.as_deref().unwrap_or("resumed")
+                            ),
                         });
                     } else {
                         actions.push(PlannedAction {
@@ -516,7 +531,6 @@ pub fn plan_orchestrator_tick(
                     reason: "ticket is held".into(),
                 });
             }
-            "claimed" | "reviewing" | "completed" | "resolved" | "closed" | "retired" => {}
             other => {
                 actions.push(PlannedAction {
                     task_id: item.task_id.clone(),

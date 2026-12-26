@@ -1,21 +1,25 @@
 //! Authenticated push/PR broker and split CI assignment issuer (`AAF-05`).
 //!
 //! Enforces strict least-privilege RPC separation:
-//! - Builder and Review-Fix signers may ONLY call `POST /v1/push` (non-protected
-//!   feature/`rf/*` branches via verified `git bundle`), `POST /v1/pulls/upsert`,
-//!   and `GET /v1/pulls/{n}/ci?head=<sha>`. They never receive raw GitHub tokens.
+//! - Builder and Review-Fix signers may ONLY call `POST /v1/push` (strictly
+//!   `work/<ticket>` or `rf/<ticket>` branches via verified single-ref
+//!   `git bundle` without tags, symlinks, submodules, or force-pushes),
+//!   `POST /v1/pulls/upsert`, and `GET /v1/pulls/{n}/ci?head=<sha>`.
+//!   They never receive raw GitHub tokens.
 //! - Independent Reviewer signers may ONLY call `GET /v1/ci/issuer-principal`
 //!   and `POST /v1/ci/sign-assignment` so `issuer_secret_hex` never enters the
-//!   reviewer process.
+//!   reviewer process. Before signing, the broker fetches the pending
+//!   assignment from Tix and verifies exact field equality and bounds.
 //! - Merge, tag-push, and release endpoints are unconditionally refused with
-//!   HTTP 403/405.
+//!   HTTP 403.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet, HashMap},
     io::Write,
     path::{Path, PathBuf},
-    process::Command,
-    sync::Arc,
+    process::{Command, Stdio},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use serde::{Deserialize, Serialize};
@@ -24,18 +28,24 @@ use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::watch,
+    sync::{Semaphore, watch},
+    time::timeout,
 };
 
 use tixology_identity::{
     managed_authority::{Permission, Request as AuthorityRequest, sign_request},
-    public_key,
-    verify as verify_nip98,
+    public_key, verify as verify_nip98,
 };
 
 use crate::Result;
 
 pub const MAX_BROKER_BODY_BYTES: usize = 24 * 1024 * 1024;
+pub const MAX_UNAUTH_OR_NON_PUSH_BODY_BYTES: usize = 64 * 1024;
+pub const MAX_CONCURRENT_CONNECTIONS: usize = 32;
+pub const SOCKET_IO_TIMEOUT: Duration = Duration::from_secs(10);
+pub const GIT_CMD_TIMEOUT: Duration = Duration::from_secs(30);
+pub const MAX_ASSIGNMENT_TTL_SECS: i64 = 3600;
+pub const MAX_REPLAY_CACHE_ENTRIES: usize = 16_384;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -52,8 +62,14 @@ fn lower_hex(value: &str, len: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// Reject protected branches, tags, and unsafe ref names.
-pub fn validate_pushable_branch(branch: &str) -> Result<()> {
+fn zero_sha() -> String {
+    "0".repeat(40)
+}
+
+/// Extract the ticket identifier from a permitted branch name
+/// (`work/<ticket>[/...]` or `rf/<ticket>[/...]`), rejecting protected branches,
+/// tags, case variants (e.g. `Main` on macOS), and unsafe ref names.
+pub fn extract_branch_ticket(branch: &str) -> Result<String> {
     if branch.is_empty()
         || branch.len() > 128
         || branch.starts_with('/')
@@ -63,25 +79,50 @@ pub fn validate_pushable_branch(branch: &str) -> Result<()> {
         || branch.contains("..")
         || branch.contains("//")
         || branch.contains("@{")
-        || branch
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\'))
+        || branch.chars().any(|c| {
+            c.is_control()
+                || c.is_whitespace()
+                || matches!(c, '~' | '^' | ':' | '?' | '*' | '[' | '\\')
+        })
     {
         return Err("invalid push branch name".into());
     }
     let normalized = branch.strip_prefix("refs/heads/").unwrap_or(branch);
-    if normalized.starts_with("refs/tags/")
-        || normalized.starts_with("refs/")
-        || matches!(normalized, "main" | "master" | "HEAD" | "@")
-        || normalized.starts_with('v')
-            && normalized
-                .as_bytes()
-                .get(1)
-                .is_some_and(|b| b.is_ascii_digit())
+    let lower = normalized.to_ascii_lowercase();
+    if lower.starts_with("refs/")
+        || matches!(lower.as_str(), "main" | "master" | "head" | "@")
+        || lower.starts_with("release/")
+        || (lower.starts_with('v') && lower.as_bytes().get(1).is_some_and(|b| b.is_ascii_digit()))
     {
         return Err(format!("broker forbids pushing protected branch or tag '{branch}'").into());
     }
-    Ok(())
+    let rest = if let Some(r) = normalized.strip_prefix("work/") {
+        r
+    } else if let Some(r) = normalized.strip_prefix("rf/") {
+        r
+    } else {
+        return Err(format!(
+            "broker only permits branches under 'work/<ticket>' or 'rf/<ticket>', got '{branch}'"
+        )
+        .into());
+    };
+    let ticket = rest.split('/').next().unwrap_or("");
+    if ticket.is_empty()
+        || ticket.len() > 128
+        || !ticket
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        || ticket.contains("..")
+    {
+        return Err(format!("invalid ticket segment in branch '{branch}'").into());
+    }
+    Ok(ticket.to_owned())
+}
+
+/// Reject protected branches, tags, case variants, and anything outside
+/// `work/<ticket>` or `rf/<ticket>`.
+pub fn validate_pushable_branch(branch: &str) -> Result<()> {
+    extract_branch_ticket(branch).map(|_| ())
 }
 
 /// Strict pure-Rust RFC 4648 standard base64 decoder (zero extra dependencies).
@@ -178,8 +219,140 @@ pub trait BrokerPrBackend: Send + Sync {
     fn check_required_ci(&self, pr_number: u32, head: &str) -> Result<Value>;
 }
 
-/// Real local bare-repository git backend validating `git bundle verify` and
-/// pushing strictly to non-protected feature/`rf/*` refs.
+/// Fail-closed default PR backend used when no GitHub token is configured.
+pub struct UnconfiguredPrBackend;
+
+impl BrokerPrBackend for UnconfiguredPrBackend {
+    fn upsert_pr(&self, _req: &PrUpsertRequest) -> Result<PrUpsertResponse> {
+        Err("broker_github_backend_unconfigured: configure --github-token-file".into())
+    }
+
+    fn check_required_ci(&self, _pr_number: u32, _head: &str) -> Result<Value> {
+        Err("broker_github_backend_unconfigured: configure --github-token-file".into())
+    }
+}
+
+/// Source used by the split CI issuer to fetch the authoritative pending
+/// assignment from Tix before applying the issuer signature (**B5**).
+pub trait PendingAssignmentSource: Send + Sync {
+    fn fetch_pending_assignment(
+        &self,
+        project: &str,
+        listener_pubkey: &str,
+        run: &str,
+    ) -> Result<Value>;
+}
+
+/// Authorizes that a caller pubkey owns the active slot/task corresponding to a
+/// branch (**B2**).
+pub trait BranchOwnershipAuthorizer: Send + Sync {
+    fn authorize_branch(&self, caller_pubkey: &str, ticket: &str, branch: &str) -> Result<()>;
+}
+
+/// Default authorizer backed by `FleetOrchestratorLedger`:
+/// - For builder callers, requires an active (non-revoked, non-quarantined) slot
+///   assigned to `ticket` whose `signer_pubkey == caller_pubkey`.
+/// - For review-fixer callers, allows `rf/<ticket>` or `work/<ticket>` as long
+///   as no other active builder slot currently holds `ticket`.
+pub struct LedgerBranchAuthorizer {
+    ledger_dir: PathBuf,
+    review_fixer_pubkeys: BTreeSet<String>,
+}
+
+impl LedgerBranchAuthorizer {
+    pub fn new(ledger_dir: PathBuf, review_fixer_pubkeys: BTreeSet<String>) -> Self {
+        Self {
+            ledger_dir,
+            review_fixer_pubkeys,
+        }
+    }
+}
+
+impl BranchOwnershipAuthorizer for LedgerBranchAuthorizer {
+    fn authorize_branch(&self, caller_pubkey: &str, ticket: &str, _branch: &str) -> Result<()> {
+        let ledger = crate::fleet_orchestrator::FleetOrchestratorLedger::open(&self.ledger_dir)?;
+        let owner_match = ledger.slots().values().any(|s| {
+            s.signer_pubkey == caller_pubkey
+                && s.state == crate::fleet_orchestrator::SlotState::Active
+                && s.task_id.as_deref() == Some(ticket)
+        });
+        if owner_match {
+            return Ok(());
+        }
+        if self.review_fixer_pubkeys.contains(caller_pubkey) {
+            let held_by_other_builder = ledger.slots().values().any(|s| {
+                s.state == crate::fleet_orchestrator::SlotState::Active
+                    && s.role == "builder"
+                    && s.task_id.as_deref() == Some(ticket)
+                    && s.signer_pubkey != caller_pubkey
+            });
+            if !held_by_other_builder {
+                return Ok(());
+            }
+        }
+        Err(format!("caller is not authorized as active owner of ticket '{ticket}'").into())
+    }
+}
+
+fn run_git_with_timeout(cwd: &Path, args: &[&str], limit: Duration) -> Result<String> {
+    let mut child = Command::new("git")
+        .current_dir(cwd)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let deadline = Instant::now() + limit;
+    loop {
+        if child.try_wait()?.is_some() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "git {} timed out after {}s",
+                args.join(" "),
+                limit.as_secs()
+            )
+            .into());
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    let out = child.wait_with_output()?;
+    if !out.status.success() {
+        return Err(format!(
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )
+        .into());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+struct QuarantineRefGuard<'a> {
+    bare_repo: &'a Path,
+    ref_name: String,
+}
+
+impl Drop for QuarantineRefGuard<'_> {
+    fn drop(&mut self) {
+        let _ = run_git_with_timeout(
+            self.bare_repo,
+            &["update-ref", "-d", &self.ref_name],
+            Duration::from_secs(5),
+        );
+    }
+}
+
+/// Real local bare-repository git backend enforcing:
+/// - **B1**: `--no-tags`, strict single-head non-tag non-`+` bundle header.
+/// - **B2**: fetch into temporary quarantine ref, verify SHA, fast-forward check,
+///   atomic `git update-ref <target> <new> <expected_old>`.
+/// - **B3**: case-insensitive protected check + `work/<ticket>` / `rf/<ticket>` allowlist.
+/// - **S9**: reject empty/no-op pushes, symlinks (`120000`), and submodules (`160000`).
 pub struct LocalBareGitBackend {
     bare_repo: PathBuf,
 }
@@ -203,6 +376,10 @@ impl BrokerGitBackend for LocalBareGitBackend {
         if !lower_hex(head, 40) || !lower_hex(expected_old_head, 40) {
             return Err("head and expected_old_head must be 40-hex SHAs".into());
         }
+        // S9: Reject empty/no-op pushes.
+        if head == expected_old_head {
+            return Err("empty/no-op push rejected (head == expected_old_head)".into());
+        }
         let tmp = tempfile::tempdir()?;
         let bundle_path = tmp.path().join("incoming.bundle");
         {
@@ -211,39 +388,131 @@ impl BrokerGitBackend for LocalBareGitBackend {
             f.sync_all()?;
         }
         let bundle_str = bundle_path.to_str().ok_or("bundle path invalid UTF-8")?;
-        let run_git = |cwd: &Path, args: &[&str]| -> Result<String> {
-            let out = Command::new("git")
-                .current_dir(cwd)
+
+        run_git_with_timeout(
+            &self.bare_repo,
+            &["bundle", "verify", bundle_str],
+            GIT_CMD_TIMEOUT,
+        )?;
+
+        // B1: Bundle must advertise EXACTLY ONE non-tag, non-force head matching `head`.
+        let heads_raw = run_git_with_timeout(
+            &self.bare_repo,
+            &["bundle", "list-heads", bundle_str],
+            GIT_CMD_TIMEOUT,
+        )?;
+        let head_lines: Vec<&str> = heads_raw
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        if head_lines.len() != 1 {
+            return Err(format!(
+                "bundle must advertise exactly one ref, found {}",
+                head_lines.len()
+            )
+            .into());
+        }
+        let parts: Vec<&str> = head_lines[0].split_whitespace().collect();
+        if parts.len() != 2 {
+            return Err("malformed bundle list-heads line".into());
+        }
+        let (advertised_sha, src_ref) = (parts[0], parts[1]);
+        if advertised_sha != head {
+            return Err("bundle advertised commit does not match requested head".into());
+        }
+        if src_ref.starts_with('+') {
+            return Err("bundle ref must not carry '+' force-push prefix".into());
+        }
+        let src_lower = src_ref.to_ascii_lowercase();
+        if src_lower.starts_with("refs/tags/")
+            || matches!(
+                src_lower.as_str(),
+                "refs/heads/main" | "refs/heads/master" | "main" | "master"
+            )
+            || src_lower.starts_with("refs/heads/release/")
+        {
+            return Err(format!("bundle advertises forbidden ref '{src_ref}'").into());
+        }
+
+        // B2: Fetch with --no-tags into a unique quarantine ref, never directly into target.
+        let nonce = format!(
+            "{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        );
+        let quarantine_ref = format!("refs/tix-quarantine/{nonce}");
+        let _guard = QuarantineRefGuard {
+            bare_repo: &self.bare_repo,
+            ref_name: quarantine_ref.clone(),
+        };
+        let refspec = format!("{src_ref}:{quarantine_ref}");
+        run_git_with_timeout(
+            &self.bare_repo,
+            &["fetch", "--no-tags", bundle_str, &refspec],
+            GIT_CMD_TIMEOUT,
+        )?;
+        let fetched = run_git_with_timeout(
+            &self.bare_repo,
+            &["rev-parse", "--verify", &quarantine_ref],
+            GIT_CMD_TIMEOUT,
+        )?
+        .trim()
+        .to_owned();
+        if fetched != head {
+            return Err("fetched quarantine commit does not match requested head".into());
+        }
+
+        // S9: Inspect tree contents for forbidden symlinks (120000) or submodules (160000).
+        let tree_listing = run_git_with_timeout(
+            &self.bare_repo,
+            &["ls-tree", "-r", "-z", head],
+            GIT_CMD_TIMEOUT,
+        )?;
+        for entry in tree_listing.split('\0').filter(|e| !e.is_empty()) {
+            let mode = entry.split_whitespace().next().unwrap_or("");
+            if mode == "120000" {
+                return Err("bundle rejected: contains forbidden symlink (mode 120000)".into());
+            }
+            if mode == "160000" {
+                return Err(
+                    "bundle rejected: contains forbidden submodule/gitlink (mode 160000)".into(),
+                );
+            }
+        }
+
+        // B2: Enforce fast-forward when updating an existing ref.
+        if expected_old_head != zero_sha() {
+            let is_anc = Command::new("git")
+                .current_dir(&self.bare_repo)
                 .env("GIT_CONFIG_NOSYSTEM", "1")
                 .env("GIT_CONFIG_GLOBAL", "/dev/null")
-                .args(args)
-                .output()?;
-            if !out.status.success() {
-                return Err(format!(
-                    "git {} failed: {}",
-                    args.join(" "),
-                    String::from_utf8_lossy(&out.stderr).trim()
-                )
-                .into());
+                .args(["merge-base", "--is-ancestor", expected_old_head, head])
+                .status()?;
+            if !is_anc.success() {
+                return Err("non-fast-forward push rejected".into());
             }
-            Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-        };
-        run_git(&self.bare_repo, &["bundle", "verify", bundle_str])?;
-        let heads = run_git(&self.bare_repo, &["bundle", "list-heads", bundle_str])?;
-        let target_ref = format!("refs/heads/{}", branch.strip_prefix("refs/heads/").unwrap_or(branch));
-        let matching_line = heads
-            .lines()
-            .find(|line| line.split_whitespace().next() == Some(head))
-            .ok_or("bundle does not advertise requested head commit")?;
-        let src_ref = matching_line
-            .split_whitespace()
-            .nth(1)
-            .ok_or("bundle head line missing ref name")?;
-        run_git(
+        }
+
+        // B2: Atomic compare-and-swap ref update using expected_old_head.
+        let target_ref = format!(
+            "refs/heads/{}",
+            branch.strip_prefix("refs/heads/").unwrap_or(branch)
+        );
+        run_git_with_timeout(
             &self.bare_repo,
-            &["fetch", bundle_str, &format!("{src_ref}:{target_ref}")],
+            &["update-ref", &target_ref, head, expected_old_head],
+            GIT_CMD_TIMEOUT,
         )?;
-        let stored = run_git(&self.bare_repo, &["rev-parse", "--verify", &target_ref])?;
+        let stored = run_git_with_timeout(
+            &self.bare_repo,
+            &["rev-parse", "--verify", &target_ref],
+            GIT_CMD_TIMEOUT,
+        )?
+        .trim()
+        .to_owned();
         if stored != head {
             return Err("stored branch head does not match requested head".into());
         }
@@ -256,13 +525,15 @@ impl BrokerGitBackend for LocalBareGitBackend {
     }
 }
 
-/// Minimal in-memory PR backend for local testing and broker smoke checks.
+/// Test-only in-memory PR backend (never compiled into production CLI binary).
+#[cfg(test)]
 #[derive(Default)]
 pub struct MemoryPrBackend {
-    next_pr: std::sync::Mutex<u32>,
-    pulls: std::sync::Mutex<std::collections::BTreeMap<u32, PrUpsertResponse>>,
+    next_pr: Mutex<u32>,
+    pulls: Mutex<BTreeMap<u32, PrUpsertResponse>>,
 }
 
+#[cfg(test)]
 impl BrokerPrBackend for MemoryPrBackend {
     fn upsert_pr(&self, req: &PrUpsertRequest) -> Result<PrUpsertResponse> {
         let mut next = self.next_pr.lock().map_err(|_| "pr lock poisoned")?;
@@ -284,18 +555,47 @@ impl BrokerPrBackend for MemoryPrBackend {
         Ok(json!({
             "pr_number": pr_number,
             "head": head,
-            "state": "passed",
-            "required_checks": ["broker-check"],
+            "state": "pending",
+            "required_checks": [],
         }))
+    }
+}
+
+/// Bounded NIP-98 event-ID replay cache (**S5**).
+#[derive(Default)]
+pub struct ReplayCache {
+    seen: Mutex<HashMap<String, i64>>,
+}
+
+impl ReplayCache {
+    pub fn check_and_record(&self, event_id: &str, valid_until: i64, now: i64) -> Result<()> {
+        let mut map = self.seen.lock().map_err(|_| "replay cache lock poisoned")?;
+        if map.len() >= MAX_REPLAY_CACHE_ENTRIES {
+            map.retain(|_, exp| *exp >= now);
+            if map.len() >= MAX_REPLAY_CACHE_ENTRIES {
+                return Err("replay cache full".into());
+            }
+        } else if map.len() > MAX_REPLAY_CACHE_ENTRIES / 2 {
+            map.retain(|_, exp| *exp >= now);
+        }
+        if map.contains_key(event_id) {
+            return Err("replayed NIP-98 event_id".into());
+        }
+        map.insert(event_id.to_owned(), valid_until);
+        Ok(())
     }
 }
 
 #[derive(Clone)]
 pub struct BrokerConfig {
     pub repository: String,
+    pub expected_project: Option<String>,
+    pub expected_audience: Option<String>,
     pub allowed_builder_pubkeys: BTreeSet<String>,
     pub allowed_review_fixer_pubkeys: BTreeSet<String>,
     pub allowed_reviewer_pubkeys: BTreeSet<String>,
+    /// All enrolled peer role pubkeys that must never match `issuer_pubkey_hex` (**S7**).
+    pub forbidden_issuer_pubkeys: BTreeSet<String>,
     /// Optional issuer key held ONLY by the orchestrator broker process so the
     /// reviewer never sees `issuer_secret_hex`.
     pub issuer_secret_hex: Option<String>,
@@ -306,6 +606,10 @@ pub struct PushPrBrokerState {
     pub config: BrokerConfig,
     pub git_backend: Arc<dyn BrokerGitBackend>,
     pub pr_backend: Arc<dyn BrokerPrBackend>,
+    pub branch_authorizer: Arc<dyn BranchOwnershipAuthorizer>,
+    pub pending_assignment_source: Option<Arc<dyn PendingAssignmentSource>>,
+    pub replay_cache: ReplayCache,
+    pub pr_owners: Mutex<BTreeMap<u32, (String, String)>>,
     pub base_url: String,
 }
 
@@ -334,20 +638,79 @@ struct BrokerWireAssignment {
     expires_at: i64,
 }
 
-fn sign_issuer_wire_assignment(
+fn validate_and_sign_issuer_wire_assignment(
+    state: &PushPrBrokerState,
     assignment_val: &Value,
     issuer_secret_hex: &str,
     caller_pubkey: &str,
+    now: i64,
 ) -> Result<(String, Value)> {
     let wire: BrokerWireAssignment = serde_json::from_value(assignment_val.clone())
         .map_err(|_| "assignment does not match wire format")?;
     if wire.actor != caller_pubkey {
         return Err("reviewer caller principal does not match assignment.actor".into());
     }
-    let issuer_pub = public_key(issuer_secret_hex)?;
-    if issuer_pub == caller_pubkey {
-        return Err("issuer principal must differ from reviewer principal".into());
+    if wire.binding.check != "pr_review" {
+        return Err("split issuer only signs 'pr_review' assignments".into());
     }
+    if let Some(ref proj) = state.config.expected_project
+        && wire.binding.project != *proj
+    {
+        return Err("assignment project does not match broker expected_project".into());
+    }
+    if let Some(ref aud) = state.config.expected_audience
+        && wire.audience != *aud
+    {
+        return Err("assignment audience does not match broker expected_audience".into());
+    }
+    if wire.issued_at > now + 60
+        || wire.expires_at <= now
+        || wire.expires_at > now + MAX_ASSIGNMENT_TTL_SECS
+        || wire.expires_at <= wire.issued_at
+        || wire.expires_at - wire.issued_at > MAX_ASSIGNMENT_TTL_SECS
+    {
+        return Err("assignment expiry is out of bounds".into());
+    }
+    let issuer_pub = public_key(issuer_secret_hex)?;
+    if issuer_pub == caller_pubkey
+        || state.config.allowed_builder_pubkeys.contains(&issuer_pub)
+        || state
+            .config
+            .allowed_review_fixer_pubkeys
+            .contains(&issuer_pub)
+        || state.config.allowed_reviewer_pubkeys.contains(&issuer_pub)
+        || state.config.forbidden_issuer_pubkeys.contains(&issuer_pub)
+    {
+        return Err(
+            "issuer principal must be disjoint from caller and all enrolled peer roles".into(),
+        );
+    }
+
+    // B5: Fetch authoritative pending assignment from Tix and verify exact match.
+    let Some(ref source) = state.pending_assignment_source else {
+        return Err("pending assignment source is not configured".into());
+    };
+    let fetched =
+        source.fetch_pending_assignment(&wire.binding.project, caller_pubkey, &wire.run)?;
+    let expected: BrokerWireAssignment = serde_json::from_value(fetched)
+        .map_err(|_| "pending assignment from Tix does not match wire format")?;
+    if expected.listener != wire.listener
+        || expected.actor != wire.actor
+        || expected.audience != wire.audience
+        || expected.generation != wire.generation
+        || expected.sequence != wire.sequence
+        || expected.run != wire.run
+        || expected.binding.project != wire.binding.project
+        || expected.binding.policy_sha256 != wire.binding.policy_sha256
+        || expected.binding.check != wire.binding.check
+        || expected.binding.platform != wire.binding.platform
+        || expected.binding.image != wire.binding.image
+        || expected.request_sha256 != wire.request_sha256
+        || wire.expires_at > expected.expires_at
+    {
+        return Err("assignment does not match authoritative pending assignment in Tix".into());
+    }
+
     let mut hash = Sha256::new();
     hash.update(b"tixology/agentd/ci-assignment/v1\0");
     hash.update(serde_json::to_vec(&wire)?);
@@ -357,8 +720,8 @@ fn sign_issuer_wire_assignment(
         grant_digest: Sha256::digest(wire.binding.project.as_bytes()).into(),
         envelope_digest: hash.finalize().into(),
     };
-    let signed = sign_request(issuer_secret_hex, req)
-        .map_err(|_| "failed to sign CI assignment")?;
+    let signed =
+        sign_request(issuer_secret_hex, req).map_err(|_| "failed to sign CI assignment")?;
     Ok((issuer_pub, serde_json::to_value(signed)?))
 }
 
@@ -373,19 +736,21 @@ fn now_unix_secs() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
-fn handle_request(
-    state: &PushPrBrokerState,
-    method: &str,
-    target: &str,
-    auth_header: Option<&str>,
-    body: &[u8],
+async fn handle_request_async(
+    state: Arc<PushPrBrokerState>,
+    method: String,
+    target: String,
+    auth_header: Option<String>,
+    body: Vec<u8>,
 ) -> (u16, Value) {
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let (path, query) = target.split_once('?').unwrap_or((target.as_str(), ""));
+    let path_owned = path.to_owned();
+    let query_owned = query.to_owned();
 
     // Explicitly forbid merges, tags, and releases regardless of caller.
-    if path.ends_with("/merge")
-        || path.starts_with("/v1/tags")
-        || path.starts_with("/v1/releases")
+    if path_owned.ends_with("/merge")
+        || path_owned.starts_with("/v1/tags")
+        || path_owned.starts_with("/v1/releases")
     {
         return (
             403,
@@ -398,17 +763,25 @@ fn handle_request(
     };
     let full_url = format!("{}{target}", state.base_url.trim_end_matches('/'));
     let now = now_unix_secs();
-    let caller = match verify_nip98(auth, &full_url, method, body, now) {
-        Ok(verified) => verified.principal,
+    let verified = match verify_nip98(&auth, &full_url, &method, &body, now) {
+        Ok(v) => v,
         Err(_) => return (401, json!({ "error": "invalid NIP-98 authorization" })),
     };
+    if let Err(err) =
+        state
+            .replay_cache
+            .check_and_record(&verified.event_id, verified.valid_until, now)
+    {
+        return (409, json!({ "error": err.to_string() }));
+    }
+    let caller = verified.principal;
 
-    match (method, path) {
+    match (method.as_str(), path_owned.as_str()) {
         ("POST", "/v1/push") => {
             if !is_push_pr_caller(&state.config, &caller) {
                 return (403, json!({ "error": "caller not authorized for push" }));
             }
-            let val: Value = match serde_json::from_slice(body) {
+            let val: Value = match serde_json::from_slice(&body) {
                 Ok(v) => v,
                 Err(_) => return (400, json!({ "error": "invalid JSON body" })),
             };
@@ -421,7 +794,22 @@ fn handle_request(
             let Some(branch) = val.get("branch").and_then(Value::as_str) else {
                 return (400, json!({ "error": "missing branch" }));
             };
-            if let Err(err) = validate_pushable_branch(branch) {
+            let ticket = match extract_branch_ticket(branch) {
+                Ok(t) => t,
+                Err(err) => return (403, json!({ "error": err.to_string() })),
+            };
+            if let Some(req_task_id) = val.get("task_id").and_then(Value::as_str)
+                && req_task_id != ticket
+            {
+                return (
+                    403,
+                    json!({ "error": "task_id does not match branch ticket segment" }),
+                );
+            }
+            if let Err(err) = state
+                .branch_authorizer
+                .authorize_branch(&caller, &ticket, branch)
+            {
                 return (403, json!({ "error": err.to_string() }));
             }
             let Some(old_head) = val.get("expected_old_head").and_then(Value::as_str) else {
@@ -443,53 +831,130 @@ fn handle_request(
             if sha256_hex(&bundle_bytes) != expected_sha {
                 return (400, json!({ "error": "bundle_sha256 mismatch" }));
             }
-            match state
-                .git_backend
-                .push_verified_bundle(repo, branch, old_head, head, &bundle_bytes)
+            let repo_s = repo.to_owned();
+            let branch_s = branch.to_owned();
+            let old_s = old_head.to_owned();
+            let head_s = head.to_owned();
+            let st = Arc::clone(&state);
+            // S6: Run git subprocesses off the async runtime with bounded timeout.
+            match timeout(
+                GIT_CMD_TIMEOUT + Duration::from_secs(5),
+                tokio::task::spawn_blocking(move || {
+                    st.git_backend.push_verified_bundle(
+                        &repo_s,
+                        &branch_s,
+                        &old_s,
+                        &head_s,
+                        &bundle_bytes,
+                    )
+                }),
+            )
+            .await
             {
-                Ok(res) => (200, serde_json::to_value(res).unwrap_or_default()),
-                Err(e) => (422, json!({ "error": e.to_string() })),
+                Ok(Ok(Ok(res))) => (200, serde_json::to_value(res).unwrap_or_default()),
+                Ok(Ok(Err(e))) => (422, json!({ "error": e.to_string() })),
+                Ok(Err(_)) => (500, json!({ "error": "push worker panicked" })),
+                Err(_) => (504, json!({ "error": "push timed out" })),
             }
         }
         ("POST", "/v1/pulls/upsert") => {
             if !is_push_pr_caller(&state.config, &caller) {
-                return (403, json!({ "error": "caller not authorized for PR upsert" }));
+                return (
+                    403,
+                    json!({ "error": "caller not authorized for PR upsert" }),
+                );
             }
-            let req: PrUpsertRequest = match serde_json::from_slice(body) {
+            let req: PrUpsertRequest = match serde_json::from_slice(&body) {
                 Ok(r) => r,
                 Err(_) => return (400, json!({ "error": "invalid PrUpsertRequest JSON" })),
             };
-            if !req.repository.eq_ignore_ascii_case(&state.config.repository) {
+            if !req
+                .repository
+                .eq_ignore_ascii_case(&state.config.repository)
+            {
                 return (403, json!({ "error": "repository not allowed by broker" }));
             }
-            if let Err(err) = validate_pushable_branch(&req.branch) {
+            let ticket = match extract_branch_ticket(&req.branch) {
+                Ok(t) => t,
+                Err(err) => return (403, json!({ "error": err.to_string() })),
+            };
+            if req.task_id != ticket {
+                return (
+                    403,
+                    json!({ "error": "PR task_id does not match branch ticket segment" }),
+                );
+            }
+            if let Err(err) =
+                state
+                    .branch_authorizer
+                    .authorize_branch(&caller, &ticket, &req.branch)
+            {
                 return (403, json!({ "error": err.to_string() }));
             }
-            match state.pr_backend.upsert_pr(&req) {
-                Ok(res) => (200, serde_json::to_value(res).unwrap_or_default()),
-                Err(e) => (422, json!({ "error": e.to_string() })),
+            // B2: Check existing pr_number ownership before mutating.
+            if let Some(num) = req.pr_number {
+                let owners = state.pr_owners.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some((owner_pk, owner_task)) = owners.get(&num)
+                    && (owner_pk != &caller || owner_task != &req.task_id)
+                {
+                    return (
+                        403,
+                        json!({ "error": "caller does not own requested pr_number" }),
+                    );
+                }
+            }
+            let st = Arc::clone(&state);
+            let task_id = req.task_id.clone();
+            match timeout(
+                GIT_CMD_TIMEOUT + Duration::from_secs(5),
+                tokio::task::spawn_blocking(move || st.pr_backend.upsert_pr(&req)),
+            )
+            .await
+            {
+                Ok(Ok(Ok(res))) => {
+                    let mut owners = state.pr_owners.lock().unwrap_or_else(|e| e.into_inner());
+                    owners
+                        .entry(res.pr_number)
+                        .or_insert_with(|| (caller, task_id));
+                    (200, serde_json::to_value(res).unwrap_or_default())
+                }
+                Ok(Ok(Err(e))) => (422, json!({ "error": e.to_string() })),
+                Ok(Err(_)) => (500, json!({ "error": "PR upsert worker panicked" })),
+                Err(_) => (504, json!({ "error": "PR upsert timed out" })),
             }
         }
         ("GET", p) if p.starts_with("/v1/pulls/") && p.ends_with("/ci") => {
             if !is_push_pr_caller(&state.config, &caller) {
-                return (403, json!({ "error": "caller not authorized for CI check read" }));
+                return (
+                    403,
+                    json!({ "error": "caller not authorized for CI check read" }),
+                );
             }
-            let num_str = p
-                .trim_start_matches("/v1/pulls/")
-                .trim_end_matches("/ci");
+            let num_str = p.trim_start_matches("/v1/pulls/").trim_end_matches("/ci");
             let Ok(pr_number) = num_str.parse::<u32>() else {
                 return (400, json!({ "error": "invalid pr_number" }));
             };
-            let head = query
+            let head = query_owned
                 .split('&')
                 .find_map(|kv| kv.strip_prefix("head="))
-                .unwrap_or("");
-            if !lower_hex(head, 40) {
+                .unwrap_or("")
+                .to_owned();
+            if !lower_hex(&head, 40) {
                 return (400, json!({ "error": "invalid head SHA query parameter" }));
             }
-            match state.pr_backend.check_required_ci(pr_number, head) {
-                Ok(val) => (200, val),
-                Err(e) => (422, json!({ "error": e.to_string() })),
+            let st = Arc::clone(&state);
+            match timeout(
+                GIT_CMD_TIMEOUT + Duration::from_secs(5),
+                tokio::task::spawn_blocking(move || {
+                    st.pr_backend.check_required_ci(pr_number, &head)
+                }),
+            )
+            .await
+            {
+                Ok(Ok(Ok(val))) => (200, val),
+                Ok(Ok(Err(e))) => (422, json!({ "error": e.to_string() })),
+                Ok(Err(_)) => (500, json!({ "error": "CI status worker panicked" })),
+                Err(_) => (504, json!({ "error": "CI status lookup timed out" })),
             }
         }
         ("GET", "/v1/ci/issuer-principal") => {
@@ -505,25 +970,52 @@ fn handle_request(
             if !state.config.allowed_reviewer_pubkeys.contains(&caller) {
                 return (403, json!({ "error": "caller not authorized as reviewer" }));
             }
-            let Some(ref issuer_secret) = state.config.issuer_secret_hex else {
-                return (503, json!({ "error": "split CI issuer signing key not configured" }));
+            let Some(issuer_secret) = state.config.issuer_secret_hex.clone() else {
+                return (
+                    503,
+                    json!({ "error": "split CI issuer signing key not configured" }),
+                );
             };
-            let val: Value = match serde_json::from_slice(body) {
+            let val: Value = match serde_json::from_slice(&body) {
                 Ok(v) => v,
                 Err(_) => return (400, json!({ "error": "invalid JSON body" })),
             };
-            let Some(assignment) = val.get("assignment") else {
+            let Some(assignment) = val.get("assignment").cloned() else {
                 return (400, json!({ "error": "missing assignment field" }));
             };
-            match sign_issuer_wire_assignment(assignment, issuer_secret, &caller) {
-                Ok((issuer_principal, issuer_signed)) => (
+            let st = Arc::clone(&state);
+            match timeout(
+                GIT_CMD_TIMEOUT + Duration::from_secs(5),
+                tokio::task::spawn_blocking(move || {
+                    validate_and_sign_issuer_wire_assignment(
+                        &st,
+                        &assignment,
+                        &issuer_secret,
+                        &caller,
+                        now,
+                    )
+                }),
+            )
+            .await
+            {
+                Ok(Ok(Ok((issuer_principal, issuer_signed)))) => (
                     200,
                     json!({
                         "issuer_principal": issuer_principal,
                         "issuer": issuer_signed,
                     }),
                 ),
-                Err(e) => (403, json!({ "error": e.to_string() })),
+                Ok(Ok(Err(e))) => {
+                    let msg = e.to_string();
+                    let status = if msg.contains("not configured") {
+                        503
+                    } else {
+                        403
+                    };
+                    (status, json!({ "error": msg }))
+                }
+                Ok(Err(_)) => (500, json!({ "error": "issuer worker panicked" })),
+                Err(_) => (504, json!({ "error": "issuer verification timed out" })),
             }
         }
         _ => (404, json!({ "error": "unknown broker route" })),
@@ -534,19 +1026,25 @@ async fn serve_conn(mut stream: TcpStream, state: Arc<PushPrBrokerState>) {
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let header_end = loop {
-        match stream.read(&mut chunk).await {
-            Ok(0) => return,
-            Ok(n) => {
+        let read_res = timeout(SOCKET_IO_TIMEOUT, stream.read(&mut chunk)).await;
+        match read_res {
+            Ok(Ok(0)) => return,
+            Ok(Ok(n)) => {
                 buf.extend_from_slice(&chunk[..n]);
                 if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
                     break pos;
                 }
                 if buf.len() > MAX_HEADER_BYTES {
-                    let _ = write_http_response(&mut stream, 431, &json!({ "error": "headers too large" })).await;
+                    let _ = write_http_response(
+                        &mut stream,
+                        431,
+                        &json!({ "error": "headers too large" }),
+                    )
+                    .await;
                     return;
                 }
             }
-            Err(_) => return,
+            Ok(Err(_)) | Err(_) => return,
         }
     };
     let head_str = match std::str::from_utf8(&buf[..header_end]) {
@@ -561,7 +1059,12 @@ async fn serve_conn(mut stream: TcpStream, state: Arc<PushPrBrokerState>) {
     let (Some(method), Some(target), Some(_version)) =
         (req_parts.next(), req_parts.next(), req_parts.next())
     else {
-        let _ = write_http_response(&mut stream, 400, &json!({ "error": "malformed request line" })).await;
+        let _ = write_http_response(
+            &mut stream,
+            400,
+            &json!({ "error": "malformed request line" }),
+        )
+        .await;
         return;
     };
     let mut content_length: usize = 0;
@@ -574,7 +1077,12 @@ async fn serve_conn(mut stream: TcpStream, state: Arc<PushPrBrokerState>) {
                 content_length = match val_t.parse::<usize>() {
                     Ok(len) if len <= MAX_BROKER_BODY_BYTES => len,
                     _ => {
-                        let _ = write_http_response(&mut stream, 413, &json!({ "error": "payload too large" })).await;
+                        let _ = write_http_response(
+                            &mut stream,
+                            413,
+                            &json!({ "error": "payload too large" }),
+                        )
+                        .await;
                         return;
                     }
                 };
@@ -583,33 +1091,74 @@ async fn serve_conn(mut stream: TcpStream, state: Arc<PushPrBrokerState>) {
             }
         }
     }
+
+    // S6: Require Authorization header BEFORE buffering body bytes, and cap
+    // non-push request bodies to 64 KiB.
+    let path_only = target.split_once('?').map_or(target, |(p, _)| p);
+    if auth_header.is_none()
+        || auth_header
+            .as_deref()
+            .is_some_and(|a| !a.starts_with("Nostr "))
+    {
+        let _ = write_http_response(
+            &mut stream,
+            401,
+            &json!({ "error": "missing or invalid NIP-98 authorization scheme" }),
+        )
+        .await;
+        return;
+    }
+    if path_only != "/v1/push" && content_length > MAX_UNAUTH_OR_NON_PUSH_BODY_BYTES {
+        let _ = write_http_response(
+            &mut stream,
+            413,
+            &json!({ "error": "payload exceeds 64 KiB limit for non-push route" }),
+        )
+        .await;
+        return;
+    }
+
     let body_start = header_end + 4;
     let mut body = buf[body_start..].to_vec();
     while body.len() < content_length {
         let to_read = (content_length - body.len()).min(chunk.len());
-        match stream.read(&mut chunk[..to_read]).await {
-            Ok(0) => return,
-            Ok(n) => body.extend_from_slice(&chunk[..n]),
-            Err(_) => return,
+        match timeout(SOCKET_IO_TIMEOUT, stream.read(&mut chunk[..to_read])).await {
+            Ok(Ok(0)) => return,
+            Ok(Ok(n)) => body.extend_from_slice(&chunk[..n]),
+            Ok(Err(_)) | Err(_) => return,
         }
     }
     body.truncate(content_length);
 
-    let (status, resp) = handle_request(&state, method, target, auth_header.as_deref(), &body);
+    let (status, resp) = handle_request_async(
+        state,
+        method.to_owned(),
+        target.to_owned(),
+        auth_header,
+        body,
+    )
+    .await;
     let _ = write_http_response(&mut stream, status, &resp).await;
 }
 
-async fn write_http_response(stream: &mut TcpStream, status: u16, body: &Value) -> std::io::Result<()> {
+async fn write_http_response(
+    stream: &mut TcpStream,
+    status: u16,
+    body: &Value,
+) -> std::io::Result<()> {
     let reason = match status {
         200 => "OK",
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        409 => "Conflict",
         413 => "Payload Too Large",
         422 => "Unprocessable Entity",
         431 => "Request Header Fields Too Large",
+        500 => "Internal Server Error",
         503 => "Service Unavailable",
+        504 => "Gateway Timeout",
         _ => "Error",
     };
     let encoded = serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec());
@@ -617,9 +1166,18 @@ async fn write_http_response(stream: &mut TcpStream, status: u16, body: &Value) 
         "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         encoded.len()
     );
-    stream.write_all(header.as_bytes()).await?;
-    stream.write_all(&encoded).await?;
-    stream.flush().await
+    let write_fut = async {
+        stream.write_all(header.as_bytes()).await?;
+        stream.write_all(&encoded).await?;
+        stream.flush().await
+    };
+    match timeout(SOCKET_IO_TIMEOUT, write_fut).await {
+        Ok(res) => res,
+        Err(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "response write timed out",
+        )),
+    }
 }
 
 pub async fn serve_http(
@@ -627,12 +1185,18 @@ pub async fn serve_http(
     state: Arc<PushPrBrokerState>,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<()> {
+    let semaphore = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
     loop {
         tokio::select! {
             res = listener.accept() => {
                 let (stream, _) = res?;
+                let Ok(permit) = Arc::clone(&semaphore).try_acquire_owned() else {
+                    drop(stream);
+                    continue;
+                };
                 let st = Arc::clone(&state);
                 tokio::spawn(async move {
+                    let _permit = permit;
                     serve_conn(stream, st).await;
                 });
             }
@@ -688,23 +1252,198 @@ pub fn expected_github_rulesets(
     ]
 }
 
+/// Parse a real GitHub REST API ruleset detail JSON object
+/// (`GET /repos/{owner}/{repo}/rulesets/{ruleset_id}`) into `GithubRulesetSpec` (**B11**).
+pub fn parse_github_api_ruleset(raw: &Value, default_branch: &str) -> Result<GithubRulesetSpec> {
+    let name = raw
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or("GitHub ruleset missing name")?
+        .to_owned();
+    let target = raw
+        .get("target")
+        .and_then(Value::as_str)
+        .ok_or("GitHub ruleset missing target")?
+        .to_owned();
+    let enforcement = raw
+        .get("enforcement")
+        .and_then(Value::as_str)
+        .ok_or("GitHub ruleset missing enforcement")?
+        .to_owned();
+    let mut include_refs = Vec::new();
+    if let Some(arr) = raw
+        .pointer("/conditions/ref_name/include")
+        .and_then(Value::as_array)
+    {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                if s == "~DEFAULT_BRANCH" {
+                    include_refs.push(format!("refs/heads/{default_branch}"));
+                } else {
+                    include_refs.push(s.to_owned());
+                }
+            }
+        }
+    }
+    let mut bypass_actor_ids = Vec::new();
+    if let Some(arr) = raw.get("bypass_actors").and_then(Value::as_array) {
+        for actor in arr {
+            if let Some(id) = actor.get("actor_id").and_then(Value::as_u64) {
+                bypass_actor_ids.push(id);
+            }
+        }
+    }
+    bypass_actor_ids.sort_unstable();
+    let mut require_pull_request = false;
+    let mut block_force_pushes = false;
+    let mut block_deletions = false;
+    if let Some(rules) = raw.get("rules").and_then(Value::as_array) {
+        for rule in rules {
+            match rule.get("type").and_then(Value::as_str) {
+                Some("pull_request") => require_pull_request = true,
+                Some("non_fast_forward") => block_force_pushes = true,
+                Some("deletion") => block_deletions = true,
+                _ => {}
+            }
+        }
+    }
+    Ok(GithubRulesetSpec {
+        name,
+        target,
+        include_refs,
+        enforcement,
+        bypass_actor_ids,
+        require_pull_request,
+        block_force_pushes,
+        block_deletions,
+    })
+}
+
+/// Convert a `GithubRulesetSpec` into a GitHub REST API creation payload for
+/// operator-gated `apply-rulesets --confirm-apply` (**B11**).
+pub fn ruleset_to_github_api_payload(spec: &GithubRulesetSpec) -> Value {
+    let mut rules = Vec::new();
+    if spec.block_deletions {
+        rules.push(json!({ "type": "deletion" }));
+    }
+    if spec.block_force_pushes {
+        rules.push(json!({ "type": "non_fast_forward" }));
+    }
+    if spec.require_pull_request {
+        rules.push(json!({
+            "type": "pull_request",
+            "parameters": {
+                "required_approving_review_count": 1,
+                "dismiss_stale_reviews_on_push": true,
+                "require_code_owner_review": false,
+                "require_last_push_approval": false,
+                "required_review_thread_resolution": false
+            }
+        }));
+    }
+    let bypass_actors: Vec<Value> = spec
+        .bypass_actor_ids
+        .iter()
+        .map(|id| {
+            json!({
+                "actor_id": id,
+                "actor_type": "Integration",
+                "bypass_mode": "always"
+            })
+        })
+        .collect();
+    json!({
+        "name": spec.name,
+        "target": spec.target,
+        "enforcement": spec.enforcement,
+        "conditions": {
+            "ref_name": {
+                "include": spec.include_refs,
+                "exclude": []
+            }
+        },
+        "bypass_actors": bypass_actors,
+        "rules": rules,
+    })
+}
+
 pub fn verify_github_ruleset_policy(
     observed: &[GithubRulesetSpec],
     expected: &[GithubRulesetSpec],
 ) -> Result<()> {
     for exp in expected {
+        let mut exp_actors = exp.bypass_actor_ids.clone();
+        exp_actors.sort_unstable();
         let matched = observed.iter().find(|obs| {
+            let mut obs_actors = obs.bypass_actor_ids.clone();
+            obs_actors.sort_unstable();
             obs.target == exp.target
                 && obs.enforcement == "active"
                 && obs.include_refs == exp.include_refs
                 && obs.block_force_pushes == exp.block_force_pushes
                 && obs.block_deletions == exp.block_deletions
                 && obs.require_pull_request == exp.require_pull_request
-                && obs.bypass_actor_ids == exp.bypass_actor_ids
+                && obs_actors == exp_actors
         });
         if matched.is_none() {
             return Err(format!("missing or mismatched GitHub ruleset '{}'", exp.name).into());
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_strict_branch_allowlist_and_case_insensitivity() {
+        assert!(validate_pushable_branch("work/t-1").is_ok());
+        assert!(validate_pushable_branch("work/t-1/sub").is_ok());
+        assert!(validate_pushable_branch("rf/t-1").is_ok());
+        assert!(validate_pushable_branch("Main").is_err());
+        assert!(validate_pushable_branch("MAIN").is_err());
+        assert!(validate_pushable_branch("refs/heads/Main").is_err());
+        assert!(validate_pushable_branch("release/1.0").is_err());
+        assert!(validate_pushable_branch("Release/1.0").is_err());
+        assert!(validate_pushable_branch("feat/random").is_err());
+        assert!(validate_pushable_branch("work/").is_err());
+        assert!(validate_pushable_branch("rf/").is_err());
+        assert!(validate_pushable_branch("v1.2.3").is_err());
+        assert!(validate_pushable_branch("V1.2.3").is_err());
+        assert!(validate_pushable_branch("refs/tags/v1.0.0").is_err());
+    }
+
+    #[test]
+    fn parses_real_github_ruleset_schema_and_fails_on_missing_tag_rule() {
+        let main_api = json!({
+            "name": "main-protect",
+            "target": "branch",
+            "enforcement": "active",
+            "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+            "bypass_actors": [{ "actor_id": 101, "actor_type": "Integration" }],
+            "rules": [
+                { "type": "pull_request" },
+                { "type": "non_fast_forward" },
+                { "type": "deletion" }
+            ]
+        });
+        let tag_api = json!({
+            "name": "v-tags",
+            "target": "tag",
+            "enforcement": "active",
+            "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
+            "bypass_actors": [{ "actor_id": 202, "actor_type": "Integration" }],
+            "rules": [
+                { "type": "non_fast_forward" },
+                { "type": "deletion" }
+            ]
+        });
+        let parsed_main = parse_github_api_ruleset(&main_api, "main").unwrap();
+        let parsed_tag = parse_github_api_ruleset(&tag_api, "main").unwrap();
+        let expected = expected_github_rulesets("epiphytic/tixology", 101, 202);
+        verify_github_ruleset_policy(&[parsed_main.clone(), parsed_tag], &expected).unwrap();
+        // Missing v* tag ruleset must fail closed.
+        assert!(verify_github_ruleset_policy(&[parsed_main], &expected).is_err());
+    }
 }

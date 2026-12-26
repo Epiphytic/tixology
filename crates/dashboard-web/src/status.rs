@@ -385,14 +385,88 @@ pub fn parse_deep_link(fragment: &str) -> String {
     }
 }
 
-const FLEET_SECRET_MARKERS: [&str; 6] = [
-    "nsec1",
-    "ghp_",
-    "github_pat_",
-    "sk-",
-    "bearer ",
-    "-----begin ",
-];
+fn is_fleet_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+
+fn fleet_has_token_prefix(haystack: &str, prefix: &str, min_tail: usize) -> bool {
+    let bytes = haystack.as_bytes();
+    let plen = prefix.len();
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(prefix) {
+        let idx = start + rel;
+        let left_ok = idx == 0 || !is_fleet_ident_byte(bytes[idx - 1]);
+        if left_ok {
+            let count = bytes[idx + plen..]
+                .iter()
+                .take_while(|b| is_fleet_ident_byte(**b))
+                .count();
+            if count >= min_tail {
+                return true;
+            }
+        }
+        start = idx + plen;
+    }
+    false
+}
+
+fn fleet_has_aws_key_id(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    for prefix in ["AKIA", "ASIA"] {
+        let mut start = 0;
+        while let Some(rel) = text[start..].find(prefix) {
+            let idx = start + rel;
+            let left_ok = idx == 0 || !is_fleet_ident_byte(bytes[idx - 1]);
+            let end = idx + 20;
+            if left_ok && end <= bytes.len() {
+                let tail = &bytes[idx + 4..end];
+                let right_ok = end == bytes.len() || !is_fleet_ident_byte(bytes[end]);
+                if right_ok
+                    && tail
+                        .iter()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                {
+                    return true;
+                }
+            }
+            start = idx + 4;
+        }
+    }
+    false
+}
+
+fn fleet_has_bare_64_hex(lower: &str) -> bool {
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_hexdigit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_hexdigit() {
+                i += 1;
+            }
+            let left_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+            let right_ok = i == bytes.len() || !bytes[i].is_ascii_alphanumeric();
+            if left_ok && right_ok && i - start == 64 {
+                return true;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+fn fleet_has_labeled_hex(lower: &str) -> bool {
+    for label in ["secret=", "secret:", "token=", "token:", "key=", "key:"] {
+        if let Some(pos) = lower.find(label) {
+            let after = lower[pos + label.len()..].trim_start();
+            if after.bytes().take_while(|b| b.is_ascii_hexdigit()).count() >= 32 {
+                return true;
+            }
+        }
+    }
+    false
+}
 
 fn sanitize_fleet_str(value: &Value, max_chars: usize) -> Value {
     let Some(raw) = value.as_str() else {
@@ -403,7 +477,19 @@ fn sanitize_fleet_str(value: &Value, max_chars: usize) -> Value {
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let lower = cleaned.to_ascii_lowercase();
-    if FLEET_SECRET_MARKERS.iter().any(|m| lower.contains(m)) {
+    let secret = lower.contains("-----begin ")
+        || lower.contains("bearer ")
+        || cleaned.contains("/Users/")
+        || cleaned.contains("/home/")
+        || fleet_has_token_prefix(&lower, "nsec1", 4)
+        || fleet_has_token_prefix(&lower, "sk-", 16)
+        || ["ghp_", "gho_", "ghs_", "ghr_", "ghu_", "github_pat_"]
+            .iter()
+            .any(|p| fleet_has_token_prefix(&lower, p, 4))
+        || fleet_has_aws_key_id(&cleaned)
+        || fleet_has_bare_64_hex(&lower)
+        || fleet_has_labeled_hex(&lower);
+    if secret {
         return json!("[REDACTED]");
     }
     json!(cleaned.chars().take(max_chars).collect::<String>())
@@ -896,6 +982,39 @@ mod tests {
         assert_eq!(slots[1]["task_deep_link"], "#view=task&id=task-123");
         assert_eq!(slots[1]["quarantine_reason"], "[REDACTED]");
         assert_eq!(proj["fallback_events"][0]["detail"], "[REDACTED]");
+        assert_eq!(sanitize_fleet_str(&json!("task-1"), 64), json!("task-1"));
+        assert_eq!(
+            sanitize_fleet_str(&json!("disk-full"), 64),
+            json!("disk-full")
+        );
+        assert_eq!(
+            sanitize_fleet_str(&json!("ghs_1234567890abcdef"), 64),
+            json!("[REDACTED]")
+        );
+        assert_eq!(
+            sanitize_fleet_str(&json!("gho_1234567890abcdef"), 64),
+            json!("[REDACTED]")
+        );
+        assert_eq!(
+            sanitize_fleet_str(&json!("AKIAIOSFODNN7EXAMPLE"), 64),
+            json!("[REDACTED]")
+        );
+        assert_eq!(
+            sanitize_fleet_str(&json!("sk-proj-1234567890abcdef"), 64),
+            json!("[REDACTED]")
+        );
+        assert_eq!(
+            sanitize_fleet_str(&json!("0123456789abcdef".repeat(4)), 128),
+            json!("[REDACTED]")
+        );
+        assert_eq!(
+            sanitize_fleet_str(&json!("/Users/alice/secret"), 64),
+            json!("[REDACTED]")
+        );
+        assert_eq!(
+            sanitize_fleet_str(&json!("/home/bob/state"), 64),
+            json!("[REDACTED]")
+        );
         assert!(project_fleet_status(&" ".repeat(MAX_INPUT_BYTES + 1)).is_err());
     }
 }

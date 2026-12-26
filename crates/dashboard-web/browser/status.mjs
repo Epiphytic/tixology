@@ -229,6 +229,9 @@ export function statusBoard(root, handlers) {
             renderGroups("In Process", board.in_process_groups ?? [], callbacks),
             renderGroups("Queued", board.queued_groups ?? [], callbacks),
         );
+        if (board.fleet) {
+            children.push(renderFleetStatus(board.fleet, { openTask: callbacks.openTask }));
+        }
         if (board.has_more) {
             children.push(el("p", `Showing a subset of ${board.total ?? ""} open tasks.`, "status-empty"));
         }
