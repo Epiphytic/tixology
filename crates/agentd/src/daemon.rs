@@ -613,16 +613,30 @@ pub async fn run(root: &Root) -> Result<()> {
                                             let now = crate::lifecycle::now().unwrap_or(0) / 1000;
                                             let input =
                                                 crate::agent_doctor::DoctorDiagnosisInput::default();
-                                            if let Ok((result, full_report)) =
+                                            // V5-N1: Never hold the doctor ledger lock while
+                                            // scanning worktrees so 35+ worktrees cannot stall
+                                            // concurrent ticks past the lock wait timeout.
+                                            if let Ok((_result, _fast_report)) =
                                                 crate::agent_doctor::run_doctor_tick_returning_full(
-                                                    &root_path, input, now, true, true,
+                                                    &root_path, input, now, true, false,
                                                 )
                                             {
-                                                let _ = result;
+                                                let (full_props, full_wt_report) =
+                                                    crate::agent_doctor::collect_full_proposals_with_worktrees(
+                                                        &root_path, now, true, false, None,
+                                                    );
+                                                if !full_wt_report.healthy
+                                                    && let Ok(mut ledger) =
+                                                        crate::agent_doctor::AgentDoctorLedger::open(
+                                                            &root_path.join("doctor"),
+                                                        )
+                                                {
+                                                    let _ = ledger.record_diagnosis(&full_wt_report, now);
+                                                }
                                                 let _ = crate::agent_doctor::maybe_execute_configured_filing_for_proposals(
                                                     &root_path,
-                                                    full_report.observed_at,
-                                                    &full_report.bug_proposals,
+                                                    full_wt_report.observed_at,
+                                                    &full_props,
                                                     "stuck",
                                                 );
                                             }

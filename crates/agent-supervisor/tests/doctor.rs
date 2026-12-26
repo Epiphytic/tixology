@@ -829,6 +829,10 @@ fn round4_redaction_variants_and_signature_normalizer() {
             r#"{\\"password\\": \\"doublyEscapedPw99\\"}"#,
             "doublyEscapedPw99",
         ),
+        (
+            r#"{\\\\\\\"password\\\\\\\": \\\\\\\"tripleEscapedPw99\\\\\\\"}"#,
+            "tripleEscapedPw99",
+        ),
         (r#"{\"password\": \"pw\\\"withQuote99\"}"#, "withQuote99"),
         (
             "postgres://alice:pw]bracket@db.internal:5432/app",

@@ -397,7 +397,7 @@ fn is_sensitive_key_name(raw_key: &[u8]) -> bool {
 /// Count consecutive backslashes immediately before a `"` at `pos + bs_count`.
 fn match_json_quote(bytes: &[u8], pos: usize) -> Option<usize> {
     let mut bs = 0usize;
-    while pos + bs < bytes.len() && bytes[pos + bs] == b'\\' && bs < 4 {
+    while pos + bs < bytes.len() && bytes[pos + bs] == b'\\' {
         bs += 1;
     }
     if pos + bs < bytes.len() && bytes[pos + bs] == b'"' {

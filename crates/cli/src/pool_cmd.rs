@@ -3109,7 +3109,23 @@ fn read_private_proposals_file(
             ));
         }
         prop.title = tixology_agentd::agent_doctor::redact_text(&prop.title, 256);
-        prop.description = tixology_agentd::agent_doctor::redact_text(&prop.description, 4096);
+        // V5-B1: Redact description line-by-line so newlines are preserved and
+        // the validated `Error signature: <64hex>` line matches direct filing
+        // byte-for-byte while still redacting any secrets on every other line.
+        let sig_line = format!("Error signature: {}", prop.error_signature);
+        prop.description = prop
+            .description
+            .lines()
+            .take(64)
+            .map(|l| {
+                if l == sig_line {
+                    l.to_owned()
+                } else {
+                    tixology_agentd::agent_doctor::redact_text(l, 1024)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         prop.evidence_note = tixology_agentd::agent_doctor::redact_text(&prop.evidence_note, 1024);
         prop.component = tixology_agentd::agent_doctor::sanitize_structured_id(&prop.component, 64);
         prop.task_ids = prop

@@ -1067,6 +1067,98 @@ fn round3_missing_explicit_config_proposals_file_and_conflict_recovery() {
         assert!(sent.contains("[REDACTED]"));
     }
 
+    // V5-B1: Body sent via `--proposals-file` MUST be byte-for-byte identical
+    // to direct `tix pool doctor tick` (preserving newlines and `Error signature: <64hex>`).
+    let stub_direct = StubServer::start(None, "suggest", 201, None, 3);
+    let direct_out = Command::new(tix_bin())
+        .args(["pool", "doctor", "tick", "--state-dir"])
+        .arg(dir.path().join("v5-direct-state"))
+        .args(["--input"])
+        .arg(&bug_input)
+        .args(["--config"])
+        .arg(&enabled_cfg)
+        .args([
+            "--no-overlay",
+            "--origin",
+            &stub_direct.origin,
+            "--project",
+            "tixology",
+            "--doctor-key-file",
+        ])
+        .arg(&key_path)
+        .args([
+            "--parent-task",
+            "investigations-root",
+            "--allow-loopback-http",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        direct_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&direct_out.stderr)
+    );
+    let direct_json: Value = serde_json::from_slice(&direct_out.stdout).unwrap();
+    let v5_props_path = dir.path().join("v5-props.json");
+    write_private_file(
+        &v5_props_path,
+        &serde_json::to_string(&direct_json["report"]["bug_proposals"]).unwrap(),
+    );
+    let stub_pf = StubServer::start(None, "suggest", 201, None, 3);
+    let via_pf_out = Command::new(tix_bin())
+        .args(["pool", "doctor", "tick", "--state-dir"])
+        .arg(dir.path().join("v5-pf-state"))
+        .args(["--input"])
+        .arg(&empty_in)
+        .args(["--proposals-file"])
+        .arg(&v5_props_path)
+        .args(["--skip-due-check", "--config"])
+        .arg(&enabled_cfg)
+        .args([
+            "--no-overlay",
+            "--origin",
+            &stub_pf.origin,
+            "--project",
+            "tixology",
+            "--doctor-key-file",
+        ])
+        .arg(&key_path)
+        .args([
+            "--parent-task",
+            "investigations-root",
+            "--allow-loopback-http",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        via_pf_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&via_pf_out.stderr)
+    );
+    let direct_desc = stub_direct.calls.lock().unwrap()[2].1["description"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let pf_desc = stub_pf.calls.lock().unwrap()[2].1["description"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let expected_sig = direct_json["report"]["bug_proposals"][0]["error_signature"]
+        .as_str()
+        .unwrap();
+    assert!(
+        pf_desc.contains(&format!("Error signature: {expected_sig}")),
+        "V5-B1 lost error signature in --proposals-file description: {pf_desc}"
+    );
+    assert!(
+        pf_desc.contains('\n'),
+        "V5-B1 collapsed newlines: {pf_desc}"
+    );
+    assert_eq!(
+        pf_desc, direct_desc,
+        "V5-B1 --proposals-file body diverged from direct filing body"
+    );
+
     // V3-S3: HTTP 404 on prior proposal_id clears stale pointer and re-evaluates cleanly!
     let stale404_state = dir.path().join("stale404-state");
     let stub_404_first = StubServer::start(None, "suggest", 201, None, 3);

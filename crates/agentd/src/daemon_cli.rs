@@ -262,6 +262,16 @@ fn execute(cli: Cli) -> Result<()> {
                     &mut out["doctor"]["report"],
                     &full_wt_report,
                 );
+                // V5-S1: Persist merged unhealthy/orphan diagnosis into the
+                // ledger so `last_healthy`, run summary, and dashboard status
+                // match the printed report and filed proposals.
+                if !full_wt_report.healthy
+                    && let Ok(mut ledger) =
+                        crate::agent_doctor::AgentDoctorLedger::open(&root.path().join("doctor"))
+                {
+                    let _ = ledger.record_diagnosis(&full_wt_report, now);
+                    out["doctor"]["status"] = ledger.sanitized_status(now);
+                }
                 full_proposals = Some(collected_props);
             }
 

@@ -2082,6 +2082,26 @@ managed_permissions = ["observe", "transcript", "screen"]
                 .any(|f| f["code"] == "orphaned_worktree_clean"),
             "V4-B2 missing orphaned_worktree_clean: {wt_val}"
         );
+        // V5-S1: Persisted ledger, summary, total_proposals_count, and
+        // harness_bug_count must all reflect the orphan finding accurately!
+        assert_eq!(
+            wt_val["doctor"]["status"]["last_healthy"], false,
+            "V5-S1 orphan-only tick saved last_healthy=true: {wt_val}"
+        );
+        assert!(
+            wt_val["doctor"]["report"]["summary"]
+                .as_str()
+                .unwrap_or("")
+                .starts_with("unhealthy:"),
+            "V5-S1 stale healthy summary on orphan-only tick: {wt_val}"
+        );
+        assert_eq!(wt_val["doctor"]["report"]["total_proposals_count"], 1);
+        assert_eq!(wt_val["doctor"]["report"]["harness_bug_count"], 1);
+        let saved_ledger = AgentDoctorLedger::open(&root.join("doctor")).unwrap();
+        assert_eq!(
+            saved_ledger.sanitized_status(now_secs())["last_healthy"],
+            false
+        );
 
         assert!(
             big_out.status.success(),

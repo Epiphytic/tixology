@@ -1972,9 +1972,13 @@ pub fn merge_worktree_findings_into_report(
         .filter_map(|v| v["error_signature"].as_str().map(str::to_owned))
         .collect();
     let mut added_count = 0usize;
+    let mut added_bugs = 0usize;
     for f in &wt_report.findings {
         if seen.insert(f.error_signature.clone()) {
             added_count += 1;
+            if f.classification.is_harness_bug() {
+                added_bugs += 1;
+            }
             if merged_findings.len() < MAX_IPC_FINDINGS
                 && let Ok(v) = serde_json::to_value(f)
             {
@@ -1995,12 +1999,40 @@ pub fn merge_worktree_findings_into_report(
         .get("harness_bug_count")
         .and_then(Value::as_u64)
         .unwrap_or(0) as usize;
-    let added_bugs = wt_report
-        .findings
+    let total_bugs = prev_bugs + added_bugs;
+    obj.insert("harness_bug_count".into(), json!(total_bugs));
+    let mut merged_props = obj
+        .get("bug_proposals")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut seen_props: BTreeSet<String> = merged_props
         .iter()
-        .filter(|f| f.classification.is_harness_bug())
-        .count();
-    obj.insert("harness_bug_count".into(), json!(prev_bugs + added_bugs));
+        .filter_map(|v| v["error_signature"].as_str().map(str::to_owned))
+        .collect();
+    let mut added_props = 0usize;
+    for p in &wt_report.bug_proposals {
+        if seen_props.insert(p.error_signature.clone()) {
+            added_props += 1;
+            if merged_props.len() < MAX_IPC_PROPOSALS
+                && let Ok(v) = serde_json::to_value(p)
+            {
+                merged_props.push(v);
+            }
+        }
+    }
+    let prev_props = obj
+        .get("total_proposals_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize;
+    obj.insert("bug_proposals".into(), Value::Array(merged_props));
+    obj.insert(
+        "total_proposals_count".into(),
+        json!(prev_props + added_props),
+    );
+    if added_count > 0 {
+        obj.insert("summary".into(), json!(wt_report.summary));
+    }
 }
 
 /// When `<root>/doctor-config.json` explicitly enables Agent Doctor filing or
