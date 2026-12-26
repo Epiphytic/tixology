@@ -36,6 +36,20 @@ const ONTOLOGY_DRIFT_THEOREMS: &[&str] = &[
     "schemaParityMismatchFailsGate",
     "stricterPolicyMonotone",
 ];
+const FLEET_SEPARATION: &[u8] = include_bytes!("../lean/FleetSeparation.lean");
+const FLEET_SEPARATION_PROOF: &[u8] = include_bytes!("../lean/FleetSeparationProof.lean");
+const FLEET_SEPARATION_THEOREMS: &[&str] = &[
+    "disjointSignersImpliesThreePartySeparation",
+    "noSelfApproval",
+    "noSelfCloseoutByOwner",
+    "noSelfCloseoutByReviewer",
+    "headChangeBlocksCloseout",
+    "invalidateAcceptancePreservesTaskOpenAndRoutesToReviewFix",
+    "reviewFixCannotSelfApproveOrCloseout",
+    "releaseAgentEnforcesAllowlistAndNoProdDeploy",
+    "agentDoctorCannotMutateDelivery",
+    "externalCauseOrHumanHoldSuppressesBugFiling",
+];
 const ONTOLOGY_DRIFT_CERT_THEOREMS: &[&str] =
     &["repositorySnapshotVerified", "repositoryDiagnosticsEmpty"];
 const TOOLCHAIN: &str = include_str!("../lean/lean-toolchain");
@@ -240,6 +254,57 @@ pub fn verify_agent_knowledge(lean: &Path) -> io::Result<()> {
         ));
     }
     println!("Agent knowledge proofs and {count} shared vectors verified.");
+    Ok(())
+}
+
+pub fn verify_fleet_separation(lean: &Path) -> io::Result<()> {
+    let toolchain = Toolchain::open(lean)?;
+    let identity = toolchain.identity()?;
+    let dir = PrivateDirectory::create()?;
+    let cwd = &dir.0;
+    toolchain.check_version(cwd)?;
+    let cases = crate::fleet_separation::render();
+    let case_names: Vec<_> = (1..=cases.count)
+        .map(|number| format!("vector{number}"))
+        .collect();
+    let case_refs: Vec<_> = case_names.iter().map(String::as_str).collect();
+    for (module, source) in [
+        ("FleetSeparation", FLEET_SEPARATION),
+        ("FleetSeparationProof", FLEET_SEPARATION_PROOF),
+        ("FleetSeparationCases", cases.lean.as_bytes()),
+    ] {
+        check_frozen_source(source)?;
+        let stdout = toolchain.compile(cwd, module, source)?;
+        if module == "FleetSeparationProof" {
+            check_axiom_reports(
+                &stdout,
+                "Tixology.FleetSeparation",
+                FLEET_SEPARATION_THEOREMS,
+            )?;
+        }
+    }
+    toolchain.execute(
+        &toolchain.checker,
+        cwd,
+        &["--fresh", "FleetSeparationProof"],
+        "fleet separation proof kernel replay",
+    )?;
+    toolchain.execute(
+        &toolchain.checker,
+        cwd,
+        &["--fresh", "FleetSeparationCases"],
+        "fleet separation cases kernel replay",
+    )?;
+    if toolchain.identity()? != identity {
+        return Err(io::Error::other(
+            "Lean toolchain changed during fleet separation qualification",
+        ));
+    }
+    println!(
+        "Fleet separation proofs ({} theorems) and {} differential vectors verified.",
+        FLEET_SEPARATION_THEOREMS.len(),
+        case_refs.len(),
+    );
     Ok(())
 }
 

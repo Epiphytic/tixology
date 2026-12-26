@@ -2257,7 +2257,9 @@ tx:history tx:includes tx:aaf06AgentDoctorChange .
 
 tx:aaf06AgentDoctorChange a tx:PullRequest ;
     tx:number 814 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:2d79d89a9e037cdac5f99539bf6efb9872deb20b ;
+    tx:mergedAt "2026-12-26T08:21:41Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/814> ;
     rdfs:label "feat(agentd): implement Agent Doctor health-check backstop and self-filing harness bug detector (AAF-06)" ;
     tx:workItem "plan-bfe5fed1d5065bf93fb2d7d2a4e9428698e50aaa15b50ec4c5ae9ebf53536b68" ;
@@ -2303,3 +2305,65 @@ tx:enforceReadFirstAgentDoctorAndStrictBugClassification a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/agent_doctor.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/pool_cmd.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_doctor_boundary.rs> .
+
+tx:history tx:includes tx:aaf07FleetQualificationSkillsLeanChange .
+
+tx:aaf07FleetQualificationSkillsLeanChange a tx:Change ;
+    rdfs:label "feat(fleet): add role skills, Lean 4 separation proofs, and dual-host end-to-end qualification (AAF-07)" ;
+    tx:workItem "plan-a67bf5b7101e5edd9d515b393ca0d7c31529b219e63bee8474e0d8b51936e6f0" ;
+    tx:phase "autonomous-agent-fleet-v2" ;
+    tx:follows tx:aaf06AgentDoctorChange ;
+    tx:affects tx:autonomousFleetQualificationAndRoleSkills,
+        tx:autonomousAgentFleetArchitecture,
+        tx:agentDoctorBackstop,
+        tx:fleetOrchestratorDaemon,
+        tx:isolatedReleaseAgent,
+        tx:detachedReviewIntegratorAgent,
+        tx:reviewFixAgentListener,
+        tx:unifiedReviewListener,
+        tx:leanOntologyDriftGate,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #814 (AAF-06, tx:aaf06AgentDoctorChange) to merged at commit 2d79d89a9e037cdac5f99539bf6efb9872deb20b (2026-12-26T08:21:41Z) and confirm no other open PR entries remain in docs/ontology/history/. Record AAF-07 on base commit 2d79d89a9e037cdac5f99539bf6efb9872deb20b (no PR number assigned yet). Add seven standardized ASD-STE100 fleet role skills (fleet-builder, fleet-reviewer, fleet-review-fixer, fleet-integrator, fleet-release-agent, fleet-orchestrator, and fleet-agent-doctor) with crates/workflow/operating-inventory.md, integrations/agent-turn/README.md, and qa/plugin_discovery.py updates. Add Lean 4.36.0 FleetSeparation.lean and FleetSeparationProof.lean (10 kernel-replayed theorems using only standard axioms, with no sorry and no native_decide) and the verify-fleet-separation workflow-lean subcommand with Rust differential vectors. Add multi-role workflow boundary tests in crates/workflow/tests/fleet_role_boundaries.rs. Add dual-host (native SQLite and local workerd) end-to-end qualification in qa/test_aaf07_fleet_e2e_hosts.py using nine pairwise-disjoint BIP-340 identities to verify: Phase A zero-intervention delivery loop (Builder to Reviewer to Review-Fix to post-accepted invalidate-acceptance to Integrator closeout, feat-2 unlock, and builder revocation HTTP 404); Phase B Release Agent isolation, delegated release-notes-review CI plan approval (200 official repository, 403 wrong repository), and live split-issuer tix ci review tick --issuer-endpoint against tix pool fleet broker; Phase C Agent Doctor drills (healthy no-op with launchd/systemd timer rendering, external 429/503 backoff with intact lease, safe orphan worktree pruning vs dirty/unpushed preservation, synthetic harness-bug canary and PEM redaction, SUGGEST filing with local cooldown dedup and fresh-state idempotent server replay yielding one proposal, and 403/404 ACL denials); and exact cross-host parity (native SQLite equals local workerd). Disclose a real contract gap found during dual-host qualification: delegated Fleet Orchestrator POST /ci/plans (crates/domain/src/ticket_ci.rs:343) requires execution = None, while CI listener dispatch (crates/domain/src/ticket_ci/dispatch.rs:307-308), statement construction (crates/ci-ops/src/statement.rs:76-79), and receipt verification (crates/domain/src/ticket_ci/receipt.rs:254-269) require a non-null execution object under https://tixology.org/check/v1. Live tix ci review tick dispatch for Check::PrReview therefore still requires an operator-approved execution profile. Track this gap as follow-up work instead of weakening the frozen receipt contract inside AAF-07. Note AAF-06 V4-N2: SUGGEST-only Agent Doctor relies on idempotent server replay via deterministic idempotency_key when a fresh state directory runs against existing pending proposals. Note that this entry uses the existing specification IRIs tx:unifiedReviewListener and tx:leanOntologyDriftGate. This entry also covers its own ontology maintenance edits reconciling PR #814 and recording AAF-07." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-builder/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-reviewer/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-review-fixer/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-integrator/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-release-agent/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-orchestrator/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-agent-doctor/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/operating-inventory.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/FleetSeparation.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/FleetSeparationProof.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/fleet_separation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/qualification.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/main.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/README.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow/tests/fleet_role_boundaries.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/tests/fleet_separation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_aaf07_fleet_e2e_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/fleet_role_skills.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/workflow_inventory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/plugin_discovery.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/statement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/receipt.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/repository-ontologies.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/repository-ontologies.ttl> .
+
+tx:lockFleetRoleSeparationLeanProofsAndDualHostQualification a tx:Decision ;
+    rdfs:label "Lock fleet role separation with Lean 4 proofs, ASD-STE100 role skills, and dual-host qualification without changing the frozen check/v1 receipt contract" ;
+    tx:recordedIn tx:aaf07FleetQualificationSkillsLeanChange ;
+    tx:affects tx:autonomousFleetQualificationAndRoleSkills,
+        tx:autonomousAgentFleetArchitecture,
+        tx:fleetOrchestratorDaemon,
+        tx:agentDoctorBackstop ;
+    rdfs:comment "Keep AAF-07 focused on role skills, kernel-replayed Lean 4 separation proofs, workflow boundary tests, and dual-host (SQLite and local workerd) qualification. Keep the frozen https://tixology.org/check/v1 receipt contract intact instead of mutating crates/domain/src/ticket_ci/dispatch.rs, crates/ci-ops/src/statement.rs, or crates/domain/src/ticket_ci/receipt.rs during qualification. Record the mismatch between delegated execution = None CI plans and execution-pinned dispatch as follow-up work so any contract change receives its own reviewed design." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/FleetSeparation.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/lean/FleetSeparationProof.lean>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/test_aaf07_fleet_e2e_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/dispatch.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/statement.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci/receipt.rs> .

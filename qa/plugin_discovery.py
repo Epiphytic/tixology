@@ -56,6 +56,25 @@ class FindingGuidance(unittest.TestCase):
         ):
             self.assertIn(term, guide)
 
+    def test_fleet_role_skills_exist_and_reference_record_findings(self):
+        roles = (
+            "fleet-builder",
+            "fleet-reviewer",
+            "fleet-review-fixer",
+            "fleet-integrator",
+            "fleet-release-agent",
+            "fleet-orchestrator",
+            "fleet-agent-doctor",
+        )
+        for role in roles:
+            with self.subTest(role=role):
+                path = PLUGIN / f"skills/{role}/SKILL.md"
+                self.assertTrue(path.is_file(), f"missing {role} skill")
+                guide = path.read_text()
+                self.assertIn(f"name: {role}", guide)
+                self.assertIn("secret://roles/", guide)
+                self.assertIn("[record-findings](../record-findings/SKILL.md)", guide)
+
     def test_agent_operations_cover_recovery_and_authority(self):
         path = PLUGIN / "skills/manage-agents/SKILL.md"
         self.assertTrue(path.is_file())
@@ -207,6 +226,13 @@ class PluginDiscovery(unittest.TestCase):
         self.assertIn("agent-turn:devcontainer-setup", skills)
         self.assertIn("agent-turn:ci-setup", skills)
         self.assertIn("agent-turn:access-recovery", skills)
+        self.assertIn("agent-turn:fleet-builder", skills)
+        self.assertIn("agent-turn:fleet-reviewer", skills)
+        self.assertIn("agent-turn:fleet-review-fixer", skills)
+        self.assertIn("agent-turn:fleet-integrator", skills)
+        self.assertIn("agent-turn:fleet-release-agent", skills)
+        self.assertIn("agent-turn:fleet-orchestrator", skills)
+        self.assertIn("agent-turn:fleet-agent-doctor", skills)
 
 
 if __name__ == "__main__":

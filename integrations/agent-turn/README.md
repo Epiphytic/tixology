@@ -1236,3 +1236,16 @@ where applicable. An interrupted claim request may have succeeded without a
 local binding. Confirm its disposition with the coordinator before moving
 the marker and any settled state into private evidence outside the loop.
 Restart with the original enrollment. Never discard an unresolved binding.
+
+## Autonomous fleet role skills
+
+Each autonomous fleet role has a dedicated skill under `skills/` with its
+signer boundary, least-privilege grants, CLI commands, and escalation rules:
+
+- [`agent-turn:fleet-builder`](skills/fleet-builder/SKILL.md)
+- [`agent-turn:fleet-reviewer`](skills/fleet-reviewer/SKILL.md)
+- [`agent-turn:fleet-review-fixer`](skills/fleet-review-fixer/SKILL.md)
+- [`agent-turn:fleet-integrator`](skills/fleet-integrator/SKILL.md)
+- [`agent-turn:fleet-release-agent`](skills/fleet-release-agent/SKILL.md)
+- [`agent-turn:fleet-orchestrator`](skills/fleet-orchestrator/SKILL.md)
+- [`agent-turn:fleet-agent-doctor`](skills/fleet-agent-doctor/SKILL.md)
