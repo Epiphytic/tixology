@@ -571,23 +571,15 @@ pub async fn run(root: &Root) -> Result<()> {
                                 crate::fleet_orchestrator::FleetOrchestratorLedger::open(
                                     &fleet_dir,
                                 )?;
-                            let prev_escalations = ledger
-                                .fallback_events()
-                                .iter()
-                                .filter(|e| e.kind == "escalate_agent_doctor")
-                                .count();
+                            let prev_esc_seq = ledger.latest_escalation_seq();
                             let outcome = ledger.reconcile_against_signed_state(
                                 &snapshot,
                                 &fallback_presets,
                                 max_recovery_attempts,
                                 now,
                             )?;
-                            let new_escalations = ledger
-                                .fallback_events()
-                                .iter()
-                                .filter(|e| e.kind == "escalate_agent_doctor")
-                                .count();
-                            let escalated = new_escalations > prev_escalations;
+                            let new_esc_seq = ledger.latest_escalation_seq();
+                            let escalated = new_esc_seq > prev_esc_seq;
                             let status = ledger.sanitized_status(now);
                             Ok((
                                 Reply::Fleet {
@@ -602,18 +594,27 @@ pub async fn run(root: &Root) -> Result<()> {
                         .await;
                         match reply {
                             Ok(Ok((r, escalated))) => {
-                                // B3: Deterministic stuck-state wakeup when reconciliation
-                                // emits a new `escalate_agent_doctor` event.
+                                // B3 / V2-B3: Deterministic stuck-state wakeup when
+                                // reconciliation emits a new monotonic `escalate_agent_doctor` seq.
                                 if escalated {
                                     tokio::spawn(async move {
                                         let _ = tokio::task::spawn_blocking(move || {
                                             let now = crate::lifecycle::now().unwrap_or(0) / 1000;
-                                            let input = crate::agent_doctor::collect_local_observations(
-                                                &root_path, now, true, false,
-                                            );
-                                            let _ = crate::agent_doctor::run_doctor_tick_for_root(
-                                                &root_path, input, now, true,
-                                            );
+                                            let input =
+                                                crate::agent_doctor::collect_local_observations(
+                                                    &root_path, now, true, false,
+                                                );
+                                            if let Ok(result) =
+                                                crate::agent_doctor::run_doctor_tick_for_root(
+                                                    &root_path, input, now, true,
+                                                )
+                                            {
+                                                crate::agent_doctor::maybe_execute_configured_filing(
+                                                    &root_path,
+                                                    &result["report"],
+                                                    "stuck",
+                                                );
+                                            }
                                         })
                                         .await;
                                     });

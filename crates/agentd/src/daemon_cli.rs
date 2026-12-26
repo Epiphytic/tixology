@@ -185,8 +185,8 @@ fn execute(cli: Cli) -> Result<()> {
                     parsed
                 }
             };
-            // B3: Backstop must diagnose daemon-down state instead of crashing
-            // with `No such file or directory` when the socket is absent.
+            // B3 / V2-B4: Backstop must diagnose daemon-down AND daemon-wedged
+            // (SIGSTOP / IPC timeout) states locally instead of crashing.
             match runtime()?.block_on(protocol::client(
                 &root,
                 Request::DoctorTick {
@@ -194,23 +194,36 @@ fn execute(cli: Cli) -> Result<()> {
                 },
             )) {
                 Ok(status) => {
+                    if let crate::protocol::Reply::Doctor { ref doctor } = status {
+                        crate::agent_doctor::maybe_execute_configured_filing(
+                            root.path(),
+                            &doctor["report"],
+                            if hourly { "hourly" } else { "stuck" },
+                        );
+                    }
                     println!("{}", serde_json::to_string(&status)?);
                     return Ok(());
                 }
                 Err(err) => {
-                    let is_unreachable = err.downcast_ref::<std::io::Error>().is_some_and(|ioe| {
-                        matches!(
-                            ioe.kind(),
-                            std::io::ErrorKind::NotFound
-                                | std::io::ErrorKind::ConnectionRefused
-                                | std::io::ErrorKind::ConnectionReset
-                        )
-                    }) || {
-                        let msg = err.to_string();
-                        msg.contains("No such file or directory")
-                            || msg.contains("Connection refused")
-                    };
-                    if !is_unreachable {
+                    let is_unreachable_or_wedged =
+                        err.downcast_ref::<std::io::Error>().is_some_and(|ioe| {
+                            matches!(
+                                ioe.kind(),
+                                std::io::ErrorKind::NotFound
+                                    | std::io::ErrorKind::ConnectionRefused
+                                    | std::io::ErrorKind::ConnectionReset
+                                    | std::io::ErrorKind::TimedOut
+                                    | std::io::ErrorKind::WouldBlock
+                            )
+                        }) || err.is::<tokio::time::error::Elapsed>()
+                            || {
+                                let msg = err.to_string();
+                                msg.contains("No such file or directory")
+                                    || msg.contains("Connection refused")
+                                    || msg.contains("deadline has elapsed")
+                                    || msg.contains("timed out")
+                            };
+                    if !is_unreachable_or_wedged {
                         return Err(err);
                     }
                     let doctor = crate::agent_doctor::run_doctor_tick_for_root(
@@ -219,6 +232,11 @@ fn execute(cli: Cli) -> Result<()> {
                         now,
                         false,
                     )?;
+                    crate::agent_doctor::maybe_execute_configured_filing(
+                        root.path(),
+                        &doctor["report"],
+                        if hourly { "hourly" } else { "stuck" },
+                    );
                     println!(
                         "{}",
                         serde_json::to_string(&serde_json::json!({

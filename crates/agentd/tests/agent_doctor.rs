@@ -788,3 +788,272 @@ fn live_daemon_ipc_healthy_empty_stdin_daemon_down_and_tick() {
     assert!(stop2.status.success());
     let _ = daemon.wait();
 }
+
+#[test]
+fn v2_bounded_timeout_kills_grandchild_pipe_holder() {
+    // V2-S5: A shell that exits after forking a background sleeper holding
+    // stdout/stderr open MUST still time out promptly without hanging!
+    let start = Instant::now();
+    let res = tixology_agentd::agent_doctor::run_command_bounded(
+        "sh",
+        &["-c", "(sleep 30) & echo started; exit 0"],
+        Duration::from_millis(800),
+    );
+    assert!(res.is_err(), "expected timeout error, got {res:?}");
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "run_command_bounded hung for {:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn v2_corrupt_ledger_stale_escalation_bounded_ipc_and_skip_worktree() {
+    // 1. V2-B4: Corrupt fleet ledger MUST report healthy == false (`fleet_ledger_corrupt`).
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+    let fleet_dir = root.join("fleet");
+    fs::create_dir_all(&fleet_dir).unwrap();
+    fs::set_permissions(&fleet_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let corrupt_path = fleet_dir.join("fleet-orchestrator-ledger.json");
+    fs::write(&corrupt_path, b"{corrupt json").unwrap();
+    fs::set_permissions(&corrupt_path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let corrupt_res = tixology_agentd::agent_doctor::run_doctor_tick_for_root(
+        root,
+        DoctorDiagnosisInput::default(),
+        now_secs(),
+        true,
+    )
+    .unwrap();
+    assert_eq!(corrupt_res["report"]["healthy"], false);
+    assert_eq!(
+        corrupt_res["report"]["findings"][0]["code"],
+        "fleet_ledger_corrupt"
+    );
+
+    // 2. V2-B4: 30-day-old escalation event MUST be ignored, keeping healthy host healthy.
+    let _ = fs::remove_dir_all(&fleet_dir);
+    let _ = fs::remove_dir_all(root.join("doctor"));
+    let now = now_secs();
+    {
+        let mut fl = FleetOrchestratorLedger::open(&fleet_dir).unwrap();
+        fl.provision_slot(
+            SlotProvision {
+                slot_id: "slot-1",
+                role: "builder",
+                signer_npub: &to_npub(&pubkey(21)),
+                grant_ids: vec![],
+                worktree_path: None,
+                preset: None,
+            },
+            now - 30 * 86_400,
+        )
+        .unwrap();
+        fl.assign_slot(
+            "slot-1",
+            SlotAssignment {
+                task_id: "old-task",
+                claim_id: "c1",
+                generation: "g1",
+                claim_revision: 1,
+                requeue_reason: None,
+                operation_id: "op1",
+                lease_expires_at: now - 29 * 86_400,
+                owner_pid: Some(std::process::id()),
+            },
+            now - 30 * 86_400,
+        )
+        .unwrap();
+        for _ in 0..70 {
+            fl.quarantine_slot("slot-1", "stale escalation", now - 30 * 86_400)
+                .unwrap();
+        }
+        // V2-B3: monotonic seq exceeds the 64-event ring buffer cap!
+        assert!(fl.fallback_events().last().unwrap().seq >= 70);
+    }
+    // Rewrite slot-1 back to idle and mark the newest ring-buffer entry as a
+    // stale 30-day-old `escalate_agent_doctor` event to test both monotonic
+    // seq AND TTL filtering.
+    let lp = fleet_dir.join("fleet-orchestrator-ledger.json");
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&lp).unwrap()).unwrap();
+    doc["slots"]["slot-1"]["state"] = serde_json::json!("idle");
+    doc["slots"]["slot-1"]["task_id"] = serde_json::Value::Null;
+    if let Some(last) = doc["fallback_events"]
+        .as_array_mut()
+        .and_then(|a| a.last_mut())
+    {
+        last["kind"] = serde_json::json!("escalate_agent_doctor");
+    }
+    fs::write(&lp, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    fs::set_permissions(&lp, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(
+        FleetOrchestratorLedger::open(&fleet_dir)
+            .unwrap()
+            .latest_escalation_seq()
+            >= 70
+    );
+
+    let stale_res = tixology_agentd::agent_doctor::run_doctor_tick_for_root(
+        root,
+        DoctorDiagnosisInput::default(),
+        now,
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        stale_res["report"]["healthy"], true,
+        "stale escalation leaked: {stale_res}"
+    );
+
+    // 3. V2-B4: 70 fresh escalations produce a bounded IPC reply well under 65,536 bytes.
+    let mut many_input = DoctorDiagnosisInput {
+        observed_at: now,
+        ..Default::default()
+    };
+    for i in 0..70 {
+        many_input.symptoms.push(DoctorSymptomSignal {
+            component: format!("comp-{i}"),
+            code: "hook_protocol_error".into(),
+            message: format!("unique failure detail number {i}"),
+            ..Default::default()
+        });
+    }
+    let bounded_res =
+        tixology_agentd::agent_doctor::run_doctor_tick_for_root(root, many_input, now, true)
+            .unwrap();
+    let encoded_len = serde_json::to_vec(&bounded_res).unwrap().len();
+    assert!(
+        encoded_len < 65_536,
+        "IPC reply exceeded MAX_REPLY: {encoded_len} bytes"
+    );
+    assert_eq!(bounded_res["report"]["truncated"], true);
+    assert_eq!(bounded_res["report"]["total_findings_count"], 70);
+
+    // 4. V2-S1: skip-worktree hidden edit refuses prune!
+    let repo = tmp.path().join("sw-repo");
+    let pool = tmp.path().join("sw-pool");
+    let remote = tmp.path().join("sw-remote.git");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&pool).unwrap();
+    let git = |cwd: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {:?} failed", args);
+    };
+    git(tmp.path(), &["init", "--bare", remote.to_str().unwrap()]);
+    git(&repo, &["init", "-b", "main"]);
+    fs::write(repo.join("tracked.txt"), "orig\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "init"]);
+    git(
+        &repo,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git(&repo, &["push", "-u", "origin", "main"]);
+    let wt_sw = pool.join("wt-sw");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "work/sw",
+            wt_sw.to_str().unwrap(),
+            "main",
+        ],
+    );
+    git(&wt_sw, &["update-index", "--skip-worktree", "tracked.txt"]);
+    fs::write(wt_sw.join("tracked.txt"), "hidden local edit\n").unwrap();
+    assert!(
+        safe_prune_orphan_worktree(
+            &fleet_dir,
+            &repo,
+            &pool,
+            &wt_sw,
+            None,
+            None,
+            3600,
+            now + 7200
+        )
+        .is_err(),
+        "worktree with skip-worktree local edit MUST NOT be pruned"
+    );
+    assert!(wt_sw.exists());
+}
+
+#[test]
+fn v2_sigstop_wedged_daemon_falls_back_to_daemon_unhealthy_and_exits_zero() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+    let cfg = root.join("config.json");
+    fs::write(&cfg, b"{\"agents\":[]}").unwrap();
+    fs::set_permissions(&cfg, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let mut daemon = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+        .arg("--root")
+        .arg(root)
+        .arg("run")
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline {
+        if Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+            .arg("--root")
+            .arg(root)
+            .arg("status")
+            .output()
+            .unwrap()
+            .status
+            .success()
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Freeze the daemon with SIGSTOP to simulate a wedged daemon.
+    let pid = daemon.id() as libc::pid_t;
+    unsafe {
+        libc::kill(pid, libc::SIGSTOP);
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+        .arg("--root")
+        .arg(root)
+        .args(["doctor-tick", "--trigger", "hourly"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    // Always thaw and stop cleanly.
+    unsafe {
+        libc::kill(pid, libc::SIGCONT);
+    }
+    let _ = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+        .arg("--root")
+        .arg(root)
+        .arg("stop")
+        .output();
+    let _ = daemon.wait();
+
+    assert!(
+        out.status.success(),
+        "wedged daemon doctor-tick failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let val: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(val["doctor"]["daemon_reachable"], false);
+    assert_eq!(
+        val["doctor"]["report"]["findings"][0]["code"],
+        "daemon_unhealthy"
+    );
+}

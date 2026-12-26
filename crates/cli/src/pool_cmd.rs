@@ -114,6 +114,12 @@ pub enum AgentDoctorCmd {
         #[arg(long)]
         state_dir: Option<PathBuf>,
         #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
         fleet_state_dir: Option<PathBuf>,
         #[arg(long)]
         supervision_assessment: Option<PathBuf>,
@@ -2787,6 +2793,177 @@ fn maybe_safe_prune_worktrees(
     Ok(outcomes)
 }
 
+/// Load central `[listeners.agent_doctor]` config fail-closed (V2-B5):
+/// always auto-discovers workspace config when `--config` is omitted, and
+/// returns `Err` when missing or disabled.
+fn load_agent_doctor_policy_fail_closed(
+    config: Option<&std::path::Path>,
+    overlay: Option<&std::path::Path>,
+    no_overlay: bool,
+    repo_root: Option<&std::path::Path>,
+) -> Result<tixology_config_core::model::AgentDoctorListenerConfig, (u8, String)> {
+    let base_dir = repo_root
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let loaded = tixology_config_core::native::load_workspace_config(
+        &base_dir,
+        config,
+        overlay,
+        !no_overlay,
+        &tixology_config_core::model::CliOverrides::default(),
+    )
+    .map_err(|e| (2, format!("agent-doctor central config unavailable: {e}")))?;
+    let ad = loaded.config.listeners.agent_doctor.ok_or_else(|| {
+        (
+            2,
+            "listeners.agent_doctor section is missing from central configuration (fail-closed)"
+                .to_owned(),
+        )
+    })?;
+    Ok(ad)
+}
+
+/// Safely read a `ureq` HTTP response body as JSON without panicking or
+/// aborting on non-JSON error responses (V2-S7).
+fn read_ureq_status_and_json(resp: ureq::http::Response<ureq::Body>) -> (u16, Value) {
+    let status = resp.status().as_u16();
+    let bytes = resp.into_body().read_to_vec().unwrap_or_default();
+    let val = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, val)
+}
+
+/// Query `GET /projects/{project}/proposals` (up to 5 pages) for any pending
+/// proposal matching `error_signature` or `title` (V2-B2).
+fn find_remote_pending_proposal(
+    agent: &ureq::Agent,
+    base: &str,
+    project: &str,
+    doctor_key: &str,
+    error_signature: &str,
+    title: &str,
+    now: u64,
+) -> Result<Option<String>, String> {
+    let sig_marker = format!("Error signature: {error_signature}");
+    let mut after: Option<String> = None;
+    for page in 0..5 {
+        let url = match after.as_deref() {
+            Some(cursor) => format!("{base}/projects/{project}/proposals?after={cursor}"),
+            None => format!("{base}/projects/{project}/proposals"),
+        };
+        let nonce = format!("doc-prop-{}-p{page}-{now}", &error_signature[..12]);
+        let auth = tixology_identity::sign(doctor_key, &url, "GET", b"", now as i64, &nonce)
+            .map_err(|_| "failed to sign proposals list request".to_owned())?;
+        let resp = agent
+            .get(&url)
+            .header("Authorization", &auth)
+            .call()
+            .map_err(|e| e.to_string())?;
+        let (st, val) = read_ureq_status_and_json(resp);
+        if st != 200 {
+            return Err(format!("GET /proposals failed with HTTP {st}"));
+        }
+        if let Some(arr) = val["proposals"].as_array() {
+            for p in arr {
+                if p["outcome"].as_str() != Some("pending") {
+                    continue;
+                }
+                let change = &p["change"];
+                let p_title = change["title"].as_str().unwrap_or("");
+                let p_desc = change["description"].as_str().unwrap_or("");
+                if p_title == title || p_desc.contains(&sig_marker) {
+                    return Ok(p["id"].as_str().map(str::to_owned));
+                }
+            }
+        }
+        match val["next"].as_str() {
+            Some(next) if !next.is_empty() => after = Some(next.to_owned()),
+            _ => break,
+        }
+    }
+    Ok(None)
+}
+
+#[derive(Eq, PartialEq)]
+enum PriorFindingState {
+    StillPending(String),
+    StillOpen(String),
+    Terminal(String),
+    UnknownError(String),
+}
+
+/// Check the real server state of a previously filed proposal/finding before
+/// advancing `recurrence_epoch` (V2-B2). Fails safe toward NOT re-filing.
+fn check_prior_finding_state(
+    agent: &ureq::Agent,
+    base: &str,
+    project: &str,
+    doctor_key: &str,
+    rec: &tixology_agentd::agent_doctor::FiledFindingRecord,
+    now: u64,
+) -> PriorFindingState {
+    if let Some(ref pid) = rec.proposal_id {
+        let url = format!("{base}/projects/{project}/proposals/{pid}");
+        let nonce = format!("doc-pchk-{}-{now}", &rec.error_signature[..12]);
+        let Ok(auth) = tixology_identity::sign(doctor_key, &url, "GET", b"", now as i64, &nonce)
+        else {
+            return PriorFindingState::UnknownError("failed to sign proposal check".into());
+        };
+        let resp = match agent.get(&url).header("Authorization", &auth).call() {
+            Ok(r) => r,
+            Err(e) => return PriorFindingState::UnknownError(e.to_string()),
+        };
+        let (st, val) = read_ureq_status_and_json(resp);
+        if st != 200 {
+            return PriorFindingState::UnknownError(format!(
+                "GET /proposals/{pid} returned HTTP {st}"
+            ));
+        }
+        match val["outcome"].as_str().unwrap_or("") {
+            "pending" => return PriorFindingState::StillPending(pid.clone()),
+            "rejected" | "expired" => {
+                return PriorFindingState::Terminal(
+                    val["outcome"].as_str().unwrap_or("rejected").to_owned(),
+                );
+            }
+            "approved" => {
+                // Fall through to check approved task status below.
+            }
+            other => {
+                return PriorFindingState::UnknownError(format!(
+                    "unexpected proposal outcome '{other}'"
+                ));
+            }
+        }
+    }
+    if rec.finding_id != "conflict-409" && rec.finding_id != "unknown" {
+        let url = format!("{base}/projects/{project}/tasks/{}/status", rec.finding_id);
+        let nonce = format!("doc-tchk-{}-{now}", &rec.error_signature[..12]);
+        let Ok(auth) = tixology_identity::sign(doctor_key, &url, "GET", b"", now as i64, &nonce)
+        else {
+            return PriorFindingState::UnknownError("failed to sign task status check".into());
+        };
+        let resp = match agent.get(&url).header("Authorization", &auth).call() {
+            Ok(r) => r,
+            Err(e) => return PriorFindingState::UnknownError(e.to_string()),
+        };
+        let (st, val) = read_ureq_status_and_json(resp);
+        if st == 200 {
+            let status = val["status"].as_str().unwrap_or("");
+            return if matches!(status, "completed" | "closed" | "cancelled" | "rejected") {
+                PriorFindingState::Terminal(status.to_owned())
+            } else {
+                PriorFindingState::StillOpen(status.to_owned())
+            };
+        }
+        return PriorFindingState::UnknownError(format!(
+            "GET /tasks/{}/status returned HTTP {st}",
+            rec.finding_id
+        ));
+    }
+    PriorFindingState::UnknownError("no proposal_id or task_id recorded".into())
+}
+
 fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
     match cmd {
         AgentDoctorCmd::Resolve {
@@ -2847,6 +3024,9 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
         AgentDoctorCmd::Diagnose {
             input,
             state_dir,
+            config,
+            overlay,
+            no_overlay,
             fleet_state_dir,
             supervision_assessment,
             journal,
@@ -2856,6 +3036,26 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
             safe_prune,
             trigger,
         } => {
+            // V2-B5: Enforce central config fail-closed before any pruning.
+            let allow_prune = if *safe_prune {
+                let policy = load_agent_doctor_policy_fail_closed(
+                    config.as_deref(),
+                    overlay.as_deref(),
+                    *no_overlay,
+                    repo_root.as_deref(),
+                )?;
+                if !policy.enabled {
+                    return print_json(&json!({
+                        "disabled": true,
+                        "reason": "listeners.agent_doctor.enabled is false",
+                        "pruned": [],
+                    }));
+                }
+                policy.safe_worktree_prune
+            } else {
+                false
+            };
+
             let now = fleet_now_secs();
             let (mut req, _refs) = build_enriched_doctor_input(
                 input,
@@ -2882,7 +3082,7 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
             if let Some(ref mut l) = ledger {
                 l.record_diagnosis(&report, now).map_err(fleet_err)?;
             }
-            let pruned = if *safe_prune {
+            let pruned = if allow_prune {
                 maybe_safe_prune_worktrees(
                     fleet_state_dir.as_deref(),
                     repo_root.as_deref(),
@@ -2920,45 +3120,40 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
             trigger,
         } => {
             let now = fleet_now_secs();
-            // B3: Load and enforce central config when `--config` (or explicit
-            // overlay) is provided.
-            let mut policy_auto_file = true;
-            let mut policy_safe_prune = *safe_prune;
-            let mut policy_interval = tixology_agentd::agent_doctor::DEFAULT_HOURLY_INTERVAL_SECS;
-            let mut policy_dwell_sla: Option<u64> = None;
-            let mut policy_max_recovery: Option<u32> = None;
-            let mut cooldown_secs = dedup_cooldown_seconds
-                .unwrap_or(tixology_agentd::agent_doctor::DEFAULT_DEDUP_COOLDOWN_SECS);
-            if config.is_some() || overlay.is_some() {
-                let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-                let loaded = tixology_config_core::native::load_workspace_config(
-                    &cwd,
-                    config.as_deref(),
-                    overlay.as_deref(),
-                    !*no_overlay,
-                    &tixology_config_core::model::CliOverrides::default(),
-                )
-                .map_err(|e| (2, e.to_string()))?;
-                if let Some(ad) = loaded.config.listeners.agent_doctor.as_ref() {
-                    if !ad.enabled && !*force {
-                        return print_json(&json!({
-                            "disabled": true,
-                            "reason": "listeners.agent_doctor.enabled is false",
-                            "filed": [],
-                            "deduplicated": [],
-                            "pruned": [],
-                        }));
-                    }
-                    policy_auto_file = ad.auto_file_harness_bugs;
-                    policy_safe_prune = *safe_prune && ad.safe_worktree_prune;
-                    policy_interval = ad.interval_seconds;
-                    policy_dwell_sla = Some(ad.stuck_dwell_sla_seconds);
-                    policy_max_recovery = Some(ad.max_recovery_attempts);
-                    if dedup_cooldown_seconds.is_none() {
-                        cooldown_secs = ad.dedup_cooldown_seconds;
-                    }
+            // V2-B5: ALWAYS load workspace central config fail-closed.
+            // `--force` NEVER overrides `enabled = false` or a missing section.
+            let ad = match load_agent_doctor_policy_fail_closed(
+                config.as_deref(),
+                overlay.as_deref(),
+                *no_overlay,
+                repo_root.as_deref(),
+            ) {
+                Ok(cfg) => cfg,
+                Err((_code, reason)) => {
+                    return print_json(&json!({
+                        "disabled": true,
+                        "reason": reason,
+                        "filed": [],
+                        "deduplicated": [],
+                        "pruned": [],
+                    }));
                 }
+            };
+            if !ad.enabled {
+                return print_json(&json!({
+                    "disabled": true,
+                    "reason": "listeners.agent_doctor.enabled is false",
+                    "filed": [],
+                    "deduplicated": [],
+                    "pruned": [],
+                }));
             }
+            let policy_auto_file = ad.auto_file_harness_bugs;
+            let policy_safe_prune = *safe_prune && ad.safe_worktree_prune;
+            let policy_interval = ad.interval_seconds;
+            let policy_dwell_sla = ad.stuck_dwell_sla_seconds;
+            let policy_max_recovery = ad.max_recovery_attempts;
+            let cooldown_secs = dedup_cooldown_seconds.unwrap_or(ad.dedup_cooldown_seconds);
 
             let base = validate_http_base_url(origin, *allow_loopback_http, "--origin")?;
             let doctor_key = read_private_hex_key(doctor_key_file, "--doctor-key-file")?;
@@ -2973,16 +3168,12 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                 repo_root.as_deref(),
                 pool_root.as_deref(),
             )?;
-            if let Some(sla) = policy_dwell_sla {
-                req.dwell_sla_secs = sla;
-            }
-            if let Some(max_rec) = policy_max_recovery {
-                req.max_recovery_attempts = max_rec;
-            }
+            req.dwell_sla_secs = policy_dwell_sla;
+            req.max_recovery_attempts = policy_max_recovery;
 
             let mut ledger = tixology_agentd::agent_doctor::AgentDoctorLedger::open(state_dir)
                 .map_err(fleet_err)?;
-            // B3: Honor hourly interval schedule when not forced.
+            // `--force` bypasses ONLY hourly interval / backoff checks when enabled = true.
             if trigger == "hourly" && !*force && !ledger.is_hourly_due(now, policy_interval) {
                 return print_json(&json!({
                     "skipped_not_due": true,
@@ -2996,8 +3187,6 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
 
             req.consecutive_external_failures = ledger.consecutive_external_failures();
             let report = tixology_agentd::agent_doctor::diagnose_doctor_input(&req);
-            // B3: Honor backoff_until for pure external-failure storms without
-            // suppressing genuine harness bug filing.
             let in_backoff = ledger.backoff_until().is_some_and(|u| u > now);
             let suppress_external_record =
                 in_backoff && !*force && report.external_count > 0 && report.harness_bug_count == 0;
@@ -3051,13 +3240,68 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                     continue;
                 }
 
-                // S5: Advance recurrence epoch after cooldown expiry so a
-                // previously closed finding is re-filed instead of silently
-                // replaying its old receipt.
-                let (idempotency_key, recurrence_epoch) =
-                    ledger.next_idempotency_key(&prop.error_signature, now);
+                // V2-B2: Before advancing `recurrence_epoch`, verify on the server
+                // that any previously filed proposal/finding is actually terminal.
+                let mut advance_epoch = false;
+                if let Some(prev) = ledger.filed_record(&prop.error_signature).cloned() {
+                    match check_prior_finding_state(&agent, &base, project, &doctor_key, &prev, now)
+                    {
+                        PriorFindingState::StillPending(pid) => {
+                            ledger
+                                .refresh_cooldown(
+                                    &prop.error_signature,
+                                    now,
+                                    cooldown_secs,
+                                    Some("pending"),
+                                )
+                                .map_err(fleet_err)?;
+                            deduplicated.push(json!({
+                                "error_signature": prop.error_signature,
+                                "existing_proposal_id": pid,
+                                "source": "remote_pending_proposal",
+                            }));
+                            continue;
+                        }
+                        PriorFindingState::StillOpen(status) => {
+                            ledger
+                                .refresh_cooldown(
+                                    &prop.error_signature,
+                                    now,
+                                    cooldown_secs,
+                                    Some(&status),
+                                )
+                                .map_err(fleet_err)?;
+                            deduplicated.push(json!({
+                                "error_signature": prop.error_signature,
+                                "existing_id": prev.finding_id,
+                                "server_status": status,
+                                "source": "remote_open_finding",
+                            }));
+                            continue;
+                        }
+                        PriorFindingState::Terminal(_) => {
+                            advance_epoch = true;
+                        }
+                        PriorFindingState::UnknownError(msg) => {
+                            // Fail safe: do NOT advance epoch or spam a duplicate when
+                            // server status cannot be verified.
+                            errors.push(json!({
+                                "error_signature": prop.error_signature,
+                                "stage": "prior_status_check",
+                                "error": msg,
+                            }));
+                            continue;
+                        }
+                    }
+                }
 
-                // 1. Check remote duplicates via POST /projects/{project}/tasks/duplicates
+                let (idempotency_key, recurrence_epoch) = if advance_epoch {
+                    ledger.next_idempotency_key(&prop.error_signature, now)
+                } else {
+                    (prop.idempotency_key.clone(), 0)
+                };
+
+                // 1. Check remote open duplicates via POST /projects/{project}/tasks/duplicates
                 let dup_url = format!("{base}/projects/{project}/tasks/duplicates");
                 let dup_body = serde_json::to_vec(&json!({
                     "proposed": {
@@ -3098,7 +3342,7 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                         continue;
                     }
                 };
-                let (dup_status, dup_val) = read_ureq_json(dup_resp).map_err(fleet_err)?;
+                let (dup_status, dup_val) = read_ureq_status_and_json(dup_resp);
                 if dup_status != 200 {
                     errors.push(json!({
                         "error_signature": prop.error_signature,
@@ -3107,38 +3351,28 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                     }));
                     continue;
                 }
-                let matched_id = dup_val["matches"]
-                    .as_array()
-                    .and_then(|arr| {
-                        arr.iter().find_map(|m| {
-                            let score = m["score"].as_u64().unwrap_or(0);
-                            let has_sig = m["reasons"].as_array().is_some_and(|rs| {
-                                rs.iter()
-                                    .any(|r| r["kind"].as_str() == Some("error_signature"))
-                            });
-                            if has_sig || score >= 55 {
-                                m["id"].as_str().map(str::to_owned)
-                            } else {
-                                None
-                            }
-                        })
+                let matched_id = dup_val["matches"].as_array().and_then(|arr| {
+                    arr.iter().find_map(|m| {
+                        let score = m["score"].as_u64().unwrap_or(0);
+                        let has_sig = m["reasons"].as_array().is_some_and(|rs| {
+                            rs.iter()
+                                .any(|r| r["kind"].as_str() == Some("error_signature"))
+                        });
+                        if has_sig || score >= 55 {
+                            m["id"].as_str().map(str::to_owned)
+                        } else {
+                            None
+                        }
                     })
-                    .or_else(|| {
-                        dup_val["pending_proposals"].as_array().and_then(|arr| {
-                            arr.iter().find_map(|p| {
-                                let title = p["title"].as_str().unwrap_or("");
-                                (title == prop.title)
-                                    .then(|| p["id"].as_str().map(str::to_owned))
-                                    .flatten()
-                            })
-                        })
-                    });
+                });
                 if let Some(existing_id) = matched_id {
                     ledger
-                        .record_filed_finding_with_epoch(
+                        .record_filed_finding_full(
                             &prop.error_signature,
                             &idempotency_key,
                             &existing_id,
+                            None,
+                            Some("open"),
                             "dedup_existing",
                             &prop.title,
                             &prop.component,
@@ -3159,7 +3393,57 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                     continue;
                 }
 
-                // 2. File SUGGEST proposal via POST /projects/{project}/tasks/add
+                // 2. V2-B2: Check real `GET /projects/{project}/proposals` for
+                // any pending proposal matching this signature or title (works
+                // even with a fresh/wiped state directory!).
+                match find_remote_pending_proposal(
+                    &agent,
+                    &base,
+                    project,
+                    &doctor_key,
+                    &prop.error_signature,
+                    &prop.title,
+                    now,
+                ) {
+                    Ok(Some(pending_pid)) => {
+                        ledger
+                            .record_filed_finding_full(
+                                &prop.error_signature,
+                                &idempotency_key,
+                                "pending-proposal",
+                                Some(&pending_pid),
+                                Some("pending"),
+                                "dedup_pending",
+                                &prop.title,
+                                &prop.component,
+                                prop.reason.reason_code(),
+                                now,
+                                cooldown_secs,
+                                recurrence_epoch,
+                            )
+                            .map_err(fleet_err)?;
+                        ledger
+                            .record_dedup_hit(&prop.error_signature, now)
+                            .map_err(fleet_err)?;
+                        deduplicated.push(json!({
+                            "error_signature": prop.error_signature,
+                            "existing_proposal_id": pending_pid,
+                            "source": "remote_pending_proposal",
+                        }));
+                        continue;
+                    }
+                    Ok(None) => {}
+                    Err(msg) => {
+                        errors.push(json!({
+                            "error_signature": prop.error_signature,
+                            "stage": "proposals_list",
+                            "error": msg,
+                        }));
+                        continue;
+                    }
+                }
+
+                // 3. File SUGGEST proposal via POST /projects/{project}/tasks/add
                 let add_url = format!("{base}/projects/{project}/tasks/add");
                 let add_body = serde_json::to_vec(&json!({
                     "title": prop.title,
@@ -3195,15 +3479,15 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                         continue;
                     }
                 };
-                let (add_status, add_val) = read_ureq_json(add_resp).map_err(fleet_err)?;
-                // B5: Treat HTTP 409 idempotency conflict gracefully as a
-                // duplicate and continue processing subsequent proposals.
+                let (add_status, add_val) = read_ureq_status_and_json(add_resp);
                 if add_status == 409 {
                     ledger
-                        .record_filed_finding_with_epoch(
+                        .record_filed_finding_full(
                             &prop.error_signature,
                             &idempotency_key,
                             "conflict-409",
+                            None,
+                            Some("conflict"),
                             "dedup_conflict",
                             &prop.title,
                             &prop.component,
@@ -3238,11 +3522,14 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                     ));
                 }
                 let finding_id = add_val["id"].as_str().unwrap_or("unknown").to_owned();
+                let proposal_id = add_val["proposal_id"].as_str().map(str::to_owned);
                 ledger
-                    .record_filed_finding_with_epoch(
+                    .record_filed_finding_full(
                         &prop.error_signature,
                         &idempotency_key,
                         &finding_id,
+                        proposal_id.as_deref(),
+                        Some("pending"),
                         mode,
                         &prop.title,
                         &prop.component,
@@ -3254,13 +3541,14 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                     .map_err(fleet_err)?;
                 filed.push(json!({
                     "finding_id": finding_id,
+                    "proposal_id": proposal_id,
                     "mode": mode,
                     "error_signature": prop.error_signature,
                     "idempotency_key": idempotency_key,
                 }));
             }
 
-            print_json(&json!({
+            let out_json = json!({
                 "report": report,
                 "filed": filed,
                 "deduplicated": deduplicated,
@@ -3270,7 +3558,16 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                 "pruned": pruned,
                 "backoff_suppressed": suppress_external_record,
                 "status": ledger.sanitized_status(now),
-            }))
+            });
+            print_json(&out_json)?;
+            // V2-S7: Return non-zero exit status when server filing failed.
+            if !out_json["errors"].as_array().is_some_and(Vec::is_empty) {
+                return Err((
+                    1,
+                    "one or more Agent Doctor filing requests failed".to_owned(),
+                ));
+            }
+            Ok(())
         }
         AgentDoctorCmd::Status { state_dir } => {
             let now = fleet_now_secs();

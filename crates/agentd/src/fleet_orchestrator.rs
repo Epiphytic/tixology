@@ -555,6 +555,8 @@ pub struct ReleaseNotesIntegrationItem {
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FallbackEvent {
+    #[serde(default)]
+    pub seq: u64,
     pub recorded_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slot_id: Option<String>,
@@ -732,6 +734,8 @@ struct LedgerDocument {
     dispatches: BTreeMap<String, DispatchRecord>,
     release_notes_items: BTreeMap<String, ReleaseNotesIntegrationItem>,
     fallback_events: Vec<FallbackEvent>,
+    #[serde(default)]
+    next_event_seq: u64,
     queue_metrics: QueueMetrics,
     last_observed_at: u64,
 }
@@ -747,6 +751,7 @@ impl Default for LedgerDocument {
             dispatches: BTreeMap::new(),
             release_notes_items: BTreeMap::new(),
             fallback_events: Vec::new(),
+            next_event_seq: 0,
             queue_metrics: QueueMetrics::default(),
             last_observed_at: 0,
         }
@@ -870,7 +875,10 @@ impl FleetOrchestratorLedger {
         kind: &str,
         detail: &str,
     ) {
+        self.doc.next_event_seq = self.doc.next_event_seq.saturating_add(1);
+        let seq = self.doc.next_event_seq;
         self.doc.fallback_events.push(FallbackEvent {
+            seq,
             recorded_at: now,
             slot_id: slot_id.map(|s| sanitize_telemetry_text(s, 64)),
             task_id: task_id.map(|s| sanitize_telemetry_text(s, 128)),
@@ -897,6 +905,18 @@ impl FleetOrchestratorLedger {
 
     pub fn fallback_events(&self) -> &[FallbackEvent] {
         &self.doc.fallback_events
+    }
+
+    /// Monotonic sequence number of the newest `escalate_agent_doctor` event
+    /// (V2-B3: never saturates at the 64-event ring buffer cap).
+    pub fn latest_escalation_seq(&self) -> u64 {
+        self.doc
+            .fallback_events
+            .iter()
+            .filter(|e| e.kind == "escalate_agent_doctor")
+            .map(|e| e.seq)
+            .max()
+            .unwrap_or(0)
     }
 
     pub fn revocations(&self) -> &BTreeMap<String, PendingRevocation> {

@@ -1,10 +1,11 @@
 //! Host-side Agent Doctor runtime, read-first RCP-08 collectors, safe
-//! fleet-locked orphan worktree pruning with bounded `--no-optional-locks` git
-//! subprocesses, and private persistent `AgentDoctorLedger` (`AAF-06`).
+//! fleet-locked orphan worktree pruning with truly bounded non-blocking git
+//! subprocesses (`poll()` + process-group `SIGKILL` — V2-S5), and private
+//! persistent `AgentDoctorLedger` (`AAF-06`).
 //!
 //! Pure types, exhaustive redactor, exact structured binary classifier, scoped
-//! external attribution, and deterministic proposal generation are re-exported
-//! from `tixology_agent_host::doctor` (single source of truth).
+//! external attribution, and normalized-template proposal generation are
+//! re-exported from `tixology_agent_host::doctor` (single source of truth).
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -58,15 +59,71 @@ pub const MAX_RECENT_RUNS: usize = 64;
 pub const MAX_ADVISORIES: usize = 64;
 pub const MAX_PRUNED_WORKTREES: usize = 64;
 pub const MAX_FILED_FINDINGS: usize = 256;
+pub const ESCALATION_EVENT_TTL_SECS: u64 = 86_400;
 
 const LEDGER_FILE: &str = "agent-doctor-ledger.json";
 const LOCK_FILE: &str = "agent-doctor-ledger.lock";
 const PENDING_FILE: &str = ".agent-doctor-ledger.json.pending";
+const DOCTOR_CONFIG_FILE: &str = "doctor-config.json";
 const MAX_LEDGER_BYTES: usize = 4 * 1024 * 1024;
 const LOCK_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(15);
 const GIT_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_GIT_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
+const MAX_IPC_FINDINGS: usize = 16;
+const MAX_IPC_ACTIONS: usize = 16;
+const MAX_IPC_PROPOSALS: usize = 8;
+
+/// Optional private `0600` runtime config stored at `<daemon-root>/doctor-config.json`
+/// enabling autonomous timer/wakeup probes, filing, and safe pruning (V2-B3, V2-B4).
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+pub struct DoctorRuntimeConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub auto_file_harness_bugs: bool,
+    #[serde(default)]
+    pub safe_worktree_prune: bool,
+    #[serde(default)]
+    pub origin: Option<String>,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub parent_task: Option<String>,
+    #[serde(default)]
+    pub doctor_key_file: Option<PathBuf>,
+    #[serde(default)]
+    pub central_config_path: Option<PathBuf>,
+    #[serde(default)]
+    pub repo_root: Option<PathBuf>,
+    #[serde(default)]
+    pub pool_root: Option<PathBuf>,
+    #[serde(default)]
+    pub allow_loopback_http: bool,
+    #[serde(default)]
+    pub session_probe_file: Option<PathBuf>,
+    #[serde(default)]
+    pub credentials_probe_file: Option<PathBuf>,
+    #[serde(default)]
+    pub keychain_lock_marker: Option<PathBuf>,
+    #[serde(default)]
+    pub tix_bin: Option<PathBuf>,
+}
+
+pub fn load_doctor_runtime_config(root: &Path) -> Option<DoctorRuntimeConfig> {
+    let path = root.join(DOCTOR_CONFIG_FILE);
+    let meta = fs::symlink_metadata(&path).ok()?;
+    if meta.file_type().is_symlink()
+        || !meta.is_file()
+        || meta.uid() != uid()
+        || meta.mode() & 0o077 != 0
+        || meta.len() > 64 * 1024
+    {
+        return None;
+    }
+    let bytes = fs::read(&path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
 
 fn grant_action_name(a: GrantAction) -> &'static str {
     match a {
@@ -116,9 +173,6 @@ pub struct AgentDoctorEnrollment {
     pub project: String,
     pub audience: String,
     pub doctor_npub: String,
-    /// Map of fleet role / builder slot name -> dedicated BIP-340 npub.
-    /// Must include `fleet_orchestrator`, `reviewer`, `review_fixer`,
-    /// `detached_integrator`, and `release_agent`.
     pub fleet_role_npubs: BTreeMap<String, String>,
     #[serde(default = "default_hourly_interval")]
     pub interval_seconds: u64,
@@ -196,8 +250,9 @@ impl AgentDoctorEnrollment {
 }
 
 // ---------------------------------------------------------------------------
-// Bounded git subprocess runner (S7: timeout + process-group kill +
-// `--no-optional-locks` on read-only git calls).
+// Truly bounded subprocess runner (V2-S5): non-blocking pipes + poll() +
+// process-group SIGKILL; NEVER calls blocking join() on a pipe reader after
+// exit or timeout, so grandchildren holding stdout/stderr cannot hang us.
 // ---------------------------------------------------------------------------
 
 fn kill_process_group(pgid: u32) {
@@ -211,28 +266,51 @@ fn kill_process_group(pgid: u32) {
     }
 }
 
-fn spawn_capped_reader<R: Read + Send + 'static>(mut reader: R) -> thread::JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut buf = Vec::new();
-        let mut chunk = [0u8; 8192];
-        loop {
-            match reader.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    let room = MAX_GIT_OUTPUT_BYTES.saturating_sub(buf.len());
-                    if room == 0 {
-                        break;
-                    }
-                    buf.extend_from_slice(&chunk[..n.min(room)]);
-                }
-            }
+fn set_nonblocking(fd: libc::c_int) {
+    // SAFETY: fd is a valid open pipe descriptor owned by this function.
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        if flags >= 0 {
+            libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
         }
-        buf
-    })
+    }
 }
 
-fn run_git_bounded<S: AsRef<OsStr>>(args: &[S], timeout: Duration) -> Result<Output> {
-    let mut cmd = Command::new("git");
+fn drain_nonblocking(fd: libc::c_int, buf: &mut Vec<u8>) -> bool {
+    let mut chunk = [0u8; 8192];
+    loop {
+        // SAFETY: fd is a valid non-blocking pipe descriptor.
+        let n = unsafe { libc::read(fd, chunk.as_mut_ptr().cast(), chunk.len()) };
+        if n > 0 {
+            let n = n as usize;
+            let room = MAX_GIT_OUTPUT_BYTES.saturating_sub(buf.len());
+            if room > 0 {
+                buf.extend_from_slice(&chunk[..n.min(room)]);
+            }
+        } else if n == 0 {
+            return true; // EOF
+        } else {
+            let err = std::io::Error::last_os_error();
+            if err.kind() == std::io::ErrorKind::WouldBlock {
+                return false;
+            }
+            if err.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return true;
+        }
+    }
+}
+
+/// Run an arbitrary command with a strict wall-clock deadline and non-blocking
+/// pipe draining so grandchild processes inheriting stdout/stderr never bypass
+/// the timeout (V2-S5).
+pub fn run_command_bounded<S: AsRef<OsStr>>(
+    program: &str,
+    args: &[S],
+    timeout: Duration,
+) -> Result<Output> {
+    let mut cmd = Command::new(program);
     cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -240,49 +318,104 @@ fn run_git_bounded<S: AsRef<OsStr>>(args: &[S], timeout: Duration) -> Result<Out
         .process_group(0);
     let mut child = cmd.spawn()?;
     let pgid = child.id();
-    let stdout_handle = child.stdout.take().map(spawn_capped_reader);
-    let stderr_handle = child.stderr.take().map(spawn_capped_reader);
+
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    if let Some(ref s) = stdout_pipe {
+        set_nonblocking(s.as_raw_fd());
+    }
+    if let Some(ref s) = stderr_pipe {
+        set_nonblocking(s.as_raw_fd());
+    }
+    let mut stdout_buf = Vec::new();
+    let mut stderr_buf = Vec::new();
+    let mut stdout_eof = stdout_pipe.is_none();
+    let mut stderr_eof = stderr_pipe.is_none();
 
     let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait()? {
-            Some(st) => break st,
-            None if Instant::now() >= deadline => {
-                kill_process_group(pgid);
-                let _ = child.kill();
-                let _ = child.wait();
-                if let Some(h) = stdout_handle {
-                    let _ = h.join();
-                }
-                if let Some(h) = stderr_handle {
-                    let _ = h.join();
-                }
-                return Err("git subprocess timed out".into());
-            }
-            None => thread::sleep(Duration::from_millis(10)),
+    let mut exit_status = None;
+    loop {
+        if let Some(ref s) = stdout_pipe
+            && !stdout_eof
+        {
+            stdout_eof = drain_nonblocking(s.as_raw_fd(), &mut stdout_buf);
         }
-    };
-    let stdout = stdout_handle
-        .and_then(|h| h.join().ok())
-        .unwrap_or_default();
-    let stderr = stderr_handle
-        .and_then(|h| h.join().ok())
-        .unwrap_or_default();
-    Ok(Output {
-        status,
-        stdout,
-        stderr,
-    })
+        if let Some(ref s) = stderr_pipe
+            && !stderr_eof
+        {
+            stderr_eof = drain_nonblocking(s.as_raw_fd(), &mut stderr_buf);
+        }
+        if exit_status.is_none()
+            && let Some(st) = child.try_wait()?
+        {
+            exit_status = Some(st);
+        }
+        if let Some(st) = exit_status
+            && stdout_eof
+            && stderr_eof
+        {
+            return Ok(Output {
+                status: st,
+                stdout: stdout_buf,
+                stderr: stderr_buf,
+            });
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            kill_process_group(pgid);
+            let _ = child.kill();
+            let _ = child.wait();
+            drop(stdout_pipe);
+            drop(stderr_pipe);
+            // If the direct child already exited and only a detached grandchild
+            // held the pipe open, return timeout cleanly without blocking.
+            if let Some(st) = exit_status {
+                // Only treat as success if pipes actually reached EOF; otherwise
+                // a grandchild kept running past deadline.
+                let _ = st;
+            }
+            return Err(format!("{program} subprocess timed out").into());
+        }
+        let wait_ms = (deadline - now).as_millis().clamp(1, 50) as libc::c_int;
+        let mut fds = Vec::with_capacity(2);
+        if let Some(ref s) = stdout_pipe
+            && !stdout_eof
+        {
+            fds.push(libc::pollfd {
+                fd: s.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            });
+        }
+        if let Some(ref s) = stderr_pipe
+            && !stderr_eof
+        {
+            fds.push(libc::pollfd {
+                fd: s.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            });
+        }
+        if !fds.is_empty() {
+            // SAFETY: fds contains valid open descriptors for the duration of poll().
+            unsafe {
+                libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, wait_ms);
+            }
+        } else {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+fn run_git_bounded<S: AsRef<OsStr>>(args: &[S], timeout: Duration) -> Result<Output> {
+    run_command_bounded("git", args, timeout)
 }
 
 // ---------------------------------------------------------------------------
-// Read-only collectors (RCP-08 journal, fleet ledger, worktrees, local root)
+// Read-only collectors (RCP-08 journal, fleet ledger, worktrees, probes)
 // ---------------------------------------------------------------------------
 
 /// Read-only inspection of an RCP-08 `tixology-agent-journal` SQLite database.
-/// Never modifies or checkpoints the journal. Note: `JournalInspection` does
-/// not currently expose a retention-gap counter; callers observe integrity or
-/// limit violations via the returned `Result::Err`.
 pub fn inspect_agent_journal_readonly(
     path: &Path,
     instance_id: &str,
@@ -307,15 +440,10 @@ pub fn inspect_agent_journal_readonly(
 fn owner_matches_local_host(owner_host: Option<&str>, local_host: &str) -> bool {
     match owner_host {
         Some(h) if !h.is_empty() && h != "unknown" => h == local_host,
-        // Without a known host we cannot safely assume the PID is local.
         _ => false,
     }
 }
 
-/// Extract referenced worktree paths from EVERY slot in the fleet ledger
-/// regardless of state (`Provisioned`, `Idle`, `Active`, `Draining`,
-/// `Quarantined`, `Revoking`, `Revoked`) so an idle or quarantined slot's
-/// worktree is NEVER treated as an orphan (B4).
 pub fn referenced_worktrees_from_ledger(ledger: &FleetOrchestratorLedger) -> BTreeSet<String> {
     let mut set = BTreeSet::new();
     for slot in ledger.slots().values() {
@@ -332,6 +460,7 @@ pub fn referenced_worktrees_from_ledger(ledger: &FleetOrchestratorLedger) -> BTr
 fn collect_fleet_ledger_observations(
     ledger: &FleetOrchestratorLedger,
     now: u64,
+    observed_dead_at: &mut BTreeMap<String, u64>,
 ) -> (
     Vec<DoctorLeaseObs>,
     BTreeSet<String>,
@@ -340,23 +469,42 @@ fn collect_fleet_ledger_observations(
     let local_host = current_hostname();
     let mut leases = Vec::new();
     let referenced_worktrees = referenced_worktrees_from_ledger(ledger);
+    let mut active_tasks = BTreeSet::new();
+    let mut active_dead_slots = BTreeSet::new();
+
     for slot in ledger.slots().values() {
         let is_live_slot = matches!(
             slot.state,
             SlotState::Active | SlotState::Draining | SlotState::Quarantined
         );
         if let Some(ref task_id) = slot.task_id {
+            if is_live_slot {
+                active_tasks.insert(task_id.clone());
+            }
             let local_owner = owner_matches_local_host(slot.owner_host.as_deref(), &local_host);
             let (pid_alive, definite_dead) = match (local_owner, slot.owner_pid) {
                 (true, Some(pid)) => {
                     let dead = pid_is_definitely_dead(pid);
                     (!dead, dead)
                 }
-                // Remote host or unknown PID host: do NOT probe locally (S4).
                 (false, Some(_)) => (true, false),
                 (_, None) => (false, false),
             };
+            // V2-S4: Record the FIRST time we observed this slot's PID dead so
+            // the reconciliation grace runs from worker exit, not last heartbeat.
+            let exited_at = if is_live_slot && definite_dead {
+                active_dead_slots.insert(slot.slot_id.clone());
+                Some(*observed_dead_at.entry(slot.slot_id.clone()).or_insert(now))
+            } else {
+                None
+            };
             let dwell_secs = now.saturating_sub(slot.last_heartbeat_at.max(slot.started_at));
+            let receipt_ids = slot
+                .claim_id
+                .iter()
+                .chain(slot.operation_id.iter())
+                .cloned()
+                .collect();
             leases.push(DoctorLeaseObs {
                 task_id: task_id.clone(),
                 slot_id: Some(slot.slot_id.clone()),
@@ -365,46 +513,55 @@ fn collect_fleet_ledger_observations(
                 owner_host: slot.owner_host.clone(),
                 owner_pid_alive: pid_alive,
                 dwell_secs,
+                exited_at,
                 reconcile_grace_secs: None,
                 uncertain_write: false,
                 human_blocked: false,
                 worker_exited_without_receipt: is_live_slot && definite_dead,
-                receipt_ids: vec![],
+                receipt_ids,
                 exit_code: None,
             });
         }
     }
-    // B3: Consume `escalate_agent_doctor` fallback events emitted by the
-    // Fleet Orchestrator so stuck slots deterministically wake Agent Doctor.
+    observed_dead_at.retain(|slot_id, _| active_dead_slots.contains(slot_id));
+
+    // V2-B4: Ignore stale (> ESCALATION_EVENT_TTL_SECS) or resolved
+    // `escalate_agent_doctor` events so a 30-day-old event cannot permanently
+    // keep a healthy host unhealthy.
     let mut symptoms = Vec::new();
     for ev in ledger.fallback_events() {
-        if ev.kind == "escalate_agent_doctor" {
-            symptoms.push(DoctorSymptomSignal {
-                component: "fleet_orchestrator".into(),
-                code: "escalate_agent_doctor".into(),
-                message: ev.detail.clone(),
-                task_id: ev.task_id.clone(),
-                ..Default::default()
-            });
+        if ev.kind != "escalate_agent_doctor" {
+            continue;
         }
+        if now.saturating_sub(ev.recorded_at) > ESCALATION_EVENT_TTL_SECS {
+            continue;
+        }
+        if let Some(ref tid) = ev.task_id
+            && !active_tasks.contains(tid)
+        {
+            continue;
+        }
+        symptoms.push(DoctorSymptomSignal {
+            component: "fleet_orchestrator".into(),
+            code: "escalate_agent_doctor".into(),
+            message: ev.detail.clone(),
+            task_id: ev.task_id.clone(),
+            ..Default::default()
+        });
     }
     (leases, referenced_worktrees, symptoms)
 }
 
-/// Read-only inspection of a `FleetOrchestratorLedger` returning lease
-/// observations and EVERY slot-referenced worktree path without mutating
-/// the fleet ledger.
 pub fn inspect_fleet_ledger_readonly(
     fleet_dir: &Path,
     now: u64,
 ) -> Result<(Vec<DoctorLeaseObs>, BTreeSet<String>)> {
     let ledger = FleetOrchestratorLedger::open(fleet_dir)?;
-    let (leases, refs, _) = collect_fleet_ledger_observations(&ledger, now);
+    let mut dead_map = BTreeMap::new();
+    let (leases, refs, _) = collect_fleet_ledger_observations(&ledger, now, &mut dead_map);
     Ok((leases, refs))
 }
 
-/// Read-only inspection of a `FleetOrchestratorLedger` including
-/// `escalate_agent_doctor` fallback event signals.
 pub fn inspect_fleet_ledger_with_signals(
     fleet_dir: &Path,
     now: u64,
@@ -414,35 +571,111 @@ pub fn inspect_fleet_ledger_with_signals(
     Vec<DoctorSymptomSignal>,
 )> {
     let ledger = FleetOrchestratorLedger::open(fleet_dir)?;
-    Ok(collect_fleet_ledger_observations(&ledger, now))
+    let mut dead_map = BTreeMap::new();
+    Ok(collect_fleet_ledger_observations(
+        &ledger,
+        now,
+        &mut dead_map,
+    ))
+}
+
+fn check_probe_file(path: &Path, now: u64) -> bool {
+    let Ok(bytes) = fs::read(path) else {
+        return false;
+    };
+    if bytes.is_empty() {
+        return false;
+    }
+    if let Ok(val) = serde_json::from_slice::<Value>(&bytes) {
+        if val.get("valid").and_then(Value::as_bool) == Some(false) {
+            return false;
+        }
+        if let Some(exp) = val.get("expires_at").and_then(Value::as_u64)
+            && exp <= now
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// Collect real host observations from a daemon root directory (`<root>/fleet`,
-/// daemon health flag, optional journal) so `tix-agentd doctor-tick` never
-/// reports a healthy host as broken on empty stdin (B1, B3).
+/// optional `<root>/doctor-config.json` probes, daemon health flag). Reports
+/// corrupt fleet ledgers as `fleet_ledger_corrupt` instead of silently healthy
+/// (V2-B4).
 pub fn collect_local_observations(
     root: &Path,
     now: u64,
     daemon_healthy: bool,
     hourly_due: bool,
 ) -> DoctorDiagnosisInput {
+    let mut dead_map = BTreeMap::new();
+    collect_local_observations_with_state(root, now, daemon_healthy, hourly_due, &mut dead_map)
+}
+
+fn collect_local_observations_with_state(
+    root: &Path,
+    now: u64,
+    daemon_healthy: bool,
+    hourly_due: bool,
+    observed_dead_at: &mut BTreeMap<String, u64>,
+) -> DoctorDiagnosisInput {
     let mut input = DoctorDiagnosisInput {
         observed_at: now,
         hourly_due,
         orchestrator_daemon_healthy: daemon_healthy,
-        // Healthy defaults unless an actual probe reports failure.
         session_valid: true,
         credentials_valid: true,
         keychain_unlocked: true,
         ..Default::default()
     };
-    let fleet_dir = root.join("fleet");
-    if fleet_dir.exists()
-        && let Ok((leases, _refs, signals)) = inspect_fleet_ledger_with_signals(&fleet_dir, now)
-    {
-        input.leases.extend(leases);
-        input.symptoms.extend(signals);
+
+    let runtime_cfg = load_doctor_runtime_config(root);
+    if let Some(ref cfg) = runtime_cfg {
+        if let Some(ref sf) = cfg.session_probe_file {
+            input.session_valid = check_probe_file(sf, now);
+        }
+        if let Some(ref cf) = cfg.credentials_probe_file {
+            input.credentials_valid = check_probe_file(cf, now);
+        }
+        if let Some(ref kl) = cfg.keychain_lock_marker
+            && kl.exists()
+        {
+            input.keychain_unlocked = false;
+        }
     }
+
+    let fleet_dir = root.join("fleet");
+    let mut referenced_worktrees = BTreeSet::new();
+    if fleet_dir.exists() {
+        match FleetOrchestratorLedger::open(&fleet_dir) {
+            Ok(ledger) => {
+                let (leases, refs, signals) =
+                    collect_fleet_ledger_observations(&ledger, now, observed_dead_at);
+                input.leases.extend(leases);
+                referenced_worktrees.extend(refs);
+                input.symptoms.extend(signals);
+            }
+            Err(_) => {
+                // V2-B4: Corrupt or unreadable fleet ledger MUST NOT silently
+                // report `healthy: true`.
+                input.symptoms.push(DoctorSymptomSignal {
+                    component: "fleet_orchestrator".into(),
+                    code: "fleet_ledger_corrupt".into(),
+                    message: "Fleet Orchestrator ledger is corrupt or unreadable.".into(),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+
+    if let Some(ref cfg) = runtime_cfg
+        && let (Some(repo), Some(pool)) = (cfg.repo_root.as_deref(), cfg.pool_root.as_deref())
+        && let Ok(wts) = inspect_worktrees_readonly_at(repo, pool, &referenced_worktrees, now)
+    {
+        input.worktrees.extend(wts);
+    }
+
     input
 }
 
@@ -472,7 +705,7 @@ fn parse_worktree_porcelain(output: &str) -> Vec<(String, Option<String>)> {
 }
 
 /// Inspect a worktree for uncommitted changes, untracked files, AND gitignored
-/// files (like `.env`) using bounded git with `--no-optional-locks` (B4, S7).
+/// files (like `.env`) using truly bounded git with `--no-optional-locks`.
 /// Returns `(is_dirty, has_ignored_files)`. Fail-closed on error.
 fn worktree_status_flags(wt_path: &Path) -> (bool, bool) {
     let Ok(out) = run_git_bounded(
@@ -505,6 +738,29 @@ fn worktree_status_flags(wt_path: &Path) -> (bool, bool) {
     (is_dirty, has_ignored)
 }
 
+/// V2-S1: Refuse pruning worktrees that contain `skip-worktree` (`S `) or
+/// `assume-unchanged` (`h `) entries because `git status` hides edits to them.
+fn has_hidden_index_flags(wt_path: &Path) -> bool {
+    let Ok(out) = run_git_bounded(
+        &[
+            OsStr::new("--no-optional-locks"),
+            OsStr::new("-C"),
+            wt_path.as_os_str(),
+            OsStr::new("ls-files"),
+            OsStr::new("-v"),
+        ],
+        GIT_TIMEOUT,
+    ) else {
+        return true; // fail closed
+    };
+    if !out.status.success() {
+        return true;
+    }
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .any(|line| line.starts_with("S ") || line.starts_with("h "))
+}
+
 fn unpushed_commit_count(wt_path: &Path) -> u64 {
     let Ok(out) = run_git_bounded(
         &[
@@ -530,29 +786,91 @@ fn unpushed_commit_count(wt_path: &Path) -> u64 {
         .unwrap_or(1)
 }
 
-fn worktree_age_secs(wt_path: &Path, now: u64) -> u64 {
-    let Ok(meta) = fs::symlink_metadata(wt_path) else {
-        return 0;
+/// V2-S1: Check whether any live local process has its cwd inside `target`.
+fn any_live_process_cwd_in_worktree(target: &Path) -> bool {
+    let Ok(canon) = target.canonicalize() else {
+        return true;
     };
-    let ts = meta
+    let canon_str = canon.to_string_lossy();
+    // Bounded lsof listing process cwds only (fast; does not walk target/).
+    let Ok(out) = run_command_bounded(
+        "lsof",
+        &["-n", "-P", "-F", "n", "-d", "cwd"],
+        Duration::from_secs(5),
+    ) else {
+        // On systems without lsof, fall back to Linux /proc/*/cwd if available.
+        let Ok(entries) = fs::read_dir("/proc") else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if !name.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            if let Ok(cwd) = fs::read_link(entry.path().join("cwd"))
+                && cwd.starts_with(&canon)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    for line in String::from_utf8_lossy(&out.stdout).lines() {
+        if let Some(p) = line.strip_prefix('n')
+            && (p == canon_str.as_ref() || Path::new(p).starts_with(&canon))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn mtime_secs(path: &Path) -> Option<u64> {
+    fs::symlink_metadata(path)
+        .ok()?
         .modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
         .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_secs())
-        .or_else(|| {
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .ok()
-                .map(|d| d.as_secs())
-        });
-    match ts {
-        Some(mtime) => now.saturating_sub(mtime),
-        None => 0,
+}
+
+/// V2-S1: Compute age from the **newest** mtime across the worktree root,
+/// immediate entries, and linked `.git` metadata (`HEAD`, `index`, `logs/HEAD`)
+/// so a freshly committed or pushed worktree is never considered old.
+fn worktree_age_secs(wt_path: &Path, now: u64) -> u64 {
+    let mut newest = mtime_secs(wt_path).unwrap_or(0);
+    if let Ok(entries) = fs::read_dir(wt_path) {
+        for entry in entries.take(64).flatten() {
+            if let Some(m) = mtime_secs(&entry.path()) {
+                newest = newest.max(m);
+            }
+        }
+    }
+    let dot_git = wt_path.join(".git");
+    if let Some(m) = mtime_secs(&dot_git) {
+        newest = newest.max(m);
+    }
+    // Linked worktrees store a `.git` file containing `gitdir: <path>`.
+    if let Ok(meta) = fs::symlink_metadata(&dot_git)
+        && meta.is_file()
+        && let Ok(text) = fs::read_to_string(&dot_git)
+        && let Some(raw_gitdir) = text.lines().find_map(|l| l.strip_prefix("gitdir: "))
+    {
+        let gitdir = Path::new(raw_gitdir.trim());
+        for rel in ["HEAD", "index", "logs/HEAD", "FETCH_HEAD", "COMMIT_EDITMSG"] {
+            if let Some(m) = mtime_secs(&gitdir.join(rel)) {
+                newest = newest.max(m);
+            }
+        }
+    }
+    if newest == 0 {
+        0
+    } else {
+        now.saturating_sub(newest)
     }
 }
 
-/// Read-only scan of linked Git worktrees under `pool_root` using bounded
-/// `--no-optional-locks` git commands and real filesystem age metadata.
 pub fn inspect_worktrees_readonly(
     repo_root: &Path,
     pool_root: &Path,
@@ -599,16 +917,18 @@ pub fn inspect_worktrees_readonly_at(
         let canon_str = canon_wt.to_string_lossy().into_owned();
         let bound =
             referenced_worktrees.contains(&wt_str) || referenced_worktrees.contains(&canon_str);
-        let (is_dirty, has_ignored_files) = worktree_status_flags(&canon_wt);
+        let (dirty, has_ignored_files) = worktree_status_flags(&canon_wt);
+        let hidden_dirty = has_hidden_index_flags(&canon_wt);
         let unpushed_commits = unpushed_commit_count(&canon_wt);
         let age_secs = worktree_age_secs(&canon_wt, now);
+        let owner_pid_alive = any_live_process_cwd_in_worktree(&canon_wt);
         result.push(DoctorWorktreeObs {
             path: canon_str,
             branch,
             is_registered_worktree: true,
             bound_to_live_slot: bound,
-            owner_pid_alive: false,
-            is_dirty,
+            owner_pid_alive,
+            is_dirty: dirty || hidden_dirty,
             has_ignored_files,
             unpushed_commits,
             age_secs,
@@ -684,14 +1004,16 @@ fn safe_prune_with_held_ledger(
     let target_str = canonical_target.to_string_lossy().into_owned();
     let cand_str = candidate_path.to_string_lossy().into_owned();
 
-    // B4: Exclude EVERY worktree referenced by ANY slot in the locked ledger
-    // (Active, Draining, Quarantined, Idle, Provisioned, Revoking, Revoked).
     let referenced = referenced_worktrees_from_ledger(ledger);
     if referenced.contains(&target_str) || referenced.contains(&cand_str) {
         return Err("refusing to prune worktree referenced by a fleet ledger slot".into());
     }
 
-    // B4: Enforce positive minimum orphan age.
+    // V2-S1: Check if any live local process has its cwd inside the worktree.
+    if any_live_process_cwd_in_worktree(&canonical_target) {
+        return Err("refusing to prune worktree with live process running inside it".into());
+    }
+
     let age = worktree_age_secs(&canonical_target, now);
     if age < min_orphan_age_secs {
         return Err(format!(
@@ -728,6 +1050,11 @@ fn safe_prune_with_held_ledger(
     if is_dirty {
         return Err("refusing to prune dirty worktree".into());
     }
+    if has_hidden_index_flags(&canonical_target) {
+        return Err(
+            "refusing to prune worktree with skip-worktree or assume-unchanged entries".into(),
+        );
+    }
     if has_ignored_files {
         return Err("refusing to prune worktree containing gitignored files".into());
     }
@@ -754,9 +1081,6 @@ fn safe_prune_with_held_ledger(
     Ok(SafePruneOutcome::Removed)
 }
 
-/// Safely and idempotently remove an orphaned linked Git worktree strictly
-/// contained inside `pool_root` while holding the `FleetOrchestratorLedger`
-/// exclusive flock for the ENTIRE check-and-prune operation (B4, S4, S7).
 #[allow(clippy::too_many_arguments)]
 pub fn safe_prune_orphan_worktree(
     fleet_dir: &Path,
@@ -784,8 +1108,6 @@ pub fn safe_prune_orphan_worktree(
     )
 }
 
-/// Safely inspect and prune all eligible clean orphaned worktrees while holding
-/// the `FleetOrchestratorLedger` exclusive flock across the entire pass (B4).
 pub fn safe_prune_all_orphans_locked(
     fleet_dir: &Path,
     repo_root: &Path,
@@ -828,6 +1150,10 @@ pub struct FiledFindingRecord {
     pub error_signature: String,
     pub idempotency_key: String,
     pub finding_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_status: Option<String>,
     pub proposal_mode: String,
     pub title: String,
     pub component: String,
@@ -875,6 +1201,8 @@ struct DoctorLedgerState {
     last_healthy: Option<bool>,
     consecutive_external_failures: u32,
     backoff_until: Option<u64>,
+    #[serde(default)]
+    observed_dead_at: BTreeMap<String, u64>,
     #[serde(default)]
     filed_findings: BTreeMap<String, FiledFindingRecord>,
     #[serde(default)]
@@ -1008,6 +1336,10 @@ impl AgentDoctorLedger {
         self.state.backoff_until
     }
 
+    pub fn filed_record(&self, error_signature: &str) -> Option<&FiledFindingRecord> {
+        self.state.filed_findings.get(error_signature)
+    }
+
     pub fn should_file_finding(&self, error_signature: &str, now: u64) -> bool {
         match self.state.filed_findings.get(error_signature) {
             None => true,
@@ -1015,10 +1347,6 @@ impl AgentDoctorLedger {
         }
     }
 
-    /// Return `(idempotency_key, recurrence_epoch)` for filing a finding.
-    /// First-time findings use epoch `0`; recurrences filed after cooldown
-    /// expiry advance the epoch so closed tickets do not silently swallow the
-    /// recurrence (S5).
     pub fn next_idempotency_key(&self, error_signature: &str, now: u64) -> (String, u64) {
         let epoch = match self.state.filed_findings.get(error_signature) {
             None => 0,
@@ -1115,43 +1443,13 @@ impl AgentDoctorLedger {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn record_filed_finding(
+    pub fn record_filed_finding_full(
         &mut self,
         error_signature: &str,
         idempotency_key: &str,
         finding_id: &str,
-        proposal_mode: &str,
-        title: &str,
-        component: &str,
-        reason_code: &str,
-        now: u64,
-        cooldown_secs: u64,
-    ) -> Result<()> {
-        let epoch = self
-            .state
-            .filed_findings
-            .get(error_signature)
-            .map_or(0, |r| r.recurrence_epoch);
-        self.record_filed_finding_with_epoch(
-            error_signature,
-            idempotency_key,
-            finding_id,
-            proposal_mode,
-            title,
-            component,
-            reason_code,
-            now,
-            cooldown_secs,
-            epoch,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn record_filed_finding_with_epoch(
-        &mut self,
-        error_signature: &str,
-        idempotency_key: &str,
-        finding_id: &str,
+        proposal_id: Option<&str>,
+        server_status: Option<&str>,
         proposal_mode: &str,
         title: &str,
         component: &str,
@@ -1160,12 +1458,29 @@ impl AgentDoctorLedger {
         cooldown_secs: u64,
         recurrence_epoch: u64,
     ) -> Result<()> {
+        // Server-issued `proposal_id` / `finding_id` are 64-hex SHA-256 digests,
+        // not secrets; preserve exact hex IDs so `GET /proposals/{id}` succeeds.
+        let safe_server_id = |raw: &str, max_len: usize| -> String {
+            if raw.len() == 64 && raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+                raw.to_ascii_lowercase()
+            } else {
+                sanitize_structured_id(raw, max_len)
+            }
+        };
+        let safe_proposal_id = proposal_id.map(|p| safe_server_id(p, 128));
+        let safe_status = server_status.map(|s| sanitize_structured_id(s, 32));
         if let Some(existing) = self.state.filed_findings.get_mut(error_signature) {
             existing.last_seen_at = now;
             existing.cooldown_until = now.saturating_add(cooldown_secs);
             existing.occurrences = existing.occurrences.saturating_add(1);
             existing.idempotency_key = sanitize_structured_id(idempotency_key, 128);
-            existing.finding_id = sanitize_structured_id(finding_id, 128);
+            existing.finding_id = safe_server_id(finding_id, 128);
+            if safe_proposal_id.is_some() {
+                existing.proposal_id = safe_proposal_id;
+            }
+            if safe_status.is_some() {
+                existing.server_status = safe_status;
+            }
             existing.proposal_mode = sanitize_structured_id(proposal_mode, 32);
             existing.reason_code = sanitize_structured_id(reason_code, 64);
             existing.recurrence_epoch = recurrence_epoch;
@@ -1185,7 +1500,9 @@ impl AgentDoctorLedger {
                 FiledFindingRecord {
                     error_signature: error_signature.to_owned(),
                     idempotency_key: sanitize_structured_id(idempotency_key, 128),
-                    finding_id: sanitize_structured_id(finding_id, 128),
+                    finding_id: safe_server_id(finding_id, 128),
+                    proposal_id: safe_proposal_id,
+                    server_status: safe_status,
                     proposal_mode: sanitize_structured_id(proposal_mode, 32),
                     title: redact_text(title, 256),
                     component: sanitize_structured_id(component, 64),
@@ -1200,6 +1517,56 @@ impl AgentDoctorLedger {
             );
         }
         self.persist()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_filed_finding_with_epoch(
+        &mut self,
+        error_signature: &str,
+        idempotency_key: &str,
+        finding_id: &str,
+        proposal_mode: &str,
+        title: &str,
+        component: &str,
+        reason_code: &str,
+        now: u64,
+        cooldown_secs: u64,
+        recurrence_epoch: u64,
+    ) -> Result<()> {
+        self.record_filed_finding_full(
+            error_signature,
+            idempotency_key,
+            finding_id,
+            None,
+            None,
+            proposal_mode,
+            title,
+            component,
+            reason_code,
+            now,
+            cooldown_secs,
+            recurrence_epoch,
+        )
+    }
+
+    pub fn refresh_cooldown(
+        &mut self,
+        error_signature: &str,
+        now: u64,
+        cooldown_secs: u64,
+        server_status: Option<&str>,
+    ) -> Result<()> {
+        if let Some(existing) = self.state.filed_findings.get_mut(error_signature) {
+            existing.last_seen_at = now;
+            existing.cooldown_until = now.saturating_add(cooldown_secs);
+            existing.occurrences = existing.occurrences.saturating_add(1);
+            existing.dedup_hits = existing.dedup_hits.saturating_add(1);
+            if let Some(st) = server_status {
+                existing.server_status = Some(sanitize_structured_id(st, 32));
+            }
+            self.persist()?;
+        }
+        Ok(())
     }
 
     pub fn record_dedup_hit(&mut self, error_signature: &str, now: u64) -> Result<()> {
@@ -1239,6 +1606,8 @@ impl AgentDoctorLedger {
                 json!({
                     "error_signature": f.error_signature,
                     "finding_id": f.finding_id,
+                    "proposal_id": f.proposal_id,
+                    "server_status": f.server_status,
                     "proposal_mode": f.proposal_mode,
                     "title": redact_text(&f.title, 256),
                     "component": f.component,
@@ -1253,14 +1622,14 @@ impl AgentDoctorLedger {
             })
             .collect();
         findings.sort_by_key(|v| std::cmp::Reverse(v["last_seen_at"].as_u64().unwrap_or(0)));
-        findings.truncate(32);
+        findings.truncate(16);
 
         let recent_runs: Vec<Value> = self
             .state
             .recent_runs
             .iter()
             .rev()
-            .take(16)
+            .take(8)
             .map(|r| {
                 json!({
                     "observed_at": r.observed_at,
@@ -1279,7 +1648,7 @@ impl AgentDoctorLedger {
             .advisories
             .iter()
             .rev()
-            .take(16)
+            .take(8)
             .map(|a| {
                 json!({
                     "recorded_at": a.recorded_at,
@@ -1308,10 +1677,45 @@ impl AgentDoctorLedger {
     }
 }
 
+/// Produce a strictly size-bounded IPC projection of `DoctorDiagnosisReport` so
+/// 50+ escalations or 60+ leases NEVER exceed `MAX_REPLY` (V2-B4).
+fn bounded_report_json(report: &DoctorDiagnosisReport) -> Value {
+    let total_findings = report.findings.len();
+    let total_actions = report.actions.len();
+    let total_proposals = report.bug_proposals.len();
+    let truncated = total_findings > MAX_IPC_FINDINGS
+        || total_actions > MAX_IPC_ACTIONS
+        || total_proposals > MAX_IPC_PROPOSALS;
+    let findings: Vec<&DoctorClassifiedFinding> =
+        report.findings.iter().take(MAX_IPC_FINDINGS).collect();
+    let actions: Vec<&DoctorRecoveryAction> = report.actions.iter().take(MAX_IPC_ACTIONS).collect();
+    let bug_proposals: Vec<&DoctorBugProposalDraft> = report
+        .bug_proposals
+        .iter()
+        .take(MAX_IPC_PROPOSALS)
+        .collect();
+    json!({
+        "observed_at": report.observed_at,
+        "healthy": report.healthy,
+        "triggers": report.triggers,
+        "findings": findings,
+        "total_findings_count": total_findings,
+        "external_count": report.external_count,
+        "harness_bug_count": report.harness_bug_count,
+        "backoff_secs": report.backoff_secs,
+        "actions": actions,
+        "total_actions_count": total_actions,
+        "bug_proposals": bug_proposals,
+        "total_proposals_count": total_proposals,
+        "truncated": truncated,
+        "summary": report.summary,
+    })
+}
+
 /// Run a complete read-first diagnostic tick for `root` (collecting fleet
-/// observations, honoring backoff, recording advisories, and persisting the
-/// ledger). Used by both the daemon IPC handler and offline fallback when the
-/// daemon itself is down (B1, B3).
+/// observations with `observed_dead_at` tracking, reporting corrupt ledgers,
+/// filtering stale escalations, honoring backoff, and returning a strictly
+/// frame-bounded JSON reply — V2-B3, V2-B4, V2-S4).
 pub fn run_doctor_tick_for_root(
     root: &Path,
     mut input: DoctorDiagnosisInput,
@@ -1326,21 +1730,29 @@ pub fn run_doctor_tick_for_root(
     if !daemon_reachable {
         input.orchestrator_daemon_healthy = false;
     }
-    let fleet_dir = root.join("fleet");
-    if fleet_dir.exists()
-        && let Ok((leases, _refs, signals)) = inspect_fleet_ledger_with_signals(&fleet_dir, now)
-    {
-        if input.leases.is_empty() {
-            input.leases = leases;
-        }
-        for sig in signals {
-            if !input
-                .symptoms
-                .iter()
-                .any(|s| s.code == sig.code && s.task_id == sig.task_id)
-            {
-                input.symptoms.push(sig);
-            }
+    let collected = collect_local_observations_with_state(
+        root,
+        now,
+        input.orchestrator_daemon_healthy,
+        input.hourly_due,
+        &mut ledger.state.observed_dead_at,
+    );
+    if input.leases.is_empty() {
+        input.leases = collected.leases;
+    }
+    if input.worktrees.is_empty() {
+        input.worktrees = collected.worktrees;
+    }
+    input.session_valid = input.session_valid && collected.session_valid;
+    input.credentials_valid = input.credentials_valid && collected.credentials_valid;
+    input.keychain_unlocked = input.keychain_unlocked && collected.keychain_unlocked;
+    for sig in collected.symptoms {
+        if !input
+            .symptoms
+            .iter()
+            .any(|s| s.code == sig.code && s.task_id == sig.task_id)
+        {
+            input.symptoms.push(sig);
         }
     }
     input.consecutive_external_failures = ledger.consecutive_external_failures();
@@ -1353,9 +1765,90 @@ pub fn run_doctor_tick_for_root(
     }
     let status = ledger.sanitized_status(now);
     Ok(json!({
-        "report": report,
+        "report": bounded_report_json(&report),
         "status": status,
         "daemon_reachable": daemon_reachable,
         "backoff_suppressed": backoff_suppressed,
     }))
+}
+
+/// When `<root>/doctor-config.json` explicitly enables Agent Doctor filing or
+/// pruning, invoke `tix pool doctor tick` so the timer and stuck-state wakeup
+/// actually execute recovery and self-filing end to end (V2-B3).
+pub fn maybe_execute_configured_filing(root: &Path, report_json: &Value, trigger: &str) {
+    let Some(cfg) = load_doctor_runtime_config(root) else {
+        return;
+    };
+    if !cfg.enabled || (!cfg.auto_file_harness_bugs && !cfg.safe_worktree_prune) {
+        return;
+    }
+    let (Some(origin), Some(project), Some(parent_task), Some(key_file)) = (
+        cfg.origin.as_deref(),
+        cfg.project.as_deref(),
+        cfg.parent_task.as_deref(),
+        cfg.doctor_key_file.as_deref(),
+    ) else {
+        return;
+    };
+    let tix_bin = cfg
+        .tix_bin
+        .clone()
+        .or_else(|| {
+            std::env::current_exe()
+                .ok()
+                .and_then(|e| e.parent().map(|d| d.join("tix")))
+                .filter(|p| p.is_file())
+        })
+        .unwrap_or_else(|| PathBuf::from("tix"));
+    let Ok(mut tmp) = tempfile::NamedTempFile::new_in(root.join("doctor")) else {
+        return;
+    };
+    let input = DoctorDiagnosisInput {
+        observed_at: report_json["observed_at"].as_u64().unwrap_or(0),
+        ..Default::default()
+    };
+    let Ok(bytes) = serde_json::to_vec(&input) else {
+        return;
+    };
+    if tmp.write_all(&bytes).is_err() || tmp.flush().is_err() {
+        return;
+    }
+    let mut cmd = Command::new(tix_bin);
+    cmd.args(["pool", "doctor", "tick", "--state-dir"])
+        .arg(root.join("doctor"))
+        .args(["--input"])
+        .arg(tmp.path())
+        .args([
+            "--origin",
+            origin,
+            "--project",
+            project,
+            "--parent-task",
+            parent_task,
+            "--doctor-key-file",
+        ])
+        .arg(key_file)
+        .args(["--trigger", trigger]);
+    if let Some(ref c) = cfg.central_config_path {
+        cmd.args(["--config"]).arg(c).arg("--no-overlay");
+    }
+    if cfg.allow_loopback_http {
+        cmd.arg("--allow-loopback-http");
+    }
+    if cfg.safe_worktree_prune
+        && let (Some(repo), Some(pool)) = (cfg.repo_root.as_deref(), cfg.pool_root.as_deref())
+    {
+        cmd.args(["--fleet-state-dir"])
+            .arg(root.join("fleet"))
+            .args(["--repo-root"])
+            .arg(repo)
+            .args(["--pool-root"])
+            .arg(pool)
+            .arg("--safe-prune");
+    }
+    let _ = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }

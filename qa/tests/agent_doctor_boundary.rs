@@ -297,8 +297,12 @@ fn aaf06_agent_doctor_read_only_suggest_and_lease_preservation_boundaries() {
 
 #[test]
 fn b5_changed_lost_ticket_and_subsequent_bugs_never_deadlock_on_409() {
+    use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+
     let p = Project::new();
     p.bootstrap();
+
+    let (origin, project) = p.0.split_once("/projects/").expect("project URL format");
 
     p.check(
         1,
@@ -332,48 +336,175 @@ fn b5_changed_lost_ticket_and_subsequent_bugs_never_deadlock_on_409() {
         201,
     );
 
-    // Also verify server-side B5 contract:
-    // - Distinct lost tickets T1 and T2 get distinct idempotency keys and both file (201).
-    // - Identical body from a fresh state dir replays idempotently (201).
-    // - A mismatched body reusing a key returns 409 without blocking subsequent keys.
-    let t1_payload = json!({
-        "title": "Agent Doctor: lost_ticket_missing_receipt in handoff (111111111111)",
-        "description": "Classification: harness_bug (lost_ticket_missing_receipt)\nComponent: handoff\nCode: lost_ticket_no_receipt\nError signature: 1111111111111111111111111111111111111111111111111111111111111111\nSummary: Worker exited without a durable handoff receipt.\nAffected task: ticket-T1",
-        "kind": "bug",
-        "parent": "investigations-root",
-        "idempotency_key": "agent-doctor-11111111111111111111111111111111"
-    });
-    let t2_payload = json!({
-        "title": "Agent Doctor: lost_ticket_missing_receipt in handoff (222222222222)",
-        "description": "Classification: harness_bug (lost_ticket_missing_receipt)\nComponent: handoff\nCode: lost_ticket_no_receipt\nError signature: 2222222222222222222222222222222222222222222222222222222222222222\nSummary: Worker exited without a durable handoff receipt.\nAffected task: ticket-T2",
-        "kind": "bug",
-        "parent": "investigations-root",
-        "idempotency_key": "agent-doctor-22222222222222222222222222222222"
-    });
-    let r1 = p.check(8, "POST", "/tasks/add", Some(t1_payload), 201);
-    let r2 = p.check(8, "POST", "/tasks/add", Some(t2_payload.clone()), 201);
-    assert_eq!(r1["mode"], "suggest");
-    assert_eq!(r2["mode"], "suggest");
-    assert_ne!(r1["id"], r2["id"]);
-
-    // Fresh replay with identical deterministic body returns 201 idempotently.
-    let r2_replay = p.check(8, "POST", "/tasks/add", Some(t2_payload), 201);
-    assert_eq!(r2_replay["id"], r2["id"]);
-
-    // Mutated body reusing T2's key produces 409 (server contract), and an
-    // unrelated new bug key still files cleanly (201).
-    let mut t2_mutated = json!({
-        "title": "Agent Doctor: lost_ticket_missing_receipt in handoff (222222222222)",
-        "description": "mutated run_id=other",
-        "kind": "bug",
-        "parent": "investigations-root",
-        "idempotency_key": "agent-doctor-22222222222222222222222222222222"
-    });
-    p.check(8, "POST", "/tasks/add", Some(t2_mutated.clone()), 409);
-    t2_mutated["idempotency_key"] = json!("agent-doctor-33333333333333333333333333333333");
-    t2_mutated["title"] = json!(
-        "Agent Doctor: reviewer_harness_version_or_model_mismatch in reviewer (333333333333)"
+    // V2-S8: Run the ACTUAL `tix pool doctor tick` CLI binary against the live
+    // native SQLite server (no hand-written payloads!).
+    let tix_bin = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join("tix");
+    assert!(
+        tix_bin.is_file(),
+        "build `tix` first (expected at {})",
+        tix_bin.display()
     );
-    let r3 = p.check(8, "POST", "/tasks/add", Some(t2_mutated), 201);
-    assert_eq!(r3["mode"], "suggest");
+
+    let tmp = std::env::temp_dir().join(format!("tix-aaf06-b5-cli-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let key_path = tmp.join("doctor.key");
+    fs::write(&key_path, format!("{:064x}\n", 8u8)).unwrap();
+    fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600)).unwrap();
+    let cfg_path = tmp.join("config.toml");
+    fs::write(
+        &cfg_path,
+        r#"
+schema_version = 1
+
+[listeners.agent_doctor]
+enabled = true
+placement = "local"
+signer_ref = "secret://roles/agent-doctor"
+interval_seconds = 3600
+stuck_dwell_sla_seconds = 1800
+max_recovery_attempts = 3
+investigation_branch = "/task/investigations/"
+auto_file_harness_bugs = true
+safe_worktree_prune = false
+dedup_cooldown_seconds = 21600
+managed_permissions = ["observe", "transcript", "screen"]
+"#,
+    )
+    .unwrap();
+    let state_dir = tmp.join("state");
+    let run_tick = |input_val: serde_json::Value, sd: &std::path::Path| -> serde_json::Value {
+        let inp_path = tmp.join("input.json");
+        fs::write(&inp_path, input_val.to_string()).unwrap();
+        let out = Command::new(&tix_bin)
+            .args(["pool", "doctor", "tick", "--state-dir"])
+            .arg(sd)
+            .args(["--input"])
+            .arg(&inp_path)
+            .args(["--config"])
+            .arg(&cfg_path)
+            .args([
+                "--no-overlay",
+                "--origin",
+                origin,
+                "--project",
+                project,
+                "--doctor-key-file",
+            ])
+            .arg(&key_path)
+            .args([
+                "--parent-task",
+                "investigations-root",
+                "--allow-loopback-http",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "tix pool doctor tick failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    // 1. Lost ticket T1 + V2-B1 secrets -> filed (suggest), ZERO secrets stored on server!
+    let t1_in = json!({
+        "observed_at": 1_800_000_000,
+        "run_id": "run-ghp_superSecretRunToken",
+        "leases": [{
+            "task_id": "ticket-T1",
+            "worker_exited_without_receipt": true,
+            "dwell_secs": 120
+        }],
+        "symptoms": [{
+            "component": "hook",
+            "code": "hook_protocol_error",
+            "message": r#"GITHUB_TOKEN=ghp_leak123 {"password": "pw_leak"} file:///Users/liam/secret"#
+        }]
+    });
+    let r1 = run_tick(t1_in.clone(), &state_dir);
+    assert_eq!(r1["filed"].as_array().unwrap().len(), 2);
+    // Inspect stored proposals as Operator (1); `GET /proposals` only lists
+    // proposals awaiting review by someone other than the proposer.
+    let proposals = p.check(1, "GET", "/proposals", None, 200);
+    assert_eq!(proposals["proposals"].as_array().unwrap().len(), 2);
+    let raw_proposals = proposals.to_string();
+    for leak in [
+        "ghp_superSecretRunToken",
+        "ghp_leak123",
+        "pw_leak",
+        "/Users/liam",
+    ] {
+        assert!(
+            !raw_proposals.contains(leak),
+            "V2-B1 secret leaked to server: {leak} in {raw_proposals}"
+        );
+    }
+
+    // 2. V2-B2: Expire local cooldown while T1 is STILL pending -> MUST NOT
+    // advance epoch or file duplicate `-r1` proposals!
+    let ledger_path = state_dir.join("agent-doctor-ledger.json");
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&fs::read(&ledger_path).unwrap()).unwrap();
+    for rec in doc["filed_findings"].as_object_mut().unwrap().values_mut() {
+        rec["cooldown_until"] = json!(0);
+    }
+    fs::write(&ledger_path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    fs::set_permissions(&ledger_path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let r2_pending = run_tick(t1_in.clone(), &state_dir);
+    assert_eq!(r2_pending["filed"].as_array().unwrap().len(), 0);
+    assert!(
+        r2_pending["deduplicated"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|d| d["source"] == "remote_pending_proposal")
+    );
+    assert_eq!(
+        p.check(1, "GET", "/proposals", None, 200)["proposals"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // 3. T2 + unrelated new bug -> both file cleanly without 409 deadlock!
+    let t2_plus_bug = json!({
+        "observed_at": 1_800_000_500,
+        "leases": [{
+            "task_id": "ticket-T2",
+            "worker_exited_without_receipt": true,
+            "dwell_secs": 120
+        }],
+        "symptoms": [{
+            "component": "reviewer",
+            "code": "model_mismatch",
+            "message": "expected opus got sonnet"
+        }]
+    });
+    let r3 = run_tick(t2_plus_bug, &state_dir);
+    assert_eq!(r3["filed"].as_array().unwrap().len(), 2);
+
+    // 4. Fresh state dir with T1 still pending -> deterministic idempotency
+    // replay returns the SAME proposal IDs with ZERO new proposals created!
+    let fresh_state = tmp.join("fresh-state");
+    let r4_fresh = run_tick(t1_in, &fresh_state);
+    assert_eq!(r4_fresh["errors"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        p.check(1, "GET", "/proposals", None, 200)["proposals"]
+            .as_array()
+            .unwrap()
+            .len(),
+        4
+    );
+
+    let _ = fs::remove_dir_all(&tmp);
 }

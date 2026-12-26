@@ -19,8 +19,8 @@ pub const BACKOFF_SECS: [u64; 4] = [300, 900, 1800, 3600];
 const REDACTED: &str = "[REDACTED]";
 
 // ---------------------------------------------------------------------------
-// Exhaustive shared redactor (covers B6 patterns inline so distinct bugs
-// sharing a redacted path or token do NOT collapse into one signature).
+// Exhaustive shared redactor (covers B6 + V2-B1 patterns inline so distinct
+// bugs sharing a redacted path or token do NOT collapse into one signature).
 // ---------------------------------------------------------------------------
 
 fn is_ident_byte(b: u8) -> bool {
@@ -29,10 +29,6 @@ fn is_ident_byte(b: u8) -> bool {
 
 fn is_base64_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'_' | b'-')
-}
-
-fn is_url_cred_char(b: u8) -> bool {
-    !b.is_ascii_whitespace() && !matches!(b, b'/' | b'@' | b'"' | b'\'' | b')' | b']' | b'>')
 }
 
 fn is_email_local_byte(b: u8) -> bool {
@@ -44,7 +40,7 @@ fn is_email_domain_byte(b: u8) -> bool {
 }
 
 fn is_path_end(b: u8) -> bool {
-    b.is_ascii_whitespace() || matches!(b, b'"' | b'\'' | b',' | b';' | b')' | b']' | b'>')
+    b.is_ascii_whitespace() || matches!(b, b'"' | b'\'' | b'`' | b',' | b';' | b')' | b']' | b'>')
 }
 
 fn starts_with_ignore_ascii_case(haystack: &[u8], prefix: &[u8]) -> bool {
@@ -58,78 +54,104 @@ fn push_redacted_marker(out: &mut String) {
 }
 
 /// Match a URL with embedded userinfo credentials: `scheme://user:pass@host`.
-/// Returns byte length of the `user:pass` span inside `bytes[pos..]`, starting
-/// right after `://`.
+/// Scans the full authority/token up to whitespace/quote/closing delimiter and
+/// uses the **last** `@` so passwords containing `/` or `@` are completely
+/// redacted (V2-B1).
 fn match_url_userinfo(bytes: &[u8], after_scheme: usize) -> Option<usize> {
     let mut i = after_scheme;
-    let mut saw_colon = false;
+    let mut last_at = None;
+    let mut saw_colon_before_at = false;
     while i < bytes.len() {
         let b = bytes[i];
+        if b.is_ascii_whitespace()
+            || matches!(b, b'"' | b'\'' | b'`' | b')' | b']' | b'>' | b',' | b';')
+        {
+            break;
+        }
         if b == b'@' {
-            return (saw_colon && i > after_scheme).then_some(i - after_scheme);
-        }
-        if b == b':' {
-            saw_colon = true;
-        }
-        if !is_url_cred_char(b) {
-            return None;
+            if bytes[after_scheme..i].contains(&b':') {
+                saw_colon_before_at = true;
+            }
+            last_at = Some(i);
         }
         i += 1;
+    }
+    let at_pos = last_at?;
+    (saw_colon_before_at && at_pos > after_scheme).then_some(at_pos - after_scheme)
+}
+
+/// Match an `Authorization: <scheme> <value>` or `X-Api-Key:` / `Cookie:` /
+/// `Set-Cookie:` header starting at `pos`.
+fn match_sensitive_header(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
+    if pos > 0 && is_ident_byte(bytes[pos - 1]) {
+        return None;
+    }
+    let rest = &bytes[pos..];
+    for header in [
+        &b"authorization:"[..],
+        &b"proxy-authorization:"[..],
+        &b"x-api-key:"[..],
+        &b"set-cookie:"[..],
+        &b"cookie:"[..],
+    ] {
+        if !starts_with_ignore_ascii_case(rest, header) {
+            continue;
+        }
+        let mut i = pos + header.len();
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+            i += 1;
+        }
+        if *header == *b"authorization:" || *header == *b"proxy-authorization:" {
+            let scheme_start = i;
+            while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
+                i += 1;
+            }
+            if i > scheme_start {
+                let mut j = i;
+                while j < bytes.len() && matches!(bytes[j], b' ' | b'\t') {
+                    j += 1;
+                }
+                let val_start = j;
+                while j < bytes.len()
+                    && !matches!(bytes[j], b'\r' | b'\n' | b'"' | b'\'' | b';' | b',')
+                    && !bytes[j].is_ascii_whitespace()
+                {
+                    j += 1;
+                }
+                if j > val_start {
+                    return Some((val_start - pos, j - pos));
+                }
+            }
+        }
+        // Generic header value (Cookie, Set-Cookie, X-Api-Key, fallback auth).
+        let val_start = i;
+        while i < bytes.len() && !matches!(bytes[i], b'\r' | b'\n' | b'"' | b'\'') {
+            if *header == *b"x-api-key:"
+                && (bytes[i].is_ascii_whitespace() || matches!(bytes[i], b',' | b';'))
+            {
+                break;
+            }
+            i += 1;
+        }
+        if i > val_start {
+            return Some((val_start - pos, i - pos));
+        }
     }
     None
 }
 
-/// Match an `Authorization: <scheme> <value>` header value starting at `pos`.
-/// Returns total bytes to consume (leaving the scheme name if desired, or
-/// replacing the credential payload).
-fn match_auth_header(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
-    let rest = &bytes[pos..];
-    if !starts_with_ignore_ascii_case(rest, b"authorization:") {
-        return None;
-    }
-    if pos > 0 && is_ident_byte(bytes[pos - 1]) {
-        return None;
-    }
-    let mut i = pos + b"authorization:".len();
-    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
-        i += 1;
-    }
-    // Skip scheme (e.g., Nostr, Bearer, Basic, Token, Digest).
-    let scheme_start = i;
-    while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
-        i += 1;
-    }
-    let scheme_end = i;
-    if scheme_end == scheme_start {
-        return None;
-    }
-    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
-        i += 1;
-    }
-    let val_start = i;
-    while i < bytes.len() && !matches!(bytes[i], b'\r' | b'\n' | b'"' | b'\'' | b';' | b',') {
-        // Stop at obvious prose boundary after header token? Auth headers can
-        // contain spaces in rare schemes, so consume until delimiter/whitespace
-        // if followed by another header/key, else consume the token.
-        if bytes[i].is_ascii_whitespace() {
-            break;
-        }
-        i += 1;
-    }
-    if i > val_start {
-        Some((val_start - pos, i - pos))
-    } else {
-        None
-    }
-}
-
-/// Match standalone `Bearer <tok>` or `Basic <b64>` outside an `Authorization:` prefix.
+/// Match standalone `Bearer <tok>`, `Basic <b64>`, or `Nostr <b64/tok>` outside
+/// an `Authorization:` prefix (including inside JSON strings — V2-B1).
 fn match_standalone_auth_scheme(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
-    if pos > 0 && is_ident_byte(bytes[pos - 1]) {
+    if pos > 0 && bytes[pos - 1].is_ascii_alphanumeric() {
         return None;
     }
     let rest = &bytes[pos..];
-    for (kw, min_len) in [(&b"bearer"[..], 4usize), (&b"basic"[..], 8usize)] {
+    for (kw, min_len) in [
+        (&b"bearer"[..], 4usize),
+        (&b"basic"[..], 8usize),
+        (&b"nostr"[..], 12usize),
+    ] {
         if starts_with_ignore_ascii_case(rest, kw) {
             let after_kw = pos + kw.len();
             if after_kw >= bytes.len() || !matches!(bytes[after_kw], b' ' | b'\t') {
@@ -147,8 +169,6 @@ fn match_standalone_auth_scheme(bytes: &[u8], pos: usize) -> Option<(usize, usiz
             }
             let val_len = i - val_start;
             if val_len >= min_len {
-                // For `basic`, require token-like shape (base64 digits/symbols/mixed case)
-                // so prose like "basic validation" is not redacted.
                 if kw == b"basic" {
                     let slice = &bytes[val_start..i];
                     let has_non_lower = slice.iter().any(|b| {
@@ -157,6 +177,17 @@ fn match_standalone_auth_scheme(bytes: &[u8], pos: usize) -> Option<(usize, usiz
                             || matches!(b, b'+' | b'/' | b'=' | b':' | b'_')
                     });
                     if !has_non_lower {
+                        continue;
+                    }
+                }
+                if kw == b"nostr" {
+                    let slice = &bytes[val_start..i];
+                    let looks_encoded = slice.starts_with(b"eyJ")
+                        || slice.iter().any(|b| {
+                            b.is_ascii_digit() || matches!(b, b'+' | b'/' | b'=' | b'_' | b'.')
+                        })
+                        || slice.len() >= 24;
+                    if !looks_encoded {
                         continue;
                     }
                 }
@@ -169,7 +200,7 @@ fn match_standalone_auth_scheme(bytes: &[u8], pos: usize) -> Option<(usize, usiz
 
 /// Match a JWT `eyJ<hdr>.<payload>.<sig>` starting at `pos`.
 fn match_jwt(bytes: &[u8], pos: usize) -> Option<usize> {
-    if pos > 0 && is_ident_byte(bytes[pos - 1]) {
+    if pos > 0 && bytes[pos - 1].is_ascii_alphanumeric() {
         return None;
     }
     if !bytes[pos..].starts_with(b"eyJ") {
@@ -201,22 +232,32 @@ fn match_jwt(bytes: &[u8], pos: usize) -> Option<usize> {
     }
 }
 
-/// Match distinctive credential token prefixes.
+/// Match distinctive credential token prefixes. Deliberately drops the left
+/// word-boundary restriction so embedded tokens like `run-ghp_...`,
+/// `task_nsec1...`, and `job-sk-ant-...` are ALL redacted (V2-B1).
 fn match_token_prefix(bytes: &[u8], pos: usize) -> Option<usize> {
-    if pos > 0 && is_ident_byte(bytes[pos - 1]) {
-        return None;
-    }
     let rest = &bytes[pos..];
+
+    // 0x + 64 hex chars (private keys / hex tokens — V2-B1).
+    if rest.len() >= 66
+        && rest[0] == b'0'
+        && matches!(rest[1], b'x' | b'X')
+        && rest[2..66].iter().all(|b| b.is_ascii_hexdigit())
+    {
+        let right_ok = rest.len() == 66 || !rest[66].is_ascii_hexdigit();
+        if right_ok {
+            return Some(66);
+        }
+    }
+
     // Case-sensitive Google / AWS prefixes.
-    for (prefix, min_tail) in [(&b"AIza"[..], 16usize)] {
-        if rest.starts_with(prefix) {
-            let mut i = pos + prefix.len();
-            while i < bytes.len() && is_ident_byte(bytes[i]) {
-                i += 1;
-            }
-            if i - (pos + prefix.len()) >= min_tail {
-                return Some(i - pos);
-            }
+    if rest.starts_with(b"AIza") {
+        let mut i = pos + 4;
+        while i < bytes.len() && is_ident_byte(bytes[i]) {
+            i += 1;
+        }
+        if i - (pos + 4) >= 16 {
+            return Some(i - pos);
         }
     }
     for prefix in [&b"AKIA"[..], &b"ASIA"[..]] {
@@ -232,7 +273,8 @@ fn match_token_prefix(bytes: &[u8], pos: usize) -> Option<usize> {
             }
         }
     }
-    // Case-insensitive token prefixes.
+
+    // Case-insensitive distinctive token prefixes (no left boundary required).
     for (prefix, min_tail) in [
         (&b"github_pat_"[..], 4usize),
         (&b"ghp_"[..], 4usize),
@@ -244,6 +286,12 @@ fn match_token_prefix(bytes: &[u8], pos: usize) -> Option<usize> {
         (&b"xoxb-"[..], 4usize),
         (&b"xoxp-"[..], 4usize),
         (&b"xoxa-"[..], 4usize),
+        (&b"xoxs-"[..], 4usize),
+        (&b"xapp-"[..], 4usize),
+        (&b"npm_"[..], 6usize),
+        (&b"sk_live_"[..], 4usize),
+        (&b"sk_test_"[..], 4usize),
+        (&b"rk_live_"[..], 4usize),
         (&b"nsec1"[..], 4usize),
         (&b"sk-ant-"[..], 4usize),
         (&b"sk-"[..], 12usize),
@@ -261,127 +309,250 @@ fn match_token_prefix(bytes: &[u8], pos: usize) -> Option<usize> {
     None
 }
 
-/// Match sensitive key=value / key:value pairs (case-insensitive).
-/// Returns `(keep_len, total_len)` so the key name can remain readable while
-/// the secret value is replaced with `[REDACTED]`.
+const SENSITIVE_KEY_SUFFIXES: &[&[u8]] = &[
+    b"tixology_lease_token",
+    b"aws_secret_access_key",
+    b"anthropic_api_key",
+    b"client_secret",
+    b"access_token",
+    b"refresh_token",
+    b"private_key",
+    b"lease_token",
+    b"access_key",
+    b"api_key",
+    b"apikey",
+    b"password",
+    b"passwd",
+    b"pwd",
+    b"secret",
+    b"token",
+    b"key",
+];
+
+fn is_sensitive_key_name(raw_key: &[u8]) -> bool {
+    let lower: Vec<u8> = raw_key.iter().map(|b| b.to_ascii_lowercase()).collect();
+    let trimmed = lower.trim_ascii_matches_by(|b| matches!(b, b'-'));
+    if SENSITIVE_KEY_SUFFIXES.contains(&trimmed) {
+        return true;
+    }
+    // Match env-var / compound key suffixes like `GITHUB_TOKEN`, `DB_PASSWORD`,
+    // `FOO_API_KEY`, `BAR_CLIENT_SECRET`, etc.
+    for suffix in SENSITIVE_KEY_SUFFIXES {
+        if *suffix == b"key" {
+            continue;
+        }
+        if let Some(prefix) = trimmed.strip_suffix(*suffix)
+            && (prefix.is_empty() || prefix.ends_with(b"_") || prefix.ends_with(b"-"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+trait TrimAsciiBy {
+    fn trim_ascii_matches_by(&self, pred: impl Fn(u8) -> bool) -> &[u8];
+}
+
+impl TrimAsciiBy for [u8] {
+    fn trim_ascii_matches_by(&self, pred: impl Fn(u8) -> bool) -> &[u8] {
+        let start = self.iter().position(|b| !pred(*b)).unwrap_or(self.len());
+        let end = self
+            .iter()
+            .rposition(|b| !pred(*b))
+            .map_or(start, |p| p + 1);
+        &self[start..end]
+    }
+}
+
+/// Match sensitive key/value pairs in query strings, env vars, JSON objects,
+/// whitespace-spaced `password = x`, and CLI flags `--token x` (V2-B1).
 fn match_sensitive_kv(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
     if pos > 0 && is_ident_byte(bytes[pos - 1]) {
         return None;
     }
-    let rest = &bytes[pos..];
-    for key in [
-        &b"tixology_lease_token"[..],
-        &b"lease_token"[..],
-        &b"private_key"[..],
-        &b"access_key"[..],
-        &b"api_key"[..],
-        &b"apikey"[..],
-        &b"password"[..],
-        &b"passwd"[..],
-        &b"secret"[..],
-        &b"token"[..],
-        &b"key"[..],
-    ] {
-        if !starts_with_ignore_ascii_case(rest, key) {
-            continue;
+    let mut i = pos;
+    let quoted_key = if i < bytes.len() && matches!(bytes[i], b'"' | b'\'') {
+        let q = bytes[i];
+        i += 1;
+        Some(q)
+    } else {
+        None
+    };
+    let key_start = i;
+    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-')) {
+        i += 1;
+    }
+    let key_end = i;
+    if key_end == key_start || key_end - key_start > 64 {
+        return None;
+    }
+    let key_bytes = &bytes[key_start..key_end];
+    if !is_sensitive_key_name(key_bytes) {
+        return None;
+    }
+    if let Some(q) = quoted_key {
+        if i >= bytes.len() || bytes[i] != q {
+            return None;
         }
-        let mut i = pos + key.len();
-        if i >= bytes.len() || !matches!(bytes[i], b'=' | b':') {
-            continue;
-        }
-        let sep = bytes[i];
+        i += 1;
+    }
+    let is_cli_flag = key_bytes.starts_with(b"--");
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    let sep = if i < bytes.len() && matches!(bytes[i], b'=' | b':') {
+        let s = bytes[i];
         i += 1;
         while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
             i += 1;
         }
-        let val_start = i;
-        // Handle quoted value.
-        if i < bytes.len() && matches!(bytes[i], b'"' | b'\'') {
-            let quote = bytes[i];
-            i += 1;
-            while i < bytes.len() && bytes[i] != quote {
+        Some(s)
+    } else if is_cli_flag && quoted_key.is_none() && i > key_end {
+        None
+    } else {
+        return None;
+    };
+    let val_start = i;
+    if i >= bytes.len() {
+        return None;
+    }
+    // Avoid double-redacting an already-redacted `[REDACTED]` value (makes
+    // `redact_text` idempotent and prevents `[REDACTED]]` artifacts).
+    if bytes[val_start..].starts_with(REDACTED.as_bytes()) {
+        return None;
+    }
+    let val_end = if matches!(bytes[i], b'"' | b'\'') {
+        let quote = bytes[i];
+        i += 1;
+        while i < bytes.len() && bytes[i] != quote {
+            if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                i += 2;
+            } else {
                 i += 1;
             }
-            if i < bytes.len() {
-                i += 1;
-            }
-            return Some((val_start - pos, i - pos));
         }
+        if i < bytes.len() {
+            i += 1;
+        }
+        i
+    } else {
         while i < bytes.len()
             && !bytes[i].is_ascii_whitespace()
-            && !matches!(bytes[i], b'&' | b';' | b',' | b')' | b']' | b'"' | b'\'')
+            && !matches!(
+                bytes[i],
+                b'&' | b';' | b',' | b')' | b']' | b'}' | b'"' | b'\''
+            )
         {
             i += 1;
         }
-        let val_len = i - val_start;
-        if val_len == 0 {
-            continue;
-        }
-        // Avoid over-redacting innocent prose like `key: value` when `key` is short
-        // and not followed by a hex/long credential; keep `password=`, `token=`,
-        // `secret=`, `api_key=`, `lease_token=` strict even for short values.
-        if key == b"key" {
-            let val = &bytes[val_start..i];
-            let is_hex_like = val.len() >= 16 && val.iter().all(|b| b.is_ascii_hexdigit());
-            if sep != b'=' && !is_hex_like && val.len() < 24 {
-                continue;
-            }
-        }
-        if key == b"key" && sep == b'=' {
-            let val = &bytes[val_start..i];
-            if val.len() < 8 && !val.iter().all(|b| b.is_ascii_hexdigit()) {
-                continue;
-            }
-        }
-        return Some((val_start - pos, i - pos));
+        i
+    };
+    let val_len = val_end - val_start;
+    if val_len == 0 {
+        return None;
     }
-    None
+    // Avoid over-redacting innocent prose like `key: value`.
+    let key_lower: Vec<u8> = key_bytes.iter().map(|b| b.to_ascii_lowercase()).collect();
+    if key_lower.as_slice() == b"key" {
+        let val = &bytes[val_start..val_end];
+        let is_hex_like = val.len() >= 16 && val.iter().all(|b| b.is_ascii_hexdigit());
+        if sep != Some(b'=') && !is_hex_like && val.len() < 24 {
+            return None;
+        }
+        if sep == Some(b'=') && val.len() < 8 && !is_hex_like {
+            return None;
+        }
+    }
+    // Avoid redacting `--token` followed by another flag (`--token --help`).
+    if sep.is_none() && bytes[val_start] == b'-' {
+        return None;
+    }
+    Some((val_start - pos, val_end - pos))
 }
 
-/// Match private local filesystem paths (`/Users/...`, `/home/...`, `/root/...`,
-/// `/private/var/...`, `/Volumes/...`, `~/...`, `C:\Users\...`).
+const PRIVATE_PATH_PREFIXES: &[&[u8]] = &[
+    b"file:///Users/",
+    b"file:///home/",
+    b"file:///root/",
+    b"file:///private/var/",
+    b"file:///var/folders/",
+    b"file:///Volumes/",
+    b"/Users/",
+    b"/home/",
+    b"/root/",
+    b"/private/var/",
+    b"/var/folders/",
+    b"/Volumes/",
+    b"~/",
+];
+
+/// Match private local filesystem paths including `file://`, `/var/folders/`,
+/// backticked paths, `-I/Users/...`, and quoted paths containing spaces (V2-B1).
 fn match_private_path(bytes: &[u8], pos: usize) -> Option<usize> {
     let rest = &bytes[pos..];
     let left_ok = pos == 0
         || bytes[pos - 1].is_ascii_whitespace()
         || matches!(
             bytes[pos - 1],
-            b'"' | b'\'' | b'(' | b'[' | b'=' | b':' | b',' | b';' | b'<'
-        );
+            b'"' | b'\'' | b'`' | b'(' | b'[' | b'=' | b':' | b',' | b';' | b'<'
+        )
+        || (pos >= 2
+            && bytes[pos - 2] == b'-'
+            && matches!(bytes[pos - 1], b'I' | b'L' | b'C' | b'f'));
     if !left_ok {
         return None;
     }
-    let matched_prefix = [
-        &b"/Users/"[..],
-        &b"/home/"[..],
-        &b"/root/"[..],
-        &b"/private/var/"[..],
-        &b"/Volumes/"[..],
-        &b"~/"[..],
-    ]
-    .iter()
-    .find(|p| rest.starts_with(p))
-    .map(|p| p.len())
-    .or_else(|| {
-        if rest.len() >= 10
-            && rest[0].is_ascii_alphabetic()
-            && rest[1] == b':'
-            && (rest[2] == b'\\' || rest[2] == b'/')
-            && starts_with_ignore_ascii_case(&rest[3..], b"users")
-            && (rest[8] == b'\\' || rest[8] == b'/')
-        {
-            Some(9)
-        } else {
-            None
+    let matched_prefix = PRIVATE_PATH_PREFIXES
+        .iter()
+        .find(|p| rest.starts_with(p))
+        .map(|p| p.len())
+        .or_else(|| {
+            if rest.len() >= 10
+                && rest[0].is_ascii_alphabetic()
+                && rest[1] == b':'
+                && (rest[2] == b'\\' || rest[2] == b'/')
+                && starts_with_ignore_ascii_case(&rest[3..], b"users")
+                && (rest[8] == b'\\' || rest[8] == b'/')
+            {
+                Some(9)
+            } else {
+                None
+            }
+        })?;
+    let enclosing_quote = if pos > 0 && matches!(bytes[pos - 1], b'"' | b'\'' | b'`') {
+        Some(bytes[pos - 1])
+    } else {
+        None
+    };
+    let mut i = pos + matched_prefix;
+    if let Some(q) = enclosing_quote {
+        while i < bytes.len() && bytes[i] != q && !matches!(bytes[i], b'\r' | b'\n') {
+            i += 1;
         }
-    });
-    let plen = matched_prefix?;
-    let mut i = pos + plen;
-    while i < bytes.len() && !is_path_end(bytes[i]) {
-        i += 1;
+    } else {
+        while i < bytes.len() && !is_path_end(bytes[i]) {
+            i += 1;
+        }
+        // If followed by spaces and more path segments containing `/`, keep
+        // consuming the path (handles unquoted `/Users/alice/My App/key.pem`).
+        while i < bytes.len() && bytes[i] == b' ' {
+            let mut j = i + 1;
+            let mut saw_slash = false;
+            while j < bytes.len() && !is_path_end(bytes[j]) {
+                if bytes[j] == b'/' {
+                    saw_slash = true;
+                }
+                j += 1;
+            }
+            if saw_slash {
+                i = j;
+            } else {
+                break;
+            }
+        }
     }
-    // Also accept bare `/Users/` or `/root/` if followed by non-space.
-    if i > pos + plen { Some(i - pos) } else { None }
+    (i > pos + matched_prefix).then_some(i - pos)
 }
 
 /// Match bare email addresses (`local@domain.tld`).
@@ -421,9 +592,12 @@ fn match_email(bytes: &[u8], pos: usize) -> Option<usize> {
     }
 }
 
-/// Match bare 64-char hex secret.
+/// Match bare standalone 64-char hex secret (skips Tix entity/proposal IDs
+/// such as `plan-<64hex>`, `bug-<64hex>`, `proposal-<64hex>` while still
+/// redacting standalone 64-hex private keys and `0x<64hex>`).
 fn match_bare_64_hex(bytes: &[u8], pos: usize) -> Option<usize> {
-    if pos > 0 && bytes[pos - 1].is_ascii_alphanumeric() {
+    if pos > 0 && (bytes[pos - 1].is_ascii_alphanumeric() || matches!(bytes[pos - 1], b'-' | b'_'))
+    {
         return None;
     }
     if pos + 64 > bytes.len() {
@@ -451,21 +625,21 @@ pub fn redact_text(raw: &str, max_chars: usize) -> String {
     let mut out = String::with_capacity(cleaned.len().min(max_chars));
     let mut i = 0usize;
     while i < bytes.len() {
-        // 1. Authorization: <scheme> <credential>
-        if let Some((keep, total)) = match_auth_header(bytes, i) {
+        // 1. Sensitive HTTP headers (Authorization, Proxy-Authorization, X-Api-Key, Cookie, Set-Cookie)
+        if let Some((keep, total)) = match_sensitive_header(bytes, i) {
             out.push_str(&cleaned[i..i + keep]);
             push_redacted_marker(&mut out);
             i += total;
             continue;
         }
-        // 2. Standalone Bearer / Basic <credential>
+        // 2. Standalone Bearer / Basic / Nostr <credential>
         if let Some((keep, total)) = match_standalone_auth_scheme(bytes, i) {
             out.push_str(&cleaned[i..i + keep]);
             push_redacted_marker(&mut out);
             i += total;
             continue;
         }
-        // 3. URL with credentials (`scheme://user:pass@host`)
+        // 3. URL with credentials (`scheme://user:pass@host`) — handles `/` and `@` in passwords
         if bytes[i..].starts_with(b"://")
             && let Some(cred_len) = match_url_userinfo(bytes, i + 3)
         {
@@ -474,14 +648,14 @@ pub fn redact_text(raw: &str, max_chars: usize) -> String {
             i += 3 + cred_len;
             continue;
         }
-        // 4. Sensitive key=value / key:value
+        // 4. Sensitive key/value pairs (env vars, JSON, query params, `--token x`, `password = x`)
         if let Some((keep, total)) = match_sensitive_kv(bytes, i) {
             out.push_str(&cleaned[i..i + keep]);
             push_redacted_marker(&mut out);
             i += total;
             continue;
         }
-        // 5. Token prefixes (`ghp_`, `nsec1`, `sk-ant-`, `sk-`, `xoxb-`, `glpat-`, `AIza`, `AKIA`, ...)
+        // 5. Token prefixes (no left boundary: catches `run-ghp_...`, `task_nsec1...`, `0x<64hex>`)
         if let Some(len) = match_token_prefix(bytes, i) {
             push_redacted_marker(&mut out);
             i += len;
@@ -499,7 +673,7 @@ pub fn redact_text(raw: &str, max_chars: usize) -> String {
             i += len;
             continue;
         }
-        // 8. Private local paths (`/Users/`, `/home/`, `/root/`, `/private/var/`, `/Volumes/`, `~/`, `C:\Users\`)
+        // 8. Private local paths (`file:///Users/`, `/var/folders/`, backticks, `-I`, quoted spaces)
         if let Some(len) = match_private_path(bytes, i) {
             push_redacted_marker(&mut out);
             i += len;
@@ -531,8 +705,8 @@ pub fn contains_secret_or_private_path(raw: &str) -> bool {
 
 /// Sanitize a structured identifier (`task_id`, `run_id`, `workflow_version`,
 /// `claim_generation`, `receipt_id`, `component`, `code`) through the shared
-/// redactor FIRST so tokens like `ghp_...`, `nsec1...`, `sk-ant-...` can never
-/// leak through identifier fields.
+/// redactor FIRST so tokens like `run-ghp_...`, `task_nsec1...`, `job-sk-ant-...`
+/// can never leak through identifier fields (B6, V2-B1).
 pub fn sanitize_structured_id(raw: &str, max_len: usize) -> String {
     if contains_secret_or_private_path(raw) {
         return REDACTED.to_owned();
@@ -588,6 +762,7 @@ pub enum TriggerKind {
 #[serde(rename_all = "snake_case")]
 pub enum ExternalFailureReason {
     AiProviderAuthOrQuota,
+    GitHubAuthFailed,
     GitHubOutage,
     CloudflareOutage,
     OriginNetworkOutage,
@@ -640,6 +815,7 @@ impl FailureClass {
         match self {
             Self::ExternalFailure(r) => match r {
                 ExternalFailureReason::AiProviderAuthOrQuota => "ai_provider_auth_or_quota",
+                ExternalFailureReason::GitHubAuthFailed => "github_auth_failed",
                 ExternalFailureReason::GitHubOutage => "github_outage",
                 ExternalFailureReason::CloudflareOutage => "cloudflare_outage",
                 ExternalFailureReason::OriginNetworkOutage => "origin_network_outage",
@@ -683,6 +859,10 @@ pub struct LeaseObservation {
     pub owner_pid_alive: bool,
     #[serde(default)]
     pub dwell_secs: u64,
+    /// Timestamp when worker exit was first observed (V2-S4: grace runs from
+    /// exit time, NOT from last heartbeat).
+    #[serde(default)]
+    pub exited_at: Option<u64>,
     #[serde(default)]
     pub reconcile_grace_secs: Option<u64>,
     #[serde(default)]
@@ -774,6 +954,8 @@ pub struct SymptomSignal {
     pub exit_code: Option<i32>,
     #[serde(default)]
     pub repeat_count: u32,
+    #[serde(default)]
+    pub dwell_secs: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -830,8 +1012,6 @@ pub struct DoctorInput {
     pub fallback_presets: Vec<String>,
 }
 
-/// Manual `Default` matching the serde healthy defaults (`default_true`) so
-/// empty stdin or `DoctorInput::default()` never reports a healthy host broken.
 impl Default for DoctorInput {
     fn default() -> Self {
         Self {
@@ -924,11 +1104,11 @@ pub struct HarnessBugProposalDraft {
     pub error_signature: String,
     pub idempotency_key: String,
     pub title: String,
-    /// Strictly deterministic body keyed only by `error_signature` (no
-    /// fluctuating run IDs, claim generations, or receipts) so server-side
-    /// idempotency never fails with HTTP 409 when a finding recurs.
+    /// Uses normalized summary template (so `retry 7` and `retry 8` match
+    /// identically — V2-S3) plus redacted AAF section 3.7 reproduction evidence
+    /// (`workflow_version`, `run_id`, `claim_generation`, `receipt_ids`,
+    /// `exit_code` — V2-S6).
     pub description: String,
-    /// Non-idempotency-keyed per-occurrence telemetry for local ledger/logs.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub evidence_note: String,
     pub reason: HarnessBugReason,
@@ -955,9 +1135,6 @@ pub fn backoff_for_attempt(attempt: u32) -> u64 {
     BACKOFF_SECS[idx]
 }
 
-/// Compute a versioned idempotency key incorporating recurrence epoch so a
-/// closed/resolved finding can be filed cleanly as a new recurrence instead of
-/// silently replaying the old ticket's receipt.
 pub fn idempotency_key_for_epoch(error_signature: &str, recurrence_epoch: u64) -> String {
     if recurrence_epoch == 0 {
         format!("agent-doctor-{}", &error_signature[..32])
@@ -983,11 +1160,16 @@ fn is_hex_id_like(token: &str) -> bool {
     if trimmed.is_empty() {
         return false;
     }
+    if let Some(hex_part) = trimmed.strip_prefix("0x")
+        && !hex_part.is_empty()
+        && hex_part.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return true;
+    }
     if trimmed.len() >= 8 && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
         return true;
     }
-    // Short hyphenated hex IDs like `8f3a-11`, `9b1c-22` (at least one digit + one alpha hex).
-    if trimmed.contains('-') && trimmed.len() >= 4 && trimmed.len() <= 40 {
+    if trimmed.contains('-') && (4..=40).contains(&trimmed.len()) {
         let parts: Vec<&str> = trimmed.split('-').collect();
         let all_hex = parts
             .iter()
@@ -1011,61 +1193,132 @@ fn is_iso_timestamp_like(token: &str) -> bool {
         && matches!(bytes[10], b't' | b'T')
 }
 
-/// Normalize volatile runtime values (PIDs, timestamps, retry counts, hex IDs,
-/// UUIDs) while preserving redacted diagnostic context so distinct bugs sharing
-/// a redacted path do NOT collide and retries of the same bug do NOT drift.
+fn is_duration_ms(token: &str) -> bool {
+    let trimmed = token.trim_matches(|c: char| matches!(c, ',' | ';' | ')' | '('));
+    if let Some(num) = trimmed.strip_suffix("ms") {
+        !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit())
+    } else {
+        false
+    }
+}
+
+fn is_ratio_counter(token: &str) -> bool {
+    if let Some((a, b)) = token.split_once('/') {
+        !a.is_empty()
+            && !b.is_empty()
+            && a.bytes().all(|c| c.is_ascii_digit())
+            && b.bytes().all(|c| c.is_ascii_digit())
+    } else {
+        false
+    }
+}
+
+/// Normalize volatile runtime values over the **entire** redacted string
+/// (no 32-word cap!) while preserving `HTTP \d{3}` status codes and redacted
+/// context so distinct bugs never collide and retries never drift (V2-S3).
 pub fn normalize_symptom_for_signature(raw: &str) -> String {
-    let scrubbed = redact_text(raw, 512).to_ascii_lowercase();
-    let mut tokens: Vec<&str> = Vec::new();
-    let mut prev_counter_kw = false;
-    for word in scrubbed.split_whitespace().take(32) {
-        if word.starts_with("pid=")
-            || word.starts_with("ts=")
-            || word.starts_with("at=")
-            || word.starts_with("gen=")
-            || word.starts_with("generation=")
-            || word.starts_with("run=")
+    let scrubbed = redact_text(raw, 2048).to_ascii_lowercase();
+    let mut tokens: Vec<String> = Vec::new();
+    let mut prev_kw: Option<&str> = None;
+    for word in scrubbed.split_whitespace() {
+        let stripped = word.trim_matches(|c: char| matches!(c, ',' | ';'));
+        if stripped.starts_with("pid=")
+            || stripped.starts_with("ts=")
+            || stripped.starts_with("at=")
+            || stripped.starts_with("gen=")
+            || stripped.starts_with("generation=")
+            || stripped.starts_with("run=")
         {
-            prev_counter_kw = false;
+            prev_kw = None;
             continue;
         }
-        if let Some((k, _v)) = word.split_once('=')
-            && matches!(
-                k,
-                "id" | "req" | "request" | "request_id" | "trace" | "trace_id" | "nonce"
-            )
+        if let Some((k, _v)) = stripped.split_once('=') {
+            match k {
+                "retry" | "attempt" | "retries" | "attempts" => {
+                    tokens.push(format!("{k}=<num>"));
+                    prev_kw = None;
+                    continue;
+                }
+                "id" | "req" | "request" | "request_id" | "trace" | "trace_id" | "nonce" => {
+                    tokens.push(if k == "id" {
+                        "id=<id>".to_owned()
+                    } else {
+                        "<kv>".to_owned()
+                    });
+                    prev_kw = None;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        // Preserve HTTP status codes verbatim (`http 404` vs `http 500`).
+        if prev_kw == Some("http")
+            && stripped.len() == 3
+            && stripped.bytes().all(|b| b.is_ascii_digit())
         {
-            tokens.push(match k {
-                "id" => "id=<id>",
-                _ => "<kv>",
+            tokens.push(stripped.to_owned());
+            prev_kw = None;
+            continue;
+        }
+        // `(pid 123)` or `pid 123`
+        if (prev_kw == Some("pid") || prev_kw == Some("(pid"))
+            && stripped
+                .trim_end_matches(')')
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+        {
+            tokens.push(if stripped.ends_with(')') {
+                "<num>)".to_owned()
+            } else {
+                "<num>".to_owned()
             });
-            prev_counter_kw = false;
+            prev_kw = None;
             continue;
         }
-        if prev_counter_kw && word.bytes().all(|b| b.is_ascii_digit()) {
-            tokens.push("<num>");
-            prev_counter_kw = false;
+        // `exhausted (4)` vs `exhausted (5)`
+        if prev_kw == Some("exhausted")
+            && stripped.starts_with('(')
+            && stripped.ends_with(')')
+            && stripped[1..stripped.len() - 1]
+                .bytes()
+                .all(|b| b.is_ascii_digit())
+        {
+            tokens.push("(<num>)".to_owned());
+            prev_kw = None;
             continue;
         }
-        if is_iso_timestamp_like(word) {
-            tokens.push("<ts>");
-        } else if is_uuid_like(word) {
-            tokens.push("<uuid>");
-        } else if is_hex_id_like(word) {
-            tokens.push("<hex>");
-        } else if word.bytes().all(|b| b.is_ascii_digit()) && !word.is_empty() {
-            tokens.push("<num>");
+        if matches!(prev_kw, Some("retry" | "attempt" | "retries" | "attempts")) {
+            if is_ratio_counter(stripped) {
+                tokens.push("<num>/<num>".to_owned());
+                prev_kw = None;
+                continue;
+            }
+            if stripped.bytes().all(|b| b.is_ascii_digit()) && !stripped.is_empty() {
+                tokens.push("<num>".to_owned());
+                prev_kw = None;
+                continue;
+            }
+        }
+        if is_iso_timestamp_like(stripped) {
+            tokens.push("<ts>".to_owned());
+        } else if is_uuid_like(stripped) {
+            tokens.push("<uuid>".to_owned());
+        } else if is_duration_ms(stripped) {
+            tokens.push("<dur>".to_owned());
+        } else if is_hex_id_like(stripped) {
+            tokens.push("<hex>".to_owned());
+        } else if stripped.bytes().all(|b| b.is_ascii_digit()) && !stripped.is_empty() {
+            tokens.push("<num>".to_owned());
+        } else if stripped == "[redacted]" {
+            tokens.push(REDACTED.to_owned());
         } else {
-            tokens.push(word);
+            tokens.push(stripped.to_owned());
         }
-        prev_counter_kw = matches!(word, "retry" | "attempt" | "retries" | "attempts");
+        prev_kw = Some(stripped);
     }
     tokens.join(" ")
 }
 
-/// Stable SHA-256 signature over normalized failure fields so identical bugs
-/// deduplicate cleanly across retries, PIDs, timestamps, and hosts without
-/// colliding distinct bugs or swallowing distinct lost tickets.
 pub fn compute_error_signature(
     classification: FailureClass,
     component: &str,
@@ -1083,7 +1336,7 @@ pub fn compute_error_signature_scoped(
     scope_id: Option<&str>,
 ) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(b"tix-agent-doctor-sig-v2\0");
+    hasher.update(b"tix-agent-doctor-sig-v3\0");
     hasher.update(classification.reason_code().as_bytes());
     hasher.update(b"\0");
     hasher.update(component.trim().to_ascii_lowercase().as_bytes());
@@ -1106,21 +1359,39 @@ fn is_ai_provider_component(comp: &str) -> bool {
     matches!(
         comp,
         "claude"
+            | "claude-code"
+            | "claude_code"
             | "anthropic"
+            | "anthropic_api"
+            | "anthropic-api"
             | "openai"
+            | "openai_api"
+            | "openai-api"
             | "codex"
+            | "codex-cli"
+            | "codex_cli"
             | "gemini"
             | "agy"
             | "antigravity"
             | "opencode"
             | "ai_provider"
+            | "model_provider"
             | "llm"
             | "provider"
     )
 }
 
 fn is_github_component(comp: &str) -> bool {
-    matches!(comp, "github" | "github_api" | "gh" | "git_remote")
+    matches!(
+        comp,
+        "github"
+            | "github_api"
+            | "github-api"
+            | "github_actions"
+            | "github-actions"
+            | "gh"
+            | "git_remote"
+    )
 }
 
 fn is_cloudflare_component(comp: &str) -> bool {
@@ -1128,15 +1399,12 @@ fn is_cloudflare_component(comp: &str) -> bool {
 }
 
 /// Strict binary classification (`ExternalFailure` vs `HarnessBug`) using
-/// exact structured codes and `(component, http_status)` pairs — zero sloppy
-/// substring matching (`"auth"`, `"oom"`, `"credit"`/`"accredited"`).
+/// exact structured codes and `(component, http_status)` pairs (S1, V2-S2, V2-N4).
 pub fn classify_symptom(sig: &SymptomSignal) -> FailureClass {
     let code = sig.code.trim().to_ascii_lowercase();
     let comp = sig.component.trim().to_ascii_lowercase();
 
-    // 1. Exact harness-bug codes checked FIRST so internal bugs (e.g.
-    // `claim_unauthorized`, `commit_author_mismatch`, `no_room_in_slot`, or
-    // panics whose message contains "accredited") are NEVER misclassified.
+    // 1. Exact harness-bug codes checked FIRST.
     match code.as_str() {
         "hook_protocol_error"
         | "hook_protocol_failure"
@@ -1180,20 +1448,61 @@ pub fn classify_symptom(sig: &SymptomSignal) -> FailureClass {
         "panic" | "crash" | "deterministic_crash" | "repeated_crash" => {
             return FailureClass::HarnessBug(HarnessBugReason::RepeatedDeterministicCrash);
         }
-        "claim_unauthorized" | "commit_author_mismatch" | "no_room_in_slot" => {
+        "claim_unauthorized"
+        | "commit_author_mismatch"
+        | "no_room_in_slot"
+        | "fleet_ledger_corrupt"
+        | "capture_retention_gap" => {
             return FailureClass::HarnessBug(HarnessBugReason::OrchestratorStuckNoProgress);
         }
         _ => {}
     }
 
-    // 2. Exact external-failure codes.
+    // V2-S2: Local daemon connection_refused and lease token_expired are
+    // internal harness bugs, NOT origin/provider outages.
+    if matches!(comp.as_str(), "agentd" | "orchestrator" | "daemon") && code == "connection_refused"
+    {
+        return FailureClass::HarnessBug(HarnessBugReason::OrchestratorStuckNoProgress);
+    }
+    if matches!(comp.as_str(), "lease" | "handoff" | "worker") && code == "token_expired" {
+        return FailureClass::HarnessBug(HarnessBugReason::WedgedLeaseUnrecovered);
+    }
+
+    // 2. Component-specific external codes (`timeout`, `rate_limit_exceeded`, `insufficient_quota`).
+    if is_ai_provider_component(&comp)
+        && matches!(
+            code.as_str(),
+            "timeout"
+                | "rate_limit_exceeded"
+                | "insufficient_quota"
+                | "overloaded"
+                | "overloaded_error"
+        )
+    {
+        return FailureClass::ExternalFailure(ExternalFailureReason::AiProviderAuthOrQuota);
+    }
+    if is_github_component(&comp)
+        && matches!(
+            code.as_str(),
+            "timeout" | "rate_limit_exceeded" | "secondary_rate_limit"
+        )
+    {
+        return FailureClass::ExternalFailure(ExternalFailureReason::GitHubOutage);
+    }
+    if is_github_component(&comp) && matches!(code.as_str(), "auth_failed" | "bad_credentials") {
+        return FailureClass::ExternalFailure(ExternalFailureReason::GitHubAuthFailed);
+    }
+
+    // 3. Exact external-failure codes.
     match code.as_str() {
         "human_hold" | "human_blocked" | "human_hold_active" | "awaiting_operator" => {
             return FailureClass::ExternalFailure(ExternalFailureReason::HumanHold);
         }
         "rate_limit"
         | "rate_limited"
+        | "rate_limit_exceeded"
         | "quota_exceeded"
+        | "insufficient_quota"
         | "billing_error"
         | "billing_exhausted"
         | "oidc_expired"
@@ -1216,6 +1525,9 @@ pub fn classify_symptom(sig: &SymptomSignal) -> FailureClass {
         | "operator_secret_missing"
         | "secret_not_configured" => {
             return FailureClass::ExternalFailure(ExternalFailureReason::MissingOperatorSecret);
+        }
+        "github_auth_failed" => {
+            return FailureClass::ExternalFailure(ExternalFailureReason::GitHubAuthFailed);
         }
         "github_outage" | "github_timeout" | "github_unavailable" | "github_rate_limit" => {
             return FailureClass::ExternalFailure(ExternalFailureReason::GitHubOutage);
@@ -1245,15 +1557,20 @@ pub fn classify_symptom(sig: &SymptomSignal) -> FailureClass {
         _ => {}
     }
 
-    // 3. Exact `(component, http_status)` classification.
+    // 4. Exact `(component, http_status)` classification.
     if let Some(status) = sig.http_status {
         if is_ai_provider_component(&comp)
-            && matches!(status, 401 | 403 | 429 | 500 | 502 | 503 | 529)
+            && matches!(status, 401 | 403 | 408 | 429 | 500 | 502 | 503 | 504 | 529)
         {
             return FailureClass::ExternalFailure(ExternalFailureReason::AiProviderAuthOrQuota);
         }
-        if is_github_component(&comp) && matches!(status, 401 | 403 | 429 | 500 | 502 | 503 | 504) {
-            return FailureClass::ExternalFailure(ExternalFailureReason::GitHubOutage);
+        if is_github_component(&comp) {
+            if matches!(status, 401 | 403) {
+                return FailureClass::ExternalFailure(ExternalFailureReason::GitHubAuthFailed);
+            }
+            if matches!(status, 408 | 429 | 500 | 502 | 503 | 504) {
+                return FailureClass::ExternalFailure(ExternalFailureReason::GitHubOutage);
+            }
         }
         if is_cloudflare_component(&comp)
             && (matches!(status, 429 | 500 | 502 | 503 | 504) || (520..=530).contains(&status))
@@ -1265,7 +1582,7 @@ pub fn classify_symptom(sig: &SymptomSignal) -> FailureClass {
         }
     }
 
-    // 4. Repeat crashes or default orchestrator stuck.
+    // 5. Repeat crashes or default orchestrator stuck.
     if sig.repeat_count >= 2 {
         return FailureClass::HarnessBug(HarnessBugReason::RepeatedDeterministicCrash);
     }
@@ -1276,6 +1593,7 @@ fn trigger_for_symptom(sig: &SymptomSignal, class: FailureClass) -> TriggerKind 
     match class {
         FailureClass::ExternalFailure(
             ExternalFailureReason::AiProviderAuthOrQuota
+            | ExternalFailureReason::GitHubAuthFailed
             | ExternalFailureReason::MissingOperatorSecret,
         ) => TriggerKind::BrokenSessionOrCredentials,
         FailureClass::HarnessBug(HarnessBugReason::LostTicketMissingReceipt) => {
@@ -1286,7 +1604,9 @@ fn trigger_for_symptom(sig: &SymptomSignal, class: FailureClass) -> TriggerKind 
         }
         _ => {
             let code = sig.code.to_ascii_lowercase();
-            if code.contains("review") {
+            if code == "capture_retention_gap" {
+                TriggerKind::CaptureRetentionAnomaly
+            } else if code.contains("review") {
                 TriggerKind::StalledReviewQueue
             } else if code.contains("merge") || code.contains("integrator") {
                 TriggerKind::StalledMergeQueue
@@ -1362,22 +1682,27 @@ fn push_finding(
 
 #[derive(Default)]
 struct ExternalBlockers {
-    human_hold: bool,
+    /// True ONLY for a queue-wide human hold (`queue.human_hold_active`), NOT
+    /// an individual slot's `human_blocked` signal (S2 remainder).
+    queue_human_hold: bool,
     provider_or_secret: Option<ExternalFailureReason>,
-    github_outage: bool,
+    github_blocker: Option<ExternalFailureReason>,
     origin_or_cf_outage: Option<ExternalFailureReason>,
     host_resources: bool,
 }
 
 impl ExternalBlockers {
-    fn record(&mut self, reason: ExternalFailureReason) {
+    fn record_symptom(&mut self, reason: ExternalFailureReason) {
         match reason {
-            ExternalFailureReason::HumanHold => self.human_hold = true,
+            // Individual slot human_blocked signals are scoped to that slot.
+            ExternalFailureReason::HumanHold => {}
             ExternalFailureReason::AiProviderAuthOrQuota
             | ExternalFailureReason::MissingOperatorSecret => {
                 self.provider_or_secret.get_or_insert(reason);
             }
-            ExternalFailureReason::GitHubOutage => self.github_outage = true,
+            ExternalFailureReason::GitHubOutage | ExternalFailureReason::GitHubAuthFailed => {
+                self.github_blocker.get_or_insert(reason);
+            }
             ExternalFailureReason::CloudflareOutage
             | ExternalFailureReason::OriginNetworkOutage => {
                 self.origin_or_cf_outage.get_or_insert(reason);
@@ -1389,24 +1714,31 @@ impl ExternalBlockers {
 
 /// Deterministic read-first diagnosis, strict binary classification, scoped
 /// external attribution, safe recovery planning, and redacted,
-/// idempotency-stable proposal generation (`AAF-06`).
+/// normalized-template proposal generation (`AAF-06`).
 pub fn diagnose(input: &DoctorInput) -> DoctorReport {
     let mut triggers = BTreeSet::new();
     let mut findings = Vec::new();
     let mut actions = Vec::new();
     let mut ext = ExternalBlockers::default();
+    let sla = input.dwell_sla_secs.max(1);
 
     if input.hourly_due {
         triggers.insert(TriggerKind::HourlyTimer);
     }
     if input.queue.human_hold_active {
-        ext.record(ExternalFailureReason::HumanHold);
+        ext.queue_human_hold = true;
     }
 
     for sig in &input.symptoms {
+        // V2-N3: Enforce dwell SLA on `role_queue_pending` when dwell is supplied.
+        if sig.code.eq_ignore_ascii_case("role_queue_pending")
+            && sig.dwell_secs.is_some_and(|d| d < sla)
+        {
+            continue;
+        }
         let class = classify_symptom(sig);
         if let FailureClass::ExternalFailure(r) = class {
-            ext.record(r);
+            ext.record_symptom(r);
         }
         let trigger = trigger_for_symptom(sig, class);
         let scope = if matches!(
@@ -1439,7 +1771,7 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
     }
 
     if !input.keychain_unlocked {
-        ext.record(ExternalFailureReason::MissingOperatorSecret);
+        ext.record_symptom(ExternalFailureReason::MissingOperatorSecret);
         push_finding(
             &mut findings,
             &mut triggers,
@@ -1458,7 +1790,7 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
         );
     }
     if !input.credentials_valid {
-        ext.record(ExternalFailureReason::AiProviderAuthOrQuota);
+        ext.record_symptom(ExternalFailureReason::AiProviderAuthOrQuota);
         push_finding(
             &mut findings,
             &mut triggers,
@@ -1477,7 +1809,7 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
         );
     }
     if !input.session_valid {
-        ext.record(ExternalFailureReason::MissingOperatorSecret);
+        ext.record_symptom(ExternalFailureReason::MissingOperatorSecret);
         push_finding(
             &mut findings,
             &mut triggers,
@@ -1514,8 +1846,6 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
         );
     }
     if !input.orchestrator_daemon_healthy {
-        // Only attribute daemon unhealthiness externally when host resources
-        // are actually exhausted — never hide it behind an unrelated hold or outage.
         let class = if ext.host_resources {
             FailureClass::ExternalFailure(ExternalFailureReason::HostResourceExhausted)
         } else {
@@ -1539,9 +1869,7 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
         );
     }
 
-    let sla = input.dwell_sla_secs.max(1);
     let q = &input.queue;
-    // S4: Enforce configured dwell threshold for `all_tickets_blocked`.
     if q.total_open > 0
         && q.ready_count == 0
         && q.claimed_count == 0
@@ -1551,7 +1879,7 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
     {
         let class = if let Some(origin_reason) = ext.origin_or_cf_outage {
             FailureClass::ExternalFailure(origin_reason)
-        } else if ext.human_hold {
+        } else if ext.queue_human_hold {
             FailureClass::ExternalFailure(ExternalFailureReason::HumanHold)
         } else {
             FailureClass::HarnessBug(HarnessBugReason::OrchestratorStuckNoProgress)
@@ -1574,7 +1902,9 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
         );
     }
     if q.ready_count > 0 && !q.orchestrator_ingested_ready && q.max_ready_dwell_secs >= sla {
-        let class = if ext.human_hold {
+        // S2 remainder: only a queue-wide hold or provider/secret blocker hides
+        // `ready_not_ingested` — never a single human-blocked slot!
+        let class = if ext.queue_human_hold {
             FailureClass::ExternalFailure(ExternalFailureReason::HumanHold)
         } else if let Some(reason) = ext.provider_or_secret {
             FailureClass::ExternalFailure(reason)
@@ -1599,10 +1929,9 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
         );
     }
 
-    // S2: Scope external blockers strictly to the dependency each queue uses.
     if q.awaiting_review_count > 0 && q.max_review_dwell_secs >= sla {
-        let class = if ext.github_outage {
-            FailureClass::ExternalFailure(ExternalFailureReason::GitHubOutage)
+        let class = if let Some(gh) = ext.github_blocker {
+            FailureClass::ExternalFailure(gh)
         } else if let Some(reason) = ext.provider_or_secret {
             FailureClass::ExternalFailure(reason)
         } else {
@@ -1626,8 +1955,8 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
         );
     }
     if q.accepted_count > 0 && q.max_merge_dwell_secs >= sla {
-        let class = if ext.github_outage {
-            FailureClass::ExternalFailure(ExternalFailureReason::GitHubOutage)
+        let class = if let Some(gh) = ext.github_blocker {
+            FailureClass::ExternalFailure(gh)
         } else {
             FailureClass::HarnessBug(HarnessBugReason::StalledQueueSlaBreach)
         };
@@ -1649,8 +1978,8 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
         );
     }
     if q.release_pending_count > 0 && q.max_release_dwell_secs >= sla {
-        let class = if ext.github_outage {
-            FailureClass::ExternalFailure(ExternalFailureReason::GitHubOutage)
+        let class = if let Some(gh) = ext.github_blocker {
+            FailureClass::ExternalFailure(gh)
         } else {
             FailureClass::HarnessBug(HarnessBugReason::StalledQueueSlaBreach)
         };
@@ -1719,14 +2048,18 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
             });
             continue;
         }
-        // S4: Only flag `lost_ticket_no_receipt` when there are NO receipts AND
-        // the reconciliation grace window has elapsed.
+        // V2-S4: Grace window runs from worker exit time (`exited_at`) when
+        // known, falling back to `dwell_secs` only when `exited_at` is absent.
         let grace = lease
             .reconcile_grace_secs
             .unwrap_or(DEFAULT_RECONCILE_GRACE_SECS);
+        let exit_elapsed = match lease.exited_at {
+            Some(exited) => input.observed_at.saturating_sub(exited),
+            None => lease.dwell_secs,
+        };
         if lease.worker_exited_without_receipt
             && lease.receipt_ids.is_empty()
-            && lease.dwell_secs >= grace
+            && exit_elapsed >= grace
         {
             push_finding(
                 &mut findings,
@@ -1784,11 +2117,12 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
         if wt.bound_to_live_slot || wt.owner_pid_alive || !wt.is_registered_worktree {
             continue;
         }
-        let preserved = wt.is_dirty || wt.has_ignored_files || wt.unpushed_commits > 0;
-        let old_enough = wt.age_secs >= input.min_orphan_age_secs;
-        if !preserved && !old_enough {
+        // V2-S4: Enforce `min_orphan_age_secs` for ALL orphan worktrees (dirty
+        // and clean alike) so freshly modified active directories aren't flagged.
+        if wt.age_secs < input.min_orphan_age_secs {
             continue;
         }
+        let preserved = wt.is_dirty || wt.has_ignored_files || wt.unpushed_commits > 0;
         push_finding(
             &mut findings,
             &mut triggers,
@@ -1813,7 +2147,7 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
             vec![],
             None,
         );
-        if !preserved && old_enough {
+        if !preserved {
             actions.push(SafeRecoveryAction::PruneSafeOrphanWorktree {
                 path: sanitize_worktree_label(&wt.path),
                 branch: wt.branch.as_deref().map(|b| redact_text(b, 128)),
@@ -1839,8 +2173,24 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
             None,
         );
     }
+    // V2-N2: Emit a concrete finding whenever `retention_gap_count > 0`.
     if input.journal.retention_gap_count > 0 {
-        triggers.insert(TriggerKind::CaptureRetentionAnomaly);
+        push_finding(
+            &mut findings,
+            &mut triggers,
+            TriggerKind::CaptureRetentionAnomaly,
+            FailureClass::HarnessBug(HarnessBugReason::UncertainWriteStuck),
+            "agent_journal",
+            "capture_retention_gap",
+            "Capture retention anomaly detected in journal inspection.",
+            None,
+            vec![],
+            None,
+            input.workflow_version.clone(),
+            input.run_id.clone(),
+            vec![],
+            None,
+        );
     }
 
     let mut deduped: Vec<ClassifiedFinding> = Vec::new();
@@ -1906,9 +2256,9 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
                         f.classification.reason_code(),
                         f.component
                     );
-                    // B5: Keep submitted description strictly deterministic per
-                    // error_signature so server-side idempotency never rejects
-                    // a retry with HTTP 409 when run_id/generation/receipts change.
+                    // V2-S3: Use normalized summary template so `retry 7` and
+                    // `retry 8` share BOTH the exact same key AND body!
+                    let normalized_summary = normalize_symptom_for_signature(&f.summary);
                     let mut desc_lines = vec![
                         format!(
                             "Classification: harness_bug ({})",
@@ -1917,38 +2267,37 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
                         format!("Component: {}", f.component),
                         format!("Code: {}", f.code),
                         format!("Error signature: {}", f.error_signature),
-                        format!("Summary: {}", f.summary),
+                        format!("Summary: {normalized_summary}"),
                     ];
-                    if matches!(
-                        reason,
-                        HarnessBugReason::LostTicketMissingReceipt
-                            | HarnessBugReason::WedgedLeaseUnrecovered
-                            | HarnessBugReason::UncertainWriteStuck
-                    ) && !f.task_ids.is_empty()
-                    {
-                        desc_lines.push(format!("Affected task: {}", f.task_ids[0]));
+                    if !f.task_ids.is_empty() {
+                        desc_lines.push(format!("Affected tasks: {}", f.task_ids.join(", ")));
                     }
-                    let description = desc_lines.join("\n");
-
+                    // V2-S6: Include sanitized/redacted AAF section 3.7 reproduction evidence.
                     let mut ev_lines = Vec::new();
                     if !f.task_ids.is_empty() {
                         ev_lines.push(format!("Affected tasks: {}", f.task_ids.join(", ")));
                     }
                     if let Some(ref claim_gen) = f.claim_generation {
+                        desc_lines.push(format!("Claim generation: {claim_gen}"));
                         ev_lines.push(format!("Claim generation: {claim_gen}"));
                     }
                     if let Some(ref ver) = f.workflow_version {
+                        desc_lines.push(format!("Workflow version: {ver}"));
                         ev_lines.push(format!("Workflow version: {ver}"));
                     }
                     if let Some(ref run_id) = f.run_id {
+                        desc_lines.push(format!("Run ID: {run_id}"));
                         ev_lines.push(format!("Run ID: {run_id}"));
                     }
                     if !f.receipt_ids.is_empty() {
+                        desc_lines.push(format!("Receipts: {}", f.receipt_ids.join(", ")));
                         ev_lines.push(format!("Receipts: {}", f.receipt_ids.join(", ")));
                     }
                     if let Some(code) = f.exit_code {
+                        desc_lines.push(format!("Exit code: {code}"));
                         ev_lines.push(format!("Exit code: {code}"));
                     }
+                    let description = desc_lines.join("\n");
                     let evidence_note = ev_lines.join("\n");
 
                     actions.push(SafeRecoveryAction::FileHarnessBugProposal {
@@ -1970,7 +2319,7 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
         }
     }
 
-    let healthy = deduped.is_empty() && !triggers.contains(&TriggerKind::CaptureRetentionAnomaly);
+    let healthy = deduped.is_empty();
     if actions.is_empty() {
         actions.push(SafeRecoveryAction::NoOpHealthy);
     }

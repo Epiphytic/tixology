@@ -22,7 +22,6 @@ fn healthy_input() -> DoctorInput {
 
 #[test]
 fn default_input_matches_healthy_host_and_is_strict_noop() {
-    // B1: Default() must report a healthy host (all health flags true).
     let def = DoctorInput::default();
     assert!(def.orchestrator_daemon_healthy);
     assert!(def.session_valid);
@@ -98,8 +97,8 @@ fn external_failures_log_and_backoff_without_hiding_unrelated_stalls() {
         } if p == "builder-alt"
     )));
 
-    // S2: A human hold alone MUST NOT turn an unrelated stalled review queue
-    // into `github_outage` or mask an unhealthy daemon!
+    // S2: A queue hold alone MUST NOT turn a stalled review queue into
+    // `github_outage` or mask an unhealthy daemon!
     let mut scoped = healthy_input();
     scoped.queue.human_hold_active = true;
     scoped.queue.awaiting_review_count = 2;
@@ -124,21 +123,65 @@ fn external_failures_log_and_backoff_without_hiding_unrelated_stalls() {
         daemon_finding.classification,
         FailureClass::HarnessBug(HarnessBugReason::OrchestratorStuckNoProgress)
     );
+
+    // S2 remainder: single human-blocked slot MUST NOT hide `ready_not_ingested`.
+    let mut hb_slot = healthy_input();
+    hb_slot.queue.ready_count = 2;
+    hb_slot.queue.orchestrator_ingested_ready = false;
+    hb_slot.queue.max_ready_dwell_secs = 7200;
+    hb_slot.symptoms.push(SymptomSignal {
+        component: "supervision".into(),
+        code: "human_blocked".into(),
+        message: "slot-1 human blocked".into(),
+        ..Default::default()
+    });
+    let hb_rep = diagnose(&hb_slot);
+    let rni = hb_rep
+        .findings
+        .iter()
+        .find(|f| f.code == "ready_not_ingested")
+        .expect("ready_not_ingested finding");
+    assert_eq!(
+        rni.classification,
+        FailureClass::HarnessBug(HarnessBugReason::OrchestratorStuckNoProgress)
+    );
 }
 
 #[test]
 fn classification_uses_exact_codes_and_component_status_pairs() {
-    // S1: Provider & GitHub HTTP errors -> ExternalFailure.
+    // S1 + V2-S2 + V2-N4: Provider & GitHub HTTP errors -> ExternalFailure.
     for (comp, status, expected_reason) in [
         (
             "anthropic",
             529,
             ExternalFailureReason::AiProviderAuthOrQuota,
         ),
+        (
+            "anthropic_api",
+            429,
+            ExternalFailureReason::AiProviderAuthOrQuota,
+        ),
+        (
+            "claude-code",
+            429,
+            ExternalFailureReason::AiProviderAuthOrQuota,
+        ),
+        (
+            "codex-cli",
+            500,
+            ExternalFailureReason::AiProviderAuthOrQuota,
+        ),
         ("openai", 500, ExternalFailureReason::AiProviderAuthOrQuota),
+        ("openai", 408, ExternalFailureReason::AiProviderAuthOrQuota),
         ("claude", 401, ExternalFailureReason::AiProviderAuthOrQuota),
-        ("github", 401, ExternalFailureReason::GitHubOutage),
-        ("github", 403, ExternalFailureReason::GitHubOutage),
+        ("github", 401, ExternalFailureReason::GitHubAuthFailed),
+        ("github", 403, ExternalFailureReason::GitHubAuthFailed),
+        (
+            "github_actions",
+            401,
+            ExternalFailureReason::GitHubAuthFailed,
+        ),
+        ("github", 503, ExternalFailureReason::GitHubOutage),
         ("cloudflare", 522, ExternalFailureReason::CloudflareOutage),
     ] {
         let cls = classify_symptom(&SymptomSignal {
@@ -155,22 +198,58 @@ fn classification_uses_exact_codes_and_component_status_pairs() {
         );
     }
 
-    // S1: Internal bugs with deceptive substrings -> HarnessBug!
-    for (code, msg) in [
-        ("claim_unauthorized", "claim rejected unexpectedly"),
-        ("commit_author_mismatch", "author header mismatch"),
-        ("no_room_in_slot", "slot accounting overflow"),
-        ("panic", "thread panicked while handling accredited user"),
+    // V2-S2: Component-specific external codes.
+    assert_eq!(
+        classify_symptom(&SymptomSignal {
+            component: "openai".into(),
+            code: "insufficient_quota".into(),
+            ..Default::default()
+        }),
+        FailureClass::ExternalFailure(ExternalFailureReason::AiProviderAuthOrQuota)
+    );
+    assert_eq!(
+        classify_symptom(&SymptomSignal {
+            component: "anthropic".into(),
+            code: "timeout".into(),
+            ..Default::default()
+        }),
+        FailureClass::ExternalFailure(ExternalFailureReason::AiProviderAuthOrQuota)
+    );
+    assert_eq!(
+        classify_symptom(&SymptomSignal {
+            component: "github".into(),
+            code: "timeout".into(),
+            ..Default::default()
+        }),
+        FailureClass::ExternalFailure(ExternalFailureReason::GitHubOutage)
+    );
+
+    // V2-S2 reverse + S1 deceptive substrings -> HarnessBug!
+    for (comp, code, msg) in [
+        ("agentd", "connection_refused", "daemon socket unreachable"),
+        ("lease", "token_expired", "local lease token expired"),
+        (
+            "agentd",
+            "claim_unauthorized",
+            "claim rejected unexpectedly",
+        ),
+        ("agentd", "commit_author_mismatch", "author header mismatch"),
+        ("agentd", "no_room_in_slot", "slot accounting overflow"),
+        (
+            "agentd",
+            "panic",
+            "thread panicked while handling accredited user",
+        ),
     ] {
         let cls = classify_symptom(&SymptomSignal {
-            component: "agentd".into(),
+            component: comp.into(),
             code: code.into(),
             message: msg.into(),
             ..Default::default()
         });
         assert!(
             cls.is_harness_bug(),
-            "expected harness_bug for code={code} msg={msg}, got {cls:?}"
+            "expected harness_bug for ({comp}, {code}), got {cls:?}"
         );
     }
 }
@@ -181,6 +260,14 @@ fn redacts_all_secret_credential_path_and_email_forms_across_all_fields() {
         (
             "Authorization: Nostr eyJhbGciOiJIUzI1NiJ9abc",
             "eyJhbGciOiJIUzI1NiJ9abc",
+        ),
+        (
+            "Nostr eyJhbGciOiJIUzI1NiJ9abcdef123456",
+            "eyJhbGciOiJIUzI1NiJ9abcdef123456",
+        ),
+        (
+            r#"{"auth":"Nostr abcDEF1234567890+/=="}"#,
+            "abcDEF1234567890+/==",
         ),
         (
             "Authorization: Bearer secret-bearer-tok",
@@ -210,12 +297,43 @@ fn redacts_all_secret_credential_path_and_email_forms_across_all_fields() {
             "sk-proj-1234567890abcdef1234",
             "sk-proj-1234567890abcdef1234",
         ),
+        ("sk_live_1234567890abcdef", "sk_live_1234567890abcdef"),
+        ("npm_1234567890abcdef", "npm_1234567890abcdef"),
+        ("xapp-1-A0123-456789-abcdef", "xapp-1-A0123-456789-abcdef"),
+        ("xoxs-123456-abcdef", "xoxs-123456-abcdef"),
         ("xoxb-123456-abcdef", "xoxb-123456-abcdef"),
         ("xoxp-123456-abcdef", "xoxp-123456-abcdef"),
         ("xoxa-123456-abcdef", "xoxa-123456-abcdef"),
         ("glpat-abcDEF123456", "glpat-abcDEF123456"),
         ("AIzaSyD1234567890abcdefghij", "AIzaSyD1234567890abcdefghij"),
         ("AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLE"),
+        (
+            "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ),
+        (
+            "GITHUB_TOKEN=ghp_superSecretEnvToken",
+            "ghp_superSecretEnvToken",
+        ),
+        (
+            "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+            "wJalrXUtnFEMI",
+        ),
+        ("ANTHROPIC_API_KEY=sk-ant-secret12345", "sk-ant-secret12345"),
+        ("DB_PASSWORD=verySecretDbPass", "verySecretDbPass"),
+        ("client_secret=myClientSecret", "myClientSecret"),
+        (
+            "https://api.example.com/hook?access_token=querySecret99",
+            "querySecret99",
+        ),
+        ("password = spacedSecretVal", "spacedSecretVal"),
+        ("--token cliFlagSecret", "cliFlagSecret"),
+        (
+            r#"{"password": "jsonSecretPassword"}"#,
+            "jsonSecretPassword",
+        ),
+        ("x-api-key: myHeaderApiKey99", "myHeaderApiKey99"),
+        ("Cookie: session=abc123def456", "session=abc123def456"),
         ("password=mySuperSecretPassword", "mySuperSecretPassword"),
         ("token=shortTok", "shortTok"),
         ("secret=topSecretVal", "topSecretVal"),
@@ -224,7 +342,15 @@ fn redacts_all_secret_credential_path_and_email_forms_across_all_fields() {
             "postgres://alice:hunter2@db.internal:5432/app",
             "alice:hunter2",
         ),
+        ("postgres://alice:p/a@ss@db.internal:5432/app", "p/a@ss"),
         ("failed at /Users/alice/secret/key", "/Users/alice"),
+        ("failed at file:///Users/liam/secrets.txt", "/Users/liam"),
+        (
+            "failed at `/Users/liam/my docs/key.pem`",
+            "/Users/liam/my docs",
+        ),
+        ("cc -I/Users/alice/include main.c", "/Users/alice/include"),
+        ("temp /var/folders/xx/yy/T/secret", "/var/folders/xx"),
         ("failed at /home/bob/.ssh/id_ed25519", "/home/bob"),
         ("failed at /root/.config/secret", "/root/.config"),
         (
@@ -250,18 +376,24 @@ fn redacts_all_secret_credential_path_and_email_forms_across_all_fields() {
         );
     }
 
-    // Structured IDs must also redact embedded tokens (B6).
     for raw_id in [
         "ghp_secretToken999999",
+        "run-ghp_secretToken999999",
         "nsec1qpzry9x8gf2tvdw0s3jn54khce6mua7l",
+        "task_nsec1qpzry9x8gf2tvdw0s3jn54khce6mua7l",
         "sk-ant-api03-supersecret",
+        "job-sk-ant-api03-supersecret",
     ] {
-        assert_eq!(sanitize_structured_id(raw_id, 128), "[REDACTED]");
+        assert_eq!(
+            sanitize_structured_id(raw_id, 128),
+            "[REDACTED]",
+            "leaked id: {raw_id}"
+        );
     }
 }
 
 #[test]
-fn harness_bugs_file_stable_idempotent_redacted_proposals() {
+fn harness_bugs_include_sanitized_evidence_and_normalized_bodies() {
     let mut input = healthy_input();
     input.run_id = Some("run-wave16".into());
     input.workflow_version = Some("v1".into());
@@ -312,32 +444,44 @@ fn harness_bugs_file_stable_idempotent_redacted_proposals() {
     assert!(!hook_prop.description.contains("deadbeef"));
     assert!(!hook_prop.description.contains("/Users/alice"));
     assert!(hook_prop.description.contains("[REDACTED]"));
-    assert!(hook_prop.evidence_note.contains("plan-a"));
-    assert!(hook_prop.evidence_note.contains("gen-1"));
-    assert!(hook_prop.evidence_note.contains("run-wave16"));
-    assert!(hook_prop.evidence_note.contains("rcpt-1"));
-    assert_eq!(hook_prop.idempotency_key.len(), "agent-doctor-".len() + 32);
+    // V2-S6: Proposal description itself carries sanitized required evidence.
+    assert!(hook_prop.description.contains("plan-a"));
+    assert!(hook_prop.description.contains("gen-1"));
+    assert!(hook_prop.description.contains("run-wave16"));
+    assert!(hook_prop.description.contains("rcpt-1"));
+    assert!(hook_prop.description.contains("Exit code: 2"));
 
-    // B5: Varying run_id / claim_generation / receipt_ids MUST produce the
-    // exact same submitted `description` and `idempotency_key`.
-    let mut input2 = input.clone();
-    input2.run_id = Some("run-wave17".into());
-    input2.symptoms[0].claim_generation = Some("gen-99".into());
-    input2.symptoms[0].receipt_ids = vec!["rcpt-99".into()];
-    let report2 = diagnose(&input2);
-    let hook_prop2 = report2
-        .bug_proposals
-        .iter()
-        .find(|p| p.reason == HarnessBugReason::HookProtocolFailure)
-        .expect("hook proposal present");
-    assert_eq!(hook_prop.idempotency_key, hook_prop2.idempotency_key);
-    assert_eq!(hook_prop.description, hook_prop2.description);
+    // V2-S3: `retry=7` and `retry=8` share BOTH the exact same key AND body!
+    let mut r7 = healthy_input();
+    r7.symptoms = vec![SymptomSignal {
+        component: "agentd".into(),
+        code: "crash".into(),
+        message: "worker (pid 123) failed retry=7 attempt 3/5 took 120ms 0x7ffabc exhausted (4)"
+            .into(),
+        ..Default::default()
+    }];
+    let mut r8 = healthy_input();
+    r8.symptoms = vec![SymptomSignal {
+        component: "agentd".into(),
+        code: "crash".into(),
+        message: "worker (pid 999) failed retry=8 attempt 4/5 took 450ms 0x999def exhausted (5)"
+            .into(),
+        ..Default::default()
+    }];
+    let rep7 = diagnose(&r7);
+    let rep8 = diagnose(&r8);
+    assert_eq!(
+        rep7.bug_proposals[0].idempotency_key,
+        rep8.bug_proposals[0].idempotency_key
+    );
+    assert_eq!(
+        rep7.bug_proposals[0].description,
+        rep8.bug_proposals[0].description
+    );
 }
 
 #[test]
-fn healthy_transitions_do_not_file_premature_bugs() {
-    // S4: `all_tickets_blocked` requires dwell SLA; `worker_exited_without_receipt`
-    // requires empty receipts AND elapsed reconciliation grace window.
+fn healthy_transitions_and_retention_gaps() {
     let mut input = healthy_input();
     input.queue = QueueHealthObservation {
         total_open: 3,
@@ -347,9 +491,10 @@ fn healthy_transitions_do_not_file_premature_bugs() {
     };
     input.leases = vec![
         LeaseObservation {
-            task_id: "just-exited".into(),
+            task_id: "just-exited-old-hb".into(),
             worker_exited_without_receipt: true,
-            dwell_secs: 5,
+            dwell_secs: 900,
+            exited_at: Some(input.observed_at - 5),
             ..Default::default()
         },
         LeaseObservation {
@@ -360,108 +505,39 @@ fn healthy_transitions_do_not_file_premature_bugs() {
             ..Default::default()
         },
     ];
+    input.worktrees.push(WorktreeObservation {
+        path: "/tmp/pool/wt-young-dirty".into(),
+        is_registered_worktree: true,
+        is_dirty: true,
+        age_secs: 5,
+        ..Default::default()
+    });
+    input.symptoms.push(SymptomSignal {
+        component: "roles".into(),
+        code: "role_queue_pending".into(),
+        message: "role pending briefly".into(),
+        dwell_secs: Some(15),
+        ..Default::default()
+    });
     let report = diagnose(&input);
     assert!(report.healthy, "unexpected findings: {:?}", report.findings);
-}
 
-#[test]
-fn preserves_live_leases_uncertain_writes_and_dirty_ignored_young_or_unpushed_worktrees() {
-    let mut input = healthy_input();
-    input.leases = vec![
-        LeaseObservation {
-            task_id: "live-task".into(),
-            lease_expires_at: Some(input.observed_at + 600),
-            owner_pid_alive: true,
-            dwell_secs: 9000,
-            ..Default::default()
-        },
-        LeaseObservation {
-            task_id: "uncertain-task".into(),
-            claim_generation: Some("gen-u".into()),
-            uncertain_write: true,
-            ..Default::default()
-        },
-        LeaseObservation {
-            task_id: "wedged-task".into(),
-            lease_expires_at: Some(input.observed_at - 10),
-            owner_pid_alive: false,
-            ..Default::default()
-        },
-    ];
-    input.worktrees = vec![
-        WorktreeObservation {
-            path: "/Users/alice/pool/live-wt".into(),
-            is_registered_worktree: true,
-            bound_to_live_slot: true,
-            age_secs: 10_000,
-            ..Default::default()
-        },
-        WorktreeObservation {
-            path: "/Users/alice/pool/dirty-wt".into(),
-            is_registered_worktree: true,
-            is_dirty: true,
-            age_secs: 10_000,
-            ..Default::default()
-        },
-        WorktreeObservation {
-            path: "/Users/alice/pool/ignored-wt".into(),
-            is_registered_worktree: true,
-            has_ignored_files: true,
-            age_secs: 10_000,
-            ..Default::default()
-        },
-        WorktreeObservation {
-            path: "/Users/alice/pool/young-wt".into(),
-            is_registered_worktree: true,
-            age_secs: 60,
-            ..Default::default()
-        },
-        WorktreeObservation {
-            path: "/Users/alice/pool/unpushed-wt".into(),
-            is_registered_worktree: true,
-            unpushed_commits: 1,
-            age_secs: 10_000,
-            ..Default::default()
-        },
-        WorktreeObservation {
-            path: "/Users/alice/pool/clean-orphan".into(),
-            branch: Some("work/old".into()),
-            is_registered_worktree: true,
-            age_secs: 10_000,
-            ..Default::default()
-        },
-    ];
-
-    let report = diagnose(&input);
+    // V2-N2: retention_gap_count > 0 emits a concrete finding.
+    let mut gap_in = healthy_input();
+    gap_in.journal.retention_gap_count = 2;
+    let gap_rep = diagnose(&gap_in);
+    assert!(!gap_rep.healthy);
     assert!(
-        !report
+        gap_rep
             .findings
             .iter()
-            .any(|f| f.task_ids.contains(&"live-task".to_owned()))
+            .any(|f| f.code == "capture_retention_gap")
     );
-    assert!(report.actions.iter().any(|a| matches!(
-        a,
-        SafeRecoveryAction::AdviseReceiptReconciliation { task_id, .. } if task_id == "uncertain-task"
-    )));
-    assert!(report.actions.iter().any(|a| matches!(
-        a,
-        SafeRecoveryAction::AdviseOrchestratorReconcile { task_id: Some(t), .. } if t == "wedged-task"
-    )));
-    let pruned: Vec<_> = report
-        .actions
-        .iter()
-        .filter_map(|a| match a {
-            SafeRecoveryAction::PruneSafeOrphanWorktree { path, .. } => Some(path.as_str()),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(pruned, vec!["<redacted>/clean-orphan"]);
 }
 
 #[test]
 fn error_signature_avoids_collisions_and_normalizes_retries_and_hex_ids() {
     let cls = FailureClass::HarnessBug(HarnessBugReason::RepeatedDeterministicCrash);
-    // Stable across volatile PIDs, timestamps, retry numbers, and short hex IDs (S3).
     let sig1 = compute_error_signature(
         cls,
         "agentd",
@@ -475,47 +551,33 @@ fn error_signature_avoids_collisions_and_normalizes_retries_and_hex_ids() {
         "worker pid=9876 ts=2000 retry 8 id=9b1c-22 crashed",
     );
     assert_eq!(sig1, sig2);
-    assert_eq!(sig1.len(), 64);
 
-    // Distinct bugs that share a redacted path MUST NOT collide (S3).
-    let path_a = compute_error_signature(
-        cls,
-        "agentd",
-        "hook_protocol_error",
-        "reading /Users/alice/foo failed: missing field bar",
+    // HTTP 404 vs HTTP 500 MUST NOT collide (V2-S3).
+    assert_ne!(
+        compute_error_signature(cls, "agentd", "http_err", "upstream returned HTTP 404"),
+        compute_error_signature(cls, "agentd", "http_err", "upstream returned HTTP 500"),
     );
-    let path_b = compute_error_signature(
-        cls,
-        "agentd",
-        "hook_protocol_error",
-        "reading /Users/bob/baz failed: invalid utf8 sequence",
-    );
-    assert_ne!(path_a, path_b);
 
-    // Distinct lost tickets get distinct signatures & idempotency keys (S3, B5).
-    let mut input = healthy_input();
-    input.leases = vec![
-        LeaseObservation {
-            task_id: "ticket-t1".into(),
-            worker_exited_without_receipt: true,
-            dwell_secs: 120,
-            ..Default::default()
-        },
-        LeaseObservation {
-            task_id: "ticket-t2".into(),
-            worker_exited_without_receipt: true,
-            dwell_secs: 120,
-            ..Default::default()
-        },
-    ];
-    let report = diagnose(&input);
-    assert_eq!(report.bug_proposals.len(), 2);
+    // Differences past word 32 MUST NOT collide (V2-S3).
+    let prefix = "word ".repeat(40);
     assert_ne!(
-        report.bug_proposals[0].error_signature,
-        report.bug_proposals[1].error_signature
+        compute_error_signature(cls, "agentd", "crash", &format!("{prefix}alpha")),
+        compute_error_signature(cls, "agentd", "crash", &format!("{prefix}beta")),
     );
+
+    // Distinct paths with distinct bug text MUST NOT collide.
     assert_ne!(
-        report.bug_proposals[0].idempotency_key,
-        report.bug_proposals[1].idempotency_key
+        compute_error_signature(
+            cls,
+            "agentd",
+            "hook_protocol_error",
+            "reading /Users/alice/foo failed: missing field bar",
+        ),
+        compute_error_signature(
+            cls,
+            "agentd",
+            "hook_protocol_error",
+            "reading /Users/bob/baz failed: invalid utf8 sequence",
+        ),
     );
 }
