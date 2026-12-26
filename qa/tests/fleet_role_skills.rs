@@ -474,42 +474,60 @@ fn extract_fenced_cli_commands(content: &str) -> Vec<Vec<String>> {
 }
 
 fn normalize_placeholder_token(tok: &str) -> String {
-    match tok {
+    let replaced = match tok {
         "PR_NUMBER" | "PR_NUM" | "REVISION" | "GEN" => "1".to_owned(),
         "EPOCH" => "1700000000".to_owned(),
         "PORT" => "8080".to_owned(),
         "ACCEPTED_SHA" | "MERGE_SHA" | "FULL_GIT_SHA" | "HEAD_SHA" => "0".repeat(40),
         other => other.replace(":PORT", ":8080"),
-    }
+    };
+    // V2-S1: Rewrite remote production origins to a closed loopback endpoint so
+    // parser-validation runs never initiate external network calls.
+    replaced.replace("https://tix.dev.epiphytic.org", "http://127.0.0.1:9")
 }
 
 fn target_binary_path(crate_dir: &str, bin_name: &str) -> PathBuf {
     let target_dir = env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| repo_root().join("target"));
-    let bin = target_dir.join("debug").join(bin_name);
-    if !bin.is_file() {
-        let status = Command::new("cargo")
-            .current_dir(repo_root())
-            .args([
-                "build",
-                "--locked",
-                "--manifest-path",
-                &format!("{crate_dir}/Cargo.toml"),
-                "--bin",
-                bin_name,
-            ])
-            .status()
-            .expect("build CLI binary");
-        assert!(status.success(), "failed to build {bin_name}");
-    }
-    bin
+    // V2-B1: Always pass explicit --target-dir and invoke cargo build so standalone
+    // crates/cli and crates/agentd workspaces never read missing or stale binaries.
+    let status = Command::new("cargo")
+        .current_dir(repo_root())
+        .args([
+            "build",
+            "--locked",
+            "--manifest-path",
+            &format!("{crate_dir}/Cargo.toml"),
+            "--target-dir",
+            target_dir.to_str().expect("UTF-8 target dir"),
+            "--bin",
+            bin_name,
+        ])
+        .status()
+        .expect("build CLI binary");
+    assert!(status.success(), "failed to build {bin_name}");
+    target_dir.join("debug").join(bin_name)
 }
 
-fn run_with_timeout(bin: &Path, args: &[String], timeout: Duration) -> Output {
+fn run_with_timeout(bin: &Path, args: &[String], sandbox: &Path, timeout: Duration) -> Output {
+    let home = sandbox.join("home");
+    let xdg_config = sandbox.join("xdg-config");
+    let xdg_state = sandbox.join("xdg-state");
+    let tmp = sandbox.join("tmp");
+    for dir in [&home, &xdg_config, &xdg_state, &tmp] {
+        fs::create_dir_all(dir).expect("create isolated test dir");
+    }
+    let path_env = env::var_os("PATH").unwrap_or_default();
     let mut child = Command::new(bin)
         .args(args)
-        .current_dir(env::temp_dir())
+        .current_dir(&tmp)
+        .env_clear()
+        .env("PATH", path_env)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &xdg_config)
+        .env("XDG_STATE_HOME", &xdg_state)
+        .env("TMPDIR", &tmp)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -548,6 +566,17 @@ fn all_documented_fenced_cli_commands_parse_against_real_binaries() {
     let tix_bin = target_binary_path("crates/cli", "tix");
     let agentd_bin = target_binary_path("crates/agentd", "tix-agentd");
     let root = repo_root();
+    let sandbox = env::temp_dir().join(format!("tix-fleet-role-skills-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&sandbox);
+    fs::create_dir_all(&sandbox).expect("create sandbox dir");
+
+    struct SandboxGuard(PathBuf);
+    impl Drop for SandboxGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _guard = SandboxGuard(sandbox.clone());
 
     let mut total_checked = 0usize;
     let mut failures = Vec::new();
@@ -573,7 +602,7 @@ fn all_documented_fenced_cli_commands_parse_against_real_binaries() {
                 .iter()
                 .map(|t| normalize_placeholder_token(t))
                 .collect();
-            let out = run_with_timeout(bin, &args, Duration::from_secs(5));
+            let out = run_with_timeout(bin, &args, &sandbox, Duration::from_secs(5));
             let stderr = String::from_utf8_lossy(&out.stderr);
             total_checked += 1;
             if is_clap_parse_error(&stderr) {

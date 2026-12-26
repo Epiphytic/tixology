@@ -1053,6 +1053,11 @@ def exercise_host(host_name: str, origin: str, tix_bin: Path, agentd_bin: Path, 
                 ]).stdout
             )
             assert fleet_tick_out["reconcile"]["reconcile_epoch"] >= 1, fleet_tick_out
+            planned_actions = fleet_tick_out.get("plan", {}).get("actions", [])
+            assert any(
+                a.get("task_id") == "feat-1" and a.get("role") == "builder"
+                for a in planned_actions
+            ), f"expected feat-1 planned for builder dispatch, got {fleet_tick_out}"
 
             # Builder claims feat-1, commits head1, pushes via live broker, submits.
             _, lease1 = api("builder", "POST", "/tasks/feat-1/claim", {"lease_seconds": 900})
@@ -1953,6 +1958,7 @@ def run_worker_host(tix_bin: Path, agentd_bin: Path, signer: Path) -> dict:
     out_rel = "build/aaf07-worker"
     out_dir = directory / out_rel
     wrangler_dir = directory / ".wrangler"
+    wrangler_existed = wrangler_dir.exists()
     try:
         # S2: Always rebuild WASM so stale builds are never qualified.
         run_cmd(
@@ -1978,9 +1984,10 @@ def run_worker_host(tix_bin: Path, agentd_bin: Path, signer: Path) -> dict:
             with worker_ctx(Path(state), config=Path(settings.name)) as origin:
                 return exercise_host("worker", origin, tix_bin, agentd_bin, signer)
     finally:
-        # N4: Clean up build/aaf07-worker and .wrangler on exit.
+        # N4 / V2-N2: Clean up build/aaf07-worker and only remove .wrangler if this run created it.
         shutil.rmtree(out_dir, ignore_errors=True)
-        shutil.rmtree(wrangler_dir, ignore_errors=True)
+        if not wrangler_existed:
+            shutil.rmtree(wrangler_dir, ignore_errors=True)
 
 
 def main() -> None:

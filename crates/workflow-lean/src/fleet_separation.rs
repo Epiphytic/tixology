@@ -1,8 +1,12 @@
 //! Rust/Lean differential vector generator for AAF-07 FleetSeparation proofs.
 //!
-//! Every expected boolean, role, and count emitted into Lean is computed by
-//! invoking the REAL production Rust validators, router, release-config
-//! resolver, and Agent Doctor diagnosis engine — never a hand-written mirror.
+//! Signer-separation, grant-boundary, routing, release-config, and Agent Doctor
+//! vectors are computed by invoking the production Rust functions directly
+//! (`tixology_identity`, `tixology_agent_supervisor::fleet::route_work_item`,
+//! `tixology_ci_ops::release_agent::resolve_release_agent_config`, and
+//! `tixology_agent_host::doctor::diagnose`). The four head-comparison
+//! invalidation/closeout vectors assert the Lean model's exact head-equality
+//! and optional-`observedHead` contract directly.
 use std::fmt::Write;
 
 use tixology_agent_host::doctor::{DoctorInput, SymptomSignal, diagnose};
@@ -409,9 +413,13 @@ pub fn render() -> Cases {
     ]
     .iter()
     .any(|action| {
-        validate_agent_doctor_grants_canonical(&[("task", "/task/delivery/", &[*action], false)])
-            .is_ok()
+        let forbidden_action = [*action];
+        let mut with_forbidden = doc_grants.to_vec();
+        with_forbidden.push(("task", "/task/delivery/", &forbidden_action, false));
+        validate_agent_doctor_grants_canonical(&with_forbidden).is_ok()
     });
+    let mut doc_with_approve = doc_grants.to_vec();
+    doc_with_approve.push(("task", "/task/delivery/", &["approve"], false));
     push_check(format!(
         "doctorMayMutateDelivery {} == {doc_mut_allowed}",
         grants_to_lean(doc_grants_3)
@@ -433,8 +441,7 @@ pub fn render() -> Cases {
     ));
     push_check(format!(
         r#"canApproveDetachedReview "{b}" "{r}" (canonicalGrants .agentDoctor) == {}"#,
-        validate_agent_doctor_grants_canonical(&[("task", "/task/delivery/", &["approve"], false)])
-            .is_ok()
+        validate_agent_doctor_grants_canonical(&doc_with_approve).is_ok()
     ));
     push_check(format!(
         r#"canCloseOutDetachedReview "{b}" "{r}" "{di}" "h1" "h1" (canonicalGrants .detachedIntegrator) == {}"#,

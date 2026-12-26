@@ -265,10 +265,12 @@ cargo run --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflo
 
 The command compiles [FleetSeparation.lean](lean/FleetSeparation.lean),
 [FleetSeparationProof.lean](lean/FleetSeparationProof.lean), and the generated
-`FleetSeparationCases` vectors, verifies that all 10 theorems use only the
+`FleetSeparationCases` vectors, verifies that all 11 theorems use only the
 allowed standard axioms, and replays both proof objects in `leanchecker --fresh`.
 The theorems cover pairwise signer separation, non-self-approval,
 non-self-closeout, post-accepted head-change blocking and invalidation routing
-to Review-Fix, Review-Fix inability to self-approve or close out, Release Agent
-allowlist and production-deploy denial, Agent Doctor non-mutation of delivery
-tasks, and external-outage or human-hold suppression of bug filing.
+to Review-Fix (with optional `observedHead`), Review-Fix inability to
+self-approve or close out, Release Agent allowlist and production-deploy denial,
+Agent Doctor non-mutation of delivery tasks, and per-symptom Agent Doctor
+classification (`externalOnlySymptomsNeverFileBug` and
+`independentHarnessBugStillFilesAlongsideExternal`).
