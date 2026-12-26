@@ -43,7 +43,24 @@ pub enum Request {
         id: String,
         operation: crate::ci_listener::Operation,
     },
+    FleetStatus,
+    FleetDrain {
+        reason: String,
+        timeout_secs: u64,
+    },
+    FleetResume,
+    FleetReconcile {
+        envelope: Box<crate::fleet_orchestrator::SignedSnapshotEnvelope>,
+        #[serde(default)]
+        fallback_presets: Vec<String>,
+        #[serde(default = "default_fleet_max_recovery")]
+        max_recovery_attempts: u32,
+    },
     Stop,
+}
+
+fn default_fleet_max_recovery() -> u32 {
+    crate::fleet_orchestrator::DEFAULT_MAX_RECOVERY_ATTEMPTS
 }
 
 // Internally tagged unit variants ignore remaining fields in serde. Decode
@@ -71,6 +88,19 @@ enum RequestFields {
         id: String,
         operation: crate::ci_listener::Operation,
     },
+    FleetStatus {},
+    FleetDrain {
+        reason: String,
+        timeout_secs: u64,
+    },
+    FleetResume {},
+    FleetReconcile {
+        envelope: Box<crate::fleet_orchestrator::SignedSnapshotEnvelope>,
+        #[serde(default)]
+        fallback_presets: Vec<String>,
+        #[serde(default = "default_fleet_max_recovery")]
+        max_recovery_attempts: u32,
+    },
     Stop {},
 }
 
@@ -86,6 +116,24 @@ impl From<RequestFields> for Request {
             RequestFields::LifecycleReport { signed } => Self::LifecycleReport { signed },
             RequestFields::LifecycleControl { signed } => Self::LifecycleControl { signed },
             RequestFields::CiListener { id, operation } => Self::CiListener { id, operation },
+            RequestFields::FleetStatus {} => Self::FleetStatus,
+            RequestFields::FleetDrain {
+                reason,
+                timeout_secs,
+            } => Self::FleetDrain {
+                reason,
+                timeout_secs,
+            },
+            RequestFields::FleetResume {} => Self::FleetResume,
+            RequestFields::FleetReconcile {
+                envelope,
+                fallback_presets,
+                max_recovery_attempts,
+            } => Self::FleetReconcile {
+                envelope,
+                fallback_presets,
+                max_recovery_attempts,
+            },
             RequestFields::Stop {} => Self::Stop,
         }
     }
@@ -115,6 +163,7 @@ pub enum Reply {
     Lifecycle(Box<LifecycleStatus>),
     CiListener(crate::ci_listener::Status),
     Error { error: String },
+    Fleet { fleet: serde_json::Value },
 }
 
 impl Reply {

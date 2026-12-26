@@ -44,6 +44,25 @@ enum Command {
     CiListener { id: String },
     /// Execute one reserved review using private JSON input on stdin.
     ReviewRun,
+    /// Print sanitized Fleet Orchestrator status and queue metrics.
+    FleetStatus,
+    /// Request a graceful drain of the Fleet Orchestrator.
+    FleetDrain {
+        #[arg(long, default_value = "operator requested drain")]
+        reason: String,
+        #[arg(long, default_value_t = 300)]
+        timeout_secs: u64,
+    },
+    /// Resume Fleet Orchestrator admission after a drain.
+    FleetResume,
+    /// Reconcile the Fleet Orchestrator ledger against a BIP-340 signed snapshot envelope on stdin.
+    /// Verified against `fleet_trusted_signer` pinned in the daemon's `config.json`.
+    FleetReconcile {
+        #[arg(long = "fallback-preset")]
+        fallback_presets: Vec<String>,
+        #[arg(long, default_value_t = 3)]
+        max_recovery_attempts: u32,
+    },
     /// Stop an unmanaged foreground listener. Use service-stop for a managed listener.
     Stop,
     /// Print a service definition without changing OS manager state.
@@ -104,6 +123,23 @@ fn execute(cli: Cli) -> Result<()> {
             operation: read_signed_stdin()?,
         },
         Command::ReviewRun => return crate::ci_review::supervise::entry(&root),
+        Command::FleetStatus => Request::FleetStatus,
+        Command::FleetDrain {
+            reason,
+            timeout_secs,
+        } => Request::FleetDrain {
+            reason,
+            timeout_secs,
+        },
+        Command::FleetResume => Request::FleetResume,
+        Command::FleetReconcile {
+            fallback_presets,
+            max_recovery_attempts,
+        } => Request::FleetReconcile {
+            envelope: read_signed_stdin()?,
+            fallback_presets,
+            max_recovery_attempts,
+        },
         Command::Reload => Request::Reload,
         Command::Stop => Request::Stop,
     };

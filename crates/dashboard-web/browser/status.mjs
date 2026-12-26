@@ -229,6 +229,9 @@ export function statusBoard(root, handlers) {
             renderGroups("In Process", board.in_process_groups ?? [], callbacks),
             renderGroups("Queued", board.queued_groups ?? [], callbacks),
         );
+        if (board.fleet) {
+            children.push(renderFleetStatus(board.fleet, { openTask: callbacks.openTask }));
+        }
         if (board.has_more) {
             children.push(el("p", `Showing a subset of ${board.total ?? ""} open tasks.`, "status-empty"));
         }
@@ -404,4 +407,59 @@ export function statusBoard(root, handlers) {
             root.replaceChildren();
         },
     };
+}
+
+export function renderFleetStatus(fleet, { openTask } = {}) {
+    const section = el("section", null, "status-section fleet-section");
+    section.append(el("h3", "Fleet Orchestrator"));
+    if (!fleet) {
+        section.append(el("p", "No fleet telemetry.", "status-empty"));
+        return section;
+    }
+    const drainState = fleet.drain?.state ?? "active";
+    if (drainState !== "active") {
+        const reason = fleet.drain?.reason ? ` — ${fleet.drain.reason}` : "";
+        section.append(el("p", `Drain: ${drainState}${reason}`, "status-empty"));
+    }
+    const qm = fleet.queue_metrics ?? {};
+    const dl = el("dl", null, "status-facts");
+    fact(dl, "Epoch", fleet.reconcile_epoch ?? 0);
+    fact(dl, "Ready", qm.ready ?? 0);
+    fact(dl, "Claimed", qm.claimed ?? 0);
+    fact(dl, "Review-Fix", qm.requeued_review_fix ?? 0);
+    fact(dl, "Awaiting review", qm.awaiting_review ?? 0);
+    fact(dl, "Accepted", qm.accepted ?? 0);
+    fact(dl, "Revocations", qm.pending_revocations ?? 0);
+    section.append(dl);
+
+    const slots = fleet.slots ?? [];
+    if (!slots.length) {
+        section.append(el("p", "No slots provisioned.", "status-empty"));
+    } else {
+        const list = el("ul", null, "status-list");
+        for (const s of slots) {
+            const li = el("li", null, "status-row");
+            li.setAttribute("data-status", s.state ?? "");
+            li.append(el("span", s.state ?? "idle", "status-badge"));
+            li.append(el("span", `${s.slot_id ?? "?"} (${s.role ?? "builder"})`, "status-meta"));
+            if (s.task_id && typeof openTask === "function") {
+                li.append(btn(s.task_id, () => openTask(s.task_id), "status-task-link"));
+            }
+            li.append(el("span", `HB ${s.heartbeat_age_label ?? "unknown"}`, "status-dwell"));
+            list.append(li);
+        }
+        section.append(list);
+    }
+
+    const events = fleet.fallback_events ?? [];
+    if (events.length) {
+        const evList = el("ul", null, "status-list");
+        for (const ev of events) {
+            const li = el("li", null, "status-row");
+            li.append(el("span", `${ev.kind ?? "event"}: ${ev.detail ?? ""}`, "status-meta"));
+            evList.append(li);
+        }
+        section.append(el("h4", "Fallback Events"), evList);
+    }
+    return section;
 }

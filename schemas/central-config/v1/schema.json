@@ -447,6 +447,49 @@
             "verify_local_cli_install": { "type": "boolean", "default": true },
             "allow_production_deploy": { "type": "boolean", "default": false }
           }
+        },
+        "fleet_orchestrator": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "placement", "signer_ref"],
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "placement": { "$ref": "#/$defs/placementTarget", "default": "local" },
+            "signer_ref": { "$ref": "#/$defs/secretRef", "default": "secret://roles/fleet-orchestrator" },
+            "base_branch": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "pattern": "^(?!/)(?!.*//)(?!.*\\.\\.)(?!.*@\\{)(?!.*\\.lock(?:/|$))(?!HEAD$)(?!@$)(?![.-])(?!.*/[.-])[^\\s~^:?*\\\\\\[]+(?<![/.])$",
+              "default": "origin/main"
+            },
+            "builder_slots": { "type": "integer", "minimum": 1, "maximum": 64, "default": 3 },
+            "slot_lease_seconds": { "type": "integer", "minimum": 60, "maximum": 3600, "default": 900 },
+            "poll_interval_seconds": { "type": "integer", "minimum": 1, "maximum": 300, "default": 15 },
+            "drain_timeout_seconds": { "type": "integer", "minimum": 10, "maximum": 3600, "default": 300 },
+            "max_recovery_attempts": { "type": "integer", "minimum": 1, "maximum": 16, "default": 3 },
+            "fallback_presets": {
+              "type": "array",
+              "maxItems": 16,
+              "uniqueItems": true,
+              "items": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "default": []
+            },
+            "broker_bind": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^(https://[^\\s@?#/]+(?:/[^\\s?#]*)?|http://(127\\.0\\.0\\.1|\\[::1\\]|localhost)(?::[1-9][0-9]{0,4})?(?:/[^\\s?#]*)?|unix:///[^\\s@?#]+)$"
+            },
+            "github_repository": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+/[A-Za-z0-9_][A-Za-z0-9_.-]*$"
+            },
+            "enforce_github_rulesets": { "type": "boolean", "default": true },
+            "release_notes_delegated_ci_approval": { "type": "boolean", "default": true }
+          }
         }
       }
     },

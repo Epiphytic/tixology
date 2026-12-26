@@ -64,6 +64,12 @@ pub struct AgentConfig {
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub agents: Vec<AgentConfig>,
+    /// V2-8: Pinned BIP-340 signer (64-hex or `npub1...`) authorized for IPC `FleetReconcile`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fleet_trusted_signer: Option<String>,
+    /// V2-8: Maximum snapshot age (seconds, capped at `300`) for IPC `FleetReconcile`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fleet_snapshot_max_age_secs: Option<u64>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -96,6 +102,23 @@ impl Config {
                     return Err("duplicate or excess CI listener enrollment".into());
                 }
             }
+        }
+        if let Some(ref signer) = self.fleet_trusted_signer {
+            let valid_hex = signer.len() == 64
+                && signer
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase());
+            let valid_npub = signer.starts_with("npub1")
+                && bech32::primitives::decode::CheckedHrpstring::new::<bech32::Bech32>(signer)
+                    .is_ok_and(|c| c.byte_iter().count() == 32);
+            if !valid_hex && !valid_npub {
+                return Err("invalid fleet_trusted_signer public key".into());
+            }
+        }
+        if let Some(max_age) = self.fleet_snapshot_max_age_secs
+            && (max_age == 0 || max_age > crate::fleet_orchestrator::DEFAULT_SNAPSHOT_MAX_AGE_SECS)
+        {
+            return Err("fleet_snapshot_max_age_secs must be within 1..=300".into());
         }
         Ok(())
     }

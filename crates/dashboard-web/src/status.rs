@@ -385,6 +385,242 @@ pub fn parse_deep_link(fragment: &str) -> String {
     }
 }
 
+fn is_fleet_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+
+fn fleet_has_token_prefix(haystack: &str, prefix: &str, min_tail: usize) -> bool {
+    let bytes = haystack.as_bytes();
+    let plen = prefix.len();
+    let mut start = 0;
+    while let Some(rel) = haystack[start..].find(prefix) {
+        let idx = start + rel;
+        let left_ok = idx == 0 || !is_fleet_ident_byte(bytes[idx - 1]);
+        if left_ok {
+            let count = bytes[idx + plen..]
+                .iter()
+                .take_while(|b| is_fleet_ident_byte(**b))
+                .count();
+            if count >= min_tail {
+                return true;
+            }
+        }
+        start = idx + plen;
+    }
+    false
+}
+
+fn fleet_has_aws_key_id(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    for prefix in ["AKIA", "ASIA"] {
+        let mut start = 0;
+        while let Some(rel) = text[start..].find(prefix) {
+            let idx = start + rel;
+            let left_ok = idx == 0 || !is_fleet_ident_byte(bytes[idx - 1]);
+            let end = idx + 20;
+            if left_ok && end <= bytes.len() {
+                let tail = &bytes[idx + 4..end];
+                let right_ok = end == bytes.len() || !is_fleet_ident_byte(bytes[end]);
+                if right_ok
+                    && tail
+                        .iter()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit())
+                {
+                    return true;
+                }
+            }
+            start = idx + 4;
+        }
+    }
+    false
+}
+
+fn fleet_has_bare_64_hex(lower: &str) -> bool {
+    let bytes = lower.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_hexdigit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_hexdigit() {
+                i += 1;
+            }
+            let left_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+            let right_ok = i == bytes.len() || !bytes[i].is_ascii_alphanumeric();
+            if left_ok && right_ok && i - start == 64 {
+                return true;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+fn fleet_has_labeled_hex(lower: &str) -> bool {
+    for label in ["secret=", "secret:", "token=", "token:", "key=", "key:"] {
+        if let Some(pos) = lower.find(label) {
+            let after = lower[pos + label.len()..].trim_start();
+            if after.bytes().take_while(|b| b.is_ascii_hexdigit()).count() >= 32 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn sanitize_fleet_str(value: &Value, max_chars: usize) -> Value {
+    let Some(raw) = value.as_str() else {
+        return Value::Null;
+    };
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let lower = cleaned.to_ascii_lowercase();
+    let secret = lower.contains("-----begin ")
+        || lower.contains("bearer ")
+        || cleaned.contains("/Users/")
+        || cleaned.contains("/home/")
+        || fleet_has_token_prefix(&lower, "nsec1", 4)
+        || fleet_has_token_prefix(&lower, "sk-", 16)
+        || ["ghp_", "gho_", "ghs_", "ghr_", "ghu_", "github_pat_"]
+            .iter()
+            .any(|p| fleet_has_token_prefix(&lower, p, 4))
+        || fleet_has_aws_key_id(&cleaned)
+        || fleet_has_bare_64_hex(&lower)
+        || fleet_has_labeled_hex(&lower);
+    if secret {
+        return json!("[REDACTED]");
+    }
+    json!(cleaned.chars().take(max_chars).collect::<String>())
+}
+
+fn opt_fleet_elapsed(observed_at: i64, start: &Value) -> (Option<u64>, String) {
+    elapsed_pair(observed_at, start)
+}
+
+/// Strictly allowlisted, secret-scrubbed Fleet Orchestrator status projection
+/// shared between CLI output and `dashboard-web` WASM (`AAF-05`).
+pub fn project_fleet_status(raw_json: &str) -> Result<String, &'static str> {
+    let raw = parse_input(raw_json)?;
+    let observed_at = raw["observed_at"]
+        .as_i64()
+        .ok_or("missing observed_at timestamp")?;
+    let drain_state_raw = raw["drain"]["state"].as_str().unwrap_or("active");
+    let drain_state = match drain_state_raw {
+        "draining" => "draining",
+        "drained" => "drained",
+        _ => "active",
+    };
+    let drain = json!({
+        "state": drain_state,
+        "reason": sanitize_fleet_str(&raw["drain"]["reason"], 256),
+        "requested_at_iso": opt_iso(&raw["drain"]["requested_at"]),
+        "deadline_iso": opt_iso(&raw["drain"]["deadline"]),
+        "completed_at_iso": opt_iso(&raw["drain"]["completed_at"]),
+    });
+
+    let mut slot_counts = BTreeMap::<&'static str, u64>::new();
+    for key in [
+        "provisioned",
+        "idle",
+        "active",
+        "draining",
+        "quarantined",
+        "revoking",
+        "revoked",
+    ] {
+        slot_counts.insert(key, 0);
+    }
+
+    let mut slots = Vec::new();
+    if let Some(arr) = raw["slots"].as_array() {
+        for s in arr {
+            let state = match s["state"].as_str().unwrap_or("idle") {
+                "provisioned" => "provisioned",
+                "idle" => "idle",
+                "active" => "active",
+                "draining" => "draining",
+                "quarantined" => "quarantined",
+                "revoking" => "revoking",
+                "revoked" => "revoked",
+                _ => "idle",
+            };
+            *slot_counts.entry(state).or_insert(0) += 1;
+            let (dwell_secs, dwell_label) = opt_fleet_elapsed(observed_at, &s["started_at"]);
+            let (hb_secs, hb_label) = opt_fleet_elapsed(observed_at, &s["last_heartbeat_at"]);
+            let task_id = s["task_id"].as_str().filter(|t| is_valid_id(t));
+            let task_deep_link = task_id.map(|id| format!("#view=task&id={id}"));
+            slots.push(json!({
+                "slot_id": sanitize_fleet_str(&s["slot_id"], 64),
+                "role": sanitize_fleet_str(&s["role"], 64),
+                "state": state,
+                "task_id": task_id,
+                "task_deep_link": task_deep_link,
+                "preset": sanitize_fleet_str(&s["preset"], 64),
+                "recovery_attempts": s["recovery_attempts"].as_u64().unwrap_or(0),
+                "dwell_secs": dwell_secs,
+                "dwell_label": dwell_label,
+                "heartbeat_age_secs": hb_secs,
+                "heartbeat_age_label": hb_label,
+                "lease_expires_iso": opt_iso(&s["lease_expires_at"]),
+                "quarantine_reason": sanitize_fleet_str(&s["quarantine_reason"], 256),
+                "needs_worktree_reset": s["needs_worktree_reset"].as_bool().unwrap_or(false),
+            }));
+        }
+    }
+    slots.sort_by(|a, b| {
+        a["slot_id"]
+            .as_str()
+            .unwrap_or("")
+            .cmp(b["slot_id"].as_str().unwrap_or(""))
+    });
+
+    let qm = &raw["queue_metrics"];
+    let queue_metrics = json!({
+        "ready": qm["ready"].as_u64().unwrap_or(0),
+        "claimed": qm["claimed"].as_u64().unwrap_or(0),
+        "requeued_builder": qm["requeued_builder"].as_u64().unwrap_or(0),
+        "requeued_review_fix": qm["requeued_review_fix"].as_u64().unwrap_or(0),
+        "awaiting_review": qm["awaiting_review"].as_u64().unwrap_or(0),
+        "accepted": qm["accepted"].as_u64().unwrap_or(0),
+        "held": qm["held"].as_u64().unwrap_or(0),
+        "pending_revocations": qm["pending_revocations"].as_u64().unwrap_or(0),
+        "pending_release_notes": qm["pending_release_notes"].as_u64().unwrap_or(0),
+    });
+
+    let fallback_events: Vec<Value> = raw["fallback_events"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .take(64)
+                .map(|e| {
+                    json!({
+                        "recorded_at_iso": opt_iso(&e["recorded_at"]),
+                        "slot_id": sanitize_fleet_str(&e["slot_id"], 64),
+                        "task_id": sanitize_fleet_str(&e["task_id"], 128),
+                        "kind": sanitize_fleet_str(&e["kind"], 64),
+                        "detail": sanitize_fleet_str(&e["detail"], 256),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(json!({
+        "version": raw["version"].as_u64().unwrap_or(1),
+        "observed_at": observed_at,
+        "observed_at_iso": format_iso_utc(observed_at),
+        "reconcile_epoch": raw["reconcile_epoch"].as_u64().unwrap_or(0),
+        "drain": drain,
+        "slot_counts": slot_counts,
+        "slots": slots,
+        "queue_metrics": queue_metrics,
+        "fallback_events": fallback_events,
+    })
+    .to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,5 +898,123 @@ mod tests {
         assert_eq!(proj["counts"]["total"], 52);
         assert_eq!(proj["in_process"][0]["dwell_label"], "unknown");
         assert_eq!(proj["in_process"][0]["age_label"], "unknown");
+    }
+
+    #[test]
+    fn projects_fleet_status_sanitizes_secrets_and_drops_sensitive_fields() {
+        let now = 1_798_197_796_i64;
+        let raw = json!({
+            "version": 1,
+            "observed_at": now,
+            "reconcile_epoch": 7,
+            "secret": "nsec1mustneverappear",
+            "drain": {
+                "state": "draining",
+                "requested_at": now - 60,
+                "deadline": now + 240,
+                "reason": "maintenance\nrestart"
+            },
+            "slots": [
+                {
+                    "slot_id": "slot-2",
+                    "role": "builder",
+                    "state": "active",
+                    "task_id": "task-123",
+                    "preset": "builder-default",
+                    "recovery_attempts": 1,
+                    "started_at": now - 300,
+                    "last_heartbeat_at": now - 30,
+                    "lease_expires_at": now + 600,
+                    "quarantine_reason": "ghp_secret_leak_attempt",
+                    "worktree_path": "/Users/secret/path",
+                    "lease_token": "tok-should-be-dropped",
+                    "needs_worktree_reset": false
+                },
+                {
+                    "slot_id": "slot-1",
+                    "role": "builder",
+                    "state": "idle",
+                    "task_id": null,
+                    "started_at": now - 10,
+                    "last_heartbeat_at": now - 5,
+                    "needs_worktree_reset": true
+                }
+            ],
+            "queue_metrics": {
+                "ready": 3,
+                "claimed": 1,
+                "requeued_builder": 0,
+                "requeued_review_fix": 2,
+                "awaiting_review": 1,
+                "accepted": 1,
+                "held": 0,
+                "pending_revocations": 1,
+                "pending_release_notes": 0
+            },
+            "fallback_events": [
+                {
+                    "recorded_at": now - 120,
+                    "slot_id": "slot-2",
+                    "task_id": "task-123",
+                    "kind": "switch_fallback_preset",
+                    "detail": "Bearer eyJhbGciOi"
+                }
+            ]
+        });
+        let encoded = project_fleet_status(&raw.to_string()).unwrap();
+        assert!(!encoded.contains("nsec1mustneverappear"));
+        assert!(!encoded.contains("ghp_secret_leak_attempt"));
+        assert!(!encoded.contains("/Users/secret/path"));
+        assert!(!encoded.contains("tok-should-be-dropped"));
+        assert!(!encoded.contains("eyJhbGciOi"));
+
+        let proj: Value = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(proj["drain"]["state"], "draining");
+        assert_eq!(proj["drain"]["reason"], "maintenance restart");
+        assert_eq!(proj["drain"]["deadline_iso"], "2026-12-25T11:27:16Z");
+        assert_eq!(proj["slot_counts"]["active"], 1);
+        assert_eq!(proj["slot_counts"]["idle"], 1);
+        let slots = proj["slots"].as_array().unwrap();
+        assert_eq!(slots[0]["slot_id"], "slot-1");
+        assert_eq!(slots[1]["slot_id"], "slot-2");
+        assert_eq!(slots[1]["dwell_label"], "5m");
+        assert_eq!(slots[1]["heartbeat_age_label"], "30s");
+        assert_eq!(slots[1]["task_deep_link"], "#view=task&id=task-123");
+        assert_eq!(slots[1]["quarantine_reason"], "[REDACTED]");
+        assert_eq!(proj["fallback_events"][0]["detail"], "[REDACTED]");
+        assert_eq!(sanitize_fleet_str(&json!("task-1"), 64), json!("task-1"));
+        assert_eq!(
+            sanitize_fleet_str(&json!("disk-full"), 64),
+            json!("disk-full")
+        );
+        assert_eq!(
+            sanitize_fleet_str(&json!("ghs_1234567890abcdef"), 64),
+            json!("[REDACTED]")
+        );
+        assert_eq!(
+            sanitize_fleet_str(&json!("gho_1234567890abcdef"), 64),
+            json!("[REDACTED]")
+        );
+        assert_eq!(
+            sanitize_fleet_str(&json!("AKIAIOSFODNN7EXAMPLE"), 64),
+            json!("[REDACTED]")
+        );
+        assert_eq!(
+            sanitize_fleet_str(&json!("sk-proj-1234567890abcdef"), 64),
+            json!("[REDACTED]")
+        );
+        assert_eq!(
+            sanitize_fleet_str(&json!("0123456789abcdef".repeat(4)), 128),
+            json!("[REDACTED]")
+        );
+        assert_eq!(
+            sanitize_fleet_str(&json!("/Users/alice/secret"), 64),
+            json!("[REDACTED]")
+        );
+        assert_eq!(
+            sanitize_fleet_str(&json!("/home/bob/state"), 64),
+            json!("[REDACTED]")
+        );
+        assert!(project_fleet_status(&" ".repeat(MAX_INPUT_BYTES + 1)).is_err());
     }
 }

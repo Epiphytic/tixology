@@ -116,11 +116,15 @@ struct Supervisor {
     revision: u64,
     lifecycle: Option<Lifecycle>,
     ci: crate::ci_listener::Registry,
+    fleet_trusted_signer: Option<String>,
+    fleet_snapshot_max_age_secs: Option<u64>,
 }
 
 impl Supervisor {
     fn apply(&mut self, desired: Desired) {
         let mut previous = std::mem::take(&mut self.agents);
+        self.fleet_trusted_signer = desired.config.fleet_trusted_signer;
+        self.fleet_snapshot_max_age_secs = desired.config.fleet_snapshot_max_age_secs;
         self.agents = desired
             .config
             .agents
@@ -319,7 +323,7 @@ pub async fn run(root: &Root) -> Result<()> {
                     let _ = command.respond.send(reply);
                     continue;
                 }
-                let read_only = matches!(&command.request, Request::Status | Request::RecoveryStatus | Request::LifecycleStatus { .. } | Request::CiListener { operation: crate::ci_listener::Operation::Status {}, .. });
+                let read_only = matches!(&command.request, Request::Status | Request::RecoveryStatus | Request::LifecycleStatus { .. } | Request::CiListener { operation: crate::ci_listener::Operation::Status {}, .. } | Request::FleetStatus);
                 let needs_activation = !paused && supervisor.is_none() && !matches!(&command.request, Request::RecoveryStatus);
                 let _gate = if !read_only || needs_activation {
                     match recovery_guard::write_gate(root) {
@@ -404,6 +408,134 @@ pub async fn run(root: &Root) -> Result<()> {
                                 Ok(Reply::CiListener(status))
                             }
                             Err(error) => Err(error),
+                        }
+                    }
+                    Request::FleetStatus => {
+                        let fleet_dir = root.path().join("fleet");
+                        let reply = tokio::task::spawn_blocking(move || -> Result<Reply> {
+                            let now = crate::lifecycle::now()? / 1000;
+                            let ledger =
+                                crate::fleet_orchestrator::FleetOrchestratorLedger::open(
+                                    &fleet_dir,
+                                )?;
+                            Ok(Reply::Fleet {
+                                fleet: ledger.sanitized_status(now),
+                            })
+                        })
+                        .await;
+                        match reply {
+                            Ok(Ok(r)) => Ok(r),
+                            Ok(Err(e)) => Ok(Reply::Error {
+                                error: e.to_string(),
+                            }),
+                            Err(e) => Ok(Reply::Error {
+                                error: format!("fleet status task failed: {e}"),
+                            }),
+                        }
+                    }
+                    Request::FleetDrain {
+                        reason,
+                        timeout_secs,
+                    } => {
+                        let fleet_dir = root.path().join("fleet");
+                        let reply = tokio::task::spawn_blocking(move || -> Result<Reply> {
+                            let now = crate::lifecycle::now()? / 1000;
+                            let mut ledger =
+                                crate::fleet_orchestrator::FleetOrchestratorLedger::open(
+                                    &fleet_dir,
+                                )?;
+                            ledger.request_drain(&reason, timeout_secs, now)?;
+                            Ok(Reply::Fleet {
+                                fleet: ledger.sanitized_status(now),
+                            })
+                        })
+                        .await;
+                        match reply {
+                            Ok(Ok(r)) => Ok(r),
+                            Ok(Err(e)) => Ok(Reply::Error {
+                                error: e.to_string(),
+                            }),
+                            Err(e) => Ok(Reply::Error {
+                                error: format!("fleet drain task failed: {e}"),
+                            }),
+                        }
+                    }
+                    Request::FleetResume => {
+                        let fleet_dir = root.path().join("fleet");
+                        let reply = tokio::task::spawn_blocking(move || -> Result<Reply> {
+                            let now = crate::lifecycle::now()? / 1000;
+                            let mut ledger =
+                                crate::fleet_orchestrator::FleetOrchestratorLedger::open(
+                                    &fleet_dir,
+                                )?;
+                            ledger.resume(now)?;
+                            Ok(Reply::Fleet {
+                                fleet: ledger.sanitized_status(now),
+                            })
+                        })
+                        .await;
+                        match reply {
+                            Ok(Ok(r)) => Ok(r),
+                            Ok(Err(e)) => Ok(Reply::Error {
+                                error: e.to_string(),
+                            }),
+                            Err(e) => Ok(Reply::Error {
+                                error: format!("fleet resume task failed: {e}"),
+                            }),
+                        }
+                    }
+                    Request::FleetReconcile {
+                        envelope,
+                        fallback_presets,
+                        max_recovery_attempts,
+                    } => {
+                        let Some(trusted_signer) = supervisor.fleet_trusted_signer.clone() else {
+                            let _ = command.respond.send(Reply::Error {
+                                error: "fleet_trusted_signer is not configured in daemon config.json".into(),
+                            });
+                            continue;
+                        };
+                        let max_age_secs = supervisor
+                            .fleet_snapshot_max_age_secs
+                            .unwrap_or(crate::fleet_orchestrator::DEFAULT_SNAPSHOT_MAX_AGE_SECS)
+                            .min(crate::fleet_orchestrator::DEFAULT_SNAPSHOT_MAX_AGE_SECS);
+                        let fleet_dir = root.path().join("fleet");
+                        let reply = tokio::task::spawn_blocking(move || -> Result<Reply> {
+                            let now = crate::lifecycle::now()? / 1000;
+                            // V2-8 / V2-9: Verify BIP-340 signature and freshness against
+                            // daemon-pinned trusted signer and capped max_age_secs.
+                            let snapshot = envelope.verify_and_decode(
+                                &trusted_signer,
+                                now,
+                                max_age_secs,
+                            )?;
+                            let mut ledger =
+                                crate::fleet_orchestrator::FleetOrchestratorLedger::open(
+                                    &fleet_dir,
+                                )?;
+                            let outcome = ledger.reconcile_against_signed_state(
+                                &snapshot,
+                                &fallback_presets,
+                                max_recovery_attempts,
+                                now,
+                            )?;
+                            let status = ledger.sanitized_status(now);
+                            Ok(Reply::Fleet {
+                                fleet: serde_json::json!({
+                                    "outcome": outcome,
+                                    "status": status,
+                                }),
+                            })
+                        })
+                        .await;
+                        match reply {
+                            Ok(Ok(r)) => Ok(r),
+                            Ok(Err(e)) => Ok(Reply::Error {
+                                error: e.to_string(),
+                            }),
+                            Err(e) => Ok(Reply::Error {
+                                error: format!("fleet reconcile task failed: {e}"),
+                            }),
                         }
                     }
                     Request::Reload => match supervisor.prepare_reload(root).and_then(|desired| {

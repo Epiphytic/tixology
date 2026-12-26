@@ -34,6 +34,52 @@ pub const VALID_RELEASE_NETWORK_ISOLATION_MODES: &[&str] = &[
 pub const OFFICIAL_PRODUCTION_REPOSITORY: &str = "epiphytic/tixology";
 pub const OFFICIAL_PRODUCTION_REPOSITORY_ID: i64 = 1_481_722_192;
 
+/// Fleet role signer prefixes that Fleet Orchestrator must never reuse (AAF-01 Section 3.6).
+pub const FORBIDDEN_FLEET_ORCHESTRATOR_SIGNER_PREFIXES: &[&str] = &[
+    "secret://roles/builder",
+    "secret://roles/reviewer",
+    "secret://roles/review-fixer",
+    "secret://roles/review_fixer",
+    "secret://roles/detached-integrator",
+    "secret://roles/detached_integrator",
+    "secret://roles/integrator",
+    "secret://roles/release-agent",
+    "secret://roles/release_agent",
+    "secret://roles/release",
+    "secret://roles/agent-doctor",
+    "secret://roles/agent_doctor",
+    "secret://roles/doctor",
+    "secret://roles/ci",
+    "secret://roles/ci-worker",
+    "secret://roles/ci_worker",
+];
+
+pub fn is_allowed_fleet_orchestrator_signer_ref(signer_ref: &str) -> bool {
+    if signer_ref == "secret://roles/fleet-orchestrator" {
+        return true;
+    }
+    if let Some(slot) = signer_ref.strip_prefix("secret://roles/fleet-orchestrator/") {
+        return !slot.is_empty() && !slot.contains('/') && is_valid_identifier(slot);
+    }
+    false
+}
+
+pub fn is_forbidden_fleet_orchestrator_signer_ref(signer_ref: &str) -> bool {
+    let lower = signer_ref.to_ascii_lowercase();
+    if FORBIDDEN_FLEET_ORCHESTRATOR_SIGNER_PREFIXES
+        .iter()
+        .any(|prefix| {
+            lower == *prefix
+                || lower
+                    .strip_prefix(prefix)
+                    .is_some_and(|rest| rest.starts_with('/'))
+        })
+    {
+        return true;
+    }
+    !is_allowed_fleet_orchestrator_signer_ref(signer_ref)
+}
+
 /// Fleet role signer prefixes that Isolated Release Agent must never reuse (AAF-01 Section 3.5).
 pub const FORBIDDEN_RELEASE_AGENT_SIGNER_PREFIXES: &[&str] = &[
     "secret://roles/builder",
@@ -1890,6 +1936,168 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
                 "listeners.release_agent.allow_production_deploy",
                 "production deployment outside GitHub Releases requires explicit operator authorization",
             ));
+        }
+    }
+
+    // Listeners: Fleet Orchestrator (AAF-05)
+    if let Some(ref fo) = config.listeners.fleet_orchestrator {
+        if !allowed_set.contains(fo.placement.as_str()) {
+            diags.push(ConfigDiagnostic::error(
+                "disallowed_placement",
+                "listeners.fleet_orchestrator.placement",
+                "listeners.fleet_orchestrator.placement is not in placement.allowed",
+            ));
+        }
+        check_secret_ref_field(
+            "listeners.fleet_orchestrator.signer_ref",
+            &fo.signer_ref,
+            &mut diags,
+        );
+        if fo.signer_ref == config.listeners.review.signer_ref
+            || config
+                .listeners
+                .ci
+                .signer_ref
+                .as_deref()
+                .is_some_and(|ci_sr| ci_sr == fo.signer_ref)
+            || config
+                .listeners
+                .review_fix
+                .as_ref()
+                .is_some_and(|rf| rf.signer_ref == fo.signer_ref)
+            || config
+                .listeners
+                .detached_integrator
+                .as_ref()
+                .is_some_and(|di| di.signer_ref == fo.signer_ref)
+            || config
+                .listeners
+                .release_agent
+                .as_ref()
+                .is_some_and(|ra| ra.signer_ref == fo.signer_ref || ra.tag_key_ref == fo.signer_ref)
+        {
+            diags.push(ConfigDiagnostic::error(
+                "duplicate_listener_signer_ref",
+                "listeners.fleet_orchestrator.signer_ref",
+                "listeners.fleet_orchestrator.signer_ref must be disjoint from other listener signer_refs",
+            ));
+        } else if is_forbidden_fleet_orchestrator_signer_ref(&fo.signer_ref) {
+            diags.push(ConfigDiagnostic::error(
+                "forbidden_listener_signer_ref",
+                "listeners.fleet_orchestrator.signer_ref",
+                "listeners.fleet_orchestrator.signer_ref must be scoped to secret://roles/fleet-orchestrator",
+            ));
+        }
+        if !is_valid_git_ref(&fo.base_branch) {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_git_ref",
+                "listeners.fleet_orchestrator.base_branch",
+                "listeners.fleet_orchestrator.base_branch must be a safe git ref (1..=128 bytes)",
+            ));
+        }
+        if fo.builder_slots == 0 || fo.builder_slots > 64 {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_builder_slots",
+                "listeners.fleet_orchestrator.builder_slots",
+                format!(
+                    "listeners.fleet_orchestrator.builder_slots must be within 1..=64, got {}",
+                    fo.builder_slots
+                ),
+            ));
+        }
+        if !(60..=3600).contains(&fo.slot_lease_seconds) {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_slot_lease_seconds",
+                "listeners.fleet_orchestrator.slot_lease_seconds",
+                format!(
+                    "listeners.fleet_orchestrator.slot_lease_seconds must be within 60..=3600, got {}",
+                    fo.slot_lease_seconds
+                ),
+            ));
+        }
+        if !(1..=300).contains(&fo.poll_interval_seconds) {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_poll_interval_seconds",
+                "listeners.fleet_orchestrator.poll_interval_seconds",
+                format!(
+                    "listeners.fleet_orchestrator.poll_interval_seconds must be within 1..=300, got {}",
+                    fo.poll_interval_seconds
+                ),
+            ));
+        }
+        if !(10..=3600).contains(&fo.drain_timeout_seconds) {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_drain_timeout_seconds",
+                "listeners.fleet_orchestrator.drain_timeout_seconds",
+                format!(
+                    "listeners.fleet_orchestrator.drain_timeout_seconds must be within 10..=3600, got {}",
+                    fo.drain_timeout_seconds
+                ),
+            ));
+        }
+        if fo.max_recovery_attempts == 0 || fo.max_recovery_attempts > 16 {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_max_recovery_attempts",
+                "listeners.fleet_orchestrator.max_recovery_attempts",
+                format!(
+                    "listeners.fleet_orchestrator.max_recovery_attempts must be within 1..=16, got {}",
+                    fo.max_recovery_attempts
+                ),
+            ));
+        }
+        if fo.fallback_presets.len() > 16 {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_fallback_presets",
+                "listeners.fleet_orchestrator.fallback_presets",
+                "listeners.fleet_orchestrator.fallback_presets may contain at most 16 entries",
+            ));
+        } else {
+            let mut seen_presets = BTreeSet::new();
+            for (idx, preset) in fo.fallback_presets.iter().enumerate() {
+                let path = format!("listeners.fleet_orchestrator.fallback_presets[{idx}]");
+                check_secret_hygiene_string(&path, preset, &mut diags);
+                if !seen_presets.insert(preset.as_str()) {
+                    diags.push(ConfigDiagnostic::error(
+                        "duplicate_fallback_preset",
+                        &path,
+                        format!("duplicate fallback preset '{preset}'"),
+                    ));
+                } else if !config.agents.presets.contains_key(preset) {
+                    diags.push(ConfigDiagnostic::error(
+                        "unknown_fallback_preset",
+                        &path,
+                        format!("fallback preset '{preset}' is not defined in agents.presets"),
+                    ));
+                }
+            }
+        }
+        if let Some(ref endpoint) = fo.broker_bind {
+            check_secret_hygiene_string(
+                "listeners.fleet_orchestrator.broker_bind",
+                endpoint,
+                &mut diags,
+            );
+            if !is_valid_broker_endpoint(endpoint) {
+                diags.push(ConfigDiagnostic::error(
+                    "invalid_broker_endpoint",
+                    "listeners.fleet_orchestrator.broker_bind",
+                    "broker_bind must use public https://, loopback http://, or unix:// without userinfo, query, or fragment",
+                ));
+            }
+        }
+        if let Some(ref repo) = fo.github_repository {
+            check_secret_hygiene_string(
+                "listeners.fleet_orchestrator.github_repository",
+                repo,
+                &mut diags,
+            );
+            if !is_valid_release_repository(repo) {
+                diags.push(ConfigDiagnostic::error(
+                    "invalid_release_repository",
+                    "listeners.fleet_orchestrator.github_repository",
+                    "github_repository must be owner/repo",
+                ));
+            }
         }
     }
 

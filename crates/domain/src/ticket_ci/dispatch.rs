@@ -140,6 +140,64 @@ impl Operation<'_> {
         Ok(())
     }
 
+    pub(crate) fn pending_ci_assignment_for_listener(
+        &self,
+        listener_pk: &str,
+        route: &str,
+    ) -> Result<Value, Failure> {
+        let canonical_pk = if listener_pk.starts_with("npub1") {
+            npub_principal(listener_pk)
+                .ok_or_else(|| Failure::bad_request("invalid listener principal"))?
+        } else if hex(listener_pk, 64) {
+            listener_pk.to_owned()
+        } else {
+            return Err(Failure::bad_request("invalid listener principal"));
+        };
+        let row = self
+            .query(
+                "SELECT document,generation FROM ticket_ci_listeners
+                 WHERE principal=?1 ORDER BY generation DESC LIMIT 1",
+                &[json!(canonical_pk)],
+            )?
+            .pop()
+            .ok_or_else(Failure::forbidden)?;
+        let listener: Enrollment =
+            serde_json::from_value(document(&row)?).map_err(|_| Failure::internal())?;
+        // Restrict strictly to the listener itself, its enrolled issuer, or the operator.
+        if self.req.principal != listener.principal
+            && self.req.principal != listener.issuer_principal
+            && self.req.principal != self.req.operator
+        {
+            return Err(Failure::forbidden());
+        }
+        let mut run_filter: Option<&str> = None;
+        if let Some((_, query)) = route.split_once('?') {
+            for item in query.split('&') {
+                let (key, value) = item
+                    .split_once('=')
+                    .ok_or_else(|| Failure::bad_request("invalid pending assignment query"))?;
+                if key == "run" && run_filter.is_none() && hex(value, 64) {
+                    run_filter = Some(value);
+                } else {
+                    return Err(Failure::bad_request("invalid pending assignment query"));
+                }
+            }
+        }
+        let now_ms = self.now_micros / 1000;
+        let Some((candidate, assignment)) = self.next_ci_assignment(&listener, now_ms)? else {
+            return Ok(json!({ "assignment": null }));
+        };
+        if let Some(expected_run) = run_filter
+            && assignment.run != expected_run
+        {
+            return Ok(json!({ "assignment": null }));
+        }
+        Ok(json!({
+            "assignment": assignment,
+            "check_kind": candidate["check_kind"],
+        }))
+    }
+
     pub(crate) fn ci_dispatch_action(&self, action: &str) -> Result<Value, Failure> {
         match action {
             "listeners" => self.enroll_ci_listener(),
@@ -237,6 +295,7 @@ impl Operation<'_> {
                     coalesce(r.attempt,0)+1 AS attempt,a.run_id AS previous_run,s.generation AS previous_generation,
                     b.value AS binding,json_extract(p.document,'$.execution') AS execution,
                     json_extract(p.document,'$.execution_sha256') AS execution_sha256,
+                    json_extract(q.document,'$.checks[' || d.ordinal || '].kind') AS check_kind,
                     EXISTS (SELECT 1 FROM json_each(p.document,'$.review_accounts') map
                         WHERE map.key=d.check_id) AS independent_reviewer
                 FROM ticket_ci_dispatch d JOIN ticket_ci_requests q USING(request_id)

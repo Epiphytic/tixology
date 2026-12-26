@@ -324,6 +324,8 @@ pub struct ListenersConfig {
     pub detached_integrator: Option<DetachedIntegratorListenerConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_agent: Option<ReleaseAgentListenerConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fleet_orchestrator: Option<FleetOrchestratorListenerConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -555,6 +557,81 @@ impl Default for ReleaseAgentListenerConfig {
             egress_allowlist: default_release_egress_allowlist(),
             verify_local_cli_install: true,
             allow_production_deploy: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FleetOrchestratorListenerConfig {
+    pub enabled: bool,
+    pub placement: String,
+    pub signer_ref: String,
+    #[serde(default = "default_fleet_base_branch")]
+    pub base_branch: String,
+    #[serde(default = "default_fleet_builder_slots")]
+    pub builder_slots: u32,
+    #[serde(default = "default_fleet_slot_lease_seconds")]
+    pub slot_lease_seconds: u64,
+    #[serde(default = "default_fleet_poll_interval_seconds")]
+    pub poll_interval_seconds: u64,
+    #[serde(default = "default_fleet_drain_timeout_seconds")]
+    pub drain_timeout_seconds: u64,
+    #[serde(default = "default_fleet_max_recovery_attempts")]
+    pub max_recovery_attempts: u32,
+    #[serde(default)]
+    pub fallback_presets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub broker_bind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github_repository: Option<String>,
+    #[serde(default = "default_true")]
+    pub enforce_github_rulesets: bool,
+    #[serde(default = "default_true")]
+    pub release_notes_delegated_ci_approval: bool,
+}
+
+fn default_fleet_base_branch() -> String {
+    "origin/main".into()
+}
+
+fn default_fleet_builder_slots() -> u32 {
+    3
+}
+
+fn default_fleet_slot_lease_seconds() -> u64 {
+    900
+}
+
+fn default_fleet_poll_interval_seconds() -> u64 {
+    15
+}
+
+fn default_fleet_drain_timeout_seconds() -> u64 {
+    300
+}
+
+fn default_fleet_max_recovery_attempts() -> u32 {
+    3
+}
+
+impl Default for FleetOrchestratorListenerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            placement: "local".into(),
+            signer_ref: "secret://roles/fleet-orchestrator".into(),
+            base_branch: default_fleet_base_branch(),
+            builder_slots: default_fleet_builder_slots(),
+            slot_lease_seconds: default_fleet_slot_lease_seconds(),
+            poll_interval_seconds: default_fleet_poll_interval_seconds(),
+            drain_timeout_seconds: default_fleet_drain_timeout_seconds(),
+            max_recovery_attempts: default_fleet_max_recovery_attempts(),
+            fallback_presets: Vec::new(),
+            broker_bind: None,
+            github_repository: None,
+            enforce_github_rulesets: true,
+            release_notes_delegated_ci_approval: true,
         }
     }
 }

@@ -27,6 +27,11 @@ mod status_wasm {
     pub fn parse_deep_link(fragment: &str) -> String {
         crate::status::parse_deep_link(fragment)
     }
+
+    #[wasm_bindgen]
+    pub fn project_fleet_status(raw_json: &str) -> Result<String, JsValue> {
+        crate::status::project_fleet_status(raw_json).map_err(JsValue::from_str)
+    }
 }
 
 #[cfg(feature = "graph")]

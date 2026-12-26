@@ -379,6 +379,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0164_rdf_ontology_search.sql"),
     include_str!("../../../migrations/0165_detached_review_state_since.sql"),
     include_str!("../../../migrations/0166_detached_review_requeue_reason.sql"),
+    include_str!("../../../migrations/0167_delegated_ci_plan_approvers.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1080,9 +1081,29 @@ fn dispatch_route(
                 .approve_ci_plan()
                 .map(|body| Reply { status: 200, body });
         }
+        ("POST", ["ci", "plans", "delegations"]) if req.route == path => {
+            return operation
+                .grant_ci_plan_delegation()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("POST", ["ci", "plans", "delegations", "revoke"]) if req.route == path => {
+            return operation
+                .revoke_ci_plan_delegation()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["ci", "plans", "delegations"]) if req.route == path => {
+            return operation
+                .list_ci_plan_delegations()
+                .map(|body| Reply { status: 200, body });
+        }
         ("GET", ["ci", "queue"]) if req.route == path => {
             return operation
                 .ci_queue_telemetry()
+                .map(|body| Reply { status: 200, body });
+        }
+        ("GET", ["ci", "listeners", pk, "assignments", "pending"]) => {
+            return operation
+                .pending_ci_assignment_for_listener(pk, &req.route)
                 .map(|body| Reply { status: 200, body });
         }
         ("POST", ["ci", action @ ("listeners" | "ready" | "claim" | "update")])
