@@ -196,7 +196,7 @@ impl BranchOwnershipAuthorizer for MapBranchAuth {
 }
 
 struct StaticPendingSource {
-    assignment: Mutex<Value>,
+    response: Mutex<Value>,
 }
 
 impl PendingAssignmentSource for StaticPendingSource {
@@ -206,7 +206,7 @@ impl PendingAssignmentSource for StaticPendingSource {
         _listener_pubkey: &str,
         _run: &str,
     ) -> AnyResult<Value> {
-        Ok(self.assignment.lock().unwrap().clone())
+        Ok(self.response.lock().unwrap().clone())
     }
 }
 
@@ -730,7 +730,9 @@ async fn push_pr_broker_enforces_b1_b2_b3_b5_s5_s6_s9() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs() as i64;
-    // V2-2: Real Tix CI assignment timestamps are milliseconds and actor is npub1...
+    // V2-2: Real Tix CI assignment timestamps are milliseconds, actor is npub1...,
+    // and `binding.check` holds the check ID (`release-notes-review`) while
+    // authoritative `check_kind` is `"pr_review"`.
     let now_ms = now.saturating_mul(1000);
     let valid_assignment = json!({
         "listener": "rev-1",
@@ -742,13 +744,19 @@ async fn push_pr_broker_enforces_b1_b2_b3_b5_s5_s6_s9() {
         "binding": {
             "project": "tixology",
             "policy_sha256": "0".repeat(64),
-            "check": "pr_review",
+            "check": "release-notes-review",
             "platform": "local",
             "image": format!("sha256:{}", "0".repeat(64)),
         },
         "request_sha256": "1".repeat(64),
         "issued_at": now_ms - 5_000,
         "expires_at": now_ms + 600_000,
+    });
+    let pending_source = Arc::new(StaticPendingSource {
+        response: Mutex::new(json!({
+            "assignment": valid_assignment.clone(),
+            "check_kind": "pr_review",
+        })),
     });
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -785,9 +793,7 @@ async fn push_pr_broker_enforces_b1_b2_b3_b5_s5_s6_s9() {
         branch_authorizer: Arc::new(MapBranchAuth {
             owners: BTreeMap::from([("t-1".into(), builder1_pk)]),
         }),
-        pending_assignment_source: Some(Arc::new(StaticPendingSource {
-            assignment: Mutex::new(valid_assignment.clone()),
-        })),
+        pending_assignment_source: Some(pending_source.clone()),
         replay_cache: ReplayCache::default(),
         pr_owners: Mutex::new(BTreeMap::new()),
         base_url: base_url.clone(),
@@ -930,7 +936,25 @@ async fn push_pr_broker_enforces_b1_b2_b3_b5_s5_s6_s9() {
     assert_eq!(st, 200, "val={val}");
     assert_eq!(val["issuer_principal"], issuer_pk);
 
-    // B5: Forged check kind, wrong project, and excessive expiry -> 403.
+    // V2-2: Authoritative check_kind != "pr_review" MUST fail closed (403).
+    *pending_source.response.lock().unwrap() = json!({
+        "assignment": valid_assignment.clone(),
+        "check_kind": "command",
+    });
+    let (st, _) = raw_http(
+        "POST",
+        "/v1/ci/sign-assignment",
+        &serde_json::to_vec(&json!({ "assignment": valid_assignment })).unwrap(),
+        &reviewer_sk,
+    )
+    .await;
+    assert_eq!(st, 403);
+    *pending_source.response.lock().unwrap() = json!({
+        "assignment": valid_assignment.clone(),
+        "check_kind": "pr_review",
+    });
+
+    // B5: Forged check ID, wrong project, and excessive expiry -> 403.
     let mut forged_check = valid_assignment.clone();
     forged_check["binding"]["check"] = json!("release-build");
     let (st, _) = raw_http(
@@ -1189,6 +1213,49 @@ async fn push_pr_broker_enforces_b1_b2_b3_b5_s5_s6_s9() {
         assert!(String::from_utf8_lossy(&resp).starts_with("HTTP/1.1 401"));
     }
 
+    // Pre-body NIP-98 check: enrolled key with stale timestamp OR wrong URL
+    // MUST be rejected 401 before buffering > 64 KiB body.
+    for (auth_hdr, label) in [
+        (
+            sign(
+                &builder1_sk,
+                &format!("{base_url}/v1/push"),
+                "POST",
+                b"x",
+                now - 300,
+                "stale-big",
+            )
+            .unwrap(),
+            "stale timestamp",
+        ),
+        (
+            sign(
+                &builder1_sk,
+                &format!("{base_url}/v1/other"),
+                "POST",
+                b"x",
+                now,
+                "wrong-url-big",
+            )
+            .unwrap(),
+            "wrong URL",
+        ),
+    ] {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let req = format!(
+            "POST /v1/push HTTP/1.1\r\nHost: {addr}\r\nAuthorization: {auth_hdr}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            128 * 1024
+        );
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut resp = Vec::new();
+        s.read_to_end(&mut resp).await.unwrap();
+        assert!(
+            String::from_utf8_lossy(&resp).starts_with("HTTP/1.1 401"),
+            "expected 401 for {label}"
+        );
+    }
+
     // V2-7: Unenrolled valid NIP-98 key gets 403 (never consumes replay cache).
     let rogue_sk = test_secret(77);
     let (st, _) = raw_http("GET", "/v1/ci/issuer-principal", b"", &rogue_sk).await;
@@ -1330,6 +1397,47 @@ fn v2_1_large_bundle_over_256k_ls_tree_and_v2_6_upstream_mirror_and_v2_4_remote_
     )
     .unwrap();
 
+    // V2-4: Broker-pushed branch directly into `origin.git` (WITHOUT worktree running
+    // `git fetch` first) is fetched by `reset_slot_worktree` automatically!
+    let wt_broker_branch = "work/t-broker";
+    run_git(&wt, &["checkout", "-b", wt_broker_branch]);
+    fs::write(wt.join("broker-done.txt"), "pushed via broker\n").unwrap();
+    run_git(&wt, &["add", "broker-done.txt"]);
+    run_git(&wt, &["commit", "-m", "broker feature commit"]);
+    let broker_sha = run_git(&wt, &["rev-parse", "HEAD"]);
+    let broker_bundle = tmp.path().join("broker-push.bundle");
+    run_git(
+        &wt,
+        &[
+            "bundle",
+            "create",
+            broker_bundle.to_str().unwrap(),
+            &format!("refs/heads/{wt_broker_branch}"),
+        ],
+    );
+    let broker_bundle_bytes = fs::read(&broker_bundle).unwrap();
+    // Push directly into `origin.git` via LocalBareGitBackend (simulating broker push;
+    // neither `repo` nor `wt` updates its remote tracking ref manually!).
+    LocalBareGitBackend::new(origin.clone())
+        .push_verified_bundle(
+            "epiphytic/tixology",
+            wt_broker_branch,
+            &"0".repeat(40),
+            &broker_sha,
+            &broker_bundle_bytes,
+        )
+        .unwrap();
+    // Reset succeeds without any manual `git fetch`!
+    WorktreeHygieneController::reset_slot_worktree(
+        &repo,
+        &pool,
+        "slot-v24",
+        &wt,
+        "origin/main",
+        None,
+    )
+    .unwrap();
+
     // V2-9: SignedSnapshotEnvelope rejects stale `signed_at = 1`.
     let env = tixology_agentd::fleet_orchestrator::SignedSnapshotEnvelope {
         snapshot: json!({ "tasks": [], "revocation_handoffs": [] }),
@@ -1415,4 +1523,286 @@ fn v2_1_large_bundle_over_256k_ls_tree_and_v2_6_upstream_mirror_and_v2_4_remote_
             )
             .unwrap()
     );
+}
+
+#[test]
+fn v2_6_hanging_upstream_push_times_out_kills_group_rolls_back_cleans_askpass_and_retries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    let broker_bare = tmp.path().join("broker.git");
+    let upstream_bare = tmp.path().join("upstream.git");
+    fs::create_dir_all(&src).unwrap();
+    run_git(
+        tmp.path(),
+        &["init", "--bare", broker_bare.to_str().unwrap()],
+    );
+    run_git(
+        tmp.path(),
+        &["init", "--bare", upstream_bare.to_str().unwrap()],
+    );
+    // Create a hanging pre-receive hook that sleeps far beyond the timeout.
+    let hook_path = upstream_bare.join("hooks/pre-receive");
+    fs::write(&hook_path, "#!/bin/sh\nsleep 60\nexit 0\n").unwrap();
+    fs::set_permissions(&hook_path, fs::Permissions::from_mode(0o755)).unwrap();
+
+    run_git(&src, &["init", "-b", "work/hang-1"]);
+    run_git(&src, &["config", "user.email", "test@example.com"]);
+    run_git(&src, &["config", "user.name", "Test"]);
+    fs::write(src.join("a.txt"), "first\n").unwrap();
+    run_git(&src, &["add", "a.txt"]);
+    run_git(&src, &["commit", "-m", "first"]);
+    let sha1 = run_git(&src, &["rev-parse", "HEAD"]);
+    let b1 = tmp.path().join("b1.bundle");
+    run_git(
+        &src,
+        &[
+            "bundle",
+            "create",
+            b1.to_str().unwrap(),
+            "refs/heads/work/hang-1",
+        ],
+    );
+    let b1_bytes = fs::read(&b1).unwrap();
+
+    // First seed broker_bare & upstream_bare with sha1 so rollback checks a non-zero old head.
+    let fast_hook_backup = tmp.path().join("pre-receive.bak");
+    fs::rename(&hook_path, &fast_hook_backup).unwrap();
+    let backend = LocalBareGitBackend::new(broker_bare.clone()).with_upstream_pusher(Arc::new(
+        GitUpstreamPusher::new(
+            upstream_bare.to_str().unwrap().to_owned(),
+            Some(ZeroizingSecret::new("dummy-token".into())),
+        )
+        .with_timeout(std::time::Duration::from_millis(600)),
+    ));
+    backend
+        .push_verified_bundle(
+            "epiphytic/tixology",
+            "work/hang-1",
+            &"0".repeat(40),
+            &sha1,
+            &b1_bytes,
+        )
+        .unwrap();
+
+    // Now install hanging hook and push sha2 -> must time out quickly, roll back to sha1,
+    // and leave no tix-askpass-* temp dir behind.
+    fs::rename(&fast_hook_backup, &hook_path).unwrap();
+    fs::write(src.join("a.txt"), "second\n").unwrap();
+    run_git(&src, &["add", "a.txt"]);
+    run_git(&src, &["commit", "-m", "second"]);
+    let sha2 = run_git(&src, &["rev-parse", "HEAD"]);
+    let b2 = tmp.path().join("b2.bundle");
+    run_git(
+        &src,
+        &[
+            "bundle",
+            "create",
+            b2.to_str().unwrap(),
+            "refs/heads/work/hang-1",
+        ],
+    );
+    let b2_bytes = fs::read(&b2).unwrap();
+
+    let tmpdir = std::env::temp_dir();
+    let askpass_before: BTreeSet<String> = fs::read_dir(&tmpdir)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with("tix-askpass-").then_some(name)
+        })
+        .collect();
+
+    let started = std::time::Instant::now();
+    let err = backend
+        .push_verified_bundle("epiphytic/tixology", "work/hang-1", &sha1, &sha2, &b2_bytes)
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("timed out"),
+        "unexpected error: {err}"
+    );
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "timeout took too long: {:?}",
+        started.elapsed()
+    );
+    // Local broker ref MUST be rolled back to sha1!
+    assert_eq!(
+        run_git(&broker_bare, &["rev-parse", "refs/heads/work/hang-1"]),
+        sha1
+    );
+    // No leaked askpass temp dir!
+    let askpass_after: BTreeSet<String> = fs::read_dir(&tmpdir)
+        .unwrap()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with("tix-askpass-").then_some(name)
+        })
+        .collect();
+    assert_eq!(askpass_before, askpass_after);
+
+    // Removing hook allows retrying the exact same push cleanly!
+    fs::remove_file(&hook_path).unwrap();
+    let retry = backend
+        .push_verified_bundle("epiphytic/tixology", "work/hang-1", &sha1, &sha2, &b2_bytes)
+        .unwrap();
+    assert!(retry.upstream_pushed);
+    assert_eq!(
+        run_git(&broker_bare, &["rev-parse", "refs/heads/work/hang-1"]),
+        sha2
+    );
+    assert_eq!(
+        run_git(&upstream_bare, &["rev-parse", "refs/heads/work/hang-1"]),
+        sha2
+    );
+}
+
+#[test]
+fn v2_8_daemon_ipc_fleet_reconcile_pins_trusted_signer() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let tmp = tempfile::Builder::new()
+        .prefix("tad-v28-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let root = tmp.path();
+
+    let pinned_sk = test_secret(1);
+    let pinned_pk = public_key(&pinned_sk).unwrap();
+    let rogue_sk = test_secret(2);
+    let rogue_pk = public_key(&rogue_sk).unwrap();
+
+    let write_cfg = |val: &Value| {
+        let p = root.join("config.json");
+        fs::write(&p, serde_json::to_vec(val).unwrap()).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+    };
+    let sign_env = |sk_hex: &str, pk_hex: &str, signed_at: u64| -> Value {
+        let snap = json!({ "tasks": [], "revocation_handoffs": [] });
+        let canon = serde_json::to_vec(&snap).unwrap();
+        let mut h = Sha256::new();
+        h.update(b"tixology/fleet-snapshot/v1\0");
+        h.update(signed_at.to_be_bytes());
+        h.update(&canon);
+        let digest: [u8; 32] = h.finalize().into();
+        let sig_hex = tixology_identity::sign_bip340_prehash(sk_hex, &digest).unwrap();
+        json!({
+            "snapshot": snap,
+            "signer_pubkey": pk_hex,
+            "signed_at": signed_at,
+            "signature": sig_hex,
+        })
+    };
+
+    // Start daemon WITHOUT fleet_trusted_signer -> fleet-reconcile fails closed.
+    write_cfg(&json!({ "agents": [] }));
+    let mut daemon = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+        .arg("--root")
+        .arg(root)
+        .arg("run")
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while std::time::Instant::now() < deadline {
+        if Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+            .arg("--root")
+            .arg(root)
+            .arg("status")
+            .output()
+            .unwrap()
+            .status
+            .success()
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let run_reconcile = |env_val: &Value| -> std::process::Output {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+            .arg("--root")
+            .arg(root)
+            .arg("fleet-reconcile")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(&serde_json::to_vec(env_val).unwrap())
+            .unwrap();
+        child.wait_with_output().unwrap()
+    };
+
+    let valid_pinned = sign_env(&pinned_sk, &pinned_pk, now);
+    let out_unconfigured = run_reconcile(&valid_pinned);
+    assert!(
+        !out_unconfigured.status.success(),
+        "must fail closed when fleet_trusted_signer is unconfigured"
+    );
+
+    // Reload daemon with pinned signer + max age 300s.
+    write_cfg(&json!({
+        "agents": [],
+        "fleet_trusted_signer": pinned_pk,
+        "fleet_snapshot_max_age_secs": 300,
+    }));
+    let reload = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+        .arg("--root")
+        .arg(root)
+        .arg("reload")
+        .output()
+        .unwrap();
+    assert!(
+        reload.status.success(),
+        "reload stderr: {}",
+        String::from_utf8_lossy(&reload.stderr)
+    );
+
+    // Arbitrary signer key (even fresh) is rejected!
+    let rogue_env = sign_env(&rogue_sk, &rogue_pk, now);
+    assert!(!run_reconcile(&rogue_env).status.success());
+
+    // Stale signed_at = 1 (even signed by pinned key) is rejected!
+    let stale_env = sign_env(&pinned_sk, &pinned_pk, 1);
+    assert!(!run_reconcile(&stale_env).status.success());
+
+    // Raw IPC JSON carrying caller-supplied trusted_signer is rejected!
+    {
+        use std::io::BufRead;
+        let sock = root.join("control.sock");
+        let mut s = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+        let bad_req = json!({
+            "command": "fleet_reconcile",
+            "envelope": rogue_env,
+            "trusted_signer": rogue_pk,
+            "max_age_secs": 9999999999u64,
+        });
+        writeln!(s, "{}", serde_json::to_string(&bad_req).unwrap()).unwrap();
+        let mut reader = std::io::BufReader::new(s);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.contains("error"), "expected error reply, got {line}");
+    }
+
+    // Valid pinned fresh envelope succeeds!
+    let ok = run_reconcile(&valid_pinned);
+    assert!(
+        ok.status.success(),
+        "valid pinned reconcile failed: {}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+
+    let _ = daemon.kill();
+    let _ = daemon.wait();
 }

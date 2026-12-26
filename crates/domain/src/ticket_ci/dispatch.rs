@@ -184,7 +184,7 @@ impl Operation<'_> {
             }
         }
         let now_ms = self.now_micros / 1000;
-        let Some((_candidate, assignment)) = self.next_ci_assignment(&listener, now_ms)? else {
+        let Some((candidate, assignment)) = self.next_ci_assignment(&listener, now_ms)? else {
             return Ok(json!({ "assignment": null }));
         };
         if let Some(expected_run) = run_filter
@@ -192,7 +192,10 @@ impl Operation<'_> {
         {
             return Ok(json!({ "assignment": null }));
         }
-        Ok(json!({ "assignment": assignment }))
+        Ok(json!({
+            "assignment": assignment,
+            "check_kind": candidate["check_kind"],
+        }))
     }
 
     pub(crate) fn ci_dispatch_action(&self, action: &str) -> Result<Value, Failure> {
@@ -292,6 +295,7 @@ impl Operation<'_> {
                     coalesce(r.attempt,0)+1 AS attempt,a.run_id AS previous_run,s.generation AS previous_generation,
                     b.value AS binding,json_extract(p.document,'$.execution') AS execution,
                     json_extract(p.document,'$.execution_sha256') AS execution_sha256,
+                    json_extract(q.document,'$.checks[' || d.ordinal || '].kind') AS check_kind,
                     EXISTS (SELECT 1 FROM json_each(p.document,'$.review_accounts') map
                         WHERE map.key=d.check_id) AS independent_reviewer
                 FROM ticket_ci_dispatch d JOIN ticket_ci_requests q USING(request_id)

@@ -204,7 +204,9 @@ impl Operation<'_> {
         if let Some(repo) = &input.repository
             && !identifier(repo)
         {
-            return Err(Failure::bad_request("invalid CI plan delegation repository"));
+            return Err(Failure::bad_request(
+                "invalid CI plan delegation repository",
+            ));
         }
         self.consume_event()?;
         if let Some(repo) = input.repository {
@@ -212,7 +214,11 @@ impl Operation<'_> {
             self.query(
                 "UPDATE ticket_ci_plan_delegations SET revoked_at=?3
                  WHERE principal=?1 AND repository=?2 AND revoked_at IS NULL",
-                &[json!(input.principal), json!(repo_lower), json!(self.req.now)],
+                &[
+                    json!(input.principal),
+                    json!(repo_lower),
+                    json!(self.req.now),
+                ],
             )?;
             Ok(json!({
                 "principal": input.principal,
@@ -303,17 +309,14 @@ impl Operation<'_> {
                 )?
                 .pop()
                 .ok_or_else(Failure::forbidden)?;
-            let delegated_repo = row["repository"]
-                .as_str()
-                .ok_or_else(Failure::internal)?;
+            let delegated_repo = row["repository"].as_str().ok_or_else(Failure::internal)?;
             let allowed_check_kind = row["allowed_check_kind"]
                 .as_str()
                 .ok_or_else(Failure::internal)?;
-            let caller_bytes =
-                tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
-                    &self.req.principal,
-                )
-                .ok();
+            let caller_bytes = tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(
+                &self.req.principal,
+            )
+            .ok();
             let matches_caller = |candidate: &str| {
                 candidate.eq_ignore_ascii_case(&self.req.principal)
                     || (caller_bytes.is_some()
@@ -333,9 +336,7 @@ impl Operation<'_> {
                 });
             let all_release_notes_pr_reviews = !plan.checks.is_empty()
                 && plan.checks.iter().all(|check| match check {
-                    Check::PrReview { check_id, .. } => {
-                        check_id.starts_with("release-notes")
-                    }
+                    Check::PrReview { check_id, .. } => check_id.starts_with("release-notes"),
                     _ => false,
                 });
             if !plan.repository.eq_ignore_ascii_case(delegated_repo)

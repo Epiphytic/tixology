@@ -116,11 +116,15 @@ struct Supervisor {
     revision: u64,
     lifecycle: Option<Lifecycle>,
     ci: crate::ci_listener::Registry,
+    fleet_trusted_signer: Option<String>,
+    fleet_snapshot_max_age_secs: Option<u64>,
 }
 
 impl Supervisor {
     fn apply(&mut self, desired: Desired) {
         let mut previous = std::mem::take(&mut self.agents);
+        self.fleet_trusted_signer = desired.config.fleet_trusted_signer;
+        self.fleet_snapshot_max_age_secs = desired.config.fleet_snapshot_max_age_secs;
         self.agents = desired
             .config
             .agents
@@ -482,15 +486,24 @@ pub async fn run(root: &Root) -> Result<()> {
                     }
                     Request::FleetReconcile {
                         envelope,
-                        trusted_signer,
-                        max_age_secs,
                         fallback_presets,
                         max_recovery_attempts,
                     } => {
+                        let Some(trusted_signer) = supervisor.fleet_trusted_signer.clone() else {
+                            let _ = command.respond.send(Reply::Error {
+                                error: "fleet_trusted_signer is not configured in daemon config.json".into(),
+                            });
+                            continue;
+                        };
+                        let max_age_secs = supervisor
+                            .fleet_snapshot_max_age_secs
+                            .unwrap_or(crate::fleet_orchestrator::DEFAULT_SNAPSHOT_MAX_AGE_SECS)
+                            .min(crate::fleet_orchestrator::DEFAULT_SNAPSHOT_MAX_AGE_SECS);
                         let fleet_dir = root.path().join("fleet");
                         let reply = tokio::task::spawn_blocking(move || -> Result<Reply> {
                             let now = crate::lifecycle::now()? / 1000;
-                            // V2-8 / V2-9: Verify BIP-340 signature and freshness over daemon IPC.
+                            // V2-8 / V2-9: Verify BIP-340 signature and freshness against
+                            // daemon-pinned trusted signer and capped max_age_secs.
                             let snapshot = envelope.verify_and_decode(
                                 &trusted_signer,
                                 now,

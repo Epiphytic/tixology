@@ -423,9 +423,15 @@ fn aaf05_fleet_orchestrator_delegation_revocation_and_ci_plan_boundaries() {
     );
     p.check(2, "POST", "/ci/plans", Some(plan_ok), 403);
 
-    // V2-2: GET /ci/listeners/{pk}/assignments/pending on both SQLite & workerd.
+    // V2-2: GET /ci/listeners/{pk}/assignments/pending on both SQLite & workerd,
+    // including full non-null end-to-end flow:
+    //   approve plan (check_id = "release-notes-review", kind = "pr_review")
+    //   -> create CI request -> issuer lookup -> dual-sign -> POST /ci/claim 200!
     let reviewer_pk = pubkey(5);
-    let issuer_pk = pubkey(1);
+    let issuer_pk = pubkey(7);
+    let project_id = p.0.rsplit('/').next().unwrap();
+    let img_digest = format!("sha256:{}", "4".repeat(64));
+    let policy_hex = "0".repeat(64);
     let enroll = json!({
         "id": "rev-listener-v2",
         "npub": to_npub(&reviewer_pk),
@@ -438,31 +444,31 @@ fn aaf05_fleet_orchestrator_delegation_revocation_and_ci_plan_boundaries() {
         "lease_seconds": 60,
         "archive_retention_seconds": 3600,
         "bindings": [{
-            "project": p.0.rsplit('/').next().unwrap(),
-            "policy_sha256": "0".repeat(64),
+            "project": project_id,
+            "policy_sha256": policy_hex,
             "check": "release-notes-review",
             "platform": "local",
-            "image": format!("sha256:{}", "0".repeat(64)),
+            "image": img_digest,
         }],
     });
     // Unenrolled listener returns 403 fail-closed.
     p.check(
-        1,
+        7,
         "GET",
         &format!("/ci/listeners/{}/assignments/pending", pubkey(5)),
         None,
         403,
     );
     p.check(1, "POST", "/ci/listeners", Some(enroll), 200);
-    // Authorized callers (operator/issuer and listener itself) get 200.
-    let op_pending = p.check(
-        1,
+    // Authorized callers (split issuer key 7 and listener key 5) get 200.
+    let issuer_pending = p.check(
+        7,
         "GET",
         &format!("/ci/listeners/{}/assignments/pending", pubkey(5)),
         None,
         200,
     );
-    assert!(op_pending["assignment"].is_null());
+    assert!(issuer_pending["assignment"].is_null());
     let rev_pending = p.check(
         5,
         "GET",
@@ -481,10 +487,129 @@ fn aaf05_fleet_orchestrator_delegation_revocation_and_ci_plan_boundaries() {
     );
     // Invalid query param fails closed with 400.
     p.check(
-        1,
+        7,
         "GET",
         &format!("/ci/listeners/{}/assignments/pending?run=bad", pubkey(5)),
         None,
         400,
+    );
+
+    // Non-null pending assignment end-to-end (SQLite + workerd).
+    let mut dispatchable_plan = pr_review_plan("epiphytic/tixology");
+    dispatchable_plan["execution"] = json!({
+        "approval": "5".repeat(64),
+        "devcontainer": {
+            "repository": "epiphytic/tixology",
+            "commit": HEAD,
+            "version": "1",
+            "platform": "local",
+        },
+        "image": img_digest,
+        "error_tail_limit": 5,
+    });
+    dispatchable_plan["review_accounts"] = json!({
+        "release-notes-review": {
+            "author": pubkey(8),
+            "reviewer": pubkey(5),
+        }
+    });
+    let plan_resp = p.check(1, "POST", "/ci/plans", Some(dispatchable_plan), 200);
+    let plan_sha = plan_resp["plan_sha256"].as_str().unwrap().to_owned();
+    let ci_req = p.check(
+        1,
+        "POST",
+        "/tasks/delivery-t2/ci/requests",
+        Some(json!({
+            "revision": 1,
+            "plan_sha256": plan_sha,
+            "check_ids": ["release-notes-review"],
+        })),
+        200,
+    );
+    let _ = ci_req;
+
+    // Split issuer (key 7 — NOT operator!) fetches the non-null pending assignment.
+    let pending = p.check(
+        7,
+        "GET",
+        &format!("/ci/listeners/{}/assignments/pending", pubkey(5)),
+        None,
+        200,
+    );
+    assert_eq!(pending["check_kind"], "pr_review");
+    let assignment = &pending["assignment"];
+    assert!(
+        !assignment.is_null(),
+        "expected non-null pending assignment"
+    );
+    assert_eq!(assignment["binding"]["check"], "release-notes-review");
+    assert!(assignment["issued_at"].as_i64().unwrap() > 1_000_000_000_000);
+    assert!(assignment["expires_at"].as_i64().unwrap() > assignment["issued_at"].as_i64().unwrap());
+
+    // Sign canonical wire assignment (struct field order!) with BOTH issuer (7) and listener (5).
+    use sha2::Digest as _;
+    use tixology_identity::managed_authority::{
+        Permission, Request as SignedAuthRequest, sign_request,
+    };
+    let binding = &assignment["binding"];
+    let canonical_assignment = format!(
+        "{{\"listener\":{},\"actor\":{},\"audience\":{},\"generation\":{},\"sequence\":{},\"run\":{},\"binding\":{{\"project\":{},\"policy_sha256\":{},\"check\":{},\"platform\":{},\"image\":{}}},\"request_sha256\":{},\"issued_at\":{},\"expires_at\":{}}}",
+        assignment["listener"],
+        assignment["actor"],
+        assignment["audience"],
+        assignment["generation"],
+        assignment["sequence"],
+        assignment["run"],
+        binding["project"],
+        binding["policy_sha256"],
+        binding["check"],
+        binding["platform"],
+        binding["image"],
+        assignment["request_sha256"],
+        assignment["issued_at"],
+        assignment["expires_at"],
+    );
+    let mut hasher = sha2::Sha256::new();
+    hasher.update(b"tixology/agentd/ci-assignment/v1\0");
+    hasher.update(canonical_assignment.as_bytes());
+    let envelope_digest: [u8; 32] = hasher.finalize().into();
+    let grant_digest: [u8; 32] = sha2::Sha256::digest(project_id.as_bytes()).into();
+    let issuer_sig = sign_request(
+        &common::key(7),
+        SignedAuthRequest {
+            actor: issuer_pk,
+            permission: Permission::Execute,
+            grant_digest,
+            envelope_digest,
+        },
+    )
+    .unwrap();
+    let listener_sig = sign_request(
+        &common::key(5),
+        SignedAuthRequest {
+            actor: reviewer_pk,
+            permission: Permission::Execute,
+            grant_digest,
+            envelope_digest,
+        },
+    )
+    .unwrap();
+
+    // Claim returns HTTP 200 on BOTH SQLite and local workerd!
+    let claimed = p.check(
+        5,
+        "POST",
+        "/ci/claim",
+        Some(json!({
+            "assignment": assignment,
+            "issuer": issuer_sig,
+            "listener": listener_sig,
+        })),
+        200,
+    );
+    assert_eq!(claimed["assignment"]["run"], assignment["run"]);
+    assert_eq!(
+        claimed["assignment"]["binding"]["check"],
+        "release-notes-review"
     );
 }

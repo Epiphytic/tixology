@@ -45,6 +45,9 @@ pub const MAX_CONCURRENT_CONNECTIONS: usize = 32;
 pub const SOCKET_IO_TIMEOUT: Duration = Duration::from_secs(10);
 pub const TOTAL_REQUEST_DEADLINE: Duration = Duration::from_secs(15);
 pub const GIT_CMD_TIMEOUT: Duration = Duration::from_secs(30);
+/// Strictly shorter than the 35s request timeout so hanging upstream pushes
+/// are killed, askpass dirs cleaned up, and local refs rolled back before 504 (**V2-6**).
+pub const UPSTREAM_PUSH_TIMEOUT: Duration = Duration::from_secs(20);
 pub const MAX_ASSIGNMENT_TTL_MS: i64 = 3_600_000;
 pub const MAX_REPLAY_CACHE_ENTRIES: usize = 16_384;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
@@ -455,25 +458,42 @@ impl Drop for ZeroizingSecret {
 pub struct GitUpstreamPusher {
     remote_url: String,
     token: Option<ZeroizingSecret>,
+    timeout: Duration,
 }
 
 impl GitUpstreamPusher {
     pub fn new(remote_url: String, token: Option<ZeroizingSecret>) -> Self {
-        Self { remote_url, token }
+        Self {
+            remote_url,
+            token,
+            timeout: UPSTREAM_PUSH_TIMEOUT,
+        }
+    }
+
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 }
 
 impl UpstreamGitPusher for GitUpstreamPusher {
     fn push_upstream(&self, local_bare_repo: &Path, target_ref: &str, head: &str) -> Result<()> {
+        use std::io::Read;
         use std::os::unix::fs::PermissionsExt;
-        let _tmp_guard = tempfile::tempdir()?;
+        use std::os::unix::process::CommandExt;
+
+        let tmp_guard = tempfile::Builder::new().prefix("tix-askpass-").tempdir()?;
+        std::fs::set_permissions(tmp_guard.path(), std::fs::Permissions::from_mode(0o700))?;
         let mut cmd = Command::new("git");
         cmd.current_dir(local_bare_repo)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_TERMINAL_PROMPT", "0");
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0);
         if let Some(ref tok) = self.token {
-            let askpass = _tmp_guard.path().join("askpass.sh");
+            let askpass = tmp_guard.path().join("askpass.sh");
             std::fs::write(
                 &askpass,
                 "#!/bin/sh\ncase \"$1\" in\n  *Username*) printf '%s\\n' 'x-access-token' ;;\n  *) printf '%s\\n' \"$TIX_BROKER_GH_TOKEN\" ;;\nesac\n",
@@ -483,7 +503,7 @@ impl UpstreamGitPusher for GitUpstreamPusher {
                 .env("TIX_BROKER_GH_TOKEN", tok.as_str());
         }
         let refspec = format!("{head}:{target_ref}");
-        let out = cmd
+        let mut child = cmd
             .args([
                 "push",
                 "--no-tags",
@@ -491,11 +511,56 @@ impl UpstreamGitPusher for GitUpstreamPusher {
                 &self.remote_url,
                 &refspec,
             ])
-            .output()?;
-        if !out.status.success() {
+            .spawn()?;
+        let pgid = child.id() as i32;
+        let mut stdout_pipe = child.stdout.take();
+        let mut stderr_pipe = child.stderr.take();
+        let stdout_handle = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(ref mut out) = stdout_pipe {
+                let _ = out.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let stderr_handle = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(ref mut err) = stderr_pipe {
+                let _ = err.read_to_end(&mut buf);
+            }
+            buf
+        });
+        let deadline = Instant::now() + self.timeout;
+        let status = loop {
+            if let Some(st) = child.try_wait()? {
+                break st;
+            }
+            if Instant::now() >= deadline {
+                // Kill the entire process group (git + receive-pack/hooks/askpass).
+                // SAFETY: pgid is a positive PID of a child process spawned with process_group(0).
+                if pgid > 0 {
+                    unsafe {
+                        libc::kill(-pgid, libc::SIGKILL);
+                    }
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_handle.join();
+                let _ = stderr_handle.join();
+                drop(tmp_guard);
+                return Err(format!(
+                    "upstream git push timed out after {}s",
+                    self.timeout.as_secs()
+                )
+                .into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let _stdout = stdout_handle.join().unwrap_or_default();
+        let stderr = stderr_handle.join().unwrap_or_default();
+        if !status.success() {
             return Err(format!(
                 "upstream git push failed: {}",
-                String::from_utf8_lossy(&out.stderr).trim()
+                String::from_utf8_lossy(&stderr).trim()
             )
             .into());
         }
@@ -844,9 +909,6 @@ fn validate_and_sign_issuer_wire_assignment(
     if !principal_matches(&wire.actor, caller_pubkey) {
         return Err("reviewer caller principal does not match assignment.actor".into());
     }
-    if wire.binding.check != "pr_review" {
-        return Err("split issuer only signs 'pr_review' assignments".into());
-    }
     if let Some(ref proj) = state.config.expected_project
         && wire.binding.project != *proj
     {
@@ -882,13 +944,22 @@ fn validate_and_sign_issuer_wire_assignment(
         );
     }
 
-    // B5: Fetch authoritative pending assignment from Tix and verify exact match.
+    // B5 / V2-2: Fetch authoritative pending assignment from Tix and verify
+    // `check_kind == "pr_review"` (since `binding.check` holds the check ID
+    // such as `release-notes-review`) plus exact field equality.
     let Some(ref source) = state.pending_assignment_source else {
         return Err("pending assignment source is not configured".into());
     };
     let fetched =
         source.fetch_pending_assignment(&wire.binding.project, caller_pubkey, &wire.run)?;
-    let expected: BrokerWireAssignment = serde_json::from_value(fetched)
+    if fetched.get("check_kind").and_then(Value::as_str) != Some("pr_review") {
+        return Err("split issuer only signs authoritative 'pr_review' assignments".into());
+    }
+    let expected_val = fetched
+        .get("assignment")
+        .filter(|v| !v.is_null())
+        .ok_or("pending assignment from Tix is null or missing")?;
+    let expected: BrokerWireAssignment = serde_json::from_value(expected_val.clone())
         .map_err(|_| "pending assignment from Tix does not match wire format")?;
     if expected.listener != wire.listener
         || expected.actor != wire.actor
@@ -1403,10 +1474,34 @@ async fn serve_conn(mut stream: TcpStream, state: Arc<PushPrBrokerState>) {
     }
     if content_length > MAX_UNAUTH_OR_NON_PUSH_BODY_BYTES {
         let b64 = auth_val.trim_start_matches("Nostr ").trim();
+        let expected_url = format!("{}{target}", state.base_url.trim_end_matches('/'));
+        let now = now_unix_secs();
         let precheck_ok = decode_base64_strict(b64)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             .is_some_and(|ev| {
+                let kind_ok = ev.get("kind").and_then(Value::as_u64) == Some(27235);
+                let content_ok = ev.get("content").and_then(Value::as_str) == Some("");
+                let ts_ok = ev
+                    .get("created_at")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|ts| now >= 0 && ts.abs_diff(now) <= 60);
+                let single_tag = |name: &str| -> Option<&str> {
+                    let tags = ev.get("tags")?.as_array()?;
+                    let mut found = None;
+                    for t in tags {
+                        let arr = t.as_array()?;
+                        if arr.first().and_then(Value::as_str) == Some(name) {
+                            if found.is_some() {
+                                return None;
+                            }
+                            found = arr.get(1).and_then(Value::as_str);
+                        }
+                    }
+                    found
+                };
+                let url_ok = single_tag("u") == Some(expected_url.as_str());
+                let method_ok = single_tag("method") == Some(method);
                 let pk_opt = ev.get("pubkey").and_then(Value::as_str);
                 let id_opt = ev.get("id").and_then(Value::as_str);
                 let sig_opt = ev.get("sig").and_then(Value::as_str);
@@ -1419,7 +1514,7 @@ async fn serve_conn(mut stream: TcpStream, state: Arc<PushPrBrokerState>) {
                     }
                     _ => false,
                 };
-                pk_ok && sig_ok
+                kind_ok && content_ok && ts_ok && url_ok && method_ok && pk_ok && sig_ok
             });
         if !precheck_ok {
             let _ = write_http_response(

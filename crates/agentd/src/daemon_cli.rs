@@ -56,11 +56,8 @@ enum Command {
     /// Resume Fleet Orchestrator admission after a drain.
     FleetResume,
     /// Reconcile the Fleet Orchestrator ledger against a BIP-340 signed snapshot envelope on stdin.
+    /// Verified against `fleet_trusted_signer` pinned in the daemon's `config.json`.
     FleetReconcile {
-        #[arg(long)]
-        trusted_signer: String,
-        #[arg(long, default_value_t = 300)]
-        max_age_secs: u64,
         #[arg(long = "fallback-preset")]
         fallback_presets: Vec<String>,
         #[arg(long, default_value_t = 3)]
@@ -136,14 +133,10 @@ fn execute(cli: Cli) -> Result<()> {
         },
         Command::FleetResume => Request::FleetResume,
         Command::FleetReconcile {
-            trusted_signer,
-            max_age_secs,
             fallback_presets,
             max_recovery_attempts,
         } => Request::FleetReconcile {
             envelope: read_signed_stdin()?,
-            trusted_signer,
-            max_age_secs,
             fallback_presets,
             max_recovery_attempts,
         },

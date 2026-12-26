@@ -1840,10 +1840,27 @@ impl WorktreeHygieneController {
                 );
             }
             // V2-4: Check unpushed commits against ALL remote tracking refs
-            // (so e.g. a pushed `origin/work/t-1` satisfies pushed!), falling
-            // back to `<base_sha>..HEAD` only when no remotes exist.
+            // (so e.g. a pushed `origin/work/t-1` satisfies pushed!), fetching
+            // the slot's current work branch from `origin` first so commits
+            // pushed through the broker are visible in local remote refs.
             let remotes = run_git(&wt, &["remote"])?;
             let unpushed_out = if !remotes.trim().is_empty() {
+                if remotes.lines().any(|r| r.trim() == "origin")
+                    && let Ok(cur_branch) = run_git(&wt, &["rev-parse", "--abbrev-ref", "HEAD"])
+                    && cur_branch != "HEAD"
+                    && !cur_branch.starts_with('-')
+                    && !cur_branch.is_empty()
+                {
+                    let refspec =
+                        format!("refs/heads/{cur_branch}:refs/remotes/origin/{cur_branch}");
+                    let _ = Command::new("git")
+                        .current_dir(&wt)
+                        .env("GIT_CONFIG_NOSYSTEM", "1")
+                        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                        .env("GIT_TERMINAL_PROMPT", "0")
+                        .args(["fetch", "--no-tags", "origin", &refspec])
+                        .output();
+                }
                 run_git(
                     &wt,
                     &[

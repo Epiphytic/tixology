@@ -702,6 +702,19 @@ fn validate_canonical_bip340_hex_pubkey(
     Ok(())
 }
 
+/// Sign a 32-byte digest with a raw BIP-340 Schnorr signature (128 lowercase hex chars).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sign_bip340_prehash(
+    secret_hex: &str,
+    digest: &[u8; 32],
+) -> std::result::Result<String, Error> {
+    let sk = signing_key(secret_hex)?;
+    let sig = sk
+        .sign_raw(digest, &[0u8; 32])
+        .map_err(|_| Error::Signature)?;
+    Ok(hex::encode(sig.to_bytes()))
+}
+
 /// Verify a raw BIP-340 Schnorr signature (128 lowercase hex chars) over a
 /// 32-byte digest against a canonical 64-char lowercase hex BIP-340 pubkey.
 pub fn verify_bip340_prehash(

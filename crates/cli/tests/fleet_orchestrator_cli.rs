@@ -455,4 +455,184 @@ fn cli_fleet_resolve_verify_grants_signed_tick_serve_slots_and_rulesets() {
             .iter()
             .any(|a| a["task_id"] == "t1")
     );
+    // V2-4: idle_slots MUST exclude slots with needs_worktree_reset == true,
+    // so ready task `t1` is planned as `deferred_capacity` (not `dispatch`).
+    let t1_action = v24_out["plan"]["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["task_id"] == "t1")
+        .unwrap();
+    assert_eq!(t1_action["action"], "deferred_capacity");
+
+    // V2-4: Even an explicitly `Idle` slot with `needs_worktree_reset == true`
+    // (after `assign-slot` + `release-slot --needs-reset`) MUST NOT be counted
+    // as idle in `tick`!
+    let v24_idle_state = private_dir(&tmp, "fleet-v24-idle");
+    let (code, _, stderr) = run_tix(&[
+        "pool",
+        "fleet",
+        "provision-slot",
+        "--state-dir",
+        v24_idle_state.to_str().unwrap(),
+        "--slot-id",
+        "slot-needs-reset",
+        "--role",
+        "builder",
+        "--signer-npub",
+        &slot_npub,
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let (code, _, stderr) = run_tix(&[
+        "pool",
+        "fleet",
+        "assign-slot",
+        "--state-dir",
+        v24_idle_state.to_str().unwrap(),
+        "--slot-id",
+        "slot-needs-reset",
+        "--task-id",
+        "t-old",
+        "--claim-id",
+        "c-old",
+        "--generation",
+        "g-1",
+        "--claim-revision",
+        "1",
+        "--operation-id",
+        "op-old",
+        "--lease-expires-at",
+        &(signed_at + 600).to_string(),
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let (code, _, stderr) = run_tix(&[
+        "pool",
+        "fleet",
+        "release-slot",
+        "--state-dir",
+        v24_idle_state.to_str().unwrap(),
+        "--slot-id",
+        "slot-needs-reset",
+        "--reset-worktree",
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let (code, stdout, stderr) = run_tix(&[
+        "pool",
+        "fleet",
+        "tick",
+        "--state-dir",
+        v24_idle_state.to_str().unwrap(),
+        "--snapshot",
+        snap_path.to_str().unwrap(),
+        "--trusted-signer",
+        &orch_pub,
+        "--config",
+        cfg_path.to_str().unwrap(),
+        "--no-overlay",
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let v24_idle_out: Value = serde_json::from_str(&stdout).unwrap();
+    let t1_idle_action = v24_idle_out["plan"]["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["task_id"] == "t1")
+        .unwrap();
+    assert_eq!(t1_idle_action["action"], "deferred_capacity");
+
+    // V2-4: `reconcile` reports per-slot reset refusals in `reset_warnings` without exiting 1.
+    let (code, stdout, stderr) = run_tix(&[
+        "pool",
+        "fleet",
+        "reconcile",
+        "--state-dir",
+        v24_state.to_str().unwrap(),
+        "--snapshot",
+        snap_path.to_str().unwrap(),
+        "--trusted-signer",
+        &orch_pub,
+        "--config",
+        cfg_path.to_str().unwrap(),
+        "--no-overlay",
+        "--repo-root",
+        v24_repo.to_str().unwrap(),
+        "--pool-root",
+        v24_pool.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let v24_recon: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(v24_recon["reset_warnings"].as_array().unwrap().len(), 1);
+
+    // V2-10: Partial revocation (passing only `ga` when `ga` and `gb` are recorded)
+    // MUST fail closed with exit code 2.
+    let v210_state = private_dir(&tmp, "fleet-v210");
+    let v210_sk = format!("{:064x}", 4u8);
+    let v210_pk = public_key(&v210_sk).unwrap();
+    let v210_npub = to_npub(&v210_pk);
+    let (code, _, stderr) = run_tix(&[
+        "pool",
+        "fleet",
+        "provision-slot",
+        "--state-dir",
+        v210_state.to_str().unwrap(),
+        "--slot-id",
+        "slot-two-grants",
+        "--role",
+        "builder",
+        "--signer-npub",
+        &v210_npub,
+        "--grant-id",
+        "ga",
+        "--grant-id",
+        "gb",
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let handoff_path = tmp.path().join("handoff-v210.json");
+    fs::write(
+        &handoff_path,
+        serde_json::to_vec(&json!({
+            "builder_pubkey": v210_pk,
+            "task_id": "t-v210",
+            "handoff_operation_id": "ho-v210",
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let (code, _, stderr) = run_tix(&[
+        "pool",
+        "fleet",
+        "revoke-handoff",
+        "--state-dir",
+        v210_state.to_str().unwrap(),
+        "--handoff",
+        handoff_path.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let dummy_key_file = tmp.path().join("orch-dummy.key");
+    fs::write(&dummy_key_file, &orch_sk).unwrap();
+    fs::set_permissions(&dummy_key_file, fs::Permissions::from_mode(0o600)).unwrap();
+    let (code, _, stderr) = run_tix(&[
+        "pool",
+        "fleet",
+        "revoke-slot",
+        "--state-dir",
+        v210_state.to_str().unwrap(),
+        "--handoff-operation-id",
+        "ho-v210",
+        "--origin",
+        "http://127.0.0.1:9",
+        "--allow-loopback-http",
+        "--orchestrator-key-file",
+        dummy_key_file.to_str().unwrap(),
+        "--grant-id",
+        "ga",
+    ]);
+    assert_eq!(
+        code, 2,
+        "expected exit 2 for partial revoke, stderr={stderr}"
+    );
+    assert!(
+        stderr.contains("gb"),
+        "expected missing grant gb in stderr={stderr}"
+    );
 }

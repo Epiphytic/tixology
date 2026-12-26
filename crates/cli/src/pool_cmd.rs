@@ -1214,20 +1214,36 @@ impl UreqGitHubPrBackend {
     }
 }
 
-fn parse_github_next_link(link_header: Option<&str>, allowed_base: &str) -> Option<String> {
-    let hdr = link_header?;
+fn parse_github_next_link(
+    link_header: Option<&str>,
+    allowed_base: &str,
+) -> Result<Option<String>, String> {
+    let Some(hdr) = link_header else {
+        return Ok(None);
+    };
+    let base_trimmed = allowed_base.trim_end_matches('/');
     for part in hdr.split(',') {
         let mut segments = part.split(';').map(str::trim);
-        let url_part = segments.next()?;
+        let Some(url_part) = segments.next() else {
+            continue;
+        };
         let is_next = segments.any(|s| s == "rel=\"next\"");
-        if is_next
-            && let Some(inner) = url_part.strip_prefix('<').and_then(|s| s.strip_suffix('>'))
-            && inner.starts_with(allowed_base)
-        {
-            return Some(inner.to_owned());
+        if is_next {
+            let Some(inner) = url_part.strip_prefix('<').and_then(|s| s.strip_suffix('>')) else {
+                return Err("malformed GitHub pagination Link header".to_owned());
+            };
+            let allowed_prefix = inner.strip_prefix(base_trimmed).is_some_and(|rest| {
+                rest.is_empty() || rest.starts_with('/') || rest.starts_with('?')
+            });
+            if !allowed_prefix {
+                return Err(format!(
+                    "refusing cross-origin GitHub pagination Link target outside {base_trimmed}"
+                ));
+            }
+            return Ok(Some(inner.to_owned()));
         }
     }
-    None
+    Ok(None)
 }
 
 impl tixology_agentd::push_pr_broker::BrokerPrBackend for UreqGitHubPrBackend {
@@ -1412,7 +1428,8 @@ impl tixology_agentd::push_pr_broker::BrokerPrBackend for UreqGitHubPrBackend {
                     }
                 }
             }
-            next_url = parse_github_next_link(link_hdr.as_deref(), &self.api_base);
+            next_url = parse_github_next_link(link_hdr.as_deref(), &self.api_base)
+                .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
         }
         let (cs_status, cs_val) = self
             .gh_request(
@@ -1477,15 +1494,15 @@ impl tixology_agentd::push_pr_broker::BrokerPrBackend for UreqGitHubPrBackend {
 struct UreqPendingAssignmentSource {
     agent: ureq::Agent,
     origin: String,
-    orchestrator_secret_hex: zeroize::Zeroizing<String>,
+    issuer_secret_hex: zeroize::Zeroizing<String>,
 }
 
 impl UreqPendingAssignmentSource {
-    fn new(origin: String, orchestrator_secret_hex: zeroize::Zeroizing<String>) -> Self {
+    fn new(origin: String, issuer_secret_hex: zeroize::Zeroizing<String>) -> Self {
         Self {
             agent: build_fleet_http_agent(),
             origin,
-            orchestrator_secret_hex,
+            issuer_secret_hex,
         }
     }
 }
@@ -1503,9 +1520,9 @@ impl tixology_agentd::push_pr_broker::PendingAssignmentSource for UreqPendingAss
         let url = format!("{}{path}", self.origin);
         let now = fleet_now_secs() as i64;
         let nonce = format!("pending-{run}-{now}");
-        let auth =
-            tixology_identity::sign(&self.orchestrator_secret_hex, &url, "GET", b"", now, &nonce)
-                .map_err(|_| "failed to sign NIP-98 pending-assignment lookup")?;
+        // V2-2: Sign lookup with the issuer key (authorized by `dispatch.rs`).
+        let auth = tixology_identity::sign(&self.issuer_secret_hex, &url, "GET", b"", now, &nonce)
+            .map_err(|_| "failed to sign NIP-98 pending-assignment lookup")?;
         let resp = self
             .agent
             .get(&url)
@@ -1516,7 +1533,11 @@ impl tixology_agentd::push_pr_broker::PendingAssignmentSource for UreqPendingAss
         if status != 200 {
             return Err(format!("Tix pending assignment lookup returned HTTP {status}").into());
         }
-        Ok(val.get("assignment").cloned().unwrap_or(val))
+        if val.get("assignment").is_none_or(Value::is_null) {
+            return Err("Tix pending assignment lookup returned null assignment".into());
+        }
+        // Preserve authoritative `check_kind` alongside `assignment` (**V2-2**).
+        Ok(val)
     }
 }
 
@@ -1819,6 +1840,8 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 .filter(|s| s.signer_pubkey == target_pubkey)
                 .flat_map(|s| s.grant_ids.iter().cloned())
                 .collect();
+            let provided_grants: std::collections::BTreeSet<String> =
+                grant_ids.iter().cloned().collect();
             for gid in grant_ids {
                 if !allowed_grants.contains(gid) {
                     return Err((
@@ -1828,6 +1851,17 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                         ),
                     ));
                 }
+            }
+            // V2-10: Require revoking ALL recorded grants on the slot(s) before
+            // marking the slot revoked and handoff completed.
+            let missing: Vec<&String> = allowed_grants.difference(&provided_grants).collect();
+            if !missing.is_empty() {
+                return Err((
+                    2,
+                    format!(
+                        "partial revocation refused for handoff '{handoff_operation_id}': missing grant_ids {missing:?}"
+                    ),
+                ));
             }
             drop(ledger);
             let base = validate_http_base_url(origin, *allow_loopback_http, "--origin")?;
@@ -1926,30 +1960,40 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 )
                 .map_err(fleet_err)?;
             let mut reset_done = Vec::new();
+            let mut reset_warnings = Vec::new();
             if let (Some(repo), Some(pool)) = (repo_root.as_deref(), pool_root.as_deref()) {
                 for slot_id in &outcome.worktrees_needing_reset {
                     if let Some(slot) = ledger.slots().get(slot_id).cloned()
                         && let Some(wt) = slot.worktree_path.as_deref()
                     {
-                        WorktreeHygieneController::reset_slot_worktree(
+                        match WorktreeHygieneController::reset_slot_worktree(
                             repo,
                             pool,
                             slot_id,
                             std::path::Path::new(wt),
                             &resolved.base_branch,
                             slot.owner_pid,
-                        )
-                        .map_err(fleet_err)?;
-                        ledger
-                            .mark_worktree_reset_done(slot_id, now)
-                            .map_err(fleet_err)?;
-                        reset_done.push(slot_id.clone());
+                        ) {
+                            Ok(_) => {
+                                ledger
+                                    .mark_worktree_reset_done(slot_id, now)
+                                    .map_err(fleet_err)?;
+                                reset_done.push(slot_id.clone());
+                            }
+                            Err(err) => {
+                                reset_warnings.push(json!({
+                                    "slot_id": slot_id,
+                                    "warning": err.to_string(),
+                                }));
+                            }
+                        }
                     }
                 }
             }
             print_json(&json!({
                 "outcome": outcome,
                 "worktrees_reset": reset_done,
+                "reset_warnings": reset_warnings,
                 "status": ledger.sanitized_status(now),
             }))
         }
@@ -2077,6 +2121,7 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 .filter(|s| {
                     s.role == "builder"
                         && s.state == tixology_agentd::fleet_orchestrator::SlotState::Idle
+                        && !s.needs_worktree_reset
                 })
                 .count() as u32;
             let plan = plan_orchestrator_tick(
@@ -2176,6 +2221,7 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                     .filter(|s| {
                         s.role == "builder"
                             && s.state == tixology_agentd::fleet_orchestrator::SlotState::Idle
+                            && !s.needs_worktree_reset
                     })
                     .count() as u32;
                 let plan = plan_orchestrator_tick(
@@ -2251,7 +2297,7 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 None => None,
             };
             let pending_assignment_source: Option<std::sync::Arc<dyn PendingAssignmentSource>> =
-                if issuer_secret_hex.is_some() {
+                if let Some(ref issuer_sk) = issuer_secret_hex {
                     let origin = tix_origin.as_deref().ok_or_else(|| {
                         (
                             2,
@@ -2259,19 +2305,15 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                                 .to_owned(),
                         )
                     })?;
-                    let orch_key_path = orchestrator_key_file.as_ref().ok_or_else(|| {
-                        (
-                            2,
-                            "--issuer-key-file requires --orchestrator-key-file for pending assignment lookup"
-                                .to_owned(),
-                        )
-                    })?;
                     let valid_origin =
                         validate_http_base_url(origin, *allow_loopback_http, "--tix-origin")?;
-                    let orch_key = read_private_hex_key(orch_key_path, "--orchestrator-key-file")?;
+                    // V2-2: Authenticate pending-assignment lookup with the issuer key
+                    // directly (authorized by `dispatch.rs` without requiring a separate
+                    // orchestrator key inside the broker process).
+                    let _ = orchestrator_key_file;
                     Some(std::sync::Arc::new(UreqPendingAssignmentSource::new(
                         valid_origin,
-                        orch_key,
+                        issuer_sk.clone(),
                     )))
                 } else {
                     None
@@ -2449,5 +2491,46 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
             }
             print_json(&json!({ "dry_run": false, "applied": applied }))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_github_next_link;
+
+    #[test]
+    fn parse_github_next_link_accepts_same_origin_and_rejects_cross_origin() {
+        let base = "https://api.github.com";
+        let ok = parse_github_next_link(
+            Some("<https://api.github.com/repos/o/r/commits/abc/check-runs?per_page=100&page=2>; rel=\"next\""),
+            base,
+        )
+        .unwrap();
+        assert_eq!(
+            ok.as_deref(),
+            Some("https://api.github.com/repos/o/r/commits/abc/check-runs?per_page=100&page=2")
+        );
+
+        assert!(
+            parse_github_next_link(Some("<https://evil.example/next>; rel=\"next\""), base)
+                .is_err()
+        );
+        assert!(
+            parse_github_next_link(
+                Some("<https://api.github.com.evil.example/next>; rel=\"next\""),
+                base
+            )
+            .is_err()
+        );
+        assert_eq!(
+            parse_github_next_link(
+                Some(
+                    "<https://api.github.com/repos/o/r/commits/abc/check-runs?page=1>; rel=\"prev\""
+                ),
+                base,
+            )
+            .unwrap(),
+            None
+        );
     }
 }
