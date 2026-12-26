@@ -39,8 +39,8 @@ pub use mappings::{
 };
 pub use merge::{ConfigSource, ResolvedConfig, resolve_central_config};
 pub use model::{
-    AgentProfile, AgentsConfig, CentralConfig, CiListenerConfig, CliOverrides,
-    CloudflareCloudConfig, CloudflareProfileOverride, CloudsConfig,
+    AgentDoctorListenerConfig, AgentProfile, AgentsConfig, CentralConfig, CiListenerConfig,
+    CliOverrides, CloudflareCloudConfig, CloudflareProfileOverride, CloudsConfig,
     DetachedIntegratorListenerConfig, DevcontainerProfileOverride, DevcontainerSandboxConfig,
     FleetOrchestratorListenerConfig, GcpCloudConfig, GcpProfileOverride, KubernetesProfileOverride,
     KubernetesSandboxConfig, ListenersConfig, LocalVmProfileOverride, LocalVmSandboxConfig,

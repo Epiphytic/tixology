@@ -136,6 +136,19 @@ github_repository = "epiphytic/tixology"
 enforce_github_rulesets = true
 release_notes_delegated_ci_approval = true
 
+[listeners.agent_doctor]
+enabled = false
+placement = "local"
+signer_ref = "secret://roles/agent-doctor"
+interval_seconds = 3600
+stuck_dwell_sla_seconds = 1800
+max_recovery_attempts = 3
+investigation_branch = "/task/investigations/"
+auto_file_harness_bugs = true
+safe_worktree_prune = false
+dedup_cooldown_seconds = 21600
+managed_permissions = ["observe", "transcript", "screen"]
+
 [plugins]
 enabled = ["agy", "claude", "codex", "opencode", "cloudflare", "devcontainer", "github-events"]
 

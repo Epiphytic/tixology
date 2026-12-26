@@ -940,3 +940,47 @@ tx:fleetOrchestratorDaemon a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/fleet_orchestrator_boundary.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/autonomous_agent_fleet_architecture.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:agentDoctorBackstop a tx:Capability ;
+    rdfs:label "Agent Doctor health-check backstop, strict external-vs-harness classifier, safe orphan worktree pruner, and self-filing redacted bug detector (AAF-06)" ;
+    rdfs:comment "Implement AAF-06 across identity, config-core, agent-host, agent-supervisor, agentd, pool-ops, cli, dashboard-web, and live-server boundary QA with zero new workspace crates, zero Cargo.toml/Cargo.lock edits, and zero changes to crates/domain, crates/worker, crates/native, crates/plugin-harness, crates/pool-ops/src/hourly_watchdog.rs, or docs/architecture/autonomous-agent-fleet-v2.md. Add canonical AAF-01 Section 3.7 grant-ceiling validation (non-delegable /task/ READ, SUGGEST restricted to canonical diagnostic roots /task/investigations/, /task/diagnostics/, /task/doctor/, /task/agent-doctor/, /task/findings/, spec/history READ only) and canonical pairwise BIP-340 signer separation across all fleet roles and builder slots in crates/identity/src/lib.rs. Add optional [listeners.agent_doctor] central config (enabled = false by default in .tixology/config.toml) and Draft 2020-12 schema parity enforcing disjoint signer_ref, read-only managed_permissions subset [observe, transcript, screen], diagnostic investigation_branch, and interval/dwell/cooldown bounds in crates/config-core and schemas/central-config/v1/schema.json. Consolidate the single-source pure diagnosis engine in crates/agent-host/src/doctor.rs (re-exported via crates/agent-supervisor/src/doctor.rs) with exact-code and component+HTTP binary classification (ExternalFailure log-and-backoff with BACKOFF_SECS = [300, 900, 1800, 3600] covering ai_provider_auth_or_quota, github_auth_failed, github_outage, cloudflare_outage, and origin_network_outage vs HarnessBug redacted self-filing proposals), external-attribution priority suppressing false harness-bug filing during outages or human holds, full-string normalized SHA-256 error_signature and deterministic proposal templates, inline case-insensitive secret/URL/JSON/path redaction (preserving ordinary task-* identifiers and plan-/bug-/finding- 64-hex IDs), sanitized evidence notes, and live-lease and uncertain-write preservation. Implement daemon runtime, IPC, and fail-closed worktree pruning in crates/agentd (agent_doctor.rs, daemon.rs, daemon_cli.rs, protocol.rs, fleet_orchestrator.rs, manager.rs): fixed-size Request::DoctorTickTrigger, cheap Request::Status fallback probe before reporting daemon_unhealthy, lock-free HTTP filing, lock-free worktree orphan scan merged in place via merge_worktree_scan_into_last_run (preserving external backoff 300/900/1800/3600 s), monotonic escalation sequence with 24 h TTL (ESCALATION_EVENT_TTL_SECS = 86_400), libc::poll()-bounded git commands (2 MiB cap) killing grandchild pipe holders, fail-closed orphan worktree pruning requiring a fleet ledger and exclusive flock across check-and-prune (excluding all slots, checking live process cwd via lsof or /proc, checking age across git metadata, and refusing skip-worktree, assume-unchanged, combined s, or truncated >2 MiB ls-files -v output), private 0700/0600 flock-protected AgentDoctorLedger with local dedup cooldown, and dedicated launchd/systemd hourly timer rendering (tix-agentd render-doctor-timer / tix pool doctor render-timer) without crontab edits. Add pool-ops config resolution and supervision signal bridge (extract_supervision_doctor_signals matching crates/pool-ops/src/supervision.rs assess schema) in crates/pool-ops/src/agent_doctor.rs. Add tix pool doctor CLI subcommands in crates/cli/src/pool_cmd.rs with fail-closed config loading (--force never overrides enabled = false, explicit missing --config exits 2), validated O_NOFOLLOW 0600 --proposals-file with line-by-line redaction and multi-line PEM stripping preserving the validated 'Error signature: <64hex>' line, server-verified pending dedup with change.id, HTTP 404/409 recovery, and non-zero exit on filing failure. Expose allowlisted secret-scrubbed project_doctor_status WASM export and raw['doctor'] projection plus textContent-only renderDoctorStatus in crates/dashboard-web. Not claimed yet: third-party proposal list visibility under Section 3.7 read-only grants (V4-N2; server-side crates/domain untouched), case-insensitive already-redacted check in match_sensitive_header (V7-S1), lowercase '-----begin' or signature line inside a PEM block in hand-made proposals files (V7-N1), and live workerd, Linux, or real launchd/systemd installation." ;
+    tx:partOf tx:autonomousAgentFleetArchitecture ;
+    rdfs:seeAlso tx:fleetOrchestratorDaemon,
+        tx:centralConfigurationSchema,
+        tx:portableDashboardBrowserClient,
+        tx:cli ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/validate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/schema_contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/central-config/v1/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/.tixology/config.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-host/src/doctor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/src/fleet.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/src/doctor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/fleet_orchestrator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/agent_doctor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/manager.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/protocol.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/agent_doctor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/pool_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/client-worker.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/status.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/tests/config_validation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/tests/doctor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/agent_doctor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/tests/agent_doctor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/agent_doctor_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/status.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_doctor_boundary.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/autonomous_agent_fleet_architecture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .

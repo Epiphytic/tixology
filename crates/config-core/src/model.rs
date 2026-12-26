@@ -326,6 +326,8 @@ pub struct ListenersConfig {
     pub release_agent: Option<ReleaseAgentListenerConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fleet_orchestrator: Option<FleetOrchestratorListenerConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_doctor: Option<AgentDoctorListenerConfig>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -632,6 +634,75 @@ impl Default for FleetOrchestratorListenerConfig {
             github_repository: None,
             enforce_github_rulesets: true,
             release_notes_delegated_ci_approval: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentDoctorListenerConfig {
+    pub enabled: bool,
+    pub placement: String,
+    pub signer_ref: String,
+    #[serde(default = "default_doctor_interval_seconds")]
+    pub interval_seconds: u64,
+    #[serde(default = "default_doctor_stuck_dwell_sla_seconds")]
+    pub stuck_dwell_sla_seconds: u64,
+    #[serde(default = "default_doctor_max_recovery_attempts")]
+    pub max_recovery_attempts: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub investigation_parent_id: Option<String>,
+    #[serde(default = "default_doctor_investigation_branch")]
+    pub investigation_branch: String,
+    #[serde(default = "default_true")]
+    pub auto_file_harness_bugs: bool,
+    #[serde(default)]
+    pub safe_worktree_prune: bool,
+    #[serde(default = "default_doctor_dedup_cooldown_seconds")]
+    pub dedup_cooldown_seconds: u64,
+    #[serde(default = "default_doctor_managed_permissions")]
+    pub managed_permissions: Vec<String>,
+}
+
+fn default_doctor_interval_seconds() -> u64 {
+    3600
+}
+
+fn default_doctor_stuck_dwell_sla_seconds() -> u64 {
+    1800
+}
+
+fn default_doctor_max_recovery_attempts() -> u32 {
+    3
+}
+
+fn default_doctor_investigation_branch() -> String {
+    "/task/investigations/".into()
+}
+
+fn default_doctor_dedup_cooldown_seconds() -> u64 {
+    21_600
+}
+
+fn default_doctor_managed_permissions() -> Vec<String> {
+    vec!["observe".into(), "transcript".into(), "screen".into()]
+}
+
+impl Default for AgentDoctorListenerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            placement: "local".into(),
+            signer_ref: "secret://roles/agent-doctor".into(),
+            interval_seconds: default_doctor_interval_seconds(),
+            stuck_dwell_sla_seconds: default_doctor_stuck_dwell_sla_seconds(),
+            max_recovery_attempts: default_doctor_max_recovery_attempts(),
+            investigation_parent_id: None,
+            investigation_branch: default_doctor_investigation_branch(),
+            auto_file_harness_bugs: true,
+            safe_worktree_prune: false,
+            dedup_cooldown_seconds: default_doctor_dedup_cooldown_seconds(),
+            managed_permissions: default_doctor_managed_permissions(),
         }
     }
 }

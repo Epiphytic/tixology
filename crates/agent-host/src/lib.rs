@@ -1,5 +1,6 @@
 mod agent_ledger;
 mod checkpoint;
+pub mod doctor;
 mod registry;
 mod signing;
 mod types;

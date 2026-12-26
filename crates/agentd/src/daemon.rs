@@ -323,7 +323,75 @@ pub async fn run(root: &Root) -> Result<()> {
                     let _ = command.respond.send(reply);
                     continue;
                 }
-                let read_only = matches!(&command.request, Request::Status | Request::RecoveryStatus | Request::LifecycleStatus { .. } | Request::CiListener { operation: crate::ci_listener::Operation::Status {}, .. } | Request::FleetStatus);
+                if matches!(&command.request, Request::DoctorStatus) {
+                    // N1: Dispatch off the main select loop so flock contention
+                    // never stalls control-socket handling.
+                    let doctor_dir = root.path().join("doctor");
+                    let respond = command.respond;
+                    tokio::spawn(async move {
+                        let reply = tokio::task::spawn_blocking(move || -> Result<Reply> {
+                            let now = crate::lifecycle::now()? / 1000;
+                            let ledger = crate::agent_doctor::AgentDoctorLedger::open(&doctor_dir)?;
+                            Ok(Reply::Doctor {
+                                doctor: ledger.sanitized_status(now),
+                            })
+                        })
+                        .await;
+                        let response = match reply {
+                            Ok(Ok(r)) => r,
+                            Ok(Err(e)) => Reply::Error {
+                                error: e.to_string(),
+                            },
+                            Err(e) => Reply::Error {
+                                error: format!("doctor status task failed: {e}"),
+                            },
+                        };
+                        let _ = respond.send(response);
+                    });
+                    continue;
+                }
+                if matches!(
+                    &command.request,
+                    Request::DoctorTick { .. } | Request::DoctorTickTrigger { .. }
+                ) {
+                    // N1 / V3-B2: Dispatch off the main select loop and skip
+                    // slow synchronous worktree scans inside the 3 s IPC path.
+                    let input = match command.request {
+                        Request::DoctorTick { input } => *input,
+                        Request::DoctorTickTrigger { hourly } => {
+                            crate::agent_doctor::DoctorDiagnosisInput {
+                                hourly_due: hourly,
+                                ..Default::default()
+                            }
+                        }
+                        _ => unreachable!(),
+                    };
+                    let root_path = root.path().to_path_buf();
+                    let respond = command.respond;
+                    tokio::spawn(async move {
+                        let reply = tokio::task::spawn_blocking(move || -> Result<Reply> {
+                            let now = crate::lifecycle::now()? / 1000;
+                            let doctor =
+                                crate::agent_doctor::run_doctor_tick_for_root_with_options(
+                                    &root_path, input, now, true, false,
+                                )?;
+                            Ok(Reply::Doctor { doctor })
+                        })
+                        .await;
+                        let response = match reply {
+                            Ok(Ok(r)) => r,
+                            Ok(Err(e)) => Reply::Error {
+                                error: e.to_string(),
+                            },
+                            Err(e) => Reply::Error {
+                                error: format!("doctor tick task failed: {e}"),
+                            },
+                        };
+                        let _ = respond.send(response);
+                    });
+                    continue;
+                }
+                let read_only = matches!(&command.request, Request::Status | Request::RecoveryStatus | Request::LifecycleStatus { .. } | Request::CiListener { operation: crate::ci_listener::Operation::Status {}, .. } | Request::FleetStatus | Request::DoctorStatus);
                 let needs_activation = !paused && supervisor.is_none() && !matches!(&command.request, Request::RecoveryStatus);
                 let _gate = if !read_only || needs_activation {
                     match recovery_guard::write_gate(root) {
@@ -500,7 +568,8 @@ pub async fn run(root: &Root) -> Result<()> {
                             .unwrap_or(crate::fleet_orchestrator::DEFAULT_SNAPSHOT_MAX_AGE_SECS)
                             .min(crate::fleet_orchestrator::DEFAULT_SNAPSHOT_MAX_AGE_SECS);
                         let fleet_dir = root.path().join("fleet");
-                        let reply = tokio::task::spawn_blocking(move || -> Result<Reply> {
+                        let root_path = root.path().to_path_buf();
+                        let reply = tokio::task::spawn_blocking(move || -> Result<(Reply, bool)> {
                             let now = crate::lifecycle::now()? / 1000;
                             // V2-8 / V2-9: Verify BIP-340 signature and freshness against
                             // daemon-pinned trusted signer and capped max_age_secs.
@@ -513,23 +582,77 @@ pub async fn run(root: &Root) -> Result<()> {
                                 crate::fleet_orchestrator::FleetOrchestratorLedger::open(
                                     &fleet_dir,
                                 )?;
+                            let prev_esc_seq = ledger.latest_escalation_seq();
                             let outcome = ledger.reconcile_against_signed_state(
                                 &snapshot,
                                 &fallback_presets,
                                 max_recovery_attempts,
                                 now,
                             )?;
+                            let new_esc_seq = ledger.latest_escalation_seq();
+                            let escalated = new_esc_seq > prev_esc_seq;
                             let status = ledger.sanitized_status(now);
-                            Ok(Reply::Fleet {
-                                fleet: serde_json::json!({
-                                    "outcome": outcome,
-                                    "status": status,
-                                }),
-                            })
+                            Ok((
+                                Reply::Fleet {
+                                    fleet: serde_json::json!({
+                                        "outcome": outcome,
+                                        "status": status,
+                                    }),
+                                },
+                                escalated,
+                            ))
                         })
                         .await;
                         match reply {
-                            Ok(Ok(r)) => Ok(r),
+                            Ok(Ok((r, escalated))) => {
+                                // B3 / V2-B3: Deterministic stuck-state wakeup when
+                                // reconciliation emits a new monotonic `escalate_agent_doctor` seq.
+                                if escalated {
+                                    tokio::spawn(async move {
+                                        let _ = tokio::task::spawn_blocking(move || {
+                                            let now = crate::lifecycle::now().unwrap_or(0) / 1000;
+                                            let input =
+                                                crate::agent_doctor::DoctorDiagnosisInput::default();
+                                            // V5-N1 / V6-B2: Never hold the doctor ledger lock while
+                                            // scanning worktrees, and update the existing run entry in
+                                            // place rather than calling `record_diagnosis` twice.
+                                            if let Ok((result, _fast_report)) =
+                                                crate::agent_doctor::run_doctor_tick_returning_full(
+                                                    &root_path, input, now, true, false,
+                                                )
+                                            {
+                                                let backoff_suppressed = result
+                                                    ["backoff_suppressed"]
+                                                    .as_bool()
+                                                    .unwrap_or(false);
+                                                let (full_props, full_wt_report) =
+                                                    crate::agent_doctor::collect_full_proposals_with_worktrees(
+                                                        &root_path, now, true, false, None,
+                                                    );
+                                                if !full_wt_report.healthy
+                                                    && let Ok(mut ledger) =
+                                                        crate::agent_doctor::AgentDoctorLedger::open(
+                                                            &root_path.join("doctor"),
+                                                        )
+                                                {
+                                                    let _ = ledger.merge_worktree_scan_into_last_run(
+                                                        &full_wt_report,
+                                                        backoff_suppressed,
+                                                    );
+                                                }
+                                                let _ = crate::agent_doctor::maybe_execute_configured_filing_for_proposals(
+                                                    &root_path,
+                                                    full_wt_report.observed_at,
+                                                    &full_props,
+                                                    "stuck",
+                                                );
+                                            }
+                                        })
+                                        .await;
+                                    });
+                                }
+                                Ok(r)
+                            }
                             Ok(Err(e)) => Ok(Reply::Error {
                                 error: e.to_string(),
                             }),
@@ -537,6 +660,10 @@ pub async fn run(root: &Root) -> Result<()> {
                                 error: format!("fleet reconcile task failed: {e}"),
                             }),
                         }
+                    }
+                    Request::DoctorStatus => unreachable!("doctor status handled before activation"),
+                    Request::DoctorTick { .. } | Request::DoctorTickTrigger { .. } => {
+                        unreachable!("doctor tick handled before activation")
                     }
                     Request::Reload => match supervisor.prepare_reload(root).and_then(|desired| {
                         let next = supervisor.ci.configured(&desired.config, false)?;

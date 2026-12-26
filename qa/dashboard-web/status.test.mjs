@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseFragmentIntent, renderFleetStatus, statusBoard } from "../../crates/dashboard-web/browser/status.mjs";
+import { parseFragmentIntent, renderDoctorStatus, renderFleetStatus, statusBoard } from "../../crates/dashboard-web/browser/status.mjs";
 
 class FakeClassList {
     #set = new Set();
@@ -429,5 +429,69 @@ test("statusBoard renders Fleet Orchestrator panel only when board.fleet is pres
     await boardWith.open();
     assert.ok(rootWith.allText().includes("Fleet Orchestrator"));
     assert.ok(rootWith.allText().includes("slot-9"));
+    boardWith.close();
+});
+
+test("renderDoctorStatus uses textContent only, shows backoff banner, and links findings", async () => {
+    installDom();
+    const opened = [];
+    const node = renderDoctorStatus(
+        {
+            last_healthy: false,
+            last_run_iso: "2026-12-25T12:00:00Z",
+            last_hourly_run_iso: "2026-12-25T11:00:00Z",
+            consecutive_external_failures: 2,
+            backoff_active: true,
+            backoff_until_iso: "2026-12-25T12:15:00Z",
+            filed_findings_count: 1,
+            pruned_worktrees_count: 3,
+            filed_findings: [
+                {
+                    finding_id: "finding-77",
+                    reason_code: "hook_protocol_failure",
+                    title: "<script>alert(1)</script>",
+                    occurrences: 3,
+                    dedup_hits: 2,
+                },
+            ],
+            advisories: [
+                { kind: "external_backoff", message: "GitHub 503 backoff=900s" },
+            ],
+        },
+        { openTask: id => opened.push(id) },
+    );
+    const text = node.allText();
+    assert.ok(text.includes("Agent Doctor"));
+    assert.ok(text.includes("External failure backoff active"));
+    assert.ok(text.includes("unhealthy"));
+    assert.ok(text.includes("hook_protocol_failure"));
+    assert.ok(text.includes("GitHub 503 backoff=900s"));
+    const btnEl = node.findAll(n => n.tagName === "BUTTON" && n.className.includes("status-task-link"))[0];
+    btnEl.dispatch("click");
+    assert.deepEqual(opened, ["finding-77"]);
+
+    const empty = renderDoctorStatus(null);
+    assert.ok(empty.allText().includes("No Agent Doctor telemetry."));
+
+    const rootWith = new FakeElement("section");
+    const boardWith = statusBoard(rootWith, {
+        loadOverview: async () => ({
+            ...sampleBoard,
+            doctor: {
+                last_healthy: true,
+                filed_findings_count: 0,
+                pruned_worktrees_count: 0,
+                filed_findings: [],
+                advisories: [],
+            },
+        }),
+        loadTask: async () => null,
+        loadPhase: async () => null,
+        onNavigate: () => {},
+        onError: err => { throw err; },
+    });
+    await boardWith.open();
+    assert.ok(rootWith.allText().includes("Agent Doctor"));
+    assert.ok(rootWith.allText().includes("healthy"));
     boardWith.close();
 });

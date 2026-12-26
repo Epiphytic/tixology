@@ -63,6 +63,20 @@ enum Command {
         #[arg(long, default_value_t = 3)]
         max_recovery_attempts: u32,
     },
+    /// Print sanitized Agent Doctor status and active findings.
+    DoctorStatus,
+    /// Run one read-first Agent Doctor diagnostic tick (optional JSON input on stdin).
+    DoctorTick {
+        #[arg(long, default_value = "hourly", value_parser = ["hourly", "stuck"])]
+        trigger: String,
+    },
+    /// Render a dedicated launchd or systemd hourly timer unit for Agent Doctor without touching crontab.
+    RenderDoctorTimer {
+        #[arg(long)]
+        manager: Manager,
+        #[arg(long, default_value_t = 3600)]
+        interval_seconds: u64,
+    },
     /// Stop an unmanaged foreground listener. Use service-stop for a managed listener.
     Stop,
     /// Print a service definition without changing OS manager state.
@@ -140,6 +154,177 @@ fn execute(cli: Cli) -> Result<()> {
             fallback_presets,
             max_recovery_attempts,
         },
+        Command::DoctorStatus => Request::DoctorStatus,
+        Command::DoctorTick { trigger } => {
+            let now = crate::lifecycle::now()? / 1000;
+            let hourly = trigger == "hourly";
+            let trigger_label = if hourly { "hourly" } else { "stuck" };
+            // V3-B2: Send ONLY the tiny trigger frame when stdin is empty so
+            // busy hosts with 60+ leases / 64+ escalations never hit the 17 KB
+            // request frame limit.
+            let explicit_input: Option<crate::agent_doctor::DoctorDiagnosisInput> =
+                if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                    None
+                } else {
+                    let mut buf = Vec::new();
+                    std::io::stdin()
+                        .lock()
+                        .take((protocol::MAX_SIGNED_INPUT + 1) as u64)
+                        .read_to_end(&mut buf)?;
+                    if buf.len() > protocol::MAX_SIGNED_INPUT {
+                        return Err("doctor input exceeds size limit".into());
+                    }
+                    if buf.iter().all(|b| b.is_ascii_whitespace()) {
+                        None
+                    } else {
+                        let mut parsed: crate::agent_doctor::DoctorDiagnosisInput =
+                            serde_json::from_slice(&buf)?;
+                        if hourly {
+                            parsed.hourly_due = true;
+                        }
+                        if parsed.observed_at == 0 {
+                            parsed.observed_at = now;
+                        }
+                        Some(parsed)
+                    }
+                };
+            let request = match explicit_input.clone() {
+                None => Request::DoctorTickTrigger { hourly },
+                Some(inp) => Request::DoctorTick {
+                    input: Box::new(inp),
+                },
+            };
+            // B3 / V2-B4 / V3-B2 / V4-B1 / V4-B2 / V4-B3 / V4-S1:
+            // - Send only the tiny trigger frame when stdin is empty.
+            // - On ANY IPC error, probe cheap `Request::Status` first so a
+            //   busy/slow daemon or oversized stdin NEVER files a false
+            //   `daemon_unhealthy` finding.
+            // - Run read-only worktree orphan scanning in this client process
+            //   outside the 3 s IPC deadline, and file from the FULL
+            //   untruncated proposal list (never the 8-item IPC slice).
+            // - Exit non-zero whenever configured filing reports `ok: false`.
+            let (mut out, daemon_healthy, mut full_proposals) =
+                match runtime()?.block_on(protocol::client(&root, request)) {
+                    Ok(status) => {
+                        let out = serde_json::to_value(&status)?;
+                        (out, true, None)
+                    }
+                    Err(_err) => {
+                        let status_alive = runtime()?
+                            .block_on(protocol::client(&root, Request::Status))
+                            .is_ok();
+                        let local_input = explicit_input.clone().unwrap_or_else(|| {
+                            crate::agent_doctor::DoctorDiagnosisInput {
+                                observed_at: now,
+                                hourly_due: hourly,
+                                ..Default::default()
+                            }
+                        });
+                        let (doctor, full_report) =
+                            crate::agent_doctor::run_doctor_tick_returning_full(
+                                root.path(),
+                                local_input,
+                                now,
+                                status_alive,
+                                false,
+                            )?;
+                        let out = serde_json::json!({ "doctor": doctor });
+                        (out, status_alive, Some(full_report.bug_proposals))
+                    }
+                };
+
+            // V4-B1 & V4-B2: Always collect full proposals (including read-only
+            // orphan worktree scan outside the 3 s IPC deadline) when filing is
+            // enabled or when worktrees are configured.
+            let cfg = crate::agent_doctor::load_doctor_runtime_config(root.path());
+            let has_wt_roots = cfg
+                .as_ref()
+                .is_some_and(|c| c.repo_root.is_some() && c.pool_root.is_some());
+            let truncated = out["doctor"]["report"]["truncated"]
+                .as_bool()
+                .unwrap_or(false)
+                || out["doctor"]["report"]["total_proposals_count"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    > out["doctor"]["report"]["bug_proposals"]
+                        .as_array()
+                        .map_or(0, Vec::len) as u64;
+            if has_wt_roots || (full_proposals.is_none() && truncated) {
+                let (collected_props, full_wt_report) =
+                    crate::agent_doctor::collect_full_proposals_with_worktrees(
+                        root.path(),
+                        now,
+                        daemon_healthy,
+                        hourly,
+                        explicit_input.as_ref(),
+                    );
+                crate::agent_doctor::merge_worktree_findings_into_report(
+                    &mut out["doctor"]["report"],
+                    &full_wt_report,
+                );
+                // V5-S1 / V6-B2: Update the just-recorded run and `last_healthy`
+                // in place WITHOUT re-running `record_diagnosis` (which would
+                // double-increment `consecutive_external_failures`, alter
+                // backoff, or append a duplicate run).
+                let backoff_suppressed = out["doctor"]["backoff_suppressed"]
+                    .as_bool()
+                    .unwrap_or(false);
+                if !full_wt_report.healthy
+                    && let Ok(mut ledger) =
+                        crate::agent_doctor::AgentDoctorLedger::open(&root.path().join("doctor"))
+                {
+                    let _ = ledger
+                        .merge_worktree_scan_into_last_run(&full_wt_report, backoff_suppressed);
+                    out["doctor"]["status"] = ledger.sanitized_status(now);
+                }
+                full_proposals = Some(collected_props);
+            }
+
+            let observed_at = out["doctor"]["report"]["observed_at"]
+                .as_u64()
+                .unwrap_or(now);
+            let filing = match full_proposals {
+                Some(ref props) => {
+                    crate::agent_doctor::maybe_execute_configured_filing_for_proposals(
+                        root.path(),
+                        observed_at,
+                        props,
+                        trigger_label,
+                    )
+                }
+                None => crate::agent_doctor::maybe_execute_configured_filing(
+                    root.path(),
+                    &out["doctor"]["report"],
+                    trigger_label,
+                ),
+            };
+            let filing_failed = filing
+                .as_ref()
+                .is_some_and(|f| f.get("ok").and_then(serde_json::Value::as_bool) == Some(false));
+            if let Some(f) = filing {
+                out["doctor"]["filing"] = f;
+            }
+            println!("{}", serde_json::to_string(&out)?);
+            if filing_failed {
+                return Err("agent-doctor filing failed".into());
+            }
+            return Ok(());
+        }
+        Command::RenderDoctorTimer {
+            manager,
+            interval_seconds,
+        } => {
+            print!(
+                "{}",
+                manager::render_doctor_timer(
+                    manager,
+                    root.path(),
+                    &manager::checked_executable()?,
+                    interval_seconds,
+                )?
+            );
+            return Ok(());
+        }
         Command::Reload => Request::Reload,
         Command::Stop => Request::Stop,
     };

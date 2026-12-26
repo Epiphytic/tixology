@@ -73,6 +73,137 @@ pub enum PoolCommand {
     /// Unified autonomous Fleet Orchestrator controller, telemetry, and broker (AAF-05)
     #[command(subcommand)]
     Fleet(Box<FleetCmd>),
+    /// Agent Doctor health-check backstop and self-filing harness bug detector (AAF-06)
+    #[command(subcommand)]
+    Doctor(Box<AgentDoctorCmd>),
+}
+
+#[derive(clap::Subcommand)]
+pub enum AgentDoctorCmd {
+    /// Resolve effective [listeners.agent_doctor] configuration
+    Resolve {
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
+        placement: Option<String>,
+        #[arg(long)]
+        interval_seconds: Option<u64>,
+        #[arg(long)]
+        investigation_parent_id: Option<String>,
+        #[arg(long)]
+        investigation_branch: Option<String>,
+    },
+    /// Verify a JSON grant list against AAF-01 Section 3.7 (Agent Doctor read + diagnostic suggest)
+    VerifyGrants {
+        #[arg(long)]
+        grants: PathBuf,
+    },
+    /// Verify an Agent Doctor enrollment JSON against canonical BIP-340 signer separation
+    VerifySigners {
+        #[arg(long)]
+        enrollment: PathBuf,
+    },
+    /// Run read-first Agent Doctor diagnosis and optional safe orphan worktree pruning
+    Diagnose {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        state_dir: Option<PathBuf>,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
+        fleet_state_dir: Option<PathBuf>,
+        #[arg(long)]
+        supervision_assessment: Option<PathBuf>,
+        #[arg(long)]
+        journal: Option<PathBuf>,
+        #[arg(long)]
+        journal_instance: Option<String>,
+        #[arg(long)]
+        repo_root: Option<PathBuf>,
+        #[arg(long)]
+        pool_root: Option<PathBuf>,
+        #[arg(long)]
+        safe_prune: bool,
+        #[arg(long, default_value = "stuck", value_parser = ["hourly", "stuck"])]
+        trigger: String,
+    },
+    /// Run read-first diagnosis, back off on external failures, or file deduplicated SUGGEST harness-bug proposals
+    Tick {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        origin: String,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        doctor_key_file: PathBuf,
+        #[arg(long)]
+        parent_task: String,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
+        force: bool,
+        /// Internal: skip hourly due check when already diagnosed by `tix-agentd doctor-tick` (V3-B1).
+        #[arg(long)]
+        skip_due_check: bool,
+        /// Internal: file pre-diagnosed proposals JSON without re-diagnosing or overwriting `last_healthy` (V3-B1).
+        #[arg(long)]
+        proposals_file: Option<PathBuf>,
+        #[arg(long)]
+        dedup_cooldown_seconds: Option<u64>,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        allow_loopback_http: bool,
+        #[arg(long)]
+        fleet_state_dir: Option<PathBuf>,
+        #[arg(long)]
+        supervision_assessment: Option<PathBuf>,
+        #[arg(long)]
+        journal: Option<PathBuf>,
+        #[arg(long)]
+        journal_instance: Option<String>,
+        #[arg(long)]
+        repo_root: Option<PathBuf>,
+        #[arg(long)]
+        pool_root: Option<PathBuf>,
+        #[arg(long)]
+        safe_prune: bool,
+        #[arg(long, default_value = "stuck", value_parser = ["hourly", "stuck"])]
+        trigger: String,
+    },
+    /// Print sanitized Agent Doctor status JSON from a ledger state directory
+    Status {
+        #[arg(long)]
+        state_dir: PathBuf,
+    },
+    /// Render a dedicated launchd or systemd hourly timer definition without editing crontab
+    RenderTimer {
+        #[arg(long)]
+        root: PathBuf,
+        #[arg(long, value_parser = ["launchd", "systemd"])]
+        manager: String,
+        #[arg(long, default_value_t = 3600)]
+        interval_seconds: u64,
+        /// Explicit path to the `tix-agentd` executable (defaults to sibling of `tix` or `PATH`).
+        #[arg(long)]
+        agentd_bin: Option<PathBuf>,
+    },
 }
 
 #[derive(clap::Subcommand)]
@@ -988,6 +1119,7 @@ impl PoolCommand {
                 }
             },
             Self::Fleet(cmd) => execute_fleet_cmd(cmd),
+            Self::Doctor(cmd) => execute_doctor_cmd(cmd),
         }
     }
 }
@@ -2490,6 +2622,1285 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 applied.push(json!({ "name": payload["name"], "status": st, "id": val["id"] }));
             }
             print_json(&json!({ "dry_run": false, "applied": applied }))
+        }
+    }
+}
+
+/// Resolve the `tix-agentd` executable path (never silently return `tix` — B2).
+fn resolve_agentd_executable(explicit: Option<&std::path::Path>) -> Result<PathBuf, (u8, String)> {
+    if let Some(p) = explicit {
+        let canon = p.canonicalize().map_err(|e| {
+            (
+                2,
+                format!("cannot resolve --agentd-bin {}: {e}", p.display()),
+            )
+        })?;
+        return Ok(canon);
+    }
+    if let Ok(cur) = std::env::current_exe()
+        && let Some(dir) = cur.parent()
+    {
+        let sibling = dir.join("tix-agentd");
+        if sibling.is_file() {
+            return sibling.canonicalize().map_err(fleet_err);
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let cand = dir.join("tix-agentd");
+            if cand.is_file() {
+                return cand.canonicalize().map_err(fleet_err);
+            }
+        }
+    }
+    Err((
+        2,
+        "cannot locate tix-agentd executable; pass --agentd-bin or install tix-agentd on PATH"
+            .to_owned(),
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_enriched_doctor_input(
+    input_path: &std::path::Path,
+    trigger: &str,
+    now: u64,
+    fleet_state_dir: Option<&std::path::Path>,
+    supervision_assessment: Option<&std::path::Path>,
+    journal: Option<&std::path::Path>,
+    journal_instance: Option<&str>,
+    repo_root: Option<&std::path::Path>,
+    pool_root: Option<&std::path::Path>,
+) -> Result<
+    (
+        tixology_agentd::agent_doctor::DoctorDiagnosisInput,
+        std::collections::BTreeSet<String>,
+    ),
+    (u8, String),
+> {
+    let raw = fs::read_to_string(input_path)
+        .map_err(|e| (2, format!("cannot read {}: {e}", input_path.display())))?;
+    let mut input: tixology_agentd::agent_doctor::DoctorDiagnosisInput =
+        serde_json::from_str(&raw).map_err(|e| (2, format!("invalid doctor input JSON: {e}")))?;
+    if input.observed_at == 0 {
+        input.observed_at = now;
+    }
+    if trigger == "hourly" {
+        input.hourly_due = true;
+    }
+    let mut referenced_worktrees = std::collections::BTreeSet::new();
+    if let Some(fleet_dir) = fleet_state_dir {
+        let (leases, refs, signals) =
+            tixology_agentd::agent_doctor::inspect_fleet_ledger_with_signals(fleet_dir, now)
+                .map_err(fleet_err)?;
+        input.leases.extend(leases);
+        referenced_worktrees.extend(refs);
+        input.symptoms.extend(signals);
+    }
+    // B3: Wire supervision::assess output via extract_supervision_doctor_signals.
+    if let Some(assess_path) = supervision_assessment {
+        let assess_raw = fs::read_to_string(assess_path)
+            .map_err(|e| (2, format!("cannot read {}: {e}", assess_path.display())))?;
+        let assess_val: Value = serde_json::from_str(&assess_raw)
+            .map_err(|e| (2, format!("invalid supervision assessment JSON: {e}")))?;
+        let extracted =
+            tixology_pool_ops::agent_doctor::extract_supervision_doctor_signals(&assess_val);
+        if extracted["human_hold_active"].as_bool() == Some(true) {
+            input.queue.human_hold_active = true;
+        }
+        if let Some(arr) = extracted["symptoms"].as_array() {
+            for s in arr {
+                if let Ok(sig) = serde_json::from_value::<
+                    tixology_agentd::agent_doctor::DoctorSymptomSignal,
+                >(s.clone())
+                {
+                    input.symptoms.push(sig);
+                }
+            }
+        }
+    }
+    if let Some(journal_path) = journal {
+        let inst = journal_instance.ok_or_else(|| {
+            (
+                2,
+                "--journal requires --journal-instance to validate journal ownership".to_owned(),
+            )
+        })?;
+        let obs =
+            tixology_agentd::agent_doctor::inspect_agent_journal_readonly(journal_path, inst, 1, 0)
+                .map_err(fleet_err)?;
+        input.journal.pending_effects += obs.pending_effects;
+        input.journal.held_effects += obs.held_effects;
+        input.journal.pending_deliveries += obs.pending_deliveries;
+        input.journal.held_deliveries += obs.held_deliveries;
+    }
+    if let (Some(repo), Some(pool)) = (repo_root, pool_root) {
+        let worktrees = tixology_agentd::agent_doctor::inspect_worktrees_readonly_at(
+            repo,
+            pool,
+            &referenced_worktrees,
+            now,
+        )
+        .map_err(fleet_err)?;
+        input.worktrees.extend(worktrees);
+    }
+    Ok((input, referenced_worktrees))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn maybe_safe_prune_worktrees(
+    fleet_state_dir: Option<&std::path::Path>,
+    repo_root: Option<&std::path::Path>,
+    pool_root: Option<&std::path::Path>,
+    min_orphan_age_secs: u64,
+    ledger: Option<&mut tixology_agentd::agent_doctor::AgentDoctorLedger>,
+    now: u64,
+) -> Result<Vec<Value>, (u8, String)> {
+    let (Some(repo), Some(pool)) = (repo_root, pool_root) else {
+        return Ok(Vec::new());
+    };
+    // B4: Refuse pruning when the fleet ledger is missing.
+    let fleet_dir = fleet_state_dir.ok_or_else(|| {
+        (
+            2,
+            "safe worktree pruning requires --fleet-state-dir so active, quarantined, and idle slot worktrees are preserved"
+                .to_owned(),
+        )
+    })?;
+    let results = tixology_agentd::agent_doctor::safe_prune_all_orphans_locked(
+        fleet_dir,
+        repo,
+        pool,
+        min_orphan_age_secs,
+        now,
+    )
+    .map_err(fleet_err)?;
+    let mut outcomes = Vec::new();
+    let mut ledger_opt = ledger;
+    for (path, res) in results {
+        match res {
+            Ok(outcome) => {
+                if let Some(ref mut l) = ledger_opt {
+                    let _ = l.record_pruned_worktree(&path, outcome, now);
+                }
+                outcomes.push(json!({
+                    "outcome": outcome,
+                    "pruned": true,
+                }));
+            }
+            Err(e) => {
+                outcomes.push(json!({
+                    "pruned": false,
+                    "error": e.to_string(),
+                }));
+            }
+        }
+    }
+    Ok(outcomes)
+}
+
+/// Load central `[listeners.agent_doctor]` config fail-closed (V2-B5):
+/// always auto-discovers workspace config when `--config` is omitted, and
+/// returns `Err` when missing or disabled.
+fn load_agent_doctor_policy_fail_closed(
+    config: Option<&std::path::Path>,
+    overlay: Option<&std::path::Path>,
+    no_overlay: bool,
+    repo_root: Option<&std::path::Path>,
+) -> Result<tixology_config_core::model::AgentDoctorListenerConfig, (u8, String)> {
+    let base_dir = repo_root
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let loaded = tixology_config_core::native::load_workspace_config(
+        &base_dir,
+        config,
+        overlay,
+        !no_overlay,
+        &tixology_config_core::model::CliOverrides::default(),
+    )
+    .map_err(|e| (2, format!("agent-doctor central config unavailable: {e}")))?;
+    let ad = loaded.config.listeners.agent_doctor.ok_or_else(|| {
+        (
+            2,
+            "listeners.agent_doctor section is missing from central configuration (fail-closed)"
+                .to_owned(),
+        )
+    })?;
+    Ok(ad)
+}
+
+/// Safely read a `ureq` HTTP response body as JSON without panicking or
+/// aborting on non-JSON error responses (V2-S7).
+fn read_ureq_status_and_json(resp: ureq::http::Response<ureq::Body>) -> (u16, Value) {
+    let status = resp.status().as_u16();
+    let bytes = resp.into_body().read_to_vec().unwrap_or_default();
+    let val = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, val)
+}
+
+/// Query `GET /projects/{project}/proposals` (up to 5 pages) for any pending
+/// proposal matching `error_signature` or `title`, returning
+/// `(proposal_id, Option<change_id>)` so the real finding ID is stored rather
+/// than a `"pending-proposal"` placeholder (V2-B2, V3-B5).
+fn find_remote_pending_proposal(
+    agent: &ureq::Agent,
+    base: &str,
+    project: &str,
+    doctor_key: &str,
+    error_signature: &str,
+    title: &str,
+    now: u64,
+) -> Result<Option<(String, Option<String>)>, String> {
+    let sig_marker = format!("Error signature: {error_signature}");
+    let mut after: Option<String> = None;
+    for page in 0..5 {
+        let url = match after.as_deref() {
+            Some(cursor) => format!("{base}/projects/{project}/proposals?after={cursor}"),
+            None => format!("{base}/projects/{project}/proposals"),
+        };
+        let nonce = format!("doc-prop-{}-p{page}-{now}", &error_signature[..12]);
+        let auth = tixology_identity::sign(doctor_key, &url, "GET", b"", now as i64, &nonce)
+            .map_err(|_| "failed to sign proposals list request".to_owned())?;
+        let resp = agent
+            .get(&url)
+            .header("Authorization", &auth)
+            .call()
+            .map_err(|e| e.to_string())?;
+        let (st, val) = read_ureq_status_and_json(resp);
+        if st != 200 {
+            return Err(format!("GET /proposals failed with HTTP {st}"));
+        }
+        if let Some(arr) = val["proposals"].as_array() {
+            for p in arr {
+                if p["outcome"].as_str() != Some("pending") {
+                    continue;
+                }
+                let change = &p["change"];
+                let p_title = change["title"].as_str().unwrap_or("");
+                let p_desc = change["description"].as_str().unwrap_or("");
+                if (p_title == title || p_desc.contains(&sig_marker))
+                    && let Some(pid) = p["id"].as_str()
+                {
+                    let cid = change["id"].as_str().map(str::to_owned);
+                    return Ok(Some((pid.to_owned(), cid)));
+                }
+            }
+        }
+        match val["next"].as_str() {
+            Some(next) if !next.is_empty() => after = Some(next.to_owned()),
+            _ => break,
+        }
+    }
+    Ok(None)
+}
+
+#[derive(Eq, PartialEq)]
+enum PriorFindingState {
+    StillPending(String),
+    StillOpen(String),
+    Terminal(String),
+    /// Recoverable HTTP 409 conflict without a recorded `proposal_id` (V3-B5).
+    ConflictRecoverable,
+    UnknownError(String),
+}
+
+/// Check the real server state of a previously filed proposal/finding before
+/// advancing `recurrence_epoch` (V2-B2, V3-B5, V3-S3).
+fn check_prior_finding_state(
+    agent: &ureq::Agent,
+    base: &str,
+    project: &str,
+    doctor_key: &str,
+    rec: &tixology_agentd::agent_doctor::FiledFindingRecord,
+    now: u64,
+) -> PriorFindingState {
+    if let Some(ref pid) = rec.proposal_id {
+        let url = format!("{base}/projects/{project}/proposals/{pid}");
+        let nonce = format!("doc-pchk-{}-{now}", &rec.error_signature[..12]);
+        let Ok(auth) = tixology_identity::sign(doctor_key, &url, "GET", b"", now as i64, &nonce)
+        else {
+            return PriorFindingState::UnknownError("failed to sign proposal check".into());
+        };
+        let resp = match agent.get(&url).header("Authorization", &auth).call() {
+            Ok(r) => r,
+            Err(e) => return PriorFindingState::UnknownError(e.to_string()),
+        };
+        let (st, val) = read_ureq_status_and_json(resp);
+        if st == 404 {
+            // V3-S3: Stale/deleted proposal pointer must not wedge forever.
+            return PriorFindingState::Terminal("not_found_404".into());
+        }
+        if st != 200 {
+            return PriorFindingState::UnknownError(format!(
+                "GET /proposals/{pid} returned HTTP {st}"
+            ));
+        }
+        match val["outcome"].as_str().unwrap_or("") {
+            "pending" => return PriorFindingState::StillPending(pid.clone()),
+            "rejected" | "expired" => {
+                return PriorFindingState::Terminal(
+                    val["outcome"].as_str().unwrap_or("rejected").to_owned(),
+                );
+            }
+            "approved" => {
+                // Fall through to check approved task status below using real `change.id`.
+                let real_id = val["change"]["id"].as_str().unwrap_or(&rec.finding_id);
+                if real_id == "conflict-409"
+                    || real_id == "pending-proposal"
+                    || real_id == "unknown"
+                {
+                    return PriorFindingState::UnknownError(
+                        "approved proposal missing real finding id".into(),
+                    );
+                }
+                let t_url = format!("{base}/projects/{project}/tasks/{real_id}/status");
+                let t_nonce = format!("doc-tchk-{}-{now}", &rec.error_signature[..12]);
+                let Ok(t_auth) =
+                    tixology_identity::sign(doctor_key, &t_url, "GET", b"", now as i64, &t_nonce)
+                else {
+                    return PriorFindingState::UnknownError(
+                        "failed to sign approved task status check".into(),
+                    );
+                };
+                let t_resp = match agent.get(&t_url).header("Authorization", &t_auth).call() {
+                    Ok(r) => r,
+                    Err(e) => return PriorFindingState::UnknownError(e.to_string()),
+                };
+                let (tst, tval) = read_ureq_status_and_json(t_resp);
+                if tst == 404 {
+                    return PriorFindingState::Terminal("not_found_404".into());
+                }
+                if tst == 200 {
+                    let status = tval["status"].as_str().unwrap_or("");
+                    return if matches!(status, "completed" | "closed" | "cancelled" | "rejected") {
+                        PriorFindingState::Terminal(status.to_owned())
+                    } else {
+                        PriorFindingState::StillOpen(status.to_owned())
+                    };
+                }
+                return PriorFindingState::UnknownError(format!(
+                    "GET /tasks/{real_id}/status returned HTTP {tst}"
+                ));
+            }
+            other => {
+                return PriorFindingState::UnknownError(format!(
+                    "unexpected proposal outcome '{other}'"
+                ));
+            }
+        }
+    }
+    if rec.finding_id == "conflict-409" || rec.finding_id == "pending-proposal" {
+        return PriorFindingState::ConflictRecoverable;
+    }
+    if rec.finding_id != "unknown" {
+        let url = format!("{base}/projects/{project}/tasks/{}/status", rec.finding_id);
+        let nonce = format!("doc-tchk-{}-{now}", &rec.error_signature[..12]);
+        let Ok(auth) = tixology_identity::sign(doctor_key, &url, "GET", b"", now as i64, &nonce)
+        else {
+            return PriorFindingState::UnknownError("failed to sign task status check".into());
+        };
+        let resp = match agent.get(&url).header("Authorization", &auth).call() {
+            Ok(r) => r,
+            Err(e) => return PriorFindingState::UnknownError(e.to_string()),
+        };
+        let (st, val) = read_ureq_status_and_json(resp);
+        if st == 404 {
+            // V3-S3: Clear stale task pointer instead of wedging permanently.
+            return PriorFindingState::Terminal("not_found_404".into());
+        }
+        if st == 200 {
+            let status = val["status"].as_str().unwrap_or("");
+            return if matches!(status, "completed" | "closed" | "cancelled" | "rejected") {
+                PriorFindingState::Terminal(status.to_owned())
+            } else {
+                PriorFindingState::StillOpen(status.to_owned())
+            };
+        }
+        return PriorFindingState::UnknownError(format!(
+            "GET /tasks/{}/status returned HTTP {st}",
+            rec.finding_id
+        ));
+    }
+    PriorFindingState::ConflictRecoverable
+}
+
+fn is_valid_hex_sha256(sig: &str) -> bool {
+    sig.len() == 64
+        && sig
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// V4-S6: Open `--proposals-file` strictly (`O_NOFOLLOW`, regular file,
+/// current uid, `mode & 0o077 == 0`, <= 4 MiB), validate 64-char lowercase hex
+/// signatures, and re-redact every text field before sending.
+fn read_private_proposals_file(
+    path: &std::path::Path,
+) -> Result<Vec<tixology_agentd::agent_doctor::DoctorBugProposalDraft>, (u8, String)> {
+    use std::io::Read as _;
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+
+    const MAX_PROPOSALS_BYTES: u64 = 4 * 1024 * 1024;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|e| {
+            (
+                2,
+                format!("cannot open proposals file {}: {e}", path.display()),
+            )
+        })?;
+    let meta = file.metadata().map_err(|e| {
+        (
+            2,
+            format!("cannot stat proposals file {}: {e}", path.display()),
+        )
+    })?;
+    if !meta.is_file() {
+        return Err((
+            2,
+            format!("proposals file {} must be a regular file", path.display()),
+        ));
+    }
+    let my_uid = unsafe { libc::geteuid() };
+    if meta.uid() != my_uid {
+        return Err((
+            2,
+            format!(
+                "proposals file {} must be owned by current user",
+                path.display()
+            ),
+        ));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err((
+            2,
+            format!(
+                "proposals file {} must have mode 0600 (no group/other access)",
+                path.display()
+            ),
+        ));
+    }
+    if meta.len() > MAX_PROPOSALS_BYTES {
+        return Err((
+            2,
+            format!("proposals file {} exceeds 4 MiB limit", path.display()),
+        ));
+    }
+    let mut raw = Vec::new();
+    file.take(MAX_PROPOSALS_BYTES + 1)
+        .read_to_end(&mut raw)
+        .map_err(|e| {
+            (
+                2,
+                format!("cannot read proposals file {}: {e}", path.display()),
+            )
+        })?;
+    let mut parsed: Vec<tixology_agentd::agent_doctor::DoctorBugProposalDraft> =
+        serde_json::from_slice(&raw).map_err(|e| (2, format!("invalid proposals JSON: {e}")))?;
+    for prop in &mut parsed {
+        if !is_valid_hex_sha256(&prop.error_signature) {
+            return Err((
+                2,
+                "invalid error_signature in proposals file: expected 64 lowercase hex characters"
+                    .to_owned(),
+            ));
+        }
+        prop.title = tixology_agentd::agent_doctor::redact_text(&prop.title, 256);
+        // V5-B1 / V6-N1: Redact description line-by-line so newlines are
+        // preserved and the validated `Error signature: <64hex>` line matches
+        // direct filing byte-for-byte, while stripping any multi-line PEM
+        // private key blocks and redacting secrets on every other line.
+        let sig_line = format!("Error signature: {}", prop.error_signature);
+        let mut in_pem_block = false;
+        let mut cleaned_lines = Vec::new();
+        for l in prop.description.lines().take(64) {
+            if l == sig_line {
+                in_pem_block = false;
+                cleaned_lines.push(l.to_owned());
+                continue;
+            }
+            if l.contains("-----BEGIN ") {
+                in_pem_block = true;
+                cleaned_lines.push("[REDACTED]".to_owned());
+                if l.contains("-----END ") {
+                    in_pem_block = false;
+                }
+                continue;
+            }
+            if in_pem_block {
+                if l.contains("-----END ") {
+                    in_pem_block = false;
+                }
+                continue;
+            }
+            cleaned_lines.push(tixology_agentd::agent_doctor::redact_text(l, 1024));
+        }
+        prop.description = cleaned_lines.join("\n");
+        prop.evidence_note = tixology_agentd::agent_doctor::redact_text(&prop.evidence_note, 1024);
+        prop.component = tixology_agentd::agent_doctor::sanitize_structured_id(&prop.component, 64);
+        prop.task_ids = prop
+            .task_ids
+            .iter()
+            .take(16)
+            .map(|t| tixology_agentd::agent_doctor::sanitize_structured_id(t, 128))
+            .collect();
+    }
+    Ok(parsed)
+}
+
+fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
+    match cmd {
+        AgentDoctorCmd::Resolve {
+            config,
+            overlay,
+            no_overlay,
+            placement,
+            interval_seconds,
+            investigation_parent_id,
+            investigation_branch,
+        } => {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let loaded = tixology_config_core::native::load_workspace_config(
+                &cwd,
+                config.as_deref(),
+                overlay.as_deref(),
+                !*no_overlay,
+                &tixology_config_core::model::CliOverrides::default(),
+            )
+            .map_err(|e| (2, e.to_string()))?;
+            let overrides = tixology_pool_ops::agent_doctor::DoctorConfigOverrides {
+                placement: placement.clone(),
+                interval_seconds: *interval_seconds,
+                investigation_parent_id: investigation_parent_id.clone(),
+                investigation_branch: investigation_branch.clone(),
+                ..Default::default()
+            };
+            let resolved = tixology_pool_ops::agent_doctor::resolve_agent_doctor_config(
+                &loaded.config,
+                &overrides,
+            )
+            .map_err(map_err)?;
+            print_json(&serde_json::to_value(&resolved).map_err(fleet_err)?)
+        }
+        AgentDoctorCmd::VerifyGrants { grants } => {
+            let raw = fs::read_to_string(grants)
+                .map_err(|e| (2, format!("cannot read {}: {e}", grants.display())))?;
+            let parsed: Vec<tixology_agentd::review_fix::TreeGrant> =
+                serde_json::from_str(&raw).map_err(|e| (2, format!("invalid grants JSON: {e}")))?;
+            tixology_agentd::agent_doctor::validate_agent_doctor_grants(&parsed)
+                .map_err(|e| (2, e.to_string()))?;
+            print_json(&json!({ "ok": true, "role": "agent_doctor", "count": parsed.len() }))
+        }
+        AgentDoctorCmd::VerifySigners { enrollment } => {
+            let raw = fs::read_to_string(enrollment)
+                .map_err(|e| (2, format!("cannot read {}: {e}", enrollment.display())))?;
+            let parsed: tixology_agentd::agent_doctor::AgentDoctorEnrollment =
+                serde_json::from_str(&raw)
+                    .map_err(|e| (2, format!("invalid enrollment JSON: {e}")))?;
+            parsed.validate().map_err(|e| (2, e.to_string()))?;
+            print_json(&json!({
+                "ok": true,
+                "id": parsed.id,
+                "project": parsed.project,
+                "doctor_pubkey": parsed.doctor_pubkey().map_err(|e| (2, e.to_string()))?,
+            }))
+        }
+        AgentDoctorCmd::Diagnose {
+            input,
+            state_dir,
+            config,
+            overlay,
+            no_overlay,
+            fleet_state_dir,
+            supervision_assessment,
+            journal,
+            journal_instance,
+            repo_root,
+            pool_root,
+            safe_prune,
+            trigger,
+        } => {
+            // V2-B5: Enforce central config fail-closed before any pruning.
+            let allow_prune = if *safe_prune {
+                let policy = load_agent_doctor_policy_fail_closed(
+                    config.as_deref(),
+                    overlay.as_deref(),
+                    *no_overlay,
+                    repo_root.as_deref(),
+                )?;
+                if !policy.enabled {
+                    return print_json(&json!({
+                        "disabled": true,
+                        "reason": "listeners.agent_doctor.enabled is false",
+                        "pruned": [],
+                    }));
+                }
+                policy.safe_worktree_prune
+            } else {
+                false
+            };
+
+            let now = fleet_now_secs();
+            let (mut req, _refs) = build_enriched_doctor_input(
+                input,
+                trigger,
+                now,
+                fleet_state_dir.as_deref(),
+                supervision_assessment.as_deref(),
+                journal.as_deref(),
+                journal_instance.as_deref(),
+                repo_root.as_deref(),
+                pool_root.as_deref(),
+            )?;
+            let mut ledger = match state_dir {
+                Some(dir) => Some(
+                    tixology_agentd::agent_doctor::AgentDoctorLedger::open(dir)
+                        .map_err(fleet_err)?,
+                ),
+                None => None,
+            };
+            if let Some(ref l) = ledger {
+                req.consecutive_external_failures = l.consecutive_external_failures();
+            }
+            let report = tixology_agentd::agent_doctor::diagnose_doctor_input(&req);
+            if let Some(ref mut l) = ledger {
+                l.record_diagnosis(&report, now).map_err(fleet_err)?;
+            }
+            let pruned = if allow_prune {
+                maybe_safe_prune_worktrees(
+                    fleet_state_dir.as_deref(),
+                    repo_root.as_deref(),
+                    pool_root.as_deref(),
+                    req.min_orphan_age_secs,
+                    ledger.as_mut(),
+                    now,
+                )?
+            } else {
+                vec![]
+            };
+            print_json(&json!({ "report": report, "pruned": pruned }))
+        }
+        AgentDoctorCmd::Tick {
+            state_dir,
+            input,
+            origin,
+            project,
+            doctor_key_file,
+            parent_task,
+            config,
+            overlay,
+            no_overlay,
+            force,
+            skip_due_check,
+            proposals_file,
+            dedup_cooldown_seconds,
+            dry_run,
+            allow_loopback_http,
+            fleet_state_dir,
+            supervision_assessment,
+            journal,
+            journal_instance,
+            repo_root,
+            pool_root,
+            safe_prune,
+            trigger,
+        } => {
+            let now = fleet_now_secs();
+            // V2-B5 / V3-N1: ALWAYS load workspace central config fail-closed.
+            // If an explicit `--config <path>` does not exist, exit non-zero
+            // instead of masquerading a typo as a deliberate disable!
+            if let Some(cfg_path) = config.as_deref()
+                && !cfg_path.is_file()
+            {
+                return Err((
+                    2,
+                    format!("explicit --config file not found: {}", cfg_path.display()),
+                ));
+            }
+            let ad = match load_agent_doctor_policy_fail_closed(
+                config.as_deref(),
+                overlay.as_deref(),
+                *no_overlay,
+                repo_root.as_deref(),
+            ) {
+                Ok(cfg) => cfg,
+                Err((code, reason)) => {
+                    if config.is_some() {
+                        return Err((code, reason));
+                    }
+                    return print_json(&json!({
+                        "disabled": true,
+                        "reason": reason,
+                        "filed": [],
+                        "deduplicated": [],
+                        "pruned": [],
+                    }));
+                }
+            };
+            if !ad.enabled {
+                return print_json(&json!({
+                    "disabled": true,
+                    "reason": "listeners.agent_doctor.enabled is false",
+                    "filed": [],
+                    "deduplicated": [],
+                    "pruned": [],
+                }));
+            }
+            let policy_auto_file = ad.auto_file_harness_bugs;
+            let policy_safe_prune = *safe_prune && ad.safe_worktree_prune;
+            let policy_interval = ad.interval_seconds;
+            let policy_dwell_sla = ad.stuck_dwell_sla_seconds;
+            let policy_max_recovery = ad.max_recovery_attempts;
+            let cooldown_secs = dedup_cooldown_seconds.unwrap_or(ad.dedup_cooldown_seconds);
+
+            let base = validate_http_base_url(origin, *allow_loopback_http, "--origin")?;
+            let doctor_key = read_private_hex_key(doctor_key_file, "--doctor-key-file")?;
+
+            // V4-B4 & V4-S6: When `--proposals-file` is provided, validate it
+            // strictly and skip `build_enriched_doctor_input` so a corrupt
+            // fleet ledger never blocks filing!
+            let (report_opt, proposals, suppress_external_record, min_orphan_age_secs) =
+                if let Some(pf) = proposals_file {
+                    let parsed_props = read_private_proposals_file(pf)?;
+                    let ledger = tixology_agentd::agent_doctor::AgentDoctorLedger::open(state_dir)
+                        .map_err(fleet_err)?;
+                    if trigger == "hourly"
+                        && !*force
+                        && !*skip_due_check
+                        && !ledger.is_hourly_due(now, policy_interval)
+                    {
+                        return print_json(&json!({
+                            "skipped_not_due": true,
+                            "interval_seconds": policy_interval,
+                            "filed": [],
+                            "deduplicated": [],
+                            "pruned": [],
+                            "status": ledger.sanitized_status(now),
+                        }));
+                    }
+                    // Release ledger lock immediately before any HTTP calls (V4-B3).
+                    drop(ledger);
+                    (None, parsed_props, false, 3600u64)
+                } else {
+                    let (mut req, _refs) = build_enriched_doctor_input(
+                        input,
+                        trigger,
+                        now,
+                        fleet_state_dir.as_deref(),
+                        supervision_assessment.as_deref(),
+                        journal.as_deref(),
+                        journal_instance.as_deref(),
+                        repo_root.as_deref(),
+                        pool_root.as_deref(),
+                    )?;
+                    req.dwell_sla_secs = policy_dwell_sla;
+                    req.max_recovery_attempts = policy_max_recovery;
+                    let min_age = req.min_orphan_age_secs;
+
+                    let mut ledger =
+                        tixology_agentd::agent_doctor::AgentDoctorLedger::open(state_dir)
+                            .map_err(fleet_err)?;
+                    // `--force` / `--skip-due-check` bypass ONLY hourly interval checks when enabled = true.
+                    if trigger == "hourly"
+                        && !*force
+                        && !*skip_due_check
+                        && !ledger.is_hourly_due(now, policy_interval)
+                    {
+                        return print_json(&json!({
+                            "skipped_not_due": true,
+                            "interval_seconds": policy_interval,
+                            "filed": [],
+                            "deduplicated": [],
+                            "pruned": [],
+                            "status": ledger.sanitized_status(now),
+                        }));
+                    }
+                    req.consecutive_external_failures = ledger.consecutive_external_failures();
+                    let rep = tixology_agentd::agent_doctor::diagnose_doctor_input(&req);
+                    let in_backoff = ledger.backoff_until().is_some_and(|u| u > now);
+                    let suppress = in_backoff
+                        && !*force
+                        && rep.external_count > 0
+                        && rep.harness_bug_count == 0;
+                    if !suppress {
+                        ledger.record_diagnosis(&rep, now).map_err(fleet_err)?;
+                    }
+                    let props = rep.bug_proposals.clone();
+                    // Release ledger lock immediately before any HTTP calls (V4-B3).
+                    drop(ledger);
+                    (Some(rep), props, suppress, min_age)
+                };
+
+            let mut filed = Vec::new();
+            let mut deduplicated = Vec::new();
+            let mut skipped_dry_run = Vec::new();
+            let mut skipped_policy = Vec::new();
+            let mut errors = Vec::new();
+            let agent = build_fleet_http_agent();
+
+            // V4-B3 & V4-B4: Execute ALL HTTP filing BEFORE pruning, and NEVER
+            // hold the doctor ledger `flock` across HTTP calls!
+            for prop in &proposals {
+                if !is_valid_hex_sha256(&prop.error_signature) {
+                    errors.push(json!({
+                        "error_signature": tixology_agentd::agent_doctor::sanitize_structured_id(&prop.error_signature, 64),
+                        "stage": "validation",
+                        "error": "invalid error_signature",
+                    }));
+                    continue;
+                }
+                let (should_file, prev_record) = {
+                    let mut ledger =
+                        tixology_agentd::agent_doctor::AgentDoctorLedger::open(state_dir)
+                            .map_err(fleet_err)?;
+                    let sf = ledger.should_file_finding(&prop.error_signature, now);
+                    if !sf {
+                        ledger
+                            .record_dedup_hit(&prop.error_signature, now)
+                            .map_err(fleet_err)?;
+                    }
+                    let prev = ledger.filed_record(&prop.error_signature).cloned();
+                    (sf, prev)
+                };
+                if !should_file {
+                    deduplicated.push(json!({
+                        "error_signature": prop.error_signature,
+                        "source": "local_cooldown",
+                    }));
+                    continue;
+                }
+                if !policy_auto_file {
+                    skipped_policy.push(json!({
+                        "error_signature": prop.error_signature,
+                        "reason": "auto_file_harness_bugs_disabled",
+                    }));
+                    continue;
+                }
+                if *dry_run {
+                    skipped_dry_run.push(json!({
+                        "error_signature": prop.error_signature,
+                        "title": prop.title,
+                    }));
+                    continue;
+                }
+
+                // V2-B2 / V4-S2: Before advancing `recurrence_epoch`, verify on
+                // the server that any previously filed proposal/finding is
+                // terminal. For `ConflictRecoverable` (no recorded proposal_id),
+                // advance the epoch once conflict cooldown expires instead of
+                // blocking silently forever!
+                let mut advance_epoch = false;
+                if let Some(prev) = prev_record {
+                    match check_prior_finding_state(&agent, &base, project, &doctor_key, &prev, now)
+                    {
+                        PriorFindingState::StillPending(pid) => {
+                            let mut ledger =
+                                tixology_agentd::agent_doctor::AgentDoctorLedger::open(state_dir)
+                                    .map_err(fleet_err)?;
+                            ledger
+                                .refresh_cooldown(
+                                    &prop.error_signature,
+                                    now,
+                                    cooldown_secs,
+                                    Some("pending"),
+                                )
+                                .map_err(fleet_err)?;
+                            deduplicated.push(json!({
+                                "error_signature": prop.error_signature,
+                                "existing_proposal_id": pid,
+                                "source": "remote_pending_proposal",
+                            }));
+                            continue;
+                        }
+                        PriorFindingState::StillOpen(status) => {
+                            let mut ledger =
+                                tixology_agentd::agent_doctor::AgentDoctorLedger::open(state_dir)
+                                    .map_err(fleet_err)?;
+                            ledger
+                                .refresh_cooldown(
+                                    &prop.error_signature,
+                                    now,
+                                    cooldown_secs,
+                                    Some(&status),
+                                )
+                                .map_err(fleet_err)?;
+                            deduplicated.push(json!({
+                                "error_signature": prop.error_signature,
+                                "existing_id": prev.finding_id,
+                                "server_status": status,
+                                "source": "remote_open_finding",
+                            }));
+                            continue;
+                        }
+                        PriorFindingState::Terminal(_) | PriorFindingState::ConflictRecoverable => {
+                            advance_epoch = true;
+                        }
+                        PriorFindingState::UnknownError(msg) => {
+                            // Fail safe: do NOT advance epoch or spam a duplicate when
+                            // server status cannot be verified.
+                            errors.push(json!({
+                                "error_signature": prop.error_signature,
+                                "stage": "prior_status_check",
+                                "error": msg,
+                            }));
+                            continue;
+                        }
+                    }
+                }
+
+                let (idempotency_key, recurrence_epoch) = if advance_epoch {
+                    let ledger = tixology_agentd::agent_doctor::AgentDoctorLedger::open(state_dir)
+                        .map_err(fleet_err)?;
+                    ledger.next_idempotency_key(&prop.error_signature, now)
+                } else {
+                    (prop.idempotency_key.clone(), 0)
+                };
+
+                // 1. Check remote open duplicates via POST /projects/{project}/tasks/duplicates
+                let dup_url = format!("{base}/projects/{project}/tasks/duplicates");
+                let dup_body = serde_json::to_vec(&json!({
+                    "proposed": {
+                        "title": prop.title,
+                        "document": {
+                            "error_signature": prop.error_signature,
+                            "error_signatures": [prop.error_signature],
+                            "description": prop.description,
+                        },
+                    },
+                    "limit": 10,
+                    "include_completed": false,
+                }))
+                .map_err(fleet_err)?;
+                let dup_nonce = format!("doc-dup-{}-{}", &prop.error_signature[..12], now);
+                let dup_auth = tixology_identity::sign(
+                    &doctor_key,
+                    &dup_url,
+                    "POST",
+                    &dup_body,
+                    now as i64,
+                    &dup_nonce,
+                )
+                .map_err(|_| (1, "failed to sign duplicates lookup".to_owned()))?;
+                let dup_resp = match agent
+                    .post(&dup_url)
+                    .header("Authorization", &dup_auth)
+                    .header("Content-Type", "application/json")
+                    .send(&dup_body[..])
+                {
+                    Ok(r) => r,
+                    Err(e) => {
+                        errors.push(json!({
+                            "error_signature": prop.error_signature,
+                            "stage": "duplicates",
+                            "error": e.to_string(),
+                        }));
+                        continue;
+                    }
+                };
+                let (dup_status, dup_val) = read_ureq_status_and_json(dup_resp);
+                if dup_status != 200 {
+                    errors.push(json!({
+                        "error_signature": prop.error_signature,
+                        "stage": "duplicates",
+                        "http_status": dup_status,
+                    }));
+                    continue;
+                }
+                let matched_id = dup_val["matches"].as_array().and_then(|arr| {
+                    arr.iter().find_map(|m| {
+                        let score = m["score"].as_u64().unwrap_or(0);
+                        let has_sig = m["reasons"].as_array().is_some_and(|rs| {
+                            rs.iter()
+                                .any(|r| r["kind"].as_str() == Some("error_signature"))
+                        });
+                        if has_sig || score >= 55 {
+                            m["id"].as_str().map(str::to_owned)
+                        } else {
+                            None
+                        }
+                    })
+                });
+                if let Some(existing_id) = matched_id {
+                    let mut ledger =
+                        tixology_agentd::agent_doctor::AgentDoctorLedger::open(state_dir)
+                            .map_err(fleet_err)?;
+                    ledger
+                        .record_filed_finding_with_evidence(
+                            &prop.error_signature,
+                            &idempotency_key,
+                            &existing_id,
+                            None,
+                            Some("open"),
+                            "dedup_existing",
+                            &prop.title,
+                            &prop.component,
+                            prop.reason.reason_code(),
+                            Some(&prop.evidence_note),
+                            now,
+                            cooldown_secs,
+                            recurrence_epoch,
+                        )
+                        .map_err(fleet_err)?;
+                    ledger
+                        .record_dedup_hit(&prop.error_signature, now)
+                        .map_err(fleet_err)?;
+                    deduplicated.push(json!({
+                        "error_signature": prop.error_signature,
+                        "existing_id": existing_id,
+                        "source": "remote_duplicates",
+                    }));
+                    continue;
+                }
+
+                // 2. V2-B2: Check real `GET /projects/{project}/proposals` for
+                // any pending proposal matching this signature or title.
+                match find_remote_pending_proposal(
+                    &agent,
+                    &base,
+                    project,
+                    &doctor_key,
+                    &prop.error_signature,
+                    &prop.title,
+                    now,
+                ) {
+                    Ok(Some((pending_pid, change_id))) => {
+                        let stored_finding_id = change_id.as_deref().unwrap_or("unknown");
+                        let mut ledger =
+                            tixology_agentd::agent_doctor::AgentDoctorLedger::open(state_dir)
+                                .map_err(fleet_err)?;
+                        ledger
+                            .record_filed_finding_with_evidence(
+                                &prop.error_signature,
+                                &idempotency_key,
+                                stored_finding_id,
+                                Some(&pending_pid),
+                                Some("pending"),
+                                "dedup_pending",
+                                &prop.title,
+                                &prop.component,
+                                prop.reason.reason_code(),
+                                Some(&prop.evidence_note),
+                                now,
+                                cooldown_secs,
+                                recurrence_epoch,
+                            )
+                            .map_err(fleet_err)?;
+                        ledger
+                            .record_dedup_hit(&prop.error_signature, now)
+                            .map_err(fleet_err)?;
+                        deduplicated.push(json!({
+                            "error_signature": prop.error_signature,
+                            "existing_proposal_id": pending_pid,
+                            "existing_id": change_id,
+                            "source": "remote_pending_proposal",
+                        }));
+                        continue;
+                    }
+                    Ok(None) => {}
+                    Err(msg) => {
+                        errors.push(json!({
+                            "error_signature": prop.error_signature,
+                            "stage": "proposals_list",
+                            "error": msg,
+                        }));
+                        continue;
+                    }
+                }
+
+                // 3. File SUGGEST proposal via POST /projects/{project}/tasks/add
+                let add_url = format!("{base}/projects/{project}/tasks/add");
+                let add_body = serde_json::to_vec(&json!({
+                    "title": prop.title,
+                    "description": prop.description,
+                    "kind": "bug",
+                    "parent": parent_task,
+                    "idempotency_key": idempotency_key,
+                }))
+                .map_err(fleet_err)?;
+                let add_nonce = format!("doc-add-{}-{}", &prop.error_signature[..12], now);
+                let add_auth = tixology_identity::sign(
+                    &doctor_key,
+                    &add_url,
+                    "POST",
+                    &add_body,
+                    now as i64,
+                    &add_nonce,
+                )
+                .map_err(|_| (1, "failed to sign finding proposal".to_owned()))?;
+                let add_resp = match agent
+                    .post(&add_url)
+                    .header("Authorization", &add_auth)
+                    .header("Content-Type", "application/json")
+                    .send(&add_body[..])
+                {
+                    Ok(r) => r,
+                    Err(e) => {
+                        errors.push(json!({
+                            "error_signature": prop.error_signature,
+                            "stage": "add",
+                            "error": e.to_string(),
+                        }));
+                        continue;
+                    }
+                };
+                let (add_status, add_val) = read_ureq_status_and_json(add_resp);
+                if add_status == 409 {
+                    let mut ledger =
+                        tixology_agentd::agent_doctor::AgentDoctorLedger::open(state_dir)
+                            .map_err(fleet_err)?;
+                    ledger
+                        .record_filed_finding_with_evidence(
+                            &prop.error_signature,
+                            &idempotency_key,
+                            "conflict-409",
+                            None,
+                            Some("conflict"),
+                            "dedup_conflict",
+                            &prop.title,
+                            &prop.component,
+                            prop.reason.reason_code(),
+                            Some(&prop.evidence_note),
+                            now,
+                            cooldown_secs,
+                            recurrence_epoch,
+                        )
+                        .map_err(fleet_err)?;
+                    ledger
+                        .record_dedup_hit(&prop.error_signature, now)
+                        .map_err(fleet_err)?;
+                    deduplicated.push(json!({
+                        "error_signature": prop.error_signature,
+                        "source": "http_409_conflict",
+                    }));
+                    continue;
+                }
+                if !matches!(add_status, 200 | 201) {
+                    errors.push(json!({
+                        "error_signature": prop.error_signature,
+                        "stage": "add",
+                        "http_status": add_status,
+                    }));
+                    continue;
+                }
+                let mode = add_val["mode"].as_str().unwrap_or("");
+                if mode != "suggest" {
+                    return Err((
+                        1,
+                        format!("Agent Doctor expected mode=suggest on /tasks/add, got '{mode}'"),
+                    ));
+                }
+                let finding_id = add_val["id"].as_str().unwrap_or("unknown").to_owned();
+                let proposal_id = add_val["proposal_id"].as_str().map(str::to_owned);
+                {
+                    let mut ledger =
+                        tixology_agentd::agent_doctor::AgentDoctorLedger::open(state_dir)
+                            .map_err(fleet_err)?;
+                    ledger
+                        .record_filed_finding_with_evidence(
+                            &prop.error_signature,
+                            &idempotency_key,
+                            &finding_id,
+                            proposal_id.as_deref(),
+                            Some("pending"),
+                            mode,
+                            &prop.title,
+                            &prop.component,
+                            prop.reason.reason_code(),
+                            Some(&prop.evidence_note),
+                            now,
+                            cooldown_secs,
+                            recurrence_epoch,
+                        )
+                        .map_err(fleet_err)?;
+                }
+                filed.push(json!({
+                    "finding_id": finding_id,
+                    "proposal_id": proposal_id,
+                    "mode": mode,
+                    "error_signature": prop.error_signature,
+                    "idempotency_key": idempotency_key,
+                }));
+            }
+
+            // V4-B4: Run safe pruning AFTER filing so a corrupt fleet ledger or
+            // git/prune error can never prevent harness bug proposals from filing.
+            let pruned = if policy_safe_prune && !*dry_run {
+                let mut ledger = tixology_agentd::agent_doctor::AgentDoctorLedger::open(state_dir)
+                    .map_err(fleet_err)?;
+                match maybe_safe_prune_worktrees(
+                    fleet_state_dir.as_deref(),
+                    repo_root.as_deref(),
+                    pool_root.as_deref(),
+                    min_orphan_age_secs,
+                    Some(&mut ledger),
+                    now,
+                ) {
+                    Ok(p) => p,
+                    Err((_code, msg)) => {
+                        errors.push(json!({
+                            "stage": "safe_prune",
+                            "error": tixology_agentd::agent_doctor::redact_text(&msg, 256),
+                        }));
+                        vec![]
+                    }
+                }
+            } else {
+                vec![]
+            };
+
+            let status = {
+                let ledger = tixology_agentd::agent_doctor::AgentDoctorLedger::open(state_dir)
+                    .map_err(fleet_err)?;
+                ledger.sanitized_status(now)
+            };
+            let out_json = json!({
+                "report": report_opt,
+                "filed": filed,
+                "deduplicated": deduplicated,
+                "skipped_dry_run": skipped_dry_run,
+                "skipped_policy": skipped_policy,
+                "errors": errors,
+                "pruned": pruned,
+                "backoff_suppressed": suppress_external_record,
+                "status": status,
+            });
+            print_json(&out_json)?;
+            // V2-S7: Return non-zero exit status when server filing failed.
+            if !out_json["errors"].as_array().is_some_and(Vec::is_empty) {
+                return Err((
+                    1,
+                    "one or more Agent Doctor filing requests failed".to_owned(),
+                ));
+            }
+            Ok(())
+        }
+        AgentDoctorCmd::Status { state_dir } => {
+            let now = fleet_now_secs();
+            let ledger = tixology_agentd::agent_doctor::AgentDoctorLedger::open(state_dir)
+                .map_err(fleet_err)?;
+            print_json(&ledger.sanitized_status(now))
+        }
+        AgentDoctorCmd::RenderTimer {
+            root,
+            manager,
+            interval_seconds,
+            agentd_bin,
+        } => {
+            let mgr = match manager.as_str() {
+                "launchd" => tixology_agentd::manager::Manager::Launchd,
+                "systemd" => tixology_agentd::manager::Manager::Systemd,
+                _ => return Err((2, "manager must be launchd or systemd".to_owned())),
+            };
+            // B2: Resolve `tix-agentd` executable instead of `checked_executable()` (which returned `tix`).
+            let exe = resolve_agentd_executable(agentd_bin.as_deref())?;
+            let rendered =
+                tixology_agentd::manager::render_doctor_timer(mgr, root, &exe, *interval_seconds)
+                    .map_err(fleet_err)?;
+            print!("{rendered}");
+            Ok(())
         }
     }
 }
