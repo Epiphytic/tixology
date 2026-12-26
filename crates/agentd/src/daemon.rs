@@ -319,7 +319,7 @@ pub async fn run(root: &Root) -> Result<()> {
                     let _ = command.respond.send(reply);
                     continue;
                 }
-                let read_only = matches!(&command.request, Request::Status | Request::RecoveryStatus | Request::LifecycleStatus { .. } | Request::CiListener { operation: crate::ci_listener::Operation::Status {}, .. });
+                let read_only = matches!(&command.request, Request::Status | Request::RecoveryStatus | Request::LifecycleStatus { .. } | Request::CiListener { operation: crate::ci_listener::Operation::Status {}, .. } | Request::FleetStatus);
                 let needs_activation = !paused && supervisor.is_none() && !matches!(&command.request, Request::RecoveryStatus);
                 let _gate = if !read_only || needs_activation {
                     match recovery_guard::write_gate(root) {
@@ -405,6 +405,44 @@ pub async fn run(root: &Root) -> Result<()> {
                             }
                             Err(error) => Err(error),
                         }
+                    }
+                    Request::FleetStatus => {
+                        let now = crate::lifecycle::now()? / 1000;
+                        let ledger = crate::fleet_orchestrator::FleetOrchestratorLedger::open(&root.path().join("fleet"))?;
+                        Ok(Reply::Fleet { fleet: ledger.sanitized_status(now) })
+                    }
+                    Request::FleetDrain { reason, timeout_secs } => {
+                        let now = crate::lifecycle::now()? / 1000;
+                        let mut ledger = crate::fleet_orchestrator::FleetOrchestratorLedger::open(&root.path().join("fleet"))?;
+                        ledger.request_drain(&reason, timeout_secs, now)?;
+                        Ok(Reply::Fleet { fleet: ledger.sanitized_status(now) })
+                    }
+                    Request::FleetResume => {
+                        let now = crate::lifecycle::now()? / 1000;
+                        let mut ledger = crate::fleet_orchestrator::FleetOrchestratorLedger::open(&root.path().join("fleet"))?;
+                        ledger.resume(now)?;
+                        Ok(Reply::Fleet { fleet: ledger.sanitized_status(now) })
+                    }
+                    Request::FleetReconcile {
+                        snapshot,
+                        fallback_presets,
+                        max_recovery_attempts,
+                    } => {
+                        let now = crate::lifecycle::now()? / 1000;
+                        let mut ledger = crate::fleet_orchestrator::FleetOrchestratorLedger::open(&root.path().join("fleet"))?;
+                        let outcome = ledger.reconcile_against_signed_state(
+                            &snapshot,
+                            &fallback_presets,
+                            max_recovery_attempts,
+                            now,
+                        )?;
+                        let status = ledger.sanitized_status(now);
+                        Ok(Reply::Fleet {
+                            fleet: serde_json::json!({
+                                "outcome": outcome,
+                                "status": status,
+                            }),
+                        })
                     }
                     Request::Reload => match supervisor.prepare_reload(root).and_then(|desired| {
                         let next = supervisor.ci.configured(&desired.config, false)?;

@@ -1495,3 +1495,116 @@ tag_key_ref = "secret://roles/release-agent/tag-signing"
             .any(|d| d.code == "production_deploy_forbidden")
     );
 }
+
+#[test]
+fn fleet_orchestrator_listener_validates_bounds_signers_presets_and_endpoints() {
+    let valid_toml = r#"
+schema_version = 1
+
+[agents.presets.builder-default]
+harness = "codex"
+model = "configured-default"
+args = []
+
+[listeners.fleet_orchestrator]
+enabled = true
+placement = "local"
+signer_ref = "secret://roles/fleet-orchestrator"
+base_branch = "origin/main"
+builder_slots = 3
+slot_lease_seconds = 900
+poll_interval_seconds = 15
+drain_timeout_seconds = 300
+max_recovery_attempts = 3
+fallback_presets = ["builder-default"]
+broker_bind = "http://127.0.0.1:9911"
+github_repository = "epiphytic/tixology"
+enforce_github_rulesets = true
+release_notes_delegated_ci_approval = true
+"#;
+    let resolved = resolve_central_config(Some(valid_toml), None, &CliOverrides::default())
+        .expect("valid fleet_orchestrator config must pass");
+    let fo = resolved
+        .config
+        .listeners
+        .fleet_orchestrator
+        .expect("fleet_orchestrator present");
+    assert!(fo.enabled);
+    assert_eq!(fo.builder_slots, 3);
+    assert_eq!(fo.fallback_presets, vec!["builder-default"]);
+
+    // Duplicate signer ref with reviewer rejected.
+    let dup_signer = valid_toml.replace(
+        "secret://roles/fleet-orchestrator",
+        "secret://roles/reviewer",
+    );
+    let err = resolve_central_config(Some(&dup_signer), None, &CliOverrides::default())
+        .expect_err("duplicate signer must fail");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "duplicate_listener_signer_ref")
+    );
+
+    // Forbidden peer role signer prefix rejected.
+    let peer_signer = valid_toml.replace(
+        "secret://roles/fleet-orchestrator",
+        "secret://roles/detached-integrator",
+    );
+    let err = resolve_central_config(Some(&peer_signer), None, &CliOverrides::default())
+        .expect_err("peer signer prefix must fail");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "forbidden_listener_signer_ref")
+    );
+
+    // Unknown fallback preset rejected.
+    let bad_preset = valid_toml.replace("builder-default\"]", "missing-preset\"]");
+    let err = resolve_central_config(Some(&bad_preset), None, &CliOverrides::default())
+        .expect_err("unknown fallback preset must fail");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "unknown_fallback_preset")
+    );
+
+    // Duplicate fallback preset rejected.
+    let dup_preset = valid_toml.replace(
+        "fallback_presets = [\"builder-default\"]",
+        "fallback_presets = [\"builder-default\", \"builder-default\"]",
+    );
+    let err = resolve_central_config(Some(&dup_preset), None, &CliOverrides::default())
+        .expect_err("duplicate fallback preset must fail");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "duplicate_fallback_preset")
+    );
+
+    // Invalid bounds rejected.
+    for (needle, repl, expected_code) in [
+        ("builder_slots = 3", "builder_slots = 0", "invalid_builder_slots"),
+        ("slot_lease_seconds = 900", "slot_lease_seconds = 30", "invalid_slot_lease_seconds"),
+        ("poll_interval_seconds = 15", "poll_interval_seconds = 0", "invalid_poll_interval_seconds"),
+        ("drain_timeout_seconds = 300", "drain_timeout_seconds = 5", "invalid_drain_timeout_seconds"),
+        ("max_recovery_attempts = 3", "max_recovery_attempts = 0", "invalid_max_recovery_attempts"),
+        ("broker_bind = \"http://127.0.0.1:9911\"", "broker_bind = \"http://evil.example/rpc\"", "invalid_broker_endpoint"),
+        ("github_repository = \"epiphytic/tixology\"", "github_repository = \"not-a-repo\"", "invalid_release_repository"),
+    ] {
+        let bad = valid_toml.replace(needle, repl);
+        let err = resolve_central_config(Some(&bad), None, &CliOverrides::default())
+            .expect_err("invalid field must fail");
+        assert!(
+            err.diagnostics.iter().any(|d| d.code == expected_code),
+            "expected {expected_code} for {repl}, got {:?}",
+            err.diagnostics
+        );
+    }
+
+    // Checked-in .tixology/config.toml parses and validates cleanly.
+    let repo_cfg = include_str!("../../../.tixology/config.toml");
+    let checked = resolve_central_config(Some(repo_cfg), None, &CliOverrides::default())
+        .expect(".tixology/config.toml must remain valid");
+    assert!(checked.config.listeners.fleet_orchestrator.is_some());
+}

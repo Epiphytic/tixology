@@ -420,6 +420,358 @@ pub fn validate_release_agent_grants_canonical(
     Ok(())
 }
 
+fn validate_canonical_grant_branch_and_actions<'a>(
+    branch: &str,
+    actions: &[&'a str],
+) -> std::result::Result<std::collections::BTreeSet<&'a str>, (&'static str, String)> {
+    let branch_lower = branch.to_ascii_lowercase();
+    if !branch.starts_with('/')
+        || !branch.ends_with('/')
+        || branch.contains("..")
+        || branch.contains("//")
+        || branch.contains('*')
+        || branch_lower.contains("%2e")
+        || branch.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(("invalid_grants", "invalid grant branch path".into()));
+    }
+    if actions.is_empty() {
+        return Err(("invalid_grants", "grant actions must not be empty".into()));
+    }
+    let mut set = std::collections::BTreeSet::new();
+    for action in actions {
+        if action.is_empty() || action.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err(("invalid_grants", "invalid grant action".into()));
+        }
+        set.insert(*action);
+    }
+    Ok(set)
+}
+
+/// Canonical AAF-01 Section 3.6 Fleet Orchestrator grant ceiling validation.
+///
+/// Enforces:
+/// - 1..=64 grants with safe absolute slash-bounded branch paths
+/// - `task`: scoped under `/task/`, allowed actions ONLY `read`, `write`, `claim`
+///   (never `approve`, `secrets_manage`, `append`, or `suggest`).
+///   Requires coverage of `read`, `write`, and `claim`, and delegable `read`
+///   and `claim` on `/task/` so the orchestrator can issue child enrollment grants.
+/// - `spec`: scoped to `/spec/repository/`, strictly `read` only (delegable allowed)
+/// - `history`: scoped to `/history/repository/`, strictly `read` only (delegable allowed)
+pub fn validate_fleet_orchestrator_grants_canonical(
+    grants: &[(&str, &str, &[&str], bool)],
+) -> std::result::Result<(), (&'static str, String)> {
+    const SPEC_REPO_PREFIX: &str = "/spec/repository/";
+    const HISTORY_REPO_PREFIX: &str = "/history/repository/";
+
+    if grants.is_empty() || grants.len() > 64 {
+        return Err((
+            "invalid_grants",
+            "fleet-orchestrator grants must contain 1..=64 entries".into(),
+        ));
+    }
+    let mut saw_task_read = false;
+    let mut saw_task_write = false;
+    let mut saw_task_claim = false;
+    let mut saw_delegable_task_read = false;
+    let mut saw_delegable_task_claim = false;
+
+    for (tree, branch, actions, delegable) in grants {
+        let set = validate_canonical_grant_branch_and_actions(branch, actions)?;
+        match *tree {
+            "task" => {
+                if !branch.starts_with("/task/") {
+                    return Err((
+                        "invalid_grants",
+                        "task grant branch must be scoped under /task/".into(),
+                    ));
+                }
+                for action in &set {
+                    if !matches!(*action, "read" | "write" | "claim") {
+                        return Err((
+                            "forbidden_grant",
+                            format!("forbidden task action for fleet-orchestrator: {action}"),
+                        ));
+                    }
+                }
+                if set.contains("read") {
+                    saw_task_read = true;
+                    if *delegable && *branch == "/task/" {
+                        saw_delegable_task_read = true;
+                    }
+                }
+                if set.contains("write") {
+                    saw_task_write = true;
+                }
+                if set.contains("claim") {
+                    saw_task_claim = true;
+                    if *delegable && *branch == "/task/" {
+                        saw_delegable_task_claim = true;
+                    }
+                }
+            }
+            "spec" => {
+                if !branch.starts_with(SPEC_REPO_PREFIX) {
+                    return Err((
+                        "forbidden_grant",
+                        "spec grant branch must be scoped to /spec/repository/".into(),
+                    ));
+                }
+                for action in &set {
+                    if *action != "read" {
+                        return Err((
+                            "forbidden_grant",
+                            format!("forbidden spec action for fleet-orchestrator: {action}"),
+                        ));
+                    }
+                }
+            }
+            "history" => {
+                if !branch.starts_with(HISTORY_REPO_PREFIX) {
+                    return Err((
+                        "forbidden_grant",
+                        "history grant branch must be scoped to /history/repository/".into(),
+                    ));
+                }
+                for action in &set {
+                    if *action != "read" {
+                        return Err((
+                            "forbidden_history_grant",
+                            format!("forbidden history action for fleet-orchestrator: {action}"),
+                        ));
+                    }
+                }
+            }
+            _ => {
+                return Err((
+                    "invalid_grants",
+                    "unknown grant tree; expected task, spec, or history".into(),
+                ));
+            }
+        }
+    }
+
+    if !saw_task_read || !saw_task_write || !saw_task_claim {
+        return Err((
+            "invalid_grants",
+            "fleet-orchestrator requires task read, write, and claim grants".into(),
+        ));
+    }
+    if !saw_delegable_task_read || !saw_delegable_task_claim {
+        return Err((
+            "invalid_grants",
+            "fleet-orchestrator requires delegable read and claim grants on /task/".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Canonical AAF-01 Section 3.1 Builder slot grant ceiling validation.
+///
+/// Enforces:
+/// - 1..=64 non-delegable (`delegable == false`) grants with safe absolute slash-bounded paths
+/// - `task`: scoped to `/task/<phase>/` (rejects bare `/task/`), strictly `read` and `claim` only
+/// - `spec`: scoped to `/spec/repository/`, strictly `read` only
+/// - `history`: scoped to `/history/repository/`, strictly `read` only
+/// - At least one `/task/<phase>/` grant carrying both `read` and `claim`
+pub fn validate_builder_slot_grants_canonical(
+    grants: &[(&str, &str, &[&str], bool)],
+) -> std::result::Result<(), (&'static str, String)> {
+    const SPEC_REPO_PREFIX: &str = "/spec/repository/";
+    const HISTORY_REPO_PREFIX: &str = "/history/repository/";
+
+    if grants.is_empty() || grants.len() > 64 {
+        return Err((
+            "invalid_grants",
+            "builder-slot grants must contain 1..=64 entries".into(),
+        ));
+    }
+    let mut saw_task_claim = false;
+    for (tree, branch, actions, delegable) in grants {
+        if *delegable {
+            return Err((
+                "forbidden_grant",
+                "builder-slot grants must be non-delegable".into(),
+            ));
+        }
+        let set = validate_canonical_grant_branch_and_actions(branch, actions)?;
+        match *tree {
+            "task" => {
+                let Some(rest) = branch.strip_prefix("/task/") else {
+                    return Err((
+                        "invalid_grants",
+                        "builder-slot task grant must be scoped to /task/<phase>/".into(),
+                    ));
+                };
+                let phase_path = rest.trim_end_matches('/');
+                if phase_path.is_empty()
+                    || phase_path
+                        .split('/')
+                        .any(|seg| seg.is_empty() || seg == "." || seg == "..")
+                {
+                    return Err((
+                        "invalid_grants",
+                        "builder-slot task grant must be scoped to /task/<phase>/ (not bare /task/)"
+                            .into(),
+                    ));
+                }
+                for action in &set {
+                    if !matches!(*action, "read" | "claim") {
+                        return Err((
+                            "forbidden_grant",
+                            format!("forbidden task action for builder-slot: {action}"),
+                        ));
+                    }
+                }
+                if set.contains("read") && set.contains("claim") {
+                    saw_task_claim = true;
+                }
+            }
+            "spec" => {
+                if !branch.starts_with(SPEC_REPO_PREFIX) {
+                    return Err((
+                        "forbidden_grant",
+                        "spec grant branch must be scoped to /spec/repository/".into(),
+                    ));
+                }
+                for action in &set {
+                    if *action != "read" {
+                        return Err((
+                            "forbidden_grant",
+                            format!("forbidden spec action for builder-slot: {action}"),
+                        ));
+                    }
+                }
+            }
+            "history" => {
+                if !branch.starts_with(HISTORY_REPO_PREFIX) {
+                    return Err((
+                        "forbidden_grant",
+                        "history grant branch must be scoped to /history/repository/".into(),
+                    ));
+                }
+                for action in &set {
+                    if *action != "read" {
+                        return Err((
+                            "forbidden_history_grant",
+                            format!("forbidden history action for builder-slot: {action}"),
+                        ));
+                    }
+                }
+            }
+            _ => {
+                return Err((
+                    "invalid_grants",
+                    "unknown grant tree; expected task, spec, or history".into(),
+                ));
+            }
+        }
+    }
+    if !saw_task_claim {
+        return Err((
+            "invalid_grants",
+            "builder-slot requires at least one /task/<phase>/ read+claim grant".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_canonical_bip340_hex_pubkey(
+    label: &str,
+    value: &str,
+) -> std::result::Result<(), (&'static str, String)> {
+    if value.len() != 64
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err((
+            "invalid_pubkey",
+            format!("{label} must be a canonical 64-char lowercase hex BIP-340 pubkey"),
+        ));
+    }
+    let mut bytes = [0u8; 32];
+    hex::decode_to_slice(value, &mut bytes).map_err(|_| {
+        (
+            "invalid_pubkey",
+            format!("{label} is not valid hex"),
+        )
+    })?;
+    VerifyingKey::from_bytes(&bytes).map_err(|_| {
+        (
+            "invalid_pubkey",
+            format!("{label} is not a valid BIP-340 secp256k1 verifying key"),
+        )
+    })?;
+    Ok(())
+}
+
+/// Canonical AAF-05 Fleet signer separation check across orchestrator, builder
+/// slots, and peer fleet roles.
+///
+/// Validates that every pubkey is a canonical 64-char lowercase hex BIP-340
+/// secp256k1 verifying key, that required peer roles (`reviewer`,
+/// `review_fixer`, `detached_integrator`, `release_agent`) are present, and
+/// that all keys are pairwise disjoint.
+pub fn validate_fleet_signer_separation_canonical(
+    orchestrator_pubkey: &str,
+    builder_slot_pubkeys: &[(&str, &str)],
+    peer_role_pubkeys: &[(&str, &str)],
+) -> std::result::Result<(), (&'static str, String)> {
+    const REQUIRED_PEERS: [&str; 4] = [
+        "reviewer",
+        "review_fixer",
+        "detached_integrator",
+        "release_agent",
+    ];
+    validate_canonical_bip340_hex_pubkey("fleet_orchestrator", orchestrator_pubkey)?;
+    let mut seen_keys = std::collections::BTreeSet::new();
+    seen_keys.insert(orchestrator_pubkey);
+
+    let mut seen_slots = std::collections::BTreeSet::new();
+    for (slot, pk) in builder_slot_pubkeys {
+        if slot.is_empty() || !seen_slots.insert(*slot) {
+            return Err((
+                "invalid_slot",
+                format!("empty or duplicate builder slot name '{slot}'"),
+            ));
+        }
+        validate_canonical_bip340_hex_pubkey(slot, pk)?;
+        if !seen_keys.insert(*pk) {
+            return Err((
+                "signer_collision",
+                format!("builder slot '{slot}' reuses a fleet signer key"),
+            ));
+        }
+    }
+
+    let mut seen_roles = std::collections::BTreeSet::new();
+    for (role, pk) in peer_role_pubkeys {
+        if role.is_empty() || !seen_roles.insert(*role) {
+            return Err((
+                "invalid_role",
+                format!("empty or duplicate peer role name '{role}'"),
+            ));
+        }
+        validate_canonical_bip340_hex_pubkey(role, pk)?;
+        if !seen_keys.insert(*pk) {
+            return Err((
+                "signer_collision",
+                format!("peer role '{role}' reuses a fleet signer key"),
+            ));
+        }
+    }
+    for required in REQUIRED_PEERS {
+        if !seen_roles.contains(required) {
+            return Err((
+                "missing_peer_role",
+                format!("missing required fleet peer role '{required}'"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 const KIND: u32 = 27_235;
 const CLOCK_WINDOW: i64 = 60;
 const MAX_HEADER_BYTES: usize = 8_192;
@@ -1297,5 +1649,121 @@ mod detached_integrator_identity_tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn fleet_orchestrator_and_builder_slot_grant_ceilings_and_signer_separation() {
+        let valid_orch = [
+            ("task", "/task/", &["read", "claim"][..], true),
+            ("task", "/task/", &["write"][..], false),
+            ("spec", "/spec/repository/", &["read"][..], true),
+            ("history", "/history/repository/", &["read"][..], true),
+        ];
+        assert!(validate_fleet_orchestrator_grants_canonical(&valid_orch).is_ok());
+
+        for forbidden in [
+            vec![("task", "/task/", &["read", "claim", "write"][..], false)],
+            vec![("task", "/task/", &["read", "write"][..], true)],
+            vec![("task", "/task/", &["read", "claim"][..], true)],
+            vec![("task", "/task/", &["read", "claim", "write", "approve"][..], true)],
+            vec![("task", "/task/", &["read", "claim", "write", "secrets_manage"][..], true)],
+            vec![("task", "/task/", &["read", "claim", "write", "append"][..], true)],
+            vec![("task", "/task/", &["read", "claim", "write", "suggest"][..], true)],
+            vec![
+                ("task", "/task/", &["read", "claim", "write"][..], true),
+                ("spec", "/spec/repository/", &["read", "write"][..], false),
+            ],
+            vec![
+                ("task", "/task/", &["read", "claim", "write"][..], true),
+                ("history", "/history/repository/", &["read", "append"][..], false),
+            ],
+            vec![("task", "/task/../spec/", &["read", "claim", "write"][..], true)],
+            vec![("unknown", "/task/", &["read", "claim", "write"][..], true)],
+        ] {
+            assert!(
+                validate_fleet_orchestrator_grants_canonical(&forbidden).is_err(),
+                "expected orchestrator rejection for {forbidden:?}"
+            );
+        }
+
+        let valid_builder = [
+            ("task", "/task/delivery/", &["read", "claim"][..], false),
+            ("spec", "/spec/repository/", &["read"][..], false),
+            ("history", "/history/repository/", &["read"][..], false),
+        ];
+        assert!(validate_builder_slot_grants_canonical(&valid_builder).is_ok());
+
+        for forbidden in [
+            vec![("task", "/task/", &["read", "claim"][..], false)],
+            vec![("task", "/task/delivery/", &["read", "claim"][..], true)],
+            vec![("task", "/task/delivery/", &["read", "claim", "write"][..], false)],
+            vec![("task", "/task/delivery/", &["read", "claim", "approve"][..], false)],
+            vec![("task", "/task/delivery/", &["read", "claim", "suggest"][..], false)],
+            vec![("task", "/task/delivery/", &["read", "claim", "append"][..], false)],
+            vec![("task", "/task/delivery/", &["read", "claim", "secrets_manage"][..], false)],
+            vec![("task", "/task/delivery/", &["read"][..], false)],
+            vec![
+                ("task", "/task/delivery/", &["read", "claim"][..], false),
+                ("spec", "/spec/repository/", &["read"][..], true),
+            ],
+            vec![
+                ("task", "/task/delivery/", &["read", "claim"][..], false),
+                ("spec", "/spec/repository/", &["read", "suggest"][..], false),
+            ],
+            vec![
+                ("task", "/task/delivery/", &["read", "claim"][..], false),
+                ("history", "/history/repository/", &["read", "append"][..], false),
+            ],
+        ] {
+            assert!(
+                validate_builder_slot_grants_canonical(&forbidden).is_err(),
+                "expected builder rejection for {forbidden:?}"
+            );
+        }
+
+        let orch = public_key(&format!("{:064x}", 10u8)).unwrap();
+        let s1 = public_key(&format!("{:064x}", 11u8)).unwrap();
+        let s2 = public_key(&format!("{:064x}", 12u8)).unwrap();
+        let rev = public_key(&format!("{:064x}", 13u8)).unwrap();
+        let fix = public_key(&format!("{:064x}", 14u8)).unwrap();
+        let int = public_key(&format!("{:064x}", 15u8)).unwrap();
+        let rel = public_key(&format!("{:064x}", 16u8)).unwrap();
+        let doc = public_key(&format!("{:064x}", 17u8)).unwrap();
+        let slots = [("slot-1", s1.as_str()), ("slot-2", s2.as_str())];
+        let peers = [
+            ("reviewer", rev.as_str()),
+            ("review_fixer", fix.as_str()),
+            ("detached_integrator", int.as_str()),
+            ("release_agent", rel.as_str()),
+            ("agent_doctor", doc.as_str()),
+        ];
+        assert!(validate_fleet_signer_separation_canonical(&orch, &slots, &peers).is_ok());
+        assert!(validate_fleet_signer_separation_canonical(&orch, &slots, &peers[..4]).is_ok());
+        // Missing required peer role.
+        assert!(validate_fleet_signer_separation_canonical(&orch, &slots, &peers[..3]).is_err());
+        // Orchestrator collides with slot.
+        assert!(validate_fleet_signer_separation_canonical(&s1, &slots, &peers).is_err());
+        // Duplicate between slots.
+        assert!(
+            validate_fleet_signer_separation_canonical(
+                &orch,
+                &[("slot-1", s1.as_str()), ("slot-2", s1.as_str())],
+                &peers
+            )
+            .is_err()
+        );
+        // Uppercase key rejected.
+        assert!(
+            validate_fleet_signer_separation_canonical(&orch.to_ascii_uppercase(), &slots, &peers)
+                .is_err()
+        );
+        // Peer collides with slot.
+        let bad_peers = [
+            ("reviewer", s2.as_str()),
+            ("review_fixer", fix.as_str()),
+            ("detached_integrator", int.as_str()),
+            ("release_agent", rel.as_str()),
+        ];
+        assert!(validate_fleet_signer_separation_canonical(&orch, &slots, &bad_peers).is_err());
     }
 }

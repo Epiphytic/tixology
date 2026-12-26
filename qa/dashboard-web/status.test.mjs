@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseFragmentIntent, statusBoard } from "../../crates/dashboard-web/browser/status.mjs";
+import { parseFragmentIntent, renderFleetStatus, statusBoard } from "../../crates/dashboard-web/browser/status.mjs";
 
 class FakeClassList {
     #set = new Set();
@@ -362,4 +362,35 @@ test("unknown dwell/age labels are always rendered and phase truncation is surfa
     assert.ok(root.allText().includes("subset"), `phase view must surface truncation: ${root.allText()}`);
     assert.equal(focusedNode?.tagName, "H2", "phase navigation must focus destination heading");
     board.close();
+});
+
+test("renderFleetStatus uses textContent only, surfaces drain banner, and wires task links", () => {
+    installDom();
+    const opened = [];
+    const node = renderFleetStatus(
+        {
+            reconcile_epoch: 4,
+            drain: { state: "draining", reason: "<img src=x onerror=alert(1)>" },
+            queue_metrics: { ready: 2, claimed: 1, requeued_review_fix: 1, awaiting_review: 0, accepted: 1, pending_revocations: 1 },
+            slots: [
+                { slot_id: "slot-1", role: "builder", state: "active", task_id: "t-42", heartbeat_age_label: "12s" },
+            ],
+            fallback_events: [
+                { kind: "switch_fallback_preset", detail: "switched to builder-alt" },
+            ],
+        },
+        { openTask: id => opened.push(id) },
+    );
+    const text = node.allText();
+    assert.ok(text.includes("Fleet Orchestrator"));
+    assert.ok(text.includes("Drain: draining"));
+    assert.ok(text.includes("slot-1"));
+    assert.ok(text.includes("HB 12s"));
+    assert.ok(text.includes("switch_fallback_preset"));
+    const taskBtn = node.findAll(n => n.tagName === "BUTTON" && n.className.includes("status-task-link"))[0];
+    taskBtn.dispatch("click");
+    assert.deepEqual(opened, ["t-42"]);
+
+    const empty = renderFleetStatus(null);
+    assert.ok(empty.allText().includes("No fleet telemetry."));
 });

@@ -891,3 +891,50 @@ tx:isolatedReleaseAgent a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/python_migration_inventory.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/autonomous_agent_fleet_architecture.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .
+
+tx:fleetOrchestratorDaemon a tx:Capability ;
+    rdfs:label "Unified autonomous Fleet Orchestrator daemon, slot lifecycle controller, push/PR broker, split CI issuer, delegated CI plan approval, and sanitized fleet telemetry (AAF-05)" ;
+    rdfs:comment "Implement AAF-05 across identity, config-core, domain (migration 0167_delegated_ci_plan_approvers.sql), agent-supervisor, agentd, ci-ops, pool-ops, cli, dashboard-web, and live-server boundary QA with zero Cargo.toml/Cargo.lock edits. Add canonical AAF-01 Section 3.6/3.1 grant-ceiling validators (validate_fleet_orchestrator_grants_canonical requiring delegable /task/ read+claim plus write, spec/history read only; validate_builder_slot_grants_canonical enforcing non-delegable /task/<phase>/ read+claim only) and pairwise BIP-340 signer separation (validate_fleet_signer_separation_canonical). Add optional [listeners.fleet_orchestrator] central config (enabled = true in .tixology/config.toml) and Draft 2020-12 schema parity enforcing disjoint signer_ref, bounds, fallback_presets, broker_bind, and github_repository. Add scoped delegated CI plan approval (POST /ci/plans/delegations, POST /ci/plans/delegations/revoke, GET /ci/plans/delegations) restricting non-operator approvers strictly to Check::PrReview plans without execution profiles on the delegated repository. Split CI review issuer custody via AssignmentIssuer, sign_ci_assignment_issuer_only, sign_ci_assignment_listener_only, and remote_issuer XOR checks on PluginReviewDriverHost plus --issuer-endpoint / HttpRemoteAssignmentIssuer on tix ci review tick. Add pure-Rust deterministic routing, fallback, drain, and telemetry sanitization in crates/agent-supervisor/src/fleet.rs. Extend crates/agentd with FleetOrchestratorLedger (persistent 0700/0600 ledger, idempotent reconcile_against_signed_state, graceful drain/resume, revocation handoff ingestion, fallback tracking, WorktreeHygieneController resets to base_branch with macOS symlink ancestor normalization), authenticated push_pr_broker (NIP-98 push/PR RPCs forbidding main/tags/merges, LocalBareGitBackend, split CI issuer endpoints, GitHub ruleset verifier), and daemon protocol/CLI commands (FleetStatus, FleetDrain, FleetResume, FleetReconcile). Add crates/pool-ops/src/fleet_orchestrator.rs and CLI tix pool fleet subcommands (resolve, verify-grants, route, status, drain, resume, reconcile, revoke-handoff, tick, broker, verify-rulesets). Export strictly allowlisted, secret-scrubbed project_fleet_status in dashboard-web status WASM and renderFleetStatus (textContent-only) in browser/status.mjs." ;
+    tx:partOf tx:autonomousAgentFleetArchitecture ;
+    rdfs:seeAlso tx:unifiedReviewListener,
+        tx:reviewFixAgentListener,
+        tx:detachedReviewIntegratorAgent,
+        tx:isolatedReleaseAgent,
+        tx:centralConfigurationSchema,
+        tx:portableDashboardBrowserClient,
+        tx:cli ;
+    tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/validate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/schema_contract.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/central-config/v1/schema.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/.tixology/config.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/migrations/0167_delegated_ci_plan_approvers.sql>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/review.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/ci_ops_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/src/fleet.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/fleet_orchestrator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/push_pr_broker.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/protocol.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/daemon_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/fleet_orchestrator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/pool_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/client-worker.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/browser/status.mjs> ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/tests/config_validation.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/review_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/tests/fleet_orchestrator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/tests/fleet_orchestrator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/fleet_orchestrator_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/dashboard-web/status.test.mjs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/fleet_orchestrator_boundary.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/autonomous_agent_fleet_architecture.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/repository_ontology.rs> .

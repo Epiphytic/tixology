@@ -12,7 +12,7 @@ use tixology_identity::evidence::checks::{Check, Devcontainer};
 use crate::{
     Failure, Operation, Reply, Value,
     actions::canonical_json,
-    authority::{READ, WRITE},
+    authority::{READ, WRITE, validate_principal},
     forest::{not_found, tree},
     json,
 };
@@ -140,11 +140,117 @@ fn page(route: &str, default: i64, maximum: i64) -> Result<(i64, i64), Failure> 
     ))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CiPlanDelegationGrant {
+    principal: String,
+    repository: String,
+    allowed_check_kind: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CiPlanDelegationRevoke {
+    principal: String,
+}
+
 impl Operation<'_> {
-    pub(super) fn approve_ci_plan(&self) -> Result<Value, Failure> {
+    pub(super) fn grant_ci_plan_delegation(&self) -> Result<Value, Failure> {
         if self.req.principal != self.req.operator {
             return Err(Failure::forbidden());
         }
+        let input: CiPlanDelegationGrant = self.parse()?;
+        validate_principal(&input.principal)?;
+        if input.principal == self.req.operator
+            || !identifier(&input.repository)
+            || input.allowed_check_kind != "pr_review"
+        {
+            return Err(Failure::bad_request("invalid CI plan delegation"));
+        }
+        self.consume_event()?;
+        let repo = input.repository.to_ascii_lowercase();
+        self.query(
+            "INSERT INTO ticket_ci_plan_delegations(principal,repository,allowed_check_kind,granted_by,granted_at,revoked_at)
+             VALUES (?1,?2,?3,?4,?5,NULL)
+             ON CONFLICT(principal) DO UPDATE SET
+                 repository=excluded.repository,
+                 allowed_check_kind=excluded.allowed_check_kind,
+                 granted_by=excluded.granted_by,
+                 granted_at=excluded.granted_at,
+                 revoked_at=NULL",
+            &[
+                json!(input.principal),
+                json!(repo),
+                json!(input.allowed_check_kind),
+                json!(self.req.principal),
+                json!(self.req.now),
+            ],
+        )?;
+        Ok(json!({
+            "principal": input.principal,
+            "repository": repo,
+            "allowed_check_kind": input.allowed_check_kind,
+            "granted_at": self.req.now,
+        }))
+    }
+
+    pub(super) fn revoke_ci_plan_delegation(&self) -> Result<Value, Failure> {
+        if self.req.principal != self.req.operator {
+            return Err(Failure::forbidden());
+        }
+        let input: CiPlanDelegationRevoke = self.parse()?;
+        validate_principal(&input.principal)?;
+        self.consume_event()?;
+        self.query(
+            "UPDATE ticket_ci_plan_delegations SET revoked_at=?2 WHERE principal=?1 AND revoked_at IS NULL",
+            &[json!(input.principal), json!(self.req.now)],
+        )?;
+        Ok(json!({
+            "principal": input.principal,
+            "revoked_at": self.req.now,
+        }))
+    }
+
+    pub(super) fn list_ci_plan_delegations(&self) -> Result<Value, Failure> {
+        let rows = if self.req.principal == self.req.operator {
+            self.query(
+                "SELECT principal,repository,allowed_check_kind,granted_by,granted_at
+                 FROM ticket_ci_plan_delegations WHERE revoked_at IS NULL ORDER BY principal",
+                &[],
+            )?
+        } else {
+            self.query(
+                "SELECT principal,repository,allowed_check_kind,granted_by,granted_at
+                 FROM ticket_ci_plan_delegations WHERE principal=?1 AND revoked_at IS NULL",
+                &[json!(self.req.principal)],
+            )?
+        };
+        Ok(json!({ "delegations": rows }))
+    }
+
+    pub(super) fn approve_ci_plan(&self) -> Result<Value, Failure> {
+        let is_operator = self.req.principal == self.req.operator;
+        let delegation = if is_operator {
+            None
+        } else {
+            let row = self
+                .query(
+                    "SELECT repository,allowed_check_kind FROM ticket_ci_plan_delegations
+                     WHERE principal=?1 AND revoked_at IS NULL",
+                    &[json!(self.req.principal)],
+                )?
+                .pop()
+                .ok_or_else(Failure::forbidden)?;
+            let repo = row["repository"]
+                .as_str()
+                .ok_or_else(Failure::internal)?
+                .to_owned();
+            let kind = row["allowed_check_kind"]
+                .as_str()
+                .ok_or_else(Failure::internal)?
+                .to_owned();
+            Some((repo, kind))
+        };
         let plan: Plan = self.parse()?;
         if !identifier(&plan.repository)
             || !hex(&plan.head, 40)
@@ -177,6 +283,19 @@ impl Operation<'_> {
             return Err(Failure::bad_request(
                 "profiled CI plans must include at least one required check",
             ));
+        }
+        if let Some((delegated_repo, allowed_check_kind)) = delegation {
+            if !plan.repository.eq_ignore_ascii_case(&delegated_repo)
+                || plan.execution.is_some()
+                || allowed_check_kind != "pr_review"
+                || plan.checks.is_empty()
+                || !plan
+                    .checks
+                    .iter()
+                    .all(|check| matches!(check, Check::PrReview { .. }))
+            {
+                return Err(Failure::forbidden());
+            }
         }
         let plan = serde_json::to_value(plan).map_err(|_| Failure::internal())?;
         let plan = canonical_json(&plan)?;

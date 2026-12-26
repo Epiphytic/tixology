@@ -742,6 +742,7 @@ fn review_listener_happy_path_swap_deterministic_signing_and_replay() {
         redaction_literals: vec![b"TOP_SECRET_CANARY_999".to_vec()],
         timeout: Duration::from_secs(5),
         issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
         listener_secret_hex: reviewer_secret(),
         fixed_timestamps: Some(fixed_ts),
     })
@@ -800,6 +801,7 @@ fn review_listener_happy_path_swap_deterministic_signing_and_replay() {
         redaction_literals: vec![b"TOP_SECRET_CANARY_999".to_vec()],
         timeout: Duration::from_secs(5),
         issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
         listener_secret_hex: reviewer_secret(),
         fixed_timestamps: Some(fixed_ts),
     })
@@ -883,6 +885,7 @@ fn review_listener_happy_path_swap_deterministic_signing_and_replay() {
         redaction_literals: Vec::new(),
         timeout: Duration::from_secs(5),
         issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
         listener_secret_hex: reviewer_secret(),
         fixed_timestamps: Some(fixed_ts),
     })
@@ -972,6 +975,7 @@ fn review_listener_happy_path_swap_deterministic_signing_and_replay() {
         redaction_literals: Vec::new(),
         timeout: Duration::from_secs(5),
         issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
         listener_secret_hex: reviewer_secret(),
         fixed_timestamps: Some(fixed_ts),
     })
@@ -1032,6 +1036,7 @@ fn review_listener_happy_path_swap_deterministic_signing_and_replay() {
         redaction_literals: Vec::new(),
         timeout: Duration::from_secs(5),
         issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
         listener_secret_hex: reviewer_secret(),
         fixed_timestamps: Some(fixed_ts),
     })
@@ -1136,6 +1141,7 @@ fn review_listener_refuses_invalid_config_output_and_kills_timed_out_process_gro
         redaction_literals: Vec::new(),
         timeout: Duration::from_secs(5),
         issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
         listener_secret_hex: reviewer_secret(),
         fixed_timestamps: None,
     })
@@ -1184,6 +1190,7 @@ fn review_listener_refuses_invalid_config_output_and_kills_timed_out_process_gro
         redaction_literals: Vec::new(),
         timeout: Duration::from_secs(5),
         issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
         listener_secret_hex: reviewer_secret(),
         fixed_timestamps: None,
     })
@@ -1265,6 +1272,7 @@ fn review_listener_refuses_invalid_config_output_and_kills_timed_out_process_gro
             redaction_literals: vec![b"LEAKED_SECRET_42".to_vec()],
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: None,
         })
@@ -1316,6 +1324,7 @@ fn review_listener_refuses_invalid_config_output_and_kills_timed_out_process_gro
         redaction_literals: Vec::new(),
         timeout: Duration::from_millis(300),
         issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
         listener_secret_hex: reviewer_secret(),
         fixed_timestamps: None,
     })
@@ -1500,6 +1509,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -1581,6 +1591,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -1638,6 +1649,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -1703,6 +1715,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -1755,6 +1768,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -1821,6 +1835,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -1859,6 +1874,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -1900,6 +1916,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -1964,6 +1981,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2042,6 +2060,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: lits,
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2104,6 +2123,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2194,6 +2214,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2247,6 +2268,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2307,6 +2329,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2362,6 +2385,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2412,6 +2436,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2539,6 +2564,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2630,6 +2656,7 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
             redaction_literals: Vec::new(),
             timeout: Duration::from_secs(5),
             issuer_secret_hex: issuer_secret(),
+        remote_issuer: None,
             listener_secret_hex: reviewer_secret(),
             fixed_timestamps: Some(fixed_ts),
         })
@@ -2687,4 +2714,196 @@ fn review_listener_v2_regressions_cover_b1_to_b9_and_n1() {
         assert_eq!(nres.model, "sonnet");
         assert_eq!(nres.args, vec!["--x"]);
     }
+}
+
+#[test]
+fn split_issuer_custody_signs_without_holding_issuer_secret() {
+    use tixology_ci_ops::review::{
+        AssignmentIssuer, sign_ci_assignment_issuer_only, sign_ci_assignment_listener_only,
+    };
+
+    struct MockRemoteIssuer {
+        principal: String,
+        signer_secret: String,
+        forge: bool,
+    }
+    impl AssignmentIssuer for MockRemoteIssuer {
+        fn issuer_principal_hex(&self) -> CiResult<String> {
+            Ok(self.principal.clone())
+        }
+        fn sign_issuer_assignment(&self, assignment: &Value) -> CiResult<Value> {
+            let mut signed = sign_ci_assignment_issuer_only(assignment, &self.signer_secret)?;
+            if self.forge {
+                signed["signature"] = json!("0".repeat(128));
+            }
+            Ok(signed)
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let ws = private_dir(&tmp, "ws");
+    let state = private_dir(&tmp, "state");
+    let (head, tree) = init_git_workspace(&ws);
+    let diff = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-x\n+y\n";
+    let instructions = "Review strictly.";
+    let meta = json!({ "pr": 42 });
+    let now_ms = tixology_ci_ops::process::now_unix_secs() * 1000;
+    let fixed_ts = (now_ms / 1000, now_ms / 1000 + 2);
+    let mut cfg = CentralConfig::default();
+    cfg.listeners.review.model = Some("opus".into());
+    cfg.listeners.review.args = vec!["-p".into()];
+    let resolved = resolve_review_listener_config(&cfg, &ReviewConfigOverrides::default()).unwrap();
+    let harness = StubHarness::new("claude", "0.1.0", "claude");
+    let (ctx, offer) = build_offer(
+        "claude",
+        "opus",
+        "2.1.0",
+        &head,
+        &tree,
+        diff,
+        instructions,
+        &meta,
+        now_ms - 5_000,
+    );
+    let runner = CannedRunner::new(
+        ProcessOutput {
+            status: 0,
+            stdout: serde_json::to_vec(&json!({
+                "verdict": "approved",
+                "summary": "Split custody verified",
+                "model": "opus",
+                "findings": []
+            }))
+            .unwrap(),
+            stderr: Vec::new(),
+            timed_out: false,
+            cancelled: false,
+            truncated: false,
+        },
+        Some("claude"),
+        "2.1.0",
+    );
+
+    let issuer_pub = public_key(&issuer_secret()).unwrap();
+    let reviewer_pub = public_key(&reviewer_secret()).unwrap();
+
+    // Direct helper rejects forged signature and same principal.
+    let good_remote = MockRemoteIssuer {
+        principal: issuer_pub.clone(),
+        signer_secret: issuer_secret(),
+        forge: false,
+    };
+    let ok_issuer_sig = good_remote
+        .sign_issuer_assignment(&offer["assignment"])
+        .unwrap();
+    assert!(
+        sign_ci_assignment_listener_only(
+            &offer["assignment"],
+            ok_issuer_sig.clone(),
+            &issuer_pub,
+            &reviewer_secret(),
+        )
+        .is_ok()
+    );
+    assert!(
+        sign_ci_assignment_listener_only(
+            &offer["assignment"],
+            ok_issuer_sig,
+            &reviewer_pub,
+            &reviewer_secret(),
+        )
+        .is_err()
+    );
+    let forged_remote = MockRemoteIssuer {
+        principal: issuer_pub.clone(),
+        signer_secret: issuer_secret(),
+        forge: true,
+    };
+    let bad_sig = forged_remote
+        .sign_issuer_assignment(&offer["assignment"])
+        .unwrap();
+    assert!(
+        sign_ci_assignment_listener_only(
+            &offer["assignment"],
+            bad_sig,
+            &issuer_pub,
+            &reviewer_secret(),
+        )
+        .is_err()
+    );
+
+    // Host rejects BOTH local issuer key and remote issuer.
+    let mut srv_both = MemoryServer::new(offer.clone());
+    let both_err = PluginReviewDriverHost::new(PluginReviewDriverParams {
+        ctx: ctx.clone(),
+        resolved: resolved.clone(),
+        harness: &harness,
+        harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "0.1.0"),
+        cloud: None,
+        sandbox: None,
+        server: &mut srv_both,
+        runner: &runner,
+        workspace_path: ws.clone(),
+        diff_bytes: diff.to_vec(),
+        instructions: instructions.into(),
+        prompt_metadata: meta.clone(),
+        redaction_literals: Vec::new(),
+        timeout: Duration::from_secs(5),
+        issuer_secret_hex: issuer_secret(),
+        remote_issuer: Some(&good_remote),
+        listener_secret_hex: reviewer_secret(),
+        fixed_timestamps: Some(fixed_ts),
+    });
+    assert!(both_err.is_err());
+
+    // Host rejects NEITHER local issuer key nor remote issuer.
+    let mut srv_none = MemoryServer::new(offer.clone());
+    let none_err = PluginReviewDriverHost::new(PluginReviewDriverParams {
+        ctx: ctx.clone(),
+        resolved: resolved.clone(),
+        harness: &harness,
+        harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "0.1.0"),
+        cloud: None,
+        sandbox: None,
+        server: &mut srv_none,
+        runner: &runner,
+        workspace_path: ws.clone(),
+        diff_bytes: diff.to_vec(),
+        instructions: instructions.into(),
+        prompt_metadata: meta.clone(),
+        redaction_literals: Vec::new(),
+        timeout: Duration::from_secs(5),
+        issuer_secret_hex: String::new(),
+        remote_issuer: None,
+        listener_secret_hex: reviewer_secret(),
+        fixed_timestamps: Some(fixed_ts),
+    });
+    assert!(none_err.is_err());
+
+    // Host succeeds with ZERO issuer_secret_hex when remote_issuer is provided.
+    let mut srv_ok = MemoryServer::new(offer);
+    let mut host = PluginReviewDriverHost::new(PluginReviewDriverParams {
+        ctx,
+        resolved,
+        harness: &harness,
+        harness_preflight_ctx: preflight_ctx("claude", PluginKind::Harness, "0.1.0"),
+        cloud: None,
+        sandbox: None,
+        server: &mut srv_ok,
+        runner: &runner,
+        workspace_path: ws,
+        diff_bytes: diff.to_vec(),
+        instructions: instructions.into(),
+        prompt_metadata: meta,
+        redaction_literals: Vec::new(),
+        timeout: Duration::from_secs(5),
+        issuer_secret_hex: String::new(),
+        remote_issuer: Some(&good_remote),
+        listener_secret_hex: reviewer_secret(),
+        fixed_timestamps: Some(fixed_ts),
+    })
+    .unwrap();
+    let res = driver::tick(&state, &mut host, false).unwrap().unwrap();
+    assert_eq!(res["outcome"], "passed");
+    assert_eq!(srv_ok.claim_calls, 1);
 }

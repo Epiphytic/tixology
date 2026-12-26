@@ -121,6 +121,21 @@ egress_allowlist = [
 verify_local_cli_install = true
 allow_production_deploy = false
 
+[listeners.fleet_orchestrator]
+enabled = true
+placement = "local"
+signer_ref = "secret://roles/fleet-orchestrator"
+base_branch = "origin/main"
+builder_slots = 3
+slot_lease_seconds = 900
+poll_interval_seconds = 15
+drain_timeout_seconds = 300
+max_recovery_attempts = 3
+fallback_presets = ["builder-default"]
+github_repository = "epiphytic/tixology"
+enforce_github_rulesets = true
+release_notes_delegated_ci_approval = true
+
 [plugins]
 enabled = ["agy", "claude", "codex", "opencode", "cloudflare", "devcontainer", "github-events"]
 

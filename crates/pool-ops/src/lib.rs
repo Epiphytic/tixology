@@ -8,6 +8,7 @@
 pub mod builder_roster;
 pub mod custody_setup;
 pub mod error;
+pub mod fleet_orchestrator;
 pub mod fs_and_proc;
 pub mod held_alias_policy;
 pub mod historical_activity_review;

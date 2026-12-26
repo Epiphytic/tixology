@@ -922,24 +922,89 @@ struct WireAssignment {
     expires_at: i64,
 }
 
+/// Remote issuer signer trait enabling split custody where the Independent
+/// Reviewer process holds only its listener key and never `issuer_secret_hex`.
+pub trait AssignmentIssuer {
+    fn issuer_principal_hex(&self) -> CiResult<String>;
+    fn sign_issuer_assignment(&self, assignment: &Value) -> CiResult<Value>;
+}
+
+fn wire_assignment_request(
+    wire: &WireAssignment,
+    actor_hex: &str,
+) -> CiResult<AuthorityRequest> {
+    let mut hash = Sha256::new();
+    hash.update(b"tixology/agentd/ci-assignment/v1\0");
+    let encoded = serde_json::to_vec(wire)?;
+    hash.update(&encoded);
+    Ok(AuthorityRequest {
+        actor: actor_hex.to_owned(),
+        permission: Permission::Execute,
+        grant_digest: Sha256::digest(wire.binding.project.as_bytes()).into(),
+        envelope_digest: hash.finalize().into(),
+    })
+}
+
 fn sign_wire_assignment_for_key(
     wire: &WireAssignment,
     secret_hex: &str,
 ) -> CiResult<managed_authority::SignedRequest> {
     let pubkey = tixology_identity::public_key(secret_hex)
         .map_err(|_| CiOpsError::new("invalid_config", "invalid signing key"))?;
-    let mut hash = Sha256::new();
-    hash.update(b"tixology/agentd/ci-assignment/v1\0");
-    let encoded = serde_json::to_vec(wire)?;
-    hash.update(&encoded);
-    let req = AuthorityRequest {
-        actor: pubkey,
-        permission: Permission::Execute,
-        grant_digest: Sha256::digest(wire.binding.project.as_bytes()).into(),
-        envelope_digest: hash.finalize().into(),
-    };
+    let req = wire_assignment_request(wire, &pubkey)?;
     managed_authority::sign_request(secret_hex, req)
         .map_err(|_| CiOpsError::new("refused", "failed to sign CI assignment"))
+}
+
+/// Sign only the issuer portion of a CI assignment (`tixology/agentd/ci-assignment/v1`).
+/// Used by the Fleet Orchestrator split-custody issuer endpoint (`AAF-05`).
+pub fn sign_ci_assignment_issuer_only(
+    assignment: &Value,
+    issuer_secret_hex: &str,
+) -> CiResult<Value> {
+    let wire: WireAssignment = serde_json::from_value(assignment.clone())
+        .map_err(|_| CiOpsError::new("refused", "assignment does not match wire format"))?;
+    let issuer = sign_wire_assignment_for_key(&wire, issuer_secret_hex)?;
+    Ok(serde_json::to_value(issuer)?)
+}
+
+/// Verify an externally signed issuer `SignedRequest` and attach the listener's
+/// own signature without holding `issuer_secret_hex` in the reviewer process.
+pub fn sign_ci_assignment_listener_only(
+    assignment: &Value,
+    issuer_signed: Value,
+    expected_issuer_principal: &str,
+    listener_secret_hex: &str,
+) -> CiResult<Value> {
+    let wire: WireAssignment = serde_json::from_value(assignment.clone())
+        .map_err(|_| CiOpsError::new("refused", "assignment does not match wire format"))?;
+    let issuer_principal = hex::encode(
+        decode_canonical_bip340_pubkey(expected_issuer_principal)
+            .map_err(|_| CiOpsError::new("refused", "invalid expected issuer principal"))?,
+    );
+    let listener_principal = tixology_identity::public_key(listener_secret_hex)
+        .map_err(|_| CiOpsError::new("invalid_config", "invalid listener signing key"))?;
+    if issuer_principal == listener_principal {
+        return Err(CiOpsError::new(
+            "refused",
+            "issuer and listener principals must be distinct",
+        ));
+    }
+    let issuer: managed_authority::SignedRequest = serde_json::from_value(issuer_signed)
+        .map_err(|_| CiOpsError::new("refused", "invalid issuer SignedRequest envelope"))?;
+    let expected_req = wire_assignment_request(&wire, &issuer_principal)?;
+    if issuer.request != expected_req || issuer.verify().is_err() {
+        return Err(CiOpsError::new(
+            "refused",
+            "issuer signature verification failed for CI assignment",
+        ));
+    }
+    let listener = sign_wire_assignment_for_key(&wire, listener_secret_hex)?;
+    Ok(json!({
+        "assignment": wire,
+        "issuer": issuer,
+        "listener": listener,
+    }))
 }
 
 /// Sign a CI assignment for both issuer and listener using the exact server
@@ -1140,6 +1205,7 @@ pub struct PluginReviewDriverHost<'a> {
     redaction_literals: Vec<Vec<u8>>,
     timeout: Duration,
     issuer_secret_hex: Zeroizing<String>,
+    remote_issuer: Option<&'a dyn AssignmentIssuer>,
     listener_secret_hex: Zeroizing<String>,
     fixed_timestamps: Option<(i64, i64)>,
     signed_assignment: Option<Value>,
@@ -1166,6 +1232,7 @@ pub struct PluginReviewDriverParams<'a> {
     pub redaction_literals: Vec<Vec<u8>>,
     pub timeout: Duration,
     pub issuer_secret_hex: String,
+    pub remote_issuer: Option<&'a dyn AssignmentIssuer>,
     pub listener_secret_hex: String,
     pub fixed_timestamps: Option<(i64, i64)>,
 }
@@ -1198,6 +1265,14 @@ impl<'a> PluginReviewDriverHost<'a> {
         }
         let issuer = Zeroizing::new(std::mem::take(&mut params.issuer_secret_hex));
         let listener = Zeroizing::new(std::mem::take(&mut params.listener_secret_hex));
+        let has_local_issuer = !issuer.is_empty();
+        let has_remote_issuer = params.remote_issuer.is_some();
+        if has_local_issuer == has_remote_issuer {
+            return Err(CiOpsError::new(
+                "invalid_config",
+                "PluginReviewDriverHost requires exactly one of issuer_secret_hex or remote_issuer",
+            ));
+        }
         let mut redaction_literals = params.redaction_literals;
         for key_hex in [listener.as_str(), issuer.as_str()] {
             if !key_hex.is_empty() {
@@ -1229,6 +1304,7 @@ impl<'a> PluginReviewDriverHost<'a> {
             redaction_literals,
             timeout: params.timeout,
             issuer_secret_hex: issuer,
+            remote_issuer: params.remote_issuer,
             listener_secret_hex: listener,
             fixed_timestamps: params.fixed_timestamps,
             signed_assignment: None,
@@ -1730,11 +1806,22 @@ impl DriverHost for PluginReviewDriverHost<'_> {
     }
 
     fn sign_assignment(&mut self, offer: &Value) -> CiResult<Value> {
-        let signed = sign_ci_assignment(
-            &offer["assignment"],
-            &self.issuer_secret_hex,
-            &self.listener_secret_hex,
-        )?;
+        let signed = if let Some(remote) = self.remote_issuer {
+            let issuer_principal = remote.issuer_principal_hex()?;
+            let issuer_signed = remote.sign_issuer_assignment(&offer["assignment"])?;
+            sign_ci_assignment_listener_only(
+                &offer["assignment"],
+                issuer_signed,
+                &issuer_principal,
+                &self.listener_secret_hex,
+            )?
+        } else {
+            sign_ci_assignment(
+                &offer["assignment"],
+                &self.issuer_secret_hex,
+                &self.listener_secret_hex,
+            )?
+        };
         self.signed_assignment = Some(signed.clone());
         Ok(signed)
     }

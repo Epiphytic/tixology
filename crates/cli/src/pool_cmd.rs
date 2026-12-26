@@ -70,6 +70,138 @@ pub enum PoolCommand {
     /// Implementation artifact branch and PR verification
     #[command(subcommand)]
     ReviewArtifact(ReviewArtifactCmd),
+    /// Unified autonomous Fleet Orchestrator controller, telemetry, and broker (AAF-05)
+    #[command(subcommand)]
+    Fleet(Box<FleetCmd>),
+}
+
+#[derive(clap::Subcommand)]
+pub enum FleetCmd {
+    /// Resolve effective [listeners.fleet_orchestrator] configuration
+    Resolve {
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
+        placement: Option<String>,
+        #[arg(long)]
+        builder_slots: Option<u32>,
+        #[arg(long)]
+        base_branch: Option<String>,
+        #[arg(long)]
+        broker_bind: Option<String>,
+    },
+    /// Verify a JSON grant list against AAF-01 Section 3.6 (orchestrator) or 3.1 (builder-slot)
+    VerifyGrants {
+        #[arg(long, value_parser = ["orchestrator", "builder-slot"])]
+        role: String,
+        #[arg(long)]
+        grants: PathBuf,
+    },
+    /// Deterministically route queue work items JSON to fleet roles or fallback handlers
+    Route {
+        #[arg(long)]
+        items: PathBuf,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
+        draining: bool,
+        #[arg(long)]
+        integrator_pubkey: Option<String>,
+    },
+    /// Print sanitized fleet status and queue metrics from a ledger state directory
+    Status {
+        #[arg(long)]
+        state_dir: PathBuf,
+    },
+    /// Request a graceful drain on a Fleet Orchestrator ledger
+    Drain {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long, default_value = "operator requested drain")]
+        reason: String,
+        #[arg(long, default_value_t = 300)]
+        timeout_secs: u64,
+    },
+    /// Resume work admission after a drain on a Fleet Orchestrator ledger
+    Resume {
+        #[arg(long)]
+        state_dir: PathBuf,
+    },
+    /// Reconcile a Fleet Orchestrator ledger against a signed snapshot JSON
+    Reconcile {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        snapshot: PathBuf,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
+        repo_root: Option<PathBuf>,
+        #[arg(long)]
+        pool_root: Option<PathBuf>,
+    },
+    /// Idempotently ingest and optionally complete an AAF-03 RevocationHandoff JSON
+    RevokeHandoff {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        handoff: PathBuf,
+        #[arg(long)]
+        mark_completed: bool,
+    },
+    /// Execute one config-driven orchestrator planning and reconciliation cycle
+    Tick {
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        snapshot: PathBuf,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
+        repo_root: Option<PathBuf>,
+        #[arg(long)]
+        pool_root: Option<PathBuf>,
+    },
+    /// Launch the authenticated AAF-05 push/PR broker and split CI issuer HTTP server
+    Broker {
+        #[arg(long, default_value = "127.0.0.1:0")]
+        bind: String,
+        #[arg(long)]
+        bare_repo: PathBuf,
+        #[arg(long)]
+        enrollment: PathBuf,
+        #[arg(long)]
+        issuer_key_file: Option<PathBuf>,
+        #[arg(long)]
+        allow_loopback_http: bool,
+    },
+    /// Render or verify GitHub main-branch and v*-tag ruleset policy JSON
+    VerifyRulesets {
+        #[arg(long, default_value = "epiphytic/tixology")]
+        repository: String,
+        #[arg(long)]
+        integrator_actor_id: u64,
+        #[arg(long)]
+        release_agent_actor_id: u64,
+        #[arg(long)]
+        observed: Option<PathBuf>,
+    },
 }
 
 #[derive(clap::Subcommand)]
@@ -686,6 +818,443 @@ impl PoolCommand {
                     }
                 }
             },
+            Self::Fleet(cmd) => execute_fleet_cmd(cmd),
+        }
+    }
+}
+
+fn fleet_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn fleet_err(err: impl std::fmt::Display) -> (u8, String) {
+    (1, err.to_string())
+}
+
+fn load_fleet_cfg(
+    config: Option<&PathBuf>,
+    overlay: Option<&PathBuf>,
+    no_overlay: bool,
+    overrides: &tixology_pool_ops::fleet_orchestrator::FleetConfigOverrides,
+) -> Result<
+    (
+        tixology_config_core::model::CentralConfig,
+        tixology_pool_ops::fleet_orchestrator::ResolvedFleetConfig,
+    ),
+    (u8, String),
+> {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let loaded = tixology_config_core::native::load_workspace_config(
+        &cwd,
+        config.map(PathBuf::as_path),
+        overlay.map(PathBuf::as_path),
+        !no_overlay,
+        &tixology_config_core::model::CliOverrides::default(),
+    )
+    .map_err(|e| (2, e.to_string()))?;
+    let resolved =
+        tixology_pool_ops::fleet_orchestrator::resolve_fleet_orchestrator_config(
+            &loaded.config,
+            overrides,
+        )
+        .map_err(map_err)?;
+    Ok((loaded.config, resolved))
+}
+
+fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
+    use tixology_agentd::{
+        detached_integrator::StoredRevocationHandoff,
+        fleet_orchestrator::{
+            DelegableTreeGrant, FleetDrainState, FleetOrchestratorEnrollment,
+            FleetOrchestratorLedger, SignedFleetSnapshot, WorktreeHygieneController,
+            validate_builder_slot_grants, validate_fleet_orchestrator_grants,
+        },
+        push_pr_broker::{
+            BrokerConfig, GithubRulesetSpec, LocalBareGitBackend, MemoryPrBackend,
+            PushPrBrokerState, expected_github_rulesets, serve_http, verify_github_ruleset_policy,
+        },
+    };
+    use tixology_pool_ops::fleet_orchestrator::{
+        FleetConfigOverrides, FleetWorkItem, OrchestratorTickInput, PluginReadinessSummary,
+        plan_orchestrator_tick,
+    };
+
+    match cmd {
+        FleetCmd::Resolve {
+            config,
+            overlay,
+            no_overlay,
+            placement,
+            builder_slots,
+            base_branch,
+            broker_bind,
+        } => {
+            let overrides = FleetConfigOverrides {
+                placement: placement.clone(),
+                builder_slots: *builder_slots,
+                base_branch: base_branch.clone(),
+                broker_bind: broker_bind.clone(),
+                ..Default::default()
+            };
+            let (_central, resolved) =
+                load_fleet_cfg(config.as_ref(), overlay.as_ref(), *no_overlay, &overrides)?;
+            print_json(&serde_json::to_value(resolved).map_err(fleet_err)?)
+        }
+        FleetCmd::VerifyGrants { role, grants } => {
+            let raw = fs::read_to_string(grants)
+                .map_err(|_| (2, "cannot read grants JSON file".to_owned()))?;
+            let parsed: Vec<DelegableTreeGrant> =
+                serde_json::from_str(&raw).map_err(|_| (2, "invalid grants JSON".to_owned()))?;
+            match role.as_str() {
+                "orchestrator" => validate_fleet_orchestrator_grants(&parsed).map_err(fleet_err)?,
+                "builder-slot" => validate_builder_slot_grants(&parsed).map_err(fleet_err)?,
+                _ => return Err((2, "role must be orchestrator or builder-slot".to_owned())),
+            }
+            print_json(&json!({ "ok": true, "role": role, "grant_count": parsed.len() }))
+        }
+        FleetCmd::Route {
+            items,
+            config,
+            overlay,
+            no_overlay,
+            draining,
+            integrator_pubkey,
+        } => {
+            let (_central, resolved) = load_fleet_cfg(
+                config.as_ref(),
+                overlay.as_ref(),
+                *no_overlay,
+                &FleetConfigOverrides::default(),
+            )?;
+            let raw = fs::read_to_string(items)
+                .map_err(|_| (2, "cannot read items JSON file".to_owned()))?;
+            let work_items: Vec<FleetWorkItem> =
+                serde_json::from_str(&raw).map_err(|_| (2, "invalid items JSON".to_owned()))?;
+            let outcome = plan_orchestrator_tick(
+                &resolved,
+                &OrchestratorTickInput {
+                    observed_at: fleet_now_secs(),
+                    draining: *draining,
+                    idle_builder_slots: resolved.builder_slots,
+                    integrator_pubkey: integrator_pubkey.clone(),
+                    plugin_readiness: Vec::new(),
+                    work_items,
+                    pending_revocations: Vec::new(),
+                    worktrees_needing_reset: Vec::new(),
+                },
+            );
+            print_json(&serde_json::to_value(outcome).map_err(fleet_err)?)
+        }
+        FleetCmd::Status { state_dir } => {
+            let ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
+            print_json(&ledger.sanitized_status(fleet_now_secs()))
+        }
+        FleetCmd::Drain {
+            state_dir,
+            reason,
+            timeout_secs,
+        } => {
+            let now = fleet_now_secs();
+            let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
+            ledger
+                .request_drain(reason, *timeout_secs, now)
+                .map_err(fleet_err)?;
+            print_json(&ledger.sanitized_status(now))
+        }
+        FleetCmd::Resume { state_dir } => {
+            let now = fleet_now_secs();
+            let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
+            ledger.resume(now).map_err(fleet_err)?;
+            print_json(&ledger.sanitized_status(now))
+        }
+        FleetCmd::Reconcile {
+            state_dir,
+            snapshot,
+            config,
+            overlay,
+            no_overlay,
+            repo_root,
+            pool_root,
+        } => {
+            let (_central, resolved) = load_fleet_cfg(
+                config.as_ref(),
+                overlay.as_ref(),
+                *no_overlay,
+                &FleetConfigOverrides::default(),
+            )?;
+            let raw = fs::read_to_string(snapshot)
+                .map_err(|_| (2, "cannot read snapshot JSON file".to_owned()))?;
+            let snap: SignedFleetSnapshot =
+                serde_json::from_str(&raw).map_err(|_| (2, "invalid snapshot JSON".to_owned()))?;
+            let now = fleet_now_secs();
+            let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
+            let outcome = ledger
+                .reconcile_against_signed_state(
+                    &snap,
+                    &resolved.fallback_presets,
+                    resolved.max_recovery_attempts,
+                    now,
+                )
+                .map_err(fleet_err)?;
+            let mut reset_done = Vec::new();
+            if let (Some(repo), Some(pool)) = (repo_root.as_deref(), pool_root.as_deref()) {
+                for slot_id in &outcome.worktrees_needing_reset {
+                    if let Some(slot) = ledger.slots().get(slot_id).cloned()
+                        && let Some(wt) = slot.worktree_path.as_deref()
+                    {
+                        WorktreeHygieneController::reset_slot_worktree(
+                            repo,
+                            pool,
+                            slot_id,
+                            std::path::Path::new(wt),
+                            &resolved.base_branch,
+                            slot.owner_pid,
+                        )
+                        .map_err(fleet_err)?;
+                        ledger
+                            .mark_worktree_reset_done(slot_id, now)
+                            .map_err(fleet_err)?;
+                        reset_done.push(slot_id.clone());
+                    }
+                }
+            }
+            print_json(&json!({
+                "outcome": outcome,
+                "worktrees_reset": reset_done,
+                "status": ledger.sanitized_status(now),
+            }))
+        }
+        FleetCmd::RevokeHandoff {
+            state_dir,
+            handoff,
+            mark_completed,
+        } => {
+            let raw = fs::read_to_string(handoff)
+                .map_err(|_| (2, "cannot read handoff JSON file".to_owned()))?;
+            let parsed: StoredRevocationHandoff =
+                serde_json::from_str(&raw).map_err(|_| (2, "invalid handoff JSON".to_owned()))?;
+            let now = fleet_now_secs();
+            let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
+            let op_id = parsed.handoff_operation_id.clone();
+            let enqueued = ledger
+                .enqueue_revocation_handoff(parsed, now)
+                .map_err(fleet_err)?;
+            let completed = if *mark_completed {
+                ledger
+                    .mark_revocation_completed(&op_id, now)
+                    .map_err(fleet_err)?
+            } else {
+                false
+            };
+            print_json(&json!({
+                "enqueued": enqueued,
+                "completed": completed,
+                "handoff_operation_id": op_id,
+                "status": ledger.sanitized_status(now),
+            }))
+        }
+        FleetCmd::Tick {
+            state_dir,
+            snapshot,
+            config,
+            overlay,
+            no_overlay,
+            repo_root,
+            pool_root,
+        } => {
+            let (central, resolved) = load_fleet_cfg(
+                config.as_ref(),
+                overlay.as_ref(),
+                *no_overlay,
+                &FleetConfigOverrides::default(),
+            )?;
+            let raw = fs::read_to_string(snapshot)
+                .map_err(|_| (2, "cannot read snapshot JSON file".to_owned()))?;
+            let snap: SignedFleetSnapshot =
+                serde_json::from_str(&raw).map_err(|_| (2, "invalid snapshot JSON".to_owned()))?;
+            let now = fleet_now_secs();
+            let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
+            let recon = ledger
+                .reconcile_against_signed_state(
+                    &snap,
+                    &resolved.fallback_presets,
+                    resolved.max_recovery_attempts,
+                    now,
+                )
+                .map_err(fleet_err)?;
+            if let (Some(repo), Some(pool)) = (repo_root.as_deref(), pool_root.as_deref()) {
+                for slot_id in &recon.worktrees_needing_reset {
+                    if let Some(slot) = ledger.slots().get(slot_id).cloned()
+                        && let Some(wt) = slot.worktree_path.as_deref()
+                    {
+                        WorktreeHygieneController::reset_slot_worktree(
+                            repo,
+                            pool,
+                            slot_id,
+                            std::path::Path::new(wt),
+                            &resolved.base_branch,
+                            slot.owner_pid,
+                        )
+                        .map_err(fleet_err)?;
+                        ledger
+                            .mark_worktree_reset_done(slot_id, now)
+                            .map_err(fleet_err)?;
+                    }
+                }
+            }
+            let harness = &central.agents.default_harness;
+            let readiness = vec![PluginReadinessSummary {
+                harness: harness.clone(),
+                placement: resolved.placement.clone(),
+                ready: central.plugins.enabled.iter().any(|p| p == harness)
+                    && central.placement.allowed.iter().any(|p| p == &resolved.placement),
+                detail: None,
+            }];
+            let work_items: Vec<FleetWorkItem> = snap
+                .tasks
+                .iter()
+                .map(|t| FleetWorkItem {
+                    task_id: t.task_id.clone(),
+                    status: t.status.clone(),
+                    requeue_reason: t.requeue_reason.clone(),
+                    owner: t.owner.clone(),
+                    reviewer: t.reviewer.clone(),
+                    dwell_secs: 0,
+                    uncertain_write: false,
+                    worker_crashed: false,
+                    lease_expired: t.lease_expires_at.is_some_and(|exp| now >= exp),
+                    is_release_notes_pr: false,
+                    pr_review_accepted: false,
+                    pr_number: None,
+                    head_sha: None,
+                    phase_release_ready: false,
+                })
+                .collect();
+            let idle_slots = ledger
+                .slots()
+                .values()
+                .filter(|s| {
+                    s.role == "builder"
+                        && s.state == tixology_agentd::fleet_orchestrator::SlotState::Idle
+                })
+                .count() as u32;
+            let plan = plan_orchestrator_tick(
+                &resolved,
+                &OrchestratorTickInput {
+                    observed_at: now,
+                    draining: !matches!(ledger.drain_state(), FleetDrainState::Active),
+                    idle_builder_slots: idle_slots,
+                    integrator_pubkey: None,
+                    plugin_readiness: readiness,
+                    work_items,
+                    pending_revocations: recon.revocations_pending.clone(),
+                    worktrees_needing_reset: recon.worktrees_needing_reset.clone(),
+                },
+            );
+            print_json(&json!({
+                "reconcile": recon,
+                "plan": plan,
+                "status": ledger.sanitized_status(now),
+            }))
+        }
+        FleetCmd::Broker {
+            bind,
+            bare_repo,
+            enrollment,
+            issuer_key_file,
+            allow_loopback_http,
+        } => {
+            if !*allow_loopback_http {
+                return Err((
+                    2,
+                    "HTTP broker requires --allow-loopback-http on loopback addresses".to_owned(),
+                ));
+            }
+            let raw = fs::read_to_string(enrollment)
+                .map_err(|_| (2, "cannot read enrollment JSON file".to_owned()))?;
+            let enr: FleetOrchestratorEnrollment =
+                serde_json::from_str(&raw).map_err(|_| (2, "invalid enrollment JSON".to_owned()))?;
+            enr.validate().map_err(fleet_err)?;
+            let addr: std::net::SocketAddr = bind
+                .parse()
+                .map_err(|_| (2, "invalid --bind socket address".to_owned()))?;
+            if !addr.ip().is_loopback() {
+                return Err((2, "HTTP broker may only bind to a loopback IP".to_owned()));
+            }
+            let issuer_secret_hex = match issuer_key_file {
+                Some(p) => {
+                    let s = fs::read_to_string(p)
+                        .map_err(|_| (2, "cannot read --issuer-key-file".to_owned()))?
+                        .trim()
+                        .to_ascii_lowercase();
+                    Some(s)
+                }
+                None => None,
+            };
+            let issuer_pubkey_hex = match issuer_secret_hex.as_deref() {
+                Some(sk) => Some(tixology_identity::public_key(sk).map_err(fleet_err)?),
+                None => None,
+            };
+            let mut reviewer_set = std::collections::BTreeSet::new();
+            if let Some(pk) = enr.peer_pubkey("reviewer").map_err(fleet_err)? {
+                reviewer_set.insert(pk);
+            }
+            let mut fixer_set = std::collections::BTreeSet::new();
+            if let Some(pk) = enr.peer_pubkey("review_fixer").map_err(fleet_err)? {
+                fixer_set.insert(pk);
+            }
+            let cfg = BrokerConfig {
+                repository: enr.project.clone(),
+                allowed_builder_pubkeys: enr.builder_pubkeys().map_err(fleet_err)?,
+                allowed_review_fixer_pubkeys: fixer_set,
+                allowed_reviewer_pubkeys: reviewer_set,
+                issuer_secret_hex,
+                issuer_pubkey_hex,
+            };
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(fleet_err)?;
+            rt.block_on(async move {
+                let listener = tokio::net::TcpListener::bind(addr)
+                    .await
+                    .map_err(fleet_err)?;
+                let local_addr = listener.local_addr().map_err(fleet_err)?;
+                let base_url = format!("http://{local_addr}");
+                let state = std::sync::Arc::new(PushPrBrokerState {
+                    config: cfg,
+                    git_backend: std::sync::Arc::new(LocalBareGitBackend::new(bare_repo.clone())),
+                    pr_backend: std::sync::Arc::new(MemoryPrBackend::default()),
+                    base_url: base_url.clone(),
+                });
+                let (_tx, rx) = tokio::sync::watch::channel(false);
+                println!("{}", json!({ "listening": base_url }));
+                serve_http(listener, state, rx).await.map_err(fleet_err)
+            })
+        }
+        FleetCmd::VerifyRulesets {
+            repository,
+            integrator_actor_id,
+            release_agent_actor_id,
+            observed,
+        } => {
+            let expected = expected_github_rulesets(
+                repository,
+                *integrator_actor_id,
+                *release_agent_actor_id,
+            );
+            if let Some(obs_path) = observed {
+                let raw = fs::read_to_string(obs_path)
+                    .map_err(|_| (2, "cannot read observed rulesets JSON".to_owned()))?;
+                let obs: Vec<GithubRulesetSpec> = serde_json::from_str(&raw)
+                    .map_err(|_| (2, "invalid observed rulesets JSON".to_owned()))?;
+                verify_github_ruleset_policy(&obs, &expected).map_err(fleet_err)?;
+                print_json(&json!({ "ok": true, "verified": expected.len() }))
+            } else {
+                print_json(&json!({ "expected": expected }))
+            }
         }
     }
 }

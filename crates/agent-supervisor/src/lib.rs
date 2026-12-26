@@ -2,6 +2,7 @@
 
 mod broker;
 mod custody;
+pub mod fleet;
 mod model;
 mod policy;
 mod store;

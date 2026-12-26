@@ -561,6 +561,12 @@ pub enum ReviewCmd {
         #[arg(long)]
         listener_config: PathBuf,
         #[arg(long)]
+        issuer_key_file: Option<PathBuf>,
+        #[arg(long)]
+        issuer_endpoint: Option<String>,
+        #[arg(long)]
+        allow_loopback_issuer_http: bool,
+        #[arg(long)]
         workspace: PathBuf,
         #[arg(long)]
         diff: PathBuf,
@@ -1839,7 +1845,8 @@ struct ReviewListenerRuntimeConfig {
     audience: String,
     state: PathBuf,
     listener_key_file: PathBuf,
-    issuer_key_file: PathBuf,
+    #[serde(default)]
+    issuer_key_file: Option<PathBuf>,
 }
 
 fn validate_review_origin(raw: &str) -> Result<String, (u8, String)> {
@@ -1928,11 +1935,15 @@ fn read_private_key_hex(path: &Path) -> Result<Zeroizing<String>, (u8, String)> 
 
 struct LoadedReviewRuntime {
     config: ReviewListenerRuntimeConfig,
-    issuer_key: Zeroizing<String>,
+    issuer_key: Option<Zeroizing<String>>,
     listener_key: Zeroizing<String>,
 }
 
-fn load_review_runtime_config(path: &Path) -> Result<LoadedReviewRuntime, (u8, String)> {
+fn load_review_runtime_config(
+    path: &Path,
+    cli_issuer_key_file: Option<&Path>,
+    issuer_endpoint: Option<&str>,
+) -> Result<LoadedReviewRuntime, (u8, String)> {
     let raw = open_private_read(path, 65536).map_err(map_err)?;
     let text = std::str::from_utf8(&raw).map_err(|_| {
         (
@@ -1943,7 +1954,7 @@ fn load_review_runtime_config(path: &Path) -> Result<LoadedReviewRuntime, (u8, S
     let mut cfg: ReviewListenerRuntimeConfig = serde_json::from_str(text)
         .map_err(|_| (2, "invalid review listener runtime config JSON".to_owned()))?;
     cfg.origin = validate_review_origin(&cfg.origin)?;
-    for p in [&cfg.state, &cfg.listener_key_file, &cfg.issuer_key_file] {
+    for p in [&cfg.state, &cfg.listener_key_file] {
         if !p.is_absolute() {
             return Err((
                 2,
@@ -1954,23 +1965,142 @@ fn load_review_runtime_config(path: &Path) -> Result<LoadedReviewRuntime, (u8, S
     if cfg.generation <= 0 {
         return Err((2, "review listener generation must be positive".to_owned()));
     }
-    let listener_key = read_private_key_hex(&cfg.listener_key_file)?;
-    let issuer_key = read_private_key_hex(&cfg.issuer_key_file)?;
-    let listener_pub = tixology_identity::public_key(&listener_key)
-        .map_err(|_| (2, "invalid listener signing key".to_owned()))?;
-    let issuer_pub = tixology_identity::public_key(&issuer_key)
-        .map_err(|_| (2, "invalid issuer signing key".to_owned()))?;
-    if listener_pub == issuer_pub {
+    let effective_issuer_key_file = match (cli_issuer_key_file, cfg.issuer_key_file.as_deref()) {
+        (Some(cli_p), Some(_)) if issuer_endpoint.is_some() => {
+            let _ = cli_p;
+            return Err((
+                2,
+                "specify only one of --issuer-key-file or --issuer-endpoint".to_owned(),
+            ));
+        }
+        (Some(cli_p), _) => Some(cli_p),
+        (None, Some(cfg_p)) => Some(cfg_p),
+        (None, None) => None,
+    };
+    if effective_issuer_key_file.is_some() == issuer_endpoint.is_some() {
         return Err((
             2,
-            "listener and issuer signing keys must belong to distinct principals".to_owned(),
+            "exactly one of --issuer-key-file (or runtime issuer_key_file) or --issuer-endpoint is required".to_owned(),
         ));
     }
+    let listener_key = read_private_key_hex(&cfg.listener_key_file)?;
+    let listener_pub = tixology_identity::public_key(&listener_key)
+        .map_err(|_| (2, "invalid listener signing key".to_owned()))?;
+    let issuer_key = if let Some(issuer_path) = effective_issuer_key_file {
+        if !issuer_path.is_absolute() {
+            return Err((2, "issuer key file path must be absolute".to_owned()));
+        }
+        let ik = read_private_key_hex(issuer_path)?;
+        let issuer_pub = tixology_identity::public_key(&ik)
+            .map_err(|_| (2, "invalid issuer signing key".to_owned()))?;
+        if listener_pub == issuer_pub {
+            return Err((
+                2,
+                "listener and issuer signing keys must belong to distinct principals".to_owned(),
+            ));
+        }
+        Some(ik)
+    } else {
+        None
+    };
     Ok(LoadedReviewRuntime {
         config: cfg,
         issuer_key,
         listener_key,
     })
+}
+
+struct HttpRemoteAssignmentIssuer {
+    agent: ureq::Agent,
+    endpoint: String,
+    listener_secret_hex: Zeroizing<String>,
+    cached_principal: std::cell::RefCell<Option<String>>,
+}
+
+impl HttpRemoteAssignmentIssuer {
+    fn new(
+        endpoint: String,
+        allow_loopback_http: bool,
+        listener_secret_hex: Zeroizing<String>,
+    ) -> CiResult<Self> {
+        let parsed = parse_broker_endpoint_url(&endpoint, allow_loopback_http)?.ok_or_else(|| {
+            CiOpsError::new(
+                "invalid_config",
+                "unix:// issuer transport is not supported by HttpRemoteAssignmentIssuer",
+            )
+        })?;
+        let agent = ureq::Agent::new_with_config(
+            ureq::Agent::config_builder()
+                .timeout_global(Some(Duration::from_secs(30)))
+                .max_redirects(0)
+                .http_status_as_error(false)
+                .build(),
+        );
+        Ok(Self {
+            agent,
+            endpoint: parsed.as_str().trim_end_matches('/').to_owned(),
+            listener_secret_hex,
+            cached_principal: std::cell::RefCell::new(None),
+        })
+    }
+
+    fn request_signed(&self, assignment: &Value) -> CiResult<(String, Value)> {
+        let resp = signed_json_http_call(
+            &self.agent,
+            &self.endpoint,
+            "POST",
+            "/v1/ci/sign-assignment",
+            Some(&json!({ "assignment": assignment })),
+            Some(&self.listener_secret_hex),
+        )?;
+        let issuer_principal = resp
+            .get("issuer_principal")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CiOpsError::new("invalid_json", "missing issuer_principal"))?
+            .to_owned();
+        let issuer_signed = resp
+            .get("issuer")
+            .cloned()
+            .ok_or_else(|| CiOpsError::new("invalid_json", "missing issuer signature"))?;
+        let listener_pub = tixology_identity::public_key(&self.listener_secret_hex)
+            .map_err(|_| CiOpsError::new("invalid_config", "invalid listener signing key"))?;
+        if issuer_principal == listener_pub {
+            return Err(CiOpsError::new(
+                "refused",
+                "remote issuer principal matches listener principal",
+            ));
+        }
+        *self.cached_principal.borrow_mut() = Some(issuer_principal.clone());
+        Ok((issuer_principal, issuer_signed))
+    }
+}
+
+impl tixology_ci_ops::review::AssignmentIssuer for HttpRemoteAssignmentIssuer {
+    fn issuer_principal_hex(&self) -> CiResult<String> {
+        if let Some(p) = self.cached_principal.borrow().clone() {
+            return Ok(p);
+        }
+        let resp = signed_json_http_call(
+            &self.agent,
+            &self.endpoint,
+            "GET",
+            "/v1/ci/issuer-principal",
+            None,
+            Some(&self.listener_secret_hex),
+        )?;
+        let principal = resp
+            .get("issuer_principal")
+            .and_then(Value::as_str)
+            .ok_or_else(|| CiOpsError::new("invalid_json", "missing issuer_principal"))?
+            .to_owned();
+        *self.cached_principal.borrow_mut() = Some(principal.clone());
+        Ok(principal)
+    }
+
+    fn sign_issuer_assignment(&self, assignment: &Value) -> CiResult<Value> {
+        let (_principal, issuer_signed) = self.request_signed(assignment)?;
+        Ok(issuer_signed)
+    }
 }
 
 struct HttpCiServerClient {
@@ -2212,6 +2342,9 @@ fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
             overlay,
             no_overlay,
             listener_config,
+            issuer_key_file,
+            issuer_endpoint,
+            allow_loopback_issuer_http,
             workspace,
             diff,
             instructions,
@@ -2256,7 +2389,11 @@ fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
                 config: runtime,
                 issuer_key,
                 listener_key,
-            } = load_review_runtime_config(listener_config)?;
+            } = load_review_runtime_config(
+                listener_config,
+                issuer_key_file.as_deref(),
+                issuer_endpoint.as_deref(),
+            )?;
             let diff_bytes = read_bounded_file(diff, MAX_REVIEW_DIFF_BYTES, "review diff")?;
             let instr_bytes = read_bounded_file(
                 instructions,
@@ -2383,6 +2520,20 @@ fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
                 project: server.project.clone(),
                 review_enabled: true,
             };
+            let remote_issuer_holder = match issuer_endpoint.as_deref() {
+                Some(ep) => Some(
+                    HttpRemoteAssignmentIssuer::new(
+                        ep.to_owned(),
+                        *allow_loopback_issuer_http,
+                        listener_key.clone(),
+                    )
+                    .map_err(map_err)?,
+                ),
+                None => None,
+            };
+            let remote_issuer_opt = remote_issuer_holder
+                .as_ref()
+                .map(|r| r as &dyn tixology_ci_ops::review::AssignmentIssuer);
             let runner = LocalProcessReviewRunner;
             let mut host = PluginReviewDriverHost::new(PluginReviewDriverParams {
                 ctx,
@@ -2399,7 +2550,11 @@ fn execute_review_cmd(cmd: &ReviewCmd) -> Result<(), (u8, String)> {
                 prompt_metadata: metadata,
                 redaction_literals,
                 timeout,
-                issuer_secret_hex: (*issuer_key).clone(),
+                issuer_secret_hex: issuer_key
+                    .as_ref()
+                    .map(|k| (**k).clone())
+                    .unwrap_or_default(),
+                remote_issuer: remote_issuer_opt,
                 listener_secret_hex: (*listener_key).clone(),
                 fixed_timestamps: None,
             })
