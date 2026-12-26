@@ -276,7 +276,7 @@ fn set_nonblocking(fd: libc::c_int) {
     }
 }
 
-fn drain_nonblocking(fd: libc::c_int, buf: &mut Vec<u8>) -> bool {
+fn drain_nonblocking(fd: libc::c_int, buf: &mut Vec<u8>, truncated: &mut bool) -> bool {
     let mut chunk = [0u8; 8192];
     loop {
         // SAFETY: fd is a valid non-blocking pipe descriptor.
@@ -284,6 +284,9 @@ fn drain_nonblocking(fd: libc::c_int, buf: &mut Vec<u8>) -> bool {
         if n > 0 {
             let n = n as usize;
             let room = MAX_GIT_OUTPUT_BYTES.saturating_sub(buf.len());
+            if n > room {
+                *truncated = true;
+            }
             if room > 0 {
                 buf.extend_from_slice(&chunk[..n.min(room)]);
             }
@@ -310,6 +313,17 @@ pub fn run_command_bounded<S: AsRef<OsStr>>(
     args: &[S],
     timeout: Duration,
 ) -> Result<Output> {
+    let (out, _truncated) = run_command_bounded_checked(program, args, timeout)?;
+    Ok(out)
+}
+
+/// Same as [`run_command_bounded`], also returning `true` when stdout or stderr
+/// hit `MAX_GIT_OUTPUT_BYTES` (V4-S3).
+pub fn run_command_bounded_checked<S: AsRef<OsStr>>(
+    program: &str,
+    args: &[S],
+    timeout: Duration,
+) -> Result<(Output, bool)> {
     let mut cmd = Command::new(program);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -329,6 +343,7 @@ pub fn run_command_bounded<S: AsRef<OsStr>>(
     }
     let mut stdout_buf = Vec::new();
     let mut stderr_buf = Vec::new();
+    let mut truncated = false;
     let mut stdout_eof = stdout_pipe.is_none();
     let mut stderr_eof = stderr_pipe.is_none();
 
@@ -338,12 +353,12 @@ pub fn run_command_bounded<S: AsRef<OsStr>>(
         if let Some(ref s) = stdout_pipe
             && !stdout_eof
         {
-            stdout_eof = drain_nonblocking(s.as_raw_fd(), &mut stdout_buf);
+            stdout_eof = drain_nonblocking(s.as_raw_fd(), &mut stdout_buf, &mut truncated);
         }
         if let Some(ref s) = stderr_pipe
             && !stderr_eof
         {
-            stderr_eof = drain_nonblocking(s.as_raw_fd(), &mut stderr_buf);
+            stderr_eof = drain_nonblocking(s.as_raw_fd(), &mut stderr_buf, &mut truncated);
         }
         if exit_status.is_none()
             && let Some(st) = child.try_wait()?
@@ -354,11 +369,14 @@ pub fn run_command_bounded<S: AsRef<OsStr>>(
             && stdout_eof
             && stderr_eof
         {
-            return Ok(Output {
-                status: st,
-                stdout: stdout_buf,
-                stderr: stderr_buf,
-            });
+            return Ok((
+                Output {
+                    status: st,
+                    stdout: stdout_buf,
+                    stderr: stderr_buf,
+                },
+                truncated,
+            ));
         }
         let now = Instant::now();
         if now >= deadline {
@@ -713,9 +731,10 @@ fn parse_worktree_porcelain(output: &str) -> Vec<(String, Option<String>)> {
 
 /// Inspect a worktree for uncommitted changes, untracked files, AND gitignored
 /// files (like `.env`) using truly bounded git with `--no-optional-locks`.
-/// Returns `(is_dirty, has_ignored_files)`. Fail-closed on error.
+/// Returns `(is_dirty, has_ignored_files)`. Fail-closed on error or truncation (V4-S3).
 fn worktree_status_flags(wt_path: &Path) -> (bool, bool) {
-    let Ok(out) = run_git_bounded(
+    let Ok((out, truncated)) = run_command_bounded_checked(
+        "git",
         &[
             OsStr::new("--no-optional-locks"),
             OsStr::new("-C"),
@@ -729,7 +748,7 @@ fn worktree_status_flags(wt_path: &Path) -> (bool, bool) {
     ) else {
         return (true, true);
     };
-    if !out.status.success() {
+    if !out.status.success() || truncated {
         return (true, true);
     }
     let text = String::from_utf8_lossy(&out.stdout);
@@ -745,11 +764,26 @@ fn worktree_status_flags(wt_path: &Path) -> (bool, bool) {
     (is_dirty, has_ignored)
 }
 
-/// V2-S1 / V3-S2: Refuse pruning worktrees that contain ANY `skip-worktree`
-/// (`S`), `assume-unchanged` (`h`), combined (`s`), or other lowercase tag
-/// entry in `git ls-files -v` because `git status` hides local edits to them.
+/// V2-S1 / V3-S2 / V4-S3: Refuse pruning worktrees that contain ANY
+/// `skip-worktree` (`S`), `assume-unchanged` (`h`), combined (`s`), or other
+/// lowercase tag entry in `git ls-files -v`, OR when output is truncated at
+/// `MAX_GIT_OUTPUT_BYTES`.
+pub fn ls_files_v_is_unsafe(stdout: &[u8], truncated: bool) -> bool {
+    if truncated {
+        return true;
+    }
+    String::from_utf8_lossy(stdout).lines().any(|line| {
+        let mut chars = line.chars();
+        matches!(
+            (chars.next(), chars.next()),
+            (Some(tag), Some(' ')) if tag == 'S' || tag.is_ascii_lowercase()
+        )
+    })
+}
+
 fn has_hidden_index_flags(wt_path: &Path) -> bool {
-    let Ok(out) = run_git_bounded(
+    let Ok((out, truncated)) = run_command_bounded_checked(
+        "git",
         &[
             OsStr::new("--no-optional-locks"),
             OsStr::new("-C"),
@@ -764,13 +798,7 @@ fn has_hidden_index_flags(wt_path: &Path) -> bool {
     if !out.status.success() {
         return true;
     }
-    String::from_utf8_lossy(&out.stdout).lines().any(|line| {
-        let mut chars = line.chars();
-        matches!(
-            (chars.next(), chars.next()),
-            (Some(tag), Some(' ')) if tag == 'S' || tag.is_ascii_lowercase()
-        )
-    })
+    ls_files_v_is_unsafe(&out.stdout, truncated)
 }
 
 fn unpushed_commit_count(wt_path: &Path) -> u64 {
@@ -1174,6 +1202,11 @@ pub struct FiledFindingRecord {
     pub title: String,
     pub component: String,
     pub reason_code: String,
+    /// V4-S5: Sanitized/redacted reproduction telemetry (run ID, claim
+    /// generation, workflow version, exit code) stored privately on-host
+    /// without destabilizing the idempotency-keyed proposal body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_note: Option<String>,
     pub first_seen_at: u64,
     pub last_seen_at: u64,
     pub cooldown_until: u64,
@@ -1474,6 +1507,40 @@ impl AgentDoctorLedger {
         cooldown_secs: u64,
         recurrence_epoch: u64,
     ) -> Result<()> {
+        self.record_filed_finding_with_evidence(
+            error_signature,
+            idempotency_key,
+            finding_id,
+            proposal_id,
+            server_status,
+            proposal_mode,
+            title,
+            component,
+            reason_code,
+            None,
+            now,
+            cooldown_secs,
+            recurrence_epoch,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_filed_finding_with_evidence(
+        &mut self,
+        error_signature: &str,
+        idempotency_key: &str,
+        finding_id: &str,
+        proposal_id: Option<&str>,
+        server_status: Option<&str>,
+        proposal_mode: &str,
+        title: &str,
+        component: &str,
+        reason_code: &str,
+        evidence_note: Option<&str>,
+        now: u64,
+        cooldown_secs: u64,
+        recurrence_epoch: u64,
+    ) -> Result<()> {
         // Server-issued `proposal_id` / `finding_id` are 64-hex SHA-256 digests,
         // not secrets; preserve exact hex IDs so `GET /proposals/{id}` succeeds.
         let safe_server_id = |raw: &str, max_len: usize| -> String {
@@ -1485,6 +1552,10 @@ impl AgentDoctorLedger {
         };
         let safe_proposal_id = proposal_id.map(|p| safe_server_id(p, 128));
         let safe_status = server_status.map(|s| sanitize_structured_id(s, 32));
+        let safe_evidence = evidence_note
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| redact_text(s, 512));
         if let Some(existing) = self.state.filed_findings.get_mut(error_signature) {
             existing.last_seen_at = now;
             existing.cooldown_until = now.saturating_add(cooldown_secs);
@@ -1496,6 +1567,9 @@ impl AgentDoctorLedger {
             }
             if safe_status.is_some() {
                 existing.server_status = safe_status;
+            }
+            if safe_evidence.is_some() {
+                existing.evidence_note = safe_evidence;
             }
             existing.proposal_mode = sanitize_structured_id(proposal_mode, 32);
             existing.reason_code = sanitize_structured_id(reason_code, 64);
@@ -1523,6 +1597,7 @@ impl AgentDoctorLedger {
                     title: redact_text(title, 256),
                     component: sanitize_structured_id(component, 64),
                     reason_code: sanitize_structured_id(reason_code, 64),
+                    evidence_note: safe_evidence,
                     first_seen_at: now,
                     last_seen_at: now,
                     cooldown_until: now.saturating_add(cooldown_secs),
@@ -1628,6 +1703,7 @@ impl AgentDoctorLedger {
                     "title": redact_text(&f.title, 256),
                     "component": f.component,
                     "reason_code": f.reason_code,
+                    "evidence_note": f.evidence_note.as_deref().map(|e| redact_text(e, 512)),
                     "first_seen_at": f.first_seen_at,
                     "last_seen_at": f.last_seen_at,
                     "cooldown_until": f.cooldown_until,
@@ -1743,11 +1819,25 @@ pub fn run_doctor_tick_for_root(
 
 pub fn run_doctor_tick_for_root_with_options(
     root: &Path,
-    mut input: DoctorDiagnosisInput,
+    input: DoctorDiagnosisInput,
     now: u64,
     daemon_reachable: bool,
     scan_worktrees: bool,
 ) -> Result<Value> {
+    let (val, _report) =
+        run_doctor_tick_returning_full(root, input, now, daemon_reachable, scan_worktrees)?;
+    Ok(val)
+}
+
+/// Same as [`run_doctor_tick_for_root_with_options`], also returning the full
+/// **untruncated** [`DoctorDiagnosisReport`] so filing sees ALL proposals (V4-B1).
+pub fn run_doctor_tick_returning_full(
+    root: &Path,
+    mut input: DoctorDiagnosisInput,
+    now: u64,
+    daemon_reachable: bool,
+    scan_worktrees: bool,
+) -> Result<(Value, DoctorDiagnosisReport)> {
     let doctor_dir = root.join("doctor");
     let mut ledger = AgentDoctorLedger::open(&doctor_dir)?;
     if input.observed_at == 0 {
@@ -1791,23 +1881,153 @@ pub fn run_doctor_tick_for_root_with_options(
         ledger.record_diagnosis(&report, now)?;
     }
     let status = ledger.sanitized_status(now);
-    Ok(json!({
-        "report": bounded_report_json(&report),
-        "status": status,
-        "daemon_reachable": daemon_reachable,
-        "backoff_suppressed": backoff_suppressed,
-    }))
+    Ok((
+        json!({
+            "report": bounded_report_json(&report),
+            "status": status,
+            "daemon_reachable": daemon_reachable,
+            "backoff_suppressed": backoff_suppressed,
+        }),
+        report,
+    ))
+}
+
+/// Collect the **full** untruncated proposal list for `root` (including
+/// read-only worktree orphan scanning outside the 3 s IPC deadline — V4-B1, V4-B2).
+/// Never modifies the ledger, so it never contends with or blocks concurrent ticks.
+pub fn collect_full_proposals_with_worktrees(
+    root: &Path,
+    now: u64,
+    daemon_healthy: bool,
+    hourly_due: bool,
+    explicit_input: Option<&DoctorDiagnosisInput>,
+) -> (Vec<DoctorBugProposalDraft>, DoctorDiagnosisReport) {
+    let mut input = explicit_input
+        .cloned()
+        .unwrap_or_else(|| DoctorDiagnosisInput {
+            observed_at: now,
+            hourly_due,
+            orchestrator_daemon_healthy: daemon_healthy,
+            ..Default::default()
+        });
+    if input.observed_at == 0 {
+        input.observed_at = now;
+    }
+    if !daemon_healthy {
+        input.orchestrator_daemon_healthy = false;
+    }
+    let mut dead_map = AgentDoctorLedger::open(&root.join("doctor"))
+        .map(|l| l.state.observed_dead_at.clone())
+        .unwrap_or_default();
+    let collected = collect_local_observations_with_state(
+        root,
+        now,
+        input.orchestrator_daemon_healthy,
+        input.hourly_due,
+        &mut dead_map,
+        true,
+    );
+    if input.leases.is_empty() {
+        input.leases = collected.leases;
+    }
+    if input.worktrees.is_empty() {
+        input.worktrees = collected.worktrees;
+    }
+    input.session_valid = input.session_valid && collected.session_valid;
+    input.credentials_valid = input.credentials_valid && collected.credentials_valid;
+    input.keychain_unlocked = input.keychain_unlocked && collected.keychain_unlocked;
+    for sig in collected.symptoms {
+        if !input
+            .symptoms
+            .iter()
+            .any(|s| s.code == sig.code && s.task_id == sig.task_id)
+        {
+            input.symptoms.push(sig);
+        }
+    }
+    let report = diagnose_doctor_input(&input);
+    let proposals = report.bug_proposals.clone();
+    (proposals, report)
+}
+
+/// Merge orphan-worktree findings into a bounded IPC `report` JSON object (V4-B2).
+pub fn merge_worktree_findings_into_report(
+    report_json: &mut Value,
+    wt_report: &DoctorDiagnosisReport,
+) {
+    if wt_report.healthy {
+        return;
+    }
+    let Some(obj) = report_json.as_object_mut() else {
+        return;
+    };
+    obj.insert("healthy".into(), json!(false));
+    let mut merged_findings = obj
+        .get("findings")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut seen: BTreeSet<String> = merged_findings
+        .iter()
+        .filter_map(|v| v["error_signature"].as_str().map(str::to_owned))
+        .collect();
+    let mut added_count = 0usize;
+    for f in &wt_report.findings {
+        if seen.insert(f.error_signature.clone()) {
+            added_count += 1;
+            if merged_findings.len() < MAX_IPC_FINDINGS
+                && let Ok(v) = serde_json::to_value(f)
+            {
+                merged_findings.push(v);
+            }
+        }
+    }
+    let prev_total = obj
+        .get("total_findings_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize;
+    obj.insert("findings".into(), Value::Array(merged_findings));
+    obj.insert(
+        "total_findings_count".into(),
+        json!(prev_total + added_count),
+    );
+    let prev_bugs = obj
+        .get("harness_bug_count")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize;
+    let added_bugs = wt_report
+        .findings
+        .iter()
+        .filter(|f| f.classification.is_harness_bug())
+        .count();
+    obj.insert("harness_bug_count".into(), json!(prev_bugs + added_bugs));
 }
 
 /// When `<root>/doctor-config.json` explicitly enables Agent Doctor filing or
-/// pruning, invoke `tix pool doctor tick` with the **already-diagnosed**
-/// `bug_proposals` via `--proposals-file` and `--skip-due-check` so:
-/// - hourly and stuck ticks both actually file real proposals (V3-B1),
-/// - `last_healthy`, `last_hourly_run_at`, and backoff are NEVER overwritten (V3-B1),
-/// - failures are returned and surfaced rather than silently discarded (V3-B1).
+/// pruning, invoke `tix pool doctor tick` with the **full untruncated**
+/// `bug_proposals` list via `--proposals-file` and `--skip-due-check` (V3-B1, V4-B1).
 pub fn maybe_execute_configured_filing(
     root: &Path,
     report_json: &Value,
+    trigger: &str,
+) -> Option<Value> {
+    let observed_at = report_json["observed_at"].as_u64().unwrap_or(0);
+    let proposals: Vec<DoctorBugProposalDraft> = report_json
+        .get("bug_proposals")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| serde_json::from_value(v.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    maybe_execute_configured_filing_for_proposals(root, observed_at, &proposals, trigger)
+}
+
+pub fn maybe_execute_configured_filing_for_proposals(
+    root: &Path,
+    observed_at: u64,
+    proposals: &[DoctorBugProposalDraft],
     trigger: &str,
 ) -> Option<Value> {
     let cfg = load_doctor_runtime_config(root)?;
@@ -1825,11 +2045,6 @@ pub fn maybe_execute_configured_filing(
             "error": "doctor-config.json missing origin, project, parent_task, or doctor_key_file",
         }));
     };
-    let proposals = report_json
-        .get("bug_proposals")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
     if proposals.is_empty() && !cfg.safe_worktree_prune {
         return Some(
             json!({ "ok": true, "filed": [], "deduplicated": [], "skipped": "no_proposals" }),
@@ -1850,7 +2065,7 @@ pub fn maybe_execute_configured_filing(
     let Ok(mut tmp_props) = tempfile::NamedTempFile::new_in(&doctor_dir) else {
         return Some(json!({ "ok": false, "error": "failed to create temp proposals file" }));
     };
-    let Ok(prop_bytes) = serde_json::to_vec(&proposals) else {
+    let Ok(prop_bytes) = serde_json::to_vec(proposals) else {
         return Some(json!({ "ok": false, "error": "failed to encode proposals JSON" }));
     };
     if tmp_props.write_all(&prop_bytes).is_err() || tmp_props.flush().is_err() {
@@ -1862,7 +2077,7 @@ pub fn maybe_execute_configured_filing(
         return Some(json!({ "ok": false, "error": "failed to create temp input file" }));
     };
     let empty_input = DoctorDiagnosisInput {
-        observed_at: report_json["observed_at"].as_u64().unwrap_or(0),
+        observed_at,
         ..Default::default()
     };
     if let Ok(ib) = serde_json::to_vec(&empty_input) {

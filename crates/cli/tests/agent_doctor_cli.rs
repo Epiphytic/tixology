@@ -849,8 +849,8 @@ fn round3_missing_explicit_config_proposals_file_and_conflict_recovery() {
     assert_eq!(pf_json["status"]["last_healthy"], false);
     assert_eq!(pf_json["status"]["consecutive_external_failures"], 2);
 
-    // V3-B5: Recoverable `conflict-409` after cooldown refreshes cooldown and
-    // exits 0 instead of wedging permanently with exit 1!
+    // V4-S2: After `conflict-409` cooldown expires, advance epoch and re-file
+    // cleanly as `-r1` instead of silently blocking forever!
     let conflict_state = dir.path().join("conflict-state");
     let stub_c = StubServer::start(None, "suggest", 409, None, 3);
     let c1 = Command::new(tix_bin())
@@ -883,12 +883,70 @@ fn round3_missing_explicit_config_proposals_file_and_conflict_recovery() {
         rec["cooldown_until"] = json!(0);
     }
     write_private_file(&c_ledger, &doc.to_string());
+    let stub_c2 = StubServer::start(None, "suggest", 201, None, 3);
     let c2 = Command::new(tix_bin())
         .args(["pool", "doctor", "tick", "--state-dir"])
         .arg(&conflict_state)
         .args(["--input"])
         .arg(&bug_input)
         .args(["--config"])
+        .arg(&enabled_cfg)
+        .args([
+            "--no-overlay",
+            "--origin",
+            &stub_c2.origin,
+            "--project",
+            "tixology",
+            "--doctor-key-file",
+        ])
+        .arg(&key_path)
+        .args([
+            "--parent-task",
+            "investigations-root",
+            "--allow-loopback-http",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        c2.status.success(),
+        "conflict-409 re-file failed: {}",
+        String::from_utf8_lossy(&c2.stderr)
+    );
+    let c2_json: Value = serde_json::from_slice(&c2.stdout).unwrap();
+    assert_eq!(c2_json["filed"].as_array().unwrap().len(), 1);
+    assert!(
+        c2_json["filed"][0]["idempotency_key"]
+            .as_str()
+            .unwrap()
+            .ends_with("-r1"),
+        "expected recurrence epoch -r1 after conflict cooldown: {c2_json}"
+    );
+
+    // V4-S6: Reject 3-char signature cleanly (exit 2, no panic), redact ghp_
+    // token in `--proposals-file`, and reject symlink / 0666 file!
+    let bad_sig_file = dir.path().join("bad-sig.json");
+    write_private_file(
+        &bad_sig_file,
+        &json!([{
+            "error_signature": "abc",
+            "idempotency_key": "agent-doctor-abc",
+            "title": "bad",
+            "description": "bad",
+            "evidence_note": "",
+            "reason": "hook_protocol_failure",
+            "component": "agent-turn",
+            "task_ids": []
+        }])
+        .to_string(),
+    );
+    let bad_sig_out = Command::new(tix_bin())
+        .args(["pool", "doctor", "tick", "--state-dir"])
+        .arg(dir.path().join("bad-sig-state"))
+        .args(["--input"])
+        .arg(&empty_in)
+        .args(["--proposals-file"])
+        .arg(&bad_sig_file)
+        .args(["--skip-due-check", "--config"])
         .arg(&enabled_cfg)
         .args([
             "--no-overlay",
@@ -906,16 +964,108 @@ fn round3_missing_explicit_config_proposals_file_and_conflict_recovery() {
         ])
         .output()
         .unwrap();
+    assert_eq!(bad_sig_out.status.code(), Some(2));
+
+    let world_readable = dir.path().join("world.json");
+    fs::write(&world_readable, "[]").unwrap();
+    fs::set_permissions(&world_readable, fs::Permissions::from_mode(0o666)).unwrap();
+    let symlink_pf = dir.path().join("link.json");
+    std::os::unix::fs::symlink(&world_readable, &symlink_pf).unwrap();
+    for bad_path in [&world_readable, &symlink_pf] {
+        let rej = Command::new(tix_bin())
+            .args(["pool", "doctor", "tick", "--state-dir"])
+            .arg(dir.path().join("rej-state"))
+            .args(["--input"])
+            .arg(&empty_in)
+            .args(["--proposals-file"])
+            .arg(bad_path)
+            .args(["--skip-due-check", "--config"])
+            .arg(&enabled_cfg)
+            .args([
+                "--no-overlay",
+                "--origin",
+                "http://127.0.0.1:9",
+                "--project",
+                "tixology",
+                "--doctor-key-file",
+            ])
+            .arg(&key_path)
+            .args([
+                "--parent-task",
+                "investigations-root",
+                "--allow-loopback-http",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            rej.status.code(),
+            Some(2),
+            "expected exit 2 rejecting {}",
+            bad_path.display()
+        );
+    }
+
+    let secret_pf = dir.path().join("secret-props.json");
+    let sig_b = "b".repeat(64);
+    write_private_file(
+        &secret_pf,
+        &json!([{
+            "error_signature": sig_b,
+            "idempotency_key": format!("agent-doctor-{}", &sig_b[..32]),
+            "title": "Leak ghp_titleSecret123456",
+            "description": "Body ghp_bodySecret123456",
+            "evidence_note": "Run ID: run-v4s5 ghp_evSecret123456",
+            "reason": "hook_protocol_failure",
+            "component": "agent-turn",
+            "task_ids": []
+        }])
+        .to_string(),
+    );
+    let stub_sec = StubServer::start(None, "suggest", 201, None, 3);
+    let sec_out = Command::new(tix_bin())
+        .args(["pool", "doctor", "tick", "--state-dir"])
+        .arg(dir.path().join("sec-state"))
+        .args(["--input"])
+        .arg(&empty_in)
+        .args(["--proposals-file"])
+        .arg(&secret_pf)
+        .args(["--skip-due-check", "--config"])
+        .arg(&enabled_cfg)
+        .args([
+            "--no-overlay",
+            "--origin",
+            &stub_sec.origin,
+            "--project",
+            "tixology",
+            "--doctor-key-file",
+        ])
+        .arg(&key_path)
+        .args([
+            "--parent-task",
+            "investigations-root",
+            "--allow-loopback-http",
+        ])
+        .output()
+        .unwrap();
     assert!(
-        c2.status.success(),
-        "conflict-409 wedged exit non-zero: {}",
-        String::from_utf8_lossy(&c2.stderr)
+        sec_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&sec_out.stderr)
     );
-    let c2_json: Value = serde_json::from_slice(&c2.stdout).unwrap();
-    assert_eq!(
-        c2_json["deduplicated"][0]["source"],
-        "http_409_conflict_cooldown"
-    );
+    let sec_json: Value = serde_json::from_slice(&sec_out.stdout).unwrap();
+    // V4-S5: Sanitized evidence_note persisted in ledger status!
+    let ev_saved = sec_json["status"]["filed_findings"][0]["evidence_note"]
+        .as_str()
+        .unwrap();
+    assert!(ev_saved.contains("run-v4s5"));
+    assert!(!ev_saved.contains("ghp_evSecret123456"));
+    {
+        let calls = stub_sec.calls.lock().unwrap();
+        let sent = calls[2].1.to_string();
+        assert!(!sent.contains("ghp_titleSecret123456"));
+        assert!(!sent.contains("ghp_bodySecret123456"));
+        assert!(sent.contains("[REDACTED]"));
+    }
 
     // V3-S3: HTTP 404 on prior proposal_id clears stale pointer and re-evaluates cleanly!
     let stale404_state = dir.path().join("stale404-state");

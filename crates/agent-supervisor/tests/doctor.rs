@@ -809,3 +809,79 @@ fn round3_redaction_classification_signature_and_serde_regressions() {
         "github_auth_failed"
     );
 }
+
+#[test]
+fn round4_redaction_variants_and_signature_normalizer() {
+    // V4-S4: Normalized key names, doubly-escaped JSON, escaped quotes inside
+    // escaped JSON values, and `]` in URL passwords.
+    let cases = [
+        ("authToken=myAuthTok12345", "myAuthTok12345"),
+        ("apiToken=myApiTok12345", "myApiTok12345"),
+        ("sessionToken=mySessTok12345", "mySessTok12345"),
+        ("userPassword=myUserPass12345", "myUserPass12345"),
+        ("signingKey=mySignKey12345", "mySignKey12345"),
+        ("sshPassphrase=mySshPhrase12345", "mySshPhrase12345"),
+        ("secretKey=mySecretKey12345", "mySecretKey12345"),
+        ("secretAccessKey=mySecAccKey12345", "mySecAccKey12345"),
+        ("credential=myCredBlob12345", "myCredBlob12345"),
+        ("--private-key myCliPrivKey123", "myCliPrivKey123"),
+        (
+            r#"{\\"password\\": \\"doublyEscapedPw99\\"}"#,
+            "doublyEscapedPw99",
+        ),
+        (r#"{\"password\": \"pw\\\"withQuote99\"}"#, "withQuote99"),
+        (
+            "postgres://alice:pw]bracket@db.internal:5432/app",
+            "pw]bracket",
+        ),
+    ];
+    for (input, secret) in cases {
+        let out = redact_text(input, 512);
+        assert!(!out.contains(secret), "V4-S4 leak for `{input}` -> `{out}`");
+        assert!(
+            out.contains("[REDACTED]"),
+            "V4-S4 missing [REDACTED] for `{input}` -> `{out}`"
+        );
+    }
+
+    // V4-N1: Preserve distinct status/exit/signal codes and normalize drift tokens.
+    let cls = FailureClass::HarnessBug(HarnessBugReason::RepeatedDeterministicCrash);
+    assert_ne!(
+        compute_error_signature(cls, "agentd", "err", "status: 404"),
+        compute_error_signature(cls, "agentd", "err", "status: 500"),
+    );
+    assert_ne!(
+        compute_error_signature(cls, "agentd", "err", "status code 404"),
+        compute_error_signature(cls, "agentd", "err", "status code 500"),
+    );
+    assert_ne!(
+        compute_error_signature(cls, "agentd", "err", "exit code: 1"),
+        compute_error_signature(cls, "agentd", "err", "exit code: 137"),
+    );
+    assert_ne!(
+        compute_error_signature(cls, "agentd", "err", "exited with code 1"),
+        compute_error_signature(cls, "agentd", "err", "exited with code 137"),
+    );
+    assert_ne!(
+        compute_error_signature(cls, "agentd", "err", "killed by signal 9"),
+        compute_error_signature(cls, "agentd", "err", "killed by signal 11"),
+    );
+    assert_eq!(
+        compute_error_signature(
+            cls,
+            "agentd",
+            "err",
+            "attempt #3: (attempt 3/5) took 1.5ms 2m at 127.0.0.1:4123 path=/private/tmp/a",
+        ),
+        compute_error_signature(
+            cls,
+            "agentd",
+            "err",
+            "attempt #8: (attempt 4/5) took 9.2ms 5m at 127.0.0.1:9999 path=/tmp/b",
+        ),
+    );
+    assert_eq!(
+        compute_error_signature(cls, "agentd", "err", r#"file="/private/tmp/x""#),
+        compute_error_signature(cls, "agentd", "err", r#"file="/tmp/y""#),
+    );
+}

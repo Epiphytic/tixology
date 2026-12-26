@@ -613,14 +613,16 @@ pub async fn run(root: &Root) -> Result<()> {
                                             let now = crate::lifecycle::now().unwrap_or(0) / 1000;
                                             let input =
                                                 crate::agent_doctor::DoctorDiagnosisInput::default();
-                                            if let Ok(result) =
-                                                crate::agent_doctor::run_doctor_tick_for_root_with_options(
-                                                    &root_path, input, now, true, false,
+                                            if let Ok((result, full_report)) =
+                                                crate::agent_doctor::run_doctor_tick_returning_full(
+                                                    &root_path, input, now, true, true,
                                                 )
                                             {
-                                                let _ = crate::agent_doctor::maybe_execute_configured_filing(
+                                                let _ = result;
+                                                let _ = crate::agent_doctor::maybe_execute_configured_filing_for_proposals(
                                                     &root_path,
-                                                    &result["report"],
+                                                    full_report.observed_at,
+                                                    &full_report.bug_proposals,
                                                     "stuck",
                                                 );
                                             }

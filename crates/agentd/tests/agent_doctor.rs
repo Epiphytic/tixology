@@ -1403,9 +1403,11 @@ fn v3_b2_live_ipc_handles_60_leases_64_escalations_and_20_worktrees() {
         .stdin(Stdio::null())
         .output()
         .unwrap();
+    // V4-B2: The daemon IPC call returns immediately (< 3 s); the client
+    // process then runs the full read-only scan across all 20 worktrees.
     assert!(
-        start.elapsed() < Duration::from_secs(3),
-        "IPC tick stalled on 20 worktrees: {:?}",
+        start.elapsed() < Duration::from_secs(15),
+        "20-worktree doctor-tick took too long: {:?}",
         start.elapsed()
     );
     assert!(
@@ -1417,18 +1419,20 @@ fn v3_b2_live_ipc_handles_60_leases_64_escalations_and_20_worktrees() {
     assert_eq!(val_60["doctor"]["daemon_reachable"], true);
     assert_eq!(val_60["doctor"]["report"]["healthy"], true, "{val_60}");
 
-    // (b) 64 fresh escalations on one lease over real Unix socket IPC.
+    // (b) 64 fresh escalations on one lease over real Unix socket IPC (V4-S7:
+    // use real `FleetEscalationEvent` field names `recorded_at` and `detail`,
+    // and assert ledger loaded cleanly rather than `fleet_ledger_corrupt`).
     let lp = fleet_dir.join("fleet-orchestrator-ledger.json");
     let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&lp).unwrap()).unwrap();
     let events: Vec<serde_json::Value> = (1..=64u64)
         .map(|seq| {
             serde_json::json!({
                 "seq": seq,
-                "at": now,
+                "recorded_at": now,
                 "kind": "escalate_agent_doctor",
                 "slot_id": "slot-00",
                 "task_id": "task-healthy-00",
-                "reason": format!("escalation event number {seq} on slot-00")
+                "detail": format!("escalation event number {seq} on slot-00")
             })
         })
         .collect();
@@ -1458,6 +1462,22 @@ fn v3_b2_live_ipc_handles_60_leases_64_escalations_and_20_worktrees() {
     let val_esc: serde_json::Value = serde_json::from_slice(&out_esc.stdout).unwrap();
     assert_eq!(val_esc["doctor"]["daemon_reachable"], true);
     assert_eq!(val_esc["doctor"]["report"]["healthy"], false);
+    assert!(
+        val_esc["doctor"]["report"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["code"] != "fleet_ledger_corrupt"),
+        "V4-S7 ledger loaded as corrupt instead of real escalations: {val_esc}"
+    );
+    assert!(
+        val_esc["doctor"]["report"]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["code"] == "escalate_agent_doctor"),
+        "expected escalate_agent_doctor finding: {val_esc}"
+    );
 }
 
 #[test]
@@ -1710,6 +1730,376 @@ fn v3_s2_failing_lsof_refuses_worktree_prune() {
             "reexec failed: stdout={} stderr={}",
             String::from_utf8_lossy(&reexec.stdout),
             String::from_utf8_lossy(&reexec.stderr)
+        );
+    }
+}
+
+#[test]
+fn v4_b1_b2_b3_b4_s1_s3_regressions() {
+    use std::io::Write as _;
+
+    // V4-S3: Truncated `git ls-files -v` output MUST be treated as unsafe!
+    assert!(tixology_agentd::agent_doctor::ls_files_v_is_unsafe(
+        b"H tracked.txt\n",
+        true
+    ));
+    assert!(!tixology_agentd::agent_doctor::ls_files_v_is_unsafe(
+        b"H tracked.txt\n",
+        false
+    ));
+
+    let write_central = |path: &Path, safe_prune: bool| {
+        fs::write(
+            path,
+            format!(
+                r#"
+schema_version = 1
+
+[listeners.agent_doctor]
+enabled = true
+placement = "local"
+signer_ref = "secret://roles/agent-doctor"
+interval_seconds = 3600
+stuck_dwell_sla_seconds = 1800
+max_recovery_attempts = 3
+investigation_branch = "/task/investigations/"
+auto_file_harness_bugs = true
+safe_worktree_prune = {safe_prune}
+dedup_cooldown_seconds = 21600
+managed_permissions = ["observe", "transcript", "screen"]
+"#
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    };
+
+    let tix_bin = find_tix_bin();
+
+    // V4-B1: 12 lost tickets MUST file ALL 12 proposals (NOT truncated at 8)!
+    {
+        let stub = MiniAddStub::start();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+        let key_path = root.join("doctor.key");
+        fs::write(&key_path, format!("{:064x}\n", 61u8)).unwrap();
+        fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600)).unwrap();
+        let central_cfg = root.join("central.toml");
+        write_central(&central_cfg, false);
+        let doctor_cfg = root.join("doctor-config.json");
+        fs::write(
+            &doctor_cfg,
+            serde_json::to_vec(&serde_json::json!({
+                "enabled": true,
+                "auto_file_harness_bugs": true,
+                "safe_worktree_prune": false,
+                "origin": stub.origin,
+                "project": "tixology",
+                "parent_task": "investigations-root",
+                "doctor_key_file": key_path,
+                "central_config_path": central_cfg,
+                "allow_loopback_http": true,
+                "tix_bin": tix_bin,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::set_permissions(&doctor_cfg, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let leases: Vec<serde_json::Value> = (0..12)
+            .map(|i| {
+                serde_json::json!({
+                    "task_id": format!("task-lost-{i:02}"),
+                    "worker_exited_without_receipt": true,
+                    "dwell_secs": 300
+                })
+            })
+            .collect();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+            .arg("--root")
+            .arg(root)
+            .args(["doctor-tick", "--trigger", "stuck"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(&serde_json::to_vec(&serde_json::json!({ "leases": leases })).unwrap())
+            .unwrap();
+        drop(child.stdin.take());
+        let out = child.wait_with_output().unwrap();
+        assert!(
+            out.status.success(),
+            "V4-B1 tick failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let filed_bodies = stub.added_bodies.lock().unwrap();
+        let raw_bodies = serde_json::Value::Array(filed_bodies.clone()).to_string();
+        for i in 0..12 {
+            let tid = format!("task-lost-{i:02}");
+            assert!(
+                raw_bodies.contains(&tid),
+                "V4-B1 missing lost ticket {tid} in filed proposals"
+            );
+        }
+        // All 12 lost tickets + 1 `daemon_unhealthy` (no daemon running here) = 13.
+        assert_eq!(
+            filed_bodies.len(),
+            13,
+            "V4-B1 expected 12 lost tickets + daemon_unhealthy = 13, got {}",
+            filed_bodies.len()
+        );
+    }
+
+    // V4-B4: Corrupt fleet ledger + `safe_worktree_prune = true` MUST still file!
+    // V4-S1: Failed filing (unreachable server) MUST exit non-zero!
+    {
+        let stub = MiniAddStub::start();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+        let fleet_dir = root.join("fleet");
+        fs::create_dir_all(&fleet_dir).unwrap();
+        fs::set_permissions(&fleet_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        let bad_ledger = fleet_dir.join("fleet-orchestrator-ledger.json");
+        fs::write(&bad_ledger, b"{corrupt").unwrap();
+        fs::set_permissions(&bad_ledger, fs::Permissions::from_mode(0o600)).unwrap();
+        let key_path = root.join("doctor.key");
+        fs::write(&key_path, format!("{:064x}\n", 62u8)).unwrap();
+        fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600)).unwrap();
+        let central_cfg = root.join("central.toml");
+        write_central(&central_cfg, true);
+        let doctor_cfg = root.join("doctor-config.json");
+        let repo = root.join("repo");
+        let pool = root.join("pool");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&pool).unwrap();
+        fs::write(
+            &doctor_cfg,
+            serde_json::to_vec(&serde_json::json!({
+                "enabled": true,
+                "auto_file_harness_bugs": true,
+                "safe_worktree_prune": true,
+                "repo_root": repo,
+                "pool_root": pool,
+                "origin": stub.origin,
+                "project": "tixology",
+                "parent_task": "investigations-root",
+                "doctor_key_file": key_path,
+                "central_config_path": central_cfg,
+                "allow_loopback_http": true,
+                "tix_bin": tix_bin,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::set_permissions(&doctor_cfg, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let out = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+            .arg("--root")
+            .arg(root)
+            .args(["doctor-tick", "--trigger", "hourly"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            !stub.added_bodies.lock().unwrap().is_empty(),
+            "V4-B4 corrupt ledger with prune enabled filed 0 proposals: stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // Prune fails on corrupt ledger so filing.ok is false -> V4-S1 exits non-zero!
+        assert!(
+            !out.status.success(),
+            "V4-S1 expected non-zero exit when filing/prune failed"
+        );
+    }
+
+    // V4-B2: 2 ten-day-old orphan worktrees detected as `orphaned_worktree_clean`
+    // by `doctor-tick` on a healthy running daemon!
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(root.join("config.json"), b"{\"agents\":[]}").unwrap();
+        fs::set_permissions(root.join("config.json"), fs::Permissions::from_mode(0o600)).unwrap();
+        let repo = tmp.path().join("repo");
+        let pool = tmp.path().join("pool");
+        let remote = tmp.path().join("remote.git");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&pool).unwrap();
+        let git = |cwd: &Path, args: &[&str]| {
+            let out = Command::new("git")
+                .current_dir(cwd)
+                .args(args)
+                .env("GIT_AUTHOR_NAME", "Test")
+                .env("GIT_AUTHOR_EMAIL", "test@example.com")
+                .env("GIT_COMMITTER_NAME", "Test")
+                .env("GIT_COMMITTER_EMAIL", "test@example.com")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {:?} failed", args);
+        };
+        git(tmp.path(), &["init", "--bare", remote.to_str().unwrap()]);
+        git(&repo, &["init", "-b", "main"]);
+        fs::write(repo.join("README.md"), "ok\n").unwrap();
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-m", "init"]);
+        git(
+            &repo,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
+        git(&repo, &["push", "-u", "origin", "main"]);
+        let wt = pool.join("wt-old-orphan");
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "work/old",
+                wt.to_str().unwrap(),
+                "main",
+            ],
+        );
+        // Backdate worktree & gitdir mtimes by 10 days using `touch -t`.
+        let old_ts = "202001010000";
+        let _ = Command::new("touch").args(["-t", old_ts]).arg(&wt).output();
+        let _ = Command::new("touch")
+            .args(["-t", old_ts])
+            .arg(wt.join("README.md"))
+            .output();
+        let _ = Command::new("touch")
+            .args(["-t", old_ts])
+            .arg(wt.join(".git"))
+            .output();
+        if let Ok(text) = fs::read_to_string(wt.join(".git"))
+            && let Some(raw_gd) = text.lines().find_map(|l| l.strip_prefix("gitdir: "))
+        {
+            let gd = Path::new(raw_gd.trim());
+            for rel in ["HEAD", "index", "logs/HEAD", "FETCH_HEAD", "COMMIT_EDITMSG"] {
+                let _ = Command::new("touch")
+                    .args(["-t", old_ts])
+                    .arg(gd.join(rel))
+                    .output();
+            }
+        }
+        let doctor_cfg = root.join("doctor-config.json");
+        fs::write(
+            &doctor_cfg,
+            serde_json::to_vec(&serde_json::json!({
+                "enabled": false,
+                "repo_root": repo,
+                "pool_root": pool,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::set_permissions(&doctor_cfg, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let mut daemon = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+            .arg("--root")
+            .arg(root)
+            .arg("run")
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < deadline {
+            if Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+                .arg("--root")
+                .arg(root)
+                .arg("status")
+                .output()
+                .unwrap()
+                .status
+                .success()
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        let wt_out = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+            .arg("--root")
+            .arg(root)
+            .args(["doctor-tick", "--trigger", "hourly"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+
+        // V4-B3: 11 KB healthy JSON on stdin MUST NOT report false `daemon_unhealthy`!
+        let pad = "a".repeat(11_000);
+        let mut big_child = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+            .arg("--root")
+            .arg(root)
+            .args(["doctor-tick", "--trigger", "hourly"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let big_payload = serde_json::json!({
+            "observed_at": now_secs(),
+            "run_id": pad,
+        });
+        big_child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(&serde_json::to_vec(&big_payload).unwrap())
+            .unwrap();
+        drop(big_child.stdin.take());
+        let big_out = big_child.wait_with_output().unwrap();
+
+        let _ = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+            .arg("--root")
+            .arg(root)
+            .arg("stop")
+            .output();
+        let _ = daemon.wait();
+
+        assert!(
+            wt_out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&wt_out.stderr)
+        );
+        let wt_val: serde_json::Value = serde_json::from_slice(&wt_out.stdout).unwrap();
+        assert_eq!(
+            wt_val["doctor"]["report"]["healthy"], false,
+            "V4-B2 missed orphan: {wt_val}"
+        );
+        assert!(
+            wt_val["doctor"]["report"]["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["code"] == "orphaned_worktree_clean"),
+            "V4-B2 missing orphaned_worktree_clean: {wt_val}"
+        );
+
+        assert!(
+            big_out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&big_out.stderr)
+        );
+        let big_val: serde_json::Value = serde_json::from_slice(&big_out.stdout).unwrap();
+        assert_eq!(
+            big_val["doctor"]["daemon_reachable"], true,
+            "V4-B3 false daemon_unhealthy on 11 KB healthy stdin: {big_val}"
+        );
+        assert!(
+            big_val["doctor"]["report"]["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|f| f["code"] != "daemon_unhealthy"),
+            "V4-B3 filed false daemon_unhealthy: {big_val}"
         );
     }
 }

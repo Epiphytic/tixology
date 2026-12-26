@@ -63,7 +63,8 @@ fn match_url_userinfo(bytes: &[u8], after_scheme: usize) -> Option<usize> {
     let mut saw_colon_before_at = false;
     while i < bytes.len() {
         let b = bytes[i];
-        if b.is_ascii_whitespace() || matches!(b, b'"' | b'\'' | b'`' | b']' | b'>') {
+        // V4-S4: Do NOT break on `]` because passwords may contain `]`.
+        if b.is_ascii_whitespace() || matches!(b, b'"' | b'\'' | b'`' | b'>') {
             break;
         }
         if b == b'@' {
@@ -327,26 +328,32 @@ fn match_token_prefix(bytes: &[u8], pos: usize) -> Option<usize> {
     None
 }
 
+/// V4-S4: Normalize key names by stripping `_` and `-` and lowercasing before
+/// suffix matching so camelCase, kebab-case, CLI flags, and UPPER_SNAKE names
+/// (`authToken`, `apiToken`, `sessionToken`, `userPassword`, `signingKey`,
+/// `sshPassphrase`, `secretKey`, `secretAccessKey`, `credential`, `--private-key`)
+/// are all caught uniformly.
 const SENSITIVE_KEY_SUFFIXES: &[&[u8]] = &[
-    b"tixology_lease_token",
-    b"aws_secret_access_key",
-    b"anthropic_api_key",
-    b"ssh_passphrase",
-    b"signing_key",
-    b"client_secret",
+    b"tixologyleasetoken",
+    b"awssecretaccesskey",
+    b"secretaccesskey",
+    b"anthropicapikey",
+    b"sshpassphrase",
     b"clientsecret",
-    b"access_token",
     b"accesstoken",
-    b"refresh_token",
     b"refreshtoken",
-    b"private_key",
+    b"sessiontoken",
+    b"authtoken",
+    b"apitoken",
+    b"leasetoken",
     b"privatekey",
-    b"lease_token",
-    b"credentials",
-    b"access_key",
-    b"api_key",
-    b"api-key",
+    b"signingkey",
+    b"secretkey",
+    b"accesskey",
     b"apikey",
+    b"credentials",
+    b"credential",
+    b"userpassword",
     b"dbpassword",
     b"pgpassword",
     b"passphrase",
@@ -358,61 +365,66 @@ const SENSITIVE_KEY_SUFFIXES: &[&[u8]] = &[
     b"key",
 ];
 
+fn normalize_key_name(raw_key: &[u8]) -> Vec<u8> {
+    raw_key
+        .iter()
+        .filter(|b| !matches!(b, b'_' | b'-'))
+        .map(|b| b.to_ascii_lowercase())
+        .collect()
+}
+
 fn is_sensitive_key_name(raw_key: &[u8]) -> bool {
-    let lower: Vec<u8> = raw_key.iter().map(|b| b.to_ascii_lowercase()).collect();
-    let trimmed = lower.trim_ascii_matches_by(|b| matches!(b, b'-'));
-    if SENSITIVE_KEY_SUFFIXES.contains(&trimmed) {
+    let norm = normalize_key_name(raw_key);
+    if norm.is_empty() {
+        return false;
+    }
+    if SENSITIVE_KEY_SUFFIXES.contains(&norm.as_slice()) {
         return true;
     }
-    // Match env-var / compound key suffixes like `GITHUB_TOKEN`, `DB_PASSWORD`,
-    // `FOO_API_KEY`, `BAR_CLIENT_SECRET`, etc.
+    // Match compound prefixes ending in any sensitive suffix (except bare `key`
+    // so innocent words like `hotkey`/`turkey` are not flagged).
     for suffix in SENSITIVE_KEY_SUFFIXES {
         if *suffix == b"key" {
             continue;
         }
-        if let Some(prefix) = trimmed.strip_suffix(*suffix)
-            && (prefix.is_empty() || prefix.ends_with(b"_") || prefix.ends_with(b"-"))
-        {
+        if norm.ends_with(suffix) {
             return true;
         }
     }
     false
 }
 
-trait TrimAsciiBy {
-    fn trim_ascii_matches_by(&self, pred: impl Fn(u8) -> bool) -> &[u8];
-}
-
-impl TrimAsciiBy for [u8] {
-    fn trim_ascii_matches_by(&self, pred: impl Fn(u8) -> bool) -> &[u8] {
-        let start = self.iter().position(|b| !pred(*b)).unwrap_or(self.len());
-        let end = self
-            .iter()
-            .rposition(|b| !pred(*b))
-            .map_or(start, |p| p + 1);
-        &self[start..end]
+/// Count consecutive backslashes immediately before a `"` at `pos + bs_count`.
+fn match_json_quote(bytes: &[u8], pos: usize) -> Option<usize> {
+    let mut bs = 0usize;
+    while pos + bs < bytes.len() && bytes[pos + bs] == b'\\' && bs < 4 {
+        bs += 1;
+    }
+    if pos + bs < bytes.len() && bytes[pos + bs] == b'"' {
+        Some(bs)
+    } else {
+        None
     }
 }
 
 /// Match sensitive key/value pairs in query strings, env vars, JSON objects,
-/// **escaped JSON** (`\"password\": \"...\"`), whitespace-spaced `password = x`,
-/// and CLI flags (`--token x`, `--api-key x`) (V2-B1, V3-S1).
+/// single- or doubly-escaped JSON (`\"password\": \"...\"`, `\\"password\\": \\"...\\"`),
+/// whitespace-spaced `password = x`, and CLI flags (`--token x`, `--private-key x`)
+/// (V2-B1, V3-S1, V4-S4).
 fn match_sensitive_kv(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
     if pos > 0 && is_ident_byte(bytes[pos - 1]) {
         return None;
     }
     let mut i = pos;
-    let (quoted_key, escaped_quote) =
-        if i + 1 < bytes.len() && bytes[i] == b'\\' && bytes[i + 1] == b'"' {
-            i += 2;
-            (Some(b'"'), true)
-        } else if i < bytes.len() && matches!(bytes[i], b'"' | b'\'') {
-            let q = bytes[i];
-            i += 1;
-            (Some(q), false)
-        } else {
-            (None, false)
-        };
+    let (quoted_key, quote_bs) = if let Some(bs) = match_json_quote(bytes, i) {
+        i += bs + 1;
+        (Some(b'"'), bs)
+    } else if i < bytes.len() && bytes[i] == b'\'' {
+        i += 1;
+        (Some(b'\''), 0)
+    } else {
+        (None, 0)
+    };
     let key_start = i;
     while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-')) {
         i += 1;
@@ -426,11 +438,12 @@ fn match_sensitive_kv(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
         return None;
     }
     if let Some(q) = quoted_key {
-        if escaped_quote {
-            if i + 1 >= bytes.len() || bytes[i] != b'\\' || bytes[i + 1] != b'"' {
+        if q == b'"' {
+            let bs = match_json_quote(bytes, i)?;
+            if bs != quote_bs {
                 return None;
             }
-            i += 2;
+            i += bs + 1;
         } else {
             if i >= bytes.len() || bytes[i] != q {
                 return None;
@@ -463,20 +476,36 @@ fn match_sensitive_kv(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
     if bytes[val_start..].starts_with(REDACTED.as_bytes()) {
         return None;
     }
-    let val_end = if i + 1 < bytes.len() && bytes[i] == b'\\' && bytes[i + 1] == b'"' {
-        i += 2;
+    let val_end = if let Some(val_bs) = match_json_quote(bytes, i) {
+        i += val_bs + 1;
         while i < bytes.len() {
-            if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1] == b'"' {
-                i += 2;
+            if bytes[i] == b'\\' {
+                let mut run = 0usize;
+                while i + run < bytes.len() && bytes[i + run] == b'\\' {
+                    run += 1;
+                }
+                if i + run < bytes.len() && bytes[i + run] == b'"' {
+                    if run == val_bs {
+                        i += run + 1;
+                        break;
+                    }
+                    // Escaped quote inside the (escaped) JSON string value.
+                    i += run + 1;
+                    continue;
+                }
+                i += run;
+                continue;
+            }
+            if val_bs == 0 && bytes[i] == b'"' {
+                i += 1;
                 break;
             }
             i += 1;
         }
         i
-    } else if matches!(bytes[i], b'"' | b'\'') {
-        let quote = bytes[i];
+    } else if bytes[i] == b'\'' {
         i += 1;
-        while i < bytes.len() && bytes[i] != quote {
+        while i < bytes.len() && bytes[i] != b'\'' {
             if bytes[i] == b'\\' && i + 1 < bytes.len() {
                 i += 2;
             } else {
@@ -504,7 +533,7 @@ fn match_sensitive_kv(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
         return None;
     }
     // Avoid over-redacting innocent prose like `key: value`.
-    let key_lower: Vec<u8> = key_bytes.iter().map(|b| b.to_ascii_lowercase()).collect();
+    let key_lower = normalize_key_name(key_bytes);
     if key_lower.as_slice() == b"key" {
         let val = &bytes[val_start..val_end];
         let is_hex_like = val.len() >= 16 && val.iter().all(|b| b.is_ascii_hexdigit());
@@ -1253,18 +1282,21 @@ fn is_iso_timestamp_like(token: &str) -> bool {
 }
 
 fn is_duration_token(token: &str) -> bool {
-    let trimmed = token.trim_matches(|c: char| matches!(c, ',' | ';' | ')' | '('));
-    if let Some(num) = trimmed.strip_suffix("ms") {
-        return !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit());
-    }
-    if let Some(num) = trimmed.strip_suffix('s') {
-        let parts: Vec<&str> = num.split('.').collect();
-        return matches!(parts.len(), 1 | 2)
-            && parts
-                .iter()
-                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-    }
-    false
+    let trimmed = token.trim_matches(|c: char| matches!(c, ',' | ';' | ')' | '(' | ':'));
+    let num = if let Some(n) = trimmed.strip_suffix("ms") {
+        n
+    } else if let Some(n) = trimmed.strip_suffix('s') {
+        n
+    } else if let Some(n) = trimmed.strip_suffix('m') {
+        n
+    } else {
+        return false;
+    };
+    let parts: Vec<&str> = num.split('.').collect();
+    matches!(parts.len(), 1 | 2)
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn is_ratio_counter(token: &str) -> bool {
@@ -1285,12 +1317,35 @@ fn is_paren_ratio(token: &str) -> bool {
 }
 
 fn is_temp_path(token: &str) -> bool {
-    token.starts_with("/tmp/") || token.starts_with("/var/folders/")
+    let cleaned = token.trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | ',' | ';' | ')'));
+    cleaned.starts_with("/tmp/")
+        || cleaned.starts_with("/private/tmp/")
+        || cleaned.starts_with("/var/folders/")
+}
+
+fn is_loopback_or_ipv4_port(token: &str) -> bool {
+    let cleaned = token.trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | ')' | '('));
+    if let Some((host, port)) = cleaned.rsplit_once(':')
+        && !port.is_empty()
+        && port.bytes().all(|b| b.is_ascii_digit())
+    {
+        if host == "localhost" {
+            return true;
+        }
+        let octets: Vec<&str> = host.split('.').collect();
+        return octets.len() == 4
+            && octets
+                .iter()
+                .all(|o| !o.is_empty() && o.len() <= 3 && o.bytes().all(|b| b.is_ascii_digit()));
+    }
+    false
 }
 
 /// Normalize volatile runtime values over the **entire** redacted string
 /// (no 32-word cap!) while preserving `HTTP \d{3}`, `HTTP/1.1 \d{3}`,
-/// `status \d{3}`, `exit code \d+`, and `line \d+` (V2-S3, V3-S5).
+/// `status \d{3}`, `status: \d{3}`, `status code \d{3}`, `exit code \d+`,
+/// `exit code: \d+`, `exited with code \d+`, `signal \d+`, and `line \d+`
+/// (V2-S3, V3-S5, V4-N1).
 pub fn normalize_symptom_for_signature(raw: &str) -> String {
     let scrubbed = redact_text(raw, 2048).to_ascii_lowercase();
     let mut tokens: Vec<String> = Vec::new();
@@ -1313,10 +1368,16 @@ pub fn normalize_symptom_for_signature(raw: &str) -> String {
             prev_kw = None;
             continue;
         }
-        if let Some((k, _v)) = stripped.split_once('=') {
+        if let Some((k, v)) = stripped.split_once('=') {
             match k {
                 "retry" | "attempt" | "retries" | "attempts" | "port" => {
                     tokens.push(format!("{k}=<num>"));
+                    prev_prev_kw = prev_kw;
+                    prev_kw = None;
+                    continue;
+                }
+                _ if is_temp_path(v) => {
+                    tokens.push(format!("{k}=<tmp>"));
                     prev_prev_kw = prev_kw;
                     prev_kw = None;
                     continue;
@@ -1334,16 +1395,24 @@ pub fn normalize_symptom_for_signature(raw: &str) -> String {
                 _ => {}
             }
         }
-        // Preserve HTTP codes, `HTTP/1.1 404`, `status 404`, `exit code 137`, `line 99`.
-        let preserve_num = stripped.bytes().all(|b| b.is_ascii_digit())
-            && !stripped.is_empty()
-            && ((prev_kw == Some("http") && stripped.len() == 3)
-                || (prev_kw.is_some_and(|k| k.starts_with("http/")) && stripped.len() == 3)
-                || (prev_kw == Some("status") && stripped.len() == 3)
+        // Preserve HTTP codes, `HTTP/1.1 404`, `status 404`, `status: 404`,
+        // `status code 404`, `exit code 137`, `exit code: 137`,
+        // `exited with code 137`, `signal 9`, `line 99`.
+        let num_clean = stripped.trim_end_matches([')', '.']);
+        let preserve_num = num_clean.bytes().all(|b| b.is_ascii_digit())
+            && !num_clean.is_empty()
+            && ((prev_kw == Some("http") && num_clean.len() == 3)
+                || (prev_kw.is_some_and(|k| k.starts_with("http/")) && num_clean.len() == 3)
+                || (matches!(prev_kw, Some("status" | "status:")) && num_clean.len() == 3)
+                || (prev_prev_kw == Some("status")
+                    && prev_kw == Some("code")
+                    && num_clean.len() == 3)
                 || (prev_kw == Some("line"))
-                || (prev_prev_kw == Some("exit") && prev_kw == Some("code")));
+                || (prev_kw == Some("signal"))
+                || (matches!(prev_prev_kw, Some("exit" | "with"))
+                    && matches!(prev_kw, Some("code" | "code:"))));
         if preserve_num {
-            tokens.push(stripped.to_owned());
+            tokens.push(num_clean.to_owned());
             prev_prev_kw = prev_kw;
             prev_kw = None;
             continue;
@@ -1377,18 +1446,31 @@ pub fn normalize_symptom_for_signature(raw: &str) -> String {
             prev_kw = None;
             continue;
         }
-        if matches!(prev_kw, Some("retry" | "attempt" | "retries" | "attempts")) {
-            if is_ratio_counter(stripped) {
-                tokens.push("<num>/<num>".to_owned());
+        if matches!(
+            prev_kw,
+            Some("retry" | "attempt" | "(attempt" | "retries" | "attempts")
+        ) {
+            let ratio_inner = stripped.strip_suffix(')').unwrap_or(stripped);
+            if is_ratio_counter(ratio_inner) {
+                tokens.push(if stripped.ends_with(')') {
+                    "<num>/<num>)".to_owned()
+                } else {
+                    "<num>/<num>".to_owned()
+                });
                 prev_prev_kw = prev_kw;
                 prev_kw = None;
                 continue;
             }
-            if let Some(rest) = stripped.strip_prefix('#')
+            let hash_clean = stripped.trim_end_matches(':');
+            if let Some(rest) = hash_clean.strip_prefix('#')
                 && !rest.is_empty()
                 && rest.bytes().all(|b| b.is_ascii_digit())
             {
-                tokens.push("#<num>".to_owned());
+                tokens.push(if stripped.ends_with(':') {
+                    "#<num>:".to_owned()
+                } else {
+                    "#<num>".to_owned()
+                });
                 prev_prev_kw = prev_kw;
                 prev_kw = None;
                 continue;
@@ -1404,6 +1486,12 @@ pub fn normalize_symptom_for_signature(raw: &str) -> String {
             tokens.push("<ts>".to_owned());
         } else if is_temp_path(stripped) {
             tokens.push("<tmp>".to_owned());
+        } else if is_loopback_or_ipv4_port(stripped) {
+            let host = stripped
+                .trim_matches(|c: char| matches!(c, '"' | '\'' | ',' | ';' | ')' | '('))
+                .rsplit_once(':')
+                .map_or("host", |(h, _)| h);
+            tokens.push(format!("{host}:<port>"));
         } else if is_paren_ratio(stripped) {
             tokens.push("(<num>/<num>)".to_owned());
         } else if is_uuid_like(stripped) {
