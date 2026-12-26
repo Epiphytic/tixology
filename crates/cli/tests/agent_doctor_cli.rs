@@ -1067,14 +1067,29 @@ fn round3_missing_explicit_config_proposals_file_and_conflict_recovery() {
         assert!(sent.contains("[REDACTED]"));
     }
 
-    // V5-B1: Body sent via `--proposals-file` MUST be byte-for-byte identical
-    // to direct `tix pool doctor tick` (preserving newlines and `Error signature: <64hex>`).
+    // V5-B1 / V6-B1: Body sent via `--proposals-file` MUST be byte-for-byte
+    // identical to direct `tix pool doctor tick` (preserving newlines,
+    // `Error signature: <64hex>`, and zero `[REDACTED]]` double-redaction on
+    // `GITHUB_TOKEN`/`DB_PASSWORD`/JSON secrets!).
+    let v6_secret_bug_input = dir.path().join("v6-secret-bug.json");
+    write_private_file(
+        &v6_secret_bug_input,
+        &json!({
+            "observed_at": 1_800_000_300,
+            "symptoms": [{
+                "component": "agent-turn",
+                "code": "hook_protocol_error",
+                "message": r#"hook failed GITHUB_TOKEN=ghp_v6secret99 DB_PASSWORD=v6dbpw {"password": "v6jsonpw"}"#
+            }]
+        })
+        .to_string(),
+    );
     let stub_direct = StubServer::start(None, "suggest", 201, None, 3);
     let direct_out = Command::new(tix_bin())
         .args(["pool", "doctor", "tick", "--state-dir"])
         .arg(dir.path().join("v5-direct-state"))
         .args(["--input"])
-        .arg(&bug_input)
+        .arg(&v6_secret_bug_input)
         .args(["--config"])
         .arg(&enabled_cfg)
         .args([
@@ -1154,10 +1169,74 @@ fn round3_missing_explicit_config_proposals_file_and_conflict_recovery() {
         pf_desc.contains('\n'),
         "V5-B1 collapsed newlines: {pf_desc}"
     );
+    assert!(
+        !pf_desc.contains("[REDACTED]]"),
+        "V6-B1 double-redacted artifact in description: {pf_desc}"
+    );
     assert_eq!(
         pf_desc, direct_desc,
-        "V5-B1 --proposals-file body diverged from direct filing body"
+        "V5-B1/V6-B1 --proposals-file body diverged from direct filing body"
     );
+
+    // V6-N1: Multi-line PEM private key block in `--proposals-file` is stripped
+    // while keeping `Error signature: <64hex>`.
+    let pem_sig = "d".repeat(64);
+    let pem_pf = dir.path().join("pem-props.json");
+    write_private_file(
+        &pem_pf,
+        &json!([{
+            "error_signature": pem_sig,
+            "idempotency_key": format!("agent-doctor-{}", &pem_sig[..32]),
+            "title": "PEM test",
+            "description": format!(
+                "Classification: harness_bug (hook_protocol_failure)\nError signature: {pem_sig}\n-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAsecretPEMbodyLine123\n-----END RSA PRIVATE KEY-----\nSummary: done"
+            ),
+            "evidence_note": "",
+            "reason": "hook_protocol_failure",
+            "component": "agent-turn",
+            "task_ids": []
+        }])
+        .to_string(),
+    );
+    let stub_pem = StubServer::start(None, "suggest", 201, None, 3);
+    let pem_out = Command::new(tix_bin())
+        .args(["pool", "doctor", "tick", "--state-dir"])
+        .arg(dir.path().join("v6-pem-state"))
+        .args(["--input"])
+        .arg(&empty_in)
+        .args(["--proposals-file"])
+        .arg(&pem_pf)
+        .args(["--skip-due-check", "--config"])
+        .arg(&enabled_cfg)
+        .args([
+            "--no-overlay",
+            "--origin",
+            &stub_pem.origin,
+            "--project",
+            "tixology",
+            "--doctor-key-file",
+        ])
+        .arg(&key_path)
+        .args([
+            "--parent-task",
+            "investigations-root",
+            "--allow-loopback-http",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        pem_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pem_out.stderr)
+    );
+    let pem_desc = stub_pem.calls.lock().unwrap()[2].1["description"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(!pem_desc.contains("secretPEMbodyLine123"));
+    assert!(!pem_desc.contains("BEGIN RSA PRIVATE KEY"));
+    assert!(pem_desc.contains(&format!("Error signature: {pem_sig}")));
+    assert!(pem_desc.contains("[REDACTED]"));
 
     // V3-S3: HTTP 404 on prior proposal_id clears stale pointer and re-evaluates cleanly!
     let stale404_state = dir.path().join("stale404-state");

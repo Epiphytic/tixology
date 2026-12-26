@@ -848,6 +848,17 @@ fn round4_redaction_variants_and_signature_normalizer() {
         );
     }
 
+    // V6-B1: Already-redacted lowercase `[redacted]` must NOT be re-redacted
+    // into `[REDACTED]]`!
+    assert_eq!(
+        redact_text("github_token=[redacted]", 128),
+        "github_token=[redacted]"
+    );
+    assert_eq!(
+        redact_text("GITHUB_TOKEN=[REDACTED]", 128),
+        "GITHUB_TOKEN=[REDACTED]"
+    );
+
     // V4-N1: Preserve distinct status/exit/signal codes and normalize drift tokens.
     let cls = FailureClass::HarnessBug(HarnessBugReason::RepeatedDeterministicCrash);
     assert_ne!(

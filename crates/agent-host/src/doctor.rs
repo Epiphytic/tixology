@@ -471,9 +471,13 @@ fn match_sensitive_kv(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
     if i >= bytes.len() {
         return None;
     }
-    // Avoid double-redacting an already-redacted `[REDACTED]` value (makes
-    // `redact_text` idempotent and prevents `[REDACTED]]` artifacts).
-    if bytes[val_start..].starts_with(REDACTED.as_bytes()) {
+    // Avoid double-redacting an already-redacted `[REDACTED]` / `[redacted]`
+    // value (makes `redact_text` idempotent across lowercasing normalization
+    // and prevents `[REDACTED]]` artifacts — V6-B1).
+    if bytes[val_start..]
+        .get(..REDACTED.len())
+        .is_some_and(|v| v.eq_ignore_ascii_case(REDACTED.as_bytes()))
+    {
         return None;
     }
     let val_end = if let Some(val_bs) = match_json_quote(bytes, i) {

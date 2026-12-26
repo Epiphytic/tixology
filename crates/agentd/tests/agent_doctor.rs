@@ -2122,4 +2122,142 @@ managed_permissions = ["observe", "transcript", "screen"]
             "V4-B3 filed false daemon_unhealthy: {big_val}"
         );
     }
+
+    // V6-B2: With worktree roots configured AND an invalid credentials probe,
+    // two ticks inside the backoff window MUST keep
+    // `consecutive_external_failures == 1`, `recent_runs.len() == 1` (no
+    // duplicate run from calling `record_diagnosis` twice!), and grow backoff
+    // cleanly along BACKOFF_SECS (300, 900, 1800, 3600) when failures continue.
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(root.join("config.json"), b"{\"agents\":[]}").unwrap();
+        fs::set_permissions(root.join("config.json"), fs::Permissions::from_mode(0o600)).unwrap();
+        let cred_probe = root.join("creds.json");
+        fs::write(&cred_probe, br#"{"valid":false}"#).unwrap();
+        fs::set_permissions(&cred_probe, fs::Permissions::from_mode(0o600)).unwrap();
+        let repo = tmp.path().join("repo");
+        let pool = tmp.path().join("pool");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&pool).unwrap();
+        fs::write(
+            root.join("doctor-config.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "enabled": false,
+                "repo_root": repo,
+                "pool_root": pool,
+                "credentials_probe_file": cred_probe,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::set_permissions(
+            root.join("doctor-config.json"),
+            fs::Permissions::from_mode(0o600),
+        )
+        .unwrap();
+
+        let mut daemon = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+            .arg("--root")
+            .arg(root)
+            .arg("run")
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < deadline {
+            if Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+                .arg("--root")
+                .arg(root)
+                .arg("status")
+                .output()
+                .unwrap()
+                .status
+                .success()
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        let t1 = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+            .arg("--root")
+            .arg(root)
+            .args(["doctor-tick", "--trigger", "hourly"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let t2 = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+            .arg("--root")
+            .arg(root)
+            .args(["doctor-tick", "--trigger", "hourly"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let _ = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+            .arg("--root")
+            .arg(root)
+            .arg("stop")
+            .output();
+        let _ = daemon.wait();
+
+        assert!(
+            t1.status.success(),
+            "{}",
+            String::from_utf8_lossy(&t1.stderr)
+        );
+        assert!(
+            t2.status.success(),
+            "{}",
+            String::from_utf8_lossy(&t2.stderr)
+        );
+        let v1: serde_json::Value = serde_json::from_slice(&t1.stdout).unwrap();
+        let v2: serde_json::Value = serde_json::from_slice(&t2.stdout).unwrap();
+        assert_eq!(
+            v1["doctor"]["status"]["consecutive_external_failures"], 1,
+            "V6-B2 first tick double-counted external failure: {v1}"
+        );
+        assert_eq!(
+            v1["doctor"]["status"]["recent_runs"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1,
+            "V6-B2 first tick appended duplicate run: {v1}"
+        );
+        assert_eq!(v2["doctor"]["backoff_suppressed"], true);
+        assert_eq!(v2["doctor"]["status"]["consecutive_external_failures"], 1);
+        assert_eq!(
+            v2["doctor"]["status"]["recent_runs"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // Verify backoff schedule progression (300, 900, 1800, 3600) using
+        // `merge_worktree_scan_into_last_run`.
+        let mut ledger = AgentDoctorLedger::open(&root.join("doctor-sched")).unwrap();
+        let mut t = 1_800_000_000u64;
+        for expected_wait in BACKOFF_SECS {
+            let inp = DoctorDiagnosisInput {
+                observed_at: t,
+                credentials_valid: false,
+                consecutive_external_failures: ledger.consecutive_external_failures(),
+                ..Default::default()
+            };
+            let rep = diagnose_doctor_input(&inp);
+            assert_eq!(rep.backoff_secs, Some(expected_wait));
+            ledger.record_diagnosis(&rep, t).unwrap();
+            ledger
+                .merge_worktree_scan_into_last_run(&rep, false)
+                .unwrap();
+            t += expected_wait + 1;
+        }
+        assert_eq!(
+            ledger.consecutive_external_failures() as usize,
+            BACKOFF_SECS.len()
+        );
+    }
 }

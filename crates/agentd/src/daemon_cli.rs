@@ -262,14 +262,19 @@ fn execute(cli: Cli) -> Result<()> {
                     &mut out["doctor"]["report"],
                     &full_wt_report,
                 );
-                // V5-S1: Persist merged unhealthy/orphan diagnosis into the
-                // ledger so `last_healthy`, run summary, and dashboard status
-                // match the printed report and filed proposals.
+                // V5-S1 / V6-B2: Update the just-recorded run and `last_healthy`
+                // in place WITHOUT re-running `record_diagnosis` (which would
+                // double-increment `consecutive_external_failures`, alter
+                // backoff, or append a duplicate run).
+                let backoff_suppressed = out["doctor"]["backoff_suppressed"]
+                    .as_bool()
+                    .unwrap_or(false);
                 if !full_wt_report.healthy
                     && let Ok(mut ledger) =
                         crate::agent_doctor::AgentDoctorLedger::open(&root.path().join("doctor"))
                 {
-                    let _ = ledger.record_diagnosis(&full_wt_report, now);
+                    let _ = ledger
+                        .merge_worktree_scan_into_last_run(&full_wt_report, backoff_suppressed);
                     out["doctor"]["status"] = ledger.sanitized_status(now);
                 }
                 full_proposals = Some(collected_props);

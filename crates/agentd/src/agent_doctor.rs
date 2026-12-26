@@ -1479,6 +1479,32 @@ impl AgentDoctorLedger {
         self.persist()
     }
 
+    /// V6-B2: Update the just-recorded run entry and `last_healthy` after the
+    /// lock-free worktree scan finishes, WITHOUT incrementing
+    /// `consecutive_external_failures`, altering `backoff_until`, adding
+    /// duplicate advisories, or appending a duplicate run entry.
+    pub fn merge_worktree_scan_into_last_run(
+        &mut self,
+        wt_report: &DoctorDiagnosisReport,
+        backoff_suppressed: bool,
+    ) -> Result<()> {
+        if wt_report.healthy {
+            return Ok(());
+        }
+        self.state.last_healthy = Some(false);
+        if !backoff_suppressed && let Some(last) = self.state.recent_runs.last_mut() {
+            last.healthy = false;
+            last.harness_bug_count = last.harness_bug_count.max(wt_report.harness_bug_count);
+            for t in &wt_report.triggers {
+                if !last.triggers.contains(t) {
+                    last.triggers.push(*t);
+                }
+            }
+            last.summary = redact_text(&wt_report.summary, 256);
+        }
+        self.persist()
+    }
+
     fn push_advisory(&mut self, now: u64, kind: &str, message: &str) {
         self.state.advisories.push(DoctorAdvisoryRecord {
             recorded_at: now,
