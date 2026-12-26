@@ -1101,6 +1101,11 @@ fn dispatch_route(
                 .ci_queue_telemetry()
                 .map(|body| Reply { status: 200, body });
         }
+        ("GET", ["ci", "listeners", pk, "assignments", "pending"]) => {
+            return operation
+                .pending_ci_assignment_for_listener(pk, &req.route)
+                .map(|body| Reply { status: 200, body });
+        }
         ("POST", ["ci", action @ ("listeners" | "ready" | "claim" | "update")])
             if req.route == path =>
         {

@@ -43,8 +43,9 @@ pub const MAX_BROKER_BODY_BYTES: usize = 24 * 1024 * 1024;
 pub const MAX_UNAUTH_OR_NON_PUSH_BODY_BYTES: usize = 64 * 1024;
 pub const MAX_CONCURRENT_CONNECTIONS: usize = 32;
 pub const SOCKET_IO_TIMEOUT: Duration = Duration::from_secs(10);
+pub const TOTAL_REQUEST_DEADLINE: Duration = Duration::from_secs(15);
 pub const GIT_CMD_TIMEOUT: Duration = Duration::from_secs(30);
-pub const MAX_ASSIGNMENT_TTL_SECS: i64 = 3600;
+pub const MAX_ASSIGNMENT_TTL_MS: i64 = 3_600_000;
 pub const MAX_REPLAY_CACHE_ENTRIES: usize = 16_384;
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 
@@ -180,8 +181,18 @@ pub fn decode_base64_strict(input: &str) -> Result<Vec<u8>> {
 pub struct PushResult {
     pub confirmed: bool,
     pub object_stored: bool,
+    pub upstream_pushed: bool,
     pub head: String,
     pub branch: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct PullMetadata {
+    pub pr_number: u32,
+    pub state: String,
+    pub head_repo_full_name: Option<String>,
+    pub head_ref: String,
+    pub head_sha: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -214,7 +225,14 @@ pub trait BrokerGitBackend: Send + Sync {
     ) -> Result<PushResult>;
 }
 
+/// Optional hook forwarding a verified local commit to an upstream bare repo
+/// or GitHub HTTPS remote with `--no-tags` (**V2-6**).
+pub trait UpstreamGitPusher: Send + Sync {
+    fn push_upstream(&self, local_bare_repo: &Path, target_ref: &str, head: &str) -> Result<()>;
+}
+
 pub trait BrokerPrBackend: Send + Sync {
+    fn get_pull(&self, pr_number: u32) -> Result<PullMetadata>;
     fn upsert_pr(&self, req: &PrUpsertRequest) -> Result<PrUpsertResponse>;
     fn check_required_ci(&self, pr_number: u32, head: &str) -> Result<Value>;
 }
@@ -223,6 +241,10 @@ pub trait BrokerPrBackend: Send + Sync {
 pub struct UnconfiguredPrBackend;
 
 impl BrokerPrBackend for UnconfiguredPrBackend {
+    fn get_pull(&self, _pr_number: u32) -> Result<PullMetadata> {
+        Err("broker_github_backend_unconfigured: configure --github-token-file".into())
+    }
+
     fn upsert_pr(&self, _req: &PrUpsertRequest) -> Result<PrUpsertResponse> {
         Err("broker_github_backend_unconfigured: configure --github-token-file".into())
     }
@@ -295,6 +317,7 @@ impl BranchOwnershipAuthorizer for LedgerBranchAuthorizer {
 }
 
 fn run_git_with_timeout(cwd: &Path, args: &[&str], limit: Duration) -> Result<String> {
+    use std::io::Read;
     let mut child = Command::new("git")
         .current_dir(cwd)
         .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -303,14 +326,34 @@ fn run_git_with_timeout(cwd: &Path, args: &[&str], limit: Duration) -> Result<St
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
+    // V2-1: Drain stdout and stderr concurrently on reader threads so large
+    // outputs (e.g. >64 KiB `ls-tree -r -z`) never deadlock on pipe buffers.
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let stdout_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut out) = stdout_pipe {
+            let _ = out.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut err) = stderr_pipe {
+            let _ = err.read_to_end(&mut buf);
+        }
+        buf
+    });
     let deadline = Instant::now() + limit;
-    loop {
-        if child.try_wait()?.is_some() {
-            break;
+    let status = loop {
+        if let Some(st) = child.try_wait()? {
+            break st;
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
+            let _ = stdout_handle.join();
+            let _ = stderr_handle.join();
             return Err(format!(
                 "git {} timed out after {}s",
                 args.join(" "),
@@ -318,18 +361,19 @@ fn run_git_with_timeout(cwd: &Path, args: &[&str], limit: Duration) -> Result<St
             )
             .into());
         }
-        std::thread::sleep(Duration::from_millis(15));
-    }
-    let out = child.wait_with_output()?;
-    if !out.status.success() {
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let stdout = stdout_handle.join().unwrap_or_default();
+    let stderr = stderr_handle.join().unwrap_or_default();
+    if !status.success() {
         return Err(format!(
             "git {} failed: {}",
             args.join(" "),
-            String::from_utf8_lossy(&out.stderr).trim()
+            String::from_utf8_lossy(&stderr).trim()
         )
         .into());
     }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
 }
 
 struct QuarantineRefGuard<'a> {
@@ -353,13 +397,109 @@ impl Drop for QuarantineRefGuard<'_> {
 ///   atomic `git update-ref <target> <new> <expected_old>`.
 /// - **B3**: case-insensitive protected check + `work/<ticket>` / `rf/<ticket>` allowlist.
 /// - **S9**: reject empty/no-op pushes, symlinks (`120000`), and submodules (`160000`).
+/// - **V2-6**: optional upstream mirroring via `UpstreamGitPusher` with rollback on failure.
 pub struct LocalBareGitBackend {
     bare_repo: PathBuf,
+    upstream_pusher: Option<Arc<dyn UpstreamGitPusher>>,
 }
 
 impl LocalBareGitBackend {
     pub fn new(bare_repo: PathBuf) -> Self {
-        Self { bare_repo }
+        Self {
+            bare_repo,
+            upstream_pusher: None,
+        }
+    }
+
+    pub fn with_upstream_pusher(mut self, pusher: Arc<dyn UpstreamGitPusher>) -> Self {
+        self.upstream_pusher = Some(pusher);
+        self
+    }
+}
+
+/// Pushes a verified branch ref from the broker bare repo to a local bare
+/// remote or HTTPS URL with `--no-tags`. Token custody (if any) uses an
+/// ephemeral `0700` `GIT_ASKPASS` script so the secret never enters argv, URLs,
+/// or logs (**V2-6**).
+/// Zeroizing wrapper for secret strings inside `tixology-agentd` (**S7**).
+/// Scrubs heap bytes on drop without adding a crate dependency to `agentd`.
+pub struct ZeroizingSecret(String);
+
+impl ZeroizingSecret {
+    pub fn new(value: String) -> Self {
+        Self(value)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl Clone for ZeroizingSecret {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl Drop for ZeroizingSecret {
+    fn drop(&mut self) {
+        // SAFETY: self.0 is uniquely owned on Drop; volatile writes prevent DCE.
+        let bytes = unsafe { self.0.as_bytes_mut() };
+        for b in bytes.iter_mut() {
+            unsafe { std::ptr::write_volatile(b, 0) };
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+pub struct GitUpstreamPusher {
+    remote_url: String,
+    token: Option<ZeroizingSecret>,
+}
+
+impl GitUpstreamPusher {
+    pub fn new(remote_url: String, token: Option<ZeroizingSecret>) -> Self {
+        Self { remote_url, token }
+    }
+}
+
+impl UpstreamGitPusher for GitUpstreamPusher {
+    fn push_upstream(&self, local_bare_repo: &Path, target_ref: &str, head: &str) -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let _tmp_guard = tempfile::tempdir()?;
+        let mut cmd = Command::new("git");
+        cmd.current_dir(local_bare_repo)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0");
+        if let Some(ref tok) = self.token {
+            let askpass = _tmp_guard.path().join("askpass.sh");
+            std::fs::write(
+                &askpass,
+                "#!/bin/sh\ncase \"$1\" in\n  *Username*) printf '%s\\n' 'x-access-token' ;;\n  *) printf '%s\\n' \"$TIX_BROKER_GH_TOKEN\" ;;\nesac\n",
+            )?;
+            std::fs::set_permissions(&askpass, std::fs::Permissions::from_mode(0o700))?;
+            cmd.env("GIT_ASKPASS", &askpass)
+                .env("TIX_BROKER_GH_TOKEN", tok.as_str());
+        }
+        let refspec = format!("{head}:{target_ref}");
+        let out = cmd
+            .args([
+                "push",
+                "--no-tags",
+                "--porcelain",
+                &self.remote_url,
+                &refspec,
+            ])
+            .output()?;
+        if !out.status.success() {
+            return Err(format!(
+                "upstream git push failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            )
+            .into());
+        }
+        Ok(())
     }
 }
 
@@ -516,9 +656,24 @@ impl BrokerGitBackend for LocalBareGitBackend {
         if stored != head {
             return Err("stored branch head does not match requested head".into());
         }
+        let mut upstream_pushed = false;
+        if let Some(ref pusher) = self.upstream_pusher {
+            if let Err(err) = pusher.push_upstream(&self.bare_repo, &target_ref, head) {
+                let rollback_args: Vec<&str> = if expected_old_head == zero_sha() {
+                    vec!["update-ref", "-d", &target_ref, head]
+                } else {
+                    vec!["update-ref", &target_ref, expected_old_head, head]
+                };
+                let _ =
+                    run_git_with_timeout(&self.bare_repo, &rollback_args, Duration::from_secs(5));
+                return Err(err);
+            }
+            upstream_pushed = true;
+        }
         Ok(PushResult {
             confirmed: true,
             object_stored: true,
+            upstream_pushed,
             head: stored,
             branch: branch.to_owned(),
         })
@@ -530,11 +685,19 @@ impl BrokerGitBackend for LocalBareGitBackend {
 #[derive(Default)]
 pub struct MemoryPrBackend {
     next_pr: Mutex<u32>,
-    pulls: Mutex<BTreeMap<u32, PrUpsertResponse>>,
+    pulls: Mutex<BTreeMap<u32, PullMetadata>>,
 }
 
 #[cfg(test)]
 impl BrokerPrBackend for MemoryPrBackend {
+    fn get_pull(&self, pr_number: u32) -> Result<PullMetadata> {
+        let pulls = self.pulls.lock().map_err(|_| "pr lock poisoned")?;
+        pulls
+            .get(&pr_number)
+            .cloned()
+            .ok_or_else(|| "PR not found".into())
+    }
+
     fn upsert_pr(&self, req: &PrUpsertRequest) -> Result<PrUpsertResponse> {
         let mut next = self.next_pr.lock().map_err(|_| "pr lock poisoned")?;
         let mut pulls = self.pulls.lock().map_err(|_| "pr lock poisoned")?;
@@ -542,13 +705,21 @@ impl BrokerPrBackend for MemoryPrBackend {
             *next += 1;
             *next
         });
-        let resp = PrUpsertResponse {
+        pulls.insert(
+            pr_number,
+            PullMetadata {
+                pr_number,
+                state: "open".into(),
+                head_repo_full_name: Some(req.repository.clone()),
+                head_ref: req.branch.clone(),
+                head_sha: req.head.clone(),
+            },
+        );
+        Ok(PrUpsertResponse {
             pr_number,
             url: format!("https://github.com/{}/pull/{pr_number}", req.repository),
             head: req.head.clone(),
-        };
-        pulls.insert(pr_number, resp.clone());
-        Ok(resp)
+        })
     }
 
     fn check_required_ci(&self, pr_number: u32, head: &str) -> Result<Value> {
@@ -598,7 +769,7 @@ pub struct BrokerConfig {
     pub forbidden_issuer_pubkeys: BTreeSet<String>,
     /// Optional issuer key held ONLY by the orchestrator broker process so the
     /// reviewer never sees `issuer_secret_hex`.
-    pub issuer_secret_hex: Option<String>,
+    pub issuer_secret_hex: Option<ZeroizingSecret>,
     pub issuer_pubkey_hex: Option<String>,
 }
 
@@ -638,16 +809,39 @@ struct BrokerWireAssignment {
     expires_at: i64,
 }
 
+fn principal_matches(a: &str, b: &str) -> bool {
+    if a.eq_ignore_ascii_case(b) {
+        return true;
+    }
+    let decode = |s: &str| -> Option<[u8; 32]> {
+        if s.starts_with("npub1") {
+            let checked =
+                bech32::primitives::decode::CheckedHrpstring::new::<bech32::Bech32>(s).ok()?;
+            let v: Vec<u8> = checked.byte_iter().collect();
+            v.try_into().ok()
+        } else if lower_hex(&s.to_ascii_lowercase(), 64) {
+            let mut out = [0u8; 32];
+            for i in 0..32 {
+                out[i] = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()?;
+            }
+            Some(out)
+        } else {
+            None
+        }
+    };
+    matches!((decode(a), decode(b)), (Some(x), Some(y)) if x == y)
+}
+
 fn validate_and_sign_issuer_wire_assignment(
     state: &PushPrBrokerState,
     assignment_val: &Value,
     issuer_secret_hex: &str,
     caller_pubkey: &str,
-    now: i64,
+    now_secs: i64,
 ) -> Result<(String, Value)> {
     let wire: BrokerWireAssignment = serde_json::from_value(assignment_val.clone())
         .map_err(|_| "assignment does not match wire format")?;
-    if wire.actor != caller_pubkey {
+    if !principal_matches(&wire.actor, caller_pubkey) {
         return Err("reviewer caller principal does not match assignment.actor".into());
     }
     if wire.binding.check != "pr_review" {
@@ -663,13 +857,15 @@ fn validate_and_sign_issuer_wire_assignment(
     {
         return Err("assignment audience does not match broker expected_audience".into());
     }
-    if wire.issued_at > now + 60
-        || wire.expires_at <= now
-        || wire.expires_at > now + MAX_ASSIGNMENT_TTL_SECS
+    // V2-2: Tix CI assignment timestamps (`issued_at`, `expires_at`) are in MILLISECONDS.
+    let now_ms = now_secs.saturating_mul(1000);
+    if wire.issued_at > now_ms + 60_000
+        || wire.expires_at <= now_ms
+        || wire.expires_at > now_ms + MAX_ASSIGNMENT_TTL_MS
         || wire.expires_at <= wire.issued_at
-        || wire.expires_at - wire.issued_at > MAX_ASSIGNMENT_TTL_SECS
+        || wire.expires_at - wire.issued_at > MAX_ASSIGNMENT_TTL_MS
     {
-        return Err("assignment expiry is out of bounds".into());
+        return Err("assignment expiry is out of bounds (expected milliseconds)".into());
     }
     let issuer_pub = public_key(issuer_secret_hex)?;
     if issuer_pub == caller_pubkey
@@ -736,6 +932,10 @@ fn now_unix_secs() -> i64 {
         .map_or(0, |d| d.as_secs() as i64)
 }
 
+fn is_enrolled_caller(cfg: &BrokerConfig, pubkey: &str) -> bool {
+    is_push_pr_caller(cfg, pubkey) || cfg.allowed_reviewer_pubkeys.contains(pubkey)
+}
+
 async fn handle_request_async(
     state: Arc<PushPrBrokerState>,
     method: String,
@@ -767,6 +967,11 @@ async fn handle_request_async(
         Ok(v) => v,
         Err(_) => return (401, json!({ "error": "invalid NIP-98 authorization" })),
     };
+    // S5 / V2-7: Check enrollment BEFORE inserting into replay cache so
+    // unenrolled keys can never fill the bounded replay cache.
+    if !is_enrolled_caller(&state.config, &verified.principal) {
+        return (403, json!({ "error": "caller principal is not enrolled" }));
+    }
     if let Err(err) =
         state
             .replay_cache
@@ -806,11 +1011,26 @@ async fn handle_request_async(
                     json!({ "error": "task_id does not match branch ticket segment" }),
                 );
             }
-            if let Err(err) = state
-                .branch_authorizer
-                .authorize_branch(&caller, &ticket, branch)
-            {
-                return (403, json!({ "error": err.to_string() }));
+            let st_auth = Arc::clone(&state);
+            let caller_auth = caller.clone();
+            let ticket_auth = ticket.clone();
+            let branch_auth = branch.to_owned();
+            let auth_res = timeout(
+                Duration::from_secs(10),
+                tokio::task::spawn_blocking(move || {
+                    st_auth.branch_authorizer.authorize_branch(
+                        &caller_auth,
+                        &ticket_auth,
+                        &branch_auth,
+                    )
+                }),
+            )
+            .await;
+            match auth_res {
+                Ok(Ok(Ok(()))) => {}
+                Ok(Ok(Err(err))) => return (403, json!({ "error": err.to_string() })),
+                Ok(Err(_)) => return (500, json!({ "error": "branch auth worker panicked" })),
+                Err(_) => return (503, json!({ "error": "branch auth timed out" })),
             }
             let Some(old_head) = val.get("expected_old_head").and_then(Value::as_str) else {
                 return (400, json!({ "error": "missing expected_old_head" }));
@@ -884,23 +1104,77 @@ async fn handle_request_async(
                     json!({ "error": "PR task_id does not match branch ticket segment" }),
                 );
             }
-            if let Err(err) =
-                state
-                    .branch_authorizer
-                    .authorize_branch(&caller, &ticket, &req.branch)
-            {
-                return (403, json!({ "error": err.to_string() }));
+            let st_auth = Arc::clone(&state);
+            let caller_auth = caller.clone();
+            let ticket_auth = ticket.clone();
+            let branch_auth = req.branch.clone();
+            let auth_res = timeout(
+                Duration::from_secs(10),
+                tokio::task::spawn_blocking(move || {
+                    st_auth.branch_authorizer.authorize_branch(
+                        &caller_auth,
+                        &ticket_auth,
+                        &branch_auth,
+                    )
+                }),
+            )
+            .await;
+            match auth_res {
+                Ok(Ok(Ok(()))) => {}
+                Ok(Ok(Err(err))) => return (403, json!({ "error": err.to_string() })),
+                Ok(Err(_)) => return (500, json!({ "error": "branch auth worker panicked" })),
+                Err(_) => return (503, json!({ "error": "branch auth timed out" })),
             }
-            // B2: Check existing pr_number ownership before mutating.
+            // B2 / V2-3: Check existing PR ownership both in local cache AND by
+            // fetching authoritative PR metadata from the backend before PATCHing!
             if let Some(num) = req.pr_number {
-                let owners = state.pr_owners.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some((owner_pk, owner_task)) = owners.get(&num)
-                    && (owner_pk != &caller || owner_task != &req.task_id)
-                {
+                let mismatch = {
+                    let owners = state.pr_owners.lock().unwrap_or_else(|e| e.into_inner());
+                    owners.get(&num).is_some_and(|(owner_pk, owner_task)| {
+                        owner_pk != &caller || owner_task != &req.task_id
+                    })
+                };
+                if mismatch {
                     return (
                         403,
                         json!({ "error": "caller does not own requested pr_number" }),
                     );
+                }
+                let st_get = Arc::clone(&state);
+                let meta_res = timeout(
+                    GIT_CMD_TIMEOUT,
+                    tokio::task::spawn_blocking(move || st_get.pr_backend.get_pull(num)),
+                )
+                .await;
+                match meta_res {
+                    Ok(Ok(Ok(meta))) => {
+                        let repo_ok = meta
+                            .head_repo_full_name
+                            .as_deref()
+                            .is_some_and(|r| r.eq_ignore_ascii_case(&state.config.repository));
+                        let ref_norm = req
+                            .branch
+                            .strip_prefix("refs/heads/")
+                            .unwrap_or(&req.branch);
+                        let meta_ref_norm = meta
+                            .head_ref
+                            .strip_prefix("refs/heads/")
+                            .unwrap_or(&meta.head_ref);
+                        if !repo_ok || meta_ref_norm != ref_norm || meta.state != "open" {
+                            return (
+                                403,
+                                json!({ "error": "PR head repository/branch does not match authorized ticket branch or PR is closed" }),
+                            );
+                        }
+                    }
+                    Ok(Ok(Err(e))) => {
+                        return (
+                            403,
+                            json!({ "error": format!("PR ownership lookup failed: {e}") }),
+                        );
+                    }
+                    Ok(Err(_)) => return (500, json!({ "error": "PR lookup worker panicked" })),
+                    Err(_) => return (504, json!({ "error": "PR ownership lookup timed out" })),
                 }
             }
             let st = Arc::clone(&state);
@@ -990,7 +1264,7 @@ async fn handle_request_async(
                     validate_and_sign_issuer_wire_assignment(
                         &st,
                         &assignment,
-                        &issuer_secret,
+                        issuer_secret.as_str(),
                         &caller,
                         now,
                     )
@@ -1023,10 +1297,17 @@ async fn handle_request_async(
 }
 
 async fn serve_conn(mut stream: TcpStream, state: Arc<PushPrBrokerState>) {
+    // V2-7: Total request deadline (headers + body) defeats slowloris trickle attacks.
+    let deadline = tokio::time::Instant::now() + TOTAL_REQUEST_DEADLINE;
     let mut buf = Vec::with_capacity(4096);
     let mut chunk = [0u8; 4096];
     let header_end = loop {
-        let read_res = timeout(SOCKET_IO_TIMEOUT, stream.read(&mut chunk)).await;
+        let now_i = tokio::time::Instant::now();
+        if now_i >= deadline {
+            return;
+        }
+        let step = (deadline - now_i).min(SOCKET_IO_TIMEOUT);
+        let read_res = timeout(step, stream.read(&mut chunk)).await;
         match read_res {
             Ok(Ok(0)) => return,
             Ok(Ok(n)) => {
@@ -1092,14 +1373,17 @@ async fn serve_conn(mut stream: TcpStream, state: Arc<PushPrBrokerState>) {
         }
     }
 
-    // S6: Require Authorization header BEFORE buffering body bytes, and cap
-    // non-push request bodies to 64 KiB.
     let path_only = target.split_once('?').map_or(target, |(p, _)| p);
-    if auth_header.is_none()
-        || auth_header
-            .as_deref()
-            .is_some_and(|a| !a.starts_with("Nostr "))
-    {
+    let Some(ref auth_val) = auth_header else {
+        let _ = write_http_response(
+            &mut stream,
+            401,
+            &json!({ "error": "missing or invalid NIP-98 authorization scheme" }),
+        )
+        .await;
+        return;
+    };
+    if !auth_val.starts_with("Nostr ") {
         let _ = write_http_response(
             &mut stream,
             401,
@@ -1117,12 +1401,47 @@ async fn serve_conn(mut stream: TcpStream, state: Arc<PushPrBrokerState>) {
         .await;
         return;
     }
+    if content_length > MAX_UNAUTH_OR_NON_PUSH_BODY_BYTES {
+        let b64 = auth_val.trim_start_matches("Nostr ").trim();
+        let precheck_ok = decode_base64_strict(b64)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .is_some_and(|ev| {
+                let pk_opt = ev.get("pubkey").and_then(Value::as_str);
+                let id_opt = ev.get("id").and_then(Value::as_str);
+                let sig_opt = ev.get("sig").and_then(Value::as_str);
+                let pk_ok = pk_opt.is_some_and(|pk| is_enrolled_caller(&state.config, pk));
+                let sig_ok = match (pk_opt, id_opt, sig_opt) {
+                    (Some(pk), Some(id_hex), Some(sig_hex)) if lower_hex(id_hex, 64) => {
+                        let mut d = [0u8; 32];
+                        hex_decode_32(id_hex, &mut d)
+                            && tixology_identity::verify_bip340_prehash(pk, &d, sig_hex).is_ok()
+                    }
+                    _ => false,
+                };
+                pk_ok && sig_ok
+            });
+        if !precheck_ok {
+            let _ = write_http_response(
+                &mut stream,
+                401,
+                &json!({ "error": "invalid or unenrolled NIP-98 authorization for large body" }),
+            )
+            .await;
+            return;
+        }
+    }
 
     let body_start = header_end + 4;
     let mut body = buf[body_start..].to_vec();
     while body.len() < content_length {
+        let now_i = tokio::time::Instant::now();
+        if now_i >= deadline {
+            return;
+        }
+        let step = (deadline - now_i).min(SOCKET_IO_TIMEOUT);
         let to_read = (content_length - body.len()).min(chunk.len());
-        match timeout(SOCKET_IO_TIMEOUT, stream.read(&mut chunk[..to_read])).await {
+        match timeout(step, stream.read(&mut chunk[..to_read])).await {
             Ok(Ok(0)) => return,
             Ok(Ok(n)) => body.extend_from_slice(&chunk[..n]),
             Ok(Err(_)) | Err(_) => return,
@@ -1139,6 +1458,19 @@ async fn serve_conn(mut stream: TcpStream, state: Arc<PushPrBrokerState>) {
     )
     .await;
     let _ = write_http_response(&mut stream, status, &resp).await;
+}
+
+fn hex_decode_32(s: &str, out: &mut [u8; 32]) -> bool {
+    if s.len() != 64 {
+        return false;
+    }
+    for i in 0..32 {
+        let Ok(b) = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16) else {
+            return false;
+        };
+        out[i] = b;
+    }
+    true
 }
 
 async fn write_http_response(
@@ -1210,17 +1542,31 @@ pub async fn serve_http(
     Ok(())
 }
 
+/// Bypass actor entry verified strictly on `actor_id`, `actor_type`, and `bypass_mode` (**V2-5**).
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Deserialize, Serialize)]
+pub struct GithubBypassActorSpec {
+    pub actor_id: Option<u64>,
+    pub actor_type: String,
+    pub bypass_mode: String,
+}
+
 /// Expected GitHub branch and tag ruleset policy (`AAF-01` Section 3.1 / 3.4 / 3.5).
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct GithubRulesetSpec {
     pub name: String,
     pub target: String,
     pub include_refs: Vec<String>,
+    #[serde(default)]
+    pub exclude_refs: Vec<String>,
     pub enforcement: String,
+    #[serde(default)]
+    pub bypass_actors: Vec<GithubBypassActorSpec>,
     pub bypass_actor_ids: Vec<u64>,
     pub require_pull_request: bool,
     pub block_force_pushes: bool,
     pub block_deletions: bool,
+    #[serde(default)]
+    pub block_creations: bool,
 }
 
 pub fn expected_github_rulesets(
@@ -1233,27 +1579,41 @@ pub fn expected_github_rulesets(
             name: format!("{repository}:protect-main"),
             target: "branch".into(),
             include_refs: vec!["refs/heads/main".into()],
+            exclude_refs: vec![],
             enforcement: "active".into(),
+            bypass_actors: vec![GithubBypassActorSpec {
+                actor_id: Some(integrator_actor_id),
+                actor_type: "Integration".into(),
+                bypass_mode: "always".into(),
+            }],
             bypass_actor_ids: vec![integrator_actor_id],
             require_pull_request: true,
             block_force_pushes: true,
             block_deletions: true,
+            block_creations: false,
         },
         GithubRulesetSpec {
             name: format!("{repository}:protect-release-tags"),
             target: "tag".into(),
             include_refs: vec!["refs/tags/v*".into()],
+            exclude_refs: vec![],
             enforcement: "active".into(),
+            bypass_actors: vec![GithubBypassActorSpec {
+                actor_id: Some(release_agent_actor_id),
+                actor_type: "Integration".into(),
+                bypass_mode: "always".into(),
+            }],
             bypass_actor_ids: vec![release_agent_actor_id],
             require_pull_request: false,
             block_force_pushes: true,
             block_deletions: true,
+            block_creations: true,
         },
     ]
 }
 
 /// Parse a real GitHub REST API ruleset detail JSON object
-/// (`GET /repos/{owner}/{repo}/rulesets/{ruleset_id}`) into `GithubRulesetSpec` (**B11**).
+/// (`GET /repos/{owner}/{repo}/rulesets/{ruleset_id}`) into `GithubRulesetSpec` (**B11 / V2-5**).
 pub fn parse_github_api_ruleset(raw: &Value, default_branch: &str) -> Result<GithubRulesetSpec> {
     let name = raw
         .get("name")
@@ -1270,6 +1630,13 @@ pub fn parse_github_api_ruleset(raw: &Value, default_branch: &str) -> Result<Git
         .and_then(Value::as_str)
         .ok_or("GitHub ruleset missing enforcement")?
         .to_owned();
+    let normalize_ref = |s: &str| {
+        if s == "~DEFAULT_BRANCH" {
+            format!("refs/heads/{default_branch}")
+        } else {
+            s.to_owned()
+        }
+    };
     let mut include_refs = Vec::new();
     if let Some(arr) = raw
         .pointer("/conditions/ref_name/include")
@@ -1277,32 +1644,59 @@ pub fn parse_github_api_ruleset(raw: &Value, default_branch: &str) -> Result<Git
     {
         for item in arr {
             if let Some(s) = item.as_str() {
-                if s == "~DEFAULT_BRANCH" {
-                    include_refs.push(format!("refs/heads/{default_branch}"));
-                } else {
-                    include_refs.push(s.to_owned());
-                }
+                include_refs.push(normalize_ref(s));
             }
         }
     }
+    let mut exclude_refs = Vec::new();
+    if let Some(arr) = raw
+        .pointer("/conditions/ref_name/exclude")
+        .and_then(Value::as_array)
+    {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                exclude_refs.push(normalize_ref(s));
+            }
+        }
+    }
+    let mut bypass_actors = Vec::new();
     let mut bypass_actor_ids = Vec::new();
     if let Some(arr) = raw.get("bypass_actors").and_then(Value::as_array) {
         for actor in arr {
-            if let Some(id) = actor.get("actor_id").and_then(Value::as_u64) {
+            let actor_id = actor.get("actor_id").and_then(Value::as_u64);
+            let actor_type = actor
+                .get("actor_type")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            let bypass_mode = actor
+                .get("bypass_mode")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            if let Some(id) = actor_id {
                 bypass_actor_ids.push(id);
             }
+            bypass_actors.push(GithubBypassActorSpec {
+                actor_id,
+                actor_type,
+                bypass_mode,
+            });
         }
     }
+    bypass_actors.sort();
     bypass_actor_ids.sort_unstable();
     let mut require_pull_request = false;
     let mut block_force_pushes = false;
     let mut block_deletions = false;
+    let mut block_creations = false;
     if let Some(rules) = raw.get("rules").and_then(Value::as_array) {
         for rule in rules {
             match rule.get("type").and_then(Value::as_str) {
                 Some("pull_request") => require_pull_request = true,
                 Some("non_fast_forward") => block_force_pushes = true,
                 Some("deletion") => block_deletions = true,
+                Some("creation") => block_creations = true,
                 _ => {}
             }
         }
@@ -1311,18 +1705,24 @@ pub fn parse_github_api_ruleset(raw: &Value, default_branch: &str) -> Result<Git
         name,
         target,
         include_refs,
+        exclude_refs,
         enforcement,
+        bypass_actors,
         bypass_actor_ids,
         require_pull_request,
         block_force_pushes,
         block_deletions,
+        block_creations,
     })
 }
 
 /// Convert a `GithubRulesetSpec` into a GitHub REST API creation payload for
-/// operator-gated `apply-rulesets --confirm-apply` (**B11**).
+/// operator-gated `apply-rulesets --confirm-apply` (**B11 / V2-5**).
 pub fn ruleset_to_github_api_payload(spec: &GithubRulesetSpec) -> Value {
     let mut rules = Vec::new();
+    if spec.block_creations {
+        rules.push(json!({ "type": "creation" }));
+    }
     if spec.block_deletions {
         rules.push(json!({ "type": "deletion" }));
     }
@@ -1342,13 +1742,13 @@ pub fn ruleset_to_github_api_payload(spec: &GithubRulesetSpec) -> Value {
         }));
     }
     let bypass_actors: Vec<Value> = spec
-        .bypass_actor_ids
+        .bypass_actors
         .iter()
-        .map(|id| {
+        .map(|a| {
             json!({
-                "actor_id": id,
-                "actor_type": "Integration",
-                "bypass_mode": "always"
+                "actor_id": a.actor_id,
+                "actor_type": a.actor_type,
+                "bypass_mode": a.bypass_mode,
             })
         })
         .collect();
@@ -1359,7 +1759,7 @@ pub fn ruleset_to_github_api_payload(spec: &GithubRulesetSpec) -> Value {
         "conditions": {
             "ref_name": {
                 "include": spec.include_refs,
-                "exclude": []
+                "exclude": spec.exclude_refs,
             }
         },
         "bypass_actors": bypass_actors,
@@ -1372,16 +1772,18 @@ pub fn verify_github_ruleset_policy(
     expected: &[GithubRulesetSpec],
 ) -> Result<()> {
     for exp in expected {
-        let mut exp_actors = exp.bypass_actor_ids.clone();
-        exp_actors.sort_unstable();
+        let mut exp_actors = exp.bypass_actors.clone();
+        exp_actors.sort();
         let matched = observed.iter().find(|obs| {
-            let mut obs_actors = obs.bypass_actor_ids.clone();
-            obs_actors.sort_unstable();
+            let mut obs_actors = obs.bypass_actors.clone();
+            obs_actors.sort();
             obs.target == exp.target
                 && obs.enforcement == "active"
                 && obs.include_refs == exp.include_refs
+                && obs.exclude_refs.is_empty()
                 && obs.block_force_pushes == exp.block_force_pushes
                 && obs.block_deletions == exp.block_deletions
+                && obs.block_creations == exp.block_creations
                 && obs.require_pull_request == exp.require_pull_request
                 && obs_actors == exp_actors
         });
@@ -1421,7 +1823,7 @@ mod tests {
             "target": "branch",
             "enforcement": "active",
             "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
-            "bypass_actors": [{ "actor_id": 101, "actor_type": "Integration" }],
+            "bypass_actors": [{ "actor_id": 101, "actor_type": "Integration", "bypass_mode": "always" }],
             "rules": [
                 { "type": "pull_request" },
                 { "type": "non_fast_forward" },
@@ -1433,8 +1835,9 @@ mod tests {
             "target": "tag",
             "enforcement": "active",
             "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
-            "bypass_actors": [{ "actor_id": 202, "actor_type": "Integration" }],
+            "bypass_actors": [{ "actor_id": 202, "actor_type": "Integration", "bypass_mode": "always" }],
             "rules": [
+                { "type": "creation" },
                 { "type": "non_fast_forward" },
                 { "type": "deletion" }
             ]
@@ -1442,8 +1845,71 @@ mod tests {
         let parsed_main = parse_github_api_ruleset(&main_api, "main").unwrap();
         let parsed_tag = parse_github_api_ruleset(&tag_api, "main").unwrap();
         let expected = expected_github_rulesets("epiphytic/tixology", 101, 202);
-        verify_github_ruleset_policy(&[parsed_main.clone(), parsed_tag], &expected).unwrap();
+        verify_github_ruleset_policy(&[parsed_main.clone(), parsed_tag.clone()], &expected)
+            .unwrap();
         // Missing v* tag ruleset must fail closed.
-        assert!(verify_github_ruleset_policy(&[parsed_main], &expected).is_err());
+        assert!(
+            verify_github_ruleset_policy(std::slice::from_ref(&parsed_main), &expected).is_err()
+        );
+
+        // V2-5: Excluding refs/heads/main must fail closed.
+        let mut excl_main = main_api.clone();
+        excl_main["conditions"]["ref_name"]["exclude"] = json!(["refs/heads/main"]);
+        assert!(
+            verify_github_ruleset_policy(
+                &[
+                    parse_github_api_ruleset(&excl_main, "main").unwrap(),
+                    parsed_tag.clone()
+                ],
+                &expected
+            )
+            .is_err()
+        );
+
+        // V2-5: Extra OrganizationAdmin bypass with null actor_id must fail closed.
+        let mut extra_org = main_api.clone();
+        extra_org["bypass_actors"] = json!([
+            { "actor_id": 101, "actor_type": "Integration", "bypass_mode": "always" },
+            { "actor_id": null, "actor_type": "OrganizationAdmin", "bypass_mode": "always" }
+        ]);
+        assert!(
+            verify_github_ruleset_policy(
+                &[
+                    parse_github_api_ruleset(&extra_org, "main").unwrap(),
+                    parsed_tag.clone()
+                ],
+                &expected
+            )
+            .is_err()
+        );
+
+        // V2-5: Wrong actor_type must fail closed.
+        let mut wrong_type = main_api;
+        wrong_type["bypass_actors"] =
+            json!([{ "actor_id": 101, "actor_type": "RepositoryRole", "bypass_mode": "always" }]);
+        assert!(
+            verify_github_ruleset_policy(
+                &[
+                    parse_github_api_ruleset(&wrong_type, "main").unwrap(),
+                    parsed_tag
+                ],
+                &expected
+            )
+            .is_err()
+        );
+
+        // V2-5: Missing `creation` rule on v* tag ruleset must fail closed.
+        let mut no_create = tag_api;
+        no_create["rules"] = json!([{ "type": "non_fast_forward" }, { "type": "deletion" }]);
+        assert!(
+            verify_github_ruleset_policy(
+                &[
+                    parsed_main,
+                    parse_github_api_ruleset(&no_create, "main").unwrap()
+                ],
+                &expected
+            )
+            .is_err()
+        );
     }
 }

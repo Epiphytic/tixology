@@ -702,6 +702,36 @@ fn validate_canonical_bip340_hex_pubkey(
     Ok(())
 }
 
+/// Verify a raw BIP-340 Schnorr signature (128 lowercase hex chars) over a
+/// 32-byte digest against a canonical 64-char lowercase hex BIP-340 pubkey.
+pub fn verify_bip340_prehash(
+    pubkey_hex: &str,
+    digest: &[u8; 32],
+    sig_hex: &str,
+) -> std::result::Result<(), Error> {
+    if pubkey_hex.len() != 64
+        || !pubkey_hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(Error::Event);
+    }
+    let mut pk_bytes = [0u8; 32];
+    hex::decode_to_slice(pubkey_hex, &mut pk_bytes).map_err(|_| Error::Event)?;
+    if sig_hex.len() != 128
+        || !sig_hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(Error::Signature);
+    }
+    let mut sig_bytes = [0u8; 64];
+    hex::decode_to_slice(sig_hex, &mut sig_bytes).map_err(|_| Error::Signature)?;
+    let vk = VerifyingKey::from_bytes(&pk_bytes).map_err(|_| Error::Event)?;
+    let sig = Signature::try_from(sig_bytes.as_slice()).map_err(|_| Error::Signature)?;
+    vk.verify_raw(digest, &sig).map_err(|_| Error::Signature)
+}
+
 /// Canonical AAF-05 Fleet signer separation check across orchestrator, builder
 /// slots, and peer fleet roles.
 ///

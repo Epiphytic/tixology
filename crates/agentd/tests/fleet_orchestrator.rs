@@ -19,8 +19,9 @@ use tixology_agentd::{
         validate_builder_slot_grants, validate_fleet_orchestrator_grants,
     },
     push_pr_broker::{
-        BranchOwnershipAuthorizer, BrokerConfig, BrokerPrBackend, LocalBareGitBackend,
-        PendingAssignmentSource, PrUpsertRequest, PrUpsertResponse, PushPrBrokerState, ReplayCache,
+        BranchOwnershipAuthorizer, BrokerConfig, BrokerGitBackend, BrokerPrBackend,
+        GitUpstreamPusher, LocalBareGitBackend, PendingAssignmentSource, PrUpsertRequest,
+        PrUpsertResponse, PullMetadata, PushPrBrokerState, ReplayCache, ZeroizingSecret,
         decode_base64_strict, expected_github_rulesets, parse_github_api_ruleset, serve_http,
         validate_pushable_branch, verify_github_ruleset_policy,
     },
@@ -134,15 +135,35 @@ type AnyResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sy
 #[derive(Default)]
 struct TestPrBackend {
     next_pr: Mutex<u32>,
+    pulls: Mutex<BTreeMap<u32, PullMetadata>>,
 }
 
 impl BrokerPrBackend for TestPrBackend {
+    fn get_pull(&self, pr_number: u32) -> AnyResult<PullMetadata> {
+        self.pulls
+            .lock()
+            .unwrap()
+            .get(&pr_number)
+            .cloned()
+            .ok_or_else(|| "PR not found".into())
+    }
+
     fn upsert_pr(&self, req: &PrUpsertRequest) -> AnyResult<PrUpsertResponse> {
         let mut next = self.next_pr.lock().unwrap();
         let pr_number = req.pr_number.unwrap_or_else(|| {
             *next += 1;
             *next
         });
+        self.pulls.lock().unwrap().insert(
+            pr_number,
+            PullMetadata {
+                pr_number,
+                state: "open".into(),
+                head_repo_full_name: Some(req.repository.clone()),
+                head_ref: req.branch.clone(),
+                head_sha: req.head.clone(),
+            },
+        );
         Ok(PrUpsertResponse {
             pr_number,
             url: format!("https://github.com/{}/pull/{pr_number}", req.repository),
@@ -663,7 +684,7 @@ fn push_branch_guard_base64_and_ruleset_verifier() {
         "target": "branch",
         "enforcement": "active",
         "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
-        "bypass_actors": [{ "actor_id": 101 }],
+        "bypass_actors": [{ "actor_id": 101, "actor_type": "Integration", "bypass_mode": "always" }],
         "rules": [{ "type": "pull_request" }, { "type": "non_fast_forward" }, { "type": "deletion" }]
     });
     let tag_api = json!({
@@ -671,8 +692,8 @@ fn push_branch_guard_base64_and_ruleset_verifier() {
         "target": "tag",
         "enforcement": "active",
         "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
-        "bypass_actors": [{ "actor_id": 202 }],
-        "rules": [{ "type": "non_fast_forward" }, { "type": "deletion" }]
+        "bypass_actors": [{ "actor_id": 202, "actor_type": "Integration", "bypass_mode": "always" }],
+        "rules": [{ "type": "creation" }, { "type": "non_fast_forward" }, { "type": "deletion" }]
     });
     let obs = vec![
         parse_github_api_ruleset(&main_api, "main").unwrap(),
@@ -680,7 +701,7 @@ fn push_branch_guard_base64_and_ruleset_verifier() {
     ];
     verify_github_ruleset_policy(&obs, &expected).unwrap();
     let mut bad = obs;
-    bad[0].bypass_actor_ids = vec![999];
+    bad[0].bypass_actors[0].actor_id = Some(999);
     assert!(verify_github_ruleset_policy(&bad, &expected).is_err());
 }
 
@@ -709,9 +730,11 @@ async fn push_pr_broker_enforces_b1_b2_b3_b5_s5_s6_s9() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs() as i64;
+    // V2-2: Real Tix CI assignment timestamps are milliseconds and actor is npub1...
+    let now_ms = now.saturating_mul(1000);
     let valid_assignment = json!({
         "listener": "rev-1",
-        "actor": reviewer_pk,
+        "actor": test_npub(4),
         "audience": "dev",
         "generation": 1,
         "sequence": 1,
@@ -724,13 +747,26 @@ async fn push_pr_broker_enforces_b1_b2_b3_b5_s5_s6_s9() {
             "image": format!("sha256:{}", "0".repeat(64)),
         },
         "request_sha256": "1".repeat(64),
-        "issued_at": now - 5,
-        "expires_at": now + 600,
+        "issued_at": now_ms - 5_000,
+        "expires_at": now_ms + 600_000,
     });
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let base_url = format!("http://{addr}");
+
+    // V2-3: Pre-seed PR #999 belonging to a different branch (`work/other-task`).
+    let pr_backend = Arc::new(TestPrBackend::default());
+    pr_backend.pulls.lock().unwrap().insert(
+        999,
+        PullMetadata {
+            pr_number: 999,
+            state: "open".into(),
+            head_repo_full_name: Some("epiphytic/tixology".into()),
+            head_ref: "work/other-task".into(),
+            head_sha: "c".repeat(40),
+        },
+    );
 
     let state = Arc::new(PushPrBrokerState {
         config: BrokerConfig {
@@ -741,11 +777,11 @@ async fn push_pr_broker_enforces_b1_b2_b3_b5_s5_s6_s9() {
             allowed_review_fixer_pubkeys: BTreeSet::new(),
             allowed_reviewer_pubkeys: BTreeSet::from([reviewer_pk.clone()]),
             forbidden_issuer_pubkeys: BTreeSet::new(),
-            issuer_secret_hex: Some(issuer_sk),
+            issuer_secret_hex: Some(ZeroizingSecret::new(issuer_sk)),
             issuer_pubkey_hex: Some(issuer_pk.clone()),
         },
         git_backend: Arc::new(LocalBareGitBackend::new(bare.clone())),
-        pr_backend: Arc::new(TestPrBackend::default()),
+        pr_backend,
         branch_authorizer: Arc::new(MapBranchAuth {
             owners: BTreeMap::from([("t-1".into(), builder1_pk)]),
         }),
@@ -1124,6 +1160,259 @@ async fn push_pr_broker_enforces_b1_b2_b3_b5_s5_s6_s9() {
         assert_eq!(st, 403, "expected 403 for {protected}");
     }
 
+    // V2-3: Even with an empty in-memory cache (fresh restart), builder1 cannot
+    // PATCH PR #999 whose backend head.ref is `work/other-task`.
+    let hijack_999 = serde_json::to_vec(&json!({
+        "task_id": "t-1",
+        "repository": "epiphytic/tixology",
+        "branch": "work/t-1",
+        "head": commit_sha,
+        "title": "hijack 999",
+        "body": "bad",
+        "pr_number": 999,
+    }))
+    .unwrap();
+    let (st, _) = raw_http("POST", "/v1/pulls/upsert", &hijack_999, &builder1_sk).await;
+    assert_eq!(st, 403);
+
+    // V2-7: Unenrolled key sending spoofed large-body header is rejected 401 before body read.
+    {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut s = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let req = format!(
+            "POST /v1/push HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Nostr invalid\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            128 * 1024
+        );
+        s.write_all(req.as_bytes()).await.unwrap();
+        let mut resp = Vec::new();
+        s.read_to_end(&mut resp).await.unwrap();
+        assert!(String::from_utf8_lossy(&resp).starts_with("HTTP/1.1 401"));
+    }
+
+    // V2-7: Unenrolled valid NIP-98 key gets 403 (never consumes replay cache).
+    let rogue_sk = test_secret(77);
+    let (st, _) = raw_http("GET", "/v1/ci/issuer-principal", b"", &rogue_sk).await;
+    assert_eq!(st, 403);
+
     tx.send(true).unwrap();
     server_task.await.unwrap().unwrap();
+}
+
+#[test]
+fn v2_1_large_bundle_over_256k_ls_tree_and_v2_6_upstream_mirror_and_v2_4_remote_pushed_and_v2_9_v2_11()
+ {
+    let tmp = tempfile::tempdir().unwrap();
+
+    // V2-1 + V2-6: Build a bundle with >256 KiB `ls-tree -r -z` output and mirror
+    // through LocalBareGitBackend + GitUpstreamPusher into a second bare repo!
+    let src = tmp.path().join("big-src");
+    let broker_bare = tmp.path().join("broker.git");
+    let upstream_bare = tmp.path().join("upstream.git");
+    fs::create_dir_all(&src).unwrap();
+    run_git(
+        tmp.path(),
+        &["init", "--bare", broker_bare.to_str().unwrap()],
+    );
+    run_git(
+        tmp.path(),
+        &["init", "--bare", upstream_bare.to_str().unwrap()],
+    );
+    run_git(&src, &["init", "-b", "work/big-1"]);
+    run_git(&src, &["config", "user.email", "test@example.com"]);
+    run_git(&src, &["config", "user.name", "Test"]);
+
+    let long_dir =
+        src.join("very/deep/nested/directory/structure/for/testing/pipe/buffer/deadlock");
+    fs::create_dir_all(&long_dir).unwrap();
+    // 2500 files * ~130 bytes per ls-tree -z entry > 325 KiB (> 64 KiB pipe buffer).
+    for i in 0..2500 {
+        fs::write(
+            long_dir.join(format!(
+                "file_{i:04}_padding_name_to_exceed_pipe_buffer.txt"
+            )),
+            "x",
+        )
+        .unwrap();
+    }
+    run_git(&src, &["add", "."]);
+    run_git(&src, &["commit", "-m", "large tree"]);
+    let big_sha = run_git(&src, &["rev-parse", "HEAD"]);
+    let bundle_path = tmp.path().join("big.bundle");
+    run_git(
+        &src,
+        &[
+            "bundle",
+            "create",
+            bundle_path.to_str().unwrap(),
+            "refs/heads/work/big-1",
+        ],
+    );
+    let bundle_bytes = fs::read(&bundle_path).unwrap();
+    let backend = LocalBareGitBackend::new(broker_bare).with_upstream_pusher(Arc::new(
+        GitUpstreamPusher::new(upstream_bare.to_str().unwrap().to_owned(), None),
+    ));
+    let started = std::time::Instant::now();
+    let res = backend
+        .push_verified_bundle(
+            "epiphytic/tixology",
+            "work/big-1",
+            &"0".repeat(40),
+            &big_sha,
+            &bundle_bytes,
+        )
+        .unwrap();
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert!(res.upstream_pushed);
+    assert_eq!(
+        run_git(&upstream_bare, &["rev-parse", "refs/heads/work/big-1"]),
+        big_sha
+    );
+    assert!(run_git(&upstream_bare, &["tag", "-l"]).is_empty());
+
+    // V2-4: Worktree committed on `work/t-1` and pushed to `origin/work/t-1`
+    // is NOT rejected as unpushed during `reset_slot_worktree`.
+    let origin = tmp.path().join("origin.git");
+    let repo = tmp.path().join("repo-v24");
+    let pool = tmp.path().join("pool-v24");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&pool).unwrap();
+    run_git(tmp.path(), &["init", "--bare", origin.to_str().unwrap()]);
+    run_git(&repo, &["init", "-b", "main"]);
+    run_git(&repo, &["config", "user.email", "test@example.com"]);
+    run_git(&repo, &["config", "user.name", "Test"]);
+    fs::write(repo.join("base.txt"), "base\n").unwrap();
+    run_git(&repo, &["add", "base.txt"]);
+    run_git(&repo, &["commit", "-m", "base"]);
+    run_git(
+        &repo,
+        &["remote", "add", "origin", origin.to_str().unwrap()],
+    );
+    run_git(&repo, &["push", "origin", "main"]);
+
+    let wt = pool.join("slot-v24");
+    WorktreeHygieneController::reset_slot_worktree(
+        &repo,
+        &pool,
+        "slot-v24",
+        &wt,
+        "origin/main",
+        None,
+    )
+    .unwrap();
+    run_git(&wt, &["config", "user.email", "test@example.com"]);
+    run_git(&wt, &["config", "user.name", "Test"]);
+    run_git(&wt, &["checkout", "-b", "work/t-1"]);
+    fs::write(wt.join("done.txt"), "pushed\n").unwrap();
+    run_git(&wt, &["add", "done.txt"]);
+    run_git(&wt, &["commit", "-m", "feature commit"]);
+    // Before push -> refused as unpushed.
+    assert!(
+        WorktreeHygieneController::reset_slot_worktree(
+            &repo,
+            &pool,
+            "slot-v24",
+            &wt,
+            "origin/main",
+            None
+        )
+        .is_err()
+    );
+    // After push to origin/work/t-1 -> allowed to reset cleanly!
+    run_git(&wt, &["push", "origin", "work/t-1"]);
+    run_git(&repo, &["fetch", "origin"]);
+    WorktreeHygieneController::reset_slot_worktree(
+        &repo,
+        &pool,
+        "slot-v24",
+        &wt,
+        "origin/main",
+        None,
+    )
+    .unwrap();
+
+    // V2-9: SignedSnapshotEnvelope rejects stale `signed_at = 1`.
+    let env = tixology_agentd::fleet_orchestrator::SignedSnapshotEnvelope {
+        snapshot: json!({ "tasks": [], "revocation_handoffs": [] }),
+        signer_pubkey: public_key(&test_secret(1)).unwrap(),
+        signed_at: 1,
+        signature: "0".repeat(128),
+    };
+    assert!(
+        env.verify_and_decode(&public_key(&test_secret(1)).unwrap(), 1_798_200_000, 300)
+            .is_err()
+    );
+
+    // V2-11: assign_slot refuses assigning to a slot with needs_worktree_reset == true.
+    let dir = private_dir(&tmp, "ledger-v211");
+    let mut ledger = FleetOrchestratorLedger::open(&dir).unwrap();
+    ledger
+        .provision_slot(
+            SlotProvision {
+                slot_id: "slot-1",
+                role: "builder",
+                signer_npub: &test_npub(2),
+                grant_ids: vec!["g-1".into()],
+                worktree_path: None,
+                preset: None,
+            },
+            100,
+        )
+        .unwrap();
+    assert!(
+        ledger
+            .assign_slot(
+                "slot-1",
+                SlotAssignment {
+                    task_id: "t-a",
+                    claim_id: "c-a",
+                    generation: "g-1",
+                    claim_revision: 1,
+                    requeue_reason: None,
+                    operation_id: "op-a",
+                    lease_expires_at: 500,
+                    owner_pid: None,
+                },
+                100,
+            )
+            .unwrap()
+    );
+    ledger.release_slot("slot-1", true, 101).unwrap();
+    assert!(ledger.slots()["slot-1"].needs_worktree_reset);
+    assert!(
+        ledger
+            .assign_slot(
+                "slot-1",
+                SlotAssignment {
+                    task_id: "t-b",
+                    claim_id: "c-b",
+                    generation: "g-1",
+                    claim_revision: 1,
+                    requeue_reason: None,
+                    operation_id: "op-b",
+                    lease_expires_at: 600,
+                    owner_pid: None,
+                },
+                102,
+            )
+            .is_err()
+    );
+    ledger.mark_worktree_reset_done("slot-1", 103).unwrap();
+    assert!(
+        ledger
+            .assign_slot(
+                "slot-1",
+                SlotAssignment {
+                    task_id: "t-b",
+                    claim_id: "c-b",
+                    generation: "g-1",
+                    claim_revision: 1,
+                    requeue_reason: None,
+                    operation_id: "op-b",
+                    lease_expires_at: 600,
+                    owner_pid: None,
+                },
+                104,
+            )
+            .unwrap()
+    );
 }

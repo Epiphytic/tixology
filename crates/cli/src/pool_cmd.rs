@@ -251,14 +251,12 @@ pub enum FleetCmd {
         #[arg(long)]
         review_receipt_id: String,
     },
-    /// Idempotently ingest and optionally complete an AAF-03 RevocationHandoff JSON
+    /// Idempotently enqueue an AAF-03 RevocationHandoff JSON (complete via `revoke-slot`)
     RevokeHandoff {
         #[arg(long)]
         state_dir: PathBuf,
         #[arg(long)]
         handoff: PathBuf,
-        #[arg(long)]
-        mark_completed: bool,
     },
     /// Execute one config-driven orchestrator planning and reconciliation cycle
     Tick {
@@ -268,6 +266,8 @@ pub enum FleetCmd {
         snapshot: PathBuf,
         #[arg(long)]
         trusted_signer: String,
+        #[arg(long, default_value_t = 300)]
+        max_age_secs: u64,
         #[arg(long)]
         config: Option<PathBuf>,
         #[arg(long)]
@@ -289,6 +289,8 @@ pub enum FleetCmd {
         snapshot: PathBuf,
         #[arg(long)]
         trusted_signer: String,
+        #[arg(long, default_value_t = 300)]
+        max_age_secs: u64,
         #[arg(long)]
         config: Option<PathBuf>,
         #[arg(long)]
@@ -302,7 +304,9 @@ pub enum FleetCmd {
         #[arg(long)]
         integrator_pubkey: Option<String>,
     },
-    /// Launch the authenticated AAF-05 push/PR broker and split CI issuer HTTP server
+    /// Launch the authenticated AAF-05 push/PR broker and split CI issuer HTTP server.
+    /// Verified pushes are stored in --bare-repo (`upstream_pushed: false`) unless
+    /// --github-push-remote is configured to mirror commits with `git push --no-tags`.
     Broker {
         #[arg(long, default_value = "127.0.0.1:0")]
         bind: String,
@@ -320,6 +324,10 @@ pub enum FleetCmd {
         orchestrator_key_file: Option<PathBuf>,
         #[arg(long)]
         github_token_file: Option<PathBuf>,
+        #[arg(long)]
+        github_push_remote: Option<String>,
+        #[arg(long = "required-check")]
+        required_checks: Vec<String>,
         #[arg(long, default_value = "https://api.github.com")]
         github_api_base: String,
         #[arg(long, default_value = "main")]
@@ -1122,6 +1130,7 @@ struct UreqGitHubPrBackend {
     token: zeroize::Zeroizing<String>,
     repository: String,
     default_base_branch: String,
+    required_checks: Vec<String>,
 }
 
 impl UreqGitHubPrBackend {
@@ -1130,6 +1139,7 @@ impl UreqGitHubPrBackend {
         token: zeroize::Zeroizing<String>,
         repository: String,
         default_base_branch: String,
+        required_checks: Vec<String>,
     ) -> Self {
         Self {
             agent: build_fleet_http_agent(),
@@ -1137,16 +1147,21 @@ impl UreqGitHubPrBackend {
             token,
             repository,
             default_base_branch,
+            required_checks,
         }
     }
 
-    fn gh_request(
+    fn gh_request_with_headers(
         &self,
         method: &str,
-        path: &str,
+        url_or_path: &str,
         body: Option<&Value>,
-    ) -> Result<(u16, Value), String> {
-        let url = format!("{}{path}", self.api_base);
+    ) -> Result<(u16, Value, Option<String>), String> {
+        let url = if url_or_path.starts_with("http://") || url_or_path.starts_with("https://") {
+            url_or_path.to_owned()
+        } else {
+            format!("{}{url_or_path}", self.api_base)
+        };
         let auth = format!("Bearer {}", self.token.as_str());
         let resp = match (method, body) {
             ("GET", _) => self
@@ -1179,11 +1194,88 @@ impl UreqGitHubPrBackend {
             _ => return Err("unsupported GitHub HTTP method".into()),
         }
         .map_err(|e| format!("GitHub API request failed: {e}"))?;
-        read_ureq_json(resp)
+        let link = resp
+            .headers()
+            .get("link")
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+        let (st, val) = read_ureq_json(resp)?;
+        Ok((st, val, link))
+    }
+
+    fn gh_request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value), String> {
+        let (st, val, _) = self.gh_request_with_headers(method, path, body)?;
+        Ok((st, val))
     }
 }
 
+fn parse_github_next_link(link_header: Option<&str>, allowed_base: &str) -> Option<String> {
+    let hdr = link_header?;
+    for part in hdr.split(',') {
+        let mut segments = part.split(';').map(str::trim);
+        let url_part = segments.next()?;
+        let is_next = segments.any(|s| s == "rel=\"next\"");
+        if is_next
+            && let Some(inner) = url_part.strip_prefix('<').and_then(|s| s.strip_suffix('>'))
+            && inner.starts_with(allowed_base)
+        {
+            return Some(inner.to_owned());
+        }
+    }
+    None
+}
+
 impl tixology_agentd::push_pr_broker::BrokerPrBackend for UreqGitHubPrBackend {
+    fn get_pull(
+        &self,
+        pr_number: u32,
+    ) -> std::result::Result<
+        tixology_agentd::push_pr_broker::PullMetadata,
+        Box<dyn std::error::Error + Send + Sync>,
+    > {
+        let (st, val) = self
+            .gh_request(
+                "GET",
+                &format!("/repos/{}/pulls/{pr_number}", self.repository),
+                None,
+            )
+            .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
+        if st != 200 {
+            return Err(format!("GitHub PR {pr_number} lookup failed with HTTP {st}").into());
+        }
+        let state = val
+            .get("state")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let head_repo_full_name = val
+            .pointer("/head/repo/full_name")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let head_ref = val
+            .pointer("/head/ref")
+            .and_then(Value::as_str)
+            .ok_or("GitHub PR response missing head.ref")?
+            .to_owned();
+        let head_sha = val
+            .pointer("/head/sha")
+            .and_then(Value::as_str)
+            .ok_or("GitHub PR response missing head.sha")?
+            .to_owned();
+        Ok(tixology_agentd::push_pr_broker::PullMetadata {
+            pr_number,
+            state,
+            head_repo_full_name,
+            head_ref,
+            head_sha,
+        })
+    }
+
     fn upsert_pr(
         &self,
         req: &tixology_agentd::push_pr_broker::PrUpsertRequest,
@@ -1266,15 +1358,61 @@ impl tixology_agentd::push_pr_broker::BrokerPrBackend for UreqGitHubPrBackend {
         pr_number: u32,
         head: &str,
     ) -> std::result::Result<Value, Box<dyn std::error::Error + Send + Sync>> {
-        let (cr_status, cr_val) = self
-            .gh_request(
-                "GET",
-                &format!("/repos/{}/commits/{head}/check-runs", self.repository),
-                None,
-            )
-            .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
-        if cr_status != 200 {
-            return Err(format!("GitHub check-runs lookup failed with HTTP {cr_status}").into());
+        // V2-12: Paginate check-runs (`per_page=100`, capped at 10 pages).
+        let mut next_url = Some(format!(
+            "{}/repos/{}/commits/{head}/check-runs?per_page=100",
+            self.api_base, self.repository
+        ));
+        let mut observed_checks = std::collections::BTreeMap::<String, (String, String)>::new();
+        let mut required_checks_out = Vec::new();
+        let mut any_failed = false;
+        let mut any_pending = false;
+        let mut pages = 0usize;
+        while let Some(url) = next_url.take() {
+            pages += 1;
+            if pages > 10 {
+                any_pending = true;
+                break;
+            }
+            let (cr_status, cr_val, link_hdr) = self
+                .gh_request_with_headers("GET", &url, None)
+                .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
+            if cr_status != 200 {
+                return Err(
+                    format!("GitHub check-runs lookup failed with HTTP {cr_status}").into(),
+                );
+            }
+            if let Some(runs) = cr_val.get("check_runs").and_then(Value::as_array) {
+                for run in runs {
+                    let name = run
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("unknown")
+                        .to_owned();
+                    let status = run
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let conclusion = run
+                        .get("conclusion")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    required_checks_out.push(json!({
+                        "name": name,
+                        "status": status,
+                        "conclusion": conclusion,
+                    }));
+                    observed_checks.insert(name, (status.clone(), conclusion.clone()));
+                    if status != "completed" {
+                        any_pending = true;
+                    } else if !matches!(conclusion.as_str(), "success" | "skipped" | "neutral") {
+                        any_failed = true;
+                    }
+                }
+            }
+            next_url = parse_github_next_link(link_hdr.as_deref(), &self.api_base);
         }
         let (cs_status, cs_val) = self
             .gh_request(
@@ -1285,27 +1423,6 @@ impl tixology_agentd::push_pr_broker::BrokerPrBackend for UreqGitHubPrBackend {
             .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { e.into() })?;
         if cs_status != 200 {
             return Err(format!("GitHub commit status lookup failed with HTTP {cs_status}").into());
-        }
-
-        let mut required_checks = Vec::new();
-        let mut any_failed = false;
-        let mut any_pending = false;
-        if let Some(runs) = cr_val.get("check_runs").and_then(Value::as_array) {
-            for run in runs {
-                let name = run.get("name").and_then(Value::as_str).unwrap_or("unknown");
-                let status = run.get("status").and_then(Value::as_str).unwrap_or("");
-                let conclusion = run.get("conclusion").and_then(Value::as_str).unwrap_or("");
-                required_checks.push(json!({
-                    "name": name,
-                    "status": status,
-                    "conclusion": conclusion,
-                }));
-                if status != "completed" {
-                    any_pending = true;
-                } else if !matches!(conclusion, "success" | "skipped" | "neutral") {
-                    any_failed = true;
-                }
-            }
         }
         let combined_state = cs_val
             .get("state")
@@ -1322,9 +1439,26 @@ impl tixology_agentd::push_pr_broker::BrokerPrBackend for UreqGitHubPrBackend {
                 _ => any_pending = true,
             }
         }
+        // V2-12: Require every explicitly configured required check to be present and passing.
+        let mut missing_required = Vec::new();
+        for req_name in &self.required_checks {
+            match observed_checks.get(req_name) {
+                Some((st, conc)) => {
+                    if st != "completed" {
+                        any_pending = true;
+                    } else if !matches!(conc.as_str(), "success" | "skipped" | "neutral") {
+                        any_failed = true;
+                    }
+                }
+                None => {
+                    missing_required.push(req_name.clone());
+                    any_pending = true;
+                }
+            }
+        }
         let state = if any_failed {
             "failed"
-        } else if any_pending || (required_checks.is_empty() && total_statuses == 0) {
+        } else if any_pending || (required_checks_out.is_empty() && total_statuses == 0) {
             "pending"
         } else {
             "passed"
@@ -1334,7 +1468,8 @@ impl tixology_agentd::push_pr_broker::BrokerPrBackend for UreqGitHubPrBackend {
             "head": head,
             "state": state,
             "combined_status": combined_state,
-            "required_checks": required_checks,
+            "missing_required_checks": missing_required,
+            "required_checks": required_checks_out,
         }))
     }
 }
@@ -1385,71 +1520,24 @@ impl tixology_agentd::push_pr_broker::PendingAssignmentSource for UreqPendingAss
     }
 }
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct SignedSnapshotEnvelope {
-    snapshot: Value,
-    signer_pubkey: String,
-    signed_at: u64,
-    signature: String,
-}
-
 fn load_and_verify_signed_snapshot(
     path: &std::path::Path,
     trusted_signer: &str,
+    now: u64,
+    max_age_secs: u64,
 ) -> Result<tixology_agentd::fleet_orchestrator::SignedFleetSnapshot, (u8, String)> {
-    use k256::schnorr::{Signature, VerifyingKey};
-    use sha2::{Digest, Sha256};
-
     let raw =
         fs::read_to_string(path).map_err(|_| (2, "cannot read snapshot JSON file".to_owned()))?;
-    let env: SignedSnapshotEnvelope = serde_json::from_str(&raw).map_err(|_| {
-        (
-            2,
-            "snapshot must be a BIP-340 signed envelope (unsigned plain JSON is rejected)"
-                .to_owned(),
-        )
-    })?;
-    let trusted_hex = if trusted_signer.starts_with("npub1") {
-        let bytes =
-            tixology_identity::evidence::checks::decode_canonical_bip340_pubkey(trusted_signer)
-                .map_err(|_| (2, "invalid --trusted-signer npub".to_owned()))?;
-        hex::encode(bytes)
-    } else {
-        trusted_signer.to_ascii_lowercase()
-    };
-    if env.signer_pubkey.to_ascii_lowercase() != trusted_hex {
-        return Err((
-            1,
-            "snapshot signer_pubkey does not match --trusted-signer".to_owned(),
-        ));
-    }
-    let pk_bytes =
-        hex::decode(&trusted_hex).map_err(|_| (2, "invalid trusted_signer hex".to_owned()))?;
-    let sig_bytes = hex::decode(&env.signature)
-        .map_err(|_| (1, "invalid snapshot signature hex".to_owned()))?;
-    let vk = VerifyingKey::from_bytes(&pk_bytes)
-        .map_err(|_| (1, "invalid BIP-340 verifying key".to_owned()))?;
-    let sig = Signature::try_from(sig_bytes.as_slice())
-        .map_err(|_| (1, "invalid BIP-340 signature length".to_owned()))?;
-    let canon_snap = serde_json::to_vec(&env.snapshot).map_err(fleet_err)?;
-    let mut h = Sha256::new();
-    h.update(b"tixology/fleet-snapshot/v1\0");
-    h.update(env.signed_at.to_be_bytes());
-    h.update(&canon_snap);
-    let digest = h.finalize();
-    vk.verify_raw(&digest, &sig).map_err(|_| {
-        (
-            1,
-            "snapshot BIP-340 signature verification failed".to_owned(),
-        )
-    })?;
-    serde_json::from_value(env.snapshot).map_err(|_| {
-        (
-            2,
-            "signed snapshot payload does not match SignedFleetSnapshot".to_owned(),
-        )
-    })
+    let env: tixology_agentd::fleet_orchestrator::SignedSnapshotEnvelope =
+        serde_json::from_str(&raw).map_err(|_| {
+            (
+                2,
+                "snapshot must be a BIP-340 signed envelope (unsigned plain JSON is rejected)"
+                    .to_owned(),
+            )
+        })?;
+    env.verify_and_decode(trusted_signer, now, max_age_secs)
+        .map_err(fleet_err)
 }
 
 fn fetch_github_rulesets_live(
@@ -1717,6 +1805,31 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                     "at least one --grant-id is required for revoke-slot".to_owned(),
                 ));
             }
+            let ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
+            // V2-10: Verify every --grant-id belongs to the target slot's recorded grants
+            // before revoking on server or marking Revoked locally.
+            let target_pubkey = ledger
+                .revocations()
+                .get(handoff_operation_id)
+                .map(|r| r.builder_pubkey.clone())
+                .ok_or_else(|| (2, "unknown revocation handoff_operation_id".to_owned()))?;
+            let allowed_grants: std::collections::BTreeSet<String> = ledger
+                .slots()
+                .values()
+                .filter(|s| s.signer_pubkey == target_pubkey)
+                .flat_map(|s| s.grant_ids.iter().cloned())
+                .collect();
+            for gid in grant_ids {
+                if !allowed_grants.contains(gid) {
+                    return Err((
+                        2,
+                        format!(
+                            "grant '{gid}' is not recorded on the slot for revocation handoff '{handoff_operation_id}'"
+                        ),
+                    ));
+                }
+            }
+            drop(ledger);
             let base = validate_http_base_url(origin, *allow_loopback_http, "--origin")?;
             let orch_key = read_private_hex_key(orchestrator_key_file, "--orchestrator-key-file")?;
             let agent = build_fleet_http_agent();
@@ -1796,8 +1909,13 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 *no_overlay,
                 &FleetConfigOverrides::default(),
             )?;
-            let snap = load_and_verify_signed_snapshot(snapshot, trusted_signer)?;
             let now = fleet_now_secs();
+            let snap = load_and_verify_signed_snapshot(
+                snapshot,
+                trusted_signer,
+                now,
+                tixology_agentd::fleet_orchestrator::DEFAULT_SNAPSHOT_MAX_AGE_SECS,
+            )?;
             let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
             let outcome = ledger
                 .reconcile_against_signed_state(
@@ -1835,11 +1953,7 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 "status": ledger.sanitized_status(now),
             }))
         }
-        FleetCmd::RevokeHandoff {
-            state_dir,
-            handoff,
-            mark_completed,
-        } => {
+        FleetCmd::RevokeHandoff { state_dir, handoff } => {
             let raw = fs::read_to_string(handoff)
                 .map_err(|_| (2, "cannot read handoff JSON file".to_owned()))?;
             let parsed: StoredRevocationHandoff =
@@ -1850,17 +1964,11 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
             let enqueued = ledger
                 .enqueue_revocation_handoff(parsed, now)
                 .map_err(fleet_err)?;
-            let completed = if *mark_completed {
-                ledger
-                    .mark_revocation_completed(&op_id, now)
-                    .map_err(fleet_err)?
-            } else {
-                false
-            };
             print_json(&json!({
                 "enqueued": enqueued,
-                "completed": completed,
+                "completed": false,
                 "handoff_operation_id": op_id,
+                "note": "use `tix pool fleet revoke-slot` to revoke grants on the server before marking completed",
                 "status": ledger.sanitized_status(now),
             }))
         }
@@ -1868,6 +1976,7 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
             state_dir,
             snapshot,
             trusted_signer,
+            max_age_secs,
             config,
             overlay,
             no_overlay,
@@ -1881,8 +1990,9 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 *no_overlay,
                 &FleetConfigOverrides::default(),
             )?;
-            let snap = load_and_verify_signed_snapshot(snapshot, trusted_signer)?;
             let now = fleet_now_secs();
+            let snap =
+                load_and_verify_signed_snapshot(snapshot, trusted_signer, now, *max_age_secs)?;
             let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
             let recon = ledger
                 .reconcile_against_signed_state(
@@ -1892,23 +2002,34 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                     now,
                 )
                 .map_err(fleet_err)?;
+            // V2-4: Per-slot worktree reset refusals (live PID, dirty, unpushed)
+            // are recorded as warnings and MUST NOT abort planning for other ready tickets.
+            let mut reset_warnings = Vec::new();
             if let (Some(repo), Some(pool)) = (repo_root.as_deref(), pool_root.as_deref()) {
                 for slot_id in &recon.worktrees_needing_reset {
                     if let Some(slot) = ledger.slots().get(slot_id).cloned()
                         && let Some(wt) = slot.worktree_path.as_deref()
                     {
-                        WorktreeHygieneController::reset_slot_worktree(
+                        match WorktreeHygieneController::reset_slot_worktree(
                             repo,
                             pool,
                             slot_id,
                             std::path::Path::new(wt),
                             &resolved.base_branch,
                             slot.owner_pid,
-                        )
-                        .map_err(fleet_err)?;
-                        ledger
-                            .mark_worktree_reset_done(slot_id, now)
-                            .map_err(fleet_err)?;
+                        ) {
+                            Ok(_) => {
+                                ledger
+                                    .mark_worktree_reset_done(slot_id, now)
+                                    .map_err(fleet_err)?;
+                            }
+                            Err(err) => {
+                                reset_warnings.push(json!({
+                                    "slot_id": slot_id,
+                                    "warning": err.to_string(),
+                                }));
+                            }
+                        }
                     }
                 }
             }
@@ -1973,6 +2094,7 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
             );
             print_json(&json!({
                 "reconcile": recon,
+                "reset_warnings": reset_warnings,
                 "plan": plan,
                 "status": ledger.sanitized_status(now),
             }))
@@ -1981,6 +2103,7 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
             state_dir,
             snapshot,
             trusted_signer,
+            max_age_secs,
             config,
             overlay,
             no_overlay,
@@ -2000,8 +2123,9 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
             let sleep_secs = interval_secs.unwrap_or(resolved.poll_interval_seconds);
             let mut ticks = Vec::new();
             for tick_idx in 0..*max_ticks {
-                let snap = load_and_verify_signed_snapshot(snapshot, trusted_signer)?;
                 let now = fleet_now_secs();
+                let snap =
+                    load_and_verify_signed_snapshot(snapshot, trusted_signer, now, *max_age_secs)?;
                 let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
                 let recon = ledger
                     .reconcile_against_signed_state(
@@ -2083,6 +2207,8 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
             tix_origin,
             orchestrator_key_file,
             github_token_file,
+            github_push_remote,
+            required_checks,
             github_api_base,
             default_base_branch,
             allow_loopback_http,
@@ -2151,23 +2277,37 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                     None
                 };
             let repository = enr.repository_slug().to_owned();
-            let pr_backend: std::sync::Arc<dyn BrokerPrBackend> = match github_token_file {
-                Some(p) => {
+            let github_token = match github_token_file {
+                Some(p) => Some(read_private_regular_utf8(p, 4096, "--github-token-file")?),
+                None => None,
+            };
+            let pr_backend: std::sync::Arc<dyn BrokerPrBackend> = match github_token.clone() {
+                Some(token) => {
                     let api_base = validate_http_base_url(
                         github_api_base,
                         *allow_loopback_http,
                         "--github-api-base",
                     )?;
-                    let token = read_private_regular_utf8(p, 4096, "--github-token-file")?;
                     std::sync::Arc::new(UreqGitHubPrBackend::new(
                         api_base,
                         token,
                         repository.clone(),
                         default_base_branch.clone(),
+                        required_checks.clone(),
                     ))
                 }
                 None => std::sync::Arc::new(UnconfiguredPrBackend),
             };
+            let mut git_backend_inner = LocalBareGitBackend::new(bare_repo.clone());
+            if let Some(remote) = github_push_remote {
+                let tok_z = github_token.map(|z| {
+                    tixology_agentd::push_pr_broker::ZeroizingSecret::new(z.as_str().to_owned())
+                });
+                git_backend_inner = git_backend_inner.with_upstream_pusher(std::sync::Arc::new(
+                    tixology_agentd::push_pr_broker::GitUpstreamPusher::new(remote.clone(), tok_z),
+                ));
+            }
+            let git_backend = std::sync::Arc::new(git_backend_inner);
             let mut reviewer_set = std::collections::BTreeSet::new();
             if let Some(pk) = enr.peer_pubkey("reviewer").map_err(fleet_err)? {
                 reviewer_set.insert(pk);
@@ -2188,7 +2328,9 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 allowed_review_fixer_pubkeys: fixer_set,
                 allowed_reviewer_pubkeys: reviewer_set,
                 forbidden_issuer_pubkeys: enrolled_all,
-                issuer_secret_hex: issuer_secret_hex.map(|z| z.as_str().to_owned()),
+                issuer_secret_hex: issuer_secret_hex.map(|z| {
+                    tixology_agentd::push_pr_broker::ZeroizingSecret::new(z.as_str().to_owned())
+                }),
                 issuer_pubkey_hex,
             };
             let rt = tokio::runtime::Builder::new_current_thread()
@@ -2203,7 +2345,7 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 let base_url = format!("http://{local_addr}");
                 let state = std::sync::Arc::new(PushPrBrokerState {
                     config: cfg,
-                    git_backend: std::sync::Arc::new(LocalBareGitBackend::new(bare_repo.clone())),
+                    git_backend,
                     pr_backend,
                     branch_authorizer: authorizer,
                     pending_assignment_source,

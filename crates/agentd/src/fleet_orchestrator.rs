@@ -639,6 +639,64 @@ pub struct SignedTaskSnapshot {
     pub phase_release_ready: bool,
 }
 
+pub const DEFAULT_SNAPSHOT_MAX_AGE_SECS: u64 = 300;
+pub const SNAPSHOT_FUTURE_SKEW_SECS: u64 = 300;
+
+/// BIP-340 signed envelope around `SignedFleetSnapshot` required by both CLI
+/// `reconcile`/`tick`/`serve` and daemon IPC `Request::FleetReconcile` (**V2-8**, **V2-9**).
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignedSnapshotEnvelope {
+    pub snapshot: Value,
+    pub signer_pubkey: String,
+    pub signed_at: u64,
+    pub signature: String,
+}
+
+impl SignedSnapshotEnvelope {
+    /// Verify signer identity, `signed_at` freshness window, BIP-340 Schnorr
+    /// signature over the canonical JSON snapshot bytes, and decode into
+    /// `SignedFleetSnapshot`.
+    pub fn verify_and_decode(
+        &self,
+        trusted_signer: &str,
+        now: u64,
+        max_age_secs: u64,
+    ) -> Result<SignedFleetSnapshot> {
+        let trusted_hex = if trusted_signer.starts_with("npub1") {
+            principal(trusted_signer)?
+        } else if lower_hex(&trusted_signer.to_ascii_lowercase(), 64) {
+            trusted_signer.to_ascii_lowercase()
+        } else {
+            return Err("invalid trusted_signer public key".into());
+        };
+        if self.signer_pubkey.to_ascii_lowercase() != trusted_hex {
+            return Err("snapshot signer_pubkey does not match trusted_signer".into());
+        }
+        // V2-9: Enforce bounded freshness window on `signed_at`.
+        if self.signed_at > now.saturating_add(SNAPSHOT_FUTURE_SKEW_SECS) {
+            return Err("snapshot signed_at is too far in the future".into());
+        }
+        if now.saturating_sub(self.signed_at) > max_age_secs {
+            return Err(format!(
+                "snapshot is stale (signed_at={} older than max_age_secs={max_age_secs})",
+                self.signed_at
+            )
+            .into());
+        }
+        let canon_snap = serde_json::to_vec(&self.snapshot)?;
+        let mut h = Sha256::new();
+        h.update(b"tixology/fleet-snapshot/v1\0");
+        h.update(self.signed_at.to_be_bytes());
+        h.update(&canon_snap);
+        let digest: [u8; 32] = h.finalize().into();
+        tixology_identity::verify_bip340_prehash(&trusted_hex, &digest, &self.signature)
+            .map_err(|_| "snapshot BIP-340 signature verification failed")?;
+        serde_json::from_value(self.snapshot.clone())
+            .map_err(|_| "signed snapshot payload does not match SignedFleetSnapshot".into())
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
 pub struct SignedFleetSnapshot {
     #[serde(default)]
@@ -929,6 +987,13 @@ impl FleetOrchestratorLedger {
         }
         if !matches!(slot.state, SlotState::Idle | SlotState::Provisioned) {
             return Err(format!("slot '{slot_id}' is not idle").into());
+        }
+        // V2-11: Never assign a new ticket to a slot whose worktree still needs reset.
+        if slot.needs_worktree_reset {
+            return Err(format!(
+                "slot '{slot_id}' requires worktree reset before accepting a new assignment"
+            )
+            .into());
         }
         let role = slot.role.clone();
         slot.state = SlotState::Active;
@@ -1774,10 +1839,28 @@ impl WorktreeHygieneController {
                         .into(),
                 );
             }
-            let ahead = run_git(&wt, &["rev-list", "--count", &format!("{base_sha}..HEAD")])?;
-            if ahead.parse::<u64>().unwrap_or(1) > 0 {
+            // V2-4: Check unpushed commits against ALL remote tracking refs
+            // (so e.g. a pushed `origin/work/t-1` satisfies pushed!), falling
+            // back to `<base_sha>..HEAD` only when no remotes exist.
+            let remotes = run_git(&wt, &["remote"])?;
+            let unpushed_out = if !remotes.trim().is_empty() {
+                run_git(
+                    &wt,
+                    &[
+                        "rev-list",
+                        "--count",
+                        "HEAD",
+                        "--not",
+                        "--remotes",
+                        &base_sha,
+                    ],
+                )?
+            } else {
+                run_git(&wt, &["rev-list", "--count", &format!("{base_sha}..HEAD")])?
+            };
+            if unpushed_out.trim().parse::<u64>().unwrap_or(1) > 0 {
                 return Err(
-                    "refusing worktree reset: worktree has unpushed commits ahead of base_branch; save/push first"
+                    "refusing worktree reset: worktree has unpushed commits not present on any remote ref; save/push first"
                         .into(),
                 );
             }

@@ -481,13 +481,21 @@ pub async fn run(root: &Root) -> Result<()> {
                         }
                     }
                     Request::FleetReconcile {
-                        snapshot,
+                        envelope,
+                        trusted_signer,
+                        max_age_secs,
                         fallback_presets,
                         max_recovery_attempts,
                     } => {
                         let fleet_dir = root.path().join("fleet");
                         let reply = tokio::task::spawn_blocking(move || -> Result<Reply> {
                             let now = crate::lifecycle::now()? / 1000;
+                            // V2-8 / V2-9: Verify BIP-340 signature and freshness over daemon IPC.
+                            let snapshot = envelope.verify_and_decode(
+                                &trusted_signer,
+                                now,
+                                max_age_secs,
+                            )?;
                             let mut ledger =
                                 crate::fleet_orchestrator::FleetOrchestratorLedger::open(
                                     &fleet_dir,

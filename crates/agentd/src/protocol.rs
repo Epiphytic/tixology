@@ -50,7 +50,10 @@ pub enum Request {
     },
     FleetResume,
     FleetReconcile {
-        snapshot: Box<crate::fleet_orchestrator::SignedFleetSnapshot>,
+        envelope: Box<crate::fleet_orchestrator::SignedSnapshotEnvelope>,
+        trusted_signer: String,
+        #[serde(default = "default_fleet_snapshot_max_age")]
+        max_age_secs: u64,
         #[serde(default)]
         fallback_presets: Vec<String>,
         #[serde(default = "default_fleet_max_recovery")]
@@ -61,6 +64,10 @@ pub enum Request {
 
 fn default_fleet_max_recovery() -> u32 {
     crate::fleet_orchestrator::DEFAULT_MAX_RECOVERY_ATTEMPTS
+}
+
+fn default_fleet_snapshot_max_age() -> u64 {
+    crate::fleet_orchestrator::DEFAULT_SNAPSHOT_MAX_AGE_SECS
 }
 
 // Internally tagged unit variants ignore remaining fields in serde. Decode
@@ -95,7 +102,10 @@ enum RequestFields {
     },
     FleetResume {},
     FleetReconcile {
-        snapshot: Box<crate::fleet_orchestrator::SignedFleetSnapshot>,
+        envelope: Box<crate::fleet_orchestrator::SignedSnapshotEnvelope>,
+        trusted_signer: String,
+        #[serde(default = "default_fleet_snapshot_max_age")]
+        max_age_secs: u64,
         #[serde(default)]
         fallback_presets: Vec<String>,
         #[serde(default = "default_fleet_max_recovery")]
@@ -126,11 +136,15 @@ impl From<RequestFields> for Request {
             },
             RequestFields::FleetResume {} => Self::FleetResume,
             RequestFields::FleetReconcile {
-                snapshot,
+                envelope,
+                trusted_signer,
+                max_age_secs,
                 fallback_presets,
                 max_recovery_attempts,
             } => Self::FleetReconcile {
-                snapshot,
+                envelope,
+                trusted_signer,
+                max_age_secs,
                 fallback_presets,
                 max_recovery_attempts,
             },

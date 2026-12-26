@@ -268,7 +268,11 @@ fn cli_fleet_resolve_verify_grants_signed_tick_serve_slots_and_rulesets() {
     ]);
     assert_ne!(code, 0, "unsigned snapshot must be rejected");
 
-    let signed_env = sign_snapshot(&orch_sk, &plain_snap, 1_798_200_000);
+    let signed_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let signed_env = sign_snapshot(&orch_sk, &plain_snap, signed_at);
     let snap_path = tmp.path().join("snap.json");
     fs::write(&snap_path, serde_json::to_vec(&signed_env).unwrap()).unwrap();
     let (code, stdout, stderr) = run_tix(&[
@@ -317,7 +321,8 @@ fn cli_fleet_resolve_verify_grants_signed_tick_serve_slots_and_rulesets() {
         1
     );
 
-    // 6. B11: verify-rulesets accepts real GitHub REST API JSON schema & apply-rulesets defaults dry-run.
+    // 6. B11 / V2-5: verify-rulesets accepts real GitHub REST API JSON schema
+    // including actor_type, bypass_mode, exclude, and creation rule on v* tags.
     let obs_path = tmp.path().join("rulesets.json");
     fs::write(
         &obs_path,
@@ -327,7 +332,7 @@ fn cli_fleet_resolve_verify_grants_signed_tick_serve_slots_and_rulesets() {
                 "target": "branch",
                 "enforcement": "active",
                 "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
-                "bypass_actors": [{ "actor_id": 101, "actor_type": "Integration" }],
+                "bypass_actors": [{ "actor_id": 101, "actor_type": "Integration", "bypass_mode": "always" }],
                 "rules": [
                     { "type": "pull_request" },
                     { "type": "non_fast_forward" },
@@ -339,8 +344,9 @@ fn cli_fleet_resolve_verify_grants_signed_tick_serve_slots_and_rulesets() {
                 "target": "tag",
                 "enforcement": "active",
                 "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
-                "bypass_actors": [{ "actor_id": 202, "actor_type": "Integration" }],
+                "bypass_actors": [{ "actor_id": 202, "actor_type": "Integration", "bypass_mode": "always" }],
                 "rules": [
+                    { "type": "creation" },
                     { "type": "non_fast_forward" },
                     { "type": "deletion" }
                 ]
@@ -380,5 +386,73 @@ fn cli_fleet_resolve_verify_grants_signed_tick_serve_slots_and_rulesets() {
     assert_eq!(
         serde_json::from_str::<Value>(&stdout).unwrap()["dry_run"],
         true
+    );
+
+    // V2-4: Tick with a quarantined slot whose worktree cannot be reset (live PID)
+    // records reset_warnings and still exits 0 and plans ready tickets.
+    let v24_state = private_dir(&tmp, "fleet-v24");
+    let v24_repo = tmp.path().join("v24-repo");
+    let v24_pool = tmp.path().join("v24-pool");
+    fs::create_dir_all(&v24_repo).unwrap();
+    fs::create_dir_all(&v24_pool).unwrap();
+    let v24_wt = v24_pool.join("slot-dirty");
+    fs::create_dir_all(&v24_wt).unwrap();
+    let slot_sk = format!("{:064x}", 3u8);
+    let slot_npub = to_npub(&public_key(&slot_sk).unwrap());
+    let (code, _, stderr) = run_tix(&[
+        "pool",
+        "fleet",
+        "provision-slot",
+        "--state-dir",
+        v24_state.to_str().unwrap(),
+        "--slot-id",
+        "slot-dirty",
+        "--role",
+        "builder",
+        "--signer-npub",
+        &slot_npub,
+        "--worktree-path",
+        v24_wt.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let (code, _, stderr) = run_tix(&[
+        "pool",
+        "fleet",
+        "quarantine-slot",
+        "--state-dir",
+        v24_state.to_str().unwrap(),
+        "--slot-id",
+        "slot-dirty",
+        "--reason",
+        "test dirty slot",
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let (code, stdout, stderr) = run_tix(&[
+        "pool",
+        "fleet",
+        "tick",
+        "--state-dir",
+        v24_state.to_str().unwrap(),
+        "--snapshot",
+        snap_path.to_str().unwrap(),
+        "--trusted-signer",
+        &orch_pub,
+        "--config",
+        cfg_path.to_str().unwrap(),
+        "--no-overlay",
+        "--repo-root",
+        v24_repo.to_str().unwrap(),
+        "--pool-root",
+        v24_pool.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0, "stderr={stderr}");
+    let v24_out: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(v24_out["reset_warnings"].as_array().unwrap().len(), 1);
+    assert!(
+        v24_out["plan"]["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["task_id"] == "t1")
     );
 }

@@ -422,4 +422,69 @@ fn aaf05_fleet_orchestrator_delegation_revocation_and_ci_plan_boundaries() {
         200,
     );
     p.check(2, "POST", "/ci/plans", Some(plan_ok), 403);
+
+    // V2-2: GET /ci/listeners/{pk}/assignments/pending on both SQLite & workerd.
+    let reviewer_pk = pubkey(5);
+    let issuer_pk = pubkey(1);
+    let enroll = json!({
+        "id": "rev-listener-v2",
+        "npub": to_npub(&reviewer_pk),
+        "principal": reviewer_pk,
+        "issuer_npub": to_npub(&issuer_pk),
+        "issuer_principal": issuer_pk,
+        "audience": "dev",
+        "generation": 1,
+        "capacity": 1,
+        "lease_seconds": 60,
+        "archive_retention_seconds": 3600,
+        "bindings": [{
+            "project": p.0.rsplit('/').next().unwrap(),
+            "policy_sha256": "0".repeat(64),
+            "check": "release-notes-review",
+            "platform": "local",
+            "image": format!("sha256:{}", "0".repeat(64)),
+        }],
+    });
+    // Unenrolled listener returns 403 fail-closed.
+    p.check(
+        1,
+        "GET",
+        &format!("/ci/listeners/{}/assignments/pending", pubkey(5)),
+        None,
+        403,
+    );
+    p.check(1, "POST", "/ci/listeners", Some(enroll), 200);
+    // Authorized callers (operator/issuer and listener itself) get 200.
+    let op_pending = p.check(
+        1,
+        "GET",
+        &format!("/ci/listeners/{}/assignments/pending", pubkey(5)),
+        None,
+        200,
+    );
+    assert!(op_pending["assignment"].is_null());
+    let rev_pending = p.check(
+        5,
+        "GET",
+        &format!("/ci/listeners/{}/assignments/pending", pubkey(5)),
+        None,
+        200,
+    );
+    assert!(rev_pending["assignment"].is_null());
+    // Unauthorized peer role (builder-slot-1) returns 403.
+    p.check(
+        3,
+        "GET",
+        &format!("/ci/listeners/{}/assignments/pending", pubkey(5)),
+        None,
+        403,
+    );
+    // Invalid query param fails closed with 400.
+    p.check(
+        1,
+        "GET",
+        &format!("/ci/listeners/{}/assignments/pending?run=bad", pubkey(5)),
+        None,
+        400,
+    );
 }
