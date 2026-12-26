@@ -3,18 +3,21 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use tixology_agent_journal::Journal;
 use tixology_agentd::{
     agent_doctor::{
-        AgentDoctorEnrollment, AgentDoctorLedger, BACKOFF_SECS, DoctorDiagnosisInput,
-        DoctorExternalReason, DoctorHarnessBugReason, DoctorLeaseObs, DoctorQueueObs,
-        DoctorRecoveryAction, DoctorSymptomSignal, DoctorTriggerKind, SafePruneOutcome,
-        diagnose_doctor_input, inspect_agent_journal_readonly, inspect_worktrees_readonly,
-        safe_prune_orphan_worktree, validate_agent_doctor_grants,
+        AgentDoctorEnrollment, AgentDoctorLedger, BACKOFF_SECS, DEFAULT_RECONCILE_GRACE_SECS,
+        DoctorDiagnosisInput, DoctorExternalReason, DoctorHarnessBugReason, DoctorLeaseObs,
+        DoctorQueueObs, DoctorRecoveryAction, DoctorSymptomSignal, DoctorTriggerKind,
+        SafePruneOutcome, diagnose_doctor_input, inspect_agent_journal_readonly,
+        inspect_fleet_ledger_readonly, inspect_worktrees_readonly_at, safe_prune_orphan_worktree,
+        validate_agent_doctor_grants,
     },
+    fleet_orchestrator::{FleetOrchestratorLedger, SlotAssignment, SlotProvision},
     manager::{Manager, render_doctor_timer},
     review_fix::{GrantAction, TreeGrant, TreeKind},
 };
@@ -30,6 +33,13 @@ fn to_npub(hex_key: &str) -> String {
 
 fn pubkey(byte: u8) -> String {
     tixology_identity::public_key(&format!("{:064x}", byte)).unwrap()
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
 }
 
 #[test]
@@ -112,7 +122,6 @@ fn readonly_journal_collector_reads_real_sqlite_journal_without_mutation() {
     assert_eq!(obs.pending_deliveries, 0);
     assert_eq!(obs.held_deliveries, 0);
 
-    // Non-empty held counts trigger JournalHeldOperations without external error.
     let mut input = DoctorDiagnosisInput {
         observed_at: 1_800_000_000,
         journal: tixology_agentd::agent_doctor::DoctorJournalObs {
@@ -130,7 +139,6 @@ fn readonly_journal_collector_reads_real_sqlite_journal_without_mutation() {
     );
     assert_eq!(report.harness_bug_count, 1);
 
-    // External failure suppresses false bug filing on stalled queue.
     input.journal.held_effects = 0;
     input.queue = DoctorQueueObs {
         awaiting_review_count: 2,
@@ -157,11 +165,13 @@ fn readonly_journal_collector_reads_real_sqlite_journal_without_mutation() {
 }
 
 #[test]
-fn safe_worktree_prune_enforces_containment_cleanliness_and_idempotency() {
+fn safe_worktree_prune_requires_ledger_excludes_all_slots_checks_ignored_age_and_remote_host() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("repo");
     let pool = tmp.path().join("pool");
     let remote = tmp.path().join("remote.git");
+    let fleet_dir = tmp.path().join("fleet");
+    let missing_fleet_dir = tmp.path().join("missing-fleet");
     fs::create_dir_all(&repo).unwrap();
     fs::create_dir_all(&pool).unwrap();
 
@@ -186,6 +196,7 @@ fn safe_worktree_prune_enforces_containment_cleanliness_and_idempotency() {
     git(tmp.path(), &["init", "--bare", remote.to_str().unwrap()]);
     git(&repo, &["init", "-b", "main"]);
     fs::write(repo.join("README.md"), "hello\n").unwrap();
+    fs::write(repo.join(".gitignore"), ".env\n").unwrap();
     git(&repo, &["add", "."]);
     git(&repo, &["commit", "-m", "init"]);
     git(
@@ -194,92 +205,300 @@ fn safe_worktree_prune_enforces_containment_cleanliness_and_idempotency() {
     );
     git(&repo, &["push", "-u", "origin", "main"]);
 
-    let wt_clean = pool.join("wt-clean");
+    let wt_orphan = pool.join("wt-orphan");
+    let wt_idle = pool.join("wt-idle");
+    let wt_active = pool.join("wt-active");
+    let wt_quarantined = pool.join("wt-quarantined");
     let wt_dirty = pool.join("wt-dirty");
+    let wt_ignored = pool.join("wt-ignored");
     let wt_unpushed = pool.join("wt-unpushed");
-    git(
-        &repo,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            "work/clean",
-            wt_clean.to_str().unwrap(),
-            "main",
-        ],
-    );
-    git(
-        &repo,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            "work/dirty",
-            wt_dirty.to_str().unwrap(),
-            "main",
-        ],
-    );
+
+    for (wt, branch) in [
+        (&wt_orphan, "work/orphan"),
+        (&wt_idle, "work/idle"),
+        (&wt_active, "work/active"),
+        (&wt_quarantined, "work/quarantined"),
+        (&wt_dirty, "work/dirty"),
+        (&wt_ignored, "work/ignored"),
+        (&wt_unpushed, "work/unpushed"),
+    ] {
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                branch,
+                wt.to_str().unwrap(),
+                "main",
+            ],
+        );
+    }
     fs::write(wt_dirty.join("dirty.txt"), "wip").unwrap();
-    git(
-        &repo,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            "work/unpushed",
-            wt_unpushed.to_str().unwrap(),
-            "main",
-        ],
-    );
+    fs::write(wt_ignored.join(".env"), "SECRET=1\n").unwrap();
     fs::write(wt_unpushed.join("local.txt"), "commit").unwrap();
     git(&wt_unpushed, &["add", "."]);
     git(&wt_unpushed, &["commit", "-m", "local unpushed"]);
 
-    let mut active = std::collections::BTreeSet::new();
-    active.insert(
-        wt_clean
-            .canonicalize()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned(),
-    );
+    let real_now = now_secs();
+    let old_enough_now = real_now + 7200;
 
-    let scanned = inspect_worktrees_readonly(&repo, &pool, &active).unwrap();
-    assert_eq!(scanned.len(), 3);
-
-    // Active-slot binding refuses prune.
-    assert!(safe_prune_orphan_worktree(&repo, &pool, &wt_clean, &active, None).is_err());
-
-    // Live PID refuses prune.
-    let empty = std::collections::BTreeSet::new();
+    // 1. Missing fleet ledger refuses pruning (B4).
     assert!(
-        safe_prune_orphan_worktree(&repo, &pool, &wt_clean, &empty, Some(std::process::id()))
-            .is_err()
+        safe_prune_orphan_worktree(
+            &missing_fleet_dir,
+            &repo,
+            &pool,
+            &wt_orphan,
+            None,
+            None,
+            3600,
+            old_enough_now,
+        )
+        .is_err()
     );
 
-    // Dirty and unpushed refuse prune.
-    assert!(safe_prune_orphan_worktree(&repo, &pool, &wt_dirty, &empty, None).is_err());
-    assert!(safe_prune_orphan_worktree(&repo, &pool, &wt_unpushed, &empty, None).is_err());
+    // 2. Populate real fleet ledger with Idle, Active, and Quarantined slots.
+    {
+        let mut ledger = FleetOrchestratorLedger::open(&fleet_dir).unwrap();
+        ledger
+            .provision_slot(
+                SlotProvision {
+                    slot_id: "slot-idle",
+                    role: "builder",
+                    signer_npub: &to_npub(&pubkey(11)),
+                    grant_ids: vec![],
+                    worktree_path: Some(wt_idle.to_string_lossy().into_owned()),
+                    preset: None,
+                },
+                real_now,
+            )
+            .unwrap();
+        ledger
+            .provision_slot(
+                SlotProvision {
+                    slot_id: "slot-active",
+                    role: "builder",
+                    signer_npub: &to_npub(&pubkey(12)),
+                    grant_ids: vec![],
+                    worktree_path: Some(wt_active.to_string_lossy().into_owned()),
+                    preset: None,
+                },
+                real_now,
+            )
+            .unwrap();
+        ledger
+            .assign_slot(
+                "slot-active",
+                SlotAssignment {
+                    task_id: "t-active",
+                    claim_id: "c-1",
+                    generation: "g-1",
+                    claim_revision: 1,
+                    requeue_reason: None,
+                    operation_id: "op-1",
+                    lease_expires_at: real_now + 900,
+                    owner_pid: Some(std::process::id()),
+                },
+                real_now,
+            )
+            .unwrap();
+        ledger
+            .provision_slot(
+                SlotProvision {
+                    slot_id: "slot-quarantined",
+                    role: "builder",
+                    signer_npub: &to_npub(&pubkey(13)),
+                    grant_ids: vec![],
+                    worktree_path: Some(wt_quarantined.to_string_lossy().into_owned()),
+                    preset: None,
+                },
+                real_now,
+            )
+            .unwrap();
+        ledger
+            .assign_slot(
+                "slot-quarantined",
+                SlotAssignment {
+                    task_id: "t-quar",
+                    claim_id: "c-2",
+                    generation: "g-2",
+                    claim_revision: 1,
+                    requeue_reason: None,
+                    operation_id: "op-2",
+                    lease_expires_at: real_now + 900,
+                    owner_pid: Some(999_999_999),
+                },
+                real_now,
+            )
+            .unwrap();
+        ledger
+            .quarantine_slot("slot-quarantined", "claim changed while live", real_now)
+            .unwrap();
+    }
+    // Simulate slot-quarantined being owned by a different host so local PID
+    // probing MUST NOT fire for it (S4).
+    let ledger_path = fleet_dir.join("fleet-orchestrator-ledger.json");
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&fs::read(&ledger_path).unwrap()).unwrap();
+    doc["slots"]["slot-quarantined"]["owner_host"] = serde_json::json!("remote-other-host");
+    doc["slots"]["slot-quarantined"]["owner_pid"] = serde_json::json!(999_999_999u32);
+    fs::write(&ledger_path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    fs::set_permissions(&ledger_path, fs::Permissions::from_mode(0o600)).unwrap();
 
-    // Outside pool_root refuses prune.
+    // Read-only ledger inspection marks ALL slot-referenced worktrees (including
+    // Idle and Quarantined!) as in-use and does NOT probe remote PIDs locally.
+    let (leases, refs) = inspect_fleet_ledger_readonly(&fleet_dir, real_now).unwrap();
+    assert!(refs.contains(&wt_idle.to_string_lossy().into_owned()));
+    assert!(refs.contains(&wt_active.to_string_lossy().into_owned()));
+    assert!(refs.contains(&wt_quarantined.to_string_lossy().into_owned()));
+    let remote_lease = leases.iter().find(|l| l.task_id == "t-quar").unwrap();
+    assert!(remote_lease.owner_pid_alive);
+    assert!(!remote_lease.worker_exited_without_receipt);
+
+    // Inspect worktrees reports ignored files on wt-ignored.
+    let scanned = inspect_worktrees_readonly_at(&repo, &pool, &refs, old_enough_now).unwrap();
+    let ign = scanned
+        .iter()
+        .find(|w| w.path.ends_with("wt-ignored"))
+        .unwrap();
+    assert!(ign.has_ignored_files);
+    assert!(!ign.is_dirty);
+
+    // Idle, Active, Quarantined ALL refused!
+    for protected in [&wt_idle, &wt_active, &wt_quarantined] {
+        assert!(
+            safe_prune_orphan_worktree(
+                &fleet_dir,
+                &repo,
+                &pool,
+                protected,
+                None,
+                None,
+                3600,
+                old_enough_now,
+            )
+            .is_err(),
+            "protected worktree {} must not be pruned",
+            protected.display()
+        );
+    }
+
+    // Live PID refused.
+    assert!(
+        safe_prune_orphan_worktree(
+            &fleet_dir,
+            &repo,
+            &pool,
+            &wt_orphan,
+            Some(std::process::id()),
+            None,
+            3600,
+            old_enough_now,
+        )
+        .is_err()
+    );
+
+    // Remote host refused.
+    assert!(
+        safe_prune_orphan_worktree(
+            &fleet_dir,
+            &repo,
+            &pool,
+            &wt_orphan,
+            None,
+            Some("other-remote-host.local"),
+            3600,
+            old_enough_now,
+        )
+        .is_err()
+    );
+
+    // Too young refused (age < min_orphan_age_secs).
+    assert!(
+        safe_prune_orphan_worktree(
+            &fleet_dir,
+            &repo,
+            &pool,
+            &wt_orphan,
+            None,
+            None,
+            3600,
+            real_now + 10,
+        )
+        .is_err()
+    );
+
+    // Dirty, gitignored (.env), and unpushed refused.
+    for unsafe_wt in [&wt_dirty, &wt_ignored, &wt_unpushed] {
+        assert!(
+            safe_prune_orphan_worktree(
+                &fleet_dir,
+                &repo,
+                &pool,
+                unsafe_wt,
+                None,
+                None,
+                3600,
+                old_enough_now,
+            )
+            .is_err(),
+            "unsafe worktree {} must not be pruned",
+            unsafe_wt.display()
+        );
+    }
+
+    // Outside pool_root refused.
     let outside = tmp.path().join("outside");
     fs::create_dir_all(&outside).unwrap();
-    assert!(safe_prune_orphan_worktree(&repo, &pool, &outside, &empty, None).is_err());
+    assert!(
+        safe_prune_orphan_worktree(
+            &fleet_dir,
+            &repo,
+            &pool,
+            &outside,
+            None,
+            None,
+            3600,
+            old_enough_now,
+        )
+        .is_err()
+    );
 
-    // Clean orphan prunes cleanly and second call is idempotent AlreadyAbsent.
+    // Clean, unreferenced, old-enough orphan prunes cleanly and is idempotent.
     assert_eq!(
-        safe_prune_orphan_worktree(&repo, &pool, &wt_clean, &empty, None).unwrap(),
+        safe_prune_orphan_worktree(
+            &fleet_dir,
+            &repo,
+            &pool,
+            &wt_orphan,
+            None,
+            None,
+            3600,
+            old_enough_now,
+        )
+        .unwrap(),
         SafePruneOutcome::Removed
     );
-    assert!(!wt_clean.exists());
+    assert!(!wt_orphan.exists());
     assert_eq!(
-        safe_prune_orphan_worktree(&repo, &pool, &wt_clean, &empty, None).unwrap(),
+        safe_prune_orphan_worktree(
+            &fleet_dir,
+            &repo,
+            &pool,
+            &wt_orphan,
+            None,
+            None,
+            3600,
+            old_enough_now,
+        )
+        .unwrap(),
         SafePruneOutcome::AlreadyAbsent
     );
 }
 
 #[test]
-fn ledger_persists_privately_dedups_findings_and_redacts_telemetry() {
+fn ledger_persists_privately_advances_recurrence_epoch_and_redacts_telemetry() {
     let dir = tempfile::tempdir().unwrap();
     let state_dir = dir.path().join("doctor-state");
     let mut ledger = AgentDoctorLedger::open(&state_dir).unwrap();
@@ -293,6 +512,7 @@ fn ledger_persists_privately_dedups_findings_and_redacts_telemetry() {
         leases: vec![DoctorLeaseObs {
             task_id: "t-lost".into(),
             worker_exited_without_receipt: true,
+            dwell_secs: DEFAULT_RECONCILE_GRACE_SECS + 5,
             ..Default::default()
         }],
         symptoms: vec![DoctorSymptomSignal {
@@ -316,22 +536,31 @@ fn ledger_persists_privately_dedups_findings_and_redacts_telemetry() {
     assert!(ledger.is_hourly_due(4600, 3600));
 
     let prop = &report.bug_proposals[0];
+    let (k0, e0) = ledger.next_idempotency_key(&prop.error_signature, 1000);
+    assert_eq!(e0, 0);
     assert!(ledger.should_file_finding(&prop.error_signature, 1000));
     ledger
-        .record_filed_finding(
+        .record_filed_finding_with_epoch(
             &prop.error_signature,
-            &prop.idempotency_key,
+            &k0,
             "finding-abc",
             "suggest",
             &prop.title,
             &prop.component,
-            "hook_protocol_failure",
+            prop.reason.reason_code(),
             1000,
             21_600,
+            e0,
         )
         .unwrap();
     assert!(!ledger.should_file_finding(&prop.error_signature, 1500));
     assert!(ledger.should_file_finding(&prop.error_signature, 22_600));
+
+    // S5: After cooldown expires, recurrence epoch advances and produces a new key.
+    let (k1, e1) = ledger.next_idempotency_key(&prop.error_signature, 22_600);
+    assert_eq!(e1, 1);
+    assert_ne!(k0, k1);
+
     ledger
         .record_dedup_hit(&prop.error_signature, 1600)
         .unwrap();
@@ -342,6 +571,10 @@ fn ledger_persists_privately_dedups_findings_and_redacts_telemetry() {
     assert!(!raw.contains("/Users/bob"));
     assert_eq!(status["filed_findings"][0]["dedup_hits"], 1);
     assert_eq!(status["filed_findings"][0]["occurrences"], 2);
+    assert_eq!(
+        status["filed_findings"][0]["reason_code"],
+        prop.reason.reason_code()
+    );
 
     let ledger_meta = fs::metadata(state_dir.join("agent-doctor-ledger.json")).unwrap();
     assert_eq!(ledger_meta.permissions().mode() & 0o077, 0);
@@ -357,19 +590,24 @@ fn renders_dedicated_launchd_and_systemd_hourly_timers_without_crontab() {
     assert!(plist.contains("doctor-tick"));
     assert!(!plist.contains("cron-check.py"));
 
-    let systemd = render_doctor_timer(Manager::Systemd, &root, &exe, 3600).unwrap();
-    assert!(systemd.contains("OnUnitActiveSec=3600s"));
-    assert!(systemd.contains("Persistent=true"));
-    assert!(systemd.contains("NoNewPrivileges=true"));
-    assert!(!systemd.contains("cron-check.py"));
+    // N2: Hourly systemd timer uses OnCalendar=hourly + Persistent=true.
+    let systemd_hourly = render_doctor_timer(Manager::Systemd, &root, &exe, 3600).unwrap();
+    assert!(systemd_hourly.contains("OnCalendar=hourly"));
+    assert!(systemd_hourly.contains("Persistent=true"));
+    assert!(systemd_hourly.contains("NoNewPrivileges=true"));
+    assert!(!systemd_hourly.contains("cron-check.py"));
+
+    // N2: Custom interval omits ineffective Persistent=true.
+    let systemd_custom = render_doctor_timer(Manager::Systemd, &root, &exe, 900).unwrap();
+    assert!(systemd_custom.contains("OnUnitActiveSec=900s"));
+    assert!(!systemd_custom.contains("Persistent=true"));
 
     assert!(render_doctor_timer(Manager::Systemd, &root, &exe, 60).is_err());
 }
 
 #[test]
-fn live_daemon_ipc_supports_doctor_status_paused_and_doctor_tick_running() {
+fn live_daemon_ipc_healthy_empty_stdin_daemon_down_and_tick() {
     use std::io::Write;
-    use std::process::Stdio;
 
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
@@ -378,14 +616,39 @@ fn live_daemon_ipc_supports_doctor_status_paused_and_doctor_tick_running() {
     fs::write(&cfg, b"{\"agents\":[]}").unwrap();
     fs::set_permissions(&cfg, fs::Permissions::from_mode(0o600)).unwrap();
 
-    // 1. Paused daemon: `doctor-status` still responds read-only.
+    // B3: With daemon DOWN, `doctor-tick --trigger hourly` diagnoses daemon_unhealthy
+    // locally and exits 0 instead of failing with `No such file or directory`.
+    let down_out = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+        .arg("--root")
+        .arg(root)
+        .args(["doctor-tick", "--trigger", "hourly"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        down_out.status.success(),
+        "daemon-down doctor-tick failed: {}",
+        String::from_utf8_lossy(&down_out.stderr)
+    );
+    let down_json: serde_json::Value = serde_json::from_slice(&down_out.stdout).unwrap();
+    assert_eq!(down_json["doctor"]["daemon_reachable"], false);
+    assert_eq!(down_json["doctor"]["report"]["healthy"], false);
+    assert_eq!(down_json["doctor"]["report"]["harness_bug_count"], 1);
+    assert_eq!(
+        down_json["doctor"]["report"]["findings"][0]["code"],
+        "daemon_unhealthy"
+    );
+
+    // Clear down state for clean running-daemon checks.
+    let _ = fs::remove_dir_all(root.join("doctor"));
+
     let pause_marker = root.join("recovery.paused");
     fs::write(&pause_marker, b"").unwrap();
     fs::set_permissions(&pause_marker, fs::Permissions::from_mode(0o600)).unwrap();
 
     let wait_ready = || {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
-        while std::time::Instant::now() < deadline {
+        let deadline = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < deadline {
             if Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
                 .arg("--root")
                 .arg(root)
@@ -397,7 +660,7 @@ fn live_daemon_ipc_supports_doctor_status_paused_and_doctor_tick_running() {
             {
                 return true;
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(20));
         }
         false
     };
@@ -434,7 +697,6 @@ fn live_daemon_ipc_supports_doctor_status_paused_and_doctor_tick_running() {
     assert!(stop.status.success());
     let _ = paused_daemon.wait();
 
-    // 2. Running daemon: `doctor-tick` evaluates stdin payload and persists ledger.
     fs::remove_file(&pause_marker).unwrap();
     let mut daemon = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
         .arg("--root")
@@ -445,6 +707,33 @@ fn live_daemon_ipc_supports_doctor_status_paused_and_doctor_tick_running() {
         .unwrap();
     assert!(wait_ready(), "running tix-agentd did not start");
 
+    // B1: Empty stdin on a healthy running daemon MUST report `healthy == true`!
+    for _ in 0..2 {
+        let healthy_out = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+            .arg("--root")
+            .arg(root)
+            .args(["doctor-tick", "--trigger", "hourly"])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            healthy_out.status.success(),
+            "healthy doctor-tick failed: {}",
+            String::from_utf8_lossy(&healthy_out.stderr)
+        );
+        let healthy_json: serde_json::Value = serde_json::from_slice(&healthy_out.stdout).unwrap();
+        assert_eq!(
+            healthy_json["doctor"]["report"]["healthy"], true,
+            "healthy host reported broken: {healthy_json}"
+        );
+        assert_eq!(healthy_json["doctor"]["report"]["external_count"], 0);
+        assert_eq!(
+            healthy_json["doctor"]["status"]["consecutive_external_failures"],
+            0
+        );
+    }
+
+    // Explicit JSON stdin still works for deterministic external-failure injection.
     let mut tick_child = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
         .arg("--root")
         .arg(root)

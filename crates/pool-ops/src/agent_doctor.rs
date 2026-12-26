@@ -204,68 +204,89 @@ pub fn resolve_agent_doctor_config(
 }
 
 /// Extract deterministic Agent Doctor symptom signals and flags from a
-/// `crate::supervision::assess` JSON report without duplicating `supervision.rs`.
+/// `crate::supervision::assess` JSON report (`issues[]` and `slot_states`),
+/// without duplicating `supervision.rs`.
 pub fn extract_supervision_doctor_signals(assessment: &Value) -> Value {
     let mut symptoms = Vec::new();
     let mut human_hold_active = false;
     let mut ready_not_ingested = false;
     let mut wedged_slots = Vec::new();
+    let mut seen_wedged = BTreeSet::new();
+    let mut seen_keys = BTreeSet::new();
 
-    if let Some(slots) = assessment.get("slots").and_then(Value::as_array) {
-        for slot in slots {
-            let slot_id = slot
-                .get("slot_id")
+    let mut push_issue = |slot_id: &str, reason: &str| {
+        if reason.is_empty() || matches!(reason, "productive" | "idle") {
+            return;
+        }
+        if !seen_keys.insert((slot_id.to_owned(), reason.to_owned())) {
+            return;
+        }
+        match reason {
+            "human_blocked" => {
+                human_hold_active = true;
+                symptoms.push(json!({
+                    "component": "supervision",
+                    "code": "human_blocked",
+                    "message": format!("Slot {slot_id} is human blocked."),
+                }));
+            }
+            "eligible_work_without_host" => {
+                ready_not_ingested = true;
+                symptoms.push(json!({
+                    "component": "orchestrator",
+                    "code": "eligible_work_without_host",
+                    "message": format!("Slot {slot_id} is idle while eligible work waits."),
+                }));
+            }
+            "lease_not_fresh"
+            | "claimed_without_host"
+            | "claim_mismatch"
+            | "claim_unverified"
+            | "duplicate_claim"
+            | "duplicate_process"
+            | "duplicate_slot"
+            | "no_recent_command" => {
+                if seen_wedged.insert(slot_id.to_owned()) {
+                    wedged_slots.push(slot_id.to_owned());
+                }
+                symptoms.push(json!({
+                    "component": "supervision",
+                    "code": reason,
+                    "message": format!("Slot {slot_id} reported supervision issue '{reason}'."),
+                }));
+            }
+            "role_unverified" | "role_queue_pending" => {
+                symptoms.push(json!({
+                    "component": "roles",
+                    "code": reason,
+                    "message": format!("Role '{slot_id}' reported supervision issue '{reason}'."),
+                }));
+            }
+            _ => {
+                symptoms.push(json!({
+                    "component": "supervision",
+                    "code": reason,
+                    "message": format!("Slot {slot_id} reported supervision issue '{reason}'."),
+                }));
+            }
+        }
+    };
+
+    if let Some(issues) = assessment.get("issues").and_then(Value::as_array) {
+        for issue in issues {
+            let slot_id = issue
+                .get("slot")
                 .and_then(Value::as_str)
                 .unwrap_or("unknown");
-            let state = slot
-                .get("classification")
-                .or_else(|| slot.get("state"))
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            match state {
-                "human_blocked" => {
-                    human_hold_active = true;
-                    symptoms.push(json!({
-                        "component": "supervision",
-                        "code": "human_blocked",
-                        "message": format!("Slot {slot_id} is human blocked."),
-                    }));
-                }
-                "eligible_work_without_host" => {
-                    ready_not_ingested = true;
-                    symptoms.push(json!({
-                        "component": "orchestrator",
-                        "code": "eligible_work_without_host",
-                        "message": format!("Slot {slot_id} is idle while eligible work waits."),
-                    }));
-                }
-                "lease_not_fresh"
-                | "claimed_without_host"
-                | "claim_mismatch"
-                | "duplicate_claim"
-                | "no_recent_command" => {
-                    wedged_slots.push(slot_id.to_owned());
-                    symptoms.push(json!({
-                        "component": "supervision",
-                        "code": state,
-                        "message": format!("Slot {slot_id} reported supervision issue '{state}'."),
-                    }));
-                }
-                _ => {}
-            }
+            let reason = issue.get("reason").and_then(Value::as_str).unwrap_or("");
+            push_issue(slot_id, reason);
         }
     }
 
-    if let Some(role_issues) = assessment.get("role_issues").and_then(Value::as_array) {
-        for issue in role_issues {
-            if let Some(code) = issue.as_str()
-                && !code.is_empty()
-            {
-                symptoms.push(json!({
-                    "component": "roles",
-                    "code": code,
-                    "message": format!("Role queue reported issue '{code}'."),
-                }));
+    if let Some(slot_states) = assessment.get("slot_states").and_then(Value::as_object) {
+        for (slot_id, state_val) in slot_states {
+            if let Some(state) = state_val.as_str() {
+                push_issue(slot_id, state);
             }
         }
     }

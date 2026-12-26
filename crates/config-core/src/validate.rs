@@ -32,26 +32,6 @@ pub const VALID_RELEASE_NETWORK_ISOLATION_MODES: &[&str] = &[
 ];
 pub const VALID_DOCTOR_MANAGED_PERMISSIONS: &[&str] = &["observe", "transcript", "screen"];
 
-/// Fleet role signer prefixes that Agent Doctor must never reuse (AAF-01 Section 3.7).
-pub const FORBIDDEN_AGENT_DOCTOR_SIGNER_PREFIXES: &[&str] = &[
-    "secret://roles/builder",
-    "secret://roles/reviewer",
-    "secret://roles/review-fixer",
-    "secret://roles/review_fixer",
-    "secret://roles/detached-integrator",
-    "secret://roles/detached_integrator",
-    "secret://roles/integrator",
-    "secret://roles/release-agent",
-    "secret://roles/release_agent",
-    "secret://roles/release",
-    "secret://roles/fleet-orchestrator",
-    "secret://roles/fleet_orchestrator",
-    "secret://roles/orchestrator",
-    "secret://roles/ci",
-    "secret://roles/ci-worker",
-    "secret://roles/ci_worker",
-];
-
 pub fn is_allowed_agent_doctor_signer_ref(signer_ref: &str) -> bool {
     if signer_ref == "secret://roles/agent-doctor" {
         return true;
@@ -63,15 +43,6 @@ pub fn is_allowed_agent_doctor_signer_ref(signer_ref: &str) -> bool {
 }
 
 pub fn is_forbidden_agent_doctor_signer_ref(signer_ref: &str) -> bool {
-    let lower = signer_ref.to_ascii_lowercase();
-    if FORBIDDEN_AGENT_DOCTOR_SIGNER_PREFIXES.iter().any(|prefix| {
-        lower == *prefix
-            || lower
-                .strip_prefix(prefix)
-                .is_some_and(|rest| rest.starts_with('/'))
-    }) {
-        return true;
-    }
     !is_allowed_agent_doctor_signer_ref(signer_ref)
 }
 

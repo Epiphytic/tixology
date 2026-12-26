@@ -57,19 +57,91 @@ managed_permissions = ["observe", "transcript", "screen"]
 }
 
 #[test]
-fn extracts_supervision_signals_cleanly() {
-    let assessment = json!({
+fn extracts_supervision_signals_from_real_supervision_assess_output() {
+    // B3: Use REAL `supervision::assess` output (`issues[]` + `slot_states`),
+    // NOT an invented `slots[]` / `classification` shape!
+    let snapshot = json!({
+        "configured_slots": ["slot-1", "slot-2", "slot-3", "slot-4"],
+        "sampled_at": 1_800_000_000.0,
         "slots": [
-            { "slot_id": "slot-1", "classification": "eligible_work_without_host" },
-            { "slot_id": "slot-2", "classification": "lease_not_fresh" },
-            { "slot_id": "slot-3", "classification": "human_blocked" },
-            { "slot_id": "slot-4", "classification": "productive" },
+            {
+                "slot": "slot-1",
+                "host_state": "idle",
+                "scope_verified": true,
+                "active_claim": false,
+                "ready": ["t-100"]
+            },
+            {
+                "slot": "slot-2",
+                "host_state": "live",
+                "scope_verified": true,
+                "active_claim": true,
+                "owner": "pk2",
+                "binding": {
+                    "origin": "https://tix.dev.epiphytic.org",
+                    "project": "tixology",
+                    "ticket": "t-200",
+                    "signer": "pk2",
+                    "generation": "g1",
+                    "claim": "c1"
+                },
+                "signed": {
+                    "id": "t-200",
+                    "claimant": "pk2",
+                    "generation": "g1",
+                    "status": "claimed",
+                    "expires_at": 1_799_999_900
+                }
+            },
+            {
+                "slot": "slot-3",
+                "host_state": "idle",
+                "scope_verified": true,
+                "human_block": true,
+                "active_claim": false
+            },
+            {
+                "slot": "slot-4",
+                "host_state": "live",
+                "host": { "pid": 4242, "birth": 1_799_999_000.0 },
+                "scope_verified": true,
+                "active_claim": true,
+                "owner": "pk4",
+                "operation": "build",
+                "command_at": 1_799_999_990.0,
+                "ready": [],
+                "binding": {
+                    "origin": "https://tix.dev.epiphytic.org",
+                    "project": "tixology",
+                    "ticket": "t-400",
+                    "signer": "pk4",
+                    "generation": "g4",
+                    "claim": "c4"
+                },
+                "signed": {
+                    "id": "t-400",
+                    "claimant": "pk4",
+                    "generation": "g4",
+                    "status": "claimed",
+                    "expires_at": 1_800_000_900
+                }
+            }
         ],
-        "role_issues": ["reviewer_queue_stale"],
+        "role_issues": ["reviewer"]
     });
+    let assessment =
+        tixology_pool_ops::supervision::assess(&snapshot, Some(1_800_000_000.0)).unwrap();
     let signals = extract_supervision_doctor_signals(&assessment);
     assert_eq!(signals["human_hold_active"], true);
     assert_eq!(signals["ready_not_ingested"], true);
     assert_eq!(signals["wedged_slots"], json!(["slot-2"]));
-    assert_eq!(signals["symptoms"].as_array().unwrap().len(), 4);
+    let syms = signals["symptoms"].as_array().unwrap();
+    assert!(
+        syms.iter()
+            .any(|s| s["code"] == "eligible_work_without_host")
+    );
+    assert!(syms.iter().any(|s| s["code"] == "lease_not_fresh"));
+    assert!(syms.iter().any(|s| s["code"] == "human_blocked"));
+    assert!(syms.iter().any(|s| s["code"] == "role_unverified"));
+    assert!(!syms.iter().any(|s| s["code"] == "productive"));
 }

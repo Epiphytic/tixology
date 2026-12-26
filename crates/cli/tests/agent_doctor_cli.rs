@@ -1,18 +1,33 @@
 use std::{
     fs,
-    io::{Read, Write},
+    io::{ErrorKind, Read, Write},
     net::TcpListener,
     os::unix::fs::PermissionsExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
+    time::{Duration, Instant},
 };
 
 use serde_json::{Value, json};
 
 fn tix_bin() -> &'static str {
     env!("CARGO_BIN_EXE_tix")
+}
+
+fn find_agentd_bin() -> PathBuf {
+    let tix = PathBuf::from(tix_bin());
+    let sibling = tix.parent().unwrap().join("tix-agentd");
+    assert!(
+        sibling.is_file(),
+        "expected tix-agentd sibling binary next to tix at {}",
+        sibling.display()
+    );
+    sibling
 }
 
 fn write_private_file(path: &Path, content: &str) {
@@ -33,20 +48,45 @@ fn pubkey(byte: u8) -> String {
 struct StubServer {
     origin: String,
     calls: Arc<Mutex<Vec<(String, Value)>>>,
+    shutdown: Arc<AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,
 }
 
 impl StubServer {
-    fn start(duplicate_hit: Option<String>, add_mode: &'static str, max_requests: usize) -> Self {
+    fn start(
+        duplicate_hit: Option<String>,
+        add_mode: &'static str,
+        conflict_first_add: bool,
+        max_requests: usize,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        // S8: Non-blocking accept with shutdown flag and bounded deadline so
+        // `Drop` returns promptly even when the CLI exits early.
+        listener.set_nonblocking(true).unwrap();
         let addr = listener.local_addr().unwrap();
         let calls = Arc::new(Mutex::new(Vec::new()));
         let calls_bg = Arc::clone(&calls);
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let shutdown_bg = Arc::clone(&shutdown);
         let handle = thread::spawn(move || {
-            for _ in 0..max_requests {
-                let Ok((mut stream, _)) = listener.accept() else {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut served = 0usize;
+            let mut add_count = 0usize;
+            while served < max_requests && !shutdown_bg.load(Ordering::Acquire) {
+                if Instant::now() >= deadline {
                     break;
+                }
+                let mut stream = match listener.accept() {
+                    Ok((s, _)) => s,
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    Err(_) => break,
                 };
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                served += 1;
                 let mut buf = vec![0u8; 32 * 1024];
                 let mut read = 0usize;
                 loop {
@@ -101,21 +141,30 @@ impl StubServer {
                                     )
                                 }
                             } else if path.ends_with("/tasks/add") {
-                                (
-                                    201,
-                                    json!({
-                                        "version": 1,
-                                        "mode": add_mode,
-                                        "id": "finding-cli-test-1",
-                                        "parent": "investigations-root",
-                                    }),
-                                )
+                                add_count += 1;
+                                if conflict_first_add && add_count == 1 {
+                                    (
+                                        409,
+                                        json!({ "error": "capture key was used with different inputs" }),
+                                    )
+                                } else {
+                                    (
+                                        201,
+                                        json!({
+                                            "version": 1,
+                                            "mode": add_mode,
+                                            "id": format!("finding-cli-test-{add_count}"),
+                                            "parent": "investigations-root",
+                                        }),
+                                    )
+                                }
                             } else {
                                 (404, json!({ "error": "not found" }))
                             };
                             let payload = serde_json::to_vec(&resp_body).unwrap();
+                            let reason = if status == 409 { "Conflict" } else { "OK" };
                             let resp = format!(
-                                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                                 payload.len()
                             );
                             let _ = stream.write_all(resp.as_bytes());
@@ -129,6 +178,7 @@ impl StubServer {
         Self {
             origin: format!("http://{addr}"),
             calls,
+            shutdown,
             handle: Some(handle),
         }
     }
@@ -136,6 +186,7 @@ impl StubServer {
 
 impl Drop for StubServer {
     fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::Release);
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }
@@ -143,7 +194,20 @@ impl Drop for StubServer {
 }
 
 #[test]
-fn doctor_cli_verify_grants_signers_and_render_timer() {
+fn stub_server_drop_returns_promptly_when_no_requests_sent() {
+    let start = Instant::now();
+    {
+        let _stub = StubServer::start(None, "suggest", false, 5);
+    }
+    assert!(
+        start.elapsed() < Duration::from_secs(2),
+        "StubServer::drop hung for {:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn doctor_cli_verify_grants_signers_and_executes_rendered_timer_command() {
     let dir = tempfile::tempdir().unwrap();
     let grants_path = dir.path().join("grants.json");
     write_private_file(
@@ -196,17 +260,26 @@ fn doctor_cli_verify_grants_signers_and_render_timer() {
         String::from_utf8_lossy(&out.stderr)
     );
 
+    // B2 + N2: Render systemd timer pointing at `tix-agentd`, verify OnCalendar=hourly
+    // + Persistent=true, parse ExecStart, and actually EXECUTE the rendered command!
+    let agentd_root = dir.path().join("agentd-root");
+    fs::create_dir_all(&agentd_root).unwrap();
+    fs::set_permissions(&agentd_root, fs::Permissions::from_mode(0o700)).unwrap();
+    let agentd_bin = find_agentd_bin();
+
     let out = Command::new(tix_bin())
         .args([
             "pool",
             "doctor",
             "render-timer",
             "--root",
-            dir.path().to_str().unwrap(),
+            agentd_root.to_str().unwrap(),
             "--manager",
             "systemd",
             "--interval-seconds",
             "3600",
+            "--agentd-bin",
+            agentd_bin.to_str().unwrap(),
         ])
         .output()
         .unwrap();
@@ -216,16 +289,129 @@ fn doctor_cli_verify_grants_signers_and_render_timer() {
         String::from_utf8_lossy(&out.stderr)
     );
     let rendered = String::from_utf8_lossy(&out.stdout);
-    assert!(rendered.contains("OnUnitActiveSec=3600s"));
+    assert!(rendered.contains("tix-agentd"));
+    assert!(rendered.contains("OnCalendar=hourly"));
+    assert!(rendered.contains("Persistent=true"));
     assert!(!rendered.contains("cron-check.py"));
+
+    let exec_line = rendered
+        .lines()
+        .find_map(|l| l.strip_prefix("ExecStart="))
+        .expect("ExecStart line present");
+    // Simple quote-aware split matching systemd_arg quoting.
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    for ch in exec_line.chars() {
+        match ch {
+            '"' => in_quotes = !in_quotes,
+            ' ' if !in_quotes => {
+                if !cur.is_empty() {
+                    parts.push(std::mem::take(&mut cur));
+                }
+            }
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.is_empty() {
+        parts.push(cur);
+    }
+    assert!(
+        parts[0].ends_with("tix-agentd"),
+        "ExecStart must run tix-agentd, got {}",
+        parts[0]
+    );
+    let run_out = Command::new(&parts[0])
+        .args(&parts[1..])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        run_out.status.success(),
+        "rendered ExecStart failed: {}",
+        String::from_utf8_lossy(&run_out.stderr)
+    );
+    let run_json: Value = serde_json::from_slice(&run_out.stdout).unwrap();
+    assert_eq!(
+        run_json["doctor"]["report"]["findings"][0]["code"],
+        "daemon_unhealthy"
+    );
 }
 
 #[test]
-fn doctor_tick_backs_off_external_failures_and_deduplicates_harness_bug_proposals() {
+fn doctor_tick_enforces_config_backs_off_handles_409_and_uses_snake_case_reason() {
     let dir = tempfile::tempdir().unwrap();
     let state_dir = dir.path().join("state");
     let key_path = dir.path().join("doctor.key");
     write_private_file(&key_path, &format!("{:064x}\n", 42u8));
+
+    // B3: Central config with enabled = false MUST be a clean no-op (no HTTP calls).
+    let disabled_cfg = dir.path().join("disabled.toml");
+    write_private_file(
+        &disabled_cfg,
+        r#"
+schema_version = 1
+
+[listeners.agent_doctor]
+enabled = false
+placement = "local"
+signer_ref = "secret://roles/agent-doctor"
+interval_seconds = 3600
+stuck_dwell_sla_seconds = 1800
+max_recovery_attempts = 3
+investigation_branch = "/task/investigations/"
+auto_file_harness_bugs = true
+safe_worktree_prune = false
+dedup_cooldown_seconds = 21600
+managed_permissions = ["observe", "transcript", "screen"]
+"#,
+    );
+    let bug_input = dir.path().join("bug.json");
+    write_private_file(
+        &bug_input,
+        &json!({
+            "observed_at": 1_800_000_100,
+            "symptoms": [{
+                "component": "agent-turn",
+                "code": "hook_protocol_error",
+                "message": "Hook broke with TIXOLOGY_LEASE_TOKEN=topsecret and /Users/alice/k",
+                "task_id": "plan-xyz",
+                "exit_code": 2
+            }]
+        })
+        .to_string(),
+    );
+    let dis_out = Command::new(tix_bin())
+        .args(["pool", "doctor", "tick", "--state-dir"])
+        .arg(&state_dir)
+        .args(["--input"])
+        .arg(&bug_input)
+        .args(["--config"])
+        .arg(&disabled_cfg)
+        .args(["--no-overlay"])
+        .args([
+            "--origin",
+            "http://127.0.0.1:9",
+            "--project",
+            "tixology",
+            "--doctor-key-file",
+        ])
+        .arg(&key_path)
+        .args([
+            "--parent-task",
+            "investigations-root",
+            "--allow-loopback-http",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        dis_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dis_out.stderr)
+    );
+    let dis_json: Value = serde_json::from_slice(&dis_out.stdout).unwrap();
+    assert_eq!(dis_json["disabled"], true);
+    assert_eq!(dis_json["filed"].as_array().unwrap().len(), 0);
 
     // 1. External failure -> zero server calls, backoff recorded.
     let ext_input = dir.path().join("ext.json");
@@ -273,22 +459,7 @@ fn doctor_tick_backs_off_external_failures_and_deduplicates_harness_bug_proposal
     assert!(ext_json["status"]["backoff_until"].as_u64().is_some());
 
     // 2. Harness bug -> duplicates check (miss) -> POST /tasks/add (mode=suggest, redacted).
-    let bug_input = dir.path().join("bug.json");
-    write_private_file(
-        &bug_input,
-        &json!({
-            "observed_at": 1_800_000_100,
-            "symptoms": [{
-                "component": "agent-turn",
-                "code": "hook_protocol_error",
-                "message": "Hook broke with TIXOLOGY_LEASE_TOKEN=topsecret and /Users/alice/k",
-                "task_id": "plan-xyz",
-                "exit_code": 2
-            }]
-        })
-        .to_string(),
-    );
-    let stub = StubServer::start(None, "suggest", 2);
+    let stub = StubServer::start(None, "suggest", false, 2);
     let bug_out = Command::new(tix_bin())
         .args(["pool", "doctor", "tick", "--state-dir"])
         .arg(&state_dir)
@@ -317,6 +488,11 @@ fn doctor_tick_backs_off_external_failures_and_deduplicates_harness_bug_proposal
     let bug_json: Value = serde_json::from_slice(&bug_out.stdout).unwrap();
     assert_eq!(bug_json["filed"].as_array().unwrap().len(), 1);
     assert_eq!(bug_json["filed"][0]["mode"], "suggest");
+    // N3: Ledger stores snake_case reason_code, not Rust Debug text.
+    assert_eq!(
+        bug_json["status"]["filed_findings"][0]["reason_code"],
+        "hook_protocol_failure"
+    );
     {
         let calls = stub.calls.lock().unwrap();
         assert_eq!(calls.len(), 2);
@@ -361,7 +537,7 @@ fn doctor_tick_backs_off_external_failures_and_deduplicates_harness_bug_proposal
 
     // 4. Fresh state dir with remote duplicate match -> skips /tasks/add.
     let state_dir_2 = dir.path().join("state-2");
-    let stub2 = StubServer::start(Some("finding-existing-9".into()), "suggest", 1);
+    let stub2 = StubServer::start(Some("finding-existing-9".into()), "suggest", false, 1);
     let dup_out = Command::new(tix_bin())
         .args(["pool", "doctor", "tick", "--state-dir"])
         .arg(&state_dir_2)
@@ -395,4 +571,60 @@ fn doctor_tick_backs_off_external_failures_and_deduplicates_harness_bug_proposal
         "finding-existing-9"
     );
     assert_eq!(stub2.calls.lock().unwrap().len(), 1);
+
+    // 5. B5: HTTP 409 on first proposal MUST NOT abort the loop; second bug is still filed!
+    let state_dir_3 = dir.path().join("state-3");
+    let two_bugs = dir.path().join("two-bugs.json");
+    write_private_file(
+        &two_bugs,
+        &json!({
+            "observed_at": 1_800_000_200,
+            "symptoms": [
+                {
+                    "component": "agent-turn",
+                    "code": "hook_protocol_error",
+                    "message": "first bug returns 409"
+                },
+                {
+                    "component": "reviewer",
+                    "code": "model_mismatch",
+                    "message": "second bug must still file"
+                }
+            ]
+        })
+        .to_string(),
+    );
+    let stub3 = StubServer::start(None, "suggest", true, 4);
+    let conflict_out = Command::new(tix_bin())
+        .args(["pool", "doctor", "tick", "--state-dir"])
+        .arg(&state_dir_3)
+        .args(["--input"])
+        .arg(&two_bugs)
+        .args([
+            "--origin",
+            &stub3.origin,
+            "--project",
+            "tixology",
+            "--doctor-key-file",
+        ])
+        .arg(&key_path)
+        .args([
+            "--parent-task",
+            "investigations-root",
+            "--allow-loopback-http",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        conflict_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&conflict_out.stderr)
+    );
+    let conflict_json: Value = serde_json::from_slice(&conflict_out.stdout).unwrap();
+    assert_eq!(
+        conflict_json["deduplicated"][0]["source"],
+        "http_409_conflict"
+    );
+    assert_eq!(conflict_json["filed"].as_array().unwrap().len(), 1);
+    assert_eq!(stub3.calls.lock().unwrap().len(), 4);
 }

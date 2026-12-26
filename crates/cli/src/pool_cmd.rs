@@ -116,6 +116,8 @@ pub enum AgentDoctorCmd {
         #[arg(long)]
         fleet_state_dir: Option<PathBuf>,
         #[arg(long)]
+        supervision_assessment: Option<PathBuf>,
+        #[arg(long)]
         journal: Option<PathBuf>,
         #[arg(long)]
         journal_instance: Option<String>,
@@ -142,14 +144,24 @@ pub enum AgentDoctorCmd {
         doctor_key_file: PathBuf,
         #[arg(long)]
         parent_task: String,
-        #[arg(long, default_value_t = 21_600)]
-        dedup_cooldown_seconds: u64,
+        #[arg(long)]
+        config: Option<PathBuf>,
+        #[arg(long)]
+        overlay: Option<PathBuf>,
+        #[arg(long)]
+        no_overlay: bool,
+        #[arg(long)]
+        force: bool,
+        #[arg(long)]
+        dedup_cooldown_seconds: Option<u64>,
         #[arg(long)]
         dry_run: bool,
         #[arg(long)]
         allow_loopback_http: bool,
         #[arg(long)]
         fleet_state_dir: Option<PathBuf>,
+        #[arg(long)]
+        supervision_assessment: Option<PathBuf>,
         #[arg(long)]
         journal: Option<PathBuf>,
         #[arg(long)]
@@ -176,6 +188,9 @@ pub enum AgentDoctorCmd {
         manager: String,
         #[arg(long, default_value_t = 3600)]
         interval_seconds: u64,
+        /// Explicit path to the `tix-agentd` executable (defaults to sibling of `tix` or `PATH`).
+        #[arg(long)]
+        agentd_bin: Option<PathBuf>,
     },
 }
 
@@ -2599,12 +2614,47 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
     }
 }
 
+/// Resolve the `tix-agentd` executable path (never silently return `tix` — B2).
+fn resolve_agentd_executable(explicit: Option<&std::path::Path>) -> Result<PathBuf, (u8, String)> {
+    if let Some(p) = explicit {
+        let canon = p.canonicalize().map_err(|e| {
+            (
+                2,
+                format!("cannot resolve --agentd-bin {}: {e}", p.display()),
+            )
+        })?;
+        return Ok(canon);
+    }
+    if let Ok(cur) = std::env::current_exe()
+        && let Some(dir) = cur.parent()
+    {
+        let sibling = dir.join("tix-agentd");
+        if sibling.is_file() {
+            return sibling.canonicalize().map_err(fleet_err);
+        }
+    }
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let cand = dir.join("tix-agentd");
+            if cand.is_file() {
+                return cand.canonicalize().map_err(fleet_err);
+            }
+        }
+    }
+    Err((
+        2,
+        "cannot locate tix-agentd executable; pass --agentd-bin or install tix-agentd on PATH"
+            .to_owned(),
+    ))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_enriched_doctor_input(
     input_path: &std::path::Path,
     trigger: &str,
     now: u64,
     fleet_state_dir: Option<&std::path::Path>,
+    supervision_assessment: Option<&std::path::Path>,
     journal: Option<&std::path::Path>,
     journal_instance: Option<&str>,
     repo_root: Option<&std::path::Path>,
@@ -2626,13 +2676,36 @@ fn build_enriched_doctor_input(
     if trigger == "hourly" {
         input.hourly_due = true;
     }
-    let mut active_worktrees = std::collections::BTreeSet::new();
+    let mut referenced_worktrees = std::collections::BTreeSet::new();
     if let Some(fleet_dir) = fleet_state_dir {
-        let (leases, active) =
-            tixology_agentd::agent_doctor::inspect_fleet_ledger_readonly(fleet_dir, now)
+        let (leases, refs, signals) =
+            tixology_agentd::agent_doctor::inspect_fleet_ledger_with_signals(fleet_dir, now)
                 .map_err(fleet_err)?;
         input.leases.extend(leases);
-        active_worktrees.extend(active);
+        referenced_worktrees.extend(refs);
+        input.symptoms.extend(signals);
+    }
+    // B3: Wire supervision::assess output via extract_supervision_doctor_signals.
+    if let Some(assess_path) = supervision_assessment {
+        let assess_raw = fs::read_to_string(assess_path)
+            .map_err(|e| (2, format!("cannot read {}: {e}", assess_path.display())))?;
+        let assess_val: Value = serde_json::from_str(&assess_raw)
+            .map_err(|e| (2, format!("invalid supervision assessment JSON: {e}")))?;
+        let extracted =
+            tixology_pool_ops::agent_doctor::extract_supervision_doctor_signals(&assess_val);
+        if extracted["human_hold_active"].as_bool() == Some(true) {
+            input.queue.human_hold_active = true;
+        }
+        if let Some(arr) = extracted["symptoms"].as_array() {
+            for s in arr {
+                if let Ok(sig) = serde_json::from_value::<
+                    tixology_agentd::agent_doctor::DoctorSymptomSignal,
+                >(s.clone())
+                {
+                    input.symptoms.push(sig);
+                }
+            }
+        }
     }
     if let Some(journal_path) = journal {
         let inst = journal_instance.ok_or_else(|| {
@@ -2650,51 +2723,53 @@ fn build_enriched_doctor_input(
         input.journal.held_deliveries += obs.held_deliveries;
     }
     if let (Some(repo), Some(pool)) = (repo_root, pool_root) {
-        let worktrees = tixology_agentd::agent_doctor::inspect_worktrees_readonly(
+        let worktrees = tixology_agentd::agent_doctor::inspect_worktrees_readonly_at(
             repo,
             pool,
-            &active_worktrees,
+            &referenced_worktrees,
+            now,
         )
         .map_err(fleet_err)?;
         input.worktrees.extend(worktrees);
     }
-    Ok((input, active_worktrees))
+    Ok((input, referenced_worktrees))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn maybe_safe_prune_worktrees(
-    report: &tixology_agentd::agent_doctor::DoctorDiagnosisReport,
-    input: &tixology_agentd::agent_doctor::DoctorDiagnosisInput,
+    fleet_state_dir: Option<&std::path::Path>,
     repo_root: Option<&std::path::Path>,
     pool_root: Option<&std::path::Path>,
-    active_worktrees: &std::collections::BTreeSet<String>,
+    min_orphan_age_secs: u64,
     ledger: Option<&mut tixology_agentd::agent_doctor::AgentDoctorLedger>,
     now: u64,
-) -> Vec<Value> {
-    let mut outcomes = Vec::new();
+) -> Result<Vec<Value>, (u8, String)> {
     let (Some(repo), Some(pool)) = (repo_root, pool_root) else {
-        return outcomes;
+        return Ok(Vec::new());
     };
+    // B4: Refuse pruning when the fleet ledger is missing.
+    let fleet_dir = fleet_state_dir.ok_or_else(|| {
+        (
+            2,
+            "safe worktree pruning requires --fleet-state-dir so active, quarantined, and idle slot worktrees are preserved"
+                .to_owned(),
+        )
+    })?;
+    let results = tixology_agentd::agent_doctor::safe_prune_all_orphans_locked(
+        fleet_dir,
+        repo,
+        pool,
+        min_orphan_age_secs,
+        now,
+    )
+    .map_err(fleet_err)?;
+    let mut outcomes = Vec::new();
     let mut ledger_opt = ledger;
-    for wt in &input.worktrees {
-        if wt.bound_to_live_slot
-            || wt.owner_pid_alive
-            || wt.is_dirty
-            || wt.unpushed_commits > 0
-            || !wt.is_registered_worktree
-        {
-            continue;
-        }
-        let res = tixology_agentd::agent_doctor::safe_prune_orphan_worktree(
-            repo,
-            pool,
-            std::path::Path::new(&wt.path),
-            active_worktrees,
-            None,
-        );
+    for (path, res) in results {
         match res {
             Ok(outcome) => {
                 if let Some(ref mut l) = ledger_opt {
-                    let _ = l.record_pruned_worktree(&wt.path, outcome, now);
+                    let _ = l.record_pruned_worktree(&path, outcome, now);
                 }
                 outcomes.push(json!({
                     "outcome": outcome,
@@ -2709,8 +2784,7 @@ fn maybe_safe_prune_worktrees(
             }
         }
     }
-    let _ = report;
-    outcomes
+    Ok(outcomes)
 }
 
 fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
@@ -2774,6 +2848,7 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
             input,
             state_dir,
             fleet_state_dir,
+            supervision_assessment,
             journal,
             journal_instance,
             repo_root,
@@ -2782,11 +2857,12 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
             trigger,
         } => {
             let now = fleet_now_secs();
-            let (mut req, active_worktrees) = build_enriched_doctor_input(
+            let (mut req, _refs) = build_enriched_doctor_input(
                 input,
                 trigger,
                 now,
                 fleet_state_dir.as_deref(),
+                supervision_assessment.as_deref(),
                 journal.as_deref(),
                 journal_instance.as_deref(),
                 repo_root.as_deref(),
@@ -2808,14 +2884,13 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
             }
             let pruned = if *safe_prune {
                 maybe_safe_prune_worktrees(
-                    &report,
-                    &req,
+                    fleet_state_dir.as_deref(),
                     repo_root.as_deref(),
                     pool_root.as_deref(),
-                    &active_worktrees,
+                    req.min_orphan_age_secs,
                     ledger.as_mut(),
                     now,
-                )
+                )?
             } else {
                 vec![]
             };
@@ -2828,10 +2903,15 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
             project,
             doctor_key_file,
             parent_task,
+            config,
+            overlay,
+            no_overlay,
+            force,
             dedup_cooldown_seconds,
             dry_run,
             allow_loopback_http,
             fleet_state_dir,
+            supervision_assessment,
             journal,
             journal_instance,
             repo_root,
@@ -2840,34 +2920,100 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
             trigger,
         } => {
             let now = fleet_now_secs();
+            // B3: Load and enforce central config when `--config` (or explicit
+            // overlay) is provided.
+            let mut policy_auto_file = true;
+            let mut policy_safe_prune = *safe_prune;
+            let mut policy_interval = tixology_agentd::agent_doctor::DEFAULT_HOURLY_INTERVAL_SECS;
+            let mut policy_dwell_sla: Option<u64> = None;
+            let mut policy_max_recovery: Option<u32> = None;
+            let mut cooldown_secs = dedup_cooldown_seconds
+                .unwrap_or(tixology_agentd::agent_doctor::DEFAULT_DEDUP_COOLDOWN_SECS);
+            if config.is_some() || overlay.is_some() {
+                let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+                let loaded = tixology_config_core::native::load_workspace_config(
+                    &cwd,
+                    config.as_deref(),
+                    overlay.as_deref(),
+                    !*no_overlay,
+                    &tixology_config_core::model::CliOverrides::default(),
+                )
+                .map_err(|e| (2, e.to_string()))?;
+                if let Some(ad) = loaded.config.listeners.agent_doctor.as_ref() {
+                    if !ad.enabled && !*force {
+                        return print_json(&json!({
+                            "disabled": true,
+                            "reason": "listeners.agent_doctor.enabled is false",
+                            "filed": [],
+                            "deduplicated": [],
+                            "pruned": [],
+                        }));
+                    }
+                    policy_auto_file = ad.auto_file_harness_bugs;
+                    policy_safe_prune = *safe_prune && ad.safe_worktree_prune;
+                    policy_interval = ad.interval_seconds;
+                    policy_dwell_sla = Some(ad.stuck_dwell_sla_seconds);
+                    policy_max_recovery = Some(ad.max_recovery_attempts);
+                    if dedup_cooldown_seconds.is_none() {
+                        cooldown_secs = ad.dedup_cooldown_seconds;
+                    }
+                }
+            }
+
             let base = validate_http_base_url(origin, *allow_loopback_http, "--origin")?;
             let doctor_key = read_private_hex_key(doctor_key_file, "--doctor-key-file")?;
-            let (mut req, active_worktrees) = build_enriched_doctor_input(
+            let (mut req, _refs) = build_enriched_doctor_input(
                 input,
                 trigger,
                 now,
                 fleet_state_dir.as_deref(),
+                supervision_assessment.as_deref(),
                 journal.as_deref(),
                 journal_instance.as_deref(),
                 repo_root.as_deref(),
                 pool_root.as_deref(),
             )?;
+            if let Some(sla) = policy_dwell_sla {
+                req.dwell_sla_secs = sla;
+            }
+            if let Some(max_rec) = policy_max_recovery {
+                req.max_recovery_attempts = max_rec;
+            }
+
             let mut ledger = tixology_agentd::agent_doctor::AgentDoctorLedger::open(state_dir)
                 .map_err(fleet_err)?;
+            // B3: Honor hourly interval schedule when not forced.
+            if trigger == "hourly" && !*force && !ledger.is_hourly_due(now, policy_interval) {
+                return print_json(&json!({
+                    "skipped_not_due": true,
+                    "interval_seconds": policy_interval,
+                    "filed": [],
+                    "deduplicated": [],
+                    "pruned": [],
+                    "status": ledger.sanitized_status(now),
+                }));
+            }
+
             req.consecutive_external_failures = ledger.consecutive_external_failures();
             let report = tixology_agentd::agent_doctor::diagnose_doctor_input(&req);
-            ledger.record_diagnosis(&report, now).map_err(fleet_err)?;
+            // B3: Honor backoff_until for pure external-failure storms without
+            // suppressing genuine harness bug filing.
+            let in_backoff = ledger.backoff_until().is_some_and(|u| u > now);
+            let suppress_external_record =
+                in_backoff && !*force && report.external_count > 0 && report.harness_bug_count == 0;
+            if !suppress_external_record {
+                ledger.record_diagnosis(&report, now).map_err(fleet_err)?;
+            }
 
-            let pruned = if *safe_prune && !*dry_run {
+            let pruned = if policy_safe_prune && !*dry_run {
                 maybe_safe_prune_worktrees(
-                    &report,
-                    &req,
+                    fleet_state_dir.as_deref(),
                     repo_root.as_deref(),
                     pool_root.as_deref(),
-                    &active_worktrees,
+                    req.min_orphan_age_secs,
                     Some(&mut ledger),
                     now,
-                )
+                )?
             } else {
                 vec![]
             };
@@ -2875,6 +3021,8 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
             let mut filed = Vec::new();
             let mut deduplicated = Vec::new();
             let mut skipped_dry_run = Vec::new();
+            let mut skipped_policy = Vec::new();
+            let mut errors = Vec::new();
             let agent = build_fleet_http_agent();
 
             for prop in &report.bug_proposals {
@@ -2888,6 +3036,13 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                     }));
                     continue;
                 }
+                if !policy_auto_file {
+                    skipped_policy.push(json!({
+                        "error_signature": prop.error_signature,
+                        "reason": "auto_file_harness_bugs_disabled",
+                    }));
+                    continue;
+                }
                 if *dry_run {
                     skipped_dry_run.push(json!({
                         "error_signature": prop.error_signature,
@@ -2895,6 +3050,12 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                     }));
                     continue;
                 }
+
+                // S5: Advance recurrence epoch after cooldown expiry so a
+                // previously closed finding is re-filed instead of silently
+                // replaying its old receipt.
+                let (idempotency_key, recurrence_epoch) =
+                    ledger.next_idempotency_key(&prop.error_signature, now);
 
                 // 1. Check remote duplicates via POST /projects/{project}/tasks/duplicates
                 let dup_url = format!("{base}/projects/{project}/tasks/duplicates");
@@ -2921,42 +3082,70 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                     &dup_nonce,
                 )
                 .map_err(|_| (1, "failed to sign duplicates lookup".to_owned()))?;
-                let dup_resp = agent
+                let dup_resp = match agent
                     .post(&dup_url)
                     .header("Authorization", &dup_auth)
                     .header("Content-Type", "application/json")
                     .send(&dup_body[..])
-                    .map_err(fleet_err)?;
+                {
+                    Ok(r) => r,
+                    Err(e) => {
+                        errors.push(json!({
+                            "error_signature": prop.error_signature,
+                            "stage": "duplicates",
+                            "error": e.to_string(),
+                        }));
+                        continue;
+                    }
+                };
                 let (dup_status, dup_val) = read_ureq_json(dup_resp).map_err(fleet_err)?;
                 if dup_status != 200 {
-                    return Err((1, format!("duplicates check failed with HTTP {dup_status}")));
+                    errors.push(json!({
+                        "error_signature": prop.error_signature,
+                        "stage": "duplicates",
+                        "http_status": dup_status,
+                    }));
+                    continue;
                 }
-                let matched_id = dup_val["matches"].as_array().and_then(|arr| {
-                    arr.iter().find_map(|m| {
-                        let score = m["score"].as_u64().unwrap_or(0);
-                        let has_sig = m["reasons"].as_array().is_some_and(|rs| {
-                            rs.iter()
-                                .any(|r| r["kind"].as_str() == Some("error_signature"))
-                        });
-                        if has_sig || score >= 55 {
-                            m["id"].as_str().map(str::to_owned)
-                        } else {
-                            None
-                        }
+                let matched_id = dup_val["matches"]
+                    .as_array()
+                    .and_then(|arr| {
+                        arr.iter().find_map(|m| {
+                            let score = m["score"].as_u64().unwrap_or(0);
+                            let has_sig = m["reasons"].as_array().is_some_and(|rs| {
+                                rs.iter()
+                                    .any(|r| r["kind"].as_str() == Some("error_signature"))
+                            });
+                            if has_sig || score >= 55 {
+                                m["id"].as_str().map(str::to_owned)
+                            } else {
+                                None
+                            }
+                        })
                     })
-                });
+                    .or_else(|| {
+                        dup_val["pending_proposals"].as_array().and_then(|arr| {
+                            arr.iter().find_map(|p| {
+                                let title = p["title"].as_str().unwrap_or("");
+                                (title == prop.title)
+                                    .then(|| p["id"].as_str().map(str::to_owned))
+                                    .flatten()
+                            })
+                        })
+                    });
                 if let Some(existing_id) = matched_id {
                     ledger
-                        .record_filed_finding(
+                        .record_filed_finding_with_epoch(
                             &prop.error_signature,
-                            &prop.idempotency_key,
+                            &idempotency_key,
                             &existing_id,
                             "dedup_existing",
                             &prop.title,
                             &prop.component,
-                            &format!("{:?}", prop.reason),
+                            prop.reason.reason_code(),
                             now,
-                            *dedup_cooldown_seconds,
+                            cooldown_secs,
+                            recurrence_epoch,
                         )
                         .map_err(fleet_err)?;
                     ledger
@@ -2977,7 +3166,7 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                     "description": prop.description,
                     "kind": "bug",
                     "parent": parent_task,
-                    "idempotency_key": prop.idempotency_key,
+                    "idempotency_key": idempotency_key,
                 }))
                 .map_err(fleet_err)?;
                 let add_nonce = format!("doc-add-{}-{}", &prop.error_signature[..12], now);
@@ -2990,15 +3179,56 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                     &add_nonce,
                 )
                 .map_err(|_| (1, "failed to sign finding proposal".to_owned()))?;
-                let add_resp = agent
+                let add_resp = match agent
                     .post(&add_url)
                     .header("Authorization", &add_auth)
                     .header("Content-Type", "application/json")
                     .send(&add_body[..])
-                    .map_err(fleet_err)?;
+                {
+                    Ok(r) => r,
+                    Err(e) => {
+                        errors.push(json!({
+                            "error_signature": prop.error_signature,
+                            "stage": "add",
+                            "error": e.to_string(),
+                        }));
+                        continue;
+                    }
+                };
                 let (add_status, add_val) = read_ureq_json(add_resp).map_err(fleet_err)?;
+                // B5: Treat HTTP 409 idempotency conflict gracefully as a
+                // duplicate and continue processing subsequent proposals.
+                if add_status == 409 {
+                    ledger
+                        .record_filed_finding_with_epoch(
+                            &prop.error_signature,
+                            &idempotency_key,
+                            "conflict-409",
+                            "dedup_conflict",
+                            &prop.title,
+                            &prop.component,
+                            prop.reason.reason_code(),
+                            now,
+                            cooldown_secs,
+                            recurrence_epoch,
+                        )
+                        .map_err(fleet_err)?;
+                    ledger
+                        .record_dedup_hit(&prop.error_signature, now)
+                        .map_err(fleet_err)?;
+                    deduplicated.push(json!({
+                        "error_signature": prop.error_signature,
+                        "source": "http_409_conflict",
+                    }));
+                    continue;
+                }
                 if !matches!(add_status, 200 | 201) {
-                    return Err((1, format!("finding proposal failed with HTTP {add_status}")));
+                    errors.push(json!({
+                        "error_signature": prop.error_signature,
+                        "stage": "add",
+                        "http_status": add_status,
+                    }));
+                    continue;
                 }
                 let mode = add_val["mode"].as_str().unwrap_or("");
                 if mode != "suggest" {
@@ -3009,22 +3239,24 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                 }
                 let finding_id = add_val["id"].as_str().unwrap_or("unknown").to_owned();
                 ledger
-                    .record_filed_finding(
+                    .record_filed_finding_with_epoch(
                         &prop.error_signature,
-                        &prop.idempotency_key,
+                        &idempotency_key,
                         &finding_id,
                         mode,
                         &prop.title,
                         &prop.component,
-                        &format!("{:?}", prop.reason),
+                        prop.reason.reason_code(),
                         now,
-                        *dedup_cooldown_seconds,
+                        cooldown_secs,
+                        recurrence_epoch,
                     )
                     .map_err(fleet_err)?;
                 filed.push(json!({
                     "finding_id": finding_id,
                     "mode": mode,
                     "error_signature": prop.error_signature,
+                    "idempotency_key": idempotency_key,
                 }));
             }
 
@@ -3033,7 +3265,10 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                 "filed": filed,
                 "deduplicated": deduplicated,
                 "skipped_dry_run": skipped_dry_run,
+                "skipped_policy": skipped_policy,
+                "errors": errors,
                 "pruned": pruned,
+                "backoff_suppressed": suppress_external_record,
                 "status": ledger.sanitized_status(now),
             }))
         }
@@ -3047,13 +3282,15 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
             root,
             manager,
             interval_seconds,
+            agentd_bin,
         } => {
             let mgr = match manager.as_str() {
                 "launchd" => tixology_agentd::manager::Manager::Launchd,
                 "systemd" => tixology_agentd::manager::Manager::Systemd,
                 _ => return Err((2, "manager must be launchd or systemd".to_owned())),
             };
-            let exe = tixology_agentd::manager::checked_executable().map_err(fleet_err)?;
+            // B2: Resolve `tix-agentd` executable instead of `checked_executable()` (which returned `tix`).
+            let exe = resolve_agentd_executable(agentd_bin.as_deref())?;
             let rendered =
                 tixology_agentd::manager::render_doctor_timer(mgr, root, &exe, *interval_seconds)
                     .map_err(fleet_err)?;

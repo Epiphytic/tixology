@@ -294,3 +294,86 @@ fn aaf06_agent_doctor_read_only_suggest_and_lease_preservation_boundaries() {
     assert_eq!(status_after["generation"], orig_gen);
     assert_eq!(status_after["claimant"], pubkey(3));
 }
+
+#[test]
+fn b5_changed_lost_ticket_and_subsequent_bugs_never_deadlock_on_409() {
+    let p = Project::new();
+    p.bootstrap();
+
+    p.check(
+        1,
+        "POST",
+        "/nodes",
+        Some(json!({
+            "id": "investigations-root",
+            "path": "/task/investigations/root/",
+            "title": "Agent Doctor Investigations"
+        })),
+        201,
+    );
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id": "doc-task-r", "recipient": pubkey(8), "parent_id": "root-task",
+            "branch": "/task/", "actions": ["read"], "delegable": false,
+        })),
+        201,
+    );
+    p.check(
+        1,
+        "POST",
+        "/grants",
+        Some(json!({
+            "id": "doc-inv-suggest", "recipient": pubkey(8), "parent_id": "root-task",
+            "branch": "/task/investigations/", "actions": ["suggest"], "delegable": false,
+        })),
+        201,
+    );
+
+    // Also verify server-side B5 contract:
+    // - Distinct lost tickets T1 and T2 get distinct idempotency keys and both file (201).
+    // - Identical body from a fresh state dir replays idempotently (201).
+    // - A mismatched body reusing a key returns 409 without blocking subsequent keys.
+    let t1_payload = json!({
+        "title": "Agent Doctor: lost_ticket_missing_receipt in handoff (111111111111)",
+        "description": "Classification: harness_bug (lost_ticket_missing_receipt)\nComponent: handoff\nCode: lost_ticket_no_receipt\nError signature: 1111111111111111111111111111111111111111111111111111111111111111\nSummary: Worker exited without a durable handoff receipt.\nAffected task: ticket-T1",
+        "kind": "bug",
+        "parent": "investigations-root",
+        "idempotency_key": "agent-doctor-11111111111111111111111111111111"
+    });
+    let t2_payload = json!({
+        "title": "Agent Doctor: lost_ticket_missing_receipt in handoff (222222222222)",
+        "description": "Classification: harness_bug (lost_ticket_missing_receipt)\nComponent: handoff\nCode: lost_ticket_no_receipt\nError signature: 2222222222222222222222222222222222222222222222222222222222222222\nSummary: Worker exited without a durable handoff receipt.\nAffected task: ticket-T2",
+        "kind": "bug",
+        "parent": "investigations-root",
+        "idempotency_key": "agent-doctor-22222222222222222222222222222222"
+    });
+    let r1 = p.check(8, "POST", "/tasks/add", Some(t1_payload), 201);
+    let r2 = p.check(8, "POST", "/tasks/add", Some(t2_payload.clone()), 201);
+    assert_eq!(r1["mode"], "suggest");
+    assert_eq!(r2["mode"], "suggest");
+    assert_ne!(r1["id"], r2["id"]);
+
+    // Fresh replay with identical deterministic body returns 201 idempotently.
+    let r2_replay = p.check(8, "POST", "/tasks/add", Some(t2_payload), 201);
+    assert_eq!(r2_replay["id"], r2["id"]);
+
+    // Mutated body reusing T2's key produces 409 (server contract), and an
+    // unrelated new bug key still files cleanly (201).
+    let mut t2_mutated = json!({
+        "title": "Agent Doctor: lost_ticket_missing_receipt in handoff (222222222222)",
+        "description": "mutated run_id=other",
+        "kind": "bug",
+        "parent": "investigations-root",
+        "idempotency_key": "agent-doctor-22222222222222222222222222222222"
+    });
+    p.check(8, "POST", "/tasks/add", Some(t2_mutated.clone()), 409);
+    t2_mutated["idempotency_key"] = json!("agent-doctor-33333333333333333333333333333333");
+    t2_mutated["title"] = json!(
+        "Agent Doctor: reviewer_harness_version_or_model_mismatch in reviewer (333333333333)"
+    );
+    let r3 = p.check(8, "POST", "/tasks/add", Some(t2_mutated), 201);
+    assert_eq!(r3["mode"], "suggest");
+}

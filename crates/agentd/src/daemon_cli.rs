@@ -156,8 +156,10 @@ fn execute(cli: Cli) -> Result<()> {
         },
         Command::DoctorStatus => Request::DoctorStatus,
         Command::DoctorTick { trigger } => {
-            let mut input = if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-                crate::agent_doctor::DoctorDiagnosisInput::default()
+            let now = crate::lifecycle::now()? / 1000;
+            let hourly = trigger == "hourly";
+            let input = if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                crate::agent_doctor::collect_local_observations(root.path(), now, true, hourly)
             } else {
                 let mut buf = Vec::new();
                 std::io::stdin()
@@ -168,16 +170,63 @@ fn execute(cli: Cli) -> Result<()> {
                     return Err("doctor input exceeds size limit".into());
                 }
                 if buf.iter().all(|b| b.is_ascii_whitespace()) {
-                    crate::agent_doctor::DoctorDiagnosisInput::default()
+                    // B1: Collect real host observations instead of falling back
+                    // to broken defaults.
+                    crate::agent_doctor::collect_local_observations(root.path(), now, true, hourly)
                 } else {
-                    serde_json::from_slice(&buf)?
+                    let mut parsed: crate::agent_doctor::DoctorDiagnosisInput =
+                        serde_json::from_slice(&buf)?;
+                    if hourly {
+                        parsed.hourly_due = true;
+                    }
+                    if parsed.observed_at == 0 {
+                        parsed.observed_at = now;
+                    }
+                    parsed
                 }
             };
-            if trigger == "hourly" {
-                input.hourly_due = true;
-            }
-            Request::DoctorTick {
-                input: Box::new(input),
+            // B3: Backstop must diagnose daemon-down state instead of crashing
+            // with `No such file or directory` when the socket is absent.
+            match runtime()?.block_on(protocol::client(
+                &root,
+                Request::DoctorTick {
+                    input: Box::new(input.clone()),
+                },
+            )) {
+                Ok(status) => {
+                    println!("{}", serde_json::to_string(&status)?);
+                    return Ok(());
+                }
+                Err(err) => {
+                    let is_unreachable = err.downcast_ref::<std::io::Error>().is_some_and(|ioe| {
+                        matches!(
+                            ioe.kind(),
+                            std::io::ErrorKind::NotFound
+                                | std::io::ErrorKind::ConnectionRefused
+                                | std::io::ErrorKind::ConnectionReset
+                        )
+                    }) || {
+                        let msg = err.to_string();
+                        msg.contains("No such file or directory")
+                            || msg.contains("Connection refused")
+                    };
+                    if !is_unreachable {
+                        return Err(err);
+                    }
+                    let doctor = crate::agent_doctor::run_doctor_tick_for_root(
+                        root.path(),
+                        input,
+                        now,
+                        false,
+                    )?;
+                    println!(
+                        "{}",
+                        serde_json::to_string(&serde_json::json!({
+                            "doctor": doctor,
+                        }))?
+                    );
+                    return Ok(());
+                }
             }
         }
         Command::RenderDoctorTimer {

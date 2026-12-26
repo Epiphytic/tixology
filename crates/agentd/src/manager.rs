@@ -37,6 +37,14 @@ pub fn render_doctor_timer(
         Manager::Systemd => {
             let exe = systemd_arg(executable);
             let root = systemd_arg(root);
+            // N2: Persistent=true only has effect with OnCalendar=; emit
+            // OnCalendar=hourly + Persistent=true for hourly intervals, and
+            // omit Persistent=true for custom OnUnitActiveSec intervals.
+            let timer_schedule = if interval_seconds == 3600 {
+                "OnCalendar=hourly\nPersistent=true".to_owned()
+            } else {
+                format!("OnBootSec=5min\nOnUnitActiveSec={interval_seconds}s")
+            };
             format!(
                 "# tix-agent-doctor.service\n\
                 [Unit]\nDescription=Tix Agent Doctor health-check backstop\n\n\
@@ -44,7 +52,7 @@ pub fn render_doctor_timer(
                 NoNewPrivileges=true\nUMask=0077\nLimitNOFILE=128\n\n\
                 # tix-agent-doctor.timer\n\
                 [Unit]\nDescription=Hourly Tix Agent Doctor backstop timer\n\n\
-                [Timer]\nOnBootSec=5min\nOnUnitActiveSec={interval_seconds}s\nPersistent=true\n\n\
+                [Timer]\n{timer_schedule}\n\n\
                 [Install]\nWantedBy=timers.target\n"
             )
         }

@@ -244,7 +244,19 @@ pub fn project_status_board(raw_json: &str) -> Result<String, &'static str> {
         .or_else(|| raw["total"].as_u64())
         .unwrap_or(server_in_process + server_queued);
 
-    Ok(json!({
+    let doctor = if raw["doctor"].is_object() {
+        let mut d = raw["doctor"].clone();
+        if d["observed_at"].as_i64().is_none() {
+            d["observed_at"] = json!(observed_at);
+        }
+        project_doctor_status(&d.to_string())
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+    } else {
+        None
+    };
+
+    let mut board = json!({
         "version": raw["version"].as_u64().unwrap_or(1),
         "project": raw["project"],
         "scope": raw["scope"],
@@ -262,8 +274,11 @@ pub fn project_status_board(raw_json: &str) -> Result<String, &'static str> {
         "in_process_groups": in_process_groups,
         "queued_groups": queued_groups,
         "phases": phases,
-    })
-    .to_string())
+    });
+    if let Some(d) = doctor {
+        board["doctor"] = d;
+    }
+    Ok(board.to_string())
 }
 
 pub fn project_task_detail(raw_json: &str) -> Result<String, &'static str> {
@@ -774,6 +789,23 @@ mod doctor_status_tests {
         assert_eq!(projected["recent_runs"][0]["summary"], "[REDACTED]");
         assert_eq!(projected["advisories"][0]["message"], "[REDACTED]");
         assert_eq!(projected["pruned_worktrees_count"], 1);
+
+        // N4: project_status_board passes through and redacts `board.doctor`.
+        let board_raw = json!({
+            "version": 1,
+            "project": "demo",
+            "scope": "/task/",
+            "observed_at": now,
+            "items": [],
+            "doctor": raw,
+        });
+        let board_projected: Value =
+            serde_json::from_str(&project_status_board(&board_raw.to_string()).unwrap()).unwrap();
+        assert_eq!(board_projected["doctor"]["backoff_active"], true);
+        assert_eq!(
+            board_projected["doctor"]["recent_runs"][0]["summary"],
+            "[REDACTED]"
+        );
     }
 }
 
