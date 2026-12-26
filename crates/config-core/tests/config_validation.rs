@@ -1635,4 +1635,126 @@ release_notes_delegated_ci_approval = true
     let checked = resolve_central_config(Some(repo_cfg), None, &CliOverrides::default())
         .expect(".tixology/config.toml must remain valid");
     assert!(checked.config.listeners.fleet_orchestrator.is_some());
+    assert!(checked.config.listeners.agent_doctor.is_some());
+}
+
+#[test]
+fn agent_doctor_listener_validates_bounds_signers_branches_and_read_only_permissions() {
+    let valid_toml = r#"
+schema_version = 1
+
+[listeners.agent_doctor]
+enabled = true
+placement = "local"
+signer_ref = "secret://roles/agent-doctor"
+interval_seconds = 3600
+stuck_dwell_sla_seconds = 1800
+max_recovery_attempts = 3
+investigation_parent_id = "investigations-root"
+investigation_branch = "/task/investigations/"
+auto_file_harness_bugs = true
+safe_worktree_prune = false
+dedup_cooldown_seconds = 21600
+managed_permissions = ["observe", "transcript", "screen"]
+"#;
+    let resolved = resolve_central_config(Some(valid_toml), None, &CliOverrides::default())
+        .expect("valid agent_doctor config must pass");
+    let ad = resolved
+        .config
+        .listeners
+        .agent_doctor
+        .expect("agent_doctor present");
+    assert!(ad.enabled);
+    assert_eq!(ad.interval_seconds, 3600);
+    assert_eq!(
+        ad.managed_permissions,
+        vec!["observe", "transcript", "screen"]
+    );
+
+    // Duplicate signer_ref with reviewer rejected.
+    let dup_signer = valid_toml.replace("secret://roles/agent-doctor", "secret://roles/reviewer");
+    let err = resolve_central_config(Some(&dup_signer), None, &CliOverrides::default())
+        .expect_err("duplicate signer must fail");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "duplicate_listener_signer_ref")
+    );
+
+    // Forbidden peer role signer prefix rejected.
+    let peer_signer = valid_toml.replace(
+        "secret://roles/agent-doctor",
+        "secret://roles/fleet-orchestrator",
+    );
+    let err = resolve_central_config(Some(&peer_signer), None, &CliOverrides::default())
+        .expect_err("peer signer prefix must fail");
+    assert!(
+        err.diagnostics
+            .iter()
+            .any(|d| d.code == "forbidden_listener_signer_ref")
+    );
+
+    // Write/lifecycle managed permissions rejected.
+    for perm in [
+        "execute",
+        "lifecycle",
+        "configure",
+        "provision",
+        "delegate",
+        "message",
+    ] {
+        let bad = valid_toml.replace("\"screen\"", &format!("\"{perm}\""));
+        let err = resolve_central_config(Some(&bad), None, &CliOverrides::default())
+            .expect_err("forbidden managed permission must fail");
+        assert!(
+            err.diagnostics
+                .iter()
+                .any(|d| d.code == "forbidden_doctor_managed_permission"),
+            "expected forbidden_doctor_managed_permission for {perm}, got {:?}",
+            err.diagnostics
+        );
+    }
+
+    // Bounds and branch rejections.
+    for (needle, repl, expected_code) in [
+        (
+            "interval_seconds = 3600",
+            "interval_seconds = 60",
+            "invalid_doctor_interval_seconds",
+        ),
+        (
+            "stuck_dwell_sla_seconds = 1800",
+            "stuck_dwell_sla_seconds = 10",
+            "invalid_doctor_dwell_sla_seconds",
+        ),
+        (
+            "max_recovery_attempts = 3",
+            "max_recovery_attempts = 0",
+            "invalid_max_recovery_attempts",
+        ),
+        (
+            "dedup_cooldown_seconds = 21600",
+            "dedup_cooldown_seconds = 5",
+            "invalid_doctor_dedup_cooldown_seconds",
+        ),
+        (
+            "investigation_branch = \"/task/investigations/\"",
+            "investigation_branch = \"/task/delivery/\"",
+            "invalid_doctor_investigation_branch",
+        ),
+        (
+            "investigation_parent_id = \"investigations-root\"",
+            "investigation_parent_id = \"sk-proj-1234567890abcdef1234\"",
+            "inline_secret_forbidden",
+        ),
+    ] {
+        let bad = valid_toml.replace(needle, repl);
+        let err = resolve_central_config(Some(&bad), None, &CliOverrides::default())
+            .expect_err("invalid field must fail");
+        assert!(
+            err.diagnostics.iter().any(|d| d.code == expected_code),
+            "expected {expected_code} for {repl}, got {:?}",
+            err.diagnostics
+        );
+    }
 }

@@ -811,6 +811,195 @@ pub fn validate_fleet_signer_separation_canonical(
     Ok(())
 }
 
+/// Returns `true` when `branch` is a canonical diagnostic/investigation task
+/// branch allowed to receive Agent Doctor `SUGGEST` proposals (AAF-01 Section 3.7).
+pub fn is_agent_doctor_diagnostic_branch(branch: &str) -> bool {
+    const ROOTS: [&str; 5] = [
+        "/task/investigations/",
+        "/task/diagnostics/",
+        "/task/doctor/",
+        "/task/agent-doctor/",
+        "/task/findings/",
+    ];
+    if !branch.starts_with('/')
+        || !branch.ends_with('/')
+        || branch.contains("..")
+        || branch.contains("//")
+        || branch.contains('*')
+        || branch.to_ascii_lowercase().contains("%2e")
+        || branch.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return false;
+    }
+    ROOTS.iter().any(|root| branch.starts_with(root))
+}
+
+/// Canonical AAF-01 Section 3.7 Agent Doctor grant ceiling validation.
+///
+/// Enforces:
+/// - 1..=64 non-delegable (`delegable == false`) grants with safe absolute slash-bounded paths
+/// - `task`: scoped under `/task/`, allowed actions ONLY `read`, `suggest`
+///   (never `claim`, `approve`, `write`, `secrets_manage`, or `append`);
+///   `suggest` is permitted ONLY on canonical diagnostic/investigation roots
+///   (`/task/investigations/`, `/task/diagnostics/`, `/task/doctor/`,
+///   `/task/agent-doctor/`, `/task/findings/`).
+///   Requires at least one `task` `read` grant and at least one diagnostic-branch `suggest` grant.
+/// - `spec`: scoped to `/spec/repository/`, strictly `read` only
+/// - `history`: scoped to `/history/repository/`, strictly `read` only
+pub fn validate_agent_doctor_grants_canonical(
+    grants: &[(&str, &str, &[&str], bool)],
+) -> std::result::Result<(), (&'static str, String)> {
+    const SPEC_REPO_PREFIX: &str = "/spec/repository/";
+    const HISTORY_REPO_PREFIX: &str = "/history/repository/";
+
+    if grants.is_empty() || grants.len() > 64 {
+        return Err((
+            "invalid_grants",
+            "agent-doctor grants must contain 1..=64 entries".into(),
+        ));
+    }
+    let mut saw_task_read = false;
+    let mut saw_diagnostic_suggest = false;
+
+    for (tree, branch, actions, delegable) in grants {
+        if *delegable {
+            return Err((
+                "forbidden_grant",
+                "agent-doctor grants must be non-delegable".into(),
+            ));
+        }
+        let set = validate_canonical_grant_branch_and_actions(branch, actions)?;
+        match *tree {
+            "task" => {
+                if !branch.starts_with("/task/") {
+                    return Err((
+                        "invalid_grants",
+                        "task grant branch must be scoped under /task/".into(),
+                    ));
+                }
+                for action in &set {
+                    if !matches!(*action, "read" | "suggest") {
+                        return Err((
+                            "forbidden_grant",
+                            format!("forbidden task action for agent-doctor: {action}"),
+                        ));
+                    }
+                }
+                if set.contains("read") {
+                    saw_task_read = true;
+                }
+                if set.contains("suggest") {
+                    if !is_agent_doctor_diagnostic_branch(branch) {
+                        return Err((
+                            "forbidden_grant",
+                            format!(
+                                "agent-doctor suggest grant must target a canonical diagnostic/investigation branch, got '{branch}'"
+                            ),
+                        ));
+                    }
+                    saw_diagnostic_suggest = true;
+                }
+            }
+            "spec" => {
+                if !branch.starts_with(SPEC_REPO_PREFIX) {
+                    return Err((
+                        "forbidden_grant",
+                        "spec grant branch must be scoped to /spec/repository/".into(),
+                    ));
+                }
+                for action in &set {
+                    if *action != "read" {
+                        return Err((
+                            "forbidden_grant",
+                            format!("forbidden spec action for agent-doctor: {action}"),
+                        ));
+                    }
+                }
+            }
+            "history" => {
+                if !branch.starts_with(HISTORY_REPO_PREFIX) {
+                    return Err((
+                        "forbidden_grant",
+                        "history grant branch must be scoped to /history/repository/".into(),
+                    ));
+                }
+                for action in &set {
+                    if *action != "read" {
+                        return Err((
+                            "forbidden_history_grant",
+                            format!("forbidden history action for agent-doctor: {action}"),
+                        ));
+                    }
+                }
+            }
+            _ => {
+                return Err((
+                    "invalid_grants",
+                    "unknown grant tree; expected task, spec, or history".into(),
+                ));
+            }
+        }
+    }
+
+    if !saw_task_read {
+        return Err((
+            "invalid_grants",
+            "agent-doctor requires at least one /task/ read grant".into(),
+        ));
+    }
+    if !saw_diagnostic_suggest {
+        return Err((
+            "invalid_grants",
+            "agent-doctor requires at least one diagnostic-branch suggest grant".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Canonical AAF-06 Agent Doctor signer separation check across Agent Doctor
+/// and all fleet delivery/orchestration roles (including builder slots).
+pub fn validate_agent_doctor_signer_separation_canonical(
+    doctor_pubkey: &str,
+    fleet_role_pubkeys: &[(&str, &str)],
+) -> std::result::Result<(), (&'static str, String)> {
+    const REQUIRED_ROLES: [&str; 5] = [
+        "fleet_orchestrator",
+        "reviewer",
+        "review_fixer",
+        "detached_integrator",
+        "release_agent",
+    ];
+    validate_canonical_bip340_hex_pubkey("agent_doctor", doctor_pubkey)?;
+    let mut seen_keys = std::collections::BTreeSet::new();
+    seen_keys.insert(doctor_pubkey);
+
+    let mut seen_roles = std::collections::BTreeSet::new();
+    for (role, pk) in fleet_role_pubkeys {
+        if role.is_empty() || !seen_roles.insert(*role) {
+            return Err((
+                "invalid_role",
+                format!("empty or duplicate fleet role name '{role}'"),
+            ));
+        }
+        validate_canonical_bip340_hex_pubkey(role, pk)?;
+        if !seen_keys.insert(*pk) {
+            return Err((
+                "signer_collision",
+                format!("fleet role '{role}' reuses another signer key"),
+            ));
+        }
+    }
+    for required in REQUIRED_ROLES {
+        if !seen_roles.contains(required) {
+            return Err((
+                "missing_fleet_role",
+                format!("missing required fleet role '{required}'"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 const KIND: u32 = 27_235;
 const CLOCK_WINDOW: i64 = 60;
 const MAX_HEADER_BYTES: usize = 8_192;
@@ -1864,5 +2053,145 @@ mod detached_integrator_identity_tests {
             ("release_agent", rel.as_str()),
         ];
         assert!(validate_fleet_signer_separation_canonical(&orch, &slots, &bad_peers).is_err());
+    }
+
+    #[test]
+    fn agent_doctor_grant_ceiling_allows_expected_and_denies_excess() {
+        let valid = [
+            ("task", "/task/", &["read"][..], false),
+            ("task", "/task/investigations/", &["suggest"][..], false),
+            ("spec", "/spec/repository/", &["read"][..], false),
+            ("history", "/history/repository/", &["read"][..], false),
+        ];
+        assert!(validate_agent_doctor_grants_canonical(&valid).is_ok());
+
+        for root in [
+            "/task/investigations/aaf/",
+            "/task/diagnostics/",
+            "/task/doctor/",
+            "/task/agent-doctor/",
+            "/task/findings/",
+        ] {
+            assert!(is_agent_doctor_diagnostic_branch(root));
+            assert!(
+                validate_agent_doctor_grants_canonical(&[
+                    ("task", "/task/", &["read"][..], false),
+                    ("task", root, &["read", "suggest"][..], false),
+                ])
+                .is_ok(),
+                "expected valid diagnostic branch {root}"
+            );
+        }
+
+        for bad_branch in [
+            "/task/",
+            "/task/delivery/",
+            "/task/investigations-other/",
+            "/task/investigations/../delivery/",
+            "/task/diagnostics",
+            "/task/findings//sub/",
+            "/task/doctor/%2e%2e/delivery/",
+        ] {
+            assert!(
+                !is_agent_doctor_diagnostic_branch(bad_branch),
+                "expected rejection for non-diagnostic branch {bad_branch}"
+            );
+        }
+
+        for forbidden in [
+            // Delegable grant forbidden.
+            vec![
+                ("task", "/task/", &["read"][..], true),
+                ("task", "/task/investigations/", &["suggest"][..], false),
+            ],
+            // Forbidden actions on /task/.
+            vec![
+                ("task", "/task/", &["read", "claim"][..], false),
+                ("task", "/task/investigations/", &["suggest"][..], false),
+            ],
+            vec![
+                ("task", "/task/", &["read", "write"][..], false),
+                ("task", "/task/investigations/", &["suggest"][..], false),
+            ],
+            vec![
+                ("task", "/task/", &["read", "approve"][..], false),
+                ("task", "/task/investigations/", &["suggest"][..], false),
+            ],
+            vec![
+                ("task", "/task/", &["read", "append"][..], false),
+                ("task", "/task/investigations/", &["suggest"][..], false),
+            ],
+            vec![
+                ("task", "/task/", &["read", "secrets_manage"][..], false),
+                ("task", "/task/investigations/", &["suggest"][..], false),
+            ],
+            // Suggest on delivery or bare /task/ forbidden.
+            vec![("task", "/task/", &["read", "suggest"][..], false)],
+            vec![
+                ("task", "/task/", &["read"][..], false),
+                ("task", "/task/delivery/", &["suggest"][..], false),
+            ],
+            // Spec and history write/suggest/append forbidden.
+            vec![
+                ("task", "/task/", &["read"][..], false),
+                ("task", "/task/investigations/", &["suggest"][..], false),
+                ("spec", "/spec/repository/", &["read", "suggest"][..], false),
+            ],
+            vec![
+                ("task", "/task/", &["read"][..], false),
+                ("task", "/task/investigations/", &["suggest"][..], false),
+                (
+                    "history",
+                    "/history/repository/",
+                    &["read", "append"][..],
+                    false,
+                ),
+            ],
+            // Missing required suggest or read.
+            vec![("task", "/task/", &["read"][..], false)],
+            vec![("task", "/task/investigations/", &["suggest"][..], false)],
+            // Unknown tree.
+            vec![
+                ("task", "/task/", &["read"][..], false),
+                ("task", "/task/investigations/", &["suggest"][..], false),
+                ("other", "/other/", &["read"][..], false),
+            ],
+        ] {
+            assert!(
+                validate_agent_doctor_grants_canonical(&forbidden).is_err(),
+                "expected rejection for {forbidden:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn agent_doctor_signer_separation_enforces_disjoint_fleet_keys() {
+        let doc = public_key(&format!("{:064x}", 21u8)).unwrap();
+        let orch = public_key(&format!("{:064x}", 22u8)).unwrap();
+        let rev = public_key(&format!("{:064x}", 23u8)).unwrap();
+        let fix = public_key(&format!("{:064x}", 24u8)).unwrap();
+        let int = public_key(&format!("{:064x}", 25u8)).unwrap();
+        let rel = public_key(&format!("{:064x}", 26u8)).unwrap();
+        let s1 = public_key(&format!("{:064x}", 27u8)).unwrap();
+        let roles = [
+            ("fleet_orchestrator", orch.as_str()),
+            ("reviewer", rev.as_str()),
+            ("review_fixer", fix.as_str()),
+            ("detached_integrator", int.as_str()),
+            ("release_agent", rel.as_str()),
+            ("slot-1", s1.as_str()),
+        ];
+        assert!(validate_agent_doctor_signer_separation_canonical(&doc, &roles).is_ok());
+        // Missing required role.
+        assert!(validate_agent_doctor_signer_separation_canonical(&doc, &roles[..4]).is_err());
+        // Doctor collides with orchestrator.
+        assert!(validate_agent_doctor_signer_separation_canonical(&orch, &roles).is_err());
+        // Doctor collides with builder slot.
+        assert!(validate_agent_doctor_signer_separation_canonical(&s1, &roles).is_err());
+        // Uppercase rejected.
+        assert!(
+            validate_agent_doctor_signer_separation_canonical(&doc.to_ascii_uppercase(), &roles)
+                .is_err()
+        );
     }
 }

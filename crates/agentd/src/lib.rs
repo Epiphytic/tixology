@@ -1,3 +1,4 @@
+pub mod agent_doctor;
 pub mod ci_listener;
 pub mod ci_review;
 mod daemon;
@@ -5,8 +6,8 @@ pub mod daemon_cli;
 pub mod detached_integrator;
 mod files;
 pub mod fleet_orchestrator;
-mod lifecycle;
-mod manager;
+pub mod lifecycle;
+pub mod manager;
 mod protocol;
 pub mod push_pr_broker;
 pub mod recovery;

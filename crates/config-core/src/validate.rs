@@ -30,6 +30,71 @@ pub const VALID_RELEASE_NETWORK_ISOLATION_MODES: &[&str] = &[
     "localvm-isolated",
     "kubernetes-network-policy",
 ];
+pub const VALID_DOCTOR_MANAGED_PERMISSIONS: &[&str] = &["observe", "transcript", "screen"];
+
+/// Fleet role signer prefixes that Agent Doctor must never reuse (AAF-01 Section 3.7).
+pub const FORBIDDEN_AGENT_DOCTOR_SIGNER_PREFIXES: &[&str] = &[
+    "secret://roles/builder",
+    "secret://roles/reviewer",
+    "secret://roles/review-fixer",
+    "secret://roles/review_fixer",
+    "secret://roles/detached-integrator",
+    "secret://roles/detached_integrator",
+    "secret://roles/integrator",
+    "secret://roles/release-agent",
+    "secret://roles/release_agent",
+    "secret://roles/release",
+    "secret://roles/fleet-orchestrator",
+    "secret://roles/fleet_orchestrator",
+    "secret://roles/orchestrator",
+    "secret://roles/ci",
+    "secret://roles/ci-worker",
+    "secret://roles/ci_worker",
+];
+
+pub fn is_allowed_agent_doctor_signer_ref(signer_ref: &str) -> bool {
+    if signer_ref == "secret://roles/agent-doctor" {
+        return true;
+    }
+    if let Some(slot) = signer_ref.strip_prefix("secret://roles/agent-doctor/") {
+        return !slot.is_empty() && !slot.contains('/') && is_valid_identifier(slot);
+    }
+    false
+}
+
+pub fn is_forbidden_agent_doctor_signer_ref(signer_ref: &str) -> bool {
+    let lower = signer_ref.to_ascii_lowercase();
+    if FORBIDDEN_AGENT_DOCTOR_SIGNER_PREFIXES.iter().any(|prefix| {
+        lower == *prefix
+            || lower
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('/'))
+    }) {
+        return true;
+    }
+    !is_allowed_agent_doctor_signer_ref(signer_ref)
+}
+
+pub fn is_valid_doctor_investigation_branch(branch: &str) -> bool {
+    const ROOTS: [&str; 5] = [
+        "/task/investigations/",
+        "/task/diagnostics/",
+        "/task/doctor/",
+        "/task/agent-doctor/",
+        "/task/findings/",
+    ];
+    if !branch.starts_with('/')
+        || !branch.ends_with('/')
+        || branch.contains("..")
+        || branch.contains("//")
+        || branch.contains('*')
+        || branch.to_ascii_lowercase().contains("%2e")
+        || branch.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return false;
+    }
+    ROOTS.iter().any(|root| branch.starts_with(root))
+}
 
 pub const OFFICIAL_PRODUCTION_REPOSITORY: &str = "epiphytic/tixology";
 pub const OFFICIAL_PRODUCTION_REPOSITORY_ID: i64 = 1_481_722_192;
@@ -2097,6 +2162,156 @@ pub fn validate_central_config(config: &CentralConfig) -> Vec<ConfigDiagnostic> 
                     "listeners.fleet_orchestrator.github_repository",
                     "github_repository must be owner/repo",
                 ));
+            }
+        }
+    }
+
+    // Listeners: Agent Doctor (AAF-06)
+    if let Some(ref ad) = config.listeners.agent_doctor {
+        if !allowed_set.contains(ad.placement.as_str()) {
+            diags.push(ConfigDiagnostic::error(
+                "disallowed_placement",
+                "listeners.agent_doctor.placement",
+                "listeners.agent_doctor.placement is not in placement.allowed",
+            ));
+        }
+        check_secret_ref_field(
+            "listeners.agent_doctor.signer_ref",
+            &ad.signer_ref,
+            &mut diags,
+        );
+        if ad.signer_ref == config.listeners.review.signer_ref
+            || config
+                .listeners
+                .ci
+                .signer_ref
+                .as_deref()
+                .is_some_and(|ci_sr| ci_sr == ad.signer_ref)
+            || config
+                .listeners
+                .review_fix
+                .as_ref()
+                .is_some_and(|rf| rf.signer_ref == ad.signer_ref)
+            || config
+                .listeners
+                .detached_integrator
+                .as_ref()
+                .is_some_and(|di| di.signer_ref == ad.signer_ref)
+            || config
+                .listeners
+                .release_agent
+                .as_ref()
+                .is_some_and(|ra| ra.signer_ref == ad.signer_ref || ra.tag_key_ref == ad.signer_ref)
+            || config
+                .listeners
+                .fleet_orchestrator
+                .as_ref()
+                .is_some_and(|fo| fo.signer_ref == ad.signer_ref)
+        {
+            diags.push(ConfigDiagnostic::error(
+                "duplicate_listener_signer_ref",
+                "listeners.agent_doctor.signer_ref",
+                "listeners.agent_doctor.signer_ref must be disjoint from other listener signer_refs",
+            ));
+        } else if is_forbidden_agent_doctor_signer_ref(&ad.signer_ref) {
+            diags.push(ConfigDiagnostic::error(
+                "forbidden_listener_signer_ref",
+                "listeners.agent_doctor.signer_ref",
+                "listeners.agent_doctor.signer_ref must be scoped to secret://roles/agent-doctor",
+            ));
+        }
+        if !(300..=86_400).contains(&ad.interval_seconds) {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_doctor_interval_seconds",
+                "listeners.agent_doctor.interval_seconds",
+                format!(
+                    "listeners.agent_doctor.interval_seconds must be within 300..=86400, got {}",
+                    ad.interval_seconds
+                ),
+            ));
+        }
+        if !(60..=86_400).contains(&ad.stuck_dwell_sla_seconds) {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_doctor_dwell_sla_seconds",
+                "listeners.agent_doctor.stuck_dwell_sla_seconds",
+                format!(
+                    "listeners.agent_doctor.stuck_dwell_sla_seconds must be within 60..=86400, got {}",
+                    ad.stuck_dwell_sla_seconds
+                ),
+            ));
+        }
+        if !(1..=16).contains(&ad.max_recovery_attempts) {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_max_recovery_attempts",
+                "listeners.agent_doctor.max_recovery_attempts",
+                format!(
+                    "listeners.agent_doctor.max_recovery_attempts must be within 1..=16, got {}",
+                    ad.max_recovery_attempts
+                ),
+            ));
+        }
+        if !(60..=604_800).contains(&ad.dedup_cooldown_seconds) {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_doctor_dedup_cooldown_seconds",
+                "listeners.agent_doctor.dedup_cooldown_seconds",
+                format!(
+                    "listeners.agent_doctor.dedup_cooldown_seconds must be within 60..=604800, got {}",
+                    ad.dedup_cooldown_seconds
+                ),
+            ));
+        }
+        check_secret_hygiene_string(
+            "listeners.agent_doctor.investigation_branch",
+            &ad.investigation_branch,
+            &mut diags,
+        );
+        if !is_valid_doctor_investigation_branch(&ad.investigation_branch) {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_doctor_investigation_branch",
+                "listeners.agent_doctor.investigation_branch",
+                "investigation_branch must be a canonical diagnostic/investigation root under /task/",
+            ));
+        }
+        if let Some(ref parent_id) = ad.investigation_parent_id {
+            check_secret_hygiene_string(
+                "listeners.agent_doctor.investigation_parent_id",
+                parent_id,
+                &mut diags,
+            );
+            if !is_valid_identifier(parent_id) {
+                diags.push(ConfigDiagnostic::error(
+                    "invalid_doctor_investigation_parent_id",
+                    "listeners.agent_doctor.investigation_parent_id",
+                    "investigation_parent_id must be a valid identifier",
+                ));
+            }
+        }
+        if ad.managed_permissions.is_empty() || ad.managed_permissions.len() > 3 {
+            diags.push(ConfigDiagnostic::error(
+                "invalid_doctor_managed_permissions",
+                "listeners.agent_doctor.managed_permissions",
+                "managed_permissions must be a non-empty subset of [observe, transcript, screen]",
+            ));
+        } else {
+            let mut seen_perms = BTreeSet::new();
+            for (idx, perm) in ad.managed_permissions.iter().enumerate() {
+                let path = format!("listeners.agent_doctor.managed_permissions[{idx}]");
+                check_secret_hygiene_string(&path, perm, &mut diags);
+                if !VALID_DOCTOR_MANAGED_PERMISSIONS.contains(&perm.as_str()) {
+                    diags.push(ConfigDiagnostic::error(
+                        "forbidden_doctor_managed_permission",
+                        &path,
+                        format!(
+                            "managed permission '{perm}' exceeds Agent Doctor read-only ceiling [observe, transcript, screen]"
+                        ),
+                    ));
+                } else if !seen_perms.insert(perm.as_str()) {
+                    diags.push(ConfigDiagnostic::error(
+                        "duplicate_doctor_managed_permission",
+                        &path,
+                        format!("duplicate managed permission '{perm}'"),
+                    ));
+                }
             }
         }
     }

@@ -32,6 +32,11 @@ mod status_wasm {
     pub fn project_fleet_status(raw_json: &str) -> Result<String, JsValue> {
         crate::status::project_fleet_status(raw_json).map_err(JsValue::from_str)
     }
+
+    #[wasm_bindgen]
+    pub fn project_doctor_status(raw_json: &str) -> Result<String, JsValue> {
+        crate::status::project_doctor_status(raw_json).map_err(JsValue::from_str)
+    }
 }
 
 #[cfg(feature = "graph")]

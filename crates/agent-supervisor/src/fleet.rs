@@ -501,7 +501,11 @@ fn has_bare_64_hex_secret(lower: &str) -> bool {
 
 fn contains_secret_or_private_path(cleaned: &str) -> bool {
     let lower = cleaned.to_ascii_lowercase();
-    if lower.contains("-----begin ") || lower.contains("bearer ") {
+    if lower.contains("-----begin ")
+        || lower.contains("bearer ")
+        || lower.contains("tixology_lease_token")
+        || lower.contains("lease_token")
+    {
         return true;
     }
     if cleaned.contains("/Users/") || cleaned.contains("/home/") {

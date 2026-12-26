@@ -479,6 +479,8 @@ fn sanitize_fleet_str(value: &Value, max_chars: usize) -> Value {
     let lower = cleaned.to_ascii_lowercase();
     let secret = lower.contains("-----begin ")
         || lower.contains("bearer ")
+        || lower.contains("tixology_lease_token")
+        || lower.contains("lease_token")
         || cleaned.contains("/Users/")
         || cleaned.contains("/home/")
         || fleet_has_token_prefix(&lower, "nsec1", 4)
@@ -619,6 +621,160 @@ pub fn project_fleet_status(raw_json: &str) -> Result<String, &'static str> {
         "fallback_events": fallback_events,
     })
     .to_string())
+}
+
+/// Strictly allowlisted, secret-scrubbed Agent Doctor health projection shared
+/// between CLI output and `dashboard-web` WASM (`AAF-06`).
+pub fn project_doctor_status(raw_json: &str) -> Result<String, &'static str> {
+    let raw = parse_input(raw_json)?;
+    let observed_at = raw["observed_at"]
+        .as_i64()
+        .ok_or("missing observed_at timestamp")?;
+    let filed_findings: Vec<Value> = raw["filed_findings"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .take(32)
+                .map(|f| {
+                    let finding_id = f["finding_id"].as_str().filter(|id| is_valid_id(id));
+                    json!({
+                        "error_signature": sanitize_fleet_str(&f["error_signature"], 64),
+                        "finding_id": finding_id,
+                        "finding_deep_link": finding_id.map(|id| format!("#view=task&id={id}")),
+                        "proposal_mode": sanitize_fleet_str(&f["proposal_mode"], 32),
+                        "title": sanitize_fleet_str(&f["title"], 256),
+                        "component": sanitize_fleet_str(&f["component"], 64),
+                        "reason_code": sanitize_fleet_str(&f["reason_code"], 64),
+                        "first_seen_iso": opt_iso(&f["first_seen_at"]),
+                        "last_seen_iso": opt_iso(&f["last_seen_at"]),
+                        "cooldown_until_iso": opt_iso(&f["cooldown_until"]),
+                        "occurrences": f["occurrences"].as_u64().unwrap_or(0),
+                        "dedup_hits": f["dedup_hits"].as_u64().unwrap_or(0),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let recent_runs: Vec<Value> = raw["recent_runs"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .take(16)
+                .map(|r| {
+                    let triggers: Vec<Value> = r["triggers"]
+                        .as_array()
+                        .map(|t| {
+                            t.iter()
+                                .take(16)
+                                .map(|item| sanitize_fleet_str(item, 64))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    json!({
+                        "observed_at_iso": opt_iso(&r["observed_at"]),
+                        "healthy": r["healthy"].as_bool().unwrap_or(false),
+                        "triggers": triggers,
+                        "external_count": r["external_count"].as_u64().unwrap_or(0),
+                        "harness_bug_count": r["harness_bug_count"].as_u64().unwrap_or(0),
+                        "backoff_secs": r["backoff_secs"].as_u64(),
+                        "summary": sanitize_fleet_str(&r["summary"], 256),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let advisories: Vec<Value> = raw["advisories"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .take(16)
+                .map(|a| {
+                    json!({
+                        "recorded_at_iso": opt_iso(&a["recorded_at"]),
+                        "kind": sanitize_fleet_str(&a["kind"], 64),
+                        "message": sanitize_fleet_str(&a["message"], 256),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    Ok(json!({
+        "version": raw["version"].as_u64().unwrap_or(1),
+        "observed_at": observed_at,
+        "observed_at_iso": format_iso_utc(observed_at),
+        "last_run_iso": opt_iso(&raw["last_run_at"]),
+        "last_hourly_run_iso": opt_iso(&raw["last_hourly_run_at"]),
+        "last_healthy": raw["last_healthy"].as_bool(),
+        "consecutive_external_failures": raw["consecutive_external_failures"].as_u64().unwrap_or(0),
+        "backoff_until_iso": opt_iso(&raw["backoff_until"]),
+        "backoff_active": raw["backoff_active"].as_bool().unwrap_or(false),
+        "filed_findings_count": raw["filed_findings_count"].as_u64().unwrap_or(filed_findings.len() as u64),
+        "filed_findings": filed_findings,
+        "recent_runs": recent_runs,
+        "advisories": advisories,
+        "pruned_worktrees_count": raw["pruned_worktrees_count"].as_u64().unwrap_or(0),
+    })
+    .to_string())
+}
+
+#[cfg(test)]
+mod doctor_status_tests {
+    use super::*;
+
+    #[test]
+    fn projects_doctor_status_and_redacts_secrets() {
+        let now = 1_798_197_796_i64;
+        let raw = json!({
+            "version": 1,
+            "observed_at": now,
+            "last_run_at": now - 60,
+            "last_hourly_run_at": now - 120,
+            "last_healthy": false,
+            "consecutive_external_failures": 2,
+            "backoff_until": now + 900,
+            "backoff_active": true,
+            "filed_findings_count": 1,
+            "filed_findings": [{
+                "error_signature": "a".repeat(12),
+                "finding_id": "finding-123",
+                "proposal_mode": "suggest",
+                "title": "Agent Doctor: hook_protocol_failure",
+                "component": "hook",
+                "reason_code": "hook_protocol_failure",
+                "first_seen_at": now - 300,
+                "last_seen_at": now - 60,
+                "cooldown_until": now + 3600,
+                "occurrences": 2,
+                "dedup_hits": 1
+            }],
+            "recent_runs": [{
+                "observed_at": now - 60,
+                "healthy": false,
+                "triggers": ["hourly_timer"],
+                "external_count": 1,
+                "harness_bug_count": 1,
+                "backoff_secs": 900,
+                "summary": "token=sk-proj-1234567890abcdef1234"
+            }],
+            "advisories": [{
+                "recorded_at": now - 60,
+                "kind": "external_backoff",
+                "message": "failed at /Users/alice/secret"
+            }],
+            "pruned_worktrees_count": 1
+        });
+        let projected: Value =
+            serde_json::from_str(&project_doctor_status(&raw.to_string()).unwrap()).unwrap();
+        assert_eq!(projected["backoff_active"], true);
+        assert_eq!(
+            projected["filed_findings"][0]["finding_deep_link"],
+            "#view=task&id=finding-123"
+        );
+        assert_eq!(projected["recent_runs"][0]["summary"], "[REDACTED]");
+        assert_eq!(projected["advisories"][0]["message"], "[REDACTED]");
+        assert_eq!(projected["pruned_worktrees_count"], 1);
+    }
 }
 
 #[cfg(test)]

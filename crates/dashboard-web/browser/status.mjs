@@ -232,6 +232,9 @@ export function statusBoard(root, handlers) {
         if (board.fleet) {
             children.push(renderFleetStatus(board.fleet, { openTask: callbacks.openTask }));
         }
+        if (board.doctor) {
+            children.push(renderDoctorStatus(board.doctor, { openTask: callbacks.openTask }));
+        }
         if (board.has_more) {
             children.push(el("p", `Showing a subset of ${board.total ?? ""} open tasks.`, "status-empty"));
         }
@@ -460,6 +463,55 @@ export function renderFleetStatus(fleet, { openTask } = {}) {
             evList.append(li);
         }
         section.append(el("h4", "Fallback Events"), evList);
+    }
+    return section;
+}
+
+export function renderDoctorStatus(doctor, { openTask } = {}) {
+    const section = el("section", null, "status-section doctor-section");
+    section.append(el("h3", "Agent Doctor"));
+    if (!doctor) {
+        section.append(el("p", "No Agent Doctor telemetry.", "status-empty"));
+        return section;
+    }
+    if (doctor.backoff_active) {
+        const until = doctor.backoff_until_iso ? ` until ${doctor.backoff_until_iso}` : "";
+        section.append(el("p", `External failure backoff active${until}`, "status-empty"));
+    }
+    const dl = el("dl", null, "status-facts");
+    fact(dl, "Health", doctor.last_healthy === true ? "healthy" : doctor.last_healthy === false ? "unhealthy" : "unknown");
+    fact(dl, "Last run", doctor.last_run_iso ?? "never");
+    fact(dl, "Last hourly", doctor.last_hourly_run_iso ?? "never");
+    fact(dl, "External failures", doctor.consecutive_external_failures ?? 0);
+    fact(dl, "Filed findings", doctor.filed_findings_count ?? 0);
+    fact(dl, "Pruned worktrees", doctor.pruned_worktrees_count ?? 0);
+    section.append(dl);
+
+    const findings = doctor.filed_findings ?? [];
+    if (findings.length) {
+        const list = el("ul", null, "status-list");
+        for (const f of findings) {
+            const li = el("li", null, "status-row");
+            li.append(el("span", f.reason_code ?? "harness_bug", "status-badge"));
+            li.append(el("span", f.title ?? "Finding", "status-meta"));
+            if (f.finding_id && typeof openTask === "function") {
+                li.append(btn(f.finding_id, () => openTask(f.finding_id), "status-task-link"));
+            }
+            li.append(el("span", `x${f.occurrences ?? 1} (dedup ${f.dedup_hits ?? 0})`, "status-dwell"));
+            list.append(li);
+        }
+        section.append(el("h4", "Filed Findings"), list);
+    }
+
+    const advisories = doctor.advisories ?? [];
+    if (advisories.length) {
+        const advList = el("ul", null, "status-list");
+        for (const a of advisories) {
+            const li = el("li", null, "status-row");
+            li.append(el("span", `${a.kind ?? "advisory"}: ${a.message ?? ""}`, "status-meta"));
+            advList.append(li);
+        }
+        section.append(el("h4", "Advisories"), advList);
     }
     return section;
 }

@@ -56,6 +56,10 @@ pub enum Request {
         #[serde(default = "default_fleet_max_recovery")]
         max_recovery_attempts: u32,
     },
+    DoctorStatus,
+    DoctorTick {
+        input: Box<crate::agent_doctor::DoctorDiagnosisInput>,
+    },
     Stop,
 }
 
@@ -101,6 +105,10 @@ enum RequestFields {
         #[serde(default = "default_fleet_max_recovery")]
         max_recovery_attempts: u32,
     },
+    DoctorStatus {},
+    DoctorTick {
+        input: Box<crate::agent_doctor::DoctorDiagnosisInput>,
+    },
     Stop {},
 }
 
@@ -134,6 +142,8 @@ impl From<RequestFields> for Request {
                 fallback_presets,
                 max_recovery_attempts,
             },
+            RequestFields::DoctorStatus {} => Self::DoctorStatus,
+            RequestFields::DoctorTick { input } => Self::DoctorTick { input },
             RequestFields::Stop {} => Self::Stop,
         }
     }
@@ -164,6 +174,7 @@ pub enum Reply {
     CiListener(crate::ci_listener::Status),
     Error { error: String },
     Fleet { fleet: serde_json::Value },
+    Doctor { doctor: serde_json::Value },
 }
 
 impl Reply {

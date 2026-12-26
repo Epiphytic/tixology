@@ -176,6 +176,8 @@ pub fn sanitize_telemetry_text(raw: &str, max_chars: usize) -> String {
         });
     let is_secret = lower.contains("-----begin ")
         || lower.contains("bearer ")
+        || lower.contains("tixology_lease_token")
+        || lower.contains("lease_token")
         || cleaned.contains("/Users/")
         || cleaned.contains("/home/")
         || has_token_prefix_with_min_len(&lower, "nsec1", 4)

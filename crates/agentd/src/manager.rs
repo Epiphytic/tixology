@@ -20,6 +20,52 @@ const SYSTEMD_REMOVAL: &str = ".tix-agentd.service-removal";
 const LAUNCH_AGENTS: &[&str] = &["Library", "LaunchAgents"];
 const LAUNCHD_LABEL: &str = "org.epiphytic.tix-agentd";
 const LAUNCHD_PLIST: &str = "org.epiphytic.tix-agentd.plist";
+const DOCTOR_LAUNCHD_LABEL: &str = "org.epiphytic.tix-agent-doctor";
+
+pub fn render_doctor_timer(
+    manager: Manager,
+    root: &Path,
+    executable: &Path,
+    interval_seconds: u64,
+) -> Result<String> {
+    if !(300..=86_400).contains(&interval_seconds) {
+        return Err("agent-doctor timer interval_seconds must be within 300..=86400".into());
+    }
+    let root = path_text(root)?;
+    let executable = path_text(executable)?;
+    Ok(match manager {
+        Manager::Systemd => {
+            let exe = systemd_arg(executable);
+            let root = systemd_arg(root);
+            format!(
+                "# tix-agent-doctor.service\n\
+                [Unit]\nDescription=Tix Agent Doctor health-check backstop\n\n\
+                [Service]\nType=oneshot\nExecStart={exe} --root {root} doctor-tick --trigger hourly\n\
+                NoNewPrivileges=true\nUMask=0077\nLimitNOFILE=128\n\n\
+                # tix-agent-doctor.timer\n\
+                [Unit]\nDescription=Hourly Tix Agent Doctor backstop timer\n\n\
+                [Timer]\nOnBootSec=5min\nOnUnitActiveSec={interval_seconds}s\nPersistent=true\n\n\
+                [Install]\nWantedBy=timers.target\n"
+            )
+        }
+        Manager::Launchd => {
+            let exe = xml(executable);
+            let root = xml(root);
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+                <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+                <plist version=\"1.0\"><dict>\n\
+                <key>Label</key><string>{DOCTOR_LAUNCHD_LABEL}</string>\n\
+                <key>ProgramArguments</key><array><string>{exe}</string><string>--root</string><string>{root}</string><string>doctor-tick</string><string>--trigger</string><string>hourly</string></array>\n\
+                <key>RunAtLoad</key><false/>\n\
+                <key>StartInterval</key><integer>{interval_seconds}</integer>\n\
+                <key>SoftResourceLimits</key><dict><key>NumberOfFiles</key><integer>128</integer></dict>\n\
+                <key>HardResourceLimits</key><dict><key>NumberOfFiles</key><integer>128</integer></dict>\n\
+                </dict></plist>\n"
+            )
+        }
+    })
+}
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
 pub enum Manager {

@@ -2206,7 +2206,9 @@ tx:history tx:includes tx:aaf05FleetOrchestratorChange .
 
 tx:aaf05FleetOrchestratorChange a tx:PullRequest ;
     tx:number 813 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:88b299383f1120f9758596314926422c7c0e49b2 ;
+    tx:mergedAt "2026-12-26T01:36:01Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/813> ;
     rdfs:label "feat(agentd): unify autonomous Fleet Orchestrator daemon, slot lifecycle controller, push/PR broker, and fleet telemetry (AAF-05)" ;
     tx:workItem "plan-e54a3b1e131fb615465bff6a6e8744b86e94a0ecdb74a8e9abdddb4396b776e0" ;
@@ -2250,3 +2252,43 @@ tx:unifyFleetOrchestratorWithSplitIssuerAndBroker a tx:Decision ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/push_pr_broker.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/src/review.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/domain/src/ticket_ci.rs> .
+
+tx:history tx:includes tx:aaf06AgentDoctorChange .
+
+tx:aaf06AgentDoctorChange a tx:Change ;
+    rdfs:label "feat(agentd): implement Agent Doctor health-check backstop and self-filing harness bug detector (AAF-06)" ;
+    tx:workItem "plan-bfe5fed1d5065bf93fb2d7d2a4e9428698e50aaa15b50ec4c5ae9ebf53536b68" ;
+    tx:phase "autonomous-agent-fleet-v2" ;
+    tx:follows tx:aaf05FleetOrchestratorChange ;
+    tx:affects tx:agentDoctorBackstop,
+        tx:autonomousAgentFleetArchitecture,
+        tx:centralConfigurationSchema,
+        tx:portableDashboardBrowserClient,
+        tx:cli,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #813 (AAF-05) to merged at 88b299383f1120f9758596314926422c7c0e49b2 (2026-12-26T01:36:01Z). Implement AAF-06 Agent Doctor on branch build/aaf-06-wave16-20261226013649 (awaiting PR number) with zero new workspace crates, zero Cargo.toml/Cargo.lock edits, and zero changes to hourly_watchdog.rs or docs/architecture/autonomous-agent-fleet-v2.md: canonical AAF-01 Section 3.7 grant-ceiling validation (non-delegable /task/ READ and diagnostic-branch-only SUGGEST, spec/history READ only) and pairwise BIP-340 signer separation in crates/identity; optional [listeners.agent_doctor] central config (enabled = false by default in .tixology/config.toml) and Draft 2020-12 schema parity enforcing read-only managed_permissions [observe, transcript, screen] and disjoint signer_ref in crates/config-core; pure deterministic read-first diagnosis, strict ExternalFailure vs HarnessBug classification, external-attribution priority, stable SHA-256 error_signature, live-lease and uncertain-write preservation, and clean-orphan worktree planning in crates/agent-supervisor/src/doctor.rs; classify_harness_probe_result in crates/plugin-harness/src/preflight.rs; read-only RCP-08 agent-journal/fleet-ledger/worktree collectors, safe idempotent orphan worktree pruning, private 0700/0600 AgentDoctorLedger, dedicated launchd/systemd hourly timer rendering, and read-only DoctorStatus plus spawn_blocking DoctorTick daemon IPC in crates/agentd; config resolution and supervision signal bridge in crates/pool-ops/src/agent_doctor.rs; tix pool doctor CLI subcommands including NIP-98 duplicates check and redacted mode=suggest self-filing in crates/cli; allowlisted secret-scrubbed project_doctor_status WASM export and textContent-only renderDoctorStatus in crates/dashboard-web; and live-server boundary QA in qa/tests/agent_doctor_boundary.rs. This entry also covers its own ontology maintenance edits reconciling PR #813 and recording AAF-06." ;
+    tx:verification "Verified on branch build/aaf-06-wave16-20261226013649 (base 88b299383f1120f9758596314926422c7c0e49b2): identity all tests pass (12 unit incl. agent_doctor grants/signer separation + all integration tests); config-core --features native pass (4 unit, 22 config_validation, 5 parity); agent-supervisor pass (4 unit, 5 doctor, 2 bounds, 4 liveness, 3 supervision); plugin-harness pass (2 unit incl. doctor_tests, 5 codex_release_lifecycle, 6 conformance, 4 e2e_fake_cli outside sandbox); agentd pass (28/4-ignored unit, 6 agent_doctor incl. live paused/running daemon IPC, all other test binaries); pool-ops pass (2 agent_doctor, 1 fleet_orchestrator, 4 pool_ops, 11 pool_ops_pcr03 outside sandbox); cli --test agent_doctor_cli 2/2 and --lib pool_cmd::tests 1/1 pass outside sandbox; dashboard-web --features status 7/7 and node --test qa/dashboard-web/status.test.mjs 6/6 pass; qa --test agent_doctor_boundary 1/1 on disposable native SQLite server outside sandbox; qa --test autonomous_agent_fleet_architecture 2/2; qa --test repository_ontology 8 pass / 1 ignored; workflow-lean verify-ontology-drift --require-plugin-skills --require-enabled-registered pass (10 theorems, 617 capabilities, 53 tracked, 13 plugins, 10 hook events, 4 harness mappings, 11 agent-turn skills, 8 code links); cargo fmt --check clean across all 9 modified crates; cargo clippy --all-targets -- -D warnings clean across identity, config-core, agent-supervisor, plugin-harness, pool-ops, agentd, cli, and qa; wasm32-unknown-unknown checks/clippy clean on config-core and dashboard-web (status, platform). Empty diffs on Cargo.toml, Cargo.lock, docs/architecture/autonomous-agent-fleet-v2.md, and crates/pool-ops/src/hourly_watchdog.rs. Not run: Linux builds, local workerd host run, and live GitHub/keychain checks." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/identity/src/lib.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/model.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/validate.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/src/doctor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/src/preflight.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/agent_doctor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/manager.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/src/agent_doctor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/pool_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/dashboard-web/src/status.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_doctor_boundary.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/repository-ontologies.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/repository-ontologies.ttl> .
+
+tx:enforceReadFirstAgentDoctorAndStrictBugClassification a tx:Decision ;
+    rdfs:label "Enforce read-first Agent Doctor backstop, strict external-vs-harness classification, and SUGGEST-only self-filing" ;
+    tx:recordedIn tx:aaf06AgentDoctorChange ;
+    tx:affects tx:agentDoctorBackstop,
+        tx:autonomousAgentFleetArchitecture ;
+    rdfs:comment "Keep Agent Doctor off the healthy delivery path using dedicated launchd/systemd hourly timers (distinct from hourly_watchdog.rs) and deterministic stuck-state triggers. Enforce strictly non-delegable READ plus diagnostic-branch-only SUGGEST authority so Agent Doctor never claims, approves, comments, revokes live leases, or mutates dirty/unpushed worktrees. Suppress false harness-bug proposals whenever external dependency failures or human holds explain the stall, and deduplicate redacted proposals locally via cooldown and remotely via POST /tasks/duplicates before calling POST /tasks/add with mode == suggest." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/blob/main/crates/agent-supervisor/src/doctor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/agent_doctor.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/pool_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_doctor_boundary.rs> .

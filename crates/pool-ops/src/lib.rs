@@ -5,6 +5,7 @@
 //! supervision and observer reconciliation, frozen-inventory workflow
 //! reconciliation with a private SQLite ledger, and custody install preflight.
 
+pub mod agent_doctor;
 pub mod builder_roster;
 pub mod custody_setup;
 pub mod error;

@@ -63,6 +63,20 @@ enum Command {
         #[arg(long, default_value_t = 3)]
         max_recovery_attempts: u32,
     },
+    /// Print sanitized Agent Doctor status and active findings.
+    DoctorStatus,
+    /// Run one read-first Agent Doctor diagnostic tick (optional JSON input on stdin).
+    DoctorTick {
+        #[arg(long, default_value = "hourly", value_parser = ["hourly", "stuck"])]
+        trigger: String,
+    },
+    /// Render a dedicated launchd or systemd hourly timer unit for Agent Doctor without touching crontab.
+    RenderDoctorTimer {
+        #[arg(long)]
+        manager: Manager,
+        #[arg(long, default_value_t = 3600)]
+        interval_seconds: u64,
+    },
     /// Stop an unmanaged foreground listener. Use service-stop for a managed listener.
     Stop,
     /// Print a service definition without changing OS manager state.
@@ -140,6 +154,47 @@ fn execute(cli: Cli) -> Result<()> {
             fallback_presets,
             max_recovery_attempts,
         },
+        Command::DoctorStatus => Request::DoctorStatus,
+        Command::DoctorTick { trigger } => {
+            let mut input = if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                crate::agent_doctor::DoctorDiagnosisInput::default()
+            } else {
+                let mut buf = Vec::new();
+                std::io::stdin()
+                    .lock()
+                    .take((protocol::MAX_SIGNED_INPUT + 1) as u64)
+                    .read_to_end(&mut buf)?;
+                if buf.len() > protocol::MAX_SIGNED_INPUT {
+                    return Err("doctor input exceeds size limit".into());
+                }
+                if buf.iter().all(|b| b.is_ascii_whitespace()) {
+                    crate::agent_doctor::DoctorDiagnosisInput::default()
+                } else {
+                    serde_json::from_slice(&buf)?
+                }
+            };
+            if trigger == "hourly" {
+                input.hourly_due = true;
+            }
+            Request::DoctorTick {
+                input: Box::new(input),
+            }
+        }
+        Command::RenderDoctorTimer {
+            manager,
+            interval_seconds,
+        } => {
+            print!(
+                "{}",
+                manager::render_doctor_timer(
+                    manager,
+                    root.path(),
+                    &manager::checked_executable()?,
+                    interval_seconds,
+                )?
+            );
+            return Ok(());
+        }
         Command::Reload => Request::Reload,
         Command::Stop => Request::Stop,
     };

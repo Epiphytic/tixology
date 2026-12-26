@@ -33,11 +33,13 @@ pub use opencode::{
     OpenCodeTransport, RedactedSecret,
 };
 pub use preflight::{
-    AGY_ORCHESTRATOR_MODEL, codex_invocation, codex_manual_probe_command, codex_probe_command,
-    parse_agy_stream_proposal, run_agy_orchestrator_turn, run_agy_readiness_probe,
-    run_claude_native_turn, run_codex_stdio_rpc, validate_agy_readiness_model,
-    validate_claude_opus_model, validate_opencode_server_url, verify_agy_installed_hooks,
-    verify_agy_readiness_probe, verify_claude_auth_status, verify_codex_worker_hooks_response,
+    AGY_ORCHESTRATOR_MODEL, HarnessDoctorClass, HarnessDoctorDiagnostic,
+    classify_harness_probe_result, codex_invocation, codex_manual_probe_command,
+    codex_probe_command, parse_agy_stream_proposal, run_agy_orchestrator_turn,
+    run_agy_readiness_probe, run_claude_native_turn, run_codex_stdio_rpc,
+    validate_agy_readiness_model, validate_claude_opus_model, validate_opencode_server_url,
+    verify_agy_installed_hooks, verify_agy_readiness_probe, verify_claude_auth_status,
+    verify_codex_worker_hooks_response,
 };
 pub use process::{
     FakeProcessRunner, MAX_PROCESS_OUTPUT_BYTES, ProcessOutput, ProcessRunner, ProcessSpec,

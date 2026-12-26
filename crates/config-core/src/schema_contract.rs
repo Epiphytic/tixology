@@ -9,9 +9,9 @@
 use crate::{
     SUPPORTED_SCHEMA_VERSION,
     validate::{
-        VALID_HARNESSES, VALID_LOCAL_PROVIDERS, VALID_MERGE_STRATEGIES, VALID_ORCHESTRATORS,
-        VALID_PLACEMENTS, VALID_RELEASE_MODES, VALID_RELEASE_NETWORK_ISOLATION_MODES,
-        VALID_REVIEW_MODES,
+        VALID_DOCTOR_MANAGED_PERMISSIONS, VALID_HARNESSES, VALID_LOCAL_PROVIDERS,
+        VALID_MERGE_STRATEGIES, VALID_ORCHESTRATORS, VALID_PLACEMENTS, VALID_RELEASE_MODES,
+        VALID_RELEASE_NETWORK_ISOLATION_MODES, VALID_REVIEW_MODES,
     },
 };
 
@@ -229,6 +229,7 @@ pub const CENTRAL_CONFIG_OBJECTS: &[SchemaObjectContract] = &[
             "detached_integrator",
             "release_agent",
             "fleet_orchestrator",
+            "agent_doctor",
         ],
         required: &["ci", "review"],
     },
@@ -337,6 +338,24 @@ pub const CENTRAL_CONFIG_OBJECTS: &[SchemaObjectContract] = &[
         required: &["enabled", "placement", "signer_ref"],
     },
     SchemaObjectContract {
+        path: "listeners.agent_doctor",
+        properties: &[
+            "enabled",
+            "placement",
+            "signer_ref",
+            "interval_seconds",
+            "stuck_dwell_sla_seconds",
+            "max_recovery_attempts",
+            "investigation_parent_id",
+            "investigation_branch",
+            "auto_file_harness_bugs",
+            "safe_worktree_prune",
+            "dedup_cooldown_seconds",
+            "managed_permissions",
+        ],
+        required: &["enabled", "placement", "signer_ref"],
+    },
+    SchemaObjectContract {
         path: "plugins",
         properties: &["enabled", "settings"],
         required: &["enabled"],
@@ -423,6 +442,10 @@ pub const CENTRAL_CONFIG_ENUMS: &[SchemaEnumContract] = &[
     SchemaEnumContract {
         name: "listeners.release_agent.release_mode",
         values: VALID_RELEASE_MODES,
+    },
+    SchemaEnumContract {
+        name: "listeners.agent_doctor.managed_permissions[]",
+        values: VALID_DOCTOR_MANAGED_PERMISSIONS,
     },
 ];
 
@@ -594,6 +617,19 @@ pub const CENTRAL_CONFIG_TYPES: &[SchemaTypeContract] = &[
         "listeners.fleet_orchestrator.release_notes_delegated_ci_approval",
         "boolean",
     ),
+    SchemaTypeContract::typed("listeners.agent_doctor", "object"),
+    SchemaTypeContract::typed("listeners.agent_doctor.enabled", "boolean"),
+    SchemaTypeContract::typed("listeners.agent_doctor.placement", "string"),
+    SchemaTypeContract::typed("listeners.agent_doctor.signer_ref", "string"),
+    SchemaTypeContract::int_range("listeners.agent_doctor.interval_seconds", 300, 86_400),
+    SchemaTypeContract::int_range("listeners.agent_doctor.stuck_dwell_sla_seconds", 60, 86_400),
+    SchemaTypeContract::int_range("listeners.agent_doctor.max_recovery_attempts", 1, 16),
+    SchemaTypeContract::typed("listeners.agent_doctor.investigation_parent_id", "string"),
+    SchemaTypeContract::typed("listeners.agent_doctor.investigation_branch", "string"),
+    SchemaTypeContract::typed("listeners.agent_doctor.auto_file_harness_bugs", "boolean"),
+    SchemaTypeContract::typed("listeners.agent_doctor.safe_worktree_prune", "boolean"),
+    SchemaTypeContract::int_range("listeners.agent_doctor.dedup_cooldown_seconds", 60, 604_800),
+    SchemaTypeContract::typed("listeners.agent_doctor.managed_permissions", "array"),
     SchemaTypeContract::typed("plugins", "object"),
     SchemaTypeContract::typed("plugins.enabled", "array"),
     SchemaTypeContract::typed("plugins.settings", "object"),
@@ -625,14 +661,15 @@ mod tests {
 
     use super::*;
     use crate::model::{
-        AgentProfile, AgentsConfig, CentralConfig, CiListenerConfig, CloudflareCloudConfig,
-        CloudflareProfileOverride, CloudsConfig, DetachedIntegratorListenerConfig,
-        DevcontainerProfileOverride, DevcontainerSandboxConfig, FleetOrchestratorListenerConfig,
-        GcpCloudConfig, GcpProfileOverride, KubernetesProfileOverride, KubernetesSandboxConfig,
-        ListenersConfig, LocalVmProfileOverride, LocalVmSandboxConfig, ModelArgPreset,
-        PlacementConfig, PluginsConfig, PoolConfig, ReleaseAgentListenerConfig,
-        ReviewFixListenerConfig, ReviewListenerConfig, SandboxesConfig, SearchConfig,
-        SearchImproverConfig, SearchTelemetryConfig,
+        AgentDoctorListenerConfig, AgentProfile, AgentsConfig, CentralConfig, CiListenerConfig,
+        CloudflareCloudConfig, CloudflareProfileOverride, CloudsConfig,
+        DetachedIntegratorListenerConfig, DevcontainerProfileOverride, DevcontainerSandboxConfig,
+        FleetOrchestratorListenerConfig, GcpCloudConfig, GcpProfileOverride,
+        KubernetesProfileOverride, KubernetesSandboxConfig, ListenersConfig,
+        LocalVmProfileOverride, LocalVmSandboxConfig, ModelArgPreset, PlacementConfig,
+        PluginsConfig, PoolConfig, ReleaseAgentListenerConfig, ReviewFixListenerConfig,
+        ReviewListenerConfig, SandboxesConfig, SearchConfig, SearchImproverConfig,
+        SearchTelemetryConfig,
     };
 
     fn populated_central_config() -> CentralConfig {
@@ -802,6 +839,10 @@ mod tests {
                     broker_bind: Some("http://127.0.0.1:9911".into()),
                     github_repository: Some("epiphytic/tixology".into()),
                     ..FleetOrchestratorListenerConfig::default()
+                }),
+                agent_doctor: Some(AgentDoctorListenerConfig {
+                    investigation_parent_id: Some("investigations-root".into()),
+                    ..AgentDoctorListenerConfig::default()
                 }),
             },
             plugins: PluginsConfig::default(),

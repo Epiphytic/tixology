@@ -55,6 +55,7 @@ const STATUS_OPS = {
     project_phase_detail: (m, i) => m.project_phase_detail(i.raw_json ?? ""),
     parse_deep_link: (m, i) => m.parse_deep_link(i.fragment ?? ""),
     project_fleet_status: (m, i) => m.project_fleet_status(i.raw_json ?? ""),
+    project_doctor_status: (m, i) => m.project_doctor_status(i.raw_json ?? ""),
 };
 
 const MISSING = { state: "missing", existing: false,

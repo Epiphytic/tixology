@@ -1278,3 +1278,137 @@ pub fn run_agy_orchestrator_turn(
     }
     parse_agy_stream_proposal(&out.stdout)
 }
+
+/// Deterministic failure classification for coding harness probes consumed by
+/// Agent Doctor (`AAF-06`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HarnessDoctorClass {
+    Healthy,
+    ExternalDependency,
+    HarnessBug,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HarnessDoctorDiagnostic {
+    pub harness: crate::HarnessKind,
+    pub class: HarnessDoctorClass,
+    pub probe_code: String,
+    pub message: String,
+}
+
+fn redact_probe_detail(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let lower = cleaned.to_ascii_lowercase();
+    let secret = lower.contains("-----begin ")
+        || lower.contains("bearer ")
+        || lower.contains("tixology_lease_token")
+        || lower.contains("lease_token")
+        || lower.contains("nsec1")
+        || lower.contains("sk-")
+        || lower.contains("ghp_")
+        || lower.contains("gho_")
+        || lower.contains("ghs_")
+        || lower.contains("github_pat_")
+        || cleaned.contains("AKIA")
+        || cleaned.contains("ASIA")
+        || cleaned.contains("/Users/")
+        || cleaned.contains("/home/");
+    if secret {
+        "[REDACTED]".into()
+    } else {
+        cleaned.chars().take(256).collect()
+    }
+}
+
+/// Classify a harness readiness probe result into `Healthy`,
+/// `ExternalDependency` (auth/quota/429/5xx/network/keychain), or `HarnessBug`
+/// (hook/schema/banner/model-mismatch/protocol error) with secret redaction.
+pub fn classify_harness_probe_result(
+    harness: crate::HarnessKind,
+    probe_code: &str,
+    http_status: Option<u16>,
+    detail: &str,
+) -> HarnessDoctorDiagnostic {
+    let code_lower = probe_code.trim().to_ascii_lowercase();
+    let detail_lower = detail.trim().to_ascii_lowercase();
+    let class = if matches!(code_lower.as_str(), "ok" | "healthy" | "ready")
+        && http_status.is_none_or(|s| (200..300).contains(&s))
+    {
+        HarnessDoctorClass::Healthy
+    } else if http_status.is_some_and(|s| s == 429 || s >= 500)
+        || code_lower.contains("rate_limit")
+        || code_lower.contains("quota")
+        || code_lower.contains("auth")
+        || code_lower.contains("login")
+        || code_lower.contains("keychain")
+        || code_lower.contains("network")
+        || code_lower.contains("timeout")
+        || code_lower.contains("unavailable")
+        || code_lower.contains("missing_secret")
+        || detail_lower.contains("rate limit")
+        || detail_lower.contains("quota exceeded")
+        || detail_lower.contains("not logged in")
+        || detail_lower.contains("keychain locked")
+    {
+        HarnessDoctorClass::ExternalDependency
+    } else {
+        HarnessDoctorClass::HarnessBug
+    };
+    HarnessDoctorDiagnostic {
+        harness,
+        class,
+        probe_code: probe_code.chars().take(64).collect(),
+        message: redact_probe_detail(detail),
+    }
+}
+
+#[cfg(test)]
+mod doctor_tests {
+    use super::*;
+    use crate::HarnessKind;
+
+    #[test]
+    fn classifies_harness_probe_results_and_redacts_secrets() {
+        let ok = classify_harness_probe_result(HarnessKind::Claude, "ok", Some(200), "ready");
+        assert_eq!(ok.class, HarnessDoctorClass::Healthy);
+
+        let quota = classify_harness_probe_result(
+            HarnessKind::Codex,
+            "api_error",
+            Some(429),
+            "rate limit sk-proj-1234567890abcdef",
+        );
+        assert_eq!(quota.class, HarnessDoctorClass::ExternalDependency);
+        assert_eq!(quota.message, "[REDACTED]");
+
+        let auth = classify_harness_probe_result(
+            HarnessKind::Claude,
+            "claude_auth_expired",
+            None,
+            "not logged in",
+        );
+        assert_eq!(auth.class, HarnessDoctorClass::ExternalDependency);
+
+        let bug = classify_harness_probe_result(
+            HarnessKind::Agy,
+            "version_banner_mismatch",
+            None,
+            "unexpected banner output at /Users/alice/bin/agy",
+        );
+        assert_eq!(bug.class, HarnessDoctorClass::HarnessBug);
+        assert_eq!(bug.message, "[REDACTED]");
+
+        let hook_bug = classify_harness_probe_result(
+            HarnessKind::Codex,
+            "hook_protocol_error",
+            None,
+            "Stop hook returned invalid JSON",
+        );
+        assert_eq!(hook_bug.class, HarnessDoctorClass::HarnessBug);
+        assert_eq!(hook_bug.message, "Stop hook returned invalid JSON");
+    }
+}

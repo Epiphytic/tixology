@@ -323,7 +323,29 @@ pub async fn run(root: &Root) -> Result<()> {
                     let _ = command.respond.send(reply);
                     continue;
                 }
-                let read_only = matches!(&command.request, Request::Status | Request::RecoveryStatus | Request::LifecycleStatus { .. } | Request::CiListener { operation: crate::ci_listener::Operation::Status {}, .. } | Request::FleetStatus);
+                if matches!(&command.request, Request::DoctorStatus) {
+                    let doctor_dir = root.path().join("doctor");
+                    let reply = tokio::task::spawn_blocking(move || -> Result<Reply> {
+                        let now = crate::lifecycle::now()? / 1000;
+                        let ledger = crate::agent_doctor::AgentDoctorLedger::open(&doctor_dir)?;
+                        Ok(Reply::Doctor {
+                            doctor: ledger.sanitized_status(now),
+                        })
+                    })
+                    .await;
+                    let response = match reply {
+                        Ok(Ok(r)) => r,
+                        Ok(Err(e)) => Reply::Error {
+                            error: e.to_string(),
+                        },
+                        Err(e) => Reply::Error {
+                            error: format!("doctor status task failed: {e}"),
+                        },
+                    };
+                    let _ = command.respond.send(response);
+                    continue;
+                }
+                let read_only = matches!(&command.request, Request::Status | Request::RecoveryStatus | Request::LifecycleStatus { .. } | Request::CiListener { operation: crate::ci_listener::Operation::Status {}, .. } | Request::FleetStatus | Request::DoctorStatus);
                 let needs_activation = !paused && supervisor.is_none() && !matches!(&command.request, Request::RecoveryStatus);
                 let _gate = if !read_only || needs_activation {
                     match recovery_guard::write_gate(root) {
@@ -535,6 +557,40 @@ pub async fn run(root: &Root) -> Result<()> {
                             }),
                             Err(e) => Ok(Reply::Error {
                                 error: format!("fleet reconcile task failed: {e}"),
+                            }),
+                        }
+                    }
+                    Request::DoctorStatus => unreachable!("doctor status handled before activation"),
+                    Request::DoctorTick { input } => {
+                        let doctor_dir = root.path().join("doctor");
+                        let reply = tokio::task::spawn_blocking(move || -> Result<Reply> {
+                            let now = crate::lifecycle::now()? / 1000;
+                            let mut ledger =
+                                crate::agent_doctor::AgentDoctorLedger::open(&doctor_dir)?;
+                            let mut req = *input;
+                            if req.observed_at == 0 {
+                                req.observed_at = now;
+                            }
+                            req.consecutive_external_failures =
+                                ledger.consecutive_external_failures();
+                            let report = crate::agent_doctor::diagnose_doctor_input(&req);
+                            ledger.record_diagnosis(&report, now)?;
+                            let status = ledger.sanitized_status(now);
+                            Ok(Reply::Doctor {
+                                doctor: serde_json::json!({
+                                    "report": report,
+                                    "status": status,
+                                }),
+                            })
+                        })
+                        .await;
+                        match reply {
+                            Ok(Ok(r)) => Ok(r),
+                            Ok(Err(e)) => Ok(Reply::Error {
+                                error: e.to_string(),
+                            }),
+                            Err(e) => Ok(Reply::Error {
+                                error: format!("doctor tick task failed: {e}"),
                             }),
                         }
                     }
