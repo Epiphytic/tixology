@@ -54,18 +54,16 @@ fn push_redacted_marker(out: &mut String) {
 }
 
 /// Match a URL with embedded userinfo credentials: `scheme://user:pass@host`.
-/// Scans the full authority/token up to whitespace/quote/closing delimiter and
-/// uses the **last** `@` so passwords containing `/` or `@` are completely
-/// redacted (V2-B1).
+/// Scans the full authority/token up to whitespace/quote/angle-bracket and
+/// uses the **last** `@` so passwords containing `/`, `@`, `,`, `;`, or `)`
+/// are completely redacted (V2-B1, V3-S1).
 fn match_url_userinfo(bytes: &[u8], after_scheme: usize) -> Option<usize> {
     let mut i = after_scheme;
     let mut last_at = None;
     let mut saw_colon_before_at = false;
     while i < bytes.len() {
         let b = bytes[i];
-        if b.is_ascii_whitespace()
-            || matches!(b, b'"' | b'\'' | b'`' | b')' | b']' | b'>' | b',' | b';')
-        {
+        if b.is_ascii_whitespace() || matches!(b, b'"' | b'\'' | b'`' | b']' | b'>') {
             break;
         }
         if b == b'@' {
@@ -250,13 +248,22 @@ fn match_token_prefix(bytes: &[u8], pos: usize) -> Option<usize> {
         }
     }
 
-    // Case-sensitive Google / AWS prefixes.
+    // Case-sensitive Google / AWS / SendGrid prefixes.
     if rest.starts_with(b"AIza") {
         let mut i = pos + 4;
         while i < bytes.len() && is_ident_byte(bytes[i]) {
             i += 1;
         }
         if i - (pos + 4) >= 16 {
+            return Some(i - pos);
+        }
+    }
+    if rest.starts_with(b"SG.") {
+        let mut i = pos + 3;
+        while i < bytes.len() && (is_ident_byte(bytes[i]) || bytes[i] == b'.') {
+            i += 1;
+        }
+        if i - (pos + 3) >= 12 {
             return Some(i - pos);
         }
     }
@@ -274,7 +281,10 @@ fn match_token_prefix(bytes: &[u8], pos: usize) -> Option<usize> {
         }
     }
 
-    // Case-insensitive distinctive token prefixes (no left boundary required).
+    // Case-insensitive distinctive token prefixes.
+    // Note (V3-B4): `sk-` requires a non-ASCII-letter preceding byte so ordinary
+    // identifiers like `task-fix-login-flow`, `subtask-...`, and `risk-assessment-...`
+    // are preserved verbatim while `job-sk-ant-...` and `sk-proj-...` are redacted.
     for (prefix, min_tail) in [
         (&b"github_pat_"[..], 4usize),
         (&b"ghp_"[..], 4usize),
@@ -283,19 +293,27 @@ fn match_token_prefix(bytes: &[u8], pos: usize) -> Option<usize> {
         (&b"ghs_"[..], 4usize),
         (&b"ghr_"[..], 4usize),
         (&b"glpat-"[..], 4usize),
+        (&b"glsa_"[..], 4usize),
+        (&b"hf_"[..], 6usize),
+        (&b"whsec_"[..], 6usize),
         (&b"xoxb-"[..], 4usize),
         (&b"xoxp-"[..], 4usize),
         (&b"xoxa-"[..], 4usize),
         (&b"xoxs-"[..], 4usize),
+        (&b"xoxe-"[..], 4usize),
         (&b"xapp-"[..], 4usize),
         (&b"npm_"[..], 6usize),
         (&b"sk_live_"[..], 4usize),
         (&b"sk_test_"[..], 4usize),
         (&b"rk_live_"[..], 4usize),
+        (&b"ncryptsec1"[..], 4usize),
         (&b"nsec1"[..], 4usize),
         (&b"sk-ant-"[..], 4usize),
         (&b"sk-"[..], 12usize),
     ] {
+        if prefix == b"sk-" && pos > 0 && bytes[pos - 1].is_ascii_alphabetic() {
+            continue;
+        }
         if starts_with_ignore_ascii_case(rest, prefix) {
             let mut i = pos + prefix.len();
             while i < bytes.len() && is_ident_byte(bytes[i]) {
@@ -313,14 +331,25 @@ const SENSITIVE_KEY_SUFFIXES: &[&[u8]] = &[
     b"tixology_lease_token",
     b"aws_secret_access_key",
     b"anthropic_api_key",
+    b"ssh_passphrase",
+    b"signing_key",
     b"client_secret",
+    b"clientsecret",
     b"access_token",
+    b"accesstoken",
     b"refresh_token",
+    b"refreshtoken",
     b"private_key",
+    b"privatekey",
     b"lease_token",
+    b"credentials",
     b"access_key",
     b"api_key",
+    b"api-key",
     b"apikey",
+    b"dbpassword",
+    b"pgpassword",
+    b"passphrase",
     b"password",
     b"passwd",
     b"pwd",
@@ -366,19 +395,24 @@ impl TrimAsciiBy for [u8] {
 }
 
 /// Match sensitive key/value pairs in query strings, env vars, JSON objects,
-/// whitespace-spaced `password = x`, and CLI flags `--token x` (V2-B1).
+/// **escaped JSON** (`\"password\": \"...\"`), whitespace-spaced `password = x`,
+/// and CLI flags (`--token x`, `--api-key x`) (V2-B1, V3-S1).
 fn match_sensitive_kv(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
     if pos > 0 && is_ident_byte(bytes[pos - 1]) {
         return None;
     }
     let mut i = pos;
-    let quoted_key = if i < bytes.len() && matches!(bytes[i], b'"' | b'\'') {
-        let q = bytes[i];
-        i += 1;
-        Some(q)
-    } else {
-        None
-    };
+    let (quoted_key, escaped_quote) =
+        if i + 1 < bytes.len() && bytes[i] == b'\\' && bytes[i + 1] == b'"' {
+            i += 2;
+            (Some(b'"'), true)
+        } else if i < bytes.len() && matches!(bytes[i], b'"' | b'\'') {
+            let q = bytes[i];
+            i += 1;
+            (Some(q), false)
+        } else {
+            (None, false)
+        };
     let key_start = i;
     while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'-')) {
         i += 1;
@@ -392,10 +426,17 @@ fn match_sensitive_kv(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
         return None;
     }
     if let Some(q) = quoted_key {
-        if i >= bytes.len() || bytes[i] != q {
-            return None;
+        if escaped_quote {
+            if i + 1 >= bytes.len() || bytes[i] != b'\\' || bytes[i + 1] != b'"' {
+                return None;
+            }
+            i += 2;
+        } else {
+            if i >= bytes.len() || bytes[i] != q {
+                return None;
+            }
+            i += 1;
         }
-        i += 1;
     }
     let is_cli_flag = key_bytes.starts_with(b"--");
     while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
@@ -422,7 +463,17 @@ fn match_sensitive_kv(bytes: &[u8], pos: usize) -> Option<(usize, usize)> {
     if bytes[val_start..].starts_with(REDACTED.as_bytes()) {
         return None;
     }
-    let val_end = if matches!(bytes[i], b'"' | b'\'') {
+    let val_end = if i + 1 < bytes.len() && bytes[i] == b'\\' && bytes[i + 1] == b'"' {
+        i += 2;
+        while i < bytes.len() {
+            if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1] == b'"' {
+                i += 2;
+                break;
+            }
+            i += 1;
+        }
+        i
+    } else if matches!(bytes[i], b'"' | b'\'') {
         let quote = bytes[i];
         i += 1;
         while i < bytes.len() && bytes[i] != quote {
@@ -495,7 +546,7 @@ fn match_private_path(bytes: &[u8], pos: usize) -> Option<usize> {
         || bytes[pos - 1].is_ascii_whitespace()
         || matches!(
             bytes[pos - 1],
-            b'"' | b'\'' | b'`' | b'(' | b'[' | b'=' | b':' | b',' | b';' | b'<'
+            b'"' | b'\'' | b'`' | b'(' | b'[' | b'{' | b'@' | b'=' | b':' | b',' | b';' | b'<'
         )
         || (pos >= 2
             && bytes[pos - 2] == b'-'
@@ -592,13 +643,19 @@ fn match_email(bytes: &[u8], pos: usize) -> Option<usize> {
     }
 }
 
-/// Match bare standalone 64-char hex secret (skips Tix entity/proposal IDs
-/// such as `plan-<64hex>`, `bug-<64hex>`, `proposal-<64hex>` while still
-/// redacting standalone 64-hex private keys and `0x<64hex>`).
+/// Match bare standalone 64-char hex secret. Only known Tix entity prefixes
+/// (`plan-`, `bug-`, `finding-`) are exempted — NOT arbitrary `-`/`_` prefixes
+/// like `key-<64hex>` or `nsec_<64hex>` (V3-S1).
 fn match_bare_64_hex(bytes: &[u8], pos: usize) -> Option<usize> {
-    if pos > 0 && (bytes[pos - 1].is_ascii_alphanumeric() || matches!(bytes[pos - 1], b'-' | b'_'))
-    {
+    if pos > 0 && bytes[pos - 1].is_ascii_alphanumeric() {
         return None;
+    }
+    if pos > 0 && bytes[pos - 1] == b'-' {
+        let before = &bytes[..pos];
+        if before.ends_with(b"plan-") || before.ends_with(b"bug-") || before.ends_with(b"finding-")
+        {
+            return None;
+        }
     }
     if pos + 64 > bytes.len() {
         return None;
@@ -762,7 +819,9 @@ pub enum TriggerKind {
 #[serde(rename_all = "snake_case")]
 pub enum ExternalFailureReason {
     AiProviderAuthOrQuota,
+    #[serde(rename = "github_auth_failed")]
     GitHubAuthFailed,
+    #[serde(rename = "github_outage")]
     GitHubOutage,
     CloudflareOutage,
     OriginNetworkOutage,
@@ -1193,35 +1252,56 @@ fn is_iso_timestamp_like(token: &str) -> bool {
         && matches!(bytes[10], b't' | b'T')
 }
 
-fn is_duration_ms(token: &str) -> bool {
+fn is_duration_token(token: &str) -> bool {
     let trimmed = token.trim_matches(|c: char| matches!(c, ',' | ';' | ')' | '('));
     if let Some(num) = trimmed.strip_suffix("ms") {
-        !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit())
-    } else {
-        false
+        return !num.is_empty() && num.bytes().all(|b| b.is_ascii_digit());
     }
+    if let Some(num) = trimmed.strip_suffix('s') {
+        let parts: Vec<&str> = num.split('.').collect();
+        return matches!(parts.len(), 1 | 2)
+            && parts
+                .iter()
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    }
+    false
 }
 
 fn is_ratio_counter(token: &str) -> bool {
-    if let Some((a, b)) = token.split_once('/') {
+    token.split_once('/').is_some_and(|(a, b)| {
         !a.is_empty()
             && !b.is_empty()
             && a.bytes().all(|c| c.is_ascii_digit())
             && b.bytes().all(|c| c.is_ascii_digit())
+    })
+}
+
+fn is_paren_ratio(token: &str) -> bool {
+    if let Some(inner) = token.strip_prefix('(').and_then(|s| s.strip_suffix(')')) {
+        is_ratio_counter(inner)
     } else {
         false
     }
 }
 
+fn is_temp_path(token: &str) -> bool {
+    token.starts_with("/tmp/") || token.starts_with("/var/folders/")
+}
+
 /// Normalize volatile runtime values over the **entire** redacted string
-/// (no 32-word cap!) while preserving `HTTP \d{3}` status codes and redacted
-/// context so distinct bugs never collide and retries never drift (V2-S3).
+/// (no 32-word cap!) while preserving `HTTP \d{3}`, `HTTP/1.1 \d{3}`,
+/// `status \d{3}`, `exit code \d+`, and `line \d+` (V2-S3, V3-S5).
 pub fn normalize_symptom_for_signature(raw: &str) -> String {
     let scrubbed = redact_text(raw, 2048).to_ascii_lowercase();
     let mut tokens: Vec<String> = Vec::new();
     let mut prev_kw: Option<&str> = None;
+    let mut prev_prev_kw: Option<&str> = None;
     for word in scrubbed.split_whitespace() {
         let stripped = word.trim_matches(|c: char| matches!(c, ',' | ';'));
+        let unbracketed = stripped
+            .strip_prefix('[')
+            .and_then(|s| s.strip_suffix(']'))
+            .unwrap_or(stripped);
         if stripped.starts_with("pid=")
             || stripped.starts_with("ts=")
             || stripped.starts_with("at=")
@@ -1229,13 +1309,15 @@ pub fn normalize_symptom_for_signature(raw: &str) -> String {
             || stripped.starts_with("generation=")
             || stripped.starts_with("run=")
         {
+            prev_prev_kw = prev_kw;
             prev_kw = None;
             continue;
         }
         if let Some((k, _v)) = stripped.split_once('=') {
             match k {
-                "retry" | "attempt" | "retries" | "attempts" => {
+                "retry" | "attempt" | "retries" | "attempts" | "port" => {
                     tokens.push(format!("{k}=<num>"));
+                    prev_prev_kw = prev_kw;
                     prev_kw = None;
                     continue;
                 }
@@ -1245,18 +1327,24 @@ pub fn normalize_symptom_for_signature(raw: &str) -> String {
                     } else {
                         "<kv>".to_owned()
                     });
+                    prev_prev_kw = prev_kw;
                     prev_kw = None;
                     continue;
                 }
                 _ => {}
             }
         }
-        // Preserve HTTP status codes verbatim (`http 404` vs `http 500`).
-        if prev_kw == Some("http")
-            && stripped.len() == 3
-            && stripped.bytes().all(|b| b.is_ascii_digit())
-        {
+        // Preserve HTTP codes, `HTTP/1.1 404`, `status 404`, `exit code 137`, `line 99`.
+        let preserve_num = stripped.bytes().all(|b| b.is_ascii_digit())
+            && !stripped.is_empty()
+            && ((prev_kw == Some("http") && stripped.len() == 3)
+                || (prev_kw.is_some_and(|k| k.starts_with("http/")) && stripped.len() == 3)
+                || (prev_kw == Some("status") && stripped.len() == 3)
+                || (prev_kw == Some("line"))
+                || (prev_prev_kw == Some("exit") && prev_kw == Some("code")));
+        if preserve_num {
             tokens.push(stripped.to_owned());
+            prev_prev_kw = prev_kw;
             prev_kw = None;
             continue;
         }
@@ -1272,6 +1360,7 @@ pub fn normalize_symptom_for_signature(raw: &str) -> String {
             } else {
                 "<num>".to_owned()
             });
+            prev_prev_kw = prev_kw;
             prev_kw = None;
             continue;
         }
@@ -1284,26 +1373,42 @@ pub fn normalize_symptom_for_signature(raw: &str) -> String {
                 .all(|b| b.is_ascii_digit())
         {
             tokens.push("(<num>)".to_owned());
+            prev_prev_kw = prev_kw;
             prev_kw = None;
             continue;
         }
         if matches!(prev_kw, Some("retry" | "attempt" | "retries" | "attempts")) {
             if is_ratio_counter(stripped) {
                 tokens.push("<num>/<num>".to_owned());
+                prev_prev_kw = prev_kw;
+                prev_kw = None;
+                continue;
+            }
+            if let Some(rest) = stripped.strip_prefix('#')
+                && !rest.is_empty()
+                && rest.bytes().all(|b| b.is_ascii_digit())
+            {
+                tokens.push("#<num>".to_owned());
+                prev_prev_kw = prev_kw;
                 prev_kw = None;
                 continue;
             }
             if stripped.bytes().all(|b| b.is_ascii_digit()) && !stripped.is_empty() {
                 tokens.push("<num>".to_owned());
+                prev_prev_kw = prev_kw;
                 prev_kw = None;
                 continue;
             }
         }
-        if is_iso_timestamp_like(stripped) {
+        if is_iso_timestamp_like(unbracketed) {
             tokens.push("<ts>".to_owned());
+        } else if is_temp_path(stripped) {
+            tokens.push("<tmp>".to_owned());
+        } else if is_paren_ratio(stripped) {
+            tokens.push("(<num>/<num>)".to_owned());
         } else if is_uuid_like(stripped) {
             tokens.push("<uuid>".to_owned());
-        } else if is_duration_ms(stripped) {
+        } else if is_duration_token(stripped) {
             tokens.push("<dur>".to_owned());
         } else if is_hex_id_like(stripped) {
             tokens.push("<hex>".to_owned());
@@ -1314,6 +1419,7 @@ pub fn normalize_symptom_for_signature(raw: &str) -> String {
         } else {
             tokens.push(stripped.to_owned());
         }
+        prev_prev_kw = prev_kw;
         prev_kw = Some(stripped);
     }
     tokens.join(" ")
@@ -1374,6 +1480,9 @@ fn is_ai_provider_component(comp: &str) -> bool {
             | "agy"
             | "antigravity"
             | "opencode"
+            | "openrouter"
+            | "bedrock"
+            | "vertex"
             | "ai_provider"
             | "model_provider"
             | "llm"
@@ -1458,9 +1567,12 @@ pub fn classify_symptom(sig: &SymptomSignal) -> FailureClass {
         _ => {}
     }
 
-    // V2-S2: Local daemon connection_refused and lease token_expired are
+    // V2-S2 / V3-S4: Local daemon connection_refused and lease token_expired are
     // internal harness bugs, NOT origin/provider outages.
-    if matches!(comp.as_str(), "agentd" | "orchestrator" | "daemon") && code == "connection_refused"
+    if matches!(
+        comp.as_str(),
+        "agentd" | "tix-agentd" | "orchestrator" | "fleet_orchestrator" | "daemon"
+    ) && code == "connection_refused"
     {
         return FailureClass::HarnessBug(HarnessBugReason::OrchestratorStuckNoProgress);
     }
@@ -1475,11 +1587,20 @@ pub fn classify_symptom(sig: &SymptomSignal) -> FailureClass {
             "timeout"
                 | "rate_limit_exceeded"
                 | "insufficient_quota"
+                | "authentication_error"
+                | "invalid_api_key"
+                | "server_error"
                 | "overloaded"
                 | "overloaded_error"
         )
     {
         return FailureClass::ExternalFailure(ExternalFailureReason::AiProviderAuthOrQuota);
+    }
+    if is_cloudflare_component(&comp) && code == "timeout" {
+        return FailureClass::ExternalFailure(ExternalFailureReason::CloudflareOutage);
+    }
+    if comp == "origin" && code == "timeout" {
+        return FailureClass::ExternalFailure(ExternalFailureReason::OriginNetworkOutage);
     }
     if is_github_component(&comp)
         && matches!(
@@ -2256,8 +2377,11 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
                         f.classification.reason_code(),
                         f.component
                     );
-                    // V2-S3: Use normalized summary template so `retry 7` and
-                    // `retry 8` share BOTH the exact same key AND body!
+                    // V2-S3 / V3-B5: Keep the keyed proposal body strictly
+                    // deterministic per `error_signature` (so replaying after
+                    // local state loss with a newer `run_id`/`claim_generation`/
+                    // `task_ids` never triggers a permanent HTTP 409). Dynamic
+                    // per-occurrence sanitized evidence lives in `evidence_note`.
                     let normalized_summary = normalize_symptom_for_signature(&f.summary);
                     let mut desc_lines = vec![
                         format!(
@@ -2269,32 +2393,35 @@ pub fn diagnose(input: &DoctorInput) -> DoctorReport {
                         format!("Error signature: {}", f.error_signature),
                         format!("Summary: {normalized_summary}"),
                     ];
-                    if !f.task_ids.is_empty() {
+                    // Lease-scoped findings (`lost_ticket_no_receipt`,
+                    // `uncertain_write_unreconciled`, `wedged_lease`) scope
+                    // their signature to the single task ID, so including
+                    // `Affected tasks` keeps the keyed body strictly stable.
+                    if matches!(
+                        f.code.as_str(),
+                        "lost_ticket_no_receipt" | "uncertain_write_unreconciled" | "wedged_lease"
+                    ) && !f.task_ids.is_empty()
+                    {
                         desc_lines.push(format!("Affected tasks: {}", f.task_ids.join(", ")));
                     }
-                    // V2-S6: Include sanitized/redacted AAF section 3.7 reproduction evidence.
+                    // V2-S6: Sanitized/redacted AAF section 3.7 reproduction evidence.
                     let mut ev_lines = Vec::new();
                     if !f.task_ids.is_empty() {
                         ev_lines.push(format!("Affected tasks: {}", f.task_ids.join(", ")));
                     }
                     if let Some(ref claim_gen) = f.claim_generation {
-                        desc_lines.push(format!("Claim generation: {claim_gen}"));
                         ev_lines.push(format!("Claim generation: {claim_gen}"));
                     }
                     if let Some(ref ver) = f.workflow_version {
-                        desc_lines.push(format!("Workflow version: {ver}"));
                         ev_lines.push(format!("Workflow version: {ver}"));
                     }
                     if let Some(ref run_id) = f.run_id {
-                        desc_lines.push(format!("Run ID: {run_id}"));
                         ev_lines.push(format!("Run ID: {run_id}"));
                     }
                     if !f.receipt_ids.is_empty() {
-                        desc_lines.push(format!("Receipts: {}", f.receipt_ids.join(", ")));
                         ev_lines.push(format!("Receipts: {}", f.receipt_ids.join(", ")));
                     }
                     if let Some(code) = f.exit_code {
-                        desc_lines.push(format!("Exit code: {code}"));
                         ev_lines.push(format!("Exit code: {code}"));
                     }
                     let description = desc_lines.join("\n");

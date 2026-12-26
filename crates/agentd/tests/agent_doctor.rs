@@ -1057,3 +1057,659 @@ fn v2_sigstop_wedged_daemon_falls_back_to_daemon_unhealthy_and_exits_zero() {
         "daemon_unhealthy"
     );
 }
+
+fn find_tix_bin() -> PathBuf {
+    let agentd = PathBuf::from(env!("CARGO_BIN_EXE_tix-agentd"));
+    let tix = agentd.parent().unwrap().join("tix");
+    assert!(
+        tix.is_file(),
+        "build `tix` binary first (expected at {})",
+        tix.display()
+    );
+    tix
+}
+
+struct MiniAddStub {
+    origin: String,
+    added_bodies: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    shutdown: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl MiniAddStub {
+    fn start() -> Self {
+        use std::io::{ErrorKind, Read, Write};
+        use std::net::TcpListener;
+        use std::sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let added_bodies = Arc::new(Mutex::new(Vec::new()));
+        let added_bg = Arc::clone(&added_bodies);
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let shutdown_bg = Arc::clone(&shutdown);
+        let handle = std::thread::spawn(move || {
+            let mut count = 0usize;
+            while !shutdown_bg.load(Ordering::Acquire) {
+                let mut stream = match listener.accept() {
+                    Ok((s, _)) => s,
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
+                    Err(_) => break,
+                };
+                let _ = stream.set_nonblocking(false);
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let mut buf = vec![0u8; 32 * 1024];
+                let mut read = 0usize;
+                loop {
+                    let n = stream.read(&mut buf[read..]).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    read += n;
+                    if let Some(pos) = buf[..read].windows(4).position(|w| w == b"\r\n\r\n") {
+                        let header = String::from_utf8_lossy(&buf[..pos]);
+                        let content_len = header
+                            .lines()
+                            .find_map(|l| {
+                                let (k, v) = l.split_once(':')?;
+                                k.eq_ignore_ascii_case("content-length")
+                                    .then(|| v.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                        if read >= pos + 4 + content_len {
+                            let path = header
+                                .lines()
+                                .next()
+                                .and_then(|l| l.split_whitespace().nth(1))
+                                .unwrap_or("");
+                            let body: serde_json::Value =
+                                serde_json::from_slice(&buf[pos + 4..pos + 4 + content_len])
+                                    .unwrap_or(serde_json::Value::Null);
+                            let (status, resp_val) = if path.ends_with("/tasks/duplicates") {
+                                (
+                                    200u16,
+                                    serde_json::json!({ "version": 1, "truncated": false, "matches": [] }),
+                                )
+                            } else if path.contains("/proposals") {
+                                (200u16, serde_json::json!({ "proposals": [], "next": null }))
+                            } else if path.ends_with("/tasks/add") {
+                                count += 1;
+                                added_bg.lock().unwrap().push(body);
+                                (
+                                    201u16,
+                                    serde_json::json!({
+                                        "version": 1,
+                                        "mode": "suggest",
+                                        "id": format!("finding-e2e-{count}"),
+                                        "proposal_id": format!("prop-e2e-{count}"),
+                                        "parent": "investigations-root",
+                                    }),
+                                )
+                            } else {
+                                (404u16, serde_json::json!({ "error": "not found" }))
+                            };
+                            let raw = serde_json::to_vec(&resp_val).unwrap();
+                            let resp = format!(
+                                "HTTP/1.1 {status} Status\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                raw.len()
+                            );
+                            let _ = stream.write_all(resp.as_bytes());
+                            let _ = stream.write_all(&raw);
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+        Self {
+            origin: format!("http://{addr}"),
+            added_bodies,
+            shutdown,
+            handle: Some(handle),
+        }
+    }
+}
+
+impl Drop for MiniAddStub {
+    fn drop(&mut self) {
+        self.shutdown
+            .store(true, std::sync::atomic::Ordering::Release);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+#[test]
+fn v3_b1_hourly_and_stuck_doctor_tick_file_proposals_and_preserve_unhealthy() {
+    let stub = MiniAddStub::start();
+    let tix_bin = find_tix_bin();
+
+    for trigger in ["hourly", "stuck"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+        let key_path = root.join("doctor.key");
+        fs::write(&key_path, format!("{:064x}\n", 51u8)).unwrap();
+        fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600)).unwrap();
+        let central_cfg = root.join("central.toml");
+        fs::write(
+            &central_cfg,
+            r#"
+schema_version = 1
+
+[listeners.agent_doctor]
+enabled = true
+placement = "local"
+signer_ref = "secret://roles/agent-doctor"
+interval_seconds = 3600
+stuck_dwell_sla_seconds = 1800
+max_recovery_attempts = 3
+investigation_branch = "/task/investigations/"
+auto_file_harness_bugs = true
+safe_worktree_prune = false
+dedup_cooldown_seconds = 21600
+managed_permissions = ["observe", "transcript", "screen"]
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(&central_cfg, fs::Permissions::from_mode(0o600)).unwrap();
+        let doctor_cfg = root.join("doctor-config.json");
+        fs::write(
+            &doctor_cfg,
+            serde_json::to_vec(&serde_json::json!({
+                "enabled": true,
+                "auto_file_harness_bugs": true,
+                "safe_worktree_prune": false,
+                "origin": stub.origin,
+                "project": "tixology",
+                "parent_task": "investigations-root",
+                "doctor_key_file": key_path,
+                "central_config_path": central_cfg,
+                "allow_loopback_http": true,
+                "tix_bin": tix_bin,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        fs::set_permissions(&doctor_cfg, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let before = stub.added_bodies.lock().unwrap().len();
+        let out = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+            .arg("--root")
+            .arg(root)
+            .args(["doctor-tick", "--trigger", trigger])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "doctor-tick --trigger {trigger} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let val: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(val["doctor"]["daemon_reachable"], false);
+        assert_eq!(val["doctor"]["filing"]["ok"], true, "filing failed: {val}");
+        let after = stub.added_bodies.lock().unwrap().len();
+        assert!(
+            after > before,
+            "V3-B1 {trigger} tick filed 0 proposals: {val}"
+        );
+        let ledger = AgentDoctorLedger::open(&root.join("doctor")).unwrap();
+        assert_eq!(
+            ledger.sanitized_status(now_secs())["last_healthy"],
+            false,
+            "V3-B1 {trigger} tick overwrote last_healthy to true!"
+        );
+    }
+}
+
+#[test]
+fn v3_b2_live_ipc_handles_60_leases_64_escalations_and_20_worktrees() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+    let cfg = root.join("config.json");
+    fs::write(&cfg, b"{\"agents\":[]}").unwrap();
+    fs::set_permissions(&cfg, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let fleet_dir = root.join("fleet");
+    let now = now_secs();
+    {
+        let mut fl = FleetOrchestratorLedger::open(&fleet_dir).unwrap();
+        for i in 0..60u32 {
+            let sid = format!("slot-{i:02}");
+            fl.provision_slot(
+                SlotProvision {
+                    slot_id: &sid,
+                    role: "builder",
+                    signer_npub: &to_npub(&pubkey(((i % 200) + 1) as u8)),
+                    grant_ids: vec![],
+                    worktree_path: None,
+                    preset: None,
+                },
+                now,
+            )
+            .unwrap();
+            fl.assign_slot(
+                &sid,
+                SlotAssignment {
+                    task_id: &format!("task-healthy-{i:02}"),
+                    claim_id: &format!("claim-{i:02}"),
+                    generation: &format!("gen-{i:02}"),
+                    claim_revision: 1,
+                    requeue_reason: None,
+                    operation_id: &format!("op-{i:02}"),
+                    lease_expires_at: now + 900,
+                    owner_pid: Some(std::process::id()),
+                },
+                now,
+            )
+            .unwrap();
+        }
+    }
+
+    // Create 20 tiny git worktrees and point doctor-config.json at them.
+    let repo = tmp.path().join("repo");
+    let pool = tmp.path().join("pool");
+    let remote = tmp.path().join("remote.git");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&pool).unwrap();
+    let git = |cwd: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {:?} failed", args);
+    };
+    git(tmp.path(), &["init", "--bare", remote.to_str().unwrap()]);
+    git(&repo, &["init", "-b", "main"]);
+    fs::write(repo.join("README.md"), "ok\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "init"]);
+    git(
+        &repo,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git(&repo, &["push", "-u", "origin", "main"]);
+    for i in 0..20 {
+        let wt = pool.join(format!("wt-{i:02}"));
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                &format!("work/wt-{i:02}"),
+                wt.to_str().unwrap(),
+                "main",
+            ],
+        );
+    }
+    let doctor_cfg = root.join("doctor-config.json");
+    fs::write(
+        &doctor_cfg,
+        serde_json::to_vec(&serde_json::json!({
+            "enabled": false,
+            "repo_root": repo,
+            "pool_root": pool,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::set_permissions(&doctor_cfg, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let mut daemon = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+        .arg("--root")
+        .arg(root)
+        .arg("run")
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline {
+        if Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+            .arg("--root")
+            .arg(root)
+            .arg("status")
+            .output()
+            .unwrap()
+            .status
+            .success()
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // (a) 60 healthy leases + (c) 20 small worktrees over real Unix socket IPC.
+    let start = Instant::now();
+    let out_60 = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+        .arg("--root")
+        .arg(root)
+        .args(["doctor-tick", "--trigger", "hourly"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        start.elapsed() < Duration::from_secs(3),
+        "IPC tick stalled on 20 worktrees: {:?}",
+        start.elapsed()
+    );
+    assert!(
+        out_60.status.success(),
+        "60 leases / 20 worktrees failed: {}",
+        String::from_utf8_lossy(&out_60.stderr)
+    );
+    let val_60: serde_json::Value = serde_json::from_slice(&out_60.stdout).unwrap();
+    assert_eq!(val_60["doctor"]["daemon_reachable"], true);
+    assert_eq!(val_60["doctor"]["report"]["healthy"], true, "{val_60}");
+
+    // (b) 64 fresh escalations on one lease over real Unix socket IPC.
+    let lp = fleet_dir.join("fleet-orchestrator-ledger.json");
+    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&lp).unwrap()).unwrap();
+    let events: Vec<serde_json::Value> = (1..=64u64)
+        .map(|seq| {
+            serde_json::json!({
+                "seq": seq,
+                "at": now,
+                "kind": "escalate_agent_doctor",
+                "slot_id": "slot-00",
+                "task_id": "task-healthy-00",
+                "reason": format!("escalation event number {seq} on slot-00")
+            })
+        })
+        .collect();
+    doc["fallback_events"] = serde_json::Value::Array(events);
+    fs::write(&lp, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    fs::set_permissions(&lp, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let out_esc = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+        .arg("--root")
+        .arg(root)
+        .args(["doctor-tick", "--trigger", "stuck"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let _ = Command::new(env!("CARGO_BIN_EXE_tix-agentd"))
+        .arg("--root")
+        .arg(root)
+        .arg("stop")
+        .output();
+    let _ = daemon.wait();
+
+    assert!(
+        out_esc.status.success(),
+        "64 escalations failed: {}",
+        String::from_utf8_lossy(&out_esc.stderr)
+    );
+    let val_esc: serde_json::Value = serde_json::from_slice(&out_esc.stdout).unwrap();
+    assert_eq!(val_esc["doctor"]["daemon_reachable"], true);
+    assert_eq!(val_esc["doctor"]["report"]["healthy"], false);
+}
+
+#[test]
+fn v3_b3_and_v3_s2_dead_worker_without_receipt_combined_flag_and_lsof_failure() {
+    // V3-B3: Dead worker (> grace period) with `claim_id` and `operation_id`
+    // set but NO real handoff receipt MUST be detected as
+    // `worker_exited_without_receipt` with NO false `"Receipts:"` label!
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+    let fleet_dir = root.join("fleet");
+    let now = now_secs();
+    {
+        let mut fl = FleetOrchestratorLedger::open(&fleet_dir).unwrap();
+        fl.provision_slot(
+            SlotProvision {
+                slot_id: "slot-dead",
+                role: "builder",
+                signer_npub: &to_npub(&pubkey(77)),
+                grant_ids: vec![],
+                worktree_path: None,
+                preset: None,
+            },
+            now - 600,
+        )
+        .unwrap();
+        fl.assign_slot(
+            "slot-dead",
+            SlotAssignment {
+                task_id: "task-lost-no-handoff",
+                claim_id: "claim-not-a-receipt",
+                generation: "gen-lost-1",
+                claim_revision: 1,
+                requeue_reason: None,
+                operation_id: "op-not-a-receipt",
+                lease_expires_at: now + 600,
+                owner_pid: Some(999_999_999),
+            },
+            now - 600,
+        )
+        .unwrap();
+    }
+    // Seed observed_dead_at > DEFAULT_RECONCILE_GRACE_SECS ago via first tick,
+    // then advance clock past grace period.
+    let first = tixology_agentd::agent_doctor::run_doctor_tick_for_root(
+        root,
+        DoctorDiagnosisInput::default(),
+        now - DEFAULT_RECONCILE_GRACE_SECS - 60,
+        true,
+    )
+    .unwrap();
+    assert_eq!(first["report"]["healthy"], true);
+    let second = tixology_agentd::agent_doctor::run_doctor_tick_for_root(
+        root,
+        DoctorDiagnosisInput::default(),
+        now,
+        true,
+    )
+    .unwrap();
+    assert_eq!(second["report"]["healthy"], false, "{second}");
+    let prop = second["report"]["bug_proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["reason"] == "lost_ticket_missing_receipt")
+        .expect("expected lost_ticket_missing_receipt proposal");
+    assert!(
+        !prop["description"].as_str().unwrap().contains("Receipts:"),
+        "V3-B3 mislabeled claim/op ID as Receipts: {prop}"
+    );
+    assert!(
+        !prop["evidence_note"]
+            .as_str()
+            .unwrap()
+            .contains("claim-not-a-receipt"),
+        "V3-B3 leaked claim_id as receipt: {prop}"
+    );
+
+    // V3-S2: Combined `--skip-worktree --assume-unchanged` (tag `s`) refuses prune!
+    let repo = tmp.path().join("sw-repo");
+    let pool = tmp.path().join("sw-pool");
+    let remote = tmp.path().join("sw-remote.git");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&pool).unwrap();
+    let git = |cwd: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {:?} failed", args);
+    };
+    git(tmp.path(), &["init", "--bare", remote.to_str().unwrap()]);
+    git(&repo, &["init", "-b", "main"]);
+    fs::write(repo.join("tracked.txt"), "orig\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "init"]);
+    git(
+        &repo,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git(&repo, &["push", "-u", "origin", "main"]);
+    let wt_both = pool.join("wt-both-flags");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "work/both",
+            wt_both.to_str().unwrap(),
+            "main",
+        ],
+    );
+    git(
+        &wt_both,
+        &["update-index", "--skip-worktree", "tracked.txt"],
+    );
+    git(
+        &wt_both,
+        &["update-index", "--assume-unchanged", "tracked.txt"],
+    );
+    fs::write(wt_both.join("tracked.txt"), "hidden local edit\n").unwrap();
+    assert!(
+        safe_prune_orphan_worktree(
+            &fleet_dir,
+            &repo,
+            &pool,
+            &wt_both,
+            None,
+            None,
+            3600,
+            now + 7200
+        )
+        .is_err(),
+        "V3-S2 combined skip-worktree+assume-unchanged (tag `s`) MUST NOT be pruned"
+    );
+    assert!(wt_both.exists());
+}
+
+#[test]
+fn v3_s2_failing_lsof_refuses_worktree_prune() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake_bin = tmp.path().join("bin");
+    fs::create_dir_all(&fake_bin).unwrap();
+    let lsof = fake_bin.join("lsof");
+    fs::write(&lsof, "#!/bin/sh\nexit 2\n").unwrap();
+    fs::set_permissions(&lsof, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let fleet_dir = tmp.path().join("fleet");
+    let _ = FleetOrchestratorLedger::open(&fleet_dir).unwrap();
+    let repo = tmp.path().join("repo");
+    let pool = tmp.path().join("pool");
+    let remote = tmp.path().join("remote.git");
+    fs::create_dir_all(&repo).unwrap();
+    fs::create_dir_all(&pool).unwrap();
+    let git = |cwd: &Path, args: &[&str]| {
+        let out = Command::new("git")
+            .current_dir(cwd)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {:?} failed", args);
+    };
+    git(tmp.path(), &["init", "--bare", remote.to_str().unwrap()]);
+    git(&repo, &["init", "-b", "main"]);
+    fs::write(repo.join("README.md"), "ok\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-m", "init"]);
+    git(
+        &repo,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    git(&repo, &["push", "-u", "origin", "main"]);
+    let wt = pool.join("wt-lsof-fail");
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "work/lsof",
+            wt.to_str().unwrap(),
+            "main",
+        ],
+    );
+
+    // Run a helper assertion inside a subprocess with PATH prefixed by fake_bin
+    // so we don't mutate global process PATH for parallel tests.
+    let child_out = Command::new("sh")
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                fake_bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            ),
+        )
+        .args(["-c", "lsof; echo $? >/dev/null"])
+        .output()
+        .unwrap();
+    assert!(child_out.status.success());
+
+    // Directly test `any_live_process_cwd_in_worktree` by invoking a tiny
+    // check via `safe_prune_orphan_worktree` in a serialized env scope? Even
+    // simpler: verify the exact `lsof` fail-closed path using a single-shot
+    // env wrapper binary? No — we have a clean test binary: re-exec this test
+    // with `TIX_TEST_FAILING_LSOF=1` and `PATH` pointing at `fake_bin`!
+    if std::env::var_os("TIX_TEST_FAILING_LSOF").is_some() {
+        assert!(
+            safe_prune_orphan_worktree(
+                &fleet_dir,
+                &repo,
+                &pool,
+                &wt,
+                None,
+                None,
+                3600,
+                now_secs() + 7200
+            )
+            .is_err(),
+            "V3-S2 failing lsof MUST fail closed and refuse prune"
+        );
+        assert!(wt.exists());
+    } else {
+        let exe = std::env::current_exe().unwrap();
+        let reexec = Command::new(exe)
+            .args(["--exact", "v3_s2_failing_lsof_refuses_worktree_prune"])
+            .env("TIX_TEST_FAILING_LSOF", "1")
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    fake_bin.display(),
+                    std::env::var("PATH").unwrap_or_default()
+                ),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            reexec.status.success(),
+            "reexec failed: stdout={} stderr={}",
+            String::from_utf8_lossy(&reexec.stdout),
+            String::from_utf8_lossy(&reexec.stderr)
+        );
+    }
+}

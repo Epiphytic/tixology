@@ -158,85 +158,81 @@ fn execute(cli: Cli) -> Result<()> {
         Command::DoctorTick { trigger } => {
             let now = crate::lifecycle::now()? / 1000;
             let hourly = trigger == "hourly";
-            let input = if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-                crate::agent_doctor::collect_local_observations(root.path(), now, true, hourly)
-            } else {
-                let mut buf = Vec::new();
-                std::io::stdin()
-                    .lock()
-                    .take((protocol::MAX_SIGNED_INPUT + 1) as u64)
-                    .read_to_end(&mut buf)?;
-                if buf.len() > protocol::MAX_SIGNED_INPUT {
-                    return Err("doctor input exceeds size limit".into());
-                }
-                if buf.iter().all(|b| b.is_ascii_whitespace()) {
-                    // B1: Collect real host observations instead of falling back
-                    // to broken defaults.
-                    crate::agent_doctor::collect_local_observations(root.path(), now, true, hourly)
+            let trigger_label = if hourly { "hourly" } else { "stuck" };
+            // V3-B2: Send ONLY the tiny trigger frame when stdin is empty so
+            // busy hosts with 60+ leases / 64+ escalations never hit the 17 KB
+            // request frame limit.
+            let explicit_input: Option<crate::agent_doctor::DoctorDiagnosisInput> =
+                if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                    None
                 } else {
-                    let mut parsed: crate::agent_doctor::DoctorDiagnosisInput =
-                        serde_json::from_slice(&buf)?;
-                    if hourly {
-                        parsed.hourly_due = true;
+                    let mut buf = Vec::new();
+                    std::io::stdin()
+                        .lock()
+                        .take((protocol::MAX_SIGNED_INPUT + 1) as u64)
+                        .read_to_end(&mut buf)?;
+                    if buf.len() > protocol::MAX_SIGNED_INPUT {
+                        return Err("doctor input exceeds size limit".into());
                     }
-                    if parsed.observed_at == 0 {
-                        parsed.observed_at = now;
+                    if buf.iter().all(|b| b.is_ascii_whitespace()) {
+                        None
+                    } else {
+                        let mut parsed: crate::agent_doctor::DoctorDiagnosisInput =
+                            serde_json::from_slice(&buf)?;
+                        if hourly {
+                            parsed.hourly_due = true;
+                        }
+                        if parsed.observed_at == 0 {
+                            parsed.observed_at = now;
+                        }
+                        Some(parsed)
                     }
-                    parsed
-                }
-            };
-            // B3 / V2-B4: Backstop must diagnose daemon-down AND daemon-wedged
-            // (SIGSTOP / IPC timeout) states locally instead of crashing.
-            match runtime()?.block_on(protocol::client(
-                &root,
-                Request::DoctorTick {
-                    input: Box::new(input.clone()),
+                };
+            let request = match explicit_input.clone() {
+                None => Request::DoctorTickTrigger { hourly },
+                Some(inp) => Request::DoctorTick {
+                    input: Box::new(inp),
                 },
-            )) {
+            };
+            // B3 / V2-B4 / V3-B2: Fall back to local diagnosis on ANY daemon
+            // IPC failure (down, SIGSTOP timeout, frame limit, invalid frame).
+            match runtime()?.block_on(protocol::client(&root, request)) {
                 Ok(status) => {
-                    if let crate::protocol::Reply::Doctor { ref doctor } = status {
-                        crate::agent_doctor::maybe_execute_configured_filing(
+                    let mut out = serde_json::to_value(&status)?;
+                    if let crate::protocol::Reply::Doctor { ref doctor } = status
+                        && let Some(filing) = crate::agent_doctor::maybe_execute_configured_filing(
                             root.path(),
                             &doctor["report"],
-                            if hourly { "hourly" } else { "stuck" },
-                        );
+                            trigger_label,
+                        )
+                    {
+                        out["doctor"]["filing"] = filing;
                     }
-                    println!("{}", serde_json::to_string(&status)?);
+                    println!("{}", serde_json::to_string(&out)?);
                     return Ok(());
                 }
-                Err(err) => {
-                    let is_unreachable_or_wedged =
-                        err.downcast_ref::<std::io::Error>().is_some_and(|ioe| {
-                            matches!(
-                                ioe.kind(),
-                                std::io::ErrorKind::NotFound
-                                    | std::io::ErrorKind::ConnectionRefused
-                                    | std::io::ErrorKind::ConnectionReset
-                                    | std::io::ErrorKind::TimedOut
-                                    | std::io::ErrorKind::WouldBlock
-                            )
-                        }) || err.is::<tokio::time::error::Elapsed>()
-                            || {
-                                let msg = err.to_string();
-                                msg.contains("No such file or directory")
-                                    || msg.contains("Connection refused")
-                                    || msg.contains("deadline has elapsed")
-                                    || msg.contains("timed out")
-                            };
-                    if !is_unreachable_or_wedged {
-                        return Err(err);
-                    }
-                    let doctor = crate::agent_doctor::run_doctor_tick_for_root(
+                Err(_err) => {
+                    let local_input = explicit_input.unwrap_or_else(|| {
+                        crate::agent_doctor::DoctorDiagnosisInput {
+                            observed_at: now,
+                            hourly_due: hourly,
+                            ..Default::default()
+                        }
+                    });
+                    let mut doctor = crate::agent_doctor::run_doctor_tick_for_root_with_options(
                         root.path(),
-                        input,
+                        local_input,
                         now,
                         false,
+                        false,
                     )?;
-                    crate::agent_doctor::maybe_execute_configured_filing(
+                    if let Some(filing) = crate::agent_doctor::maybe_execute_configured_filing(
                         root.path(),
                         &doctor["report"],
-                        if hourly { "hourly" } else { "stuck" },
-                    );
+                        trigger_label,
+                    ) {
+                        doctor["filing"] = filing;
+                    }
                     println!(
                         "{}",
                         serde_json::to_string(&serde_json::json!({

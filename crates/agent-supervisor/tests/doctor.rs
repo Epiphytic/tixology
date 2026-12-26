@@ -444,12 +444,37 @@ fn harness_bugs_include_sanitized_evidence_and_normalized_bodies() {
     assert!(!hook_prop.description.contains("deadbeef"));
     assert!(!hook_prop.description.contains("/Users/alice"));
     assert!(hook_prop.description.contains("[REDACTED]"));
-    // V2-S6: Proposal description itself carries sanitized required evidence.
-    assert!(hook_prop.description.contains("plan-a"));
-    assert!(hook_prop.description.contains("gen-1"));
-    assert!(hook_prop.description.contains("run-wave16"));
-    assert!(hook_prop.description.contains("rcpt-1"));
-    assert!(hook_prop.description.contains("Exit code: 2"));
+    // V2-S6 / V3-B5: Dynamic evidence lives in `evidence_note` so the keyed
+    // proposal `description` stays strictly stable across occurrences (zero 409).
+    assert!(hook_prop.evidence_note.contains("plan-a"));
+    assert!(hook_prop.evidence_note.contains("gen-1"));
+    assert!(hook_prop.evidence_note.contains("run-wave16"));
+    assert!(hook_prop.evidence_note.contains("rcpt-1"));
+    assert!(hook_prop.evidence_note.contains("Exit code: 2"));
+    assert!(!hook_prop.description.contains("run-wave16"));
+    assert!(!hook_prop.description.contains("gen-1"));
+
+    // V3-B5: Same symptom with different run_id / claim_generation / task_id
+    // produces the EXACT same idempotency_key, title, and description.
+    let mut occ2 = healthy_input();
+    occ2.run_id = Some("run-wave17".into());
+    occ2.workflow_version = Some("v2".into());
+    occ2.symptoms = vec![SymptomSignal {
+        component: "agent-turn".into(),
+        code: "hook_protocol_error".into(),
+        message: "Hook failed with TIXOLOGY_LEASE_TOKEN=othersecret and /Users/bob/other".into(),
+        task_id: Some("plan-z".into()),
+        claim_generation: Some("gen-99".into()),
+        receipt_ids: vec!["rcpt-99".into()],
+        exit_code: Some(9),
+        ..Default::default()
+    }];
+    let occ2_rep = diagnose(&occ2);
+    let occ2_prop = &occ2_rep.bug_proposals[0];
+    assert_eq!(occ2_prop.idempotency_key, hook_prop.idempotency_key);
+    assert_eq!(occ2_prop.title, hook_prop.title);
+    assert_eq!(occ2_prop.description, hook_prop.description);
+    assert!(occ2_prop.evidence_note.contains("run-wave17"));
 
     // V2-S3: `retry=7` and `retry=8` share BOTH the exact same key AND body!
     let mut r7 = healthy_input();
@@ -579,5 +604,208 @@ fn error_signature_avoids_collisions_and_normalizes_retries_and_hex_ids() {
             "hook_protocol_error",
             "reading /Users/bob/baz failed: invalid utf8 sequence",
         ),
+    );
+}
+
+#[test]
+fn round3_redaction_classification_signature_and_serde_regressions() {
+    // V3-B4: Ordinary task IDs containing `sk-` inside a word MUST NOT be redacted.
+    for safe_id in [
+        "task-fix-login-flow",
+        "subtask-update-docs",
+        "risk-assessment-tooling",
+    ] {
+        assert_eq!(
+            sanitize_structured_id(safe_id, 128),
+            safe_id,
+            "ordinary id was falsely redacted: {safe_id}"
+        );
+        assert_eq!(redact_text(safe_id, 128), safe_id);
+    }
+    // Real prefixed tokens still redact even after `-` or `_`!
+    for secret_id in [
+        "job-sk-ant-api03-secret123456",
+        "run-ghp_1234567890abcdef",
+        "sk-proj-1234567890abcdef",
+    ] {
+        assert_eq!(sanitize_structured_id(secret_id, 128), "[REDACTED]");
+    }
+
+    // V3-S1: New key names, escaped JSON, URL passwords with , ; ), new tokens,
+    // strict 64-hex exemptions, and @{ prefix paths.
+    let v3_cases = [
+        ("--api-key superCliApiKey99", "superCliApiKey99"),
+        ("clientSecret=myCamelClientSec", "myCamelClientSec"),
+        ("accessToken=myCamelAccessTok", "myCamelAccessTok"),
+        ("dbPassword=myCamelDbPassword", "myCamelDbPassword"),
+        ("PGPASSWORD=pgSecretPassValue", "pgSecretPassValue"),
+        ("SIGNING_KEY=mySigningKeyValue", "mySigningKeyValue"),
+        ("SSH_PASSPHRASE=mySshPassPhrase", "mySshPassPhrase"),
+        ("credentials=userCredsBlob123", "userCredsBlob123"),
+        (
+            r#"{\"password\": \"escapedJsonSecretPw\"}"#,
+            "escapedJsonSecretPw",
+        ),
+        (r#"{\"token\": \"escapedJsonTokVal\"}"#, "escapedJsonTokVal"),
+        (
+            "postgres://bob:pw,with;semi)@db.internal:5432/app",
+            "pw,with;semi)",
+        ),
+        ("hf_abcDEF1234567890", "hf_abcDEF1234567890"),
+        ("glsa_abcDEF1234567890", "glsa_abcDEF1234567890"),
+        ("whsec_abcDEF1234567890", "whsec_abcDEF1234567890"),
+        (
+            "SG.abcDEF1234567890.xyz987654321",
+            "SG.abcDEF1234567890.xyz987654321",
+        ),
+        ("xoxe-123456-abcdef", "xoxe-123456-abcdef"),
+        (
+            "ncryptsec1qpzry9x8gf2tvdw0s3jn54khce6mua7l",
+            "ncryptsec1qpzry9x8gf2tvdw0s3jn54khce6mua7l",
+        ),
+        (
+            "key-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ),
+        (
+            "nsec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        ),
+        ("@/Users/alice/private.pem", "/Users/alice/private.pem"),
+        ("{/Users/alice/config.toml}", "/Users/alice/config.toml"),
+    ];
+    for (input, secret) in v3_cases {
+        let out = redact_text(input, 512);
+        assert!(!out.contains(secret), "V3-S1 leak for `{input}` -> `{out}`");
+        assert!(
+            out.contains("[REDACTED]"),
+            "V3-S1 missing [REDACTED] for `{input}` -> `{out}`"
+        );
+    }
+    // Entity IDs with known prefixes (`plan-`, `bug-`, `finding-`) remain exempted.
+    let hex64 = "c".repeat(64);
+    for allowed_prefix in ["plan-", "bug-", "finding-"] {
+        let id = format!("{allowed_prefix}{hex64}");
+        assert_eq!(sanitize_structured_id(&id, 128), id);
+    }
+
+    // V3-S4: Classification gaps.
+    for (comp, code, status, expected) in [
+        (
+            "claude",
+            "authentication_error",
+            None,
+            FailureClass::ExternalFailure(ExternalFailureReason::AiProviderAuthOrQuota),
+        ),
+        (
+            "claude",
+            "invalid_api_key",
+            None,
+            FailureClass::ExternalFailure(ExternalFailureReason::AiProviderAuthOrQuota),
+        ),
+        (
+            "openai",
+            "server_error",
+            None,
+            FailureClass::ExternalFailure(ExternalFailureReason::AiProviderAuthOrQuota),
+        ),
+        (
+            "openrouter",
+            "rate_limit",
+            Some(429),
+            FailureClass::ExternalFailure(ExternalFailureReason::AiProviderAuthOrQuota),
+        ),
+        (
+            "bedrock",
+            "rate_limit",
+            Some(429),
+            FailureClass::ExternalFailure(ExternalFailureReason::AiProviderAuthOrQuota),
+        ),
+        (
+            "vertex",
+            "rate_limit",
+            Some(429),
+            FailureClass::ExternalFailure(ExternalFailureReason::AiProviderAuthOrQuota),
+        ),
+        (
+            "cloudflare",
+            "timeout",
+            None,
+            FailureClass::ExternalFailure(ExternalFailureReason::CloudflareOutage),
+        ),
+        (
+            "origin",
+            "timeout",
+            None,
+            FailureClass::ExternalFailure(ExternalFailureReason::OriginNetworkOutage),
+        ),
+    ] {
+        assert_eq!(
+            classify_symptom(&SymptomSignal {
+                component: comp.into(),
+                code: code.into(),
+                http_status: status,
+                ..Default::default()
+            }),
+            expected,
+            "V3-S4 wrong classification for ({comp}, {code}, {status:?})"
+        );
+    }
+    for comp in ["tix-agentd", "fleet_orchestrator"] {
+        assert!(
+            classify_symptom(&SymptomSignal {
+                component: comp.into(),
+                code: "connection_refused".into(),
+                message: "connection refused".into(),
+                ..Default::default()
+            })
+            .is_harness_bug(),
+            "V3-S4 {comp} connection_refused must be HarnessBug"
+        );
+    }
+
+    // V3-S5: Signatures preserve distinct codes/lines and normalize drift tokens.
+    let cls = FailureClass::HarnessBug(HarnessBugReason::RepeatedDeterministicCrash);
+    assert_ne!(
+        compute_error_signature(cls, "agentd", "err", "HTTP/1.1 404 Not Found"),
+        compute_error_signature(cls, "agentd", "err", "HTTP/1.1 500 Internal Server Error"),
+    );
+    assert_ne!(
+        compute_error_signature(cls, "agentd", "err", "status 404"),
+        compute_error_signature(cls, "agentd", "err", "status 500"),
+    );
+    assert_ne!(
+        compute_error_signature(cls, "agentd", "err", "worker exit code 1"),
+        compute_error_signature(cls, "agentd", "err", "worker exit code 137"),
+    );
+    assert_ne!(
+        compute_error_signature(cls, "agentd", "err", "panic at main.rs line 10"),
+        compute_error_signature(cls, "agentd", "err", "panic at main.rs line 99"),
+    );
+    assert_eq!(
+        compute_error_signature(
+            cls,
+            "agentd",
+            "err",
+            "[2026-12-26T01:02:03Z] attempt #3 took 12s (3/5) port=8080 /tmp/foo/a",
+        ),
+        compute_error_signature(
+            cls,
+            "agentd",
+            "err",
+            "[2026-12-27T09:08:07Z] attempt #7 took 1.5s (4/5) port=9090 /tmp/bar/b",
+        ),
+    );
+    assert_eq!(
+        compute_error_signature(cls, "agentd", "err", "temp /var/folders/xx/yy/T/a"),
+        compute_error_signature(cls, "agentd", "err", "temp /var/folders/zz/ww/T/b"),
+    );
+
+    // V3-N2: JSON serialization of GitHubAuthFailed matches reason_code().
+    let json = serde_json::to_value(ExternalFailureReason::GitHubAuthFailed).unwrap();
+    assert_eq!(json, serde_json::json!("github_auth_failed"));
+    assert_eq!(
+        FailureClass::ExternalFailure(ExternalFailureReason::GitHubAuthFailed).reason_code(),
+        "github_auth_failed"
     );
 }

@@ -350,20 +350,31 @@ pub async fn run(root: &Root) -> Result<()> {
                     });
                     continue;
                 }
-                if matches!(&command.request, Request::DoctorTick { .. }) {
-                    // N1: Dispatch off the main select loop so ledger/fleet/git
-                    // latency never stalls control-socket handling.
-                    let Request::DoctorTick { input } = command.request else {
-                        unreachable!();
+                if matches!(
+                    &command.request,
+                    Request::DoctorTick { .. } | Request::DoctorTickTrigger { .. }
+                ) {
+                    // N1 / V3-B2: Dispatch off the main select loop and skip
+                    // slow synchronous worktree scans inside the 3 s IPC path.
+                    let input = match command.request {
+                        Request::DoctorTick { input } => *input,
+                        Request::DoctorTickTrigger { hourly } => {
+                            crate::agent_doctor::DoctorDiagnosisInput {
+                                hourly_due: hourly,
+                                ..Default::default()
+                            }
+                        }
+                        _ => unreachable!(),
                     };
                     let root_path = root.path().to_path_buf();
                     let respond = command.respond;
                     tokio::spawn(async move {
                         let reply = tokio::task::spawn_blocking(move || -> Result<Reply> {
                             let now = crate::lifecycle::now()? / 1000;
-                            let doctor = crate::agent_doctor::run_doctor_tick_for_root(
-                                &root_path, *input, now, true,
-                            )?;
+                            let doctor =
+                                crate::agent_doctor::run_doctor_tick_for_root_with_options(
+                                    &root_path, input, now, true, false,
+                                )?;
                             Ok(Reply::Doctor { doctor })
                         })
                         .await;
@@ -601,15 +612,13 @@ pub async fn run(root: &Root) -> Result<()> {
                                         let _ = tokio::task::spawn_blocking(move || {
                                             let now = crate::lifecycle::now().unwrap_or(0) / 1000;
                                             let input =
-                                                crate::agent_doctor::collect_local_observations(
-                                                    &root_path, now, true, false,
-                                                );
+                                                crate::agent_doctor::DoctorDiagnosisInput::default();
                                             if let Ok(result) =
-                                                crate::agent_doctor::run_doctor_tick_for_root(
-                                                    &root_path, input, now, true,
+                                                crate::agent_doctor::run_doctor_tick_for_root_with_options(
+                                                    &root_path, input, now, true, false,
                                                 )
                                             {
-                                                crate::agent_doctor::maybe_execute_configured_filing(
+                                                let _ = crate::agent_doctor::maybe_execute_configured_filing(
                                                     &root_path,
                                                     &result["report"],
                                                     "stuck",
@@ -630,7 +639,9 @@ pub async fn run(root: &Root) -> Result<()> {
                         }
                     }
                     Request::DoctorStatus => unreachable!("doctor status handled before activation"),
-                    Request::DoctorTick { .. } => unreachable!("doctor tick handled before activation"),
+                    Request::DoctorTick { .. } | Request::DoctorTickTrigger { .. } => {
+                        unreachable!("doctor tick handled before activation")
+                    }
                     Request::Reload => match supervisor.prepare_reload(root).and_then(|desired| {
                         let next = supervisor.ci.configured(&desired.config, false)?;
                         Ok((desired, next))

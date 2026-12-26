@@ -158,6 +158,12 @@ pub enum AgentDoctorCmd {
         no_overlay: bool,
         #[arg(long)]
         force: bool,
+        /// Internal: skip hourly due check when already diagnosed by `tix-agentd doctor-tick` (V3-B1).
+        #[arg(long)]
+        skip_due_check: bool,
+        /// Internal: file pre-diagnosed proposals JSON without re-diagnosing or overwriting `last_healthy` (V3-B1).
+        #[arg(long)]
+        proposals_file: Option<PathBuf>,
         #[arg(long)]
         dedup_cooldown_seconds: Option<u64>,
         #[arg(long)]
@@ -2834,7 +2840,9 @@ fn read_ureq_status_and_json(resp: ureq::http::Response<ureq::Body>) -> (u16, Va
 }
 
 /// Query `GET /projects/{project}/proposals` (up to 5 pages) for any pending
-/// proposal matching `error_signature` or `title` (V2-B2).
+/// proposal matching `error_signature` or `title`, returning
+/// `(proposal_id, Option<change_id>)` so the real finding ID is stored rather
+/// than a `"pending-proposal"` placeholder (V2-B2, V3-B5).
 fn find_remote_pending_proposal(
     agent: &ureq::Agent,
     base: &str,
@@ -2843,7 +2851,7 @@ fn find_remote_pending_proposal(
     error_signature: &str,
     title: &str,
     now: u64,
-) -> Result<Option<String>, String> {
+) -> Result<Option<(String, Option<String>)>, String> {
     let sig_marker = format!("Error signature: {error_signature}");
     let mut after: Option<String> = None;
     for page in 0..5 {
@@ -2871,8 +2879,11 @@ fn find_remote_pending_proposal(
                 let change = &p["change"];
                 let p_title = change["title"].as_str().unwrap_or("");
                 let p_desc = change["description"].as_str().unwrap_or("");
-                if p_title == title || p_desc.contains(&sig_marker) {
-                    return Ok(p["id"].as_str().map(str::to_owned));
+                if (p_title == title || p_desc.contains(&sig_marker))
+                    && let Some(pid) = p["id"].as_str()
+                {
+                    let cid = change["id"].as_str().map(str::to_owned);
+                    return Ok(Some((pid.to_owned(), cid)));
                 }
             }
         }
@@ -2889,11 +2900,13 @@ enum PriorFindingState {
     StillPending(String),
     StillOpen(String),
     Terminal(String),
+    /// Recoverable HTTP 409 conflict without a recorded `proposal_id` (V3-B5).
+    ConflictRecoverable,
     UnknownError(String),
 }
 
 /// Check the real server state of a previously filed proposal/finding before
-/// advancing `recurrence_epoch` (V2-B2). Fails safe toward NOT re-filing.
+/// advancing `recurrence_epoch` (V2-B2, V3-B5, V3-S3).
 fn check_prior_finding_state(
     agent: &ureq::Agent,
     base: &str,
@@ -2914,6 +2927,10 @@ fn check_prior_finding_state(
             Err(e) => return PriorFindingState::UnknownError(e.to_string()),
         };
         let (st, val) = read_ureq_status_and_json(resp);
+        if st == 404 {
+            // V3-S3: Stale/deleted proposal pointer must not wedge forever.
+            return PriorFindingState::Terminal("not_found_404".into());
+        }
         if st != 200 {
             return PriorFindingState::UnknownError(format!(
                 "GET /proposals/{pid} returned HTTP {st}"
@@ -2927,7 +2944,37 @@ fn check_prior_finding_state(
                 );
             }
             "approved" => {
-                // Fall through to check approved task status below.
+                // Fall through to check approved task status below using real `change.id`.
+                let real_id = val["change"]["id"].as_str().unwrap_or(&rec.finding_id);
+                if real_id != "conflict-409"
+                    && real_id != "pending-proposal"
+                    && real_id != "unknown"
+                {
+                    let t_url = format!("{base}/projects/{project}/tasks/{real_id}/status");
+                    let t_nonce = format!("doc-tchk-{}-{now}", &rec.error_signature[..12]);
+                    if let Ok(t_auth) = tixology_identity::sign(
+                        doctor_key, &t_url, "GET", b"", now as i64, &t_nonce,
+                    ) && let Ok(t_resp) =
+                        agent.get(&t_url).header("Authorization", &t_auth).call()
+                    {
+                        let (tst, tval) = read_ureq_status_and_json(t_resp);
+                        if tst == 404 {
+                            return PriorFindingState::Terminal("not_found_404".into());
+                        }
+                        if tst == 200 {
+                            let status = tval["status"].as_str().unwrap_or("");
+                            return if matches!(
+                                status,
+                                "completed" | "closed" | "cancelled" | "rejected"
+                            ) {
+                                PriorFindingState::Terminal(status.to_owned())
+                            } else {
+                                PriorFindingState::StillOpen(status.to_owned())
+                            };
+                        }
+                    }
+                }
+                return PriorFindingState::ConflictRecoverable;
             }
             other => {
                 return PriorFindingState::UnknownError(format!(
@@ -2936,7 +2983,10 @@ fn check_prior_finding_state(
             }
         }
     }
-    if rec.finding_id != "conflict-409" && rec.finding_id != "unknown" {
+    if rec.finding_id == "conflict-409" || rec.finding_id == "pending-proposal" {
+        return PriorFindingState::ConflictRecoverable;
+    }
+    if rec.finding_id != "unknown" {
         let url = format!("{base}/projects/{project}/tasks/{}/status", rec.finding_id);
         let nonce = format!("doc-tchk-{}-{now}", &rec.error_signature[..12]);
         let Ok(auth) = tixology_identity::sign(doctor_key, &url, "GET", b"", now as i64, &nonce)
@@ -2948,6 +2998,10 @@ fn check_prior_finding_state(
             Err(e) => return PriorFindingState::UnknownError(e.to_string()),
         };
         let (st, val) = read_ureq_status_and_json(resp);
+        if st == 404 {
+            // V3-S3: Clear stale task pointer instead of wedging permanently.
+            return PriorFindingState::Terminal("not_found_404".into());
+        }
         if st == 200 {
             let status = val["status"].as_str().unwrap_or("");
             return if matches!(status, "completed" | "closed" | "cancelled" | "rejected") {
@@ -2961,7 +3015,7 @@ fn check_prior_finding_state(
             rec.finding_id
         ));
     }
-    PriorFindingState::UnknownError("no proposal_id or task_id recorded".into())
+    PriorFindingState::ConflictRecoverable
 }
 
 fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
@@ -3107,6 +3161,8 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
             overlay,
             no_overlay,
             force,
+            skip_due_check,
+            proposals_file,
             dedup_cooldown_seconds,
             dry_run,
             allow_loopback_http,
@@ -3120,8 +3176,17 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
             trigger,
         } => {
             let now = fleet_now_secs();
-            // V2-B5: ALWAYS load workspace central config fail-closed.
-            // `--force` NEVER overrides `enabled = false` or a missing section.
+            // V2-B5 / V3-N1: ALWAYS load workspace central config fail-closed.
+            // If an explicit `--config <path>` does not exist, exit non-zero
+            // instead of masquerading a typo as a deliberate disable!
+            if let Some(cfg_path) = config.as_deref()
+                && !cfg_path.is_file()
+            {
+                return Err((
+                    2,
+                    format!("explicit --config file not found: {}", cfg_path.display()),
+                ));
+            }
             let ad = match load_agent_doctor_policy_fail_closed(
                 config.as_deref(),
                 overlay.as_deref(),
@@ -3129,7 +3194,10 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                 repo_root.as_deref(),
             ) {
                 Ok(cfg) => cfg,
-                Err((_code, reason)) => {
+                Err((code, reason)) => {
+                    if config.is_some() {
+                        return Err((code, reason));
+                    }
                     return print_json(&json!({
                         "disabled": true,
                         "reason": reason,
@@ -3173,8 +3241,12 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
 
             let mut ledger = tixology_agentd::agent_doctor::AgentDoctorLedger::open(state_dir)
                 .map_err(fleet_err)?;
-            // `--force` bypasses ONLY hourly interval / backoff checks when enabled = true.
-            if trigger == "hourly" && !*force && !ledger.is_hourly_due(now, policy_interval) {
+            // `--force` / `--skip-due-check` bypass ONLY hourly interval checks when enabled = true.
+            if trigger == "hourly"
+                && !*force
+                && !*skip_due_check
+                && !ledger.is_hourly_due(now, policy_interval)
+            {
                 return print_json(&json!({
                     "skipped_not_due": true,
                     "interval_seconds": policy_interval,
@@ -3185,14 +3257,29 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                 }));
             }
 
-            req.consecutive_external_failures = ledger.consecutive_external_failures();
-            let report = tixology_agentd::agent_doctor::diagnose_doctor_input(&req);
-            let in_backoff = ledger.backoff_until().is_some_and(|u| u > now);
-            let suppress_external_record =
-                in_backoff && !*force && report.external_count > 0 && report.harness_bug_count == 0;
-            if !suppress_external_record {
-                ledger.record_diagnosis(&report, now).map_err(fleet_err)?;
-            }
+            // V3-B1: When invoked internally with `--proposals-file`, use the
+            // already-diagnosed proposals directly and DO NOT re-diagnose or
+            // overwrite `last_healthy` / `last_hourly_run_at` / external backoff!
+            let (report_opt, proposals, suppress_external_record) = if let Some(pf) = proposals_file
+            {
+                let raw_pf = fs::read_to_string(pf)
+                    .map_err(|e| (2, format!("cannot read {}: {e}", pf.display())))?;
+                let parsed_props: Vec<tixology_agentd::agent_doctor::DoctorBugProposalDraft> =
+                    serde_json::from_str(&raw_pf)
+                        .map_err(|e| (2, format!("invalid proposals JSON: {e}")))?;
+                (None, parsed_props, false)
+            } else {
+                req.consecutive_external_failures = ledger.consecutive_external_failures();
+                let rep = tixology_agentd::agent_doctor::diagnose_doctor_input(&req);
+                let in_backoff = ledger.backoff_until().is_some_and(|u| u > now);
+                let suppress =
+                    in_backoff && !*force && rep.external_count > 0 && rep.harness_bug_count == 0;
+                if !suppress {
+                    ledger.record_diagnosis(&rep, now).map_err(fleet_err)?;
+                }
+                let props = rep.bug_proposals.clone();
+                (Some(rep), props, suppress)
+            };
 
             let pruned = if policy_safe_prune && !*dry_run {
                 maybe_safe_prune_worktrees(
@@ -3214,7 +3301,7 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
             let mut errors = Vec::new();
             let agent = build_fleet_http_agent();
 
-            for prop in &report.bug_proposals {
+            for prop in &proposals {
                 if !ledger.should_file_finding(&prop.error_signature, now) {
                     ledger
                         .record_dedup_hit(&prop.error_signature, now)
@@ -3281,6 +3368,23 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                         }
                         PriorFindingState::Terminal(_) => {
                             advance_epoch = true;
+                        }
+                        PriorFindingState::ConflictRecoverable => {
+                            // V3-B5: Recover gracefully without permanently
+                            // wedging the signature on `no proposal_id recorded`.
+                            ledger
+                                .refresh_cooldown(
+                                    &prop.error_signature,
+                                    now,
+                                    cooldown_secs,
+                                    Some("conflict_cooldown"),
+                                )
+                                .map_err(fleet_err)?;
+                            deduplicated.push(json!({
+                                "error_signature": prop.error_signature,
+                                "source": "http_409_conflict_cooldown",
+                            }));
+                            continue;
                         }
                         PriorFindingState::UnknownError(msg) => {
                             // Fail safe: do NOT advance epoch or spam a duplicate when
@@ -3405,12 +3509,13 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                     &prop.title,
                     now,
                 ) {
-                    Ok(Some(pending_pid)) => {
+                    Ok(Some((pending_pid, change_id))) => {
+                        let stored_finding_id = change_id.as_deref().unwrap_or("unknown");
                         ledger
                             .record_filed_finding_full(
                                 &prop.error_signature,
                                 &idempotency_key,
-                                "pending-proposal",
+                                stored_finding_id,
                                 Some(&pending_pid),
                                 Some("pending"),
                                 "dedup_pending",
@@ -3428,6 +3533,7 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
                         deduplicated.push(json!({
                             "error_signature": prop.error_signature,
                             "existing_proposal_id": pending_pid,
+                            "existing_id": change_id,
                             "source": "remote_pending_proposal",
                         }));
                         continue;
@@ -3549,7 +3655,7 @@ fn execute_doctor_cmd(cmd: &AgentDoctorCmd) -> Result<(), (u8, String)> {
             }
 
             let out_json = json!({
-                "report": report,
+                "report": report_opt,
                 "filed": filed,
                 "deduplicated": deduplicated,
                 "skipped_dry_run": skipped_dry_run,

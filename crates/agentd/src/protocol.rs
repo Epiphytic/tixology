@@ -57,6 +57,10 @@ pub enum Request {
         max_recovery_attempts: u32,
     },
     DoctorStatus,
+    DoctorTickTrigger {
+        #[serde(default)]
+        hourly: bool,
+    },
     DoctorTick {
         input: Box<crate::agent_doctor::DoctorDiagnosisInput>,
     },
@@ -106,6 +110,10 @@ enum RequestFields {
         max_recovery_attempts: u32,
     },
     DoctorStatus {},
+    DoctorTickTrigger {
+        #[serde(default)]
+        hourly: bool,
+    },
     DoctorTick {
         input: Box<crate::agent_doctor::DoctorDiagnosisInput>,
     },
@@ -143,6 +151,7 @@ impl From<RequestFields> for Request {
                 max_recovery_attempts,
             },
             RequestFields::DoctorStatus {} => Self::DoctorStatus,
+            RequestFields::DoctorTickTrigger { hourly } => Self::DoctorTickTrigger { hourly },
             RequestFields::DoctorTick { input } => Self::DoctorTick { input },
             RequestFields::Stop {} => Self::Stop,
         }

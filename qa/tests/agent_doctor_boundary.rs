@@ -351,9 +351,23 @@ fn b5_changed_lost_ticket_and_subsequent_bugs_never_deadlock_on_409() {
         tix_bin.display()
     );
 
-    let tmp = std::env::temp_dir().join(format!("tix-aaf06-b5-cli-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&tmp);
-    fs::create_dir_all(&tmp).unwrap();
+    struct TempDirGuard(std::path::PathBuf);
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let tmp_guard = TempDirGuard(std::env::temp_dir().join(format!(
+        "tix-aaf06-b5-cli-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )));
+    let tmp = &tmp_guard.0;
+    let _ = fs::remove_dir_all(tmp);
+    fs::create_dir_all(tmp).unwrap();
     let key_path = tmp.join("doctor.key");
     fs::write(&key_path, format!("{:064x}\n", 8u8)).unwrap();
     fs::set_permissions(&key_path, fs::Permissions::from_mode(0o600)).unwrap();
@@ -493,18 +507,65 @@ managed_permissions = ["observe", "transcript", "screen"]
     let r3 = run_tick(t2_plus_bug, &state_dir);
     assert_eq!(r3["filed"].as_array().unwrap().len(), 2);
 
-    // 4. Fresh state dir with T1 still pending -> deterministic idempotency
-    // replay returns the SAME proposal IDs with ZERO new proposals created!
+    // 4. V3-B4: Losing `task-fix-login-flow` and `task-update-readme-docs`
+    // MUST produce TWO distinct findings (not merged as `[REDACTED]`).
+    let two_tasks = json!({
+        "observed_at": 1_800_000_600,
+        "leases": [
+            {
+                "task_id": "task-fix-login-flow",
+                "worker_exited_without_receipt": true,
+                "dwell_secs": 120
+            },
+            {
+                "task_id": "task-update-readme-docs",
+                "worker_exited_without_receipt": true,
+                "dwell_secs": 120
+            }
+        ]
+    });
+    let r_two_tasks = run_tick(two_tasks, &state_dir);
+    assert_eq!(
+        r_two_tasks["filed"].as_array().unwrap().len(),
+        2,
+        "V3-B4 merged distinct task-* IDs: {r_two_tasks}"
+    );
+    let all_props = p.check(1, "GET", "/proposals", None, 200);
+    let all_props_str = all_props.to_string();
+    assert!(all_props_str.contains("task-fix-login-flow"));
+    assert!(all_props_str.contains("task-update-readme-docs"));
+    assert_eq!(all_props["proposals"].as_array().unwrap().len(), 6);
+
+    // 5. V3-B5: Fresh state dir with T1 still pending AND changed run_id/claim_generation ->
+    // stable keyed body replays idempotently with ZERO 409s and ZERO new proposals!
     let fresh_state = tmp.join("fresh-state");
-    let r4_fresh = run_tick(t1_in, &fresh_state);
-    assert_eq!(r4_fresh["errors"].as_array().unwrap().len(), 0);
+    let t1_changed_ev = json!({
+        "observed_at": 1_800_000_700,
+        "run_id": "run-different-wave99",
+        "workflow_version": "v99",
+        "leases": [{
+            "task_id": "ticket-T1",
+            "claim_generation": "gen-99",
+            "worker_exited_without_receipt": true,
+            "dwell_secs": 120
+        }],
+        "symptoms": [{
+            "component": "hook",
+            "code": "hook_protocol_error",
+            "message": r#"GITHUB_TOKEN=ghp_otherSecret {"password": "pw_other"} file:///Users/bob/secret"#
+        }]
+    });
+    let r4_fresh = run_tick(t1_changed_ev, &fresh_state);
+    assert_eq!(
+        r4_fresh["errors"].as_array().unwrap().len(),
+        0,
+        "V3-B5 errors on replay with changed evidence: {r4_fresh}"
+    );
     assert_eq!(
         p.check(1, "GET", "/proposals", None, 200)["proposals"]
             .as_array()
             .unwrap()
             .len(),
-        4
+        6
     );
-
-    let _ = fs::remove_dir_all(&tmp);
 }

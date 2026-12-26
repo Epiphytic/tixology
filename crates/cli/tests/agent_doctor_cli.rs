@@ -160,7 +160,7 @@ impl StubServer {
                                     json!({ "version": 1, "truncated": false, "matches": [] })
                                 };
                                 (200u16, serde_json::to_vec(&v).unwrap(), "application/json")
-                            } else if path.contains("/proposals") {
+                            } else if path.ends_with("/proposals") || path.contains("/proposals?") {
                                 let v = if let Some((ref pid, ref title)) = pending_proposal {
                                     json!({
                                         "proposals": [{
@@ -716,4 +716,271 @@ managed_permissions = ["observe", "transcript", "screen"]
     let err_json: Value = serde_json::from_slice(&err_out.stdout).unwrap();
     assert_eq!(err_json["errors"].as_array().unwrap().len(), 1);
     assert_eq!(err_json["filed"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn round3_missing_explicit_config_proposals_file_and_conflict_recovery() {
+    let dir = tempfile::tempdir().unwrap();
+    let state_dir = dir.path().join("state");
+    let key_path = dir.path().join("doctor.key");
+    write_private_file(&key_path, &format!("{:064x}\n", 43u8));
+    let enabled_cfg = write_enabled_config(dir.path());
+    let bug_input = dir.path().join("bug.json");
+    write_private_file(
+        &bug_input,
+        &json!({
+            "observed_at": 1_800_000_300,
+            "symptoms": [{
+                "component": "agent-turn",
+                "code": "hook_protocol_error",
+                "message": "hook failed cleanly"
+            }]
+        })
+        .to_string(),
+    );
+
+    // V3-N1: Explicit nonexistent `--config` exits non-zero (code 2).
+    let missing_cfg = dir.path().join("does-not-exist.toml");
+    let missing_out = Command::new(tix_bin())
+        .args(["pool", "doctor", "tick", "--state-dir"])
+        .arg(&state_dir)
+        .args(["--input"])
+        .arg(&bug_input)
+        .args(["--config"])
+        .arg(&missing_cfg)
+        .args([
+            "--no-overlay",
+            "--origin",
+            "http://127.0.0.1:9",
+            "--project",
+            "tixology",
+            "--doctor-key-file",
+        ])
+        .arg(&key_path)
+        .args([
+            "--parent-task",
+            "investigations-root",
+            "--allow-loopback-http",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(
+        missing_out.status.code(),
+        Some(2),
+        "expected exit code 2 for missing explicit --config, got {:?}: {}",
+        missing_out.status.code(),
+        String::from_utf8_lossy(&missing_out.stderr)
+    );
+
+    // V3-B1: `--proposals-file` + `--skip-due-check` files proposals without
+    // overwriting `last_healthy: false` in the existing ledger!
+    let pre_ledger_dir = dir.path().join("pre-state");
+    fs::create_dir_all(&pre_ledger_dir).unwrap();
+    fs::set_permissions(&pre_ledger_dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let pre_ledger = pre_ledger_dir.join("agent-doctor-ledger.json");
+    write_private_file(
+        &pre_ledger,
+        &json!({
+            "version": 1,
+            "last_run_at": 1_800_000_300u64,
+            "last_hourly_run_at": 1_800_000_300u64,
+            "last_healthy": false,
+            "consecutive_external_failures": 2,
+            "backoff_until": 1_800_001_000u64,
+            "filed_findings": {},
+            "recent_runs": [],
+            "advisories": [],
+            "pruned_worktrees": [],
+            "observed_dead_at": {}
+        })
+        .to_string(),
+    );
+    let props_file = dir.path().join("props.json");
+    let sig = "a".repeat(64);
+    write_private_file(
+        &props_file,
+        &json!([{
+            "error_signature": sig,
+            "idempotency_key": format!("agent-doctor-{}", &sig[..32]),
+            "title": "Agent Doctor: hook_protocol_failure in agent-turn (aaaaaaaaaaaa)",
+            "description": format!("Classification: harness_bug (hook_protocol_failure)\nComponent: agent-turn\nCode: hook_protocol_error\nError signature: {sig}\nSummary: hook failed"),
+            "evidence_note": "",
+            "reason": "hook_protocol_failure",
+            "component": "agent-turn",
+            "task_ids": []
+        }])
+        .to_string(),
+    );
+    let empty_in = dir.path().join("empty.json");
+    write_private_file(&empty_in, r#"{"observed_at": 1800000300}"#);
+    let stub = StubServer::start(None, "suggest", 201, None, 3);
+    let pf_out = Command::new(tix_bin())
+        .args(["pool", "doctor", "tick", "--state-dir"])
+        .arg(&pre_ledger_dir)
+        .args(["--input"])
+        .arg(&empty_in)
+        .args(["--proposals-file"])
+        .arg(&props_file)
+        .args(["--skip-due-check", "--config"])
+        .arg(&enabled_cfg)
+        .args([
+            "--no-overlay",
+            "--origin",
+            &stub.origin,
+            "--project",
+            "tixology",
+            "--doctor-key-file",
+        ])
+        .arg(&key_path)
+        .args([
+            "--parent-task",
+            "investigations-root",
+            "--allow-loopback-http",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        pf_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pf_out.stderr)
+    );
+    let pf_json: Value = serde_json::from_slice(&pf_out.stdout).unwrap();
+    assert_eq!(pf_json["filed"].as_array().unwrap().len(), 1);
+    assert_eq!(pf_json["status"]["last_healthy"], false);
+    assert_eq!(pf_json["status"]["consecutive_external_failures"], 2);
+
+    // V3-B5: Recoverable `conflict-409` after cooldown refreshes cooldown and
+    // exits 0 instead of wedging permanently with exit 1!
+    let conflict_state = dir.path().join("conflict-state");
+    let stub_c = StubServer::start(None, "suggest", 409, None, 3);
+    let c1 = Command::new(tix_bin())
+        .args(["pool", "doctor", "tick", "--state-dir"])
+        .arg(&conflict_state)
+        .args(["--input"])
+        .arg(&bug_input)
+        .args(["--config"])
+        .arg(&enabled_cfg)
+        .args([
+            "--no-overlay",
+            "--origin",
+            &stub_c.origin,
+            "--project",
+            "tixology",
+            "--doctor-key-file",
+        ])
+        .arg(&key_path)
+        .args([
+            "--parent-task",
+            "investigations-root",
+            "--allow-loopback-http",
+        ])
+        .output()
+        .unwrap();
+    assert!(c1.status.success());
+    let c_ledger = conflict_state.join("agent-doctor-ledger.json");
+    let mut doc: Value = serde_json::from_slice(&fs::read(&c_ledger).unwrap()).unwrap();
+    for rec in doc["filed_findings"].as_object_mut().unwrap().values_mut() {
+        rec["cooldown_until"] = json!(0);
+    }
+    write_private_file(&c_ledger, &doc.to_string());
+    let c2 = Command::new(tix_bin())
+        .args(["pool", "doctor", "tick", "--state-dir"])
+        .arg(&conflict_state)
+        .args(["--input"])
+        .arg(&bug_input)
+        .args(["--config"])
+        .arg(&enabled_cfg)
+        .args([
+            "--no-overlay",
+            "--origin",
+            "http://127.0.0.1:9",
+            "--project",
+            "tixology",
+            "--doctor-key-file",
+        ])
+        .arg(&key_path)
+        .args([
+            "--parent-task",
+            "investigations-root",
+            "--allow-loopback-http",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        c2.status.success(),
+        "conflict-409 wedged exit non-zero: {}",
+        String::from_utf8_lossy(&c2.stderr)
+    );
+    let c2_json: Value = serde_json::from_slice(&c2.stdout).unwrap();
+    assert_eq!(
+        c2_json["deduplicated"][0]["source"],
+        "http_409_conflict_cooldown"
+    );
+
+    // V3-S3: HTTP 404 on prior proposal_id clears stale pointer and re-evaluates cleanly!
+    let stale404_state = dir.path().join("stale404-state");
+    let stub_404_first = StubServer::start(None, "suggest", 201, None, 3);
+    let s1 = Command::new(tix_bin())
+        .args(["pool", "doctor", "tick", "--state-dir"])
+        .arg(&stale404_state)
+        .args(["--input"])
+        .arg(&bug_input)
+        .args(["--config"])
+        .arg(&enabled_cfg)
+        .args([
+            "--no-overlay",
+            "--origin",
+            &stub_404_first.origin,
+            "--project",
+            "tixology",
+            "--doctor-key-file",
+        ])
+        .arg(&key_path)
+        .args([
+            "--parent-task",
+            "investigations-root",
+            "--allow-loopback-http",
+        ])
+        .output()
+        .unwrap();
+    assert!(s1.status.success());
+    let s_ledger = stale404_state.join("agent-doctor-ledger.json");
+    let mut sdoc: Value = serde_json::from_slice(&fs::read(&s_ledger).unwrap()).unwrap();
+    for rec in sdoc["filed_findings"].as_object_mut().unwrap().values_mut() {
+        rec["cooldown_until"] = json!(0);
+    }
+    write_private_file(&s_ledger, &sdoc.to_string());
+    // StubServer returns 404 for unknown GET /proposals/{id}, then 200 on
+    // duplicates/proposals list, then 201 on tasks/add!
+    let stub_404_next = StubServer::start(None, "suggest", 201, None, 4);
+    let s2 = Command::new(tix_bin())
+        .args(["pool", "doctor", "tick", "--state-dir"])
+        .arg(&stale404_state)
+        .args(["--input"])
+        .arg(&bug_input)
+        .args(["--config"])
+        .arg(&enabled_cfg)
+        .args([
+            "--no-overlay",
+            "--origin",
+            &stub_404_next.origin,
+            "--project",
+            "tixology",
+            "--doctor-key-file",
+        ])
+        .arg(&key_path)
+        .args([
+            "--parent-task",
+            "investigations-root",
+            "--allow-loopback-http",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        s2.status.success(),
+        "stale 404 wedged tick: {}",
+        String::from_utf8_lossy(&s2.stderr)
+    );
+    let s2_json: Value = serde_json::from_slice(&s2.stdout).unwrap();
+    assert_eq!(s2_json["filed"].as_array().unwrap().len(), 1);
 }

@@ -499,12 +499,10 @@ fn collect_fleet_ledger_observations(
                 None
             };
             let dwell_secs = now.saturating_sub(slot.last_heartbeat_at.max(slot.started_at));
-            let receipt_ids = slot
-                .claim_id
-                .iter()
-                .chain(slot.operation_id.iter())
-                .cloned()
-                .collect();
+            // V3-B3: Do NOT populate `receipt_ids` from `claim_id`/`operation_id`
+            // (every assigned slot has those, which broke lost-ticket detection
+            // and mislabeled claim/op IDs as handoff receipts).
+            let receipt_ids = Vec::new();
             leases.push(DoctorLeaseObs {
                 task_id: task_id.clone(),
                 slot_id: Some(slot.slot_id.clone()),
@@ -610,7 +608,14 @@ pub fn collect_local_observations(
     hourly_due: bool,
 ) -> DoctorDiagnosisInput {
     let mut dead_map = BTreeMap::new();
-    collect_local_observations_with_state(root, now, daemon_healthy, hourly_due, &mut dead_map)
+    collect_local_observations_with_state(
+        root,
+        now,
+        daemon_healthy,
+        hourly_due,
+        &mut dead_map,
+        true,
+    )
 }
 
 fn collect_local_observations_with_state(
@@ -619,6 +624,7 @@ fn collect_local_observations_with_state(
     daemon_healthy: bool,
     hourly_due: bool,
     observed_dead_at: &mut BTreeMap<String, u64>,
+    scan_worktrees: bool,
 ) -> DoctorDiagnosisInput {
     let mut input = DoctorDiagnosisInput {
         observed_at: now,
@@ -669,7 +675,8 @@ fn collect_local_observations_with_state(
         }
     }
 
-    if let Some(ref cfg) = runtime_cfg
+    if scan_worktrees
+        && let Some(ref cfg) = runtime_cfg
         && let (Some(repo), Some(pool)) = (cfg.repo_root.as_deref(), cfg.pool_root.as_deref())
         && let Ok(wts) = inspect_worktrees_readonly_at(repo, pool, &referenced_worktrees, now)
     {
@@ -738,8 +745,9 @@ fn worktree_status_flags(wt_path: &Path) -> (bool, bool) {
     (is_dirty, has_ignored)
 }
 
-/// V2-S1: Refuse pruning worktrees that contain `skip-worktree` (`S `) or
-/// `assume-unchanged` (`h `) entries because `git status` hides edits to them.
+/// V2-S1 / V3-S2: Refuse pruning worktrees that contain ANY `skip-worktree`
+/// (`S`), `assume-unchanged` (`h`), combined (`s`), or other lowercase tag
+/// entry in `git ls-files -v` because `git status` hides local edits to them.
 fn has_hidden_index_flags(wt_path: &Path) -> bool {
     let Ok(out) = run_git_bounded(
         &[
@@ -756,9 +764,13 @@ fn has_hidden_index_flags(wt_path: &Path) -> bool {
     if !out.status.success() {
         return true;
     }
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .any(|line| line.starts_with("S ") || line.starts_with("h "))
+    String::from_utf8_lossy(&out.stdout).lines().any(|line| {
+        let mut chars = line.chars();
+        matches!(
+            (chars.next(), chars.next()),
+            (Some(tag), Some(' ')) if tag == 'S' || tag.is_ascii_lowercase()
+        )
+    })
 }
 
 fn unpushed_commit_count(wt_path: &Path) -> u64 {
@@ -800,7 +812,7 @@ fn any_live_process_cwd_in_worktree(target: &Path) -> bool {
     ) else {
         // On systems without lsof, fall back to Linux /proc/*/cwd if available.
         let Ok(entries) = fs::read_dir("/proc") else {
-            return false;
+            return true; // fail closed when neither lsof nor /proc is available
         };
         for entry in entries.flatten() {
             let name = entry.file_name();
@@ -815,6 +827,10 @@ fn any_live_process_cwd_in_worktree(target: &Path) -> bool {
         }
         return false;
     };
+    // V3-S2: Fail closed when `lsof` exits non-zero (never assume no live process).
+    if !out.status.success() {
+        return true;
+    }
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         if let Some(p) = line.strip_prefix('n')
             && (p == canon_str.as_ref() || Path::new(p).starts_with(&canon))
@@ -1715,12 +1731,22 @@ fn bounded_report_json(report: &DoctorDiagnosisReport) -> Value {
 /// Run a complete read-first diagnostic tick for `root` (collecting fleet
 /// observations with `observed_dead_at` tracking, reporting corrupt ledgers,
 /// filtering stale escalations, honoring backoff, and returning a strictly
-/// frame-bounded JSON reply — V2-B3, V2-B4, V2-S4).
+/// frame-bounded JSON reply — V2-B3, V2-B4, V2-S4, V3-B2).
 pub fn run_doctor_tick_for_root(
+    root: &Path,
+    input: DoctorDiagnosisInput,
+    now: u64,
+    daemon_reachable: bool,
+) -> Result<Value> {
+    run_doctor_tick_for_root_with_options(root, input, now, daemon_reachable, true)
+}
+
+pub fn run_doctor_tick_for_root_with_options(
     root: &Path,
     mut input: DoctorDiagnosisInput,
     now: u64,
     daemon_reachable: bool,
+    scan_worktrees: bool,
 ) -> Result<Value> {
     let doctor_dir = root.join("doctor");
     let mut ledger = AgentDoctorLedger::open(&doctor_dir)?;
@@ -1736,6 +1762,7 @@ pub fn run_doctor_tick_for_root(
         input.orchestrator_daemon_healthy,
         input.hourly_due,
         &mut ledger.state.observed_dead_at,
+        scan_worktrees,
     );
     if input.leases.is_empty() {
         input.leases = collected.leases;
@@ -1773,14 +1800,19 @@ pub fn run_doctor_tick_for_root(
 }
 
 /// When `<root>/doctor-config.json` explicitly enables Agent Doctor filing or
-/// pruning, invoke `tix pool doctor tick` so the timer and stuck-state wakeup
-/// actually execute recovery and self-filing end to end (V2-B3).
-pub fn maybe_execute_configured_filing(root: &Path, report_json: &Value, trigger: &str) {
-    let Some(cfg) = load_doctor_runtime_config(root) else {
-        return;
-    };
+/// pruning, invoke `tix pool doctor tick` with the **already-diagnosed**
+/// `bug_proposals` via `--proposals-file` and `--skip-due-check` so:
+/// - hourly and stuck ticks both actually file real proposals (V3-B1),
+/// - `last_healthy`, `last_hourly_run_at`, and backoff are NEVER overwritten (V3-B1),
+/// - failures are returned and surfaced rather than silently discarded (V3-B1).
+pub fn maybe_execute_configured_filing(
+    root: &Path,
+    report_json: &Value,
+    trigger: &str,
+) -> Option<Value> {
+    let cfg = load_doctor_runtime_config(root)?;
     if !cfg.enabled || (!cfg.auto_file_harness_bugs && !cfg.safe_worktree_prune) {
-        return;
+        return None;
     }
     let (Some(origin), Some(project), Some(parent_task), Some(key_file)) = (
         cfg.origin.as_deref(),
@@ -1788,8 +1820,21 @@ pub fn maybe_execute_configured_filing(root: &Path, report_json: &Value, trigger
         cfg.parent_task.as_deref(),
         cfg.doctor_key_file.as_deref(),
     ) else {
-        return;
+        return Some(json!({
+            "ok": false,
+            "error": "doctor-config.json missing origin, project, parent_task, or doctor_key_file",
+        }));
     };
+    let proposals = report_json
+        .get("bug_proposals")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if proposals.is_empty() && !cfg.safe_worktree_prune {
+        return Some(
+            json!({ "ok": true, "filed": [], "deduplicated": [], "skipped": "no_proposals" }),
+        );
+    }
     let tix_bin = cfg
         .tix_bin
         .clone()
@@ -1800,24 +1845,40 @@ pub fn maybe_execute_configured_filing(root: &Path, report_json: &Value, trigger
                 .filter(|p| p.is_file())
         })
         .unwrap_or_else(|| PathBuf::from("tix"));
-    let Ok(mut tmp) = tempfile::NamedTempFile::new_in(root.join("doctor")) else {
-        return;
+    let doctor_dir = root.join("doctor");
+    let _ = ensure_private_dir(&doctor_dir);
+    let Ok(mut tmp_props) = tempfile::NamedTempFile::new_in(&doctor_dir) else {
+        return Some(json!({ "ok": false, "error": "failed to create temp proposals file" }));
     };
-    let input = DoctorDiagnosisInput {
+    let Ok(prop_bytes) = serde_json::to_vec(&proposals) else {
+        return Some(json!({ "ok": false, "error": "failed to encode proposals JSON" }));
+    };
+    if tmp_props.write_all(&prop_bytes).is_err() || tmp_props.flush().is_err() {
+        return Some(json!({ "ok": false, "error": "failed to write temp proposals file" }));
+    }
+    let _ = fs::set_permissions(tmp_props.path(), fs::Permissions::from_mode(0o600));
+
+    let Ok(mut tmp_input) = tempfile::NamedTempFile::new_in(&doctor_dir) else {
+        return Some(json!({ "ok": false, "error": "failed to create temp input file" }));
+    };
+    let empty_input = DoctorDiagnosisInput {
         observed_at: report_json["observed_at"].as_u64().unwrap_or(0),
         ..Default::default()
     };
-    let Ok(bytes) = serde_json::to_vec(&input) else {
-        return;
-    };
-    if tmp.write_all(&bytes).is_err() || tmp.flush().is_err() {
-        return;
+    if let Ok(ib) = serde_json::to_vec(&empty_input) {
+        let _ = tmp_input.write_all(&ib);
+        let _ = tmp_input.flush();
     }
+    let _ = fs::set_permissions(tmp_input.path(), fs::Permissions::from_mode(0o600));
+
     let mut cmd = Command::new(tix_bin);
     cmd.args(["pool", "doctor", "tick", "--state-dir"])
-        .arg(root.join("doctor"))
+        .arg(&doctor_dir)
         .args(["--input"])
-        .arg(tmp.path())
+        .arg(tmp_input.path())
+        .args(["--proposals-file"])
+        .arg(tmp_props.path())
+        .arg("--skip-due-check")
         .args([
             "--origin",
             origin,
@@ -1846,9 +1907,34 @@ pub fn maybe_execute_configured_filing(root: &Path, report_json: &Value, trigger
             .arg(pool)
             .arg("--safe-prune");
     }
-    let _ = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+    match cmd.stdin(Stdio::null()).output() {
+        Ok(out) => {
+            let parsed = serde_json::from_slice::<Value>(&out.stdout).ok();
+            let ok = out.status.success();
+            if !ok {
+                let err_text = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                eprintln!(
+                    "tix-agentd: agent-doctor filing failed ({}): {err_text}",
+                    out.status
+                );
+                return Some(json!({
+                    "ok": false,
+                    "exit_code": out.status.code(),
+                    "error": redact_text(&err_text, 256),
+                    "result": parsed,
+                }));
+            }
+            Some(json!({
+                "ok": true,
+                "result": parsed,
+            }))
+        }
+        Err(e) => {
+            eprintln!("tix-agentd: failed to launch tix pool doctor tick: {e}");
+            Some(json!({
+                "ok": false,
+                "error": redact_text(&e.to_string(), 256),
+            }))
+        }
+    }
 }
