@@ -496,10 +496,16 @@ fn localvm_session_backend_end_to_end_prepare_drain_mismatch_reconcile_and_clock
     use tixology_plugin_sandbox_localvm::{LocalVmExecBackend, LocalVmSessionBackend};
     use tixology_plugin_sdk::{ConformanceHooks, SandboxPlugin, TixPlugin};
 
-    let tmp = tempfile::tempdir().unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let img_path = tmp.path().canonicalize().unwrap().join("base.qcow2");
     let img_bytes = b"fake-localvm-image-bytes";
     std::fs::write(&img_path, img_bytes).unwrap();
+    std::fs::set_permissions(&img_path, std::fs::Permissions::from_mode(0o600)).unwrap();
     let img_sha: [u8; 32] = Sha256::digest(img_bytes).into();
     let img_digest = format!("sha256:{}", hex::encode(img_sha));
 
@@ -788,10 +794,16 @@ fn localvm_v4_boot_timeout_retry_adoption_and_drained_orphan_reconcile() {
     use tixology_plugin_sandbox_localvm::{LocalVmExecBackend, LocalVmSessionBackend};
     use tixology_plugin_sdk::{ConformanceHooks, SandboxPlugin, TixPlugin};
 
-    let tmp = tempfile::tempdir().unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let img_path = tmp.path().canonicalize().unwrap().join("base.qcow2");
     let img_bytes = b"fake-localvm-v4-image-bytes";
     std::fs::write(&img_path, img_bytes).unwrap();
+    std::fs::set_permissions(&img_path, std::fs::Permissions::from_mode(0o600)).unwrap();
     let img_sha: [u8; 32] = Sha256::digest(img_bytes).into();
     let img_digest = format!("sha256:{}", hex::encode(img_sha));
 

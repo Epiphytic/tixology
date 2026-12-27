@@ -195,14 +195,14 @@ fn read_command_recovers_from_throttling_and_a_truncated_body() {
 fn failed_mutation_http_statuses_never_guarantee_noncommit() {
     let credentials = credentials();
     for status in [408, 429, 503] {
-        let request = crate::Command::Claim {
+        let request = crate::Command::Claim(Box::new(crate::ClaimArgs {
             id: "doc".into(),
             lease_seconds: 60,
             force: false,
             execution_brief: false,
             turn_binding: None,
             worker: Default::default(),
-        }
+        }))
         .request(&credentials)
         .unwrap();
         let result = run_script(

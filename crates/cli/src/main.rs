@@ -79,7 +79,7 @@ use std::{
     time::Duration,
 };
 
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
 use k256::schnorr::VerifyingKey;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -393,7 +393,7 @@ enum PhaseCommand {
 enum Command {
     /// Sign a typed CI operation using a local native profile
     #[command(subcommand)]
-    Ci(ci_sign::Action),
+    Ci(Box<ci_sign::Action>),
     /// Create one task and print the signed node receipt
     #[command(
         after_long_help = "Use tix add for a finding. For a batch in a new phase, use tix phase preview FILE followed by tix phase apply FILE --digest DIGEST. Use tix accept for ordinary admission or tix workflow accept for a pinned workflow."
@@ -408,15 +408,15 @@ enum Command {
     )]
     Priority(task_commands::Priority),
     /// Manage scoped Tix agents and the local listener service.
-    Agent(agent_cli::Agent),
+    Agent(Box<agent_cli::Agent>),
     /// Create, inspect, attach and resolve artifacts
     #[command(subcommand)]
-    Artifact(artifact_links::Command),
+    Artifact(Box<artifact_links::Command>),
     /// Coordinate transcription with a local-only adapter
     #[command(subcommand)]
     Transcription(transcription::Command),
     /// Diagnose CLI, plugin, signing session, and service compatibility
-    Doctor(doctor::OptionsDoctor),
+    Doctor(Box<doctor::OptionsDoctor>),
     /// Check the current role, revision and local readiness without taking work
     Preflight(doctor::preflight::Args),
     /// Capture a finding under an authorized parent
@@ -458,30 +458,8 @@ enum Command {
         after_long_help = "To include completed tasks in dependencies, pass --include-completed."
     )]
     Graph(graph_check::Command),
-    /// Inspect the local source code ontology
-    #[command(subcommand)]
-    Code(tixology_cli::code_graph::CodeCommand),
-    /// Validate, inspect, and resolve central runtime configuration
-    #[command(subcommand)]
-    Config(tixology_cli::config_cmd::ConfigCommand),
-    /// Validate, list, and inspect unified Tixology plugins
-    #[command(subcommand)]
-    Plugin(tixology_cli::plugin_cmd::PluginCommand),
-    /// Run agent-turn hooks, update outbox, brief verification, and pool controls
-    #[command(subcommand)]
-    Turn(tixology_cli::turn_cmd::TurnCommand),
-    /// Dev ontology batch coordination, merge preview, digests, preflight, and staged reads
-    #[command(subcommand)]
-    Ontology(tixology_cli::ontology_cmd::OntologyCommand),
-    /// Native pool roster, held-alias, scheduler-guard, Slot 2, supervision, reconciliation, and custody controls
-    #[command(subcommand)]
-    Pool(tixology_cli::pool_cmd::PoolCommand),
-    /// Cloudflare credential onboarding, discovery, and write-budget monitoring
-    #[command(subcommand)]
-    Cloudflare(tixology_cli::cloudflare_cmd::CloudflareCommand),
-    /// DevContainer subscription pilot, receipts, native harness turns, and placement checks
-    #[command(subcommand)]
-    Devcontainer(tixology_cli::devcontainer_cmd::DevcontainerCommand),
+    #[command(flatten)]
+    Platform(PlatformCommand),
     /// Show effective signing scope and a verified assignment when available
     Context(agent::AssignmentArgs),
     /// Read the bound assignment or a tix selected by explicit ID
@@ -554,7 +532,7 @@ produce draft JSON. Use tix add to create a task."#)]
     Phase(PhaseCommand),
     /// Manage detached reviews and retained handoffs
     #[command(subcommand)]
-    Review(detached_review_cli::Command),
+    Review(Box<detached_review_cli::Command>),
     /// Find the history of a ticket, phase, file, component, or symbol
     History(knowledge::PreviousWork),
     /// Find decisions for a ticket, phase, file, component, or symbol
@@ -642,92 +620,18 @@ produce draft JSON. Use tix add to create a task."#)]
         json: Option<std::path::PathBuf>,
     },
     /// Retrieve a signed RDF neighborhood across readable project sources
-    Neighborhood {
-        root: String,
-        /// An IRI to follow when expanding edges. Repeat to include more predicates
-        #[arg(long = "predicate")]
-        predicates: Vec<String>,
-        #[arg(long, default_value = "outgoing", value_parser = ["incoming", "outgoing", "both"])]
-        direction: String,
-        #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=2))]
-        depth: u8,
-        #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u8).range(1..=64))]
-        page_size: u8,
-        /// Resume a snapshot using the same query arguments
-        #[arg(long, conflicts_with = "hash_only")]
-        cursor: Option<String>,
-        /// Return only the SHA-256 of the authorized result
-        #[arg(long)]
-        hash_only: bool,
-        /// Verify this SHA-256 against the current authorized result
-        #[arg(long, requires = "hash_only")]
-        expected_sha256: Option<String>,
-    },
+    Neighborhood(Box<NeighborhoodArgs>),
     /// Find readable RDF entities by IRI or text
-    RdfFind {
-        query: String,
-        #[command(flatten)]
-        page: RdfRetrievalPage,
-    },
+    RdfFind(Box<RdfFindArgs>),
     /// Follow readable RDF links from an IRI
-    RdfFollow {
-        iri: String,
-        #[arg(long)]
-        predicate: Option<String>,
-        #[arg(long, default_value = "outgoing", value_parser = ["incoming", "outgoing"])]
-        direction: String,
-        #[command(flatten)]
-        page: RdfRetrievalPage,
-    },
+    RdfFollow(Box<RdfFollowArgs>),
     /// Show readable origins and citations for an RDF assertion
-    RdfExplain {
-        subject: String,
-        predicate: String,
-        /// An N-Triples object term
-        object: String,
-        /// A predicate that links the subject to citation evidence
-        #[arg(long = "citation-predicate")]
-        citation_predicates: Vec<String>,
-        #[command(flatten)]
-        page: RdfRetrievalPage,
-    },
+    RdfExplain(Box<RdfExplainArgs>),
     /// Inspect or retry RDF mirrors
     #[command(subcommand)]
     Mirror(MirrorCommand),
     /// Import a source file (- for standard input) at a hierarchy path
-    Import {
-        #[arg(value_parser = ["turtle", "beads"])]
-        format: String,
-        destination: String,
-        /// Stable source collection name, reused on subsequent imports
-        source: String,
-        file: std::path::PathBuf,
-        #[arg(long, value_parser = ["conflict_on_change", "trust_import", "trust_tixology", "last_updated"])]
-        policy: Option<String>,
-        /// Use task synchronization defaults for a Beads import
-        #[arg(long)]
-        sync: bool,
-        /// Offset-aware revision timestamp for the Turtle document
-        #[arg(long)]
-        updated_at: Option<String>,
-        /// Absolute IRI used to resolve relative IRIs in Turtle input
-        #[arg(long, value_name = "IRI")]
-        base: Option<String>,
-        /// Validate Turtle locally and print its v1 manifest and raw SHA-256
-        #[arg(long)]
-        preflight: bool,
-        /// Compare packed Turtle with signed staging limits without publishing.
-        /// Negative remaining counts indicate overflow. Current sizes require
-        /// verified whole-project read access. A withheld size appears as null.
-        #[arg(long, conflicts_with_all = ["preflight", "expected_version"])]
-        check: bool,
-        /// Give a deliberate new multipart Turtle publication a distinct retry identity
-        #[arg(long, conflicts_with = "preflight")]
-        operation: Option<String>,
-        /// Publish Turtle under /spec/ or /history/ at this source version (0 means absent)
-        #[arg(long, value_name = "VERSION", value_parser = clap::value_parser!(i64).range(0..9_007_199_254_740_991), conflicts_with = "preflight")]
-        expected_version: Option<i64>,
-    },
+    Import(Box<ImportArgs>),
     /// Export the readable graph using a JSON selection file (- for stdin)
     Export {
         #[arg(value_parser = ["jsonld", "yaml", "turtle"])]
@@ -794,40 +698,12 @@ Skip optional preferences for this invocation.
   tix ready --ignore-worker-requirements
 
 Mandatory requirements still require a trusted session attestation."#)]
-    Ready {
-        /// Print JSON (the default).
-        #[arg(long)]
-        json: bool,
-        /// Show the first N ready entries from the server-ordered page
-        #[arg(long, value_parser = clap::value_parser!(u16).range(1..=100))]
-        limit: Option<u16>,
-        /// Continue the ordinary queue after the last displayed canonical task path
-        #[arg(long, conflicts_with = "stage")]
-        after: Option<String>,
-        /// Include dispatch eligibility and next action
-        #[arg(long)]
-        explain: bool,
-        #[command(flatten)]
-        selection: workflow_dispatch::Selection,
-        #[command(flatten)]
-        worker: worker_selection::Args,
-    },
+    Ready(Box<ReadyArgs>),
     /// List readable tasks that cannot be dispatched
     #[command(
         after_long_help = "List ordinary blocked IDs with: tix blocked --json | jq -r '.tasks[].id'"
     )]
-    Blocked {
-        /// Print JSON (the default).
-        #[arg(long)]
-        json: bool,
-        /// Resume the ordinary queue after this task path
-        #[arg(long, conflicts_with = "stage")]
-        after: Option<String>,
-        #[command(flatten)]
-        selection: workflow_dispatch::Selection,
-        #[command(flatten)]
-        worker: worker_selection::Args,
-    },
+    Blocked(Box<BlockedArgs>),
     /// Explain why a task can or cannot be dispatched
     #[command(after_long_help = r#"Read ordinary dispatch blockers.
   tix why TICKET_ID --json | jq '.blockers'
@@ -840,16 +716,7 @@ Check a mismatch against reviewed public labels.
   tix why TICKET_ID --worker-capabilities '{"host.os":"macos","project.renderer":"metal"}'
 
 To pin the current eligibility-policy revision, supply its number with --eligibility-revision."#)]
-    Why {
-        /// Print JSON (the default).
-        #[arg(long)]
-        json: bool,
-        id: String,
-        #[command(flatten)]
-        selection: workflow_dispatch::Selection,
-        #[command(flatten)]
-        worker: worker_selection::Args,
-    },
+    Why(Box<WhyArgs>),
     /// Read a task's current status
     ///
     /// An open task can have unfinished prerequisites. Read dependency_blocked
@@ -860,62 +727,10 @@ To pin the current eligibility-policy revision, supply its number with --eligibi
     #[command(
         after_long_help = "Watch the dispatch queue with --queue tasks. Use --task or --branch to filter by status. For proposal approvals use tix approvals list --wait."
     )]
-    Watch {
-        /// Watch one task by ID
-        #[arg(long, required_unless_present_any = ["branch", "stage", "queue"], conflicts_with = "branch")]
-        task: Option<String>,
-        /// Watch tasks at or below a canonical task path
-        #[arg(long, required_unless_present_any = ["task", "stage", "queue"], conflicts_with = "stage")]
-        branch: Option<String>,
-        /// Watch the readable task queue
-        #[arg(long, value_parser = watch_queue, conflicts_with_all = ["task", "branch", "stage"])]
-        queue: Option<String>,
-        /// Stream only events with this status
-        #[arg(long, value_parser = ["open", "claimed", "completed", "deferred", "resolved", "awaiting_review", "reviewing", "held", "accepted"])]
-        status: Option<String>,
-        /// Subscribe to a working workflow queue
-        #[arg(long, requires = "phase", conflicts_with = "status")]
-        stage: Option<workflow_dispatch::Stage>,
-        /// Restrict workflow wakeups to one phase
-        #[arg(long, requires = "stage")]
-        phase: Option<String>,
-        /// Replay workflow notices after a previous cursor
-        #[arg(long, requires = "stage")]
-        cursor: Option<String>,
-    },
+    Watch(Box<WatchArgs>),
     /// Claim the next available task
     #[command(visible_alias = "next-task", group(clap::ArgGroup::new("dispatch_stages").args(["stage", "stages"])))]
-    ClaimNext {
-        #[arg(long)]
-        wait: bool,
-        /// Report local claim-next protocol support without signing or network access
-        #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake", "execution_brief", "stage", "stages", "worker_capabilities", "discover_worker_capabilities", "ignore_worker_requirements", "eligibility_revision", "admission_operation"])]
-        capabilities: bool,
-        /// Request bounded indexed project context when the host supports it
-        #[arg(long, conflicts_with_all = ["stage", "stages"])]
-        linked_intake: bool,
-        /// Request a verified execution brief when supported by the service
-        #[arg(long, conflicts_with_all = ["linked_intake", "stage", "stages"])]
-        execution_brief: bool,
-        /// Write public hook binding and save lease in the native keystore
-        #[arg(long, conflicts_with_all = ["stage", "stages"])]
-        turn_binding: Option<std::path::PathBuf>,
-        #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
-        lease_seconds: u64,
-        #[command(flatten)]
-        selection: workflow_dispatch::ClaimSelection,
-        /// Use a managed admission operation recorded by the supervising pool.
-        #[arg(long, requires = "turn_binding", conflicts_with_all = ["wait", "stage", "stages"])]
-        admission_operation: Option<String>,
-        /// Retry a prior staged dispatch without taking a second lease
-        #[arg(long, requires = "dispatch_stages")]
-        operation_key: Option<String>,
-        /// Supply fresh provider evidence for a gated integration task
-        #[arg(long, requires_all = ["stage", "task"])]
-        provider_observation: Option<std::path::PathBuf>,
-        #[command(flatten)]
-        worker: worker_selection::Args,
-    },
+    ClaimNext(Box<ClaimNextArgs>),
     #[command(flatten)]
     Ticket(claim_commands::TicketCommand),
     /// Read recorded task activity
@@ -925,22 +740,7 @@ To pin the current eligibility-policy revision, supply its number with --eligibi
     #[command(subcommand)]
     Secrets(claim_commands::SecretsCommand),
     /// Claim a particular task
-    Claim {
-        id: String,
-        /// Take over a live claim
-        #[arg(long)]
-        force: bool,
-        /// Request a verified execution brief when supported by the service
-        #[arg(long)]
-        execution_brief: bool,
-        /// Write public hook binding and save lease in the native keystore
-        #[arg(long)]
-        turn_binding: Option<std::path::PathBuf>,
-        #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
-        lease_seconds: u64,
-        #[command(flatten)]
-        worker: worker_selection::Args,
-    },
+    Claim(Box<ClaimArgs>),
     /// Bind a coordinator-authorized exact claim in a managed signing session
     ClaimExact {
         /// JSON file with the authorized target and exact request
@@ -1013,6 +813,245 @@ To pin the current eligibility-policy revision, supply its number with --eligibi
     },
     /// Assign a task to a new principal
     Reassign { id: String, assignee: String },
+}
+
+#[derive(Subcommand)]
+enum PlatformCommand {
+    /// Inspect the local source code ontology
+    #[command(subcommand)]
+    Code(Box<tixology_cli::code_graph::CodeCommand>),
+    /// Validate, inspect, and resolve central runtime configuration
+    #[command(subcommand)]
+    Config(Box<tixology_cli::config_cmd::ConfigCommand>),
+    /// Validate, list, and inspect unified Tixology plugins
+    #[command(subcommand)]
+    Plugin(Box<tixology_cli::plugin_cmd::PluginCommand>),
+    /// Run agent-turn hooks, update outbox, brief verification, and pool controls
+    #[command(subcommand)]
+    Turn(Box<tixology_cli::turn_cmd::TurnCommand>),
+    /// Dev ontology batch coordination, merge preview, digests, preflight, and staged reads
+    #[command(subcommand)]
+    Ontology(Box<tixology_cli::ontology_cmd::OntologyCommand>),
+    /// Native pool roster, held-alias, scheduler-guard, Slot 2, supervision, reconciliation, and custody controls
+    #[command(subcommand)]
+    Pool(Box<tixology_cli::pool_cmd::PoolCommand>),
+    /// Cloudflare credential onboarding, discovery, and write-budget monitoring
+    #[command(subcommand)]
+    Cloudflare(Box<tixology_cli::cloudflare_cmd::CloudflareCommand>),
+    /// DevContainer subscription pilot, receipts, native harness turns, and placement checks
+    #[command(subcommand)]
+    Devcontainer(Box<tixology_cli::devcontainer_cmd::DevcontainerCommand>),
+}
+
+#[derive(Args)]
+struct NeighborhoodArgs {
+    root: String,
+    /// An IRI to follow when expanding edges. Repeat to include more predicates
+    #[arg(long = "predicate")]
+    predicates: Vec<String>,
+    #[arg(long, default_value = "outgoing", value_parser = ["incoming", "outgoing", "both"])]
+    direction: String,
+    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=2))]
+    depth: u8,
+    #[arg(long, default_value_t = 16, value_parser = clap::value_parser!(u8).range(1..=64))]
+    page_size: u8,
+    /// Resume a snapshot using the same query arguments
+    #[arg(long, conflicts_with = "hash_only")]
+    cursor: Option<String>,
+    /// Return only the SHA-256 of the authorized result
+    #[arg(long)]
+    hash_only: bool,
+    /// Verify this SHA-256 against the current authorized result
+    #[arg(long, requires = "hash_only")]
+    expected_sha256: Option<String>,
+}
+
+#[derive(Args)]
+struct RdfFindArgs {
+    query: String,
+    #[command(flatten)]
+    page: RdfRetrievalPage,
+}
+
+#[derive(Args)]
+struct RdfFollowArgs {
+    iri: String,
+    #[arg(long)]
+    predicate: Option<String>,
+    #[arg(long, default_value = "outgoing", value_parser = ["incoming", "outgoing"])]
+    direction: String,
+    #[command(flatten)]
+    page: RdfRetrievalPage,
+}
+
+#[derive(Args)]
+struct RdfExplainArgs {
+    subject: String,
+    predicate: String,
+    /// An N-Triples object term
+    object: String,
+    /// A predicate that links the subject to citation evidence
+    #[arg(long = "citation-predicate")]
+    citation_predicates: Vec<String>,
+    #[command(flatten)]
+    page: RdfRetrievalPage,
+}
+
+#[derive(Args)]
+struct ImportArgs {
+    #[arg(value_parser = ["turtle", "beads"])]
+    format: String,
+    destination: String,
+    /// Stable source collection name, reused on subsequent imports
+    source: String,
+    file: std::path::PathBuf,
+    #[arg(long, value_parser = ["conflict_on_change", "trust_import", "trust_tixology", "last_updated"])]
+    policy: Option<String>,
+    /// Use task synchronization defaults for a Beads import
+    #[arg(long)]
+    sync: bool,
+    /// Offset-aware revision timestamp for the Turtle document
+    #[arg(long)]
+    updated_at: Option<String>,
+    /// Absolute IRI used to resolve relative IRIs in Turtle input
+    #[arg(long, value_name = "IRI")]
+    base: Option<String>,
+    /// Validate Turtle locally and print its v1 manifest and raw SHA-256
+    #[arg(long)]
+    preflight: bool,
+    /// Compare packed Turtle with signed staging limits without publishing.
+    /// Negative remaining counts indicate overflow. Current sizes require
+    /// verified whole-project read access. A withheld size appears as null.
+    #[arg(long, conflicts_with_all = ["preflight", "expected_version"])]
+    check: bool,
+    /// Give a deliberate new multipart Turtle publication a distinct retry identity
+    #[arg(long, conflicts_with = "preflight")]
+    operation: Option<String>,
+    /// Publish Turtle under /spec/ or /history/ at this source version (0 means absent)
+    #[arg(long, value_name = "VERSION", value_parser = clap::value_parser!(i64).range(0..9_007_199_254_740_991), conflicts_with = "preflight")]
+    expected_version: Option<i64>,
+}
+
+#[derive(Args)]
+struct ReadyArgs {
+    /// Print JSON (the default).
+    #[arg(long)]
+    json: bool,
+    /// Show the first N ready entries from the server-ordered page
+    #[arg(long, value_parser = clap::value_parser!(u16).range(1..=100))]
+    limit: Option<u16>,
+    /// Continue the ordinary queue after the last displayed canonical task path
+    #[arg(long, conflicts_with = "stage")]
+    after: Option<String>,
+    /// Include dispatch eligibility and next action
+    #[arg(long)]
+    explain: bool,
+    #[command(flatten)]
+    selection: workflow_dispatch::Selection,
+    #[command(flatten)]
+    worker: worker_selection::Args,
+}
+
+#[derive(Args)]
+struct BlockedArgs {
+    /// Print JSON (the default).
+    #[arg(long)]
+    json: bool,
+    /// Resume the ordinary queue after this task path
+    #[arg(long, conflicts_with = "stage")]
+    after: Option<String>,
+    #[command(flatten)]
+    selection: workflow_dispatch::Selection,
+    #[command(flatten)]
+    worker: worker_selection::Args,
+}
+
+#[derive(Args)]
+struct WhyArgs {
+    /// Print JSON (the default).
+    #[arg(long)]
+    json: bool,
+    id: String,
+    #[command(flatten)]
+    selection: workflow_dispatch::Selection,
+    #[command(flatten)]
+    worker: worker_selection::Args,
+}
+
+#[derive(Args)]
+struct WatchArgs {
+    /// Watch one task by ID
+    #[arg(long, required_unless_present_any = ["branch", "stage", "queue"], conflicts_with = "branch")]
+    task: Option<String>,
+    /// Watch tasks at or below a canonical task path
+    #[arg(long, required_unless_present_any = ["task", "stage", "queue"], conflicts_with = "stage")]
+    branch: Option<String>,
+    /// Watch the readable task queue
+    #[arg(long, value_parser = watch_queue, conflicts_with_all = ["task", "branch", "stage"])]
+    queue: Option<String>,
+    /// Stream only events with this status
+    #[arg(long, value_parser = ["open", "claimed", "completed", "deferred", "resolved", "awaiting_review", "reviewing", "held", "accepted"])]
+    status: Option<String>,
+    /// Subscribe to a working workflow queue
+    #[arg(long, requires = "phase", conflicts_with = "status")]
+    stage: Option<workflow_dispatch::Stage>,
+    /// Restrict workflow wakeups to one phase
+    #[arg(long, requires = "stage")]
+    phase: Option<String>,
+    /// Replay workflow notices after a previous cursor
+    #[arg(long, requires = "stage")]
+    cursor: Option<String>,
+}
+
+#[derive(Args)]
+struct ClaimNextArgs {
+    #[arg(long)]
+    wait: bool,
+    /// Report local claim-next protocol support without signing or network access
+    #[arg(long, conflicts_with_all = ["wait", "turn_binding", "lease_seconds", "linked_intake", "execution_brief", "stage", "stages", "worker_capabilities", "discover_worker_capabilities", "ignore_worker_requirements", "eligibility_revision", "admission_operation"])]
+    capabilities: bool,
+    /// Request bounded indexed project context when the host supports it
+    #[arg(long, conflicts_with_all = ["stage", "stages"])]
+    linked_intake: bool,
+    /// Request a verified execution brief when supported by the service
+    #[arg(long, conflicts_with_all = ["linked_intake", "stage", "stages"])]
+    execution_brief: bool,
+    /// Write public hook binding and save lease in the native keystore
+    #[arg(long, conflicts_with_all = ["stage", "stages"])]
+    turn_binding: Option<std::path::PathBuf>,
+    #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
+    lease_seconds: u64,
+    #[command(flatten)]
+    selection: workflow_dispatch::ClaimSelection,
+    /// Use a managed admission operation recorded by the supervising pool.
+    #[arg(long, requires = "turn_binding", conflicts_with_all = ["wait", "stage", "stages"])]
+    admission_operation: Option<String>,
+    /// Retry a prior staged dispatch without taking a second lease
+    #[arg(long, requires = "dispatch_stages")]
+    operation_key: Option<String>,
+    /// Supply fresh provider evidence for a gated integration task
+    #[arg(long, requires_all = ["stage", "task"])]
+    provider_observation: Option<std::path::PathBuf>,
+    #[command(flatten)]
+    worker: worker_selection::Args,
+}
+
+#[derive(Args)]
+struct ClaimArgs {
+    id: String,
+    /// Take over a live claim
+    #[arg(long)]
+    force: bool,
+    /// Request a verified execution brief when supported by the service
+    #[arg(long)]
+    execution_brief: bool,
+    /// Write public hook binding and save lease in the native keystore
+    #[arg(long)]
+    turn_binding: Option<std::path::PathBuf>,
+    #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u64).range(1..=3600))]
+    lease_seconds: u64,
+    #[command(flatten)]
+    worker: worker_selection::Args,
 }
 
 #[derive(Subcommand)]
@@ -1461,14 +1500,7 @@ impl Command {
             }
             Self::Trace(_)
             | Self::Registry(_)
-            | Self::Code(_)
-            | Self::Config(_)
-            | Self::Plugin(_)
-            | Self::Turn(_)
-            | Self::Ontology(_)
-            | Self::Pool(_)
-            | Self::Cloudflare(_)
-            | Self::Devcontainer(_)
+            | Self::Platform(_)
             | Self::Workflow(
                 WorkflowCommand::Catalog(_)
                 | WorkflowCommand::Validate { .. }
@@ -1534,16 +1566,17 @@ impl Command {
                 json.as_deref().map(read_json).transpose()?,
             ),
             Self::Graph(_) => unreachable!("graph checks render their assessment"),
-            Self::Neighborhood {
-                root,
-                predicates,
-                direction,
-                depth,
-                page_size,
-                cursor,
-                hash_only,
-                expected_sha256,
-            } => {
+            Self::Neighborhood(args) => {
+                let NeighborhoodArgs {
+                    root,
+                    predicates,
+                    direction,
+                    depth,
+                    page_size,
+                    cursor,
+                    hash_only,
+                    expected_sha256,
+                } = *args;
                 let mut body = json!({
                     "root": root, "predicates": predicates, "direction": direction,
                     "depth": depth, "page_size": page_size, "hash_only": hash_only,
@@ -1556,32 +1589,39 @@ impl Command {
                 }
                 Request::post("/imports/rdf-neighborhood", body)
             }
-            Self::RdfFind { query, page } => page.request("find", json!({"query":query})),
-            Self::RdfFollow {
-                iri,
-                predicate,
-                direction,
-                page,
-            } => {
+            Self::RdfFind(args) => {
+                let RdfFindArgs { query, page } = *args;
+                page.request("find", json!({"query":query}))
+            }
+            Self::RdfFollow(args) => {
+                let RdfFollowArgs {
+                    iri,
+                    predicate,
+                    direction,
+                    page,
+                } = *args;
                 let mut body = json!({"iri":iri,"direction":direction});
                 if let Some(predicate) = predicate {
                     body["predicate"] = json!(predicate);
                 }
                 page.request("follow", body)
             }
-            Self::RdfExplain {
-                subject,
-                predicate,
-                object,
-                citation_predicates,
-                page,
-            } => page.request(
-                "explain",
-                json!({
-                    "subject":subject,"predicate":predicate,"object":object,
-                    "citation_predicates":citation_predicates,
-                }),
-            ),
+            Self::RdfExplain(args) => {
+                let RdfExplainArgs {
+                    subject,
+                    predicate,
+                    object,
+                    citation_predicates,
+                    page,
+                } = *args;
+                page.request(
+                    "explain",
+                    json!({
+                        "subject":subject,"predicate":predicate,"object":object,
+                        "citation_predicates":citation_predicates,
+                    }),
+                )
+            }
             Self::Mirror(MirrorCommand::Status { scope }) => {
                 if scope != "/" {
                     validate_path(&scope)?;
@@ -1597,7 +1637,7 @@ impl Command {
                     json!({"scope": scope, "generation": generation}),
                 )
             }
-            Self::Import { .. } => {
+            Self::Import(_) => {
                 unreachable!("imports are prepared before selecting credentials")
             }
             Self::Export { format, file } => Request::new(
@@ -1620,13 +1660,14 @@ impl Command {
             Self::Handoff { file } => {
                 Request::new(Method::POST, "/tasks/handoff", Some(read_json(&file)?))
             }
-            Self::Ready {
-                after,
-                explain,
-                selection,
-                worker,
-                ..
-            } => {
+            Self::Ready(args) => {
+                let ReadyArgs {
+                    after,
+                    explain,
+                    selection,
+                    worker,
+                    ..
+                } = *args;
                 let mut request = if selection.stage.is_some() {
                     if explain {
                         selection.explain("explain", None)?
@@ -1643,12 +1684,13 @@ impl Command {
                 request.route = worker.route(request.route)?;
                 request
             }
-            Self::Blocked {
-                after,
-                selection,
-                worker,
-                ..
-            } => {
+            Self::Blocked(args) => {
+                let BlockedArgs {
+                    after,
+                    selection,
+                    worker,
+                    ..
+                } = *args;
                 let mut request = if selection.stage.is_some() {
                     selection.explain("blocked", None)?
                 } else {
@@ -1661,12 +1703,13 @@ impl Command {
                 request.route = worker.route(request.route)?;
                 request
             }
-            Self::Why {
-                id,
-                selection,
-                worker,
-                ..
-            } => {
+            Self::Why(args) => {
+                let WhyArgs {
+                    id,
+                    selection,
+                    worker,
+                    ..
+                } = *args;
                 validate_id(&id)?;
                 let mut request = if selection.stage.is_some() {
                     selection.explain("why", Some(&id))?
@@ -1680,13 +1723,14 @@ impl Command {
                 validate_id(&id)?;
                 Request::new(Method::GET, format!("/tasks/{id}/status"), None)
             }
-            Self::Watch {
-                task,
-                branch,
-                queue,
-                status,
-                ..
-            } => {
+            Self::Watch(args) => {
+                let WatchArgs {
+                    task,
+                    branch,
+                    queue,
+                    status,
+                    ..
+                } = *args;
                 validate_watch_queue(queue.as_deref(), status.as_deref())?;
                 let mut route = if let Some(queue) = queue {
                     format!("/watch?queue={queue}")
@@ -1706,16 +1750,17 @@ impl Command {
                 }
                 Request::new(Method::GET, route, None)
             }
-            Self::ClaimNext { lease_seconds, .. } => {
-                Request::lease("/tasks/claim-next", None, Some(lease_seconds))?
+            Self::ClaimNext(args) => {
+                Request::lease("/tasks/claim-next", None, Some(args.lease_seconds))?
             }
-            Self::Claim {
-                id,
-                lease_seconds,
-                force,
-                worker,
-                ..
-            } => {
+            Self::Claim(args) => {
+                let ClaimArgs {
+                    id,
+                    lease_seconds,
+                    force,
+                    worker,
+                    ..
+                } = *args;
                 validate_id(&id)?;
                 let action = if force { "force" } else { "claim" };
                 let mut body = json!({"lease_seconds":lease_seconds});
@@ -1756,7 +1801,10 @@ enum ImportPreparation {
 }
 
 fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
-    let Command::Import {
+    let Command::Import(args) = command else {
+        return Ok(None);
+    };
+    let ImportArgs {
         format,
         destination,
         source,
@@ -1769,10 +1817,7 @@ fn prepare_import(command: &Command) -> Result<Option<ImportPreparation>> {
         check,
         operation,
         expected_version,
-    } = command
-    else {
-        return Ok(None);
-    };
+    } = args.as_ref();
     validate_path(destination)?;
     if *sync && format != "beads" {
         return Err("--sync requires beads input".into());
@@ -2277,11 +2322,6 @@ fn parse_hint(error: &clap::Error) -> Option<&'static str> {
     use clap::error::{ContextKind, ContextValue, ErrorKind};
 
     match (error.kind(), error.get(ContextKind::InvalidSubcommand)) {
-        (ErrorKind::InvalidSubcommand, Some(ContextValue::String(name))) if name == "ontology" => {
-            Some(
-                "To check a Turtle ontology before publishing, run tix import turtle /spec/ SOURCE FILE --check.",
-            )
-        }
         (ErrorKind::InvalidSubcommand, Some(ContextValue::String(name))) if name == "worktree" => {
             Some(
                 "Run tix credentials workspace in the linked Git worktree to inspect its binding. To enroll it for a task, run tix init --worktree --task ID there from an operator shell outside a signing session. See tix init --help for other scopes.",
@@ -2325,12 +2365,10 @@ fn nested_parse_hint(error: &clap::Error, args: &[std::ffi::OsString]) -> Option
 #[test]
 fn ontology_parse_error_points_to_the_existing_check_without_other_hints() {
     let rejected = |name: &str| cli_matches(["tix", name].map(Into::into).into()).unwrap_err();
-    assert_eq!(rejected("ontology").exit_code(), 2);
-    assert!(
-        parse_hint(&rejected("ontology"))
-            .unwrap()
-            .contains("tix import turtle /spec/ SOURCE FILE --check.")
-    );
+    let ontology_err = rejected("ontology");
+    assert_eq!(ontology_err.exit_code(), 2);
+    assert!(ontology_err.to_string().contains("verify-preflight"));
+    assert!(parse_hint(&ontology_err).is_none());
     assert!(parse_hint(&rejected("not-a-tix-command")).is_none());
 }
 
@@ -2505,7 +2543,7 @@ fn main() -> ExitCode {
     }
     if let Command::Ci(action) = &options.command
         && !matches!(
-            action,
+            action.as_ref(),
             ci_sign::Action::Project(_) | ci_sign::Action::Ops(_)
         )
     {
@@ -2528,8 +2566,8 @@ fn main() -> ExitCode {
     if let Command::Agent(agent) = &options.command {
         return agent.run(explicit_agent_scope_override);
     }
-    if let Command::Watch { queue, status, .. } = &options.command
-        && let Err(error) = validate_watch_queue(queue.as_deref(), status.as_deref())
+    if let Command::Watch(args) = &options.command
+        && let Err(error) = validate_watch_queue(args.queue.as_deref(), args.status.as_deref())
     {
         eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
         return ExitCode::from(2);
@@ -2552,16 +2590,9 @@ fn main() -> ExitCode {
         eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
         return ExitCode::from(code);
     }
-    if let Command::Code(command) = &options.command {
-        return match command.execute() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
-                ExitCode::FAILURE
-            }
-        };
-    }
-    if let Command::Config(command) = &options.command {
+    if let Command::Ci(action) = &options.command
+        && let ci_sign::Action::Ops(command) = action.as_ref()
+    {
         return match command.execute() {
             Ok(()) => ExitCode::SUCCESS,
             Err((code, error)) => {
@@ -2572,95 +2603,94 @@ fn main() -> ExitCode {
             }
         };
     }
-    if let Command::Ci(ci_sign::Action::Ops(command)) = &options.command {
-        return match command.execute() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err((code, error)) => {
-                if !error.is_empty() {
+    if let Command::Platform(platform) = &options.command {
+        return match platform {
+            PlatformCommand::Code(command) => match command.execute() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
                     eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                    ExitCode::FAILURE
                 }
-                ExitCode::from(code)
-            }
-        };
-    }
-    if let Command::Ontology(command) = &options.command {
-        return match command.execute() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err((code, error)) => {
-                if !error.is_empty() {
-                    eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+            },
+            PlatformCommand::Config(command) => match command.execute() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err((code, error)) => {
+                    if !error.is_empty() {
+                        eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                    }
+                    ExitCode::from(code)
                 }
-                ExitCode::from(code)
-            }
-        };
-    }
-    if let Command::Pool(command) = &options.command {
-        return match command.execute() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err((code, error)) => {
-                if !error.is_empty() {
-                    eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+            },
+            PlatformCommand::Ontology(command) => match command.execute() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err((code, error)) => {
+                    if !error.is_empty() {
+                        eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                    }
+                    ExitCode::from(code)
                 }
-                ExitCode::from(code)
-            }
-        };
-    }
-    if let Command::Cloudflare(command) = &options.command {
-        return match command.execute() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err((code, error)) => {
-                if !error.is_empty() {
-                    eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+            },
+            PlatformCommand::Pool(command) => match command.execute() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err((code, error)) => {
+                    if !error.is_empty() {
+                        eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                    }
+                    ExitCode::from(code)
                 }
-                ExitCode::from(code)
-            }
-        };
-    }
-    if let Command::Devcontainer(command) = &options.command {
-        return match command.execute() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err((code, error)) => {
-                if !error.is_empty() {
-                    eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+            },
+            PlatformCommand::Cloudflare(command) => match command.execute() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err((code, error)) => {
+                    if !error.is_empty() {
+                        eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                    }
+                    ExitCode::from(code)
                 }
-                ExitCode::from(code)
-            }
-        };
-    }
-    if let Command::Plugin(command) = &options.command {
-        return match command.execute() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err((code, error)) => {
-                if !error.is_empty() {
-                    eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+            },
+            PlatformCommand::Devcontainer(command) => match command.execute() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err((code, error)) => {
+                    if !error.is_empty() {
+                        eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                    }
+                    ExitCode::from(code)
                 }
-                ExitCode::from(code)
-            }
-        };
-    }
-    if let Command::Turn(command) = &options.command {
-        let disallowed_turn_override = if matches!(
-            command,
-            tixology_cli::turn_cmd::TurnCommand::VerifyBrief { .. }
-        ) {
-            explicit_signer || explicit_site || origin_explicit
-        } else {
-            explicit_agent_scope_override
-        };
-        if disallowed_turn_override {
-            eprintln!(
-                "{}: global --origin/--project/--profile/--site/--identity-file flags are not supported with 'tix turn'; pass environment selectors instead",
-                env!("CARGO_BIN_NAME")
-            );
-            return ExitCode::from(2);
-        }
-        return match command.execute() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err((code, error)) => {
-                if !error.is_empty() {
-                    eprintln!("{error}");
+            },
+            PlatformCommand::Plugin(command) => match command.execute() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err((code, error)) => {
+                    if !error.is_empty() {
+                        eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                    }
+                    ExitCode::from(code)
                 }
-                ExitCode::from(code)
+            },
+            PlatformCommand::Turn(command) => {
+                let disallowed_turn_override = if matches!(
+                    command.as_ref(),
+                    tixology_cli::turn_cmd::TurnCommand::VerifyBrief { .. }
+                ) {
+                    explicit_signer || explicit_site || origin_explicit
+                } else {
+                    explicit_agent_scope_override
+                };
+                if disallowed_turn_override {
+                    eprintln!(
+                        "{}: global --origin/--project/--profile/--site/--identity-file flags are not supported with 'tix turn'; pass environment selectors instead",
+                        env!("CARGO_BIN_NAME")
+                    );
+                    return ExitCode::from(2);
+                }
+                match command.execute() {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err((code, error)) => {
+                        if !error.is_empty() {
+                            eprintln!("{error}");
+                        }
+                        ExitCode::from(code)
+                    }
+                }
             }
         };
     }
@@ -2839,9 +2869,7 @@ fn command_capabilities(command: &Command) -> Option<Value> {
             agent::DETACHED_REVIEW_PROTOCOL,
             agent::ATTENDED_RECOVERY_PROTOCOL,
         ],
-        Command::ClaimNext {
-            capabilities: true, ..
-        } => &[
+        Command::ClaimNext(args) if args.capabilities => &[
             "bound-claim-next-v1",
             "managed-claim-admission-v1",
             agent::EXECUTION_BRIEF_PROTOCOL,
@@ -3171,7 +3199,7 @@ fn run(
         return Ok(());
     }
     if matches!(options.command, Command::Approvals { wait: true, .. })
-        || (matches!(options.command, Command::ClaimNext { wait: true, .. })
+        || (matches!(&options.command, Command::ClaimNext(args) if args.wait)
             && env::var_os("TIXOLOGY_TURN_BINDING").is_none())
     {
         lifecycle::attach(options.profile.as_deref(), std::process::id())?;
@@ -3393,7 +3421,7 @@ fn run(
         .ok_or_else(|| input_error("set TIXOLOGY_PROJECT or use --project"))?;
     if let Command::Artifact(command) = &options.command {
         use artifact_links::{Command, transfer};
-        match command {
+        match command.as_ref() {
             Command::Upload(upload) => {
                 return transfer::upload(upload, &origin, &project, &credentials);
             }
@@ -3406,8 +3434,14 @@ fn run(
     if let Command::Transcription(command) = options.command {
         return transcription::run(command, &origin, &project, &credentials);
     }
-    if let Command::Ci(ci_sign::Action::Project(action)) = options.command {
-        return action.run(&origin, &project, &credentials);
+    if matches!(&options.command, Command::Ci(action) if matches!(action.as_ref(), ci_sign::Action::Project(_)))
+    {
+        if let Command::Ci(action) = options.command
+            && let ci_sign::Action::Project(action) = *action
+        {
+            return action.run(&origin, &project, &credentials);
+        }
+        unreachable!();
     }
     if let Command::Template(args) = &options.command {
         let connection = knowledge::Connection::new(&origin, &project, &credentials);
@@ -3474,46 +3508,41 @@ fn run(
         None => {}
     }
     match &options.command {
-        Command::Ready { worker, .. }
-        | Command::Blocked { worker, .. }
-        | Command::Why { worker, .. }
-        | Command::Claim { worker, .. }
-        | Command::ClaimNext { worker, .. } => worker.verify(&origin, &project, &credentials)?,
+        Command::Ready(args) => args.worker.verify(&origin, &project, &credentials)?,
+        Command::Blocked(args) => args.worker.verify(&origin, &project, &credentials)?,
+        Command::Why(args) => args.worker.verify(&origin, &project, &credentials)?,
+        Command::Claim(args) => args.worker.verify(&origin, &project, &credentials)?,
+        Command::ClaimNext(args) => args.worker.verify(&origin, &project, &credentials)?,
         _ => {}
     }
     match &options.command {
-        Command::Watch {
-            stage: Some(stage),
-            phase: Some(phase),
-            task,
-            cursor,
-            ..
-        } => {
-            return workflow_dispatch::watch(
-                *stage,
-                phase,
-                task.as_deref(),
-                cursor.clone(),
-                &origin,
-                &project,
-                &credentials,
-            );
+        Command::Watch(args) => {
+            if let WatchArgs {
+                stage: Some(stage),
+                phase: Some(phase),
+                task,
+                cursor,
+                ..
+            } = args.as_ref()
+            {
+                return workflow_dispatch::watch(
+                    *stage,
+                    phase,
+                    task.as_deref(),
+                    cursor.clone(),
+                    &origin,
+                    &project,
+                    &credentials,
+                );
+            }
         }
-        Command::ClaimNext {
-            selection,
-            wait,
-            lease_seconds,
-            operation_key,
-            provider_observation,
-            worker,
-            ..
-        } if selection.is_dispatch() => {
+        Command::ClaimNext(args) if args.selection.is_dispatch() => {
             return workflow_dispatch::claim(
-                selection,
-                *wait,
-                *lease_seconds,
-                operation_key.as_deref(),
-                (provider_observation.as_deref(), worker),
+                &args.selection,
+                args.wait,
+                args.lease_seconds,
+                args.operation_key.as_deref(),
+                (args.provider_observation.as_deref(), &args.worker),
                 workflow_dispatch::Connection::new(&origin, &project, &credentials),
             );
         }
@@ -3585,13 +3614,13 @@ fn run(
         }
         other => other,
     };
-    let is_watch = matches!(command, Command::Watch { .. });
+    let is_watch = matches!(command, Command::Watch(_));
     let workflow_status_task = match &command {
         Command::Workflow(WorkflowCommand::Status { id }) => Some(id.clone()),
         _ => None,
     };
     let ready_limit = match &command {
-        Command::Ready { limit, .. } => *limit,
+        Command::Ready(args) => args.limit,
         _ => None,
     };
     let request = command.request(&credentials).map_err(input_error)?;

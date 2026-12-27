@@ -209,22 +209,7 @@ pub enum AgentDoctorCmd {
 #[derive(clap::Subcommand)]
 pub enum FleetCmd {
     /// Resolve effective [listeners.fleet_orchestrator] configuration
-    Resolve {
-        #[arg(long)]
-        config: Option<PathBuf>,
-        #[arg(long)]
-        overlay: Option<PathBuf>,
-        #[arg(long)]
-        no_overlay: bool,
-        #[arg(long)]
-        placement: Option<String>,
-        #[arg(long)]
-        builder_slots: Option<u32>,
-        #[arg(long)]
-        base_branch: Option<String>,
-        #[arg(long)]
-        broker_bind: Option<String>,
-    },
+    Resolve(Box<FleetResolveArgs>),
     /// Verify a JSON grant list against AAF-01 Section 3.6 (orchestrator) or 3.1 (builder-slot)
     VerifyGrants {
         #[arg(long, value_parser = ["orchestrator", "builder-slot"])]
@@ -233,20 +218,7 @@ pub enum FleetCmd {
         grants: PathBuf,
     },
     /// Deterministically route queue work items JSON to fleet roles or fallback handlers
-    Route {
-        #[arg(long)]
-        items: PathBuf,
-        #[arg(long)]
-        config: Option<PathBuf>,
-        #[arg(long)]
-        overlay: Option<PathBuf>,
-        #[arg(long)]
-        no_overlay: bool,
-        #[arg(long)]
-        draining: bool,
-        #[arg(long)]
-        integrator_pubkey: Option<String>,
-    },
+    Route(Box<FleetRouteArgs>),
     /// Print sanitized fleet status and queue metrics from a ledger state directory
     Status {
         #[arg(long)]
@@ -267,64 +239,11 @@ pub enum FleetCmd {
         state_dir: PathBuf,
     },
     /// Reconcile a Fleet Orchestrator ledger against a BIP-340 signed snapshot envelope
-    Reconcile {
-        #[arg(long)]
-        state_dir: PathBuf,
-        #[arg(long)]
-        snapshot: PathBuf,
-        #[arg(long)]
-        trusted_signer: String,
-        #[arg(long)]
-        config: Option<PathBuf>,
-        #[arg(long)]
-        overlay: Option<PathBuf>,
-        #[arg(long)]
-        no_overlay: bool,
-        #[arg(long)]
-        repo_root: Option<PathBuf>,
-        #[arg(long)]
-        pool_root: Option<PathBuf>,
-    },
+    Reconcile(Box<FleetReconcileArgs>),
     /// Provision a builder or peer slot in the Fleet Orchestrator ledger
-    ProvisionSlot {
-        #[arg(long)]
-        state_dir: PathBuf,
-        #[arg(long)]
-        slot_id: String,
-        #[arg(long)]
-        role: String,
-        #[arg(long)]
-        signer_npub: String,
-        #[arg(long = "grant-id")]
-        grant_ids: Vec<String>,
-        #[arg(long)]
-        worktree_path: Option<String>,
-        #[arg(long)]
-        preset: Option<String>,
-    },
+    ProvisionSlot(Box<FleetProvisionSlotArgs>),
     /// Assign a claimed task to an idle slot in the Fleet Orchestrator ledger
-    AssignSlot {
-        #[arg(long)]
-        state_dir: PathBuf,
-        #[arg(long)]
-        slot_id: String,
-        #[arg(long)]
-        task_id: String,
-        #[arg(long)]
-        claim_id: String,
-        #[arg(long)]
-        generation: String,
-        #[arg(long)]
-        claim_revision: i64,
-        #[arg(long)]
-        requeue_reason: Option<String>,
-        #[arg(long)]
-        operation_id: String,
-        #[arg(long)]
-        lease_expires_at: u64,
-        #[arg(long)]
-        owner_pid: Option<u32>,
-    },
+    AssignSlot(Box<FleetAssignSlotArgs>),
     /// Record a liveness heartbeat for a slot in the Fleet Orchestrator ledger
     HeartbeatSlot {
         #[arg(long)]
@@ -353,35 +272,9 @@ pub enum FleetCmd {
         reason: String,
     },
     /// Revoke a slot's grants on the Tix server BEFORE marking the slot Revoked locally
-    RevokeSlot {
-        #[arg(long)]
-        state_dir: PathBuf,
-        #[arg(long)]
-        handoff_operation_id: String,
-        #[arg(long = "grant-id")]
-        grant_ids: Vec<String>,
-        #[arg(long)]
-        origin: String,
-        #[arg(long)]
-        orchestrator_key_file: PathBuf,
-        #[arg(long)]
-        allow_loopback_http: bool,
-    },
+    RevokeSlot(Box<FleetRevokeSlotArgs>),
     /// Idempotently enqueue a release-notes PR integration item
-    EnqueueReleaseNotes {
-        #[arg(long)]
-        state_dir: PathBuf,
-        #[arg(long)]
-        task_id: String,
-        #[arg(long)]
-        tag: String,
-        #[arg(long)]
-        pr_number: u32,
-        #[arg(long)]
-        head_sha: String,
-        #[arg(long)]
-        review_receipt_id: String,
-    },
+    EnqueueReleaseNotes(Box<FleetEnqueueReleaseNotesArgs>),
     /// Idempotently enqueue an AAF-03 RevocationHandoff JSON (complete via `revoke-slot`)
     RevokeHandoff {
         #[arg(long)]
@@ -390,118 +283,260 @@ pub enum FleetCmd {
         handoff: PathBuf,
     },
     /// Execute one config-driven orchestrator planning and reconciliation cycle
-    Tick {
-        #[arg(long)]
-        state_dir: PathBuf,
-        #[arg(long)]
-        snapshot: PathBuf,
-        #[arg(long)]
-        trusted_signer: String,
-        #[arg(long, default_value_t = 300)]
-        max_age_secs: u64,
-        #[arg(long)]
-        config: Option<PathBuf>,
-        #[arg(long)]
-        overlay: Option<PathBuf>,
-        #[arg(long)]
-        no_overlay: bool,
-        #[arg(long)]
-        repo_root: Option<PathBuf>,
-        #[arg(long)]
-        pool_root: Option<PathBuf>,
-        #[arg(long)]
-        integrator_pubkey: Option<String>,
-    },
+    Tick(Box<FleetTickArgs>),
     /// Run a bounded poll loop reading [listeners.fleet_orchestrator] config
-    Serve {
-        #[arg(long)]
-        state_dir: PathBuf,
-        #[arg(long)]
-        snapshot: PathBuf,
-        #[arg(long)]
-        trusted_signer: String,
-        #[arg(long, default_value_t = 300)]
-        max_age_secs: u64,
-        #[arg(long)]
-        config: Option<PathBuf>,
-        #[arg(long)]
-        overlay: Option<PathBuf>,
-        #[arg(long)]
-        no_overlay: bool,
-        #[arg(long)]
-        max_ticks: u32,
-        #[arg(long)]
-        interval_secs: Option<u64>,
-        #[arg(long)]
-        integrator_pubkey: Option<String>,
-    },
+    Serve(Box<FleetServeArgs>),
     /// Launch the authenticated AAF-05 push/PR broker and split CI issuer HTTP server.
     /// Verified pushes are stored in --bare-repo (`upstream_pushed: false`) unless
     /// --github-push-remote is configured to mirror commits with `git push --no-tags`.
-    Broker {
-        #[arg(long, default_value = "127.0.0.1:0")]
-        bind: String,
-        #[arg(long)]
-        bare_repo: PathBuf,
-        #[arg(long)]
-        state_dir: PathBuf,
-        #[arg(long)]
-        enrollment: PathBuf,
-        #[arg(long)]
-        issuer_key_file: Option<PathBuf>,
-        #[arg(long)]
-        tix_origin: Option<String>,
-        #[arg(long)]
-        orchestrator_key_file: Option<PathBuf>,
-        #[arg(long)]
-        github_token_file: Option<PathBuf>,
-        #[arg(long)]
-        github_push_remote: Option<String>,
-        #[arg(long = "required-check")]
-        required_checks: Vec<String>,
-        #[arg(long, default_value = "https://api.github.com")]
-        github_api_base: String,
-        #[arg(long, default_value = "main")]
-        default_base_branch: String,
-        #[arg(long)]
-        allow_loopback_http: bool,
-    },
+    Broker(Box<FleetBrokerArgs>),
     /// Verify GitHub main-branch and v*-tag rulesets against live API or observed API JSON
-    VerifyRulesets {
-        #[arg(long, default_value = "epiphytic/tixology")]
-        repository: String,
-        #[arg(long, default_value = "main")]
-        default_branch: String,
-        #[arg(long)]
-        integrator_actor_id: u64,
-        #[arg(long)]
-        release_agent_actor_id: u64,
-        #[arg(long)]
-        observed: Option<PathBuf>,
-        #[arg(long)]
-        github_token_file: Option<PathBuf>,
-        #[arg(long, default_value = "https://api.github.com")]
-        github_api_base: String,
-        #[arg(long)]
-        allow_loopback_http: bool,
-    },
+    VerifyRulesets(Box<FleetVerifyRulesetsArgs>),
     /// Preview (default dry-run) or apply required GitHub rulesets with --confirm-apply
-    ApplyRulesets {
-        #[arg(long, default_value = "epiphytic/tixology")]
-        repository: String,
-        #[arg(long)]
-        integrator_actor_id: u64,
-        #[arg(long)]
-        release_agent_actor_id: u64,
-        #[arg(long)]
-        github_token_file: Option<PathBuf>,
-        #[arg(long, default_value = "https://api.github.com")]
-        github_api_base: String,
-        #[arg(long)]
-        allow_loopback_http: bool,
-        #[arg(long)]
-        confirm_apply: bool,
-    },
+    ApplyRulesets(Box<FleetApplyRulesetsArgs>),
+}
+#[derive(clap::Args)]
+pub struct FleetResolveArgs {
+    #[arg(long)]
+    pub config: Option<PathBuf>,
+    #[arg(long)]
+    pub overlay: Option<PathBuf>,
+    #[arg(long)]
+    pub no_overlay: bool,
+    #[arg(long)]
+    pub placement: Option<String>,
+    #[arg(long)]
+    pub builder_slots: Option<u32>,
+    #[arg(long)]
+    pub base_branch: Option<String>,
+    #[arg(long)]
+    pub broker_bind: Option<String>,
+}
+
+#[derive(clap::Args)]
+pub struct FleetRouteArgs {
+    #[arg(long)]
+    pub items: PathBuf,
+    #[arg(long)]
+    pub config: Option<PathBuf>,
+    #[arg(long)]
+    pub overlay: Option<PathBuf>,
+    #[arg(long)]
+    pub no_overlay: bool,
+    #[arg(long)]
+    pub draining: bool,
+    #[arg(long)]
+    pub integrator_pubkey: Option<String>,
+}
+
+#[derive(clap::Args)]
+pub struct FleetReconcileArgs {
+    #[arg(long)]
+    pub state_dir: PathBuf,
+    #[arg(long)]
+    pub snapshot: PathBuf,
+    #[arg(long)]
+    pub trusted_signer: String,
+    #[arg(long)]
+    pub config: Option<PathBuf>,
+    #[arg(long)]
+    pub overlay: Option<PathBuf>,
+    #[arg(long)]
+    pub no_overlay: bool,
+    #[arg(long)]
+    pub repo_root: Option<PathBuf>,
+    #[arg(long)]
+    pub pool_root: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+pub struct FleetProvisionSlotArgs {
+    #[arg(long)]
+    pub state_dir: PathBuf,
+    #[arg(long)]
+    pub slot_id: String,
+    #[arg(long)]
+    pub role: String,
+    #[arg(long)]
+    pub signer_npub: String,
+    #[arg(long = "grant-id")]
+    pub grant_ids: Vec<String>,
+    #[arg(long)]
+    pub worktree_path: Option<String>,
+    #[arg(long)]
+    pub preset: Option<String>,
+}
+
+#[derive(clap::Args)]
+pub struct FleetAssignSlotArgs {
+    #[arg(long)]
+    pub state_dir: PathBuf,
+    #[arg(long)]
+    pub slot_id: String,
+    #[arg(long)]
+    pub task_id: String,
+    #[arg(long)]
+    pub claim_id: String,
+    #[arg(long)]
+    pub generation: String,
+    #[arg(long)]
+    pub claim_revision: i64,
+    #[arg(long)]
+    pub requeue_reason: Option<String>,
+    #[arg(long)]
+    pub operation_id: String,
+    #[arg(long)]
+    pub lease_expires_at: u64,
+    #[arg(long)]
+    pub owner_pid: Option<u32>,
+}
+
+#[derive(clap::Args)]
+pub struct FleetRevokeSlotArgs {
+    #[arg(long)]
+    pub state_dir: PathBuf,
+    #[arg(long)]
+    pub handoff_operation_id: String,
+    #[arg(long = "grant-id")]
+    pub grant_ids: Vec<String>,
+    #[arg(long)]
+    pub origin: String,
+    #[arg(long)]
+    pub orchestrator_key_file: PathBuf,
+    #[arg(long)]
+    pub allow_loopback_http: bool,
+}
+
+#[derive(clap::Args)]
+pub struct FleetEnqueueReleaseNotesArgs {
+    #[arg(long)]
+    pub state_dir: PathBuf,
+    #[arg(long)]
+    pub task_id: String,
+    #[arg(long)]
+    pub tag: String,
+    #[arg(long)]
+    pub pr_number: u32,
+    #[arg(long)]
+    pub head_sha: String,
+    #[arg(long)]
+    pub review_receipt_id: String,
+}
+
+#[derive(clap::Args)]
+pub struct FleetTickArgs {
+    #[arg(long)]
+    pub state_dir: PathBuf,
+    #[arg(long)]
+    pub snapshot: PathBuf,
+    #[arg(long)]
+    pub trusted_signer: String,
+    #[arg(long, default_value_t = 300)]
+    pub max_age_secs: u64,
+    #[arg(long)]
+    pub config: Option<PathBuf>,
+    #[arg(long)]
+    pub overlay: Option<PathBuf>,
+    #[arg(long)]
+    pub no_overlay: bool,
+    #[arg(long)]
+    pub repo_root: Option<PathBuf>,
+    #[arg(long)]
+    pub pool_root: Option<PathBuf>,
+    #[arg(long)]
+    pub integrator_pubkey: Option<String>,
+}
+
+#[derive(clap::Args)]
+pub struct FleetServeArgs {
+    #[arg(long)]
+    pub state_dir: PathBuf,
+    #[arg(long)]
+    pub snapshot: PathBuf,
+    #[arg(long)]
+    pub trusted_signer: String,
+    #[arg(long, default_value_t = 300)]
+    pub max_age_secs: u64,
+    #[arg(long)]
+    pub config: Option<PathBuf>,
+    #[arg(long)]
+    pub overlay: Option<PathBuf>,
+    #[arg(long)]
+    pub no_overlay: bool,
+    #[arg(long)]
+    pub max_ticks: u32,
+    #[arg(long)]
+    pub interval_secs: Option<u64>,
+    #[arg(long)]
+    pub integrator_pubkey: Option<String>,
+}
+
+#[derive(clap::Args)]
+pub struct FleetBrokerArgs {
+    #[arg(long, default_value = "127.0.0.1:0")]
+    pub bind: String,
+    #[arg(long)]
+    pub bare_repo: PathBuf,
+    #[arg(long)]
+    pub state_dir: PathBuf,
+    #[arg(long)]
+    pub enrollment: PathBuf,
+    #[arg(long)]
+    pub issuer_key_file: Option<PathBuf>,
+    #[arg(long)]
+    pub tix_origin: Option<String>,
+    #[arg(long)]
+    pub orchestrator_key_file: Option<PathBuf>,
+    #[arg(long)]
+    pub github_token_file: Option<PathBuf>,
+    #[arg(long)]
+    pub github_push_remote: Option<String>,
+    #[arg(long = "required-check")]
+    pub required_checks: Vec<String>,
+    #[arg(long, default_value = "https://api.github.com")]
+    pub github_api_base: String,
+    #[arg(long, default_value = "main")]
+    pub default_base_branch: String,
+    #[arg(long)]
+    pub allow_loopback_http: bool,
+}
+
+#[derive(clap::Args)]
+pub struct FleetVerifyRulesetsArgs {
+    #[arg(long, default_value = "epiphytic/tixology")]
+    pub repository: String,
+    #[arg(long, default_value = "main")]
+    pub default_branch: String,
+    #[arg(long)]
+    pub integrator_actor_id: u64,
+    #[arg(long)]
+    pub release_agent_actor_id: u64,
+    #[arg(long)]
+    pub observed: Option<PathBuf>,
+    #[arg(long)]
+    pub github_token_file: Option<PathBuf>,
+    #[arg(long, default_value = "https://api.github.com")]
+    pub github_api_base: String,
+    #[arg(long)]
+    pub allow_loopback_http: bool,
+}
+
+#[derive(clap::Args)]
+pub struct FleetApplyRulesetsArgs {
+    #[arg(long, default_value = "epiphytic/tixology")]
+    pub repository: String,
+    #[arg(long)]
+    pub integrator_actor_id: u64,
+    #[arg(long)]
+    pub release_agent_actor_id: u64,
+    #[arg(long)]
+    pub github_token_file: Option<PathBuf>,
+    #[arg(long, default_value = "https://api.github.com")]
+    pub github_api_base: String,
+    #[arg(long)]
+    pub allow_loopback_http: bool,
+    #[arg(long)]
+    pub confirm_apply: bool,
 }
 
 #[derive(clap::Subcommand)]
@@ -1763,15 +1798,16 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
     };
 
     match cmd {
-        FleetCmd::Resolve {
-            config,
-            overlay,
-            no_overlay,
-            placement,
-            builder_slots,
-            base_branch,
-            broker_bind,
-        } => {
+        FleetCmd::Resolve(args) => {
+            let FleetResolveArgs {
+                config,
+                overlay,
+                no_overlay,
+                placement,
+                builder_slots,
+                base_branch,
+                broker_bind,
+            } = args.as_ref();
             let overrides = FleetConfigOverrides {
                 placement: placement.clone(),
                 builder_slots: *builder_slots,
@@ -1795,14 +1831,15 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
             }
             print_json(&json!({ "ok": true, "role": role, "grant_count": parsed.len() }))
         }
-        FleetCmd::Route {
-            items,
-            config,
-            overlay,
-            no_overlay,
-            draining,
-            integrator_pubkey,
-        } => {
+        FleetCmd::Route(args) => {
+            let FleetRouteArgs {
+                items,
+                config,
+                overlay,
+                no_overlay,
+                draining,
+                integrator_pubkey,
+            } = args.as_ref();
             let (_central, resolved) = load_fleet_cfg(
                 config.as_ref(),
                 overlay.as_ref(),
@@ -1850,15 +1887,16 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
             ledger.resume(now).map_err(fleet_err)?;
             print_json(&ledger.sanitized_status(now))
         }
-        FleetCmd::ProvisionSlot {
-            state_dir,
-            slot_id,
-            role,
-            signer_npub,
-            grant_ids,
-            worktree_path,
-            preset,
-        } => {
+        FleetCmd::ProvisionSlot(args) => {
+            let FleetProvisionSlotArgs {
+                state_dir,
+                slot_id,
+                role,
+                signer_npub,
+                grant_ids,
+                worktree_path,
+                preset,
+            } = args.as_ref();
             let now = fleet_now_secs();
             let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
             ledger
@@ -1876,18 +1914,19 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 .map_err(fleet_err)?;
             print_json(&ledger.sanitized_status(now))
         }
-        FleetCmd::AssignSlot {
-            state_dir,
-            slot_id,
-            task_id,
-            claim_id,
-            generation,
-            claim_revision,
-            requeue_reason,
-            operation_id,
-            lease_expires_at,
-            owner_pid,
-        } => {
+        FleetCmd::AssignSlot(args) => {
+            let FleetAssignSlotArgs {
+                state_dir,
+                slot_id,
+                task_id,
+                claim_id,
+                generation,
+                claim_revision,
+                requeue_reason,
+                operation_id,
+                lease_expires_at,
+                owner_pid,
+            } = args.as_ref();
             let now = fleet_now_secs();
             let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
             let assigned = ledger
@@ -1944,14 +1983,15 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 .map_err(fleet_err)?;
             print_json(&ledger.sanitized_status(now))
         }
-        FleetCmd::RevokeSlot {
-            state_dir,
-            handoff_operation_id,
-            grant_ids,
-            origin,
-            orchestrator_key_file,
-            allow_loopback_http,
-        } => {
+        FleetCmd::RevokeSlot(args) => {
+            let FleetRevokeSlotArgs {
+                state_dir,
+                handoff_operation_id,
+                grant_ids,
+                origin,
+                orchestrator_key_file,
+                allow_loopback_http,
+            } = args.as_ref();
             if grant_ids.is_empty() {
                 return Err((
                     2,
@@ -2033,14 +2073,15 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 "status": ledger.sanitized_status(now),
             }))
         }
-        FleetCmd::EnqueueReleaseNotes {
-            state_dir,
-            task_id,
-            tag,
-            pr_number,
-            head_sha,
-            review_receipt_id,
-        } => {
+        FleetCmd::EnqueueReleaseNotes(args) => {
+            let FleetEnqueueReleaseNotesArgs {
+                state_dir,
+                task_id,
+                tag,
+                pr_number,
+                head_sha,
+                review_receipt_id,
+            } = args.as_ref();
             let now = fleet_now_secs();
             let mut ledger = FleetOrchestratorLedger::open(state_dir).map_err(fleet_err)?;
             let enqueued = ledger
@@ -2059,16 +2100,17 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 .map_err(fleet_err)?;
             print_json(&json!({ "enqueued": enqueued, "status": ledger.sanitized_status(now) }))
         }
-        FleetCmd::Reconcile {
-            state_dir,
-            snapshot,
-            trusted_signer,
-            config,
-            overlay,
-            no_overlay,
-            repo_root,
-            pool_root,
-        } => {
+        FleetCmd::Reconcile(args) => {
+            let FleetReconcileArgs {
+                state_dir,
+                snapshot,
+                trusted_signer,
+                config,
+                overlay,
+                no_overlay,
+                repo_root,
+                pool_root,
+            } = args.as_ref();
             let (_central, resolved) = load_fleet_cfg(
                 config.as_ref(),
                 overlay.as_ref(),
@@ -2148,18 +2190,19 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 "status": ledger.sanitized_status(now),
             }))
         }
-        FleetCmd::Tick {
-            state_dir,
-            snapshot,
-            trusted_signer,
-            max_age_secs,
-            config,
-            overlay,
-            no_overlay,
-            repo_root,
-            pool_root,
-            integrator_pubkey,
-        } => {
+        FleetCmd::Tick(args) => {
+            let FleetTickArgs {
+                state_dir,
+                snapshot,
+                trusted_signer,
+                max_age_secs,
+                config,
+                overlay,
+                no_overlay,
+                repo_root,
+                pool_root,
+                integrator_pubkey,
+            } = args.as_ref();
             let (central, resolved) = load_fleet_cfg(
                 config.as_ref(),
                 overlay.as_ref(),
@@ -2276,18 +2319,19 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 "status": ledger.sanitized_status(now),
             }))
         }
-        FleetCmd::Serve {
-            state_dir,
-            snapshot,
-            trusted_signer,
-            max_age_secs,
-            config,
-            overlay,
-            no_overlay,
-            max_ticks,
-            interval_secs,
-            integrator_pubkey,
-        } => {
+        FleetCmd::Serve(args) => {
+            let FleetServeArgs {
+                state_dir,
+                snapshot,
+                trusted_signer,
+                max_age_secs,
+                config,
+                overlay,
+                no_overlay,
+                max_ticks,
+                interval_secs,
+                integrator_pubkey,
+            } = args.as_ref();
             if *max_ticks == 0 || *max_ticks > 1000 {
                 return Err((2, "--max-ticks must be within 1..=1000".to_owned()));
             }
@@ -2376,21 +2420,22 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
             }
             print_json(&json!({ "ticks_completed": ticks.len(), "ticks": ticks }))
         }
-        FleetCmd::Broker {
-            bind,
-            bare_repo,
-            state_dir,
-            enrollment,
-            issuer_key_file,
-            tix_origin,
-            orchestrator_key_file,
-            github_token_file,
-            github_push_remote,
-            required_checks,
-            github_api_base,
-            default_base_branch,
-            allow_loopback_http,
-        } => {
+        FleetCmd::Broker(args) => {
+            let FleetBrokerArgs {
+                bind,
+                bare_repo,
+                state_dir,
+                enrollment,
+                issuer_key_file,
+                tix_origin,
+                orchestrator_key_file,
+                github_token_file,
+                github_push_remote,
+                required_checks,
+                github_api_base,
+                default_base_branch,
+                allow_loopback_http,
+            } = args.as_ref();
             if !*allow_loopback_http {
                 return Err((
                     2,
@@ -2532,16 +2577,17 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
                 serve_http(listener, state, rx).await.map_err(fleet_err)
             })
         }
-        FleetCmd::VerifyRulesets {
-            repository,
-            default_branch,
-            integrator_actor_id,
-            release_agent_actor_id,
-            observed,
-            github_token_file,
-            github_api_base,
-            allow_loopback_http,
-        } => {
+        FleetCmd::VerifyRulesets(args) => {
+            let FleetVerifyRulesetsArgs {
+                repository,
+                default_branch,
+                integrator_actor_id,
+                release_agent_actor_id,
+                observed,
+                github_token_file,
+                github_api_base,
+                allow_loopback_http,
+            } = args.as_ref();
             let expected =
                 expected_github_rulesets(repository, *integrator_actor_id, *release_agent_actor_id);
             let obs = if let Some(obs_path) = observed {
@@ -2572,15 +2618,16 @@ fn execute_fleet_cmd(cmd: &FleetCmd) -> Result<(), (u8, String)> {
             verify_github_ruleset_policy(&obs, &expected).map_err(fleet_err)?;
             print_json(&json!({ "ok": true, "verified": expected.len(), "repository": repository }))
         }
-        FleetCmd::ApplyRulesets {
-            repository,
-            integrator_actor_id,
-            release_agent_actor_id,
-            github_token_file,
-            github_api_base,
-            allow_loopback_http,
-            confirm_apply,
-        } => {
+        FleetCmd::ApplyRulesets(args) => {
+            let FleetApplyRulesetsArgs {
+                repository,
+                integrator_actor_id,
+                release_agent_actor_id,
+                github_token_file,
+                github_api_base,
+                allow_loopback_http,
+                confirm_apply,
+            } = args.as_ref();
             let expected =
                 expected_github_rulesets(repository, *integrator_actor_id, *release_agent_actor_id);
             let payloads: Vec<Value> = expected.iter().map(ruleset_to_github_api_payload).collect();

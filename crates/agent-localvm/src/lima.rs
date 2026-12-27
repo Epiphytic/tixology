@@ -1748,7 +1748,12 @@ fn validates_exact_workspace_options_and_divides_limits() {
 
 #[test]
 fn independent_exec_locks_compose_and_exclude_teardown() {
-    let temp = tempfile::tempdir().unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::Builder::new()
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let driver = Lima {
         binary: "/usr/bin/true".into(),
         root: temp.path().to_owned(),

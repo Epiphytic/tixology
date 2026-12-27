@@ -48,8 +48,8 @@ def exercise(cli, origin, state, proxy, commands):
     env = {"PATH": os.environ["PATH"], "HOME": str(state), "XDG_CONFIG_HOME": str(state / "config"),
            "XDG_STATE_HOME": str(state / "state"), "TIXOLOGY_ORIGIN": origin, "TIXOLOGY_PROJECT": PROJECT}
 
-    def invoke(args, *, actor=2, data=None, code=0, extra_env=None):
-        run = subprocess.run([cli, *args], cwd=state, capture_output=True, text=True,
+    def invoke(args, *, actor=2, data=None, code=0, extra_env=None, cwd=None):
+        run = subprocess.run([cli, *args], cwd=cwd or state, capture_output=True, text=True,
                              env={**env, "TIXOLOGY_SECRET_KEY": f"{actor:064x}", **(extra_env or {})},
                              input=json.dumps(data) if data is not None else None, timeout=45)
         assert run.returncode == code, (args, run.returncode, run.stdout, run.stderr)
@@ -115,7 +115,11 @@ tx:display a tx:Capability ; tx:component "display" ; tx:file "{FILE}" ;
 
     before = snapshot()
     proxy.routes.clear()
+    local_code = example("Search local code and specifications", cwd=ROOT)
+    assert local_code.strip(), local_code
+    assert not proxy.routes, proxy.routes
     queries = {
+        "Search server ontologies and project history": ("Restore display output",),
         "Unfamiliar behavior": ("Restore display output", "test:prior-display"),
         "Recurring failure": (ATTEMPT, EVIDENCE),
         "Past attempts": (PRIOR, ATTEMPT),

@@ -422,8 +422,10 @@ pub(crate) fn begin(clock: Clock, options: &Options, command: Vec<String>) {
     let mut context = metadata();
     context.command = command;
     match &options.command {
-        Command::Claim { id: ticket, .. }
-        | Command::Status { id: ticket }
+        Command::Claim(args) => {
+            context.ticket_id = id(&args.id);
+        }
+        Command::Status { id: ticket }
         | Command::Heartbeat { id: ticket, .. }
         | Command::Complete { id: ticket, .. }
         | Command::Reassign { id: ticket, .. } => {

@@ -20,14 +20,34 @@ fn tix_bin() -> &'static str {
 }
 
 fn find_agentd_bin() -> PathBuf {
-    let tix = PathBuf::from(tix_bin());
-    let sibling = tix.parent().unwrap().join("tix-agentd");
-    assert!(
-        sibling.is_file(),
-        "expected tix-agentd sibling binary next to tix at {}",
-        sibling.display()
-    );
-    sibling
+    static AGENTD: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    AGENTD
+        .get_or_init(|| {
+            let tix = PathBuf::from(tix_bin());
+            let sibling = tix.parent().unwrap().join("tix-agentd");
+            if !sibling.is_file() {
+                let target_dir = tix.parent().unwrap().parent().unwrap();
+                let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../agentd/Cargo.toml");
+                let status = Command::new(env!("CARGO"))
+                    .args(["build", "--locked", "--manifest-path"])
+                    .arg(&manifest)
+                    .args(["--bin", "tix-agentd", "--target-dir"])
+                    .arg(target_dir)
+                    .status()
+                    .expect("failed to invoke cargo build for tix-agentd");
+                assert!(
+                    status.success(),
+                    "cargo build for tix-agentd failed with status {status}"
+                );
+            }
+            assert!(
+                sibling.is_file(),
+                "expected tix-agentd sibling binary next to tix at {}",
+                sibling.display()
+            );
+            sibling
+        })
+        .clone()
 }
 
 fn write_private_file(path: &Path, content: &str) {

@@ -742,48 +742,11 @@ pub enum ReleaseCmd {
         inputs: Vec<String>,
     },
     /// Compute release version, notes, branch, and PR metadata offline
-    ComputeNotes {
-        #[arg(long)]
-        repo: String,
-        #[arg(long)]
-        base: String,
-        #[arg(long)]
-        releases: PathBuf,
-        #[arg(long, default_value = ".")]
-        repo_dir: PathBuf,
-        #[arg(long)]
-        allow_existing_tag: bool,
-    },
+    ComputeNotes(Box<ReleaseComputeNotesArgs>),
     /// Compute virtual blob and tree SHAs without mutating repo_dir
-    ComputeTreeSha {
-        #[arg(long, default_value = ".")]
-        repo_dir: PathBuf,
-        #[arg(long)]
-        base: String,
-        #[arg(long)]
-        notes_path: String,
-        #[arg(long)]
-        notes_file: PathBuf,
-    },
+    ComputeTreeSha(Box<ReleaseComputeTreeShaArgs>),
     /// Validate a release-preview PR offline against pinned release inputs
-    VerifyPreview {
-        #[arg(long)]
-        repo: String,
-        #[arg(long)]
-        base: String,
-        #[arg(long)]
-        tip: String,
-        #[arg(long)]
-        pull: PathBuf,
-        #[arg(long)]
-        releases: PathBuf,
-        #[arg(long)]
-        live_main: Option<String>,
-        #[arg(long, default_value = ".")]
-        repo_dir: PathBuf,
-        #[arg(long)]
-        working_tree: Option<PathBuf>,
-    },
+    VerifyPreview(Box<ReleaseVerifyPreviewArgs>),
     /// Prepare one release/vX.Y.Z branch (and optional labeled PR) idempotently
     Prepare {
         state: PathBuf,
@@ -793,68 +756,15 @@ pub enum ReleaseCmd {
         api_base: String,
     },
     /// Admit a release-preview webhook delivery from stdin (sig line + JSON body)
-    AdmitPreview {
-        state: PathBuf,
-        #[arg(long)]
-        tix: PathBuf,
-        #[arg(long)]
-        profile: Option<String>,
-        #[arg(long)]
-        origin: String,
-        #[arg(long, default_value = "https://api.github.com")]
-        api_base: String,
-    },
+    AdmitPreview(Box<ReleaseAdmitPreviewArgs>),
     /// Durably supersede a stale release-preview request
-    SupersedePreview {
-        state: PathBuf,
-        request_id: String,
-        #[arg(long)]
-        tix: PathBuf,
-        #[arg(long)]
-        profile: Option<String>,
-        #[arg(long)]
-        origin: String,
-        #[arg(long, default_value = "https://api.github.com")]
-        api_base: String,
-    },
+    SupersedePreview(Box<ReleaseSupersedePreviewArgs>),
     /// Report a neutral shadow preview check run idempotently
-    ReportPreview {
-        state: PathBuf,
-        #[arg(long)]
-        tix: PathBuf,
-        #[arg(long)]
-        profile: Option<String>,
-        #[arg(long)]
-        origin: String,
-        #[arg(long, default_value = ".")]
-        repo_dir: PathBuf,
-        #[arg(long, default_value = "https://api.github.com")]
-        api_base: String,
-    },
+    ReportPreview(Box<ReleaseReportPreviewArgs>),
     /// Build one locked CLI release binary target
-    BuildTarget {
-        #[arg(long)]
-        target: String,
-        #[arg(long)]
-        tag: String,
-        #[arg(long)]
-        repo_dir: PathBuf,
-        #[arg(long)]
-        out_dir: PathBuf,
-        #[arg(long)]
-        target_dir: Option<PathBuf>,
-    },
+    BuildTarget(Box<ReleaseBuildTargetArgs>),
     /// Build deterministic tix-agent-turn.zip plugin archive
-    BundlePlugin {
-        #[arg(long)]
-        tag: String,
-        #[arg(long)]
-        commit: String,
-        #[arg(long)]
-        repo_dir: PathBuf,
-        #[arg(long)]
-        out_dir: PathBuf,
-    },
+    BundlePlugin(Box<ReleaseBundlePluginArgs>),
     /// Inventory exact release build or published assets
     InventoryAssets {
         #[arg(long)]
@@ -863,182 +773,21 @@ pub enum ReleaseCmd {
         include_statement: bool,
     },
     /// Sign a canonical Git annotated tag payload with an SSH private key
-    SignTag {
-        #[arg(long)]
-        tag: String,
-        #[arg(long)]
-        commit: String,
-        #[arg(long)]
-        tagger_name: String,
-        #[arg(long)]
-        tagger_email: String,
-        #[arg(long)]
-        timestamp: i64,
-        #[arg(long)]
-        message: String,
-        #[arg(long)]
-        key: PathBuf,
-    },
+    SignTag(Box<ReleaseSignTagArgs>),
     /// Verify an SSH-signed Git annotated tag payload
-    VerifyTag {
-        #[arg(long)]
-        payload: PathBuf,
-        #[arg(long)]
-        signature: PathBuf,
-        #[arg(long)]
-        allowed_signers: PathBuf,
-        #[arg(long)]
-        tag: String,
-        #[arg(long)]
-        commit: String,
-        #[arg(long)]
-        principal: String,
-    },
+    VerifyTag(Box<ReleaseVerifyTagArgs>),
     /// Verify Tix CI receipts and return original evidence JSON without archiving
-    VerifyTixEvidence {
-        #[arg(long)]
-        evidence: PathBuf,
-        #[arg(long)]
-        assets_dir: PathBuf,
-        #[arg(long)]
-        tix: PathBuf,
-        #[arg(long)]
-        origin: String,
-        #[arg(long)]
-        profile: Option<String>,
-    },
+    VerifyTixEvidence(Box<ReleaseVerifyTixEvidenceArgs>),
     /// Verify Tix CI receipts and write immutable private archive/original
-    ArchiveEvidence {
-        #[arg(long)]
-        evidence: PathBuf,
-        #[arg(long)]
-        assets_dir: PathBuf,
-        #[arg(long)]
-        archive_dir: PathBuf,
-        #[arg(long)]
-        tix: PathBuf,
-        #[arg(long)]
-        origin: String,
-        #[arg(long)]
-        profile: Option<String>,
-    },
+    ArchiveEvidence(Box<ReleaseArchiveEvidenceArgs>),
     /// Export canonical statement.json and verify as consumer
-    ExportStatement {
-        #[arg(long)]
-        tag: String,
-        #[arg(long)]
-        commit: String,
-        #[arg(long)]
-        repository: String,
-        #[arg(long)]
-        assets_dir: PathBuf,
-        #[arg(long)]
-        pin: PathBuf,
-        #[arg(long)]
-        out_dir: PathBuf,
-        #[arg(long)]
-        archive_dir: PathBuf,
-        #[arg(long)]
-        issuer: PathBuf,
-        #[arg(long)]
-        key: PathBuf,
-        #[arg(long)]
-        withhold_public_export: bool,
-    },
+    ExportStatement(Box<ReleaseExportStatementArgs>),
     /// Verify an exported statement.json directory natively against pinned assets and key
-    VerifyStatement {
-        #[arg(long)]
-        tag: String,
-        #[arg(long)]
-        commit: String,
-        #[arg(long)]
-        repository: String,
-        #[arg(long)]
-        assets_dir: PathBuf,
-        #[arg(long)]
-        pin: PathBuf,
-        #[arg(long)]
-        statement_dir: PathBuf,
-    },
+    VerifyStatement(Box<ReleaseVerifyStatementArgs>),
     /// Publish one immutable signed release with retry and single-publisher guard
-    #[allow(clippy::large_enum_variant)]
-    Publish {
-        #[arg(long)]
-        repository: String,
-        #[arg(long)]
-        repository_id: i64,
-        #[arg(long)]
-        tag: String,
-        #[arg(long)]
-        commit: String,
-        #[arg(long)]
-        pull: i64,
-        #[arg(long)]
-        notes: PathBuf,
-        #[arg(long)]
-        assets_dir: PathBuf,
-        #[arg(long)]
-        statement_dir: PathBuf,
-        #[arg(long)]
-        pin: PathBuf,
-        #[arg(long)]
-        state_dir: PathBuf,
-        #[arg(long)]
-        token_file: PathBuf,
-        #[arg(long, default_value = "https://api.github.com")]
-        api_base: String,
-        #[arg(long, default_value = "https://uploads.github.com")]
-        upload_base: String,
-        #[arg(long)]
-        publisher_id: i64,
-        #[arg(long)]
-        publisher_login: String,
-        #[arg(long)]
-        tag_key: PathBuf,
-        #[arg(long)]
-        allowed_signers: PathBuf,
-        #[arg(long)]
-        tag_principal: String,
-        #[arg(long, default_value = "Tix Release Bot")]
-        tagger_name: String,
-        #[arg(long, default_value = "release@tixology.invalid")]
-        tagger_email: String,
-        #[arg(long)]
-        tag_timestamp: Option<i64>,
-        #[arg(long, default_value = "shadow")]
-        mode: String,
-        #[arg(long)]
-        repo_dir: Option<PathBuf>,
-    },
+    Publish(Box<ReleasePublishArgs>),
     /// Independently verify published release publicly and optionally against private archive
-    VerifyRelease {
-        #[arg(long)]
-        repository: String,
-        #[arg(long)]
-        repository_id: i64,
-        #[arg(long)]
-        tag: String,
-        #[arg(long)]
-        commit: String,
-        #[arg(long)]
-        pin: PathBuf,
-        #[arg(long)]
-        allowed_signers: PathBuf,
-        #[arg(long)]
-        tag_principal: String,
-        #[arg(long)]
-        publisher_id: i64,
-        #[arg(long)]
-        publisher_login: String,
-        #[arg(long)]
-        token_file: Option<PathBuf>,
-        #[arg(long, default_value = "https://api.github.com")]
-        api_base: String,
-        #[arg(long)]
-        tix_archive: Option<PathBuf>,
-        #[arg(long)]
-        repo_dir: Option<PathBuf>,
-    },
+    VerifyRelease(Box<ReleaseVerifyReleaseArgs>),
     /// Check shadow/production target guard
     AssertTarget {
         #[arg(long)]
@@ -1048,6 +797,303 @@ pub enum ReleaseCmd {
         #[arg(long, default_value = "shadow")]
         mode: String,
     },
+}
+#[derive(clap::Args)]
+pub struct ReleaseComputeNotesArgs {
+    #[arg(long)]
+    pub repo: String,
+    #[arg(long)]
+    pub base: String,
+    #[arg(long)]
+    pub releases: PathBuf,
+    #[arg(long, default_value = ".")]
+    pub repo_dir: PathBuf,
+    #[arg(long)]
+    pub allow_existing_tag: bool,
+}
+
+#[derive(clap::Args)]
+pub struct ReleaseComputeTreeShaArgs {
+    #[arg(long, default_value = ".")]
+    pub repo_dir: PathBuf,
+    #[arg(long)]
+    pub base: String,
+    #[arg(long)]
+    pub notes_path: String,
+    #[arg(long)]
+    pub notes_file: PathBuf,
+}
+
+#[derive(clap::Args)]
+pub struct ReleaseVerifyPreviewArgs {
+    #[arg(long)]
+    pub repo: String,
+    #[arg(long)]
+    pub base: String,
+    #[arg(long)]
+    pub tip: String,
+    #[arg(long)]
+    pub pull: PathBuf,
+    #[arg(long)]
+    pub releases: PathBuf,
+    #[arg(long)]
+    pub live_main: Option<String>,
+    #[arg(long, default_value = ".")]
+    pub repo_dir: PathBuf,
+    #[arg(long)]
+    pub working_tree: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+pub struct ReleaseAdmitPreviewArgs {
+    pub state: PathBuf,
+    #[arg(long)]
+    pub tix: PathBuf,
+    #[arg(long)]
+    pub profile: Option<String>,
+    #[arg(long)]
+    pub origin: String,
+    #[arg(long, default_value = "https://api.github.com")]
+    pub api_base: String,
+}
+
+#[derive(clap::Args)]
+pub struct ReleaseSupersedePreviewArgs {
+    pub state: PathBuf,
+    pub request_id: String,
+    #[arg(long)]
+    pub tix: PathBuf,
+    #[arg(long)]
+    pub profile: Option<String>,
+    #[arg(long)]
+    pub origin: String,
+    #[arg(long, default_value = "https://api.github.com")]
+    pub api_base: String,
+}
+
+#[derive(clap::Args)]
+pub struct ReleaseReportPreviewArgs {
+    pub state: PathBuf,
+    #[arg(long)]
+    pub tix: PathBuf,
+    #[arg(long)]
+    pub profile: Option<String>,
+    #[arg(long)]
+    pub origin: String,
+    #[arg(long, default_value = ".")]
+    pub repo_dir: PathBuf,
+    #[arg(long, default_value = "https://api.github.com")]
+    pub api_base: String,
+}
+
+#[derive(clap::Args)]
+pub struct ReleaseBuildTargetArgs {
+    #[arg(long)]
+    pub target: String,
+    #[arg(long)]
+    pub tag: String,
+    #[arg(long)]
+    pub repo_dir: PathBuf,
+    #[arg(long)]
+    pub out_dir: PathBuf,
+    #[arg(long)]
+    pub target_dir: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+pub struct ReleaseBundlePluginArgs {
+    #[arg(long)]
+    pub tag: String,
+    #[arg(long)]
+    pub commit: String,
+    #[arg(long)]
+    pub repo_dir: PathBuf,
+    #[arg(long)]
+    pub out_dir: PathBuf,
+}
+
+#[derive(clap::Args)]
+pub struct ReleaseSignTagArgs {
+    #[arg(long)]
+    pub tag: String,
+    #[arg(long)]
+    pub commit: String,
+    #[arg(long)]
+    pub tagger_name: String,
+    #[arg(long)]
+    pub tagger_email: String,
+    #[arg(long)]
+    pub timestamp: i64,
+    #[arg(long)]
+    pub message: String,
+    #[arg(long)]
+    pub key: PathBuf,
+}
+
+#[derive(clap::Args)]
+pub struct ReleaseVerifyTagArgs {
+    #[arg(long)]
+    pub payload: PathBuf,
+    #[arg(long)]
+    pub signature: PathBuf,
+    #[arg(long)]
+    pub allowed_signers: PathBuf,
+    #[arg(long)]
+    pub tag: String,
+    #[arg(long)]
+    pub commit: String,
+    #[arg(long)]
+    pub principal: String,
+}
+
+#[derive(clap::Args)]
+pub struct ReleaseVerifyTixEvidenceArgs {
+    #[arg(long)]
+    pub evidence: PathBuf,
+    #[arg(long)]
+    pub assets_dir: PathBuf,
+    #[arg(long)]
+    pub tix: PathBuf,
+    #[arg(long)]
+    pub origin: String,
+    #[arg(long)]
+    pub profile: Option<String>,
+}
+
+#[derive(clap::Args)]
+pub struct ReleaseArchiveEvidenceArgs {
+    #[arg(long)]
+    pub evidence: PathBuf,
+    #[arg(long)]
+    pub assets_dir: PathBuf,
+    #[arg(long)]
+    pub archive_dir: PathBuf,
+    #[arg(long)]
+    pub tix: PathBuf,
+    #[arg(long)]
+    pub origin: String,
+    #[arg(long)]
+    pub profile: Option<String>,
+}
+
+#[derive(clap::Args)]
+pub struct ReleaseExportStatementArgs {
+    #[arg(long)]
+    pub tag: String,
+    #[arg(long)]
+    pub commit: String,
+    #[arg(long)]
+    pub repository: String,
+    #[arg(long)]
+    pub assets_dir: PathBuf,
+    #[arg(long)]
+    pub pin: PathBuf,
+    #[arg(long)]
+    pub out_dir: PathBuf,
+    #[arg(long)]
+    pub archive_dir: PathBuf,
+    #[arg(long)]
+    pub issuer: PathBuf,
+    #[arg(long)]
+    pub key: PathBuf,
+    #[arg(long)]
+    pub withhold_public_export: bool,
+}
+
+#[derive(clap::Args)]
+pub struct ReleaseVerifyStatementArgs {
+    #[arg(long)]
+    pub tag: String,
+    #[arg(long)]
+    pub commit: String,
+    #[arg(long)]
+    pub repository: String,
+    #[arg(long)]
+    pub assets_dir: PathBuf,
+    #[arg(long)]
+    pub pin: PathBuf,
+    #[arg(long)]
+    pub statement_dir: PathBuf,
+}
+
+#[derive(clap::Args)]
+pub struct ReleasePublishArgs {
+    #[arg(long)]
+    pub repository: String,
+    #[arg(long)]
+    pub repository_id: i64,
+    #[arg(long)]
+    pub tag: String,
+    #[arg(long)]
+    pub commit: String,
+    #[arg(long)]
+    pub pull: i64,
+    #[arg(long)]
+    pub notes: PathBuf,
+    #[arg(long)]
+    pub assets_dir: PathBuf,
+    #[arg(long)]
+    pub statement_dir: PathBuf,
+    #[arg(long)]
+    pub pin: PathBuf,
+    #[arg(long)]
+    pub state_dir: PathBuf,
+    #[arg(long)]
+    pub token_file: PathBuf,
+    #[arg(long, default_value = "https://api.github.com")]
+    pub api_base: String,
+    #[arg(long, default_value = "https://uploads.github.com")]
+    pub upload_base: String,
+    #[arg(long)]
+    pub publisher_id: i64,
+    #[arg(long)]
+    pub publisher_login: String,
+    #[arg(long)]
+    pub tag_key: PathBuf,
+    #[arg(long)]
+    pub allowed_signers: PathBuf,
+    #[arg(long)]
+    pub tag_principal: String,
+    #[arg(long, default_value = "Tix Release Bot")]
+    pub tagger_name: String,
+    #[arg(long, default_value = "release@tixology.invalid")]
+    pub tagger_email: String,
+    #[arg(long)]
+    pub tag_timestamp: Option<i64>,
+    #[arg(long, default_value = "shadow")]
+    pub mode: String,
+    #[arg(long)]
+    pub repo_dir: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+pub struct ReleaseVerifyReleaseArgs {
+    #[arg(long)]
+    pub repository: String,
+    #[arg(long)]
+    pub repository_id: i64,
+    #[arg(long)]
+    pub tag: String,
+    #[arg(long)]
+    pub commit: String,
+    #[arg(long)]
+    pub pin: PathBuf,
+    #[arg(long)]
+    pub allowed_signers: PathBuf,
+    #[arg(long)]
+    pub tag_principal: String,
+    #[arg(long)]
+    pub publisher_id: i64,
+    #[arg(long)]
+    pub publisher_login: String,
+    #[arg(long)]
+    pub token_file: Option<PathBuf>,
+    #[arg(long, default_value = "https://api.github.com")]
+    pub api_base: String,
+    #[arg(long)]
+    pub tix_archive: Option<PathBuf>,
+    #[arg(long)]
+    pub repo_dir: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -8210,13 +8256,14 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
             release::verify_repo_dep_info(repo_root, dep_file, &refs).map_err(map_err)?;
             print_json(&json!({ "ok": true }))
         }
-        ReleaseCmd::ComputeNotes {
-            repo,
-            base,
-            releases,
-            repo_dir,
-            allow_existing_tag,
-        } => {
+        ReleaseCmd::ComputeNotes(args) => {
+            let ReleaseComputeNotesArgs {
+                repo,
+                base,
+                releases,
+                repo_dir,
+                allow_existing_tag,
+            } = args.as_ref();
             let rels_v = read_json(releases)?;
             let rels = rels_v
                 .as_array()
@@ -8226,12 +8273,13 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
                     .map_err(map_err)?;
             print_json(&out)
         }
-        ReleaseCmd::ComputeTreeSha {
-            repo_dir,
-            base,
-            notes_path,
-            notes_file,
-        } => {
+        ReleaseCmd::ComputeTreeSha(args) => {
+            let ReleaseComputeTreeShaArgs {
+                repo_dir,
+                base,
+                notes_path,
+                notes_file,
+            } = args.as_ref();
             let bytes =
                 fs::read(notes_file).map_err(|_| (2, "cannot read notes file".to_owned()))?;
             let (blob_sha, tree_sha) =
@@ -8239,16 +8287,17 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
                     .map_err(map_err)?;
             print_json(&json!({ "blob_sha": blob_sha, "tree_sha": tree_sha }))
         }
-        ReleaseCmd::VerifyPreview {
-            repo,
-            base,
-            tip,
-            pull,
-            releases,
-            live_main,
-            repo_dir,
-            working_tree,
-        } => {
+        ReleaseCmd::VerifyPreview(args) => {
+            let ReleaseVerifyPreviewArgs {
+                repo,
+                base,
+                tip,
+                pull,
+                releases,
+                live_main,
+                repo_dir,
+                working_tree,
+            } = args.as_ref();
             let pull_v = read_json(pull)?;
             let rels_v = read_json(releases)?;
             let rels = rels_v
@@ -8296,13 +8345,14 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
             .map_err(map_err)?;
             print_json(&out)
         }
-        ReleaseCmd::AdmitPreview {
-            state,
-            tix,
-            profile,
-            origin,
-            api_base,
-        } => {
+        ReleaseCmd::AdmitPreview(args) => {
+            let ReleaseAdmitPreviewArgs {
+                state,
+                tix,
+                profile,
+                origin,
+                api_base,
+            } = args.as_ref();
             validate_trusted_tix_and_origin(tix, origin, false)?;
             let state_abs = state
                 .canonicalize()
@@ -8363,14 +8413,15 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
             .map_err(map_err)?;
             print_json(&out)
         }
-        ReleaseCmd::SupersedePreview {
-            state,
-            request_id,
-            tix,
-            profile,
-            origin,
-            api_base,
-        } => {
+        ReleaseCmd::SupersedePreview(args) => {
+            let ReleaseSupersedePreviewArgs {
+                state,
+                request_id,
+                tix,
+                profile,
+                origin,
+                api_base,
+            } = args.as_ref();
             validate_trusted_tix_and_origin(tix, origin, false)?;
             let state_abs = state
                 .canonicalize()
@@ -8413,14 +8464,15 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
             .map_err(map_err)?;
             print_json(&json!({ "request_id": request_id, "cancelled": cancelled }))
         }
-        ReleaseCmd::ReportPreview {
-            state,
-            tix,
-            profile,
-            origin,
-            repo_dir,
-            api_base,
-        } => {
+        ReleaseCmd::ReportPreview(args) => {
+            let ReleaseReportPreviewArgs {
+                state,
+                tix,
+                profile,
+                origin,
+                repo_dir,
+                api_base,
+            } = args.as_ref();
             validate_trusted_tix_and_origin(tix, origin, false)?;
             let state_abs = state
                 .canonicalize()
@@ -8452,13 +8504,14 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
             .map_err(map_err)?;
             print_json(&json!({ "check_run_id": id }))
         }
-        ReleaseCmd::BuildTarget {
-            target,
-            tag,
-            repo_dir,
-            out_dir,
-            target_dir,
-        } => {
+        ReleaseCmd::BuildTarget(args) => {
+            let ReleaseBuildTargetArgs {
+                target,
+                tag,
+                repo_dir,
+                out_dir,
+                target_dir,
+            } = args.as_ref();
             let out = release_publish::build_target(
                 target,
                 tag,
@@ -8469,12 +8522,13 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
             .map_err(map_err)?;
             print_json(&out)
         }
-        ReleaseCmd::BundlePlugin {
-            tag,
-            commit,
-            repo_dir,
-            out_dir,
-        } => {
+        ReleaseCmd::BundlePlugin(args) => {
+            let ReleaseBundlePluginArgs {
+                tag,
+                commit,
+                repo_dir,
+                out_dir,
+            } = args.as_ref();
             let out =
                 release_publish::bundle_plugin(tag, commit, repo_dir, out_dir).map_err(map_err)?;
             print_json(&out)
@@ -8487,15 +8541,16 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
                 .map_err(map_err)?;
             print_json(&Value::Array(rows))
         }
-        ReleaseCmd::SignTag {
-            tag,
-            commit,
-            tagger_name,
-            tagger_email,
-            timestamp,
-            message,
-            key,
-        } => {
+        ReleaseCmd::SignTag(args) => {
+            let ReleaseSignTagArgs {
+                tag,
+                commit,
+                tagger_name,
+                tagger_email,
+                timestamp,
+                message,
+                key,
+            } = args.as_ref();
             let payload = release_publish::build_tag_payload(
                 tag,
                 commit,
@@ -8511,14 +8566,15 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
                 "signature": sig,
             }))
         }
-        ReleaseCmd::VerifyTag {
-            payload,
-            signature,
-            allowed_signers,
-            tag,
-            commit,
-            principal,
-        } => {
+        ReleaseCmd::VerifyTag(args) => {
+            let ReleaseVerifyTagArgs {
+                payload,
+                signature,
+                allowed_signers,
+                tag,
+                commit,
+                principal,
+            } = args.as_ref();
             let p_bytes = fs::read(payload).map_err(|_| (2, "cannot read payload".to_owned()))?;
             let sig = fs::read_to_string(signature)
                 .map_err(|_| (2, "cannot read signature".to_owned()))?;
@@ -8530,13 +8586,14 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
             .map_err(map_err)?;
             print_json(&json!({ "ok": true, "headers": headers }))
         }
-        ReleaseCmd::VerifyTixEvidence {
-            evidence,
-            assets_dir,
-            tix,
-            origin,
-            profile,
-        } => {
+        ReleaseCmd::VerifyTixEvidence(args) => {
+            let ReleaseVerifyTixEvidenceArgs {
+                evidence,
+                assets_dir,
+                tix,
+                origin,
+                profile,
+            } = args.as_ref();
             validate_trusted_tix_and_origin(tix, origin, true)?;
             let mut runner = SubprocessTixShadowRunner {
                 tix: tix.clone(),
@@ -8552,14 +8609,15 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
             .map_err(map_err)?;
             print_json(&orig)
         }
-        ReleaseCmd::ArchiveEvidence {
-            evidence,
-            assets_dir,
-            archive_dir,
-            tix,
-            origin,
-            profile,
-        } => {
+        ReleaseCmd::ArchiveEvidence(args) => {
+            let ReleaseArchiveEvidenceArgs {
+                evidence,
+                assets_dir,
+                archive_dir,
+                tix,
+                origin,
+                profile,
+            } = args.as_ref();
             validate_trusted_tix_and_origin(tix, origin, true)?;
             let mut runner = SubprocessTixShadowRunner {
                 tix: tix.clone(),
@@ -8582,18 +8640,19 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
                 "runs": runs_len,
             }))
         }
-        ReleaseCmd::ExportStatement {
-            tag,
-            commit,
-            repository,
-            assets_dir,
-            pin,
-            out_dir,
-            archive_dir,
-            issuer,
-            key,
-            withhold_public_export,
-        } => {
+        ReleaseCmd::ExportStatement(args) => {
+            let ReleaseExportStatementArgs {
+                tag,
+                commit,
+                repository,
+                assets_dir,
+                pin,
+                out_dir,
+                archive_dir,
+                issuer,
+                key,
+                withhold_public_export,
+            } = args.as_ref();
             let out = release_publish::export_public_statement(
                 tag,
                 commit,
@@ -8610,14 +8669,15 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
             .map_err(map_err)?;
             print_json(&out)
         }
-        ReleaseCmd::VerifyStatement {
-            tag,
-            commit,
-            repository,
-            assets_dir,
-            pin,
-            statement_dir,
-        } => {
+        ReleaseCmd::VerifyStatement(args) => {
+            let ReleaseVerifyStatementArgs {
+                tag,
+                commit,
+                repository,
+                assets_dir,
+                pin,
+                statement_dir,
+            } = args.as_ref();
             release_publish::verify_statement_dir(
                 tag,
                 commit,
@@ -8630,31 +8690,32 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
             .map_err(map_err)?;
             print_json(&json!({ "ok": true, "verified": true }))
         }
-        ReleaseCmd::Publish {
-            repository,
-            repository_id,
-            tag,
-            commit,
-            pull,
-            notes,
-            assets_dir,
-            statement_dir,
-            pin,
-            state_dir,
-            token_file,
-            api_base,
-            upload_base,
-            publisher_id,
-            publisher_login,
-            tag_key,
-            allowed_signers,
-            tag_principal,
-            tagger_name,
-            tagger_email,
-            tag_timestamp,
-            mode,
-            repo_dir,
-        } => {
+        ReleaseCmd::Publish(args) => {
+            let ReleasePublishArgs {
+                repository,
+                repository_id,
+                tag,
+                commit,
+                pull,
+                notes,
+                assets_dir,
+                statement_dir,
+                pin,
+                state_dir,
+                token_file,
+                api_base,
+                upload_base,
+                publisher_id,
+                publisher_login,
+                tag_key,
+                allowed_signers,
+                tag_principal,
+                tagger_name,
+                tagger_email,
+                tag_timestamp,
+                mode,
+                repo_dir,
+            } = args.as_ref();
             release_publish::assert_publication_target(repository, *repository_id, mode)
                 .map_err(map_err)?;
             let token = read_token_file(token_file)?;
@@ -8690,21 +8751,22 @@ fn execute_release_cmd(cmd: &ReleaseCmd) -> Result<(), (u8, String)> {
             let out = release_publish::publish_release(&params, &mut client).map_err(map_err)?;
             print_json(&out)
         }
-        ReleaseCmd::VerifyRelease {
-            repository,
-            repository_id,
-            tag,
-            commit,
-            pin,
-            allowed_signers,
-            tag_principal,
-            publisher_id,
-            publisher_login,
-            token_file,
-            api_base,
-            tix_archive,
-            repo_dir,
-        } => {
+        ReleaseCmd::VerifyRelease(args) => {
+            let ReleaseVerifyReleaseArgs {
+                repository,
+                repository_id,
+                tag,
+                commit,
+                pin,
+                allowed_signers,
+                tag_principal,
+                publisher_id,
+                publisher_login,
+                token_file,
+                api_base,
+                tix_archive,
+                repo_dir,
+            } = args.as_ref();
             let token = token_file.as_deref().map(read_token_file).transpose()?;
             let ab = validate_github_base_url(api_base)?;
             let mut client =
