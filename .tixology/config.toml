@@ -17,7 +17,7 @@ preset = "builder-default"
 [agents.profiles.reviewer]
 harness = "codex"
 model = "gpt-6.2-sol"
-args = []
+args = ["exec"]
 orchestrator = "local"
 placement = "local"
 preset = "reviewer-codex-sol"
@@ -31,7 +31,7 @@ description = "Default builder preset for native pool execution using Codex Sol 
 [agents.presets.reviewer-codex-sol]
 harness = "codex"
 model = "gpt-6.2-sol"
-args = []
+args = ["exec"]
 description = "Independent reviewer preset using Codex Sol 6.2."
 
 [agents.presets.reviewer-claude-auto]
@@ -83,6 +83,7 @@ harness = "codex"
 enabled = true
 harness = "codex"
 model = "gpt-6.2-sol"
+args = ["exec"]
 mode = "auto"
 placement = "local"
 signer_ref = "secret://roles/reviewer"

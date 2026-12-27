@@ -10,7 +10,7 @@
     "reviewer-codex-sol": {
       "harness": "codex",
       "model": "gpt-6.2-sol",
-      "args": [],
+      "args": ["exec"],
       "description": "Independent reviewer preset using Codex Sol 6.2."
     },
     "reviewer-claude-auto": {
