@@ -24,11 +24,33 @@ def tix_binary():
             if path.is_file():
                 return str(path)
             raise FileNotFoundError(f"{key} does not exist: {path}")
-    target_root = Path(os.environ.get("CARGO_TARGET_DIR") or (ROOT / "target"))
-    for profile in ("debug", "release"):
-        candidate = target_root / profile / "tix"
-        if candidate.is_file():
-            return str(candidate.resolve())
+    configured = os.environ.get("CARGO_TARGET_DIR")
+    target_roots = (
+        [Path(configured)]
+        if configured
+        else [ROOT / "crates/cli/target", ROOT / "target"]
+    )
+    for target_root in target_roots:
+        for profile in ("debug", "release"):
+            candidate = target_root / profile / "tix"
+            if candidate.is_file():
+                return str(candidate.resolve())
+    subprocess.run(
+        [
+            "cargo",
+            "build",
+            "--locked",
+            "--manifest-path",
+            str(ROOT / "crates/cli/Cargo.toml"),
+            "--bin",
+            "tix",
+        ],
+        cwd=str(ROOT),
+        check=True,
+    )
+    built = (Path(configured) if configured else ROOT / "crates/cli/target") / "debug" / "tix"
+    if built.is_file():
+        return str(built.resolve())
     raise FileNotFoundError("tix binary not found; set TIX_BIN or build crates/cli --bin tix")
 
 

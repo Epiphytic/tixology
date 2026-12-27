@@ -52,10 +52,10 @@ unit-tests:
 	python3 qa/test_review_apply.py
 	python3 qa/test_role_guidance.py
 	python3 qa/test_native_pool_observer_stop_gate.py
-	python3 -B qa/test_scheduler_guard.py
 	@set -e; for crate in $(UNIT_CRATES); do \
 		cargo test --locked --manifest-path $$crate/Cargo.toml; \
 	done
+	python3 -B qa/test_scheduler_guard.py
 	cargo test --locked --manifest-path crates/config-core/Cargo.toml --features native
 	cargo test --locked --manifest-path crates/plugin-sdk/Cargo.toml --features native
 	python3 -B crates/identity/tools/test_consume_providers.py
