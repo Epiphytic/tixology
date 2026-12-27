@@ -3,9 +3,15 @@
   "model_presets": {
     "builder-default": {
       "harness": "codex",
-      "model": "configured-default",
+      "model": "gpt-6.2-sol",
       "args": [],
-      "description": "Default builder preset for native pool execution."
+      "description": "Default builder preset for native pool execution using Codex Sol 6.2."
+    },
+    "reviewer-codex-sol": {
+      "harness": "codex",
+      "model": "gpt-6.2-sol",
+      "args": [],
+      "description": "Independent reviewer preset using Codex Sol 6.2."
     },
     "reviewer-claude-auto": {
       "harness": "claude",

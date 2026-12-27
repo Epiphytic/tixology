@@ -8,25 +8,31 @@ default_orchestrator = "native-pool"
 
 [agents.profiles.builder]
 harness = "codex"
-model = "configured-default"
+model = "gpt-6.2-sol"
 args = []
 orchestrator = "native-pool"
 placement = "local"
 preset = "builder-default"
 
 [agents.profiles.reviewer]
-harness = "claude"
-model = "opus"
-args = ["--permission-mode", "auto", "-p"]
+harness = "codex"
+model = "gpt-6.2-sol"
+args = []
 orchestrator = "local"
 placement = "local"
-preset = "reviewer-claude-auto"
+preset = "reviewer-codex-sol"
 
 [agents.presets.builder-default]
 harness = "codex"
-model = "configured-default"
+model = "gpt-6.2-sol"
 args = []
-description = "Default builder preset for native pool execution."
+description = "Default builder preset for native pool execution using Codex Sol 6.2."
+
+[agents.presets.reviewer-codex-sol]
+harness = "codex"
+model = "gpt-6.2-sol"
+args = []
+description = "Independent reviewer preset using Codex Sol 6.2."
 
 [agents.presets.reviewer-claude-auto]
 harness = "claude"
@@ -71,10 +77,12 @@ namespace = "tix-workers"
 enabled = true
 max_slots = 1
 placement = "devcontainer"
+harness = "codex"
 
 [listeners.review]
 enabled = true
-harness = "claude"
+harness = "codex"
+model = "gpt-6.2-sol"
 mode = "auto"
 placement = "local"
 signer_ref = "secret://roles/reviewer"
@@ -82,6 +90,7 @@ signer_ref = "secret://roles/reviewer"
 [listeners.review_fix]
 enabled = true
 harness = "codex"
+model = "gpt-6.2-sol"
 args = ["exec"]
 placement = "local"
 signer_ref = "secret://roles/review-fixer"
