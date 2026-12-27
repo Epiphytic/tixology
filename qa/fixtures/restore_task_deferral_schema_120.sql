@@ -1,3 +1,15 @@
+-- Undo migrations 164 through 167 before removing the earlier schema.
+DROP TABLE IF EXISTS ticket_ci_plan_approvals;
+DROP TABLE IF EXISTS ticket_ci_plan_delegations;
+ALTER TABLE task_detached_review DROP COLUMN requeue_reason;
+ALTER TABLE task_detached_review DROP COLUMN state_since;
+DROP TRIGGER IF EXISTS rdf_search_entities_update;
+DROP TRIGGER IF EXISTS rdf_search_entities_delete;
+DROP TRIGGER IF EXISTS rdf_search_entities_insert;
+DROP TABLE IF EXISTS rdf_search_fts;
+DROP INDEX IF EXISTS rdf_search_entities_binding;
+DROP INDEX IF EXISTS rdf_search_entities_revision;
+DROP TABLE IF EXISTS rdf_search_entities;
 -- Undo migrations 149 through 161 before removing the ticket CI schema.
 DROP TRIGGER IF EXISTS artifact_retention_epoch_rdf_publications_delete;
 DROP TRIGGER IF EXISTS artifact_retention_epoch_import_graphs_delete;

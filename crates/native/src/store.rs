@@ -3536,8 +3536,7 @@ mod scheduler_tests {
             .canonicalize()
             .unwrap()
             .join("project.sqlite3");
-        let connection =
-            open_project(&path, OPEN_PROJECT | OpenFlags::SQLITE_OPEN_CREATE).unwrap();
+        let connection = open_project(&path, OPEN_PROJECT | OpenFlags::SQLITE_OPEN_CREATE).unwrap();
         for migration in &MIGRATIONS[..164] {
             connection.execute_batch(migration).unwrap();
         }

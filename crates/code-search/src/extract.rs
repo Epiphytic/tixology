@@ -606,17 +606,15 @@ fn parse_rust_item(lines: &[&str], start: usize) -> Option<(RecordKind, String, 
     } else if let Some(r) = stripped.strip_prefix("static ") {
         let after = r.strip_prefix("mut ").unwrap_or(r);
         (RecordKind::Static, after)
-    } else if let Some(after) = strip_rust_visibility(trimmed)
-        .trim_start()
-        .strip_prefix("const ")
-    {
+    } else {
+        let after = strip_rust_visibility(trimmed)
+            .trim_start()
+            .strip_prefix("const ")?;
         if let Some(after_fn) = after.strip_prefix("fn ") {
             (RecordKind::Function, after_fn)
         } else {
             (RecordKind::Const, after)
         }
-    } else {
-        return None;
     };
     let name = parse_ident_prefix(rest.trim_start())?;
     let mut sig_parts = Vec::new();

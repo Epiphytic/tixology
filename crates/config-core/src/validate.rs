@@ -679,12 +679,8 @@ fn is_disallowed_broker_hostname(host: &str) -> bool {
     }
     // Reject decimal/hex/octal integer IPv4 encodings (e.g. 2852039166, 0xa9fea9fe).
     let last_label = lower.rsplit('.').next().unwrap_or("");
-    if !last_label.is_empty()
+    !last_label.is_empty()
         && (last_label.bytes().all(|b| b.is_ascii_digit()) || last_label.starts_with("0x"))
-    {
-        return true;
-    }
-    false
 }
 
 fn parse_broker_authority(authority: &str) -> Option<(&str, Option<u16>)> {
