@@ -5468,8 +5468,13 @@ tx:phaseRelease1520Retry a tx:PullRequest ;
 
 tx:history tx:includes tx:v1520SchedulerAndRcp08FixChange .
 
-tx:v1520SchedulerAndRcp08FixChange a tx:Change ;
-    rdfs:label "fix(qa): build tix before scheduler guard and use a git fixture in RCP-08 host test" ;
+tx:v1520SchedulerAndRcp08FixChange a tx:PullRequest ;
+    tx:number 821 ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:c15953b206690fd63116ded6e9fc7d9d0af2431e ;
+    tx:mergedAt "2026-12-27T21:41:22Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/821> ;
+    rdfs:label "fix(ci): auto-build tix in scheduler guard test and use real git repo in rcp08 hosts test" ;
     tx:follows tx:phaseRelease1520Retry ;
     tx:affects tx:release,
         tx:cliReleasePublication,
@@ -5479,12 +5484,33 @@ tx:v1520SchedulerAndRcp08FixChange a tx:Change ;
         tx:ontologyOpsRuntime,
         tx:ciOpsAndEventBridges,
         tx:repositoryOntologies ;
-    rdfs:comment "Pending change on branch fix/v1520-scheduler-guard-build (base origin/main 82bc905131e07ec2e4989042d73d197a0f406f63), awaiting PR number. Reconciles PR #820 (tx:phaseRelease1520Retry) to merged at 82bc905131e07ec2e4989042d73d197a0f406f63 (2026-12-27T20:48:35Z) with Release CLI run 52169374647 cancellation/failure details (tag v1.52.0 absent) and fixes both deterministic CI failures: (1) qa/test_scheduler_guard.py updates tix_binary() to search CARGO_TARGET_DIR or [ROOT/crates/cli/target, ROOT/target] and auto-build crates/cli --bin tix (--locked) if missing; (2) Makefile moves python3 -B qa/test_scheduler_guard.py immediately after the UNIT_CRATES cargo test loop so crates/cli is built first in unit-tests; and (3) qa/test_rcp08_hosts.py initializes a real 2-commit temporary git repository (ont-repo with commit_a and commit_c) and passes --repo for sections #5 and #7 tix ontology batch status/tick calls so git rev-list --first-parent resolves real commits. Observable capability contracts are unchanged; docs/ontology/specification/delivery-operations.ttl links tx:v1520SchedulerAndRcp08FixChange from tx:cliReleasePublication, while existing specification entries for the other affected capabilities remain accurate. This entry also covers the PR #820 reconciliation and ontology maintenance edits for this change." ;
+    rdfs:comment "Merged as PR #821 at commit c15953b206690fd63116ded6e9fc7d9d0af2431e (2026-12-27T21:41:22Z) on base 82bc905131e07ec2e4989042d73d197a0f406f63. Reconciles PR #820 (tx:phaseRelease1520Retry) to merged at 82bc905131e07ec2e4989042d73d197a0f406f63 (2026-12-27T20:48:35Z) with Release CLI run 52169374647 cancellation/failure details (tag v1.52.0 absent) and fixes both deterministic CI failures: (1) qa/test_scheduler_guard.py updates tix_binary() to search CARGO_TARGET_DIR or [ROOT/crates/cli/target, ROOT/target] and auto-build crates/cli --bin tix (--locked) if missing; (2) Makefile moves python3 -B qa/test_scheduler_guard.py immediately after the UNIT_CRATES cargo test loop so crates/cli is built first in unit-tests; and (3) qa/test_rcp08_hosts.py initializes a real 2-commit temporary git repository (ont-repo with commit_a and commit_c) and passes --repo for sections #5 and #7 tix ontology batch status/tick calls so git rev-list --first-parent resolves real commits. Observable capability contracts are unchanged; docs/ontology/specification/delivery-operations.ttl links tx:v1520SchedulerAndRcp08FixChange from tx:cliReleasePublication, while existing specification entries for the other affected capabilities remain accurate. This entry also covers the PR #820 reconciliation and ontology maintenance edits for this change." ;
     tx:evidence commit:82bc905131e07ec2e4989042d73d197a0f406f63,
+        commit:c15953b206690fd63116ded6e9fc7d9d0af2431e,
         <https://github.com/Epiphytic/tixology/actions/runs/52169374647>,
         <https://github.com/Epiphytic/tixology/pull/820>,
+        <https://github.com/Epiphytic/tixology/pull/821>,
         <https://github.com/Epiphytic/tixology/blob/main/Makefile>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_scheduler_guard.py>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_rcp08_hosts.py>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/delivery-operations.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/delivery-operations.ttl> .
+
+tx:history tx:includes tx:phaseRelease1520AfterSchedulerFix .
+
+tx:phaseRelease1520AfterSchedulerFix a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.52.0" ;
+    tx:number 822 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/822> ;
+    tx:follows tx:phaseRelease1520Retry, tx:v1520SchedulerAndRcp08FixChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Replace the unpublished candidate from PR #820 (tx:phaseRelease1520Retry). Reconcile PR #821 (tx:v1520SchedulerAndRcp08FixChange) to merged at c15953b206690fd63116ded6e9fc7d9d0af2431e (2026-12-27T21:41:22Z) and regenerate v1.52.0 notes through it via prepare-release.yml run 52175716756 (commit 9764fd2102c4caa2e0296fa8f78c64cfc809e693) to include PR #820 and the PR #821 scheduler-guard and RCP-08 host test fixes. Tag v1.52.0 remains absent (GitHub tags ref returns HTTP 404). Existing capability contracts remain unchanged; docs/ontology/specification/delivery-operations.ttl adds tx:phaseRelease1520AfterSchedulerFix to tx:cliReleasePublication and run 52175716756 to tx:release while retaining prior entries. This entry also covers the PR #821 reconciliation and ontology maintenance edits made for PR #822." ;
+    tx:verification "Preparation run 52175716756 succeeded at c15953b206690fd63116ded6e9fc7d9d0af2431e (2026-12-27T21:42:42Z). All 47 entries in releases/v1.52.0.md (9764fd2102c4caa2e0296fa8f78c64cfc809e693) match the first-parent commit IDs and subjects in order from v1.51.0 to c15953b206690fd63116ded6e9fc7d9d0af2431e (first: b8dd4a40, last: c15953b2)." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/52175716756>,
+        <https://github.com/Epiphytic/tixology/blob/9764fd2102c4caa2e0296fa8f78c64cfc809e693/releases/v1.52.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.51.0...c15953b206690fd63116ded6e9fc7d9d0af2431e>,
+        <https://github.com/Epiphytic/tixology/pull/821>,
+        <https://github.com/Epiphytic/tixology/pull/822>,
+        commit:c15953b206690fd63116ded6e9fc7d9d0af2431e,
+        commit:9764fd2102c4caa2e0296fa8f78c64cfc809e693 .
