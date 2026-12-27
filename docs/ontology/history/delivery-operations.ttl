@@ -5347,16 +5347,23 @@ tx:avoidRuntimeGithubAttestationBridge a tx:Decision ;
 
 tx:history tx:includes tx:postReleaseCliInstallAndReleaseInputsChange .
 
-tx:postReleaseCliInstallAndReleaseInputsChange a tx:Change ;
-    rdfs:label "Require post-release local CLI install and include embedded native-pool release inputs" ;
+tx:postReleaseCliInstallAndReleaseInputsChange a tx:PullRequest ;
+    tx:number 817 ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:8e12ca43eac3a5940b22bf969ba880e9b3215071 ;
+    tx:mergedAt "2026-12-27T19:05:00Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/817> ;
+    rdfs:label "fix(release): register embedded native-pool inputs and require local CLI install" ;
     tx:follows tx:enableAutonomousFleetConfigChange ;
     tx:affects tx:cliReleasePublication,
         tx:cliInstaller,
         tx:poolOpsSupervision,
         tx:leanOntologyDriftGate,
         tx:repositoryOntologies ;
-    rdfs:comment "Pending change on branch docs/post-release-cli-install (base b73be6313604a6f130a05e3c78416745cdecac7b; awaiting PR number). Reconcile PR #816 (tx:enableAutonomousFleetConfigChange) to merged against GitHub at commit b73be6313604a6f130a05e3c78416745cdecac7b (2026-12-27T06:36:52Z) with no other prior open PR entries remaining in docs/ontology/history/. Add a mandatory post-release local CLI installation rule under AGENTS.md Trigger a CLI release: after publication and provenance checks pass, run bash setup.sh from the verified release checkout (preserving TIX_LOCAL_DEVELOPER_ID_SHA1 when configured on macOS), verify tix --version and tixology --version outside the checkout match the latest stable tag, and resolve any installation or version mismatch before closing the release. Add deploy/native-pool/reviewer-intake.patch and integrations/native-pool/scheduler_guard.py (embedded via include_str! in crates/cli/src/pool_cmd.rs:710,712) to RELEASE_INPUTS in .github/scripts/release.py and the expected input list in .github/scripts/test_release_inputs.py, and add deploy/native-pool/** to pull request paths in .github/workflows/phase-checks.yml so release.py --verify-dep-info succeeds before v1.52.0. Existing tx:cliInstaller, tx:poolOpsSupervision, and tx:leanOntologyDriftGate entries remain accurate without behavior edits. This entry also covers the PR #816 reconciliation and ontology maintenance edits made for this change." ;
-    tx:evidence commit:b73be6313604a6f130a05e3c78416745cdecac7b,
+    rdfs:comment "Merged as PR #817 at commit 8e12ca43eac3a5940b22bf969ba880e9b3215071 (2026-12-27T19:05:00Z). Reconcile PR #816 (tx:enableAutonomousFleetConfigChange) to merged against GitHub at commit b73be6313604a6f130a05e3c78416745cdecac7b (2026-12-27T06:36:52Z) with no other prior open PR entries remaining in docs/ontology/history/. Add a mandatory post-release local CLI installation rule under AGENTS.md Trigger a CLI release: after publication and provenance checks pass, run bash setup.sh from the verified release checkout (preserving TIX_LOCAL_DEVELOPER_ID_SHA1 when configured on macOS), verify tix --version and tixology --version outside the checkout match the latest stable tag, and resolve any installation or version mismatch before closing the release. Add deploy/native-pool/reviewer-intake.patch and integrations/native-pool/scheduler_guard.py (embedded via include_str! in crates/cli/src/pool_cmd.rs:710,712) to RELEASE_INPUTS in .github/scripts/release.py and the expected input list in .github/scripts/test_release_inputs.py, and add deploy/native-pool/** to pull request paths in .github/workflows/phase-checks.yml so release.py --verify-dep-info succeeds before v1.52.0. Existing tx:cliInstaller, tx:poolOpsSupervision, and tx:leanOntologyDriftGate entries remain accurate without behavior edits. This entry also covers the PR #816 reconciliation and ontology maintenance edits made for PR #817." ;
+    tx:evidence commit:8e12ca43eac3a5940b22bf969ba880e9b3215071,
+        commit:b73be6313604a6f130a05e3c78416745cdecac7b,
+        <https://github.com/Epiphytic/tixology/pull/817>,
         <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#trigger-a-cli-release>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/release.py>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py>,
@@ -5367,3 +5374,20 @@ tx:postReleaseCliInstallAndReleaseInputsChange a tx:Change ;
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/delivery-operations.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/delivery-operations.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/repository-ontologies.ttl> .
+
+tx:history tx:includes tx:phaseRelease1520 .
+
+tx:phaseRelease1520 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.52.0" ;
+    tx:number 818 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/818> ;
+    tx:follows tx:phaseRelease1510AfterWorkerPinFix, tx:postReleaseCliInstallAndReleaseInputsChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Prepare phase release v1.52.0 on base 8e12ca43eac3a5940b22bf969ba880e9b3215071 via prepare-release.yml run 52156960622. Generate releases/v1.52.0.md (commit f68020cfea4eb8dff0ecc7c686dd0ff4140f3325) covering 43 first-parent commits since v1.51.0 (rust-cli-platform-v2, project-status-dashboard, python-cli-parity-retirement, autonomous-agent-fleet-v2, autonomous fleet enablement and Codex gpt-6.2-sol defaults, and release input/install rules). Reconcile PR #817 (tx:postReleaseCliInstallAndReleaseInputsChange) to merged at 8e12ca43eac3a5940b22bf969ba880e9b3215071 (2026-12-27T19:05:00Z). This entry also covers the PR #817 reconciliation and ontology maintenance edits made for PR #818." ;
+    tx:verification "Preparation run 52156960622 succeeded at 8e12ca43eac3a5940b22bf969ba880e9b3215071. All 43 entries in releases/v1.52.0.md (f68020cfea4eb8dff0ecc7c686dd0ff4140f3325) match the first-parent commit IDs and subjects in order since v1.51.0." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/52156960622>,
+        <https://github.com/Epiphytic/tixology/blob/f68020cfea4eb8dff0ecc7c686dd0ff4140f3325/releases/v1.52.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.51.0...8e12ca43eac3a5940b22bf969ba880e9b3215071>,
+        <https://github.com/Epiphytic/tixology/pull/817>,
+        commit:8e12ca43eac3a5940b22bf969ba880e9b3215071 .
