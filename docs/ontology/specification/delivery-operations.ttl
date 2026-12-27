@@ -334,7 +334,9 @@ tx:cliReleasePublication a tx:Capability ;
         tx:phaseRelease1510AfterWorkerPinFix,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.51.0.md>,
         tx:w2bInitialSourceInventoryChange,
-        tx:postReleaseCliInstallAndReleaseInputsChange ;
+        tx:postReleaseCliInstallAndReleaseInputsChange,
+        tx:phaseRelease1520,
+        <https://github.com/Epiphytic/tixology/blob/main/releases/v1.52.0.md> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/prepare-release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-preview.yml>,
@@ -886,6 +888,7 @@ tx:cliWorkflowStatus a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0/crates/cli/tests/http.rs> .
 
 tx:release a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/52156960622> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51592261342> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51503579977> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51044979081> ;
