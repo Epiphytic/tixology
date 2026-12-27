@@ -338,18 +338,7 @@ fn b5_changed_lost_ticket_and_subsequent_bugs_never_deadlock_on_409() {
 
     // V2-S8: Run the ACTUAL `tix pool doctor tick` CLI binary against the live
     // native SQLite server (no hand-written payloads!).
-    let tix_bin = std::env::current_exe()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("tix");
-    assert!(
-        tix_bin.is_file(),
-        "build `tix` first (expected at {})",
-        tix_bin.display()
-    );
+    let tix_bin = resolve_tix_cli();
 
     struct TempDirGuard(std::path::PathBuf);
     impl Drop for TempDirGuard {
@@ -568,4 +557,51 @@ managed_permissions = ["observe", "transcript", "screen"]
             .len(),
         6
     );
+}
+
+fn resolve_tix_cli() -> std::path::PathBuf {
+    use std::path::PathBuf;
+    if let Some(cli) = std::env::var_os("TIXOLOGY_TEST_CLI") {
+        let cli_path = PathBuf::from(cli);
+        if let Some(sibling) = cli_path.parent().map(|dir| dir.join("tix"))
+            && sibling.is_file()
+        {
+            return sibling;
+        }
+        if cli_path.is_file() {
+            return cli_path;
+        }
+    }
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repo root")
+        .to_path_buf();
+    let target_dir = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo_root.join("target"));
+    let tix_bin = target_dir.join("debug").join("tix");
+    if tix_bin.is_file() {
+        return tix_bin;
+    }
+    let status = std::process::Command::new("cargo")
+        .current_dir(&repo_root)
+        .args([
+            "build",
+            "--locked",
+            "--manifest-path",
+            "crates/cli/Cargo.toml",
+            "--target-dir",
+            target_dir.to_str().expect("UTF-8 target dir"),
+            "--bin",
+            "tix",
+        ])
+        .status()
+        .expect("build tix CLI binary");
+    assert!(status.success(), "failed to build tix CLI binary");
+    assert!(
+        tix_bin.is_file(),
+        "build `tix` first (expected at {})",
+        tix_bin.display()
+    );
+    tix_bin
 }

@@ -233,8 +233,8 @@ fn scope_blanks(triples: &[Triple], prefix: &str) -> Vec<Triple> {
 /// for RDFLib `Color.hash_color()` parity.
 fn biguint_add_be32(acc: &mut Vec<u64>, be_bytes: &[u8; 32]) {
     let mut limbs = [0u64; 4];
-    for (i, chunk) in be_bytes.chunks_exact(8).enumerate() {
-        limbs[3 - i] = u64::from_be_bytes(chunk.try_into().unwrap());
+    for (i, chunk) in be_bytes.as_chunks::<8>().0.iter().enumerate() {
+        limbs[3 - i] = u64::from_be_bytes(*chunk);
     }
     if acc.len() < 4 {
         acc.resize(4, 0);
