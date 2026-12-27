@@ -5344,3 +5344,26 @@ tx:avoidRuntimeGithubAttestationBridge a tx:Decision ;
     tx:recordedIn tx:mci09ReleasePublishConversionChange ;
     tx:affects tx:cliReleasePublication, tx:cliInstaller ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/main/docs/ci-migration/publish.md#github-native-attestation-signing-bridge-analysis> .
+
+tx:history tx:includes tx:postReleaseCliInstallAndReleaseInputsChange .
+
+tx:postReleaseCliInstallAndReleaseInputsChange a tx:Change ;
+    rdfs:label "Require post-release local CLI install and include embedded native-pool release inputs" ;
+    tx:follows tx:enableAutonomousFleetConfigChange ;
+    tx:affects tx:cliReleasePublication,
+        tx:cliInstaller,
+        tx:poolOpsSupervision,
+        tx:leanOntologyDriftGate,
+        tx:repositoryOntologies ;
+    rdfs:comment "Pending change on branch docs/post-release-cli-install (base b73be6313604a6f130a05e3c78416745cdecac7b; awaiting PR number). Reconcile PR #816 (tx:enableAutonomousFleetConfigChange) to merged against GitHub at commit b73be6313604a6f130a05e3c78416745cdecac7b (2026-12-27T06:36:52Z) with no other prior open PR entries remaining in docs/ontology/history/. Add a mandatory post-release local CLI installation rule under AGENTS.md Trigger a CLI release: after publication and provenance checks pass, run bash setup.sh from the verified release checkout (preserving TIX_LOCAL_DEVELOPER_ID_SHA1 when configured on macOS), verify tix --version and tixology --version outside the checkout match the latest stable tag, and resolve any installation or version mismatch before closing the release. Add deploy/native-pool/reviewer-intake.patch and integrations/native-pool/scheduler_guard.py (embedded via include_str! in crates/cli/src/pool_cmd.rs:710,712) to RELEASE_INPUTS in .github/scripts/release.py and the expected input list in .github/scripts/test_release_inputs.py, and add deploy/native-pool/** to pull request paths in .github/workflows/phase-checks.yml so release.py --verify-dep-info succeeds before v1.52.0. Existing tx:cliInstaller, tx:poolOpsSupervision, and tx:leanOntologyDriftGate entries remain accurate without behavior edits. This entry also covers the PR #816 reconciliation and ontology maintenance edits made for this change." ;
+    tx:evidence commit:b73be6313604a6f130a05e3c78416745cdecac7b,
+        <https://github.com/Epiphytic/tixology/blob/main/AGENTS.md#trigger-a-cli-release>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/release.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/scripts/test_release_inputs.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/pool_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/deploy/native-pool/reviewer-intake.patch>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/native-pool/scheduler_guard.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/delivery-operations.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/delivery-operations.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/repository-ontologies.ttl> .

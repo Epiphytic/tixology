@@ -18,6 +18,7 @@ on:
       - 'clients/human/**'
       - 'plugins/**'
       - 'deploy/cloudflare/**'
+      - 'deploy/native-pool/**'
       - 'integrations/beads-sync/**'
       - 'integrations/native-pool/**'
       - '.cargo/**'
