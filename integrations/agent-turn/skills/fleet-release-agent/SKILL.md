@@ -25,7 +25,7 @@ Do not write application code, approve reviews, merge pull requests, or execute 
 ## Common usage
 
 Resolve `[listeners.release_agent]` configuration and verify enrollment and local CLI versions.
-With the shipped `.tixology/config.toml`, `[listeners.release_agent]` has `enabled = true` (`resolve` exits non-zero if an overlay disables it):
+With the shipped `.tixology/config.toml`, `[listeners.release_agent]` has `enabled = true` (`resolve` exits non-zero if the effective config disables it):
 
 ```sh
 tix ci release-agent resolve --config .tixology/config.toml --no-overlay
