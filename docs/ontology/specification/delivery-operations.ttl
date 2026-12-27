@@ -338,6 +338,7 @@ tx:cliReleasePublication a tx:Capability ;
         tx:phaseRelease1520,
         tx:v1520ReleaseChecksFixChange,
         tx:phaseRelease1520Retry,
+        tx:v1520SchedulerAndRcp08FixChange,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.52.0.md> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/prepare-release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,

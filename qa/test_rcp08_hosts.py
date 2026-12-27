@@ -135,15 +135,43 @@ def exercise(origin, signer, tix_bin):
         assert alerts[0]["evidence"]["id"] == "rcp08-t1"
 
         # 5. Ontology batch coordinator interrupted-attempt restart recovery.
+        ont_repo = tmp / "ont-repo"
+        (ont_repo / "docs/ontology").mkdir(parents=True)
+        git_env = {
+            **os.environ,
+            "GIT_AUTHOR_NAME": "Fixture",
+            "GIT_AUTHOR_EMAIL": "fixture@example.org",
+            "GIT_COMMITTER_NAME": "Fixture",
+            "GIT_COMMITTER_EMAIL": "fixture@example.org",
+        }
+        def ont_git(*args):
+            return subprocess.check_output(
+                ["git", "-C", str(ont_repo), *args],
+                text=True,
+                env=git_env,
+            ).strip()
+        ont_git("init", "-q")
+        (ont_repo / "docs/ontology/specification.ttl").write_text(
+            "<urn:tixology:repo:s> <http://www.w3.org/2000/01/rdf-schema#label> \"A\" .\n"
+        )
+        ont_git("add", ".")
+        ont_git("-c", "commit.gpgsign=false", "commit", "-qm", "base")
+        commit_a = ont_git("rev-parse", "HEAD")
+        (ont_repo / "docs/ontology/specification.ttl").write_text(
+            "<urn:tixology:repo:s> <http://www.w3.org/2000/01/rdf-schema#label> \"C\" .\n"
+        )
+        ont_git("add", ".")
+        ont_git("-c", "commit.gpgsign=false", "commit", "-qm", "next")
+        commit_c = ont_git("rev-parse", "HEAD")
+
         coord = tmp / "coord"
         coord.mkdir(mode=0o700)
-        tip = "c" * 40
         receipt = coord / "receipt.json"
-        receipt.write_text(json.dumps({"last_verified": "a" * 40, "attempt": tip}))
+        receipt.write_text(json.dumps({"last_verified": commit_a, "attempt": commit_c}))
         os.chmod(receipt, 0o600)
         st = run_json([
             tix_bin, "ontology", "batch", "status",
-            "--state-dir", str(coord), "--tip", tip, "--now", "2000",
+            "--state-dir", str(coord), "--repo", str(ont_repo), "--tip", commit_c, "--now", "2000",
         ])
         assert st["reason"] == "retry"
         assert st["active"] is None
@@ -163,10 +191,10 @@ def exercise(origin, signer, tix_bin):
         # 7. Confirm unimplemented ontology batch tick refuses cleanly without mutating receipt.json.
         batch_proc = subprocess.run([
             tix_bin, "ontology", "batch", "tick",
-            "--state-dir", str(coord), "--tip", "d" * 40, "--now", "2001",
+            "--state-dir", str(coord), "--repo", str(ont_repo), "--tip", "d" * 40, "--now", "2001",
         ], text=True, capture_output=True, check=False)
         assert batch_proc.returncode != 0
-        assert json.loads(receipt.read_text())["attempt"] == tip
+        assert json.loads(receipt.read_text())["attempt"] == commit_c
 
 
 def main():
