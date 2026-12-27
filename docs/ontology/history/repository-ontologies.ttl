@@ -2310,7 +2310,9 @@ tx:history tx:includes tx:aaf07FleetQualificationSkillsLeanChange .
 
 tx:aaf07FleetQualificationSkillsLeanChange a tx:PullRequest ;
     tx:number 815 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:3b01a1a1b63f02d60b1fdb1a8f6baa80c38665ca ;
+    tx:mergedAt "2026-12-26T10:10:41Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/815> ;
     rdfs:label "feat(fleet): qualify dual-host autonomous fleet, add role skills, and lock Lean proofs (AAF-07)" ;
     tx:workItem "plan-a67bf5b7101e5edd9d515b393ca0d7c31529b219e63bee8474e0d8b51936e6f0" ;
@@ -2386,3 +2388,38 @@ tx:allowDelegatedExecutionProfileReuseAndVerifyRealFleetBinaries a tx:Decision ;
         <https://github.com/Epiphytic/tixology/blob/main/crates/workflow-lean/src/fleet_separation.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/fleet_role_skills.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/test_aaf07_fleet_e2e_hosts.py> .
+
+tx:history tx:includes tx:enableAutonomousFleetConfigChange .
+
+tx:enableAutonomousFleetConfigChange a tx:PullRequest ;
+    tx:number 816 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/816> ;
+    rdfs:label "feat(config): enable autonomous agent fleet listeners and safe worktree pruning" ;
+    tx:phase "autonomous-agent-fleet-v2" ;
+    tx:follows tx:aaf07FleetQualificationSkillsLeanChange ;
+    tx:affects tx:fleetOrchestratorDaemon,
+        tx:isolatedReleaseAgent,
+        tx:agentDoctorBackstop,
+        tx:autonomousAgentFleetArchitecture,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #815 (AAF-07, tx:aaf07FleetQualificationSkillsLeanChange) to merged against GitHub at commit 3b01a1a1b63f02d60b1fdb1a8f6baa80c38665ca (2026-12-26T10:10:41Z) with no other prior open PR entries remaining in docs/ontology/history/. Associate open PR #816 on branch feat/enable-autonomous-fleet (base 3b01a1a1b63f02d60b1fdb1a8f6baa80c38665ca; implementation head 17a0f2619c5adaf38787e1f010f1cb636ca89943, wording follow-up d275e33e561fed869e11893e026b4896ab3545f2, initial ontology commit e365f34ac87402e21650a66cb0e46f223b1f8e8b, codex gpt-6.2-sol switch f3bf7e78a658eae6a1aae49c1898421c57801be2, and reviewer exec-arg fix dc30b0c1009657de9cb2fcc6d32368106f4443af before this ontology maintenance update; no merge commit or merge time recorded yet). Flip enabled = true for [listeners.fleet_orchestrator], [listeners.release_agent], and [listeners.agent_doctor] in checked-in .tixology/config.toml and set safe_worktree_prune = true on [listeners.agent_doctor], while keeping allow_production_deploy = false enforced on release_agent and clouds.gcp.enabled = false. Update CLI and pool-ops tests (crates/cli/tests/agent_doctor_cli.rs, crates/cli/tests/fleet_orchestrator_cli.rs, crates/cli/tests/release_agent_cli.rs, crates/pool-ops/tests/fleet_orchestrator.rs) to assert the checked-in enabled state while preserving explicit disabled fail-closed checks. Record Claude Opus VERDICT: APPROVE at 17a0f2619c5adaf38787e1f010f1cb636ca89943 and apply its wording nit across integrations/agent-turn/skills/fleet-{agent-doctor,orchestrator,release-agent}/SKILL.md in d275e33e561fed869e11893e026b4896ab3545f2 (clarifying that resolve exits non-zero if the effective config disables the listener). In f3bf7e78a658eae6a1aae49c1898421c57801be2, switch all configured agents and listeners (agents.profiles.builder, agents.profiles.reviewer, agents.presets.builder-default, new agents.presets.reviewer-codex-sol, listeners.ci, listeners.review, listeners.review_fix, schemas/profiles/v1/runtime-profiles.json, and schemas/harness-mappings/v1/codex.json) to codex / gpt-6.2-sol per operator request while retaining reviewer-claude-auto and reviewer-agy-neon as alternative presets and leaving all signer_ref values unchanged. In dc30b0c1009657de9cb2fcc6d32368106f4443af, add args = [\"exec\"] to agents.profiles.reviewer, agents.presets.reviewer-codex-sol, listeners.review, and schemas/profiles/v1/runtime-profiles.json after Claude Opus v2 caught that bare codex --model gpt-6.2-sol fails non-interactively without exec. Operational caveats: existing build-pool/shared-slot-1..4 must be registered in the fleet ledger or kept outside pool_root before enabling daemon pruning; daemon-side automatic Agent Doctor filing and pruning also require <daemon-root>/doctor-config.json. This entry also covers edits made by both ontology maintenance commits (e365f34ac87402e21650a66cb0e46f223b1f8e8b and this follow-up)." ;
+    tx:verification "Claude Opus VERDICT: APPROVE at 17a0f2619c5adaf38787e1f010f1cb636ca89943 (wording nit applied in d275e33e561fed869e11893e026b4896ab3545f2 across integrations/agent-turn/skills/fleet-{agent-doctor,orchestrator,release-agent}/SKILL.md). Claude Opus v2 caught missing exec arg on codex reviewer config, fixed in dc30b0c1009657de9cb2fcc6d32368106f4443af. Earlier ontology maintenance verification on feat/enable-autonomous-fleet (CARGO_TARGET_DIR=/tmp/tixqueue.ZvetTdPk/target-enable-fleet, Lean 4.36.0 at /Users/newuser/.local/opt/lean-4.36.0/bin/lean): qa --test repository_ontology passed (8 passed, 0 failed, 1 ignored); qa --test python_migration_inventory passed (3 passed, 0 failed, 0 ignored); qa --test autonomous_agent_fleet_architecture passed (2 passed, 0 failed, 0 ignored); workflow-lean verify-fleet-separation passed (11 theorems and 51 differential vectors verified); workflow-lean verify-ontology-drift --require-plugin-skills --require-enabled-registered passed (10 theorems, 618 capabilities, 54 tracked, 13 plugins, 10 hook events, 4 harness mappings, 18 agent-turn skills, 8 code links)." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/816>,
+        commit:17a0f2619c5adaf38787e1f010f1cb636ca89943,
+        commit:d275e33e561fed869e11893e026b4896ab3545f2,
+        commit:e365f34ac87402e21650a66cb0e46f223b1f8e8b,
+        commit:f3bf7e78a658eae6a1aae49c1898421c57801be2,
+        commit:dc30b0c1009657de9cb2fcc6d32368106f4443af,
+        <https://github.com/Epiphytic/tixology/blob/main/.tixology/config.toml>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/profiles/v1/runtime-profiles.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/schemas/harness-mappings/v1/codex.json>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/agent_doctor_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/fleet_orchestrator_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/release_agent_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/tests/fleet_orchestrator.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-agent-doctor/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-orchestrator/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/integrations/agent-turn/skills/fleet-release-agent/SKILL.md>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/repository-ontologies.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/repository-ontologies.ttl> .

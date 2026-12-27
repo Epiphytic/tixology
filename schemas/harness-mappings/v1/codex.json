@@ -64,6 +64,11 @@
       "args": [],
       "description": "Use the host-configured default Codex model."
     },
+    "gpt-6.2-sol": {
+      "model": "gpt-6.2-sol",
+      "args": [],
+      "description": "Codex Sol 6.2 model preset."
+    },
     "codex-ephemeral": {
       "model": "configured-default",
       "args": ["--ephemeral"],

@@ -26,7 +26,7 @@ Do not approve detached reviews, merge pull requests, or publish releases.
 ## Common usage
 
 Resolve configuration, route work items deterministically, and inspect status.
-With the shipped `.tixology/config.toml`, `resolve` exits non-zero because `[listeners.fleet_orchestrator]` has `enabled = false` until activated:
+With the shipped `.tixology/config.toml`, `[listeners.fleet_orchestrator]` has `enabled = true` (`resolve` exits non-zero if the effective config disables it):
 
 ```sh
 tix pool fleet resolve --config .tixology/config.toml --no-overlay

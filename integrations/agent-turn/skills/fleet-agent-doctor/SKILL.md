@@ -26,7 +26,7 @@ Never claim delivery tasks, approve reviews, comment on delivery tickets, revoke
 ## Common usage
 
 Resolve configuration, inspect status, and run read-first diagnostics.
-With the shipped `.tixology/config.toml`, `resolve` exits non-zero because `[listeners.agent_doctor]` has `enabled = false` until activated:
+With the shipped `.tixology/config.toml`, `[listeners.agent_doctor]` has `enabled = true` and `safe_worktree_prune = true` (`resolve` exits non-zero if the effective config disables it):
 
 ```sh
 tix pool doctor resolve --config .tixology/config.toml --no-overlay

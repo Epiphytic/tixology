@@ -166,7 +166,7 @@ fn release_agent_cli_resolve_grants_enrollment_cli_install_and_ledger() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
 
-    // Checked-in .tixology/config.toml keeps release_agent disabled by default (S9).
+    // Checked-in .tixology/config.toml ships with release_agent enabled.
     let out = Command::new(tix_bin())
         .args([
             "ci",
@@ -174,6 +174,32 @@ fn release_agent_cli_resolve_grants_enrollment_cli_install_and_ledger() {
             "resolve",
             "--config",
             repo_root().join(".tixology/config.toml").to_str().unwrap(),
+            "--no-overlay",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "expected enabled checked-in config, got: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    // Explicit disabled config fails closed with release_agent_disabled.
+    let disabled_cfg = root.join("disabled-config.toml");
+    let base_toml = fs::read_to_string(repo_root().join(".tixology/config.toml")).unwrap();
+    let disabled_toml = base_toml.replacen(
+        "[listeners.release_agent]\nenabled = true",
+        "[listeners.release_agent]\nenabled = false",
+        1,
+    );
+    fs::write(&disabled_cfg, disabled_toml).unwrap();
+    let out = Command::new(tix_bin())
+        .args([
+            "ci",
+            "release-agent",
+            "resolve",
+            "--config",
+            disabled_cfg.to_str().unwrap(),
             "--no-overlay",
         ])
         .output()
@@ -187,13 +213,7 @@ fn release_agent_cli_resolve_grants_enrollment_cli_install_and_ledger() {
 
     // Resolve from an enabled temp config.
     let enabled_cfg = root.join("enabled-config.toml");
-    let base_toml = fs::read_to_string(repo_root().join(".tixology/config.toml")).unwrap();
-    let enabled_toml = base_toml.replacen(
-        "[listeners.release_agent]\nenabled = false",
-        "[listeners.release_agent]\nenabled = true",
-        1,
-    );
-    fs::write(&enabled_cfg, enabled_toml).unwrap();
+    fs::write(&enabled_cfg, &base_toml).unwrap();
     let out = Command::new(tix_bin())
         .args([
             "ci",
