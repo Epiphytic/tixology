@@ -62,7 +62,7 @@ impl Invalidation {
         if self.retry.is_some_and(|retry| now < retry) {
             return (false, false);
         }
-        let request = Command::Watch {
+        let request = Command::Watch(Box::new(crate::WatchArgs {
             task: (!branch).then(|| selector.clone()),
             branch: branch.then(|| selector.clone()),
             queue: None,
@@ -70,7 +70,7 @@ impl Invalidation {
             stage: None,
             phase: None,
             cursor: None,
-        };
+        }));
         let connection = request.request(credentials).ok().and_then(|request| {
             let url = read_url(&request, origin, project).ok()?;
             connect_watch_until(&request, &url, credentials, now + CONNECT).ok()

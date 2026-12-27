@@ -1008,8 +1008,34 @@ fn runtime_layout(
     (package, metadata, expected)
 }
 
+fn ensure_private_dir_all(dir: &Path, err_msg: &str) -> Result<(), PluginError> {
+    let mut missing = Vec::new();
+    let mut cur = dir;
+    while fs::symlink_metadata(cur).is_err() {
+        missing.push(cur.to_path_buf());
+        let Some(parent) = cur.parent() else {
+            break;
+        };
+        if parent == cur {
+            break;
+        }
+        cur = parent;
+    }
+    for p in missing.into_iter().rev() {
+        match fs::create_dir(&p) {
+            Ok(()) => {
+                fs::set_permissions(&p, fs::Permissions::from_mode(0o700))
+                    .map_err(|_| err_lifecycle(err_msg))?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return Err(err_lifecycle(err_msg)),
+        }
+    }
+    Ok(())
+}
+
 fn copy_dir_preserving(src: &Path, dst: &Path) -> Result<(), PluginError> {
-    fs::create_dir_all(dst).map_err(|_| err_lifecycle("failed creating cache dir"))?;
+    ensure_private_dir_all(dst, "failed creating cache dir")?;
     fs::set_permissions(dst, fs::Permissions::from_mode(0o700))
         .map_err(|_| err_lifecycle("failed setting cache dir mode"))?;
     for entry in fs::read_dir(src).map_err(|_| err_lifecycle("failed reading staged dir"))? {
@@ -1059,9 +1085,7 @@ fn add_cache(
         link.parent().unwrap(),
     ] {
         if fs::symlink_metadata(p).is_err() {
-            fs::create_dir_all(p).map_err(|_| err_lifecycle("failed creating cache parent"))?;
-            fs::set_permissions(p, fs::Permissions::from_mode(0o700))
-                .map_err(|_| err_lifecycle("failed setting cache parent mode"))?;
+            ensure_private_dir_all(p, "failed creating cache parent")?;
         }
         check_directory(p, false)?;
     }
@@ -1069,8 +1093,11 @@ fn add_cache(
     if fs::symlink_metadata(&cache).is_err() {
         let temp = tempfile::Builder::new()
             .prefix(".cache-")
+            .permissions(fs::Permissions::from_mode(0o700))
             .tempdir_in(cache.parent().unwrap())
             .map_err(|_| err_lifecycle("failed creating temp cache dir"))?;
+        fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o700))
+            .map_err(|_| err_lifecycle("failed setting temp cache dir mode"))?;
         let child = temp.path().join("candidate");
         fs::create_dir(&child).map_err(|_| err_lifecycle("failed creating candidate dir"))?;
         fs::set_permissions(&child, fs::Permissions::from_mode(0o700))
@@ -1078,8 +1105,10 @@ fn add_cache(
         let dest = child.join(&package);
         copy_dir_preserving(&root.join("integrations/agent-turn"), &dest)?;
         let desc = child.join(".agents/plugins/marketplace.json");
-        fs::create_dir_all(desc.parent().unwrap())
-            .map_err(|_| err_lifecycle("failed creating marketplace metadata dir"))?;
+        ensure_private_dir_all(
+            desc.parent().unwrap(),
+            "failed creating marketplace metadata dir",
+        )?;
         fs::set_permissions(
             desc.parent().unwrap().parent().unwrap(),
             fs::Permissions::from_mode(0o700),

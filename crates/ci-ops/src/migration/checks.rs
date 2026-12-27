@@ -39,7 +39,7 @@ pub const EXPECTED_ACTION_FILE: &str = ".github/actions/rust-cache/action.yml";
 pub const EXPECTED_SOURCE_DIGESTS: [(&str, &str); 4] = [
     (
         ".github/workflows/phase-checks.yml",
-        "ad05887691c6fcb18e998011004939c9685aadf880490640621320bb1b564451",
+        "b28ebc9ffaf18a74ca7694be0de8a9305dd4a0d64231e9bde5c7041a3b40e0fe",
     ),
     (
         ".github/workflows/release-checks.yml",

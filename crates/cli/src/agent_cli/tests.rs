@@ -7,7 +7,7 @@ fn cli(args: &[&str]) -> Agent {
         crate::Options::try_parse_from(["tix", "agent"].into_iter().chain(args.iter().copied()))
             .unwrap();
     match options.command {
-        crate::Command::Agent(agent) => agent,
+        crate::Command::Agent(agent) => *agent,
         _ => panic!("wrong command"),
     }
 }

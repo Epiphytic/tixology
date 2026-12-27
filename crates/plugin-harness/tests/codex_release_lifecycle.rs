@@ -33,8 +33,37 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
+fn private_tempdir() -> (tempfile::TempDir, std::path::PathBuf) {
+    let tmp = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .unwrap();
+    fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let home = fs::canonicalize(tmp.path()).unwrap();
+    (tmp, home)
+}
+
+fn ensure_private_dir_all(dir: &Path) {
+    let mut missing = Vec::new();
+    let mut cur = dir;
+    while fs::symlink_metadata(cur).is_err() {
+        missing.push(cur.to_path_buf());
+        let Some(parent) = cur.parent() else {
+            break;
+        };
+        if parent == cur {
+            break;
+        }
+        cur = parent;
+    }
+    for p in missing.into_iter().rev() {
+        fs::create_dir(&p).unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
 fn write_mode(path: &Path, bytes: &[u8], mode: u32) {
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    ensure_private_dir_all(path.parent().unwrap());
     let mut f = OpenOptions::new()
         .write(true)
         .create(true)
@@ -48,12 +77,12 @@ fn write_mode(path: &Path, bytes: &[u8], mode: u32) {
 
 fn stage_release(home: &Path, sha: &str, tag: &str, plugin_version: &str) -> String {
     let state = home.join("tixology-releases");
-    fs::create_dir_all(&state).unwrap();
+    ensure_private_dir_all(&state);
     fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
 
     let candidate_name = format!("release-{sha}");
     let root = state.join(&candidate_name);
-    fs::create_dir_all(&root).unwrap();
+    ensure_private_dir_all(&root);
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
 
     let plugin_json = serde_json::to_vec(&json!({
@@ -160,10 +189,9 @@ fn embedded_codex_releases_policy_decodes_cleanly() {
 
 #[test]
 fn full_locked_lifecycle_reserve_bind_pin_reject_session_collect_and_repair() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = fs::canonicalize(tmp.path()).unwrap();
+    let (_tmp, home) = private_tempdir();
     let ws = home.join("ws");
-    fs::create_dir_all(&ws).unwrap();
+    ensure_private_dir_all(&ws);
     let scope = test_scope(&ws);
     let uid = unsafe { libc::getuid() };
     let launcher_start = format!("{uid} Thu Dec 24 12:00:00 2026");
@@ -178,6 +206,15 @@ fn full_locked_lifecycle_reserve_bind_pin_reject_session_collect_and_repair() {
         .unwrap();
     assert_eq!(sel1.receipt.commit, FIRST);
     assert!(sel1.pending);
+    let cache_root = home.join("tixology-releases/native-cache").join(FIRST);
+    for rel in ["cache", "cache/agent-turn", "cache/agent-turn/0.27.0"] {
+        let mode = fs::symlink_metadata(cache_root.join(rel))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777;
+        assert_eq!(mode, 0o700, "expected 0o700 for {rel}, got {mode:#o}");
+    }
     assert!(mark_good(&home, &sel1.reference).unwrap());
     let current = repair_current(&home).unwrap().unwrap();
     assert!(current.ends_with(&format!("release-{FIRST}")));
@@ -334,8 +371,7 @@ fn mode_parser_marketplace_guard_trusted_hooks_and_inventory_lock() {
     assert!(parse_codex_mode(&bad_resume, false).is_err());
 
     // Marketplace guard shields canonical Git source.
-    let tmp = tempfile::tempdir().unwrap();
-    let home = fs::canonicalize(tmp.path()).unwrap();
+    let (_tmp, home) = private_tempdir();
     write_mode(
         &home.join("config.toml"),
         b"[marketplaces.tixology]\nsource_type = \"git\"\nsource = \"https://github.com/Epiphytic/tixology.git\"\n[plugins.\"agent-turn@tixology\"]\nenabled = true\n",
@@ -361,7 +397,7 @@ fn mode_parser_marketplace_guard_trusted_hooks_and_inventory_lock() {
         0o644,
     );
     let ws = home.join("ws");
-    fs::create_dir_all(&ws).unwrap();
+    ensure_private_dir_all(&ws);
     let sel = tixology_plugin_harness::LaunchSelection {
         receipt: tixology_plugin_harness::codex_release::SelectionReceipt {
             format: 1,
@@ -395,7 +431,7 @@ fn mode_parser_marketplace_guard_trusted_hooks_and_inventory_lock() {
 
     // Inventory lock verification rejects symlinks and bad modes, accepts 0700 dir + 0600 0-byte lock.
     let cred_dir = home.join("state/tixology/credentials");
-    fs::create_dir_all(&cred_dir).unwrap();
+    ensure_private_dir_all(&cred_dir);
     fs::set_permissions(&cred_dir, fs::Permissions::from_mode(0o700)).unwrap();
     let ns = "d".repeat(64);
     let lock_file = cred_dir.join(format!("{ns}.lock"));
@@ -434,11 +470,11 @@ fn stage_python_compatible_release(
     write_pending: bool,
 ) -> String {
     let state = home.join("tixology-releases");
-    fs::create_dir_all(&state).unwrap();
+    ensure_private_dir_all(&state);
     fs::set_permissions(&state, fs::Permissions::from_mode(0o700)).unwrap();
 
     let root = state.join(candidate_name);
-    fs::create_dir_all(&root).unwrap();
+    ensure_private_dir_all(&root);
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
 
     let plugin_json = python_json_bytes(
@@ -555,10 +591,9 @@ fn run_python_registry(script: &str, home: &Path, extra_args: &[&str]) -> String
 
 #[test]
 fn python_and_rust_share_codex_home_for_reserve_mark_good_hook_marketplace_and_retire() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = fs::canonicalize(tmp.path()).unwrap();
+    let (_tmp, home) = private_tempdir();
     let ws = home.join("ws");
-    fs::create_dir_all(&ws).unwrap();
+    ensure_private_dir_all(&ws);
     let scope = test_scope(&ws);
     let scope_json = serde_json::to_string(&scope).unwrap();
     let my_pid = std::process::id();
@@ -774,10 +809,9 @@ print(sel.reference)
 
 #[test]
 fn codex_release_review_v1_fixes_trailing_slash_debris_guard_and_launch_selection() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = fs::canonicalize(tmp.path()).unwrap();
+    let (_tmp, home) = private_tempdir();
     let ws = home.join("ws");
-    fs::create_dir_all(&ws).unwrap();
+    ensure_private_dir_all(&ws);
     let scope = test_scope(&ws);
     let uid = unsafe { libc::getuid() };
     let launcher_start = format!("{uid} Thu Dec 24 12:00:00 2026");
@@ -820,10 +854,9 @@ fn codex_release_review_v1_fixes_trailing_slash_debris_guard_and_launch_selectio
     );
 
     // Finding #2: marketplace_guard propagates verification error instead of silently returning pinned.
-    let hook_home = tempfile::tempdir().unwrap();
-    let hh = fs::canonicalize(hook_home.path()).unwrap();
+    let (_hook_home, hh) = private_tempdir();
     let bad_hook_dir = hh.join(format!("tixology-releases/hook-marketplace-{FIRST}"));
-    fs::create_dir_all(&bad_hook_dir).unwrap();
+    ensure_private_dir_all(&bad_hook_dir);
     fs::set_permissions(
         hh.join("tixology-releases"),
         fs::Permissions::from_mode(0o700),
@@ -842,7 +875,7 @@ fn codex_release_review_v1_fixes_trailing_slash_debris_guard_and_launch_selectio
 
     // Finding #8: .cache-* debris inside native-cache/ is collected.
     let debris_dir = home.join("tixology-releases/native-cache/.cache-stale123");
-    fs::create_dir_all(&debris_dir).unwrap();
+    ensure_private_dir_all(&debris_dir);
     fs::set_permissions(&debris_dir, fs::Permissions::from_mode(0o700)).unwrap();
     let rep = collect(&home, &inspector).unwrap();
     assert!(
@@ -1041,8 +1074,7 @@ fn codex_release_review_v1_fixes_trailing_slash_debris_guard_and_launch_selectio
     );
 
     // v2 Item #5: disabled plugin with broken local marketplace copy does not fail marketplace_guard.
-    let dis_home = tempfile::tempdir().unwrap();
-    let dh = fs::canonicalize(dis_home.path()).unwrap();
+    let (_dis_home, dh) = private_tempdir();
     write_mode(
         &dh.join("config.toml"),
         format!(
@@ -1089,7 +1121,7 @@ fn codex_release_review_v1_fixes_trailing_slash_debris_guard_and_launch_selectio
     };
     assert!(select_codex_launch(&bash_pin_req, &inspector, |_, _, _, _, _| Ok(true)).is_err());
 
-    let empty_home = tempfile::tempdir().unwrap();
+    let (_empty_home, empty_home_path) = private_tempdir();
     let bad_resume_cmd = vec![
         "codex".to_owned(),
         "resume".to_owned(),
@@ -1099,7 +1131,7 @@ fn codex_release_review_v1_fixes_trailing_slash_debris_guard_and_launch_selectio
         command: &bad_resume_cmd,
         env: &clean_env,
         scope: &scope,
-        codex_home: empty_home.path(),
+        codex_home: &empty_home_path,
         codex_version: "0.177.4",
         pin: None,
         allow_fresh: true,

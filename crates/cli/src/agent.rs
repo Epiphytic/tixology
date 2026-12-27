@@ -726,14 +726,15 @@ pub(crate) fn dispatch(
                 execution_brief,
             )?)?;
         }
-        Command::Claim {
-            id,
-            force,
-            lease_seconds,
-            execution_brief,
-            turn_binding,
-            worker,
-        } if execution_brief || turn_binding.is_some() => {
+        Command::Claim(args) if args.execution_brief || args.turn_binding.is_some() => {
+            let crate::ClaimArgs {
+                id,
+                force,
+                lease_seconds,
+                execution_brief,
+                turn_binding,
+                worker,
+            } = *args;
             if env::var_os("TIXOLOGY_TURN_BINDING").is_some() {
                 return Err(input_error(
                     "use the existing turn binding for a read-only claim view",
@@ -752,17 +753,18 @@ pub(crate) fn dispatch(
             c.finish_claim(&mut claim, brief)?;
             print_json(&claim)?;
         }
-        Command::ClaimNext {
-            wait,
-            lease_seconds,
-            turn_binding,
-            capabilities: _,
-            admission_operation,
-            linked_intake,
-            execution_brief,
-            worker,
-            ..
-        } => {
+        Command::ClaimNext(args) => {
+            let crate::ClaimNextArgs {
+                wait,
+                lease_seconds,
+                turn_binding,
+                capabilities: _,
+                admission_operation,
+                linked_intake,
+                execution_brief,
+                worker,
+                ..
+            } = *args;
             if let Some(path) = env::var_os("TIXOLOGY_TURN_BINDING") {
                 if admission_operation.is_some() || worker.options().is_some() {
                     return Err(input_error(
@@ -1510,11 +1512,8 @@ mod cleanup_tests {
     fn linked_intake_is_explicit_and_only_a_known_legacy_route_falls_back() {
         let options = Options::try_parse_from(["tix", "claim-next", "--linked-intake"]).unwrap();
         assert!(matches!(
-            options.command,
-            Command::ClaimNext {
-                linked_intake: true,
-                ..
-            }
+            &options.command,
+            Command::ClaimNext(args) if args.linked_intake
         ));
         assert!(
             Options::try_parse_from(["tix", "claim-next", "--linked-intake", "--capabilities"])

@@ -31,9 +31,18 @@ fetch a second copy of advice already present.
 
 Before planning new code or creating a tix, run compact local and server searches so you reuse existing modules, crates, and capabilities.
 
+### Search local code and specifications
+
 ```sh
 tix code search "supervisor custody" --limit 5
-tix search "supervisor" --path /spec/repository/ --limit 5
+```
+
+### Search server ontologies and project history
+
+Use the target ontology branch for your project. For this repository's published specification and history, pass `--path /spec/repository/`.
+
+```sh
+tix search "display" --path /spec/output/ --limit 5
 ```
 
 - `tix code search` searches the local checkout with the Rust `tixology-code-search` crate, ranks implementation symbols and specification capabilities above tests and history, and returns one concise line per hit.
