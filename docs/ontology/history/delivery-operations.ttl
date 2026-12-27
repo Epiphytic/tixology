@@ -5399,8 +5399,13 @@ tx:phaseRelease1520 a tx:PullRequest ;
 
 tx:history tx:includes tx:v1520ReleaseChecksFixChange .
 
-tx:v1520ReleaseChecksFixChange a tx:Change ;
-    rdfs:label "fix: resolve v1.52.0 Release CLI check failures under Rust 1.100.1 and migrations 0164-0167" ;
+tx:v1520ReleaseChecksFixChange a tx:PullRequest ;
+    tx:number 819 ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:d4b637d4c605641cf8cc500ae27a12b3d391a665 ;
+    tx:mergedAt "2026-12-27T20:41:25Z"^^xsd:dateTime ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/819> ;
+    rdfs:label "fix(ci): satisfy Rust 1.100 lint, schema rewind fixtures, and QA CLI lookup before v1.52.0" ;
     tx:follows tx:phaseRelease1520 ;
     tx:affects tx:release,
         tx:cliReleasePublication,
@@ -5410,10 +5415,12 @@ tx:v1520ReleaseChecksFixChange a tx:Change ;
         tx:ontologyOpsRuntime,
         tx:agentDoctorBackstop,
         tx:repositoryOntologies ;
-    rdfs:comment "Pending change on branch fix/v1520-release-checks (base origin/main = 5ba7aa881e542ea1662687101c1a551b76c82080), awaiting a PR number. Reconciles PR #818 (tx:phaseRelease1520) to merged at 5ba7aa881e542ea1662687101c1a551b76c82080 (2026-12-27T19:12:21Z) with Release CLI run 52157868289 failure details and fixes all 3 root causes behind the 6 failed jobs: (1) Rust 1.100.1 clippy and rustfmt cleanups across crates/code-search/src/extract.rs (use ? on strip_prefix(\"const \")), crates/config-core/src/validate.rs (return boolean expression directly), crates/ontology-ops/src/publish.rs (as_chunks::<8>()), crates/agentd/src/push_pr_broker.rs (as_chunks::<4>()), crates/domain/src/ticket_ci/dispatch.rs (rustfmt), crates/domain/src/ticket_ci/receipt/tests.rs (rustfmt), and crates/native/src/store.rs (rustfmt); (2) SQL schema rewind fixtures dropping migrations 0164-0167 objects (ticket_ci_plan_approvals, ticket_ci_plan_delegations, rdf_search_entities_update/delete/insert triggers, rdf_search_fts, rdf_search_entities_binding/revision indexes, and rdf_search_entities) across qa/fixtures/restore_task_deferral_schema_120.sql, qa/fixtures/restore_ticket_duplicate_schema_118.sql, qa/fixtures/restore_knowledge_memory_schema_117.sql, and qa/fixtures/restore_workflow_schema_25.sql, with ALTER TABLE task_detached_review DROP COLUMN requeue_reason and state_since placed only in restore_task_deferral_schema_120.sql because qa/agent_knowledge_memory_lifecycle.py chains 120 -> 118 -> 117 and restore_workflow_schema_25.sql drops task_detached_review later; and (3) qa/tests/agent_doctor_boundary.rs replacing hardcoded current_exe().parent().parent().join(\"tix\") with resolve_tix_cli(), which checks TIXOLOGY_TEST_CLI (sibling tix or path itself), then CARGO_TARGET_DIR/debug/tix (or <repo>/target/debug/tix), and builds crates/cli --bin tix if missing. Runtime behavior and observable capability contracts are unchanged; docs/ontology/specification/delivery-operations.ttl links tx:v1520ReleaseChecksFixChange from tx:cliReleasePublication, while existing specification entries for the other affected capabilities remain accurate. This entry also covers the PR #818 reconciliation and ontology maintenance edits for this change." ;
+    rdfs:comment "Merged as PR #819 at commit d4b637d4c605641cf8cc500ae27a12b3d391a665 (2026-12-27T20:41:25Z) on base 5ba7aa881e542ea1662687101c1a551b76c82080. Reconciles PR #818 (tx:phaseRelease1520) to merged at 5ba7aa881e542ea1662687101c1a551b76c82080 (2026-12-27T19:12:21Z) with Release CLI run 52157868289 failure details and fixes all 3 root causes behind the 6 failed jobs: (1) Rust 1.100.1 clippy and rustfmt cleanups across crates/code-search/src/extract.rs (use ? on strip_prefix(\"const \")), crates/config-core/src/validate.rs (return boolean expression directly), crates/ontology-ops/src/publish.rs (as_chunks::<8>()), crates/agentd/src/push_pr_broker.rs (as_chunks::<4>()), crates/domain/src/ticket_ci/dispatch.rs (rustfmt), crates/domain/src/ticket_ci/receipt/tests.rs (rustfmt), and crates/native/src/store.rs (rustfmt); (2) SQL schema rewind fixtures dropping migrations 0164-0167 objects (ticket_ci_plan_approvals, ticket_ci_plan_delegations, rdf_search_entities_update/delete/insert triggers, rdf_search_fts, rdf_search_entities_binding/revision indexes, and rdf_search_entities) across qa/fixtures/restore_task_deferral_schema_120.sql, qa/fixtures/restore_ticket_duplicate_schema_118.sql, qa/fixtures/restore_knowledge_memory_schema_117.sql, and qa/fixtures/restore_workflow_schema_25.sql, with ALTER TABLE task_detached_review DROP COLUMN requeue_reason and state_since placed only in restore_task_deferral_schema_120.sql because qa/agent_knowledge_memory_lifecycle.py chains 120 -> 118 -> 117 and restore_workflow_schema_25.sql drops task_detached_review later; and (3) qa/tests/agent_doctor_boundary.rs replacing hardcoded current_exe().parent().parent().join(\"tix\") with resolve_tix_cli(), which checks TIXOLOGY_TEST_CLI (sibling tix or path itself), then CARGO_TARGET_DIR/debug/tix (or <repo>/target/debug/tix), and builds crates/cli --bin tix if missing. Runtime behavior and observable capability contracts are unchanged; docs/ontology/specification/delivery-operations.ttl links tx:v1520ReleaseChecksFixChange from tx:cliReleasePublication, while existing specification entries for the other affected capabilities remain accurate. This entry also covers the PR #818 reconciliation and ontology maintenance edits for this change." ;
     tx:evidence commit:5ba7aa881e542ea1662687101c1a551b76c82080,
+        commit:d4b637d4c605641cf8cc500ae27a12b3d391a665,
         <https://github.com/Epiphytic/tixology/actions/runs/52157868289>,
         <https://github.com/Epiphytic/tixology/pull/818>,
+        <https://github.com/Epiphytic/tixology/pull/819>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/agentd/src/push_pr_broker.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/code-search/src/extract.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/crates/config-core/src/validate.rs>,
@@ -5435,3 +5442,22 @@ tx:v1520ReleaseChecksFixChange a tx:Change ;
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/agent_doctor_boundary.rs>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/delivery-operations.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/delivery-operations.ttl> .
+
+tx:history tx:includes tx:phaseRelease1520Retry .
+
+tx:phaseRelease1520Retry a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.52.0" ;
+    tx:number 820 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/820> ;
+    tx:follows tx:phaseRelease1520, tx:v1520ReleaseChecksFixChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Replace the unpublished candidate from PR #818 (tx:phaseRelease1520). Reconcile PR #819 (tx:v1520ReleaseChecksFixChange) to merged at d4b637d4c605641cf8cc500ae27a12b3d391a665 (2026-12-27T20:41:25Z) and regenerate v1.52.0 notes through it via prepare-release.yml run 52168550482 (commit 2eddbada8f606e3223746bb006fc4a9a5ba6a087) to include both PR #818 and the PR #819 check fixes. This entry also covers the PR #819 reconciliation and ontology maintenance edits made for PR #820." ;
+    tx:verification "Preparation run 52168550482 succeeded at d4b637d4c605641cf8cc500ae27a12b3d391a665. All 45 entries in releases/v1.52.0.md (2eddbada8f606e3223746bb006fc4a9a5ba6a087) match the first-parent commit count since v1.51.0." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/52168550482>,
+        <https://github.com/Epiphytic/tixology/blob/2eddbada8f606e3223746bb006fc4a9a5ba6a087/releases/v1.52.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.51.0...d4b637d4c605641cf8cc500ae27a12b3d391a665>,
+        <https://github.com/Epiphytic/tixology/pull/819>,
+        <https://github.com/Epiphytic/tixology/pull/820>,
+        commit:d4b637d4c605641cf8cc500ae27a12b3d391a665,
+        commit:2eddbada8f606e3223746bb006fc4a9a5ba6a087 .

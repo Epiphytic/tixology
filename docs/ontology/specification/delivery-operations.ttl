@@ -337,6 +337,7 @@ tx:cliReleasePublication a tx:Capability ;
         tx:postReleaseCliInstallAndReleaseInputsChange,
         tx:phaseRelease1520,
         tx:v1520ReleaseChecksFixChange,
+        tx:phaseRelease1520Retry,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.52.0.md> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/prepare-release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
@@ -889,6 +890,7 @@ tx:cliWorkflowStatus a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0/crates/cli/tests/http.rs> .
 
 tx:release a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/52168550482> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/52156960622> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51592261342> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/51503579977> ;
