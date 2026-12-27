@@ -456,8 +456,12 @@ managed_permissions = ["observe", "transcript", "screen"]
     let dis_json: Value = serde_json::from_slice(&dis_out.stdout).unwrap();
     assert_eq!(dis_json["disabled"], true);
 
-    // V2-B5: Running without --config in repo root (enabled = false) is fail-closed disabled!
+    // V2-B5: Running without --config inside a disabled workspace is fail-closed disabled!
+    let dis_ws = dir.path().join("disabled-workspace");
+    fs::create_dir_all(dis_ws.join(".tixology")).unwrap();
+    fs::copy(&disabled_cfg, dis_ws.join(".tixology/config.toml")).unwrap();
     let implicit_out = Command::new(tix_bin())
+        .current_dir(&dis_ws)
         .args(["pool", "doctor", "tick", "--state-dir"])
         .arg(&state_dir)
         .args(["--input"])
@@ -480,6 +484,28 @@ managed_permissions = ["observe", "transcript", "screen"]
     assert!(implicit_out.status.success());
     let implicit_json: Value = serde_json::from_slice(&implicit_out.stdout).unwrap();
     assert_eq!(implicit_json["disabled"], true);
+
+    // Checked-in .tixology/config.toml now enables agent_doctor with safe_worktree_prune = true.
+    let repo_cfg_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .join(".tixology/config.toml");
+    let repo_resolve = Command::new(tix_bin())
+        .args(["pool", "doctor", "resolve", "--config"])
+        .arg(&repo_cfg_path)
+        .args(["--no-overlay"])
+        .output()
+        .unwrap();
+    assert!(
+        repo_resolve.status.success(),
+        "expected enabled checked-in agent_doctor, got: {}",
+        String::from_utf8_lossy(&repo_resolve.stderr)
+    );
+    let repo_resolved: Value = serde_json::from_slice(&repo_resolve.stdout).unwrap();
+    assert_eq!(repo_resolved["enabled"], true);
+    assert_eq!(repo_resolved["safe_worktree_prune"], true);
 
     // 1. External failure -> zero server calls, backoff recorded.
     let ext_input = dir.path().join("ext.json");

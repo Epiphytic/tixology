@@ -46,13 +46,27 @@ fn resolves_fleet_config_and_plans_multi_role_fallback_and_drain() {
     assert_eq!(resolved.builder_slots, 1);
     assert_eq!(resolved.config_digest.len(), 64);
 
-    // Checked-in .tixology/config.toml ships with enabled = false (B10).
+    // Checked-in .tixology/config.toml ships with enabled = true; explicit disabled config fails closed.
     let repo_toml = include_str!("../../../.tixology/config.toml");
     let loaded = resolve_central_config(Some(repo_toml), None, &Default::default()).unwrap();
-    assert_eq!(
+    assert!(
         resolve_fleet_orchestrator_config(&loaded.config, &FleetConfigOverrides::default())
-            .unwrap_err()
-            .code,
+            .unwrap()
+            .enabled
+    );
+    let disabled_toml = repo_toml.replace(
+        "[listeners.fleet_orchestrator]\nenabled = true",
+        "[listeners.fleet_orchestrator]\nenabled = false",
+    );
+    let disabled_loaded =
+        resolve_central_config(Some(&disabled_toml), None, &Default::default()).unwrap();
+    assert_eq!(
+        resolve_fleet_orchestrator_config(
+            &disabled_loaded.config,
+            &FleetConfigOverrides::default()
+        )
+        .unwrap_err()
+        .code,
         "fleet_orchestrator_disabled"
     );
 

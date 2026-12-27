@@ -61,13 +61,34 @@ fn to_npub(hex_key: &str) -> String {
 #[test]
 fn cli_fleet_resolve_verify_grants_signed_tick_serve_slots_and_rulesets() {
     let tmp = tempfile::tempdir().unwrap();
-    // Write an enabled overlay config because checked-in .tixology/config.toml has enabled = false.
+    // Checked-in .tixology/config.toml ships with fleet_orchestrator enabled.
     let cfg_path = tmp.path().join("config.toml");
-    let repo_cfg = include_str!("../../../.tixology/config.toml").replace(
-        "[listeners.fleet_orchestrator]\nenabled = false",
-        "[listeners.fleet_orchestrator]\nenabled = true",
-    );
+    let repo_cfg = include_str!("../../../.tixology/config.toml");
     fs::write(&cfg_path, repo_cfg).unwrap();
+
+    // Disabled config fails closed.
+    let disabled_path = tmp.path().join("disabled.toml");
+    fs::write(
+        &disabled_path,
+        repo_cfg.replace(
+            "[listeners.fleet_orchestrator]\nenabled = true",
+            "[listeners.fleet_orchestrator]\nenabled = false",
+        ),
+    )
+    .unwrap();
+    let (dis_code, _dis_stdout, dis_stderr) = run_tix(&[
+        "pool",
+        "fleet",
+        "resolve",
+        "--config",
+        disabled_path.to_str().unwrap(),
+        "--no-overlay",
+    ]);
+    assert_ne!(dis_code, 0);
+    assert!(
+        dis_stderr.contains("fleet_orchestrator_disabled"),
+        "expected fleet_orchestrator_disabled, got: {dis_stderr}"
+    );
 
     // 1. resolve
     let (code, stdout, stderr) = run_tix(&[

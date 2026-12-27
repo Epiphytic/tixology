@@ -101,7 +101,7 @@ publish_ontology_on_merge = true
 revoke_builder_on_closeout = true
 
 [listeners.release_agent]
-enabled = false
+enabled = true
 placement = "localvm"
 network_isolation_mode = "localvm-isolated"
 signer_ref = "secret://roles/release-agent"
@@ -122,7 +122,7 @@ verify_local_cli_install = true
 allow_production_deploy = false
 
 [listeners.fleet_orchestrator]
-enabled = false
+enabled = true
 placement = "local"
 signer_ref = "secret://roles/fleet-orchestrator"
 base_branch = "origin/main"
@@ -137,7 +137,7 @@ enforce_github_rulesets = true
 release_notes_delegated_ci_approval = true
 
 [listeners.agent_doctor]
-enabled = false
+enabled = true
 placement = "local"
 signer_ref = "secret://roles/agent-doctor"
 interval_seconds = 3600
@@ -145,7 +145,7 @@ stuck_dwell_sla_seconds = 1800
 max_recovery_attempts = 3
 investigation_branch = "/task/investigations/"
 auto_file_harness_bugs = true
-safe_worktree_prune = false
+safe_worktree_prune = true
 dedup_cooldown_seconds = 21600
 managed_permissions = ["observe", "transcript", "screen"]
 
