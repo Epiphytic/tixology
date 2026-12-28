@@ -1430,8 +1430,9 @@ fn slot2_live_guardian_contract_and_custody_fail_closed() {
         "process_birth(-1) must fail closed"
     );
     // #7a: process_birth returns Err on out-of-range PID (ps writes stderr) instead of Ok(None).
+    // Use i64::MAX (> i32::MAX) so both macOS BSD ps and Linux procps-ng ps emit an out-of-range error on stderr.
     assert!(
-        guardian.process_birth(999_999_999).is_err(),
+        guardian.process_birth(i64::MAX).is_err(),
         "process_birth must fail closed when ps reports an error on stderr"
     );
     // #7a: process_birth returns Ok(None) for a definitely reaped PID.

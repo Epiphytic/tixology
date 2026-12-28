@@ -5662,18 +5662,58 @@ tx:history tx:includes tx:phaseRelease1520AfterZombieChecksFix .
 tx:phaseRelease1520AfterZombieChecksFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.52.0" ;
     tx:number 826 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:917c2ec1d497a5e122f540654958f6e161a02903 ;
+    tx:mergedAt "2026-12-28T02:54:03Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/826> ;
     tx:follows tx:phaseRelease1520AfterCodexUmaskFix, tx:v1520LinuxContainerZombieChecksChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
-    rdfs:comment "Replace the unpublished candidate from PR #824 (tx:phaseRelease1520AfterCodexUmaskFix). Reconcile PR #825 (tx:v1520LinuxContainerZombieChecksChange) to merged at 57ca2de8175cd031090bb8579724cfbad1cadb9a (2026-12-28T02:38:27Z) and regenerate v1.52.0 notes through it via prepare-release.yml run 52210993163 (commit caa80b7211d84999f1a77952a747c9305df79a49, 2026-12-28T02:39:25Z) to include PR #824 and the PR #825 Linux container zombie process-group check fixes. Tag v1.52.0 remains absent (GitHub tags ref returns HTTP 404). Existing capability contracts remain unchanged; docs/ontology/specification/delivery-operations.ttl adds tx:phaseRelease1520AfterZombieChecksFix to tx:cliReleasePublication and run 52210993163 to tx:release while retaining prior entries. This entry also covers the PR #825 reconciliation and ontology maintenance edits made for PR #826." ;
-    tx:verification "Preparation run 52210993163 succeeded at 57ca2de8175cd031090bb8579724cfbad1cadb9a (2026-12-28T02:39:31Z). All 51 entries in releases/v1.52.0.md (caa80b7211d84999f1a77952a747c9305df79a49) match the first-parent commit IDs and subjects in order from v1.51.0 to 57ca2de8175cd031090bb8579724cfbad1cadb9a (first: b8dd4a40, last: 57ca2de8), and the compare link matches. Tag v1.52.0 is absent (HTTP 404)." ;
+    rdfs:comment "Replace the unpublished candidate from PR #824 (tx:phaseRelease1520AfterCodexUmaskFix). Reconcile PR #825 (tx:v1520LinuxContainerZombieChecksChange) to merged at 57ca2de8175cd031090bb8579724cfbad1cadb9a (2026-12-28T02:38:27Z) and regenerate v1.52.0 notes through it via prepare-release.yml run 52210993163 (commit caa80b7211d84999f1a77952a747c9305df79a49, 2026-12-28T02:39:25Z) to include PR #824 and the PR #825 Linux container zombie process-group check fixes. Merged as PR #826 at commit 917c2ec1d497a5e122f540654958f6e161a02903 (2026-12-28T02:54:03Z). Subsequent Release CLI run 52212845498 completed with conclusion cancelled at 2026-12-28T03:12:37Z after being cancelled to free self-hosted runners (tag v1.52.0 remains absent; GitHub tags ref returns HTTP 404). Of 22 jobs, 6 succeeded (select, checks / quality (lint), codex-native 0.177.4/0.178.0/0.179.0, and rdf-preflight aarch64-unknown-linux-gnu), 1 failed (checks / quality (unit-tests), job 161460983699), 1 was skipped (checks / smoke), and 14 were cancelled (conformance-native, preview-worker, preview-native, parity, conformance-worker, lean, profile, install, handoffs, rdf-preflight x86_64-unknown-linux-gnu/x86_64-apple-darwin/aarch64-apple-darwin, build, and publish). In job 161460983699, PR #825's zombie fixes passed on Linux CI (crates/plugin-harness tests/e2e_fake_cli.rs 4/4; crates/ci-ops tests/pcr05_images.rs 7/7 and tests/review_listener.rs 4/4), then crates/pool-ops tests/pool_ops_pcr03.rs:1433 (slot2_live_guardian_contract_and_custody_fail_closed) panicked with 'process_birth must fail closed when ps reports an error on stderr' (10 passed; 1 failed). Existing capability contracts remain unchanged; docs/ontology/specification/delivery-operations.ttl adds tx:phaseRelease1520AfterZombieChecksFix to tx:cliReleasePublication and run 52210993163 to tx:release while retaining prior entries. This entry also covers the PR #825 reconciliation and ontology maintenance edits made for PR #826." ;
+    tx:verification "Preparation run 52210993163 succeeded at 57ca2de8175cd031090bb8579724cfbad1cadb9a (2026-12-28T02:39:31Z). All 51 entries in releases/v1.52.0.md (caa80b7211d84999f1a77952a747c9305df79a49) match the first-parent commit IDs and subjects in order from v1.51.0 to 57ca2de8175cd031090bb8579724cfbad1cadb9a (first: b8dd4a40, last: 57ca2de8), and the compare link matches. Release CLI run 52212845498 for 917c2ec1d497a5e122f540654958f6e161a02903 completed with conclusion cancelled at 2026-12-28T03:12:37Z (6 success, 1 failure, 1 skipped, 14 cancelled); job 161460983699 passed crates/plugin-harness (e2e_fake_cli 4/4) and crates/ci-ops (pcr05_images 7/7, review_listener 4/4), then failed at crates/pool-ops tests/pool_ops_pcr03.rs:1433 (10 passed; 1 failed). Tag v1.52.0 is absent (HTTP 404)." ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/52210993163>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52212845498>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52212845498/job/161460983699>,
         <https://github.com/Epiphytic/tixology/blob/caa80b7211d84999f1a77952a747c9305df79a49/releases/v1.52.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.51.0...57ca2de8175cd031090bb8579724cfbad1cadb9a>,
         <https://github.com/Epiphytic/tixology/pull/825>,
         <https://github.com/Epiphytic/tixology/pull/826>,
         commit:57ca2de8175cd031090bb8579724cfbad1cadb9a,
         commit:caa80b7211d84999f1a77952a747c9305df79a49,
+        commit:917c2ec1d497a5e122f540654958f6e161a02903,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/delivery-operations.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/delivery-operations.ttl> .
+
+tx:history tx:includes tx:v1520PoolOpsPsOutOfRangePidTestFixChange .
+
+tx:v1520PoolOpsPsOutOfRangePidTestFixChange a tx:PullRequest ;
+    tx:number 827 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/827> ;
+    rdfs:label "fix(tests): use i64::MAX for out-of-range ps PID error test" ;
+    tx:follows tx:phaseRelease1520AfterZombieChecksFix ;
+    tx:affects tx:release,
+        tx:cliReleasePublication,
+        tx:verification,
+        tx:poolOpsSupervision,
+        tx:reviewHistoricalNativeActivity,
+        tx:repositoryOntologies ;
+    rdfs:comment "Open PR #827 (head commit b7fabae0e5b19f347f01e5814c72a9e1ac0ad51a on base 917c2ec1d497a5e122f540654958f6e161a02903). Reconciles PR #826 (tx:phaseRelease1520AfterZombieChecksFix) to merged at 917c2ec1d497a5e122f540654958f6e161a02903 (2026-12-28T02:54:03Z) with Release CLI run 52212845498 outcome (6 success, 1 failure at checks / quality (unit-tests) job 161460983699, 1 skipped, 14 cancelled; PR #825 zombie fixes passed on Linux CI; run cancelled to free self-hosted runners; tag v1.52.0 absent). No other open entries remained under docs/ontology/history/. Replaces guardian.process_birth(999_999_999) with guardian.process_birth(i64::MAX) in crates/pool-ops/tests/pool_ops_pcr03.rs:1434 with an inline comment explaining that i64::MAX (> i32::MAX) makes both macOS BSD ps and Linux procps-ng ps emit an out-of-range PID error on stderr. Root cause: on macOS BSD ps, 999_999_999 exceeds pid_max and writes stderr; on Linux procps-ng ps, 999_999_999 <= INT_MAX exits 1 with empty stdout/stderr, so process_birth(999_999_999) returns Ok(None). Specification entries under docs/ontology/specification/ are unchanged because this is a test-only fix: stable capability IRIs, observable contracts, parent links, and existing tx:implementedBy/tx:verifiedBy links still apply, and Release CLI run 52212845498 did not pass. This entry also covers the PR #826 reconciliation and ontology maintenance edits made for PR #827." ;
+    tx:verification "Verified under umask 0002 with RUSTUP_TOOLCHAIN=1.100.1: cargo fmt --check, cargo clippy --locked --all-targets -- -D warnings, and cargo test --locked --manifest-path crates/pool-ops/Cargo.toml passed (agent_doctor 2/2, fleet_orchestrator 1/1, pool_ops 4/4, pool_ops_pcr03 11/11)." ;
+    tx:evidence commit:917c2ec1d497a5e122f540654958f6e161a02903,
+        commit:b7fabae0e5b19f347f01e5814c72a9e1ac0ad51a,
+        <https://github.com/Epiphytic/tixology/actions/runs/52212845498>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52212845498/job/161460983699>,
+        <https://github.com/Epiphytic/tixology/pull/826>,
+        <https://github.com/Epiphytic/tixology/pull/827>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/pool-ops/tests/pool_ops_pcr03.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/delivery-operations.ttl> .
+
+tx:useI64MaxForPsOutOfRangePidTest a tx:Decision ;
+    rdfs:label "Use i64::MAX (> i32::MAX) for cross-platform out-of-range ps PID error test" ;
+    rdfs:comment "Use i64::MAX instead of the macOS-specific sentinel 999_999_999 in slot2_live_guardian_contract_and_custody_fail_closed so both macOS BSD ps (exceeds pid_max) and Linux procps-ng ps (exceeds INT_MAX / i32::MAX) emit an out-of-range PID error on stderr and exercise the fail-closed process_birth error path." ;
+    tx:recordedIn tx:v1520PoolOpsPsOutOfRangePidTestFixChange ;
+    tx:affects tx:poolOpsSupervision,
+        tx:reviewHistoricalNativeActivity ;
+    tx:evidence commit:b7fabae0e5b19f347f01e5814c72a9e1ac0ad51a,
+        <https://github.com/Epiphytic/tixology/actions/runs/52212845498/job/161460983699>,
+        <https://github.com/Epiphytic/tixology/pull/827> .
