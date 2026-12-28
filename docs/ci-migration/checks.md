@@ -19,10 +19,10 @@ combination. Every checkpoint timeout is at most 900 seconds.
 
 | Pool ID | Platform | Image or host | Container options | Checks |
 | --- | --- | --- | --- | --- |
-| `pr-smoke-linux-arm64` | `linux/arm64` | `tixology-ci` ARM64 digest | None | `smoke` |
-| `quality-linux-arm64` | `linux/arm64` | `tixology-ci` ARM64 digest | None | `quality/conformance-native`, `quality/lint`, `quality/preview-native` |
-| `quality-unit-tests-linux-arm64-tmpfs` | `linux/arm64` | `tixology-ci` ARM64 digest | `--tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777` | `quality/unit-tests` |
-| `phase-linux-amd64` | `linux/amd64` | `tixology-ci` AMD64 digest | None | `quality/conformance-worker`, `quality/lean`, `quality/parity`, `quality/preview-worker`, `quality/profile`, `install`, `handoffs` |
+| `pr-smoke-linux` | `linux/any` | `tixology-ci` multi-arch digest | None | `smoke` |
+| `quality-linux` | `linux/any` | `tixology-ci` multi-arch digest | None | `quality/conformance-native`, `quality/conformance-worker`, `quality/lint`, `quality/parity`, `quality/preview-native`, `quality/preview-worker`, `install`, `handoffs` |
+| `quality-unit-tests-linux-tmpfs` | `linux/any` | `tixology-ci` multi-arch digest | `--tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777` | `quality/unit-tests` |
+| `phase-linux-amd64` | `linux/amd64` | `tixology-ci` AMD64 digest | None | `quality/lean`, `quality/profile` |
 | `rdf-ubuntu2204-linux-amd64` | `linux/amd64` | `ubuntu:22.04` digest | None | `rdf-preflight/x86_64-unknown-linux-gnu` |
 | `rdf-ubuntu2204-linux-arm64` | `linux/arm64` | `ubuntu:22.04` digest | None | `rdf-preflight/aarch64-unknown-linux-gnu` |
 | `release-darwin-arm64-native` | `darwin/arm64` | Native Apple Silicon host | None | `rdf-preflight/x86_64-apple-darwin`, `rdf-preflight/aarch64-apple-darwin`, `codex-native/0.177.4`, `codex-native/0.178.0`, `codex-native/0.179.0` |

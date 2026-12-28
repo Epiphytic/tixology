@@ -230,9 +230,9 @@ def exercise_host(label, origin, signer, assignment_signer, cli):
             return img.split(":22.04@", 1)[1]
         return "sha256:" + img.split("@sha256:", 1)[1]
 
-    # Enroll one listener per platform (fixture actors 2=linux/arm64, 3=linux/amd64, 4=darwin/arm64).
+    # Enroll one listener per platform (fixture actors 2=linux/arm64 & linux/any, 3=linux/amd64, 4=darwin/arm64).
     # Each pool keeps a distinct policy_sha256 and image digest in its bindings.
-    platform_actors = {"linux/arm64": 2, "linux/amd64": 3, "darwin/arm64": 4}
+    platform_actors = {"linux/arm64": 2, "linux/amd64": 3, "darwin/arm64": 4, "linux/any": 2}
     platform_listeners = {}
     pool_policies = {}
     for pool_idx, (pool_id, pool) in enumerate(sorted(catalog["pools"].items()), start=1):
