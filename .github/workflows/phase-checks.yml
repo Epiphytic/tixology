@@ -204,7 +204,6 @@ jobs:
     env:
       SUITE: ${{ matrix.suite }}
       IMAGE: ${{ matrix.image }}
-      CARGO_BUILD_JOBS: ${{ runner.arch == 'ARM64' && '2' || '6' }}
       RUST_TEST_THREADS: '2'
       WRANGLER_SEND_METRICS: 'false'
       REVISION: ${{ github.sha }}
@@ -221,6 +220,8 @@ jobs:
           suite: ${{ matrix.suite }}
       - name: Run the selected suite and keep its output
         id: suite
+        env:
+          CARGO_BUILD_JOBS: ${{ runner.arch == 'ARM64' && '2' || '6' }}
         run: |
           set -eo pipefail
           mkdir -p "$RUNNER_TEMP/phase-results"

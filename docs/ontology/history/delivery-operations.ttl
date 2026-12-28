@@ -5727,18 +5727,80 @@ tx:history tx:includes tx:phaseRelease1520AfterPoolOpsPsPidFix .
 tx:phaseRelease1520AfterPoolOpsPsPidFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.52.0" ;
     tx:number 828 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:33785306c2f0dcfee52f2d600ff78ec9e96a73ff ;
+    tx:mergedAt "2026-12-28T03:43:24Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/828> ;
     tx:follows tx:phaseRelease1520AfterZombieChecksFix, tx:v1520PoolOpsPsOutOfRangePidTestFixChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
-    rdfs:comment "Replace the unpublished candidate from PR #826 (tx:phaseRelease1520AfterZombieChecksFix). Reconcile PR #827 (tx:v1520PoolOpsPsOutOfRangePidTestFixChange) to merged at 1c767b1fdd0a2e5a8ef6f80d19ceeb0fc122329e (2026-12-28T03:27:37Z) and regenerate v1.52.0 notes through it via prepare-release.yml run 52217027460 (commit d10db1f41c17d2e16678751191d95446ce5ad689, 2026-12-28T03:28:31Z) to include PR #826 and the PR #827 i64::MAX out-of-range ps PID test fix. Tag v1.52.0 remains absent (GitHub tags ref returns HTTP 404). Existing capability contracts remain unchanged; docs/ontology/specification/delivery-operations.ttl adds tx:phaseRelease1520AfterPoolOpsPsPidFix to tx:cliReleasePublication and run 52217027460 to tx:release while retaining prior entries. This entry also covers the PR #827 reconciliation and ontology maintenance edits made for PR #828." ;
-    tx:verification "Preparation run 52217027460 succeeded at 1c767b1fdd0a2e5a8ef6f80d19ceeb0fc122329e (2026-12-28T03:28:39Z). All 53 entries in releases/v1.52.0.md (d10db1f41c17d2e16678751191d95446ce5ad689) match the first-parent commit IDs and subjects in order from v1.51.0 to 1c767b1fdd0a2e5a8ef6f80d19ceeb0fc122329e (first: b8dd4a40, last: 1c767b1f), and the compare link matches. Tag v1.52.0 is absent (HTTP 404)." ;
+    rdfs:comment "Replace the unpublished candidate from PR #826 (tx:phaseRelease1520AfterZombieChecksFix). Reconcile PR #827 (tx:v1520PoolOpsPsOutOfRangePidTestFixChange) to merged at 1c767b1fdd0a2e5a8ef6f80d19ceeb0fc122329e (2026-12-28T03:27:37Z) and regenerate v1.52.0 notes through it via prepare-release.yml run 52217027460 (commit d10db1f41c17d2e16678751191d95446ce5ad689, 2026-12-28T03:28:31Z) to include PR #826 and the PR #827 i64::MAX out-of-range ps PID test fix. Merged as PR #828 at commit 33785306c2f0dcfee52f2d600ff78ec9e96a73ff (2026-12-28T03:43:24Z). Subsequent Release CLI run 52218942409 for 33785306c2f0dcfee52f2d600ff78ec9e96a73ff completed with conclusion failure after 2 attempts (updated 2026-12-28T07:08:28Z; tag v1.52.0 remains absent, GitHub tags ref returns HTTP 404). Attempt 1 had 22 jobs: 18 succeeded, 1 failed (checks / quality (unit-tests), job 161480413930 on laptop-ci-0415a8db3a79460f90f60ce4005f3a08), and 3 were skipped (checks / smoke, build, publish); job 161480413930 panicked in review_listener_happy_path_swap_deterministic_signing_and_replay at tests/review_listener.rs:983:62 with CiOpsError { code: \"busy\", message: \"lock is currently held by another process\", retryable: true }. Attempt 2 reran unit-tests (job 161541488694 on laptop-ci-24294c1c520e4fcab9580b78125b945f, 2026-12-28T06:18:14Z to 2026-12-28T07:08:27Z), which failed mid-run with HTTP 404 logs (BlobNotFound), leaving 18 succeeded, 1 failed, and 3 skipped. Existing capability contracts remain unchanged; docs/ontology/specification/delivery-operations.ttl adds tx:phaseRelease1520AfterPoolOpsPsPidFix to tx:cliReleasePublication and run 52217027460 to tx:release while retaining prior entries (failed run 52218942409 is not added to tx:verifiedBy). This entry also covers the PR #827 reconciliation and ontology maintenance edits made for PR #828." ;
+    tx:verification "Preparation run 52217027460 succeeded at 1c767b1fdd0a2e5a8ef6f80d19ceeb0fc122329e (2026-12-28T03:28:39Z). All 53 entries in releases/v1.52.0.md (d10db1f41c17d2e16678751191d95446ce5ad689) match the first-parent commit IDs and subjects in order from v1.51.0 to 1c767b1fdd0a2e5a8ef6f80d19ceeb0fc122329e (first: b8dd4a40, last: 1c767b1f), and the compare link matches. Release CLI run 52218942409 for 33785306c2f0dcfee52f2d600ff78ec9e96a73ff completed with conclusion failure (run_attempt 2, updated 2026-12-28T07:08:28Z): attempt 1 had 18 success, 1 failure (checks / quality (unit-tests), job 161480413930 on laptop-ci-0415a8db3a79460f90f60ce4005f3a08, review_listener.rs:983:62 busy lock), and 3 skipped (checks / smoke, build, publish); attempt 2 had 18 success, 1 failure (job 161541488694 on laptop-ci-24294c1c520e4fcab9580b78125b945f, 2026-12-28T06:18:14Z to 2026-12-28T07:08:27Z, HTTP 404 logs), and 3 skipped. Tag v1.52.0 is absent (HTTP 404)." ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/52217027460>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52218942409>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52218942409/job/161480413930>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52218942409/job/161541488694>,
         <https://github.com/Epiphytic/tixology/blob/d10db1f41c17d2e16678751191d95446ce5ad689/releases/v1.52.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.51.0...1c767b1fdd0a2e5a8ef6f80d19ceeb0fc122329e>,
         <https://github.com/Epiphytic/tixology/pull/827>,
         <https://github.com/Epiphytic/tixology/pull/828>,
         commit:1c767b1fdd0a2e5a8ef6f80d19ceeb0fc122329e,
         commit:d10db1f41c17d2e16678751191d95446ce5ad689,
+        commit:33785306c2f0dcfee52f2d600ff78ec9e96a73ff,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/delivery-operations.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/delivery-operations.ttl> .
+
+tx:history tx:includes tx:ciArchIndependentLinuxRunnersAndFileLockDropChange .
+
+tx:ciArchIndependentLinuxRunnersAndFileLockDropChange a tx:PullRequest ;
+    rdfs:label "chore(ci): allow arch-independent Linux suites on any runner and unlock FileLock on drop" ;
+    tx:number 829 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/829> ;
+    tx:follows tx:phaseRelease1520AfterPoolOpsPsPidFix, tx:phaseOpenSshPinsChange ;
+    tx:affects tx:parallelPhaseChecks,
+        tx:phaseCiImages,
+        tx:verification,
+        tx:ciOpsAndEventBridges,
+        tx:release,
+        tx:cliReleasePublication,
+        tx:repositoryOntologies ;
+    rdfs:comment "Reconcile PR #828 (tx:phaseRelease1520AfterPoolOpsPsPidFix) to merged at 33785306c2f0dcfee52f2d600ff78ec9e96a73ff (2026-12-28T03:43:24Z) with Release CLI run 52218942409 failure outcome (attempt 1: 18 success, 1 failure at unit-tests job 161480413930 on review_listener.rs:983:62 busy lock, 3 skipped; attempt 2: 18 success, 1 failure at unit-tests job 161541488694 after ~50m with HTTP 404 logs, 3 skipped; tag v1.52.0 absent). No other open entries remained under docs/ontology/history/. Associate this change with open PR #829 (branch chore/ci-arch-independent-linux-runners, base 33785306c2f0dcfee52f2d600ff78ec9e96a73ff; no merge commit or merge time recorded yet). Publish multi-arch GHCR manifest list ghcr.io/epiphytic/tixology-ci@sha256:542b9d241a234e67b09d0f28868fdf0196952365c497a0be8013aa86a79be129 (tag multi-d8e061959f15f4a22ed58bf592c85d3bb24ab5b0f25869db9bf40a9cdfb94105) combining the two existing verified digests from ci-images.yml run 51586657279 (linux/amd64: sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8, size 2440; linux/arm64: sha256:c9b2a8f2074224c8808e58552d40485631021f225555e9a773bb7f0f5874158f, size 2432). Shift 10 arch-independent Linux CI suites (smoke, unit-tests, conformance-native, preview-native, lint, conformance-worker, preview-worker, parity, install, handoffs) in .github/workflows/{phase-checks,release-checks,workflow-handoffs}.yml to labels: [self-hosted, Linux] with IMAGE_MULTI so both bel-ci (4 slots) and laptop-ci pick them up dynamically, and move quality's CARGO_BUILD_JOBS to steps[id=suite].env using runner.arch == 'ARM64' (fixing GitHub Actions workflow validation failure in run 52247958723 where runner.arch was placed in job-level env:). Keep arch-specific jobs (lean, profile, rdf-preflight, codex-native, build, ci-images, macos-file-events, select/prepare/preview) pinned. Add impl Drop for FileLock in crates/ci-ops/src/process.rs calling libc::flock(self._file.as_raw_fd(), libc::LOCK_UN) before close so concurrent fork()-before-execve() on sibling test threads cannot hold the open-file-description flock across close(). Update workflow/parity tests and digests in .github/scripts/test_workflows.py, crates/ci-ops/src/migration/checks.rs (new pool IDs pr-smoke-linux, quality-linux, quality-unit-tests-linux-tmpfs, platform linux/any, LINUX_ANY_LABELS, IMAGE_MULTI, updated EXPECTED_SOURCE_DIGESTS), crates/ci-ops/tests/pcr05_checks.rs, crates/ci-ops/tests/convert_parity.rs (plan[\"source\"] = 71bc0e06406a2460793857f4a6061f8f1f5635acb2fce36b2432d5bdb9135902), and qa/ci_migration_checks_hosts.py. In docs/ontology/specification/, update tx:phaseCiImages, tx:parallelPhaseChecks, and tx:verification in ci-verification.ttl and tx:ciOpsAndEventBridges in repository-ontologies.ttl while preserving all stable capability IRIs; delivery-operations.ttl (tx:release, tx:cliReleasePublication) remains unchanged because its release publication contract still applies and run 52218942409 failed. This entry also covers the PR #828 reconciliation and ontology maintenance edits made for PR #829." ;
+    tx:verification "Verified under umask 0002 and RUSTUP_TOOLCHAIN=1.100.1: .github/scripts passed 93/93 tests (with PyYAML); crates/ci-ops passed cargo fmt --check, cargo clippy --locked --all-targets -- -D warnings, and cargo test --locked; review_listener passed 20/20 consecutive runs with 0 busy lock flakes; crates/cli passed ci_convert_parity (6/6) and pcr05_cli (4/4)." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/828>,
+        <https://github.com/Epiphytic/tixology/pull/829>,
+        commit:33785306c2f0dcfee52f2d600ff78ec9e96a73ff,
+        commit:18b73fa2d54e5142f7cb2a0482755d6f849ddc20,
+        <https://github.com/Epiphytic/tixology/actions/runs/51586657279>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52218942409>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52218942409/job/161480413930>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52218942409/job/161541488694>,
+        <https://github.com/Epiphytic/tixology/blob/18b73fa2d54e5142f7cb2a0482755d6f849ddc20/.github/workflows/phase-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/18b73fa2d54e5142f7cb2a0482755d6f849ddc20/.github/workflows/release-checks.yml>,
+        <https://github.com/Epiphytic/tixology/blob/18b73fa2d54e5142f7cb2a0482755d6f849ddc20/.github/workflows/workflow-handoffs.yml>,
+        <https://github.com/Epiphytic/tixology/blob/18b73fa2d54e5142f7cb2a0482755d6f849ddc20/crates/ci-ops/src/process.rs>,
+        <https://github.com/Epiphytic/tixology/blob/18b73fa2d54e5142f7cb2a0482755d6f849ddc20/crates/ci-ops/src/migration/checks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/18b73fa2d54e5142f7cb2a0482755d6f849ddc20/.github/scripts/test_workflows.py>,
+        <https://github.com/Epiphytic/tixology/blob/18b73fa2d54e5142f7cb2a0482755d6f849ddc20/crates/ci-ops/tests/pcr05_checks.rs>,
+        <https://github.com/Epiphytic/tixology/blob/18b73fa2d54e5142f7cb2a0482755d6f849ddc20/crates/ci-ops/tests/convert_parity.rs>,
+        <https://github.com/Epiphytic/tixology/blob/18b73fa2d54e5142f7cb2a0482755d6f849ddc20/qa/ci_migration_checks_hosts.py>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/ci-verification.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/repository-ontologies.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/delivery-operations.ttl> .
+
+tx:useMultiArchImageForArchIndependentLinuxSuites a tx:Decision ;
+    rdfs:label "Use a multi-arch GHCR manifest list for arch-independent Linux CI suites" ;
+    rdfs:comment "Publish a multi-arch GHCR manifest list combining the verified linux/amd64 and linux/arm64 digests from ci-images.yml run 51586657279 so 10 arch-independent Linux suites can schedule on [self-hosted, Linux] across both bel-ci (4 slots) and laptop-ci. Derive CARGO_BUILD_JOBS from runner.arch rather than matrix.labels[2] while keeping arch-specific suites (lean, profile, rdf-preflight, codex-native, build, ci-images, macos-file-events, select/prepare/preview) pinned." ;
+    tx:recordedIn tx:ciArchIndependentLinuxRunnersAndFileLockDropChange ;
+    tx:affects tx:parallelPhaseChecks, tx:phaseCiImages, tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/51586657279>,
+        <https://github.com/Epiphytic/tixology/pull/829>,
+        commit:18b73fa2d54e5142f7cb2a0482755d6f849ddc20 .
+
+tx:unlockFileLockBeforeCloseOnDrop a tx:Decision ;
+    rdfs:label "Explicitly unlock FileLock before closing on drop" ;
+    rdfs:comment "Implement Drop for FileLock in crates/ci-ops/src/process.rs to call libc::flock(self._file.as_raw_fd(), libc::LOCK_UN) before close so a sibling thread's concurrent fork()-before-execve() cannot retain the open-file-description flock across close() and trigger spurious busy errors in parallel tests such as review_listener." ;
+    tx:recordedIn tx:ciArchIndependentLinuxRunnersAndFileLockDropChange ;
+    tx:affects tx:ciOpsAndEventBridges, tx:verification ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/52218942409/job/161480413930>,
+        <https://github.com/Epiphytic/tixology/pull/829>,
+        commit:18b73fa2d54e5142f7cb2a0482755d6f849ddc20 .
