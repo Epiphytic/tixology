@@ -298,7 +298,7 @@ while True:
         let mut dead = false;
         let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline {
-            if unsafe { libc::kill(gpid, 0) } != 0 {
+            if is_process_dead_or_zombie(gpid) {
                 dead = true;
                 break;
             }
@@ -526,4 +526,26 @@ fn qualify_macos_checks_expected_head_and_reports_timeout_as_failed_124() {
     .unwrap();
     assert_eq!(res["outcome"], json!("failed"));
     assert_eq!(res["exit_code"], json!(124));
+}
+
+fn is_process_dead_or_zombie(pid: libc::pid_t) -> bool {
+    let rc = unsafe { libc::kill(pid, 0) };
+    if rc != 0 {
+        return std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        match std::fs::read_to_string(format!("/proc/{pid}/status")) {
+            Ok(status) => {
+                return status
+                    .lines()
+                    .find_map(|line| line.strip_prefix("State:"))
+                    .map(str::trim_start)
+                    .is_some_and(|code| code.starts_with('Z') || code.starts_with('X'));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) => {}
+        }
+    }
+    false
 }

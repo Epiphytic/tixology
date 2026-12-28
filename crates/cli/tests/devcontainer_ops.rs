@@ -1694,9 +1694,30 @@ esac
 // pcr-04 v3 regression tests (F1, F6)
 // ---------------------------------------------------------------------------
 
+fn is_process_dead_or_zombie(pid: libc::pid_t) -> bool {
+    let rc = unsafe { libc::kill(pid, 0) };
+    if rc != 0 {
+        return std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        match std::fs::read_to_string(format!("/proc/{pid}/status")) {
+            Ok(status) => {
+                return status
+                    .lines()
+                    .find_map(|line| line.strip_prefix("State:"))
+                    .map(str::trim_start)
+                    .is_some_and(|code| code.starts_with('Z') || code.starts_with('X'));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) => {}
+        }
+    }
+    false
+}
+
 fn pid_alive(pid: u32) -> bool {
-    let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
-    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    !is_process_dead_or_zombie(pid as libc::pid_t)
 }
 
 fn wait_pid_dead(pid: u32, limit: std::time::Duration) -> bool {

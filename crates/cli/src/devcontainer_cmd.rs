@@ -1888,8 +1888,7 @@ mod tests {
             let pid: libc::pid_t = fs::read_to_string(f).unwrap().trim().parse().unwrap();
             let mut dead = false;
             for _ in 0..40 {
-                let rc = unsafe { libc::kill(pid, 0) };
-                if rc != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                if is_process_dead_or_zombie(pid) {
                     dead = true;
                     break;
                 }
@@ -1897,5 +1896,27 @@ mod tests {
             }
             assert!(dead, "process {pid} still alive after helper_timeout");
         }
+    }
+
+    fn is_process_dead_or_zombie(pid: libc::pid_t) -> bool {
+        let rc = unsafe { libc::kill(pid, 0) };
+        if rc != 0 {
+            return std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            match std::fs::read_to_string(format!("/proc/{pid}/status")) {
+                Ok(status) => {
+                    return status
+                        .lines()
+                        .find_map(|line| line.strip_prefix("State:"))
+                        .map(str::trim_start)
+                        .is_some_and(|code| code.starts_with('Z') || code.starts_with('X'));
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => return true,
+                Err(_) => {}
+            }
+        }
+        false
     }
 }

@@ -1344,7 +1344,7 @@ fn review_listener_refuses_invalid_config_output_and_kills_timed_out_process_gro
         .unwrap();
     let mut alive = true;
     for _ in 0..20 {
-        if unsafe { libc::kill(gc_pid, 0) } != 0 {
+        if is_process_dead_or_zombie(gc_pid) {
             alive = false;
             break;
         }
@@ -2906,4 +2906,26 @@ fn split_issuer_custody_signs_without_holding_issuer_secret() {
     let res = driver::tick(&state, &mut host, false).unwrap().unwrap();
     assert_eq!(res["outcome"], "passed");
     assert_eq!(srv_ok.claim_calls, 1);
+}
+
+fn is_process_dead_or_zombie(pid: libc::pid_t) -> bool {
+    let rc = unsafe { libc::kill(pid, 0) };
+    if rc != 0 {
+        return std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        match std::fs::read_to_string(format!("/proc/{pid}/status")) {
+            Ok(status) => {
+                return status
+                    .lines()
+                    .find_map(|line| line.strip_prefix("State:"))
+                    .map(str::trim_start)
+                    .is_some_and(|code| code.starts_with('Z') || code.starts_with('X'));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) => {}
+        }
+    }
+    false
 }
