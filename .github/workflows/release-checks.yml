@@ -16,9 +16,9 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on:
       group: epiphytic-ci
-      labels: [self-hosted, Linux, X64, bel-ci]
+      labels: [self-hosted, Linux]
     container:
-      image: ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8
+      image: ghcr.io/epiphytic/tixology-ci@sha256:542b9d241a234e67b09d0f28868fdf0196952365c497a0be8013aa86a79be129
       credentials:
         username: ${{ github.actor }}
         password: ${{ github.token }}
@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/rust-cache
         with:
-          image: ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8
+          image: ghcr.io/epiphytic/tixology-ci@sha256:542b9d241a234e67b09d0f28868fdf0196952365c497a0be8013aa86a79be129
           suite: release-checks
       - name: Test dependency downloads with a signed APT fixture
         run: python3 .github/scripts/check-apt-mirror.py

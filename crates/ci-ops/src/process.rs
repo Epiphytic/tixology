@@ -493,6 +493,16 @@ pub struct FileLock {
     _file: File,
 }
 
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        // Unlock before closing so a sibling thread's concurrent fork()-before-execve()
+        // cannot hold the open-file-description flock across close().
+        unsafe {
+            libc::flock(self._file.as_raw_fd(), libc::LOCK_UN);
+        }
+    }
+}
+
 pub fn flock_exclusive_nonblocking(path: &Path) -> CiResult<FileLock> {
     let mut opts = OpenOptions::new();
     opts.read(true)

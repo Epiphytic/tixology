@@ -72,9 +72,9 @@ jobs:
     timeout-minutes: 20
     runs-on:
       group: epiphytic-ci
-      labels: [self-hosted, Linux, ARM64, laptop-ci]
+      labels: [self-hosted, Linux]
     container:
-      image: ghcr.io/epiphytic/tixology-ci@sha256:c9b2a8f2074224c8808e58552d40485631021f225555e9a773bb7f0f5874158f
+      image: ghcr.io/epiphytic/tixology-ci@sha256:542b9d241a234e67b09d0f28868fdf0196952365c497a0be8013aa86a79be129
       credentials:
         username: ${{ github.actor }}
         password: ${{ github.token }}
@@ -139,7 +139,7 @@ jobs:
       - uses: ./.github/actions/rust-cache
         if: steps.changed.outputs.rust != ''
         with:
-          image: ghcr.io/epiphytic/tixology-ci@sha256:c9b2a8f2074224c8808e58552d40485631021f225555e9a773bb7f0f5874158f
+          image: ghcr.io/epiphytic/tixology-ci@sha256:542b9d241a234e67b09d0f28868fdf0196952365c497a0be8013aa86a79be129
           suite: pr-smoke
       - name: Check changed Rust crates
         if: steps.changed.outputs.rust != ''
@@ -161,28 +161,28 @@ jobs:
       matrix:
         include:
           - suite: conformance-worker
-            labels: [self-hosted, Linux, X64, bel-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8
+            labels: [self-hosted, Linux]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:542b9d241a234e67b09d0f28868fdf0196952365c497a0be8013aa86a79be129
           - suite: unit-tests
-            labels: [self-hosted, Linux, ARM64, laptop-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:c9b2a8f2074224c8808e58552d40485631021f225555e9a773bb7f0f5874158f
+            labels: [self-hosted, Linux]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:542b9d241a234e67b09d0f28868fdf0196952365c497a0be8013aa86a79be129
             # fuse-overlayfs can report a link on an already unlinked descriptor.
             options: --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777
           - suite: conformance-native
-            labels: [self-hosted, Linux, ARM64, laptop-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:c9b2a8f2074224c8808e58552d40485631021f225555e9a773bb7f0f5874158f
+            labels: [self-hosted, Linux]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:542b9d241a234e67b09d0f28868fdf0196952365c497a0be8013aa86a79be129
           - suite: preview-native
-            labels: [self-hosted, Linux, ARM64, laptop-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:c9b2a8f2074224c8808e58552d40485631021f225555e9a773bb7f0f5874158f
+            labels: [self-hosted, Linux]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:542b9d241a234e67b09d0f28868fdf0196952365c497a0be8013aa86a79be129
           - suite: lint
-            labels: [self-hosted, Linux, ARM64, laptop-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:c9b2a8f2074224c8808e58552d40485631021f225555e9a773bb7f0f5874158f
+            labels: [self-hosted, Linux]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:542b9d241a234e67b09d0f28868fdf0196952365c497a0be8013aa86a79be129
           - suite: preview-worker
-            labels: [self-hosted, Linux, X64, bel-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8
+            labels: [self-hosted, Linux]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:542b9d241a234e67b09d0f28868fdf0196952365c497a0be8013aa86a79be129
           - suite: parity
-            labels: [self-hosted, Linux, X64, bel-ci]
-            image: ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8
+            labels: [self-hosted, Linux]
+            image: ghcr.io/epiphytic/tixology-ci@sha256:542b9d241a234e67b09d0f28868fdf0196952365c497a0be8013aa86a79be129
           - suite: lean
             labels: [self-hosted, Linux, X64, bel-ci]
             image: ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8
@@ -204,7 +204,6 @@ jobs:
     env:
       SUITE: ${{ matrix.suite }}
       IMAGE: ${{ matrix.image }}
-      CARGO_BUILD_JOBS: ${{ matrix.labels[2] == 'ARM64' && '2' || '6' }}
       RUST_TEST_THREADS: '2'
       WRANGLER_SEND_METRICS: 'false'
       REVISION: ${{ github.sha }}
@@ -221,6 +220,8 @@ jobs:
           suite: ${{ matrix.suite }}
       - name: Run the selected suite and keep its output
         id: suite
+        env:
+          CARGO_BUILD_JOBS: ${{ runner.arch == 'ARM64' && '2' || '6' }}
         run: |
           set -eo pipefail
           mkdir -p "$RUNNER_TEMP/phase-results"
