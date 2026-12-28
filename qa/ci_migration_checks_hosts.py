@@ -324,7 +324,7 @@ def exercise_host(label, origin, signer, assignment_signer, cli):
         # Scenario 1: PR Smoke (pass, then stale head supersession)
         # ------------------------------------------------------------------
         t1 = perf_counter()
-        smoke_pool_id = "pr-smoke-linux-arm64"
+        smoke_pool_id = "pr-smoke-linux"
         smoke_key, smoke_key_hex, smoke_actor, smoke_lid = pool_keys[smoke_pool_id]
         send("POST", "/nodes", {"id": "pr-smoke-pass", "path": "/task/pr-smoke-pass/", "title": "PR smoke pass"}, expect=201)
         smoke_plan, smoke_plan_sha = make_plan_for_pool(smoke_pool_id)

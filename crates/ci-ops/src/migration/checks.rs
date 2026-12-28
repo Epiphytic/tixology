@@ -21,11 +21,13 @@ use crate::{
 pub const SHADOW_PREFIX: &str = "Tix shadow / ";
 pub const IMAGE_AMD64: &str = "ghcr.io/epiphytic/tixology-ci@sha256:527942e4c9b958cee5899ec9d60be6bf2d36951b07beae6602449b6bd9403ed8";
 pub const IMAGE_ARM64: &str = "ghcr.io/epiphytic/tixology-ci@sha256:c9b2a8f2074224c8808e58552d40485631021f225555e9a773bb7f0f5874158f";
+pub const IMAGE_MULTI: &str = "ghcr.io/epiphytic/tixology-ci@sha256:542b9d241a234e67b09d0f28868fdf0196952365c497a0be8013aa86a79be129";
 pub const IMAGE_UBUNTU_2204_WORKFLOW: &str =
     "ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb";
 pub const IMAGE_UBUNTU_2204_LOCK: &str = "docker.io/library/ubuntu@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb";
 
 pub const BEL_LABELS: [&str; 4] = ["self-hosted", "Linux", "X64", "bel-ci"];
+pub const LINUX_ANY_LABELS: [&str; 2] = ["self-hosted", "Linux"];
 pub const LINUX_ARM_LABELS: [&str; 4] = ["self-hosted", "Linux", "ARM64", "laptop-ci"];
 pub const MAC_ARM_LABELS: [&str; 4] = ["self-hosted", "macOS", "ARM64", "laptop-ci"];
 
@@ -39,15 +41,15 @@ pub const EXPECTED_ACTION_FILE: &str = ".github/actions/rust-cache/action.yml";
 pub const EXPECTED_SOURCE_DIGESTS: [(&str, &str); 4] = [
     (
         ".github/workflows/phase-checks.yml",
-        "b28ebc9ffaf18a74ca7694be0de8a9305dd4a0d64231e9bde5c7041a3b40e0fe",
+        "c8b9ccd432d9c8e0fb9ef6b562abcd4bffdad04ec4318917dbbdc1dd5ea937d3",
     ),
     (
         ".github/workflows/release-checks.yml",
-        "9c4f8121898cec92a6b49a618ea947f2cfb6c1465408b7b4acbe28a20523c38a",
+        "b4bc804056afbba48901954fc0e1fff4beb76c2a9154ff0b13cf969ceda03a51",
     ),
     (
         ".github/workflows/workflow-handoffs.yml",
-        "f2929db6478407f785242c14b363831539699dfa634203d4e1846951ff1d5a09",
+        "75f77bc116cbdf0389127436143c31cd9e31d3bcbdf3ce51a457216a81c2b47b",
     ),
     (
         ".github/actions/rust-cache/action.yml",
@@ -369,11 +371,11 @@ pub fn load_sources(root: &Path) -> CiResult<Value> {
         "smoke guard drift",
     )?;
     require(
-        pc["jobs"]["smoke"]["container"]["image"].as_str() == Some(IMAGE_ARM64),
+        pc["jobs"]["smoke"]["container"]["image"].as_str() == Some(IMAGE_MULTI),
         "smoke image digest drift",
     )?;
     require(
-        string_slice_eq(&pc["jobs"]["smoke"]["runs-on"]["labels"], &LINUX_ARM_LABELS),
+        string_slice_eq(&pc["jobs"]["smoke"]["runs-on"]["labels"], &LINUX_ANY_LABELS),
         "smoke runner labels drift",
     )?;
 
@@ -392,21 +394,24 @@ pub fn load_sources(root: &Path) -> CiResult<Value> {
     require(got_suites == expected_suites, "quality matrix suite drift")?;
     for row in &q_rows {
         let suite = row["suite"].as_str().unwrap_or("");
-        if string_slice_eq(&row["labels"], &BEL_LABELS) {
+        if matches!(suite, "lean" | "profile") {
+            require(
+                string_slice_eq(&row["labels"], &BEL_LABELS),
+                format!("quality runner labels drift for {suite}"),
+            )?;
             require(
                 row["image"].as_str() == Some(IMAGE_AMD64),
                 format!("quality amd64 image drift for {suite}"),
             )?;
-        } else if string_slice_eq(&row["labels"], &LINUX_ARM_LABELS) {
-            require(
-                row["image"].as_str() == Some(IMAGE_ARM64),
-                format!("quality arm64 image drift for {suite}"),
-            )?;
         } else {
-            return Err(CiOpsError::new(
-                "refused",
-                format!("unexpected quality runner labels: {}", row["labels"]),
-            ));
+            require(
+                string_slice_eq(&row["labels"], &LINUX_ANY_LABELS),
+                format!("quality runner labels drift for {suite}"),
+            )?;
+            require(
+                row["image"].as_str() == Some(IMAGE_MULTI),
+                format!("quality multi-arch image drift for {suite}"),
+            )?;
         }
         let expected_opts = if suite == "unit-tests" {
             Some(UNIT_TESTS_TMPFS)
@@ -432,11 +437,14 @@ pub fn load_sources(root: &Path) -> CiResult<Value> {
         "install guard drift",
     )?;
     require(
-        rc["jobs"]["install"]["container"]["image"].as_str() == Some(IMAGE_AMD64),
+        rc["jobs"]["install"]["container"]["image"].as_str() == Some(IMAGE_MULTI),
         "install image digest drift",
     )?;
     require(
-        string_slice_eq(&rc["jobs"]["install"]["runs-on"]["labels"], &BEL_LABELS),
+        string_slice_eq(
+            &rc["jobs"]["install"]["runs-on"]["labels"],
+            &LINUX_ANY_LABELS,
+        ),
         "install runner labels drift",
     )?;
 
@@ -510,11 +518,14 @@ pub fn load_sources(root: &Path) -> CiResult<Value> {
         "handoffs guard drift",
     )?;
     require(
-        wh["jobs"]["handoffs"]["container"]["image"].as_str() == Some(IMAGE_AMD64),
+        wh["jobs"]["handoffs"]["container"]["image"].as_str() == Some(IMAGE_MULTI),
         "handoffs image drift",
     )?;
     require(
-        string_slice_eq(&wh["jobs"]["handoffs"]["runs-on"]["labels"], &BEL_LABELS),
+        string_slice_eq(
+            &wh["jobs"]["handoffs"]["runs-on"]["labels"],
+            &LINUX_ANY_LABELS,
+        ),
         "handoffs labels drift",
     )?;
 
@@ -787,15 +798,15 @@ fn smoke_row(perms: &Value) -> Value {
         "matrix_variant": {},
         "github_check_name": "Phase checks / smoke",
         "shadow_check_name": format!("{SHADOW_PREFIX}phase-checks / smoke"),
-        "pool_id": "pr-smoke-linux-arm64",
-        "platform": "linux/arm64",
-        "runner_labels": LINUX_ARM_LABELS,
-        "image": IMAGE_ARM64,
-        "lock_image": IMAGE_ARM64,
+        "pool_id": "pr-smoke-linux",
+        "platform": "linux/any",
+        "runner_labels": LINUX_ANY_LABELS,
+        "image": IMAGE_MULTI,
+        "lock_image": IMAGE_MULTI,
         "container_options": Value::Null,
         "execution_class": "linux-container-offline-profile",
         "fetch_depth": 0,
-        "rust_cache": rust_cache_spec(IMAGE_ARM64),
+        "rust_cache": rust_cache_spec(IMAGE_MULTI),
         "permissions_ceiling": perms,
         "fail_fast": false,
         "concurrency": { "group": "phase-trial-<pr> | phase-suite-<run>-<attempt>", "cancel_attempt_1": true },
@@ -1072,15 +1083,15 @@ fn install_row(perms: &Value) -> Value {
         "matrix_variant": {},
         "github_check_name": "Release checks / install",
         "shadow_check_name": format!("{SHADOW_PREFIX}release-checks / install"),
-        "pool_id": "phase-linux-amd64",
-        "platform": "linux/amd64",
-        "runner_labels": BEL_LABELS,
-        "image": IMAGE_AMD64,
-        "lock_image": IMAGE_AMD64,
+        "pool_id": "quality-linux",
+        "platform": "linux/any",
+        "runner_labels": LINUX_ANY_LABELS,
+        "image": IMAGE_MULTI,
+        "lock_image": IMAGE_MULTI,
         "container_options": Value::Null,
         "execution_class": "linux-container-offline-profile",
         "fetch_depth": 0,
-        "rust_cache": rust_cache_spec(IMAGE_AMD64),
+        "rust_cache": rust_cache_spec(IMAGE_MULTI),
         "permissions_ceiling": perms,
         "fail_fast": false,
         "concurrency": { "group": "release-checks-rerun-<run>-<attempt>", "cancel_attempt_1": false },
@@ -1243,15 +1254,15 @@ fn handoffs_row(perms: &Value) -> Value {
         "matrix_variant": {},
         "github_check_name": "Workflow handoffs / handoffs",
         "shadow_check_name": format!("{SHADOW_PREFIX}workflow-handoffs / handoffs"),
-        "pool_id": "phase-linux-amd64",
-        "platform": "linux/amd64",
-        "runner_labels": BEL_LABELS,
-        "image": IMAGE_AMD64,
-        "lock_image": IMAGE_AMD64,
+        "pool_id": "quality-linux",
+        "platform": "linux/any",
+        "runner_labels": LINUX_ANY_LABELS,
+        "image": IMAGE_MULTI,
+        "lock_image": IMAGE_MULTI,
         "container_options": Value::Null,
         "execution_class": "linux-container-offline-profile",
         "fetch_depth": 0,
-        "rust_cache": rust_cache_spec(IMAGE_AMD64),
+        "rust_cache": rust_cache_spec(IMAGE_MULTI),
         "permissions_ceiling": perms,
         "fail_fast": false,
         "concurrency": { "group": "workflow-handoffs-rerun-<run>", "cancel_attempt_1": false },
@@ -1335,8 +1346,8 @@ pub fn build_catalog(root: &Path) -> CiResult<Value> {
         let (pool_id, platform, fetch_depth, prereqs, conversion_status, blocking_reasons) =
             if suite == "unit-tests" {
                 (
-                    "quality-unit-tests-linux-arm64-tmpfs",
-                    "linux/arm64",
+                    "quality-unit-tests-linux-tmpfs",
+                    "linux/any",
                     0,
                     vec![
                         "private_home_root",
@@ -1352,10 +1363,10 @@ pub fn build_catalog(root: &Path) -> CiResult<Value> {
                         "missing_vendored_cargo_cache",
                     ],
                 )
-            } else if string_slice_eq(labels, &LINUX_ARM_LABELS) {
+            } else if string_slice_eq(labels, &LINUX_ANY_LABELS) {
                 (
-                    "quality-linux-arm64",
-                    "linux/arm64",
+                    "quality-linux",
+                    "linux/any",
                     1,
                     vec!["git_safe_directory"],
                     "missing_workspace_input_snapshot",

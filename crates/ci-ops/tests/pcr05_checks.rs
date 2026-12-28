@@ -180,9 +180,9 @@ fn catalog_covers_all_workflows_calls_rows_pools_and_80_checkpoints() {
     let pools = catalog["pools"].as_object().unwrap();
     let pool_keys: BTreeSet<&str> = pools.keys().map(String::as_str).collect();
     let expected_pools: BTreeSet<&str> = [
-        "pr-smoke-linux-arm64",
-        "quality-linux-arm64",
-        "quality-unit-tests-linux-arm64-tmpfs",
+        "pr-smoke-linux",
+        "quality-linux",
+        "quality-unit-tests-linux-tmpfs",
         "phase-linux-amd64",
         "rdf-ubuntu2204-linux-amd64",
         "rdf-ubuntu2204-linux-arm64",

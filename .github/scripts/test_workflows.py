@@ -18,8 +18,10 @@ from release import RELEASE_INPUTS
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / "workflows"
 BEL = ["self-hosted", "Linux", "X64", "bel-ci"]
+LINUX_ANY = ["self-hosted", "Linux"]
 LINUX_ARM = ["self-hosted", "Linux", "ARM64", "laptop-ci"]
 MAC = ["self-hosted", "macOS", "ARM64", "laptop-ci"]
+MULTI_IMAGE = "ghcr.io/epiphytic/tixology-ci@sha256:542b9d241a234e67b09d0f28868fdf0196952365c497a0be8013aa86a79be129"
 
 
 def workflow(name):
@@ -48,7 +50,7 @@ class PhaseWorkflow(unittest.TestCase):
         phase = workflow("phase-checks.yml")
         smoke = phase["jobs"]["smoke"]
         self.assertNotIn("strategy", smoke)
-        self.assertEqual(smoke["runs-on"], {"group": "epiphytic-ci", "labels": LINUX_ARM})
+        self.assertEqual(smoke["runs-on"], {"group": "epiphytic-ci", "labels": LINUX_ANY})
         self.assertEqual(smoke["if"], INTERNAL_PR)
         checkout = smoke["steps"][0]
         self.assertEqual(checkout["with"]["ref"], PR_HEAD)
@@ -288,8 +290,14 @@ esac
             r"^FROM (\S+) AS ci-(arm64|amd64)$", recipe.read_text(), re.MULTILINE)}
         self.assertEqual(set(images), {"arm64", "amd64"})
         for row in jobs["quality"]["strategy"]["matrix"]["include"]:
-            arch = "arm64" if row["labels"] == LINUX_ARM else "amd64"
-            self.assertEqual(images[arch], row["image"], row["suite"])
+            if row["labels"] == BEL:
+                self.assertEqual(images["amd64"], row["image"], row["suite"])
+            else:
+                self.assertEqual(row["labels"], LINUX_ANY, row["suite"])
+                self.assertEqual(MULTI_IMAGE, row["image"], row["suite"])
+        self.assertEqual(jobs["smoke"]["container"]["image"], MULTI_IMAGE)
+        self.assertEqual(workflow("release-checks.yml")["jobs"]["install"]["container"]["image"], MULTI_IMAGE)
+        self.assertEqual(workflow("workflow-handoffs.yml")["jobs"]["handoffs"]["container"]["image"], MULTI_IMAGE)
 
     def test_quality_suite_uses_checked_compiler_and_publishes_failures(self):
         job = workflow("phase-checks.yml")["jobs"]["quality"]
@@ -301,11 +309,13 @@ esac
         self.assertCountEqual([row["suite"] for row in rows], [
             "unit-tests", "lint", "conformance-native", "conformance-worker", "preview-native",
             "preview-worker", "parity", "lean", "profile"])
-        self.assertGreaterEqual(sum(row["labels"] == LINUX_ARM for row in rows), 3)
+        self.assertEqual(sum(row["labels"] == LINUX_ANY for row in rows), 7)
         for row in rows:
             if row["suite"] in ("lean", "profile"):
                 self.assertEqual(row["labels"], BEL)
-            self.assertIn(row["labels"], [BEL, LINUX_ARM])
+            else:
+                self.assertEqual(row["labels"], LINUX_ANY)
+            self.assertIn(row["labels"], [BEL, LINUX_ANY])
             self.assertRegex(row["image"], r"^ghcr.io/epiphytic/tixology-ci@sha256:[0-9a-f]{64}$")
         self.assertEqual(job["container"]["image"], "${{ matrix.image }}")
         steps = job["steps"]
@@ -442,7 +452,7 @@ class HandoffWorkflow(unittest.TestCase):
         self.assertEqual(handoffs["permissions"], {"contents": "read", "packages": "read"})
         job = handoffs["jobs"]["handoffs"]
         self.assertEqual(job["if"], MAIN_PUSH)
-        self.assertEqual(job["runs-on"], {"group": "epiphytic-ci", "labels": BEL})
+        self.assertEqual(job["runs-on"], {"group": "epiphytic-ci", "labels": LINUX_ANY})
         commands = job["steps"][-1]["run"]
         self.assertIn("worker-build --release --locked", commands)
         self.assertIn("qa/ordinary-handoff.sh", commands)
@@ -458,7 +468,7 @@ class ReleaseWorkflows(unittest.TestCase):
         })
         self.assertEqual(checks["permissions"], {"contents": "read", "packages": "read"})
         job = checks["jobs"]["install"]
-        self.assertEqual(job["runs-on"], {"group": "epiphytic-ci", "labels": BEL})
+        self.assertEqual(job["runs-on"], {"group": "epiphytic-ci", "labels": LINUX_ANY})
         self.assertEqual(job["if"], MAIN_PUSH)
         checkout = next(step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["ref"], MAIN_SHA)
