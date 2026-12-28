@@ -58,6 +58,20 @@ fn path_with_prefix(dir: &Path) -> String {
     format!("{}:{base}", dir.display())
 }
 
+fn passwd_home() -> String {
+    // SAFETY: geteuid and getpwuid take scalar values and we read pw_dir only
+    // before any other passwd call on this thread.
+    unsafe {
+        let pw = libc::getpwuid(libc::geteuid());
+        if !pw.is_null() && !(*pw).pw_dir.is_null() {
+            return std::ffi::CStr::from_ptr((*pw).pw_dir)
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
+    std::env::var("HOME").unwrap_or_default()
+}
+
 fn now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -222,7 +236,8 @@ esac
         ];
         args.extend_from_slice(extra_args);
         args.push("test_sample.py");
-        tix(&args, &[("PATH", &p)], None)
+        let pw_home = passwd_home();
+        tix(&args, &[("PATH", &p), ("HOME", &pw_home)], None)
     }
 
     fn assert_denied(&self, out: &Output, reason: &str) {
@@ -723,7 +738,8 @@ esac
     assert_eq!(py_claude.status.code(), Some(0));
     assert_eq!(rs_claude.stdout, py_claude.stdout);
 
-    // Agy readiness parity (note: uses real account HOME so pwd.getpwuid matches).
+    // Agy readiness parity (uses account passwd HOME so pwd.getpwuid matches even when CI overrides HOME).
+    let pw_home = passwd_home();
     let rs_ready = tix(
         &[
             "devcontainer",
@@ -732,7 +748,7 @@ esac
             "--model",
             "gemini-4-neon-high",
         ],
-        &[("PATH", &p)],
+        &[("PATH", &p), ("HOME", &pw_home)],
         None,
     );
     let py_ready = Command::new("python3")
@@ -743,6 +759,7 @@ esac
             harness_py.parent().unwrap().to_str().unwrap(),
         ])
         .env("PATH", &p)
+        .env("HOME", &pw_home)
         .output()
         .unwrap();
     assert_eq!(
@@ -767,7 +784,7 @@ esac
             "--model",
             "gemini-pro-orchestrator-neon",
         ],
-        &[("PATH", &p)],
+        &[("PATH", &p), ("HOME", &pw_home)],
         Some(b"fix"),
     );
     let py_agy = Command::new("python3")
@@ -778,6 +795,7 @@ esac
             harness_py.parent().unwrap().to_str().unwrap(),
         ])
         .env("PATH", &p)
+        .env("HOME", &pw_home)
         .output()
         .unwrap();
     assert_eq!(rs_agy.status.code(), Some(0));
@@ -1582,6 +1600,7 @@ esac
     .collect::<Vec<_>>()
     .join("\n");
     fx.install("agy", &format!("printf '%s\\n' '{denied_stream}'"));
+    let pw_home = passwd_home();
     let agy_denied = tix(
         &[
             "devcontainer",
@@ -1590,7 +1609,7 @@ esac
             "--model",
             "gemini-pro-orchestrator-neon",
         ],
-        &[("PATH", &p)],
+        &[("PATH", &p), ("HOME", &pw_home)],
         Some(b"hi"),
     );
     assert_eq!(agy_denied.status.code(), Some(2));
@@ -1614,7 +1633,7 @@ esac
             "--model",
             "gemini-pro-orchestrator-neon",
         ],
-        &[("PATH", &p)],
+        &[("PATH", &p), ("HOME", &pw_home)],
         Some(b"hi"),
     );
     assert_eq!(agy_partial.status.code(), Some(2));
@@ -1876,6 +1895,7 @@ esac
                 "gemini-pro-orchestrator-neon",
             ])
             .env("PATH", &p)
+            .env("HOME", passwd_home())
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -2296,6 +2316,7 @@ fn g4_sig_ign_sighup_nohup_lets_agy_turn_finish() {
         "gemini-pro-orchestrator-neon",
     ])
     .env("PATH", &p)
+    .env("HOME", passwd_home())
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
@@ -2351,6 +2372,7 @@ fn g5_agy_ready_signals_kill_leader_and_grandchild() {
                 "gemini-4-neon-high",
             ])
             .env("PATH", &p)
+            .env("HOME", passwd_home())
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
