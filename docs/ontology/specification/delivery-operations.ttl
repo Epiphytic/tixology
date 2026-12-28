@@ -347,6 +347,7 @@ tx:cliReleasePublication a tx:Capability ;
         tx:phaseRelease1520AfterMultiArchCiRunners,
         tx:phaseRelease1520AfterPyInventoryLineCountFix,
         tx:phaseRelease1520AfterWorkerConfigDigestFix,
+        tx:phaseRelease1520AfterRootGraphqlAndWatchExpiryFix,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.52.0.md> ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/prepare-release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
@@ -899,6 +900,7 @@ tx:cliWorkflowStatus a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0/crates/cli/tests/http.rs> .
 
 tx:release a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/52351919775> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/52278015040> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/52262043290> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/52250720537> ;
