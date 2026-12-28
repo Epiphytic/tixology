@@ -5580,18 +5580,75 @@ tx:history tx:includes tx:phaseRelease1520AfterCodexUmaskFix .
 tx:phaseRelease1520AfterCodexUmaskFix a tx:PullRequest ;
     rdfs:label "chore(release): complete phase v1.52.0" ;
     tx:number 824 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:ea2bd50889e35069ff243a5421ae1b8e0d096387 ;
+    tx:mergedAt "2026-12-27T23:40:50Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/824> ;
     tx:follows tx:phaseRelease1520AfterSchedulerFix, tx:v1520CodexReleaseUmaskAndCliFixesChange ;
     tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
-    rdfs:comment "Replace the unpublished candidate from PR #822 (tx:phaseRelease1520AfterSchedulerFix). Reconcile PR #823 (tx:v1520CodexReleaseUmaskAndCliFixesChange) to merged at 6d9da0b9d900922cdff74c177224700cf77f5f3b (2026-12-27T23:23:59Z) and regenerate v1.52.0 notes through it via prepare-release.yml run 52187716171 (commit f7e759cfdce4524008d473fd92485c3e797dd7c1, 2026-12-27T23:24:52Z) to include PR #822 and the PR #823 umask 0002, CLI clap frame, tix-agentd auto-build, ci-ops digest, and agent knowledge guidance fixes. Tag v1.52.0 remains absent (GitHub tags ref returns HTTP 404). Existing capability contracts remain unchanged; docs/ontology/specification/delivery-operations.ttl adds tx:phaseRelease1520AfterCodexUmaskFix to tx:cliReleasePublication and run 52187716171 to tx:release while retaining prior entries. This entry also covers the PR #823 reconciliation and ontology maintenance edits made for PR #824." ;
-    tx:verification "Preparation run 52187716171 succeeded at 6d9da0b9d900922cdff74c177224700cf77f5f3b (2026-12-27T23:24:59Z). All 49 entries in releases/v1.52.0.md (f7e759cfdce4524008d473fd92485c3e797dd7c1) match the first-parent commit IDs and subjects in order from v1.51.0 to 6d9da0b9d900922cdff74c177224700cf77f5f3b (first: b8dd4a40, last: 6d9da0b9), and the compare link matches. Tag v1.52.0 is absent (HTTP 404)." ;
+    rdfs:comment "Replace the unpublished candidate from PR #822 (tx:phaseRelease1520AfterSchedulerFix). Reconcile PR #823 (tx:v1520CodexReleaseUmaskAndCliFixesChange) to merged at 6d9da0b9d900922cdff74c177224700cf77f5f3b (2026-12-27T23:23:59Z) and regenerate v1.52.0 notes through it via prepare-release.yml run 52187716171 (commit f7e759cfdce4524008d473fd92485c3e797dd7c1, 2026-12-27T23:24:52Z) to include PR #822 and the PR #823 umask 0002, CLI clap frame, tix-agentd auto-build, ci-ops digest, and agent knowledge guidance fixes. Merged as PR #824 at commit ea2bd50889e35069ff243a5421ae1b8e0d096387 (2026-12-27T23:40:50Z). Subsequent Release CLI run 52189580820 completed with conclusion failure at 2026-12-28T02:12:47Z (tag v1.52.0 remains absent; GitHub tags ref returns HTTP 404). Of 22 jobs, 18 passed (select, profile, parity, lint, conformance-native, preview-native, conformance-worker, lean, preview-worker, install, handoffs, codex-native 0.177.4/0.178.0/0.179.0, and all 4 rdf-preflight targets), 3 were skipped (checks / smoke, build, publish), and 1 failed: checks / quality (unit-tests) (job 161386235657) panicked at crates/plugin-harness/tests/e2e_fake_cli.rs:115:5 (pipe-holding grandchild pid 19948 leaked alive) because GitHub Actions job containers run without --init and leave killed orphaned grandchildren as PID-1 Linux zombies where libc::kill(pid, 0) returns 0. Existing capability contracts remain unchanged; docs/ontology/specification/delivery-operations.ttl adds tx:phaseRelease1520AfterCodexUmaskFix to tx:cliReleasePublication and run 52187716171 to tx:release while retaining prior entries. This entry also covers the PR #823 reconciliation and ontology maintenance edits made for PR #824." ;
+    tx:verification "Preparation run 52187716171 succeeded at 6d9da0b9d900922cdff74c177224700cf77f5f3b (2026-12-27T23:24:59Z). All 49 entries in releases/v1.52.0.md (f7e759cfdce4524008d473fd92485c3e797dd7c1) match the first-parent commit IDs and subjects in order from v1.51.0 to 6d9da0b9d900922cdff74c177224700cf77f5f3b (first: b8dd4a40, last: 6d9da0b9), and the compare link matches. Release CLI run 52189580820 for ea2bd50889e35069ff243a5421ae1b8e0d096387 finished with conclusion failure (18 passed, 1 failed, 3 skipped: checks / smoke, build, publish); job 161386235657 failed at tests/e2e_fake_cli.rs:115:5 (pipe-holding grandchild pid 19948 leaked alive). Tag v1.52.0 is absent (HTTP 404)." ;
     tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/52187716171>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52189580820>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52189580820/job/161386235657>,
         <https://github.com/Epiphytic/tixology/blob/f7e759cfdce4524008d473fd92485c3e797dd7c1/releases/v1.52.0.md>,
         <https://github.com/Epiphytic/tixology/compare/v1.51.0...6d9da0b9d900922cdff74c177224700cf77f5f3b>,
         <https://github.com/Epiphytic/tixology/pull/823>,
         <https://github.com/Epiphytic/tixology/pull/824>,
         commit:6d9da0b9d900922cdff74c177224700cf77f5f3b,
         commit:f7e759cfdce4524008d473fd92485c3e797dd7c1,
+        commit:ea2bd50889e35069ff243a5421ae1b8e0d096387,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/delivery-operations.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/delivery-operations.ttl> .
+
+tx:history tx:includes tx:v1520LinuxContainerZombieChecksChange .
+
+tx:v1520LinuxContainerZombieChecksChange a tx:PullRequest ;
+    tx:number 825 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/825> ;
+    rdfs:label "fix(tests): treat Linux container zombies as dead in process-group checks" ;
+    tx:follows tx:phaseRelease1520AfterCodexUmaskFix ;
+    tx:affects tx:release,
+        tx:cliReleasePublication,
+        tx:verification,
+        tx:phaseCiImages,
+        tx:parallelPhaseChecks,
+        tx:unifiedHarnessPlugins,
+        tx:cloudAndSandboxPlugins,
+        tx:unifiedReviewListener,
+        tx:fleetOrchestratorDaemon,
+        tx:macosNativeFileEventQualification,
+        tx:localSubscriptionTestPilot,
+        tx:subscriptionAllocationGate,
+        tx:nativeClaudeTurn,
+        tx:nativeNeonReadiness,
+        tx:repositoryOntologies ;
+    rdfs:comment "Open as PR #825 (head commit d62552d4f665475f68f1805f43e5040edb3599d6 on base ea2bd50889e35069ff243a5421ae1b8e0d096387). Reconciles PR #824 (tx:phaseRelease1520AfterCodexUmaskFix) to merged at ea2bd50889e35069ff243a5421ae1b8e0d096387 (2026-12-27T23:40:50Z) with Release CLI run 52189580820 failure details (18 passed, 1 failed at unit-tests job 161386235657, 3 skipped; tag v1.52.0 absent). Root cause: GitHub Actions job containers run without --init, so killed orphaned grandchildren reparented to PID 1 remain in Linux State: Z (zombie), where libc::kill(pid, 0) returns 0. Adds Linux-aware is_process_dead_or_zombie(pid: libc::pid_t) -> bool across all 6 grandchild and killed-process test sites: (1) crates/plugin-harness/tests/e2e_fake_cli.rs, (2) crates/ci-ops/tests/pcr05_images.rs, (3) crates/ci-ops/tests/review_listener.rs, (4) crates/cli/tests/devcontainer_ops.rs (pid_alive returns !is_process_dead_or_zombie(pid as libc::pid_t)), (5) crates/cli/tests/pcr05_cli.rs (also polls 40x25ms after SIGTERM before asserting death), and (6) crates/cli/src/devcontainer_cmd.rs (#[cfg(test)]). Specification entries under docs/ontology/specification/ are unchanged because this is a test-only fix: all observable production contracts, parent links, and existing tx:implementedBy/tx:verifiedBy links for all 6 files remain accurate with stable IRIs preserved. This entry also covers the PR #824 reconciliation and ontology maintenance edits made for PR #825." ;
+    tx:verification "Verified under umask 0002 with RUSTUP_TOOLCHAIN=1.100.1: cargo fmt --check passed on plugin-harness, ci-ops, and cli; cargo clippy --locked --all-targets -- -D warnings passed on plugin-harness, ci-ops, and cli; targeted tests passed: e2e_fake_cli (4/4), pcr05_images (8/8), review_listener (4/4), devcontainer_ops (22/22), pcr05_cli (4/4), and devcontainer_cmd::tests:: (2/2)." ;
+    tx:evidence commit:ea2bd50889e35069ff243a5421ae1b8e0d096387,
+        commit:d62552d4f665475f68f1805f43e5040edb3599d6,
+        <https://github.com/Epiphytic/tixology/actions/runs/52189580820>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52189580820/job/161386235657>,
+        <https://github.com/Epiphytic/tixology/pull/824>,
+        <https://github.com/Epiphytic/tixology/pull/825>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/plugin-harness/tests/e2e_fake_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/pcr05_images.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/ci-ops/tests/review_listener.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/devcontainer_ops.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/tests/pcr05_cli.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/crates/cli/src/devcontainer_cmd.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/delivery-operations.ttl> .
+
+tx:treatLinuxContainerZombiesAsDead a tx:Decision ;
+    rdfs:label "Treat Linux PID-1 zombie and dead /proc states as dead in killed-process test assertions" ;
+    rdfs:comment "In initless Linux containers, killed orphaned grandchildren remain unreaped in State: Z so libc::kill(pid, 0) returns 0. Each affected test defines is_process_dead_or_zombie(pid: libc::pid_t) -> bool treating ESRCH, missing /proc/{pid}/status (ErrorKind::NotFound), and State: starting with 'Z' or 'X' as dead while preserving EPERM as alive; line.strip_prefix(\"State:\") is used to satisfy clippy::manual_strip. Keep the small helper test-local in the 6 standalone test modules rather than introducing a new shared test-support crate or dependency, and poll 40x25ms after SIGTERM in crates/cli/tests/pcr05_cli.rs." ;
+    tx:recordedIn tx:v1520LinuxContainerZombieChecksChange ;
+    tx:affects tx:unifiedHarnessPlugins,
+        tx:phaseCiImages,
+        tx:parallelPhaseChecks,
+        tx:unifiedReviewListener,
+        tx:cloudAndSandboxPlugins ;
+    tx:evidence commit:d62552d4f665475f68f1805f43e5040edb3599d6,
+        <https://github.com/Epiphytic/tixology/actions/runs/52189580820/job/161386235657>,
+        <https://github.com/Epiphytic/tixology/pull/825> .

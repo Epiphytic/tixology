@@ -102,11 +102,10 @@ fn process_runner_handles_pipe_burst_and_kills_pipe_holding_grandchildren_and_ti
         .trim()
         .parse()
         .unwrap();
-    // Wait briefly for SIGKILL delivery to complete.
+    // Wait briefly for SIGKILL delivery to complete (treat Linux PID-1 zombies as dead).
     let mut alive = true;
     for _ in 0..20 {
-        let rc = unsafe { libc::kill(gc_pid, 0) };
-        if rc != 0 {
+        if is_process_dead_or_zombie(gc_pid) {
             alive = false;
             break;
         }
@@ -879,4 +878,26 @@ for line in sys.stdin:
         started.elapsed()
     );
     let _ = trickle_server.join();
+}
+
+fn is_process_dead_or_zombie(pid: libc::pid_t) -> bool {
+    let rc = unsafe { libc::kill(pid, 0) };
+    if rc != 0 {
+        return std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        match std::fs::read_to_string(format!("/proc/{pid}/status")) {
+            Ok(status) => {
+                return status
+                    .lines()
+                    .find_map(|line| line.strip_prefix("State:"))
+                    .map(str::trim_start)
+                    .is_some_and(|code| code.starts_with('Z') || code.starts_with('X'));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) => {}
+        }
+    }
+    false
 }

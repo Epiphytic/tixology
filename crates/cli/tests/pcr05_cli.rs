@@ -149,11 +149,15 @@ esac
         .trim()
         .parse()
         .unwrap();
-    assert_ne!(
-        unsafe { libc::kill(child_pid, 0) },
-        0,
-        "docker child survived SIGTERM"
-    );
+    let mut dead = false;
+    for _ in 0..40 {
+        if is_process_dead_or_zombie(child_pid) {
+            dead = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
+    assert!(dead, "docker child {child_pid} survived SIGTERM");
 }
 
 #[test]
@@ -301,4 +305,26 @@ fn cli_evidence_export_billing_over_loopback_http() {
     let _ = t.join();
     assert_eq!(res["billing_rows"], json!(1));
     assert!(dest.join("billing_2026_12.csv").is_file());
+}
+
+fn is_process_dead_or_zombie(pid: libc::pid_t) -> bool {
+    let rc = unsafe { libc::kill(pid, 0) };
+    if rc != 0 {
+        return std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        match std::fs::read_to_string(format!("/proc/{pid}/status")) {
+            Ok(status) => {
+                return status
+                    .lines()
+                    .find_map(|line| line.strip_prefix("State:"))
+                    .map(str::trim_start)
+                    .is_some_and(|code| code.starts_with('Z') || code.starts_with('X'));
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) => {}
+        }
+    }
+    false
 }
