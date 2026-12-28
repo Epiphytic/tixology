@@ -1517,6 +1517,37 @@ esac
     assert_eq!(fs::read_to_string(root.join(".env")).unwrap(), initial);
 }
 
+fn n4_mock_graphql_responses(is_root: bool, payload: String) -> Vec<String> {
+    if is_root {
+        vec![payload]
+    } else {
+        vec![payload.clone(), payload]
+    }
+}
+
+#[test]
+fn n4_root_euid_uses_single_mock_graphql_response_without_deadlock() {
+    let payload = r#"{"data":{"ok":true}}"#.to_owned();
+    let root_responses = n4_mock_graphql_responses(true, payload.clone());
+    assert_eq!(root_responses.len(), 1);
+    assert_eq!(n4_mock_graphql_responses(false, payload).len(), 2);
+
+    let (url, handle) = spawn_mock_graphql(root_responses);
+    let addr = url
+        .strip_prefix("http://")
+        .unwrap()
+        .strip_suffix("/graphql")
+        .unwrap();
+    let mut stream = std::net::TcpStream::connect(addr).unwrap();
+    stream
+        .write_all(b"POST /graphql HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")
+        .unwrap();
+    let mut resp = String::new();
+    stream.read_to_string(&mut resp).unwrap();
+    assert!(resp.starts_with("HTTP/1.1 200 OK"));
+    handle.join().unwrap();
+}
+
 #[test]
 fn n4_write_budget_creates_state_dir_0700_and_exits_2_on_unreadable_state() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1535,7 +1566,8 @@ fn n4_write_budget_creates_state_dir_0700_and_exits_2_on_unreadable_state() {
         }
     })
     .to_string();
-    let (url, handle) = spawn_mock_graphql(vec![payload.clone(), payload]);
+    let is_root = unsafe { libc::geteuid() } == 0;
+    let (url, handle) = spawn_mock_graphql(n4_mock_graphql_responses(is_root, payload));
     let first = tix(
         &[
             "cloudflare",
@@ -1578,7 +1610,7 @@ fn n4_write_budget_creates_state_dir_0700_and_exits_2_on_unreadable_state() {
     );
 
     // Unreadable state file (chmod 000) must exit 2 with OSError (unless root).
-    if unsafe { libc::geteuid() } != 0 {
+    if !is_root {
         let state_key = python_state_key("acct-demo", "dev", &ns, "demo");
         let state_path = state_dir.join(&state_key);
         fs::set_permissions(&state_path, fs::Permissions::from_mode(0o000)).unwrap();
