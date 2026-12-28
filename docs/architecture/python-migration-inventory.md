@@ -8,7 +8,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 ## Summary
 
 - Remaining tracked non-QA Python files: **170**
-- Remaining tracked non-QA Python lines: **50926**
+- Remaining tracked non-QA Python lines: **50936**
 - Original baseline files: **210** (63463 lines)
 - Retired files: **40** (12753 lines)
 
@@ -133,7 +133,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `.github/scripts/test_publish.py` | 293 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only CI script unit suite; never invoked in production runtime. |
 | `.github/scripts/test_release.py` | 46 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only CI script unit suite; never invoked in production runtime. |
 | `.github/scripts/test_release_inputs.py` | 70 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only CI script unit suite; never invoked in production runtime. |
-| `.github/scripts/test_workflows.py` | 726 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only CI script unit suite; never invoked in production runtime. |
+| `.github/scripts/test_workflows.py` | 736 | `test-only-harness` | crates/ci-ops tests (retained pending full Rust parity) | RCP-11 | Test-only CI script unit suite; never invoked in production runtime. |
 | `.github/scripts/tix_event.py` | 311 | `modular-rust-crate` | crates/ci-ops | RCP-08 | Authenticated GitHub PR event bridge imported by tix_release_prepare.py, tix_release_publish.py, docs/ci-migration/test_event.py, and QA host drivers (no direct .github/workflows caller). Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). |
 | `.github/scripts/tix_release_prepare.py` | 1183 | `modular-rust-crate` | crates/ci-ops | RCP-08 | CI phase release preparation and preview validator; migrate to crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers. |
 | `.github/scripts/tix_release_publish.py` | 1415 | `modular-rust-crate` | crates/ci-ops | RCP-08 | CI release build, native provenance, and publication orchestrator; migrate to crates/ci-ops. Retained pending full Rust CLI parity in pcr-01-release-shadow-ci-cli (plan-c64accb3dfc18e350930f69c2dd01c8dda653402c877776ea9a4e5b58f6895df). Hardened Rust CLI counterpart shipped in pcr-01 (Option A; 0 newly retired scripts); retained untouched pending full driver parity, container tix pinning, and retirement in pcr-05-ci-migration-drivers. |

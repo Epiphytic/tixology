@@ -4,7 +4,7 @@
   "task_id": "plan-4cd6aca7e14b79220e0e013de0cb09503f1815f5dc6a832155ba3784e9c6d626",
   "summary": {
     "total_files": 170,
-    "total_lines": 50926,
+    "total_lines": 50936,
     "by_classification": {
       "modular-rust-crate": 116,
       "test-only-harness": 48,
@@ -746,7 +746,7 @@
     {
       "path": ".github/scripts/test_workflows.py",
       "directory_group": ".github/scripts",
-      "lines": 726,
+      "lines": 736,
       "classification": "test-only-harness",
       "target": "crates/ci-ops tests (retained pending full Rust parity)",
       "owner_task": "RCP-11",
