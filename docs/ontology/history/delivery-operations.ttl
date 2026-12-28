@@ -5853,7 +5853,9 @@ tx:history tx:includes tx:pythonMigrationInventoryTestWorkflowsLineCountFixChang
 tx:pythonMigrationInventoryTestWorkflowsLineCountFixChange a tx:PullRequest ;
     rdfs:label "fix(docs): update python migration inventory line count for test_workflows.py" ;
     tx:number 831 ;
-    tx:state "open" ;
+    tx:state "merged" ;
+    tx:mergeCommit commit:7ffe226037fdebad4789f9e4673811b8b2473dd7 ;
+    tx:mergedAt "2026-12-28T09:02:23Z"^^xsd:dateTime ;
     tx:url <https://github.com/Epiphytic/tixology/pull/831> ;
     tx:follows tx:phaseRelease1520AfterMultiArchCiRunners, tx:ciArchIndependentLinuxRunnersAndFileLockDropChange ;
     tx:affects tx:rustCliPlatformArchitecture,
@@ -5861,22 +5863,51 @@ tx:pythonMigrationInventoryTestWorkflowsLineCountFixChange a tx:PullRequest ;
         tx:cliReleasePublication,
         tx:verification,
         tx:repositoryOntologies ;
-    rdfs:comment "Reconcile PR #830 (tx:phaseRelease1520AfterMultiArchCiRunners) to merged at be6504bea370810f871f536db5bdd01fc3578734 (2026-12-28T08:04:06Z; PR head 600b3ecfe8ef8a9140471066806730c77925fe96; Validate release notes run 52252788075 and Phase checks run 52252788163 succeeded) with Release CLI run 52253161707 outcome (cancelled after 3 failures to free runners: 4 success, 3 failure at conformance-native job 161589469807, preview-native job 161589469818, and preview-worker job 161589469898, 1 skipped, 14 cancelled; tag v1.52.0 absent). No other ontology-tracked open PR entries remain under docs/ontology/ (GitHub also lists unrelated open docs PRs #416 and #509, which are not tracked in docs/ontology/). Associate open PR #831 (branch fix/python-migration-inventory-test-workflows, commit d72ceb206c7aadee98c625cf2282d243a8c9a549 on base be6504bea370810f871f536db5bdd01fc3578734; no merge commit or merge time recorded yet). Updates .github/scripts/test_workflows.py line count (726 -> 736) and summary total_lines (50926 -> 50936) in docs/architecture/python-migration-inventory.json and docs/architecture/python-migration-inventory.md after PR #829 (commit 39da712c5ebfe39c021afd2e5e675b393a86aef6) modified .github/scripts/test_workflows.py (+17/-7, net +10 lines). Existing entries under docs/ontology/specification/ remain unchanged because no runtime, CLI, or CI workflow behavior changed: stable capability IRIs, observable contracts, parent links, and existing tx:implementedBy/tx:verifiedBy links (including tx:rustCliPlatformArchitecture, tx:release, and tx:cliReleasePublication) still apply, and cancelled/failed Release CLI run 52253161707 is not added to tx:verifiedBy. This entry also covers the PR #830 reconciliation and ontology maintenance edits made for PR #831." ;
-    tx:verification "Verified .github/scripts/test_workflows.py contains 736 lines on disk (wc -l). Validated ontology edits with RUSTUP_TOOLCHAIN=1.100.1 cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology." ;
+    rdfs:comment "Reconcile PR #830 (tx:phaseRelease1520AfterMultiArchCiRunners) to merged at be6504bea370810f871f536db5bdd01fc3578734 (2026-12-28T08:04:06Z; PR head 600b3ecfe8ef8a9140471066806730c77925fe96; Validate release notes run 52252788075 and Phase checks run 52252788163 succeeded) with Release CLI run 52253161707 outcome (cancelled after 3 failures to free runners: 4 success, 3 failure at conformance-native job 161589469807, preview-native job 161589469818, and preview-worker job 161589469898, 1 skipped, 14 cancelled; tag v1.52.0 absent). No other ontology-tracked open PR entries remain under docs/ontology/ (GitHub also lists unrelated open docs PRs #416 and #509, which are not tracked in docs/ontology/). Merged as PR #831 (branch fix/python-migration-inventory-test-workflows, initial commit d72ceb206c7aadee98c625cf2282d243a8c9a549, PR head d9e9edcd9de7f32551573ba1fd547fd5ecbd3e41) at commit 7ffe226037fdebad4789f9e4673811b8b2473dd7 (2026-12-28T09:02:23Z; Phase checks / smoke run 52261650434 succeeded, job 161616790603). Updates .github/scripts/test_workflows.py line count (726 -> 736) and summary total_lines (50926 -> 50936) in docs/architecture/python-migration-inventory.json and docs/architecture/python-migration-inventory.md after PR #829 (commit 39da712c5ebfe39c021afd2e5e675b393a86aef6) modified .github/scripts/test_workflows.py (+17/-7, net +10 lines). Existing entries under docs/ontology/specification/ remain unchanged because no runtime, CLI, or CI workflow behavior changed: stable capability IRIs, observable contracts, parent links, and existing tx:implementedBy/tx:verifiedBy links (including tx:rustCliPlatformArchitecture, tx:release, and tx:cliReleasePublication) still apply, and cancelled/failed Release CLI run 52253161707 is not added to tx:verifiedBy. This entry also covers the PR #830 reconciliation and ontology maintenance edits made for PR #831." ;
+    tx:verification "Verified .github/scripts/test_workflows.py contains 736 lines on disk (wc -l). Validated ontology edits with RUSTUP_TOOLCHAIN=1.100.1 cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology. On PR head d9e9edcd9de7f32551573ba1fd547fd5ecbd3e41, Phase checks run 52261650434 succeeded (2026-12-28T09:00:05Z to 2026-12-28T09:02:07Z; smoke job 161616790603 succeeded 2026-12-28T09:00:08Z to 2026-12-28T09:02:07Z; release-checks job 161616793543, quality job 161616793954, and workflow-handoffs job 161616794080 skipped)." ;
     tx:evidence commit:39da712c5ebfe39c021afd2e5e675b393a86aef6,
         commit:600b3ecfe8ef8a9140471066806730c77925fe96,
         commit:be6504bea370810f871f536db5bdd01fc3578734,
         commit:d72ceb206c7aadee98c625cf2282d243a8c9a549,
+        commit:d9e9edcd9de7f32551573ba1fd547fd5ecbd3e41,
+        commit:7ffe226037fdebad4789f9e4673811b8b2473dd7,
         <https://github.com/Epiphytic/tixology/actions/runs/52252788075>,
         <https://github.com/Epiphytic/tixology/actions/runs/52252788163>,
         <https://github.com/Epiphytic/tixology/actions/runs/52253161707>,
         <https://github.com/Epiphytic/tixology/actions/runs/52253161707/job/161589469807>,
         <https://github.com/Epiphytic/tixology/actions/runs/52253161707/job/161589469818>,
         <https://github.com/Epiphytic/tixology/actions/runs/52253161707/job/161589469898>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52261650434>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52261650434/job/161616790603>,
         <https://github.com/Epiphytic/tixology/pull/829>,
         <https://github.com/Epiphytic/tixology/pull/830>,
         <https://github.com/Epiphytic/tixology/pull/831>,
         <https://github.com/Epiphytic/tixology/blob/d72ceb206c7aadee98c625cf2282d243a8c9a549/docs/architecture/python-migration-inventory.json>,
         <https://github.com/Epiphytic/tixology/blob/d72ceb206c7aadee98c625cf2282d243a8c9a549/docs/architecture/python-migration-inventory.md>,
         <https://github.com/Epiphytic/tixology/blob/main/qa/tests/python_migration_inventory.rs>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/delivery-operations.ttl> .
+
+tx:history tx:includes tx:phaseRelease1520AfterPyInventoryLineCountFix .
+
+tx:phaseRelease1520AfterPyInventoryLineCountFix a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.52.0" ;
+    tx:number 832 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/832> ;
+    tx:follows tx:phaseRelease1520AfterMultiArchCiRunners, tx:pythonMigrationInventoryTestWorkflowsLineCountFixChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Replace the unpublished candidate from PR #830 (tx:phaseRelease1520AfterMultiArchCiRunners). Reconcile PR #831 (tx:pythonMigrationInventoryTestWorkflowsLineCountFixChange) to merged at 7ffe226037fdebad4789f9e4673811b8b2473dd7 (2026-12-28T09:02:23Z; PR head d9e9edcd9de7f32551573ba1fd547fd5ecbd3e41, Phase checks / smoke run 52261650434 succeeded). No other ontology-tracked open PR entries remain under docs/ontology/ (GitHub also lists unrelated open docs PRs #416 and #509, which are not tracked in docs/ontology/). Associate open PR #832 (label phase-release, branch release/v1.52.0, head commit ab8d0113aa83ab5198d0f817cbc4afba79f923e1 on base 7ffe226037fdebad4789f9e4673811b8b2473dd7; no merge commit or merge time recorded yet), generated by prepare-release.yml run 52262043290 (commit ab8d0113aa83ab5198d0f817cbc4afba79f923e1, 2026-12-28T09:02:29Z, completed 2026-12-28T09:03:28Z) to regenerate v1.52.0 notes through PR #831 (57 first-parent entries, compare link v1.51.0...7ffe226037fdebad4789f9e4673811b8b2473dd7). Tag v1.52.0 remains absent (HTTP 404). Existing capability contracts remain unchanged; docs/ontology/specification/delivery-operations.ttl adds tx:phaseRelease1520AfterPyInventoryLineCountFix to tx:cliReleasePublication and run 52262043290 to tx:release while retaining prior entries; other specification files remain unchanged because their contracts and evidence from PR #831 and earlier PRs still apply. This entry also covers the PR #831 reconciliation and ontology maintenance edits made for PR #832." ;
+    tx:verification "Preparation run 52262043290 succeeded at 7ffe226037fdebad4789f9e4673811b8b2473dd7 (2026-12-28T09:03:28Z, job 161618080340 on bel-ci-6dc0244764c245c5a7327108e1f1a7e9). All 57 entries in releases/v1.52.0.md (ab8d0113aa83ab5198d0f817cbc4afba79f923e1) match the first-parent commit IDs and subjects in order from v1.51.0 to 7ffe226037fdebad4789f9e4673811b8b2473dd7 (first: b8dd4a40, last: 7ffe2260), and the compare link matches. Tag v1.52.0 is absent (HTTP 404)." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/actions/runs/52261650434>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52261650434/job/161616790603>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52262043290>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52262043290/job/161618080340>,
+        <https://github.com/Epiphytic/tixology/blob/ab8d0113aa83ab5198d0f817cbc4afba79f923e1/releases/v1.52.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.51.0...7ffe226037fdebad4789f9e4673811b8b2473dd7>,
+        <https://github.com/Epiphytic/tixology/pull/831>,
+        <https://github.com/Epiphytic/tixology/pull/832>,
+        commit:d9e9edcd9de7f32551573ba1fd547fd5ecbd3e41,
+        commit:7ffe226037fdebad4789f9e4673811b8b2473dd7,
+        commit:ab8d0113aa83ab5198d0f817cbc4afba79f923e1,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/delivery-operations.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/delivery-operations.ttl> .
