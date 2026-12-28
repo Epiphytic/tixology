@@ -4,7 +4,7 @@
   "task_id": "plan-4cd6aca7e14b79220e0e013de0cb09503f1815f5dc6a832155ba3784e9c6d626",
   "summary": {
     "total_files": 170,
-    "total_lines": 50936,
+    "total_lines": 50938,
     "by_classification": {
       "modular-rust-crate": 116,
       "test-only-harness": 48,
@@ -580,7 +580,7 @@
     {
       "path": ".devcontainer/tix-worker/test_config.py",
       "directory_group": ".devcontainer/tix-worker",
-      "lines": 36,
+      "lines": 38,
       "classification": "test-only-harness",
       "target": "crates/plugin-sandbox-devcontainer tests (retained alongside surviving scripts)",
       "owner_task": "RCP-11",

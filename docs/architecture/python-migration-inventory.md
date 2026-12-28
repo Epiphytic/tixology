@@ -8,7 +8,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 ## Summary
 
 - Remaining tracked non-QA Python files: **170**
-- Remaining tracked non-QA Python lines: **50936**
+- Remaining tracked non-QA Python lines: **50938**
 - Original baseline files: **210** (63463 lines)
 - Retired files: **40** (12753 lines)
 
@@ -110,7 +110,7 @@ The ratified target design is in [rust-cli-platform-v2.md](rust-cli-platform-v2.
 | `.devcontainer/tix-worker/harness.py` | 125 | `modular-rust-crate` | crates/plugin-harness | RCP-06, RCP-07 | Native model session wrapper; tix devcontainer harness (crates/plugin-harness/src/preflight.rs) provides the CLI surface. Retained on disk because pcr-03 (PR #806) kept integrations/native-pool/retrospective_review.py and qa/test_retrospective_review.py on disk. |
 | `.devcontainer/tix-worker/launch.py` | 258 | `modular-rust-crate` | crates/plugin-sandbox-devcontainer | RCP-07 | Podman claim launcher outside source checkout; migrate to devcontainer sandbox plugin crate. |
 | `.devcontainer/tix-worker/test_canary.py` | 62 | `test-only-harness` | crates/plugin-sandbox-devcontainer tests (retained alongside surviving scripts) | RCP-11 | Test-only unit/dispatch harness for surviving tix-worker scripts; never invoked in production runtime. pcr-04-cloud-sandbox-cli-wrappers retired placement/receipt/subscription and kept this suite for surviving files. |
-| `.devcontainer/tix-worker/test_config.py` | 36 | `test-only-harness` | crates/plugin-sandbox-devcontainer tests (retained alongside surviving scripts) | RCP-11 | Test-only unit/dispatch harness for surviving tix-worker scripts; never invoked in production runtime. pcr-04-cloud-sandbox-cli-wrappers retired placement/receipt/subscription and kept this suite for surviving files. |
+| `.devcontainer/tix-worker/test_config.py` | 38 | `test-only-harness` | crates/plugin-sandbox-devcontainer tests (retained alongside surviving scripts) | RCP-11 | Test-only unit/dispatch harness for surviving tix-worker scripts; never invoked in production runtime. pcr-04-cloud-sandbox-cli-wrappers retired placement/receipt/subscription and kept this suite for surviving files. |
 | `.devcontainer/tix-worker/test_harness.py` | 166 | `test-only-harness` | crates/plugin-sandbox-devcontainer tests (retained alongside surviving scripts) | RCP-11 | Test-only unit suite covering retained .devcontainer/tix-worker/harness.py; never invoked in production runtime (tests importing retired placement.py and subscription.py were removed and ported to crates/cli/tests/devcontainer_ops.rs). |
 | `.devcontainer/tix-worker/test_launch.py` | 61 | `test-only-harness` | crates/plugin-sandbox-devcontainer tests (retained alongside surviving scripts) | RCP-11 | Test-only unit/dispatch harness for tix-worker scripts; never invoked in production runtime. |
 
