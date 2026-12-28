@@ -16,11 +16,13 @@ class WorkerConfig(unittest.TestCase):
         self.assertTrue((ci / "Dockerfile").is_file())
         recipe = (ci / "Dockerfile").read_text()
         workflow = (here.parents[1] / ".github/workflows/phase-checks.yml").read_text()
+        ci_checks = (here.parents[1] / "crates/ci-ops/src/migration/checks.rs").read_text()
         images = [line.split()[1] for line in recipe.splitlines() if line.startswith("FROM ghcr.io/")]
         self.assertEqual(len(set(images)), 2)
         for image in images:
-            self.assertIn(image, workflow)
+            self.assertIn(image, ci_checks)
             self.assertIn("@sha256:", image)
+        self.assertTrue(any(image in workflow for image in images))
         for command in ("rustup", "tix", "gcloud", "codex", "claude", "opencode", "agy", "gemini"):
             self.assertIn(command, recipe)
         for user in ("containerUser", "remoteUser"):
