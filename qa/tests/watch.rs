@@ -93,22 +93,23 @@ fn delivery_rechecks_ancestor_revocation_and_expiry() {
     let p = Project::new();
     p.bootstrap();
     task(&p, "parser");
+    for (key, id, parent) in [(2, "parent", "root-task"), (3, "child", "parent")] {
+        p.check(if key==3 {2} else {1},"POST","/grants",Some(json!({"id":id,"recipient":pubkey(key),"parent_id":parent,"branch":"/task/parser/","actions":["read"],"expires_at":null})),201);
+    }
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    for (key, id, parent, expiry) in [
-        (2, "parent", "root-task", None),
-        (3, "child", "parent", None),
-        (4, "short", "root-task", Some(now + 3)),
-    ] {
-        p.check(if key==3 {2} else {1},"POST","/grants",Some(json!({"id":id,"recipient":pubkey(key),"parent_id":parent,"branch":"/task/parser/","actions":["read"],"expires_at":expiry})),201);
-    }
+    let expiry = now + 10;
+    p.check(1,"POST","/grants",Some(json!({"id":"short","recipient":pubkey(4),"parent_id":"root-task","branch":"/task/parser/","actions":["read"],"expires_at":expiry})),201);
+    let mut expired = Watch::connect(&p, 4, "/watch?branch=/task/parser/");
     let mut control = Watch::connect(&p, 1, "/watch?task=parser");
     let mut revoked = Watch::connect(&p, 3, "/watch?task=parser");
-    let mut expired = Watch::connect(&p, 4, "/watch?branch=/task/parser/");
     p.check(1, "POST", "/grants/parent/revoke", None, 200);
-    std::thread::sleep(Duration::from_secs(3));
+    let deadline = UNIX_EPOCH + Duration::from_secs(expiry + 1);
+    if let Ok(remaining) = deadline.duration_since(SystemTime::now()) {
+        std::thread::sleep(remaining);
+    }
     claim(&p, "parser", 30);
     assert_eq!(control.event()["status"], "claimed");
     revoked.expect_access_ended();
