@@ -404,3 +404,146 @@ fn registry_validates_gcp_plugin_against_repository_central_config() {
     assert!(report.valid);
     assert!(report.validated_plugins.contains(&"gcp".to_owned()));
 }
+
+#[test]
+fn canary_config_requires_reviewed_dev_inputs() {
+    use tixology_plugin_cloud_gcp::{
+        GcpCanaryInputs, build_gcp_canary_plan, validate_gcp_canary_config,
+    };
+    let mut resolved = sample_resolved();
+    resolved.project_id = "prj-np-devex-backstage-z3brs".into();
+    let inputs = GcpCanaryInputs {
+        subnetwork: Some("tix-dev-subnet".into()),
+        image_digest: Some(format!("sha256:{}", "a".repeat(64))),
+        image_id: Some("1234".into()),
+        image_name: Some("reviewed-image".into()),
+        provisioning_sa: Some(format!("tix-provisioner@{}.iam.gserviceaccount.com", resolved.project_id)),
+        spending_cap_micros: Some(100),
+        now_ms: Some(1_800_000_000_000),
+        billing_export_table: Some("badal-sandbox-309813.gcp_billing_test.gcp_billing_export_resource_v1_01DEF7_F9833E_AD765A".into()),
+        ..Default::default()
+    };
+    assert!(validate_gcp_canary_config(&resolved, &inputs).is_ok());
+    let plan = build_gcp_canary_plan(&resolved, &inputs).unwrap();
+    assert!(plan.definition_digest.is_some());
+    assert_eq!(
+        plan.definition_digest,
+        build_gcp_canary_plan(&resolved, &inputs)
+            .unwrap()
+            .definition_digest
+    );
+    assert_eq!(plan.termination_time, "2027-01-15T08:05:00.000Z");
+    assert_eq!(plan.instance_termination_action, "DELETE");
+    assert!(plan.boot_disk_auto_delete && plan.no_public_ip && plan.no_service_accounts);
+    let mut unpinned = inputs.clone();
+    unpinned.image_id = None;
+    let unpinned = build_gcp_canary_plan(&resolved, &unpinned).unwrap();
+    assert!(unpinned.definition_digest.is_none() && unpinned.image_pin_required);
+    assert_eq!(unpinned.plan_digest.len(), 64);
+    assert_ne!(unpinned.plan_digest, plan.plan_digest);
+
+    for (project, code) in [
+        ("placeholder-project", "placeholder_gcp_project_id"),
+        ("valid-placeholder-name", "placeholder_gcp_project_id"),
+        ("prj-prod-foo", "prod_project_refused"),
+        ("my-production-app", "prod_project_refused"),
+        ("org-prd-1", "prod_project_refused"),
+        ("prj-p-core", "prod_project_refused"),
+    ] {
+        let mut bad = resolved.clone();
+        bad.project_id = project.into();
+        assert_eq!(
+            validate_gcp_canary_config(&bad, &inputs).unwrap_err().code,
+            code
+        );
+    }
+    for (zone, code) in [
+        (None, "missing_gcp_zone"),
+        (Some("us-west1-a"), "invalid_gcp_zone"),
+    ] {
+        let mut bad = resolved.clone();
+        bad.zone = zone.map(str::to_owned);
+        assert_eq!(
+            validate_gcp_canary_config(&bad, &inputs).unwrap_err().code,
+            code
+        );
+    }
+    let mut disabled = resolved.clone();
+    disabled.enabled = false;
+    assert_eq!(
+        validate_gcp_canary_config(&disabled, &inputs)
+            .unwrap_err()
+            .code,
+        "gcp_disabled"
+    );
+
+    macro_rules! rejects {
+        ($field:ident, $value:expr, $code:literal) => {{
+            let mut bad = inputs.clone();
+            bad.$field = $value;
+            assert_eq!(
+                validate_gcp_canary_config(&resolved, &bad)
+                    .unwrap_err()
+                    .code,
+                $code
+            );
+        }};
+    }
+    rejects!(subnetwork, None, "missing_gcp_subnetwork");
+    rejects!(
+        subnetwork,
+        Some("../subnet".into()),
+        "invalid_gcp_subnetwork"
+    );
+    rejects!(image_digest, None, "missing_image_digest");
+    rejects!(
+        image_digest,
+        Some("sha256:placeholder".into()),
+        "placeholder_image_digest"
+    );
+    rejects!(
+        image_digest,
+        Some(format!("sha256:{}", "A".repeat(64))),
+        "invalid_image_digest"
+    );
+    rejects!(spending_cap_micros, None, "missing_spending_cap");
+    rejects!(spending_cap_micros, Some(0), "missing_spending_cap");
+    rejects!(max_total_cost_micros, Some(101), "spending_cap_exceeded");
+    rejects!(provisioning_sa, None, "missing_provisioning_sa");
+    for email in [
+        "1234567890-compute@developer.gserviceaccount.com",
+        "app@appspot.gserviceaccount.com",
+        "foo@cloudservices.gserviceaccount.com",
+    ] {
+        rejects!(
+            provisioning_sa,
+            Some(email.into()),
+            "default_provisioning_sa_refused"
+        );
+    }
+    rejects!(
+        provisioning_sa,
+        Some("user@example.com".into()),
+        "invalid_provisioning_sa"
+    );
+    rejects!(
+        provisioning_sa,
+        Some("runner@prj-p-core.iam.gserviceaccount.com".into()),
+        "prod_provisioning_sa_refused"
+    );
+    rejects!(
+        provisioning_sa,
+        Some("prod-runner@dev-project.iam.gserviceaccount.com".into()),
+        "prod_provisioning_sa_refused"
+    );
+    rejects!(
+        billing_export_table,
+        Some("wrong".into()),
+        "invalid_billing_export_table"
+    );
+    rejects!(
+        billing_export_table,
+        Some("prj-prod-foo.data.table".into()),
+        "prod_project_refused"
+    );
+}

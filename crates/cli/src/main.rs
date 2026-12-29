@@ -11,6 +11,7 @@ mod chatgpt;
 mod ci_commands;
 mod ci_sign;
 mod claim_commands;
+mod cloud_cmd;
 mod codex_release;
 mod dashboard;
 mod dashboard_invite;
@@ -823,6 +824,9 @@ enum PlatformCommand {
     /// Validate, inspect, and resolve central runtime configuration
     #[command(subcommand)]
     Config(Box<tixology_cli::config_cmd::ConfigCommand>),
+    /// GCP cloud preflight, canary planning, inventory checks, and billing meter verification
+    #[command(subcommand)]
+    Cloud(Box<cloud_cmd::CloudCommand>),
     /// Validate, list, and inspect unified Tixology plugins
     #[command(subcommand)]
     Plugin(Box<tixology_cli::plugin_cmd::PluginCommand>),
@@ -2610,6 +2614,15 @@ fn main() -> ExitCode {
                 Err(error) => {
                     eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
                     ExitCode::FAILURE
+                }
+            },
+            PlatformCommand::Cloud(command) => match command.execute() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err((code, error)) => {
+                    if !error.is_empty() {
+                        eprintln!("{}: {error}", env!("CARGO_BIN_NAME"));
+                    }
+                    ExitCode::from(code)
                 }
             },
             PlatformCommand::Config(command) => match command.execute() {
