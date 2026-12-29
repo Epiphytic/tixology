@@ -12,6 +12,7 @@ use tixology_ci_ops::{
     BeadsSyncBridge, GithubEventsBridge, QueueWatcherBridge,
     bridges::{
         beads_sync::{self, BeadsSyncConfig},
+        github_events,
         queue_watcher::{self, Rules},
     },
     event::{self, GithubApi, TixCiClient},
@@ -1036,4 +1037,170 @@ fn github_polling_filters_and_deduplicates_with_explicit_admission_mode() {
         .ingest(&forged_env)
         .expect_err("forged poll envelope with webhook fields must be rejected");
     assert_eq!(err.code, "invalid_poll_payload");
+}
+
+fn persisted_poller() -> github_events::GithubPrPoller {
+    github_events::GithubPrPoller::new(github_events::PollConfig {
+        repository: "Epiphytic/tixology".into(),
+        repository_id: 42,
+        base_branch: "main".into(),
+        per_page: 100,
+    })
+    .unwrap()
+}
+
+struct PollPage(Value);
+
+impl GithubApi for PollPage {
+    fn get(&mut self, _: &str) -> tixology_ci_ops::CiResult<Value> {
+        Ok(self.0.clone())
+    }
+}
+
+fn persisted_pull(number: i64, head: &str) -> Value {
+    let repo = json!({"id": 42, "full_name": "Epiphytic/tixology"});
+    json!({
+        "number": number, "state": "open",
+        "head": {"sha": head, "repo": repo},
+        "base": {"sha": "a".repeat(40), "ref": "main", "repo": repo}
+    })
+}
+
+#[test]
+fn locked_github_poll_survives_restart_and_sha_updates() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("poll.json");
+    let mut page = PollPage(json!([persisted_pull(1, &"b".repeat(40))]));
+    let mut sequence = 1;
+    let mut poller = persisted_poller();
+    let first = poller
+        .poll_open_pulls_locked(&state, &mut page, 7, &mut sequence)
+        .unwrap();
+    assert_eq!(first[0].sequence, 1);
+    assert_eq!(
+        std::fs::metadata(&state).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    let mut restarted = persisted_poller();
+    sequence = 1;
+    assert!(
+        restarted
+            .poll_open_pulls_locked(&state, &mut page, 7, &mut sequence)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(restarted.seen_count(), 1);
+    assert_eq!(restarted.checkpoint(), poller.checkpoint());
+    assert_eq!(sequence, 2);
+    page.0[0]["head"]["sha"] = json!("c".repeat(40));
+    let updated = restarted
+        .poll_open_pulls_locked(&state, &mut page, 8, &mut sequence)
+        .unwrap();
+    assert_eq!(updated[0].sequence, 2);
+    assert_eq!(persisted_poller().load_state(&state).unwrap(), 3);
+
+    let bytes = std::fs::read(&state).unwrap();
+    let checkpoint = restarted.checkpoint();
+    page.0 = Value::Null;
+    assert!(
+        restarted
+            .poll_open_pulls_locked(&state, &mut page, 9, &mut sequence)
+            .is_err()
+    );
+    assert_eq!(std::fs::read(&state).unwrap(), bytes);
+    assert_eq!(restarted.checkpoint(), checkpoint);
+    assert_eq!(sequence, 3);
+}
+
+#[test]
+fn locked_github_poll_preserves_fifo_across_reload() {
+    use tixology_ci_ops::bridges::MAX_SEEN_DELIVERIES;
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("poll.json");
+    let mut poller = persisted_poller();
+    let mut sequence = 1;
+    let head = "b".repeat(40);
+    for batch in 0..101 {
+        let pulls: Vec<_> = (1..=100)
+            .map(|n| persisted_pull(batch * 100 + n, &head))
+            .collect();
+        assert_eq!(
+            poller
+                .poll_open_pulls_locked(&state, &mut PollPage(json!(pulls)), 7, &mut sequence)
+                .unwrap()
+                .len(),
+            100
+        );
+    }
+    assert_eq!(poller.seen_count(), MAX_SEEN_DELIVERIES);
+    let mut restarted = persisted_poller();
+    let mut page = PollPage(json!([
+        persisted_pull(1, &head),
+        persisted_pull(10_100, &head)
+    ]));
+    let result = restarted
+        .poll_open_pulls_locked(&state, &mut page, 7, &mut sequence)
+        .unwrap();
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].payload["pr_number"], 1);
+    assert_eq!(restarted.seen_count(), MAX_SEEN_DELIVERIES);
+}
+
+#[test]
+fn locked_github_poll_rejects_insecure_or_invalid_state() {
+    use std::{
+        fs,
+        os::unix::fs::{PermissionsExt, symlink},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("poll.json");
+    let mut poller = persisted_poller();
+    let mut page = PollPage(json!([persisted_pull(1, &"b".repeat(40))]));
+    poller
+        .poll_open_pulls_locked(&state, &mut page, 7, &mut 1)
+        .unwrap();
+    let bytes = fs::read(&state).unwrap();
+    let valid: Value = serde_json::from_slice(&bytes).unwrap();
+    for mode in [0o640, 0o660, 0o644, 0o666] {
+        fs::set_permissions(&state, fs::Permissions::from_mode(mode)).unwrap();
+        assert!(poller.load_state(&state).is_err(), "accepted mode {mode:o}");
+    }
+    fs::set_permissions(&state, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&state, "{").unwrap();
+    assert!(poller.load_state(&state).is_err());
+    for (key, value) in [
+        ("unknown", json!(true)),
+        ("version", json!(2)),
+        ("repository_id", json!(43)),
+        ("base_branch", json!("other")),
+        ("next_sequence", json!(0)),
+        ("entries", json!(vec![valid["entries"][0].clone(); 2])),
+        ("entries", json!(vec![valid["entries"][0].clone(); 10_001])),
+        (
+            "entries",
+            json!([{"pr_number": 1, "delivery_id": "invalid"}]),
+        ),
+    ] {
+        let mut invalid = valid.clone();
+        invalid[key] = value;
+        fs::write(&state, serde_json::to_vec(&invalid).unwrap()).unwrap();
+        assert!(poller.load_state(&state).is_err(), "accepted invalid {key}");
+        assert_eq!(poller.seen_count(), 1);
+    }
+    let moved = dir.path().join("moved.json");
+    fs::rename(&state, &moved).unwrap();
+    fs::write(&moved, bytes).unwrap();
+    symlink(&moved, &state).unwrap();
+    assert!(poller.load_state(&state).is_err());
+    fs::remove_file(&state).unwrap();
+    fs::rename(&moved, &state).unwrap();
+    let lock = dir.path().join("poll.json.lock");
+    fs::remove_file(&lock).unwrap();
+    symlink(&state, &lock).unwrap();
+    assert!(poller.load_state(&state).is_err());
 }

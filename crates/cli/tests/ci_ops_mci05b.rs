@@ -182,6 +182,121 @@ fn app_auth_polls_open_prs_and_redacts_failed_exchange() {
     server.join().unwrap();
 }
 
+#[test]
+fn poll_loop_rejects_invalid_interval_iterations_and_relative_state_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let token = dir.path().join("token");
+    write_fixture(&token, TOKEN, 0o600);
+    for (flag, value, message) in [
+        (
+            "--interval-secs",
+            "0",
+            "--interval-secs must be between 1 and 86400",
+        ),
+        (
+            "--interval-secs",
+            "86401",
+            "--interval-secs must be between 1 and 86400",
+        ),
+        (
+            "--max-iterations",
+            "0",
+            "--max-iterations must be at least 1",
+        ),
+        (
+            "--state-file",
+            "relative/poll.json",
+            "--state-file must be an absolute path",
+        ),
+    ] {
+        let output = poll("http://127.0.0.1:1")
+            .arg("--token-file")
+            .arg(&token)
+            .args([flag, value])
+            .output()
+            .unwrap();
+        assert_redacted(&output);
+        assert_eq!(output.status.code(), Some(2));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(message), "{stderr}");
+    }
+}
+
+#[test]
+fn poll_loop_persists_locked_state_and_deduplicates_across_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("poll.json");
+    let (key, public) = key(dir.path());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        for heads in [&["a", "a"][..], &["a"][..], &["c"][..]] {
+            let mut stream = accept(&listener);
+            let (request, headers, _) = read_request(&mut stream);
+            verify_exchange(&request, &headers, &public);
+            respond(&mut stream, "201 Created", &json!({"token": TOKEN}));
+
+            for head in heads {
+                let mut stream = accept(&listener);
+                let (request, headers, _) = read_request(&mut stream);
+                assert_eq!(
+                    request.trim(),
+                    "GET /repos/Epiphytic/tixology/pulls?state=open&sort=updated&direction=desc&per_page=30 HTTP/1.1"
+                );
+                assert!(headers["authorization"].strip_prefix("Bearer ") == Some(TOKEN));
+                let repo = json!({"id": 42, "full_name": "Epiphytic/tixology"});
+                respond(
+                    &mut stream,
+                    "200 OK",
+                    &json!([{
+                        "number": 7, "state": "open",
+                        "head": {"sha": head.repeat(40), "repo": repo},
+                        "base": {"sha": "b".repeat(40), "ref": "main", "repo": repo},
+                    }]),
+                );
+            }
+        }
+    });
+
+    let run = |args: &[&str]| {
+        let output = app(&mut poll(&base), &key)
+            .arg("--state-file")
+            .arg(&state)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_redacted(&output);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let stdout = run(&["--interval-secs", "1", "--max-iterations", "2"]);
+    let lines: Vec<_> = stdout.lines().collect();
+    assert_eq!(lines.len(), 2);
+    let first: Vec<Value> = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0]["sequence"], 1);
+    assert_eq!(lines[1], "[]");
+    assert_eq!(
+        fs::metadata(&state).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    let same: Vec<Value> = serde_json::from_str(&run(&[])).unwrap();
+    assert!(same.is_empty());
+
+    let updated: Vec<Value> = serde_json::from_str(&run(&[])).unwrap();
+    assert_eq!(updated.len(), 1);
+    assert_eq!(updated[0]["payload"]["head_sha"], "c".repeat(40));
+    assert_eq!(updated[0]["sequence"], 2);
+    server.join().unwrap();
+}
+
 fn accept(listener: &TcpListener) -> TcpStream {
     let deadline = Instant::now() + Duration::from_secs(15);
     let stream = loop {

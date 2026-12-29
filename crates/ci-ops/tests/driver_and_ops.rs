@@ -16,6 +16,7 @@ use tixology_ci_ops::{
 };
 
 struct MockHost {
+    runtime: Option<SubprocessDriverHost>,
     ctx: HostContext,
     shadow: Option<driver::ShadowTimingConfig>,
     fail_run: bool,
@@ -35,6 +36,19 @@ struct MockHost {
 }
 
 impl DriverHost for MockHost {
+    fn preflight(&self) -> CiResult<()> {
+        self.runtime.as_ref().map_or(Ok(()), DriverHost::preflight)
+    }
+    fn prepare(
+        &mut self,
+        source: &std::path::Path,
+        bundle: &std::path::Path,
+        binding: &Value,
+    ) -> CiResult<()> {
+        self.runtime
+            .as_mut()
+            .map_or(Ok(()), |host| host.prepare(source, bundle, binding))
+    }
     fn context(&self) -> &HostContext {
         &self.ctx
     }
@@ -44,7 +58,10 @@ impl DriverHost for MockHost {
     fn ready(&mut self) -> CiResult<Value> {
         Ok(self.offer.clone())
     }
-    fn source(&mut self, _offer: &Value) -> CiResult<(PathBuf, PathBuf, String, Value)> {
+    fn source(&mut self, offer: &Value) -> CiResult<(PathBuf, PathBuf, String, Value)> {
+        if let Some(host) = &mut self.runtime {
+            return host.source(offer);
+        }
         let img = self.offer["assignment"]["binding"]["image"]
             .as_str()
             .unwrap()
@@ -130,12 +147,15 @@ impl DriverHost for MockHost {
     }
     fn run_check(
         &self,
-        _offer: &Value,
-        _binding: &Value,
+        offer: &Value,
+        binding: &Value,
         archive: &mut Archive<'_>,
         cancelled: &mut dyn FnMut() -> bool,
         record_guest: &mut dyn FnMut(&str, &str, &str) -> CiResult<()>,
     ) -> CiResult<RunOutcome> {
+        if let Some(host) = &self.runtime {
+            return host.run_check(offer, binding, archive, cancelled, record_guest);
+        }
         if self.fail_run {
             return Err(tixology_ci_ops::CiOpsError::new(
                 "refused",
@@ -238,6 +258,7 @@ fn driver_tick_redacts_secrets_and_recovers_after_cancelled_restart() {
     fs::create_dir(&bundle_dir).unwrap();
     let (ctx, offer) = sample_offer();
     let mut host = MockHost {
+        runtime: None,
         ctx,
         shadow: None,
         fail_run: false,
@@ -428,6 +449,7 @@ fn schemas_release_bump_convert_and_image_policy_work() {
         agentd: PathBuf::from("/nonexistent/agentd"),
         tix: PathBuf::from("/nonexistent/tix"),
         review_broker: None,
+        container_runtime: None,
         shadow_timing: None,
         source: Some(json!({
             "path": tmp.path().to_string_lossy(),
@@ -442,7 +464,7 @@ fn schemas_release_bump_convert_and_image_policy_work() {
     let mut real_host = SubprocessDriverHost::new(cfg);
     let err = driver::tick(tmp.path(), &mut real_host, false)
         .expect_err("SubprocessDriverHost must fail closed");
-    assert_eq!(err.code, "unsupported");
+    assert_eq!(err.code, "invalid_image");
     assert!(!tmp.path().join("attempt.json").exists());
 
     // Tab-separated unpinned FROM must fail; chained stage alias must pass.
@@ -607,6 +629,7 @@ fn schemas_release_bump_convert_and_image_policy_work() {
     let (p_ctx, p_offer) = sample_offer();
     let mut err_host = ErrPollHost {
         inner: MockHost {
+            runtime: None,
             shadow: None,
             fail_run: false,
             fail_running: false,
@@ -683,6 +706,7 @@ fn shadow_tick_rows_reconcile_with_inventory() {
         req.insert("request_id".into(), pin["run"].clone());
         offer["assignment"]["request_sha256"] = json!(ci_lock::digest(&offer["request"]).unwrap());
         let mut host = MockHost {
+            runtime: None,
             ctx,
             shadow: Some(driver::ShadowTimingConfig {
                 cost: serde_json::from_value(cost.clone()).unwrap(),
@@ -742,4 +766,428 @@ fn shadow_tick_rows_reconcile_with_inventory() {
             }
         );
     }
+}
+
+struct RuntimeFixture {
+    dir: tempfile::TempDir,
+    config: Value,
+    offer: Value,
+    pin: Value,
+}
+
+impl RuntimeFixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        let source = path.join("src");
+        let bundle = path.join("bundle");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&bundle).unwrap();
+        fs::write(source.join("input.txt"), "approved input\n").unwrap();
+        let (ctx, mut offer) = sample_offer();
+        let image = offer["execution"]["image"].clone();
+        let spec = json!({
+            "version": 1, "image": image, "platform": "linux/amd64",
+            "tools": {"cargo": "1.88.0"}, "inputs": ["input.txt"], "fixtures": [],
+            "checks": [{"check_id": "unit", "version": "v1", "argv": ["cargo", "check"], "cwd": ".", "timeout": 1}],
+            "fetch_refs": []
+        });
+        let (files, approval) = ci_lock::render_container(&source, &spec).unwrap();
+        let lock: Value = serde_json::from_slice(&files["ci.lock.json"]).unwrap();
+        for (name, bytes) in files {
+            fs::write(bundle.join(name), bytes).unwrap();
+        }
+        offer["execution"]["approval"] = json!(approval);
+        offer["execution_sha256"] = lock["plan_sha256"].clone();
+        offer["assignment"]["binding"]["policy_sha256"] = lock["policy_sha256"].clone();
+        let pin = json!({
+            "repository": "Epiphytic/tixology", "head": "a".repeat(40),
+            "tree": "b".repeat(40), "plan_sha256": lock["plan_sha256"],
+            "ticket": "MCI-05b", "revision": 1, "run": "d".repeat(64),
+            "attempt": 1, "job": offer["assignment"]["run"],
+            "platform": "linux/amd64", "image": image
+        });
+        for field in [
+            "repository",
+            "head",
+            "tree",
+            "plan_sha256",
+            "ticket",
+            "revision",
+        ] {
+            offer["request"][field] = pin[field].clone();
+        }
+        offer["request"]["request_id"] = pin["run"].clone();
+        offer["request"]["policy_sha256"] = lock["policy_sha256"].clone();
+        offer["assignment"]["request_sha256"] = json!(ci_lock::digest(&offer["request"]).unwrap());
+        let config = json!({
+            "origin": "https://tix.example", "project": ctx.project, "listener": ctx.listener,
+            "actor": ctx.actor, "audience": ctx.audience, "generation": ctx.generation,
+            "profile": "listener", "issuer_profile": "issuer", "state": path, "root": path,
+            "enrollment": path.join("enrollment"), "agentd": "/nonexistent/agentd",
+            "tix": "/nonexistent/tix", "container_runtime": path.join("runtime"),
+            "source": {
+                "path": source, "bundle": bundle, "image": image,
+                "image_id": image.as_str().unwrap().split_once('@').unwrap().1,
+                "repository": pin["repository"], "head": pin["head"], "tree": pin["tree"],
+                "plan_sha256": pin["plan_sha256"], "approval": approval, "tools": spec["tools"]
+            }
+        });
+        Self {
+            dir,
+            config,
+            offer,
+            pin,
+        }
+    }
+
+    fn script(&self, body: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = self.dir.path().join("runtime");
+        fs::write(
+            &path,
+            format!("#!/bin/sh\ncd -- \"$(dirname -- \"$0\")\" || exit 91\n{body}\n"),
+        )
+        .unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    fn host(&self) -> SubprocessDriverHost {
+        SubprocessDriverHost::new(serde_json::from_value(self.config.clone()).unwrap())
+    }
+
+    fn binding(&self) -> Value {
+        driver::authorize(self.host().context(), &self.offer).unwrap()
+    }
+}
+
+#[test]
+fn runtime_preflight_checks_pins_and_version() {
+    let mut fixture = RuntimeFixture::new();
+    fixture.script("test \"$1\" = version");
+    fixture.host().preflight().unwrap();
+    let image = fixture.config["source"]["image"].clone();
+    fixture.config["source"]["image_id"] = image;
+    fixture.host().preflight().unwrap();
+    for invalid in [
+        "ubuntu:latest",
+        "ubuntu",
+        "ghcr.io/org/app:v1",
+        "",
+        "sha256:abc",
+        &format!("sha256:{}", "A".repeat(64)),
+    ] {
+        fixture.config["source"]["image_id"] = json!(invalid);
+        assert_eq!(
+            fixture.host().preflight().unwrap_err().code,
+            "invalid_image"
+        );
+    }
+    fixture.config["source"]
+        .as_object_mut()
+        .unwrap()
+        .remove("image_id");
+    assert_eq!(
+        fixture.host().preflight().unwrap_err().code,
+        "invalid_image"
+    );
+    fixture.config["source"]["image_id"] = fixture.config["source"]["image"].clone();
+    fixture.script("exit 42");
+    assert_eq!(
+        fixture.host().preflight().unwrap_err().code,
+        "preflight_failed"
+    );
+    fixture.script("exec /bin/sleep 60");
+    let start = Instant::now();
+    assert_eq!(
+        fixture.host().preflight().unwrap_err().code,
+        "preflight_failed"
+    );
+    assert!(start.elapsed() < Duration::from_secs(15));
+    fs::remove_file(fixture.dir.path().join("runtime")).unwrap();
+    assert_eq!(
+        fixture.host().preflight().unwrap_err().code,
+        "preflight_failed"
+    );
+}
+
+#[test]
+fn runtime_prepare_verifies_rendered_bundle() {
+    let fixture = RuntimeFixture::new();
+    let path = fixture.dir.path();
+    let mut host = fixture.host();
+    let source = path.join("src");
+    let bundle = path.join("bundle");
+    let binding = fixture.binding();
+    host.prepare(&source, &bundle, &binding).unwrap();
+    for (key, value) in [
+        ("approval", json!("wrong")),
+        ("image", json!("ubuntu:latest")),
+    ] {
+        let mut invalid = binding.clone();
+        invalid[key] = value;
+        assert!(host.prepare(&source, &bundle, &invalid).is_err());
+    }
+    let lock_path = bundle.join("ci.lock.json");
+    let original = fs::read(&lock_path).unwrap();
+    let mut lock: Value = serde_json::from_slice(&original).unwrap();
+    lock["policy"]["network"] = json!("host");
+    fs::write(&lock_path, ci_lock::encode(&lock).unwrap()).unwrap();
+    assert!(host.prepare(&source, &bundle, &binding).is_err());
+    fs::write(&lock_path, original).unwrap();
+    fs::write(bundle.join("extra"), "").unwrap();
+    assert!(host.prepare(&source, &bundle, &binding).is_err());
+}
+
+#[test]
+fn runtime_executes_and_cleans_up_checks() {
+    const CHILD: &str = "CI_OPS_RUNTIME_TEST_CHILD";
+    const HOST_SECRET: &str = "runtime-test-host-secret";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "runtime_executes_and_cleans_up_checks",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("HOME", "/runtime-test-host-home")
+            .env("SSH_AUTH_SOCK", HOST_SECRET)
+            .env("AWS_ACCESS_KEY_ID", HOST_SECRET)
+            .env("GH_TOKEN", HOST_SECRET)
+            .env("GITHUB_TOKEN", HOST_SECRET)
+            .env("TIX_TEST_SECRET", HOST_SECRET)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let fixture = RuntimeFixture::new();
+    let cid = "e".repeat(64);
+    let run = fixture.offer["assignment"]["run"].as_str().unwrap();
+    let name = format!("tix-ci-{}", &run[..32]);
+    let path = fixture.dir.path();
+    fixture.script(&format!(
+        r#"
+case "$1" in
+version) exit 0 ;;
+create)
+    printf '%s\n' "$@" > args
+    /usr/bin/env > runtime-env
+    if test -f attempt.json; then cp attempt.json create-attempt; fi
+    echo {cid} ;;
+start)
+    if test -f attempt.json; then cp attempt.json start-attempt; fi
+    /bin/cat > snapshot.tar
+    if test -f timeout; then exec /bin/sleep 60; fi
+    echo 'stdout SECRET_12345'
+    echo 'stderr SECRET_12345' >&2
+    if test -f fail; then exit 137; fi ;;
+inspect) echo '{{"OOMKilled":false,"Error":"","Running":false}}' ;;
+rm) printf '%s\n' "$@" > rm-args ;;
+*) exit 99 ;;
+esac
+"#
+    ));
+    let runtime = fixture.host();
+    let mut host = MockHost {
+        ctx: runtime.context().clone(),
+        runtime: Some(runtime),
+        shadow: None,
+        fail_run: false,
+        fail_running: false,
+        offer: fixture.offer.clone(),
+        source_dir: path.join("src"),
+        bundle_dir: path.join("bundle"),
+        attempt_path: path.join("attempt.json"),
+        logs: RefCell::default(),
+        finished: false,
+        submitted: Vec::new(),
+        recovered: Vec::new(),
+        fail_submit_once: false,
+        is_cancelled: false,
+        updated_cancelled: false,
+        saw_guest_persisted_during_run: RefCell::default(),
+    };
+    driver::tick(path, &mut host, true).unwrap().unwrap();
+    for (file, expected) in [("create-attempt", name.as_str()), ("start-attempt", &cid)] {
+        let entry: Value = serde_json::from_slice(&fs::read(path.join(file)).unwrap()).unwrap();
+        assert_eq!(
+            entry["guest"],
+            json!([run, fixture.config["source"]["image_id"], expected])
+        );
+    }
+    let args = fs::read_to_string(path.join("args")).unwrap();
+    for flag in [
+        "--network=none",
+        "--read-only",
+        "--pull=never",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--user=1001:1001",
+        "HOME=/home/ci",
+    ] {
+        assert!(args.lines().any(|arg| arg == flag), "{flag}");
+    }
+    assert!(args.contains("/usr/bin/env -i"));
+    assert!(!args.contains("SSH_AUTH_SOCK"));
+    assert!(!args.contains(HOST_SECRET));
+    assert!(!args.contains("/runtime-test-host-home"));
+    let runtime_env = fs::read_to_string(path.join("runtime-env")).unwrap();
+    assert!(
+        runtime_env
+            .lines()
+            .any(|line| line == "HOME=/runtime-test-host-home")
+    );
+    assert!(!runtime_env.contains(HOST_SECRET));
+    for name in runtime_env
+        .lines()
+        .filter_map(|line| line.split_once('=').map(|(key, _)| key))
+    {
+        assert!(
+            [
+                "PATH",
+                "LANG",
+                "TMPDIR",
+                "XDG_RUNTIME_DIR",
+                "DBUS_SESSION_BUS_ADDRESS",
+                "HOME",
+                "PWD",
+                "OLDPWD",
+                "SHLVL",
+                "_"
+            ]
+            .contains(&name),
+            "{name}"
+        );
+    }
+    let tar = std::process::Command::new("/usr/bin/tar")
+        .arg("-xOf")
+        .arg(path.join("snapshot.tar"))
+        .arg("input.txt")
+        .output()
+        .unwrap();
+    assert!(tar.status.success());
+    assert_eq!(tar.stdout, b"approved input\n");
+    for stream in ["stdout", "stderr"] {
+        let logs = host.logs.borrow();
+        let chunk = logs
+            .iter()
+            .filter_map(|log| log["data"].as_str())
+            .map(|data| {
+                let bytes =
+                    base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data)
+                        .unwrap();
+                String::from_utf8(bytes).unwrap()
+            })
+            .find(|data| data.contains(stream))
+            .unwrap();
+        assert!(chunk.contains("[REDACTED]"));
+        assert!(!chunk.contains("SECRET_12345"));
+    }
+    let audit = tixology_ci_ops::migration::shadow_audit::reconcile_observations_bytes(
+        &[fixture.pin.to_string().as_bytes()],
+        &fs::read_to_string(path.join("shadow-events.jsonl"))
+            .unwrap()
+            .lines()
+            .map(str::as_bytes)
+            .collect::<Vec<_>>(),
+        &fs::read_to_string(path.join("shadow-costs.jsonl"))
+            .unwrap()
+            .lines()
+            .map(str::as_bytes)
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    assert_eq!(audit["outcomes"], json!({"success": 1}));
+    let expected_rm = format!("rm\n--force\n--time=0\n--volumes\n{cid}\n");
+    assert_eq!(
+        fs::read_to_string(path.join("rm-args")).unwrap(),
+        expected_rm
+    );
+
+    for (marker, result, exit_code) in [("fail", "failed", 137), ("timeout", "timeout", -1)] {
+        fs::write(path.join(marker), "").unwrap();
+        fs::remove_file(path.join("rm-args")).unwrap();
+        let mut post = |_: &Value| Ok(json!({"next_position": 1}));
+        let mut archive = Archive::new(&fixture.offer["assignment"], vec![], &mut post).unwrap();
+        let start = Instant::now();
+        let outcome = fixture
+            .host()
+            .run_check(
+                &fixture.offer,
+                &fixture.binding(),
+                &mut archive,
+                &mut || false,
+                &mut |_, _, _| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(outcome.result, result);
+        assert_eq!(outcome.exit_code, exit_code);
+        assert_eq!(outcome.signal, None);
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert_eq!(
+            fs::read_to_string(path.join("rm-args")).unwrap(),
+            expected_rm
+        );
+        fs::remove_file(path.join(marker)).unwrap();
+    }
+}
+
+#[test]
+fn runtime_recovery_checks_identity_and_proves_absence() {
+    let fixture = RuntimeFixture::new();
+    let mut host = fixture.host();
+    let run = fixture.offer["assignment"]["run"].as_str().unwrap();
+    let image = fixture.config["source"]["image_id"].as_str().unwrap();
+    let name = format!("tix-ci-{}", &run[..32]);
+    let cid = "e".repeat(64);
+    let path = fixture.dir.path();
+    fixture.script(
+        r#"
+case "$1" in
+container) /bin/cat inspection.json ;;
+ps) /bin/cat containers ;;
+rm) printf '%s\n' "$@" > removed ;;
+*) exit 99 ;;
+esac
+"#,
+    );
+    let rows = json!([{"Name": format!("/{name}"), "Id": cid, "Image": image, "Config": {"Labels": {"tix.ci.run": run}}}]);
+    let inspection = path.join("inspection.json");
+    let removed = path.join("removed");
+    fs::write(&inspection, rows.to_string()).unwrap();
+    for target in [&name, &cid] {
+        host.recover_guest(run, image, target).unwrap();
+        assert_eq!(
+            fs::read_to_string(&removed).unwrap(),
+            format!("rm\n--force\n--time=0\n--volumes\n{cid}\n")
+        );
+        fs::remove_file(&removed).unwrap();
+    }
+    for mismatch_image in [false, true] {
+        let mut invalid = rows.clone();
+        if mismatch_image {
+            invalid[0]["Image"] = json!("f".repeat(64));
+        } else {
+            invalid[0]["Config"]["Labels"]["tix.ci.run"] = json!("f".repeat(64));
+        }
+        fs::write(&inspection, invalid.to_string()).unwrap();
+        assert!(host.recover_guest(run, image, &name).is_err());
+        assert!(!removed.exists());
+    }
+    fs::remove_file(inspection).unwrap();
+    assert!(host.recover_guest(run, image, &name).is_err());
+    fs::write(path.join("containers"), format!("{cid} {name}\n")).unwrap();
+    assert!(host.recover_guest(run, image, &name).is_err());
+    fs::write(path.join("containers"), format!("{cid} {name}-other\n")).unwrap();
+    host.recover_guest(run, image, &name).unwrap();
+    assert!(!removed.exists());
 }

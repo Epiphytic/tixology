@@ -5,7 +5,9 @@
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
-    fs,
+    fs::{self, OpenOptions},
+    io::Read,
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -19,9 +21,9 @@ use crate::{
     ci_lock,
     error::{CiOpsError, CiResult},
     process::{
-        ProcessOptions, append_private_line, atomic_write_private, ensure_private_dir,
-        flock_exclusive_nonblocking, fsync_dir, is_sha256_hex, now_unix_ms, now_unix_ns,
-        now_unix_secs, open_private_read, run_with_deadline,
+        ProcessOptions, ProcessOutput, append_private_line, atomic_write_private,
+        ensure_private_dir, flock_exclusive_nonblocking, fsync_dir, is_sha256_hex, now_unix_ms,
+        now_unix_ns, now_unix_secs, open_private_read, run_with_deadline,
     },
     statement,
 };
@@ -885,6 +887,8 @@ pub struct HostConfig {
     #[serde(default)]
     pub source: Option<Value>,
     #[serde(default)]
+    pub container_runtime: Option<PathBuf>,
+    #[serde(default)]
     pub shadow_timing: Option<ShadowTimingConfig>,
 }
 
@@ -955,6 +959,16 @@ pub fn load_host_config(path: &Path) -> CiResult<HostConfig> {
             ));
         }
     }
+    if cfg
+        .container_runtime
+        .as_ref()
+        .is_some_and(|path| !path.is_absolute())
+    {
+        return Err(CiOpsError::new(
+            "invalid_config",
+            "container runtime path must be absolute",
+        ));
+    }
     if let Some(broker) = &cfg.review_broker {
         if cfg.source.is_some() || !broker.is_absolute() {
             return Err(CiOpsError::new(
@@ -983,6 +997,360 @@ pub fn load_host_config(path: &Path) -> CiResult<HostConfig> {
     Ok(cfg)
 }
 
+const MAX_BUNDLE_FILE_BYTES: usize = 4 * 1024 * 1024;
+const MAX_TAR_BYTES: usize = 64 * 1024 * 1024;
+const MAX_RUNTIME_OUTPUT: usize = 4 * 1024 * 1024;
+const RUNTIME_CONTROL_TIMEOUT: Duration = Duration::from_secs(15);
+
+fn validate_pinned_image(image: &str) -> CiResult<()> {
+    if ci_lock::matches_image_ref(image) || image.strip_prefix("sha256:").is_some_and(is_sha256_hex)
+    {
+        return Ok(());
+    }
+    Err(CiOpsError::new(
+        "invalid_image",
+        "container image must be pinned by SHA-256 digest",
+    ))
+}
+
+fn extract_image_digest(image: &str) -> CiResult<String> {
+    validate_pinned_image(image)?;
+    Ok(image[image.len() - 64..].to_owned())
+}
+
+fn deterministic_container_name(run: &str) -> CiResult<String> {
+    if !is_sha256_hex(run) {
+        return Err(CiOpsError::new("refused", "invalid container run ID"));
+    }
+    Ok(format!("tix-ci-{}", &run[..32]))
+}
+
+struct PreparedPlan {
+    run: String,
+    image: String,
+    platform: String,
+    cwd: String,
+    timeout: u64,
+    argv: Vec<String>,
+    cpus: u64,
+    memory_mib: u64,
+    pids: u64,
+    env: BTreeMap<String, String>,
+}
+
+fn read_regular_file(path: &Path, limit: usize) -> CiResult<Vec<u8>> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.len() > limit as u64 {
+        return Err(CiOpsError::new(
+            "refused",
+            "expected a bounded regular file",
+        ));
+    }
+    let mut data = Vec::new();
+    file.take((limit + 1) as u64).read_to_end(&mut data)?;
+    if data.len() > limit {
+        return Err(CiOpsError::new(
+            "refused",
+            "file exceeds snapshot size limit",
+        ));
+    }
+    Ok(data)
+}
+
+fn append_ustar_file(tar: &mut Vec<u8>, name: &str, data: &[u8], executable: bool) -> CiResult<()> {
+    let mut header = [0u8; 512];
+    let (prefix, basename) = if name.len() <= 100 {
+        ("", name)
+    } else {
+        name.rmatch_indices('/')
+            .find(|&(index, _)| index <= 155 && name.len() - index - 1 <= 100)
+            .map(|(index, _)| (&name[..index], &name[index + 1..]))
+            .ok_or_else(|| CiOpsError::new("refused", "declared path does not fit ustar header"))?
+    };
+    header[..basename.len()].copy_from_slice(basename.as_bytes());
+    header[345..345 + prefix.len()].copy_from_slice(prefix.as_bytes());
+    let mode = if executable {
+        b"0000755\0"
+    } else {
+        b"0000644\0"
+    };
+    header[100..108].copy_from_slice(mode);
+    header[108..116].copy_from_slice(b"0000000\0");
+    header[116..124].copy_from_slice(b"0000000\0");
+    header[124..136].copy_from_slice(format!("{:011o}\0", data.len()).as_bytes());
+    header[136..148].copy_from_slice(b"00000000000\0");
+    header[148..156].fill(b' ');
+    header[156] = b'0';
+    header[257..263].copy_from_slice(b"ustar\0");
+    header[263..265].copy_from_slice(b"00");
+    let checksum: u32 = header.iter().map(|&byte| u32::from(byte)).sum();
+    header[148..156].copy_from_slice(format!("{checksum:06o}\0 ").as_bytes());
+    tar.extend_from_slice(&header);
+    tar.extend_from_slice(data);
+    tar.resize(tar.len().next_multiple_of(512), 0);
+    Ok(())
+}
+
+fn prepare_bundle_plan(
+    source: &Path,
+    bundle: &Path,
+    binding: &Value,
+) -> CiResult<(PreparedPlan, Vec<u8>)> {
+    let refuse = |message| CiOpsError::new("refused", message);
+    if !source.symlink_metadata()?.is_dir() || !bundle.symlink_metadata()?.is_dir() {
+        return Err(refuse("source and bundle must be real directories"));
+    }
+    let bytes = read_regular_file(&bundle.join("source.json"), MAX_BUNDLE_FILE_BYTES)?;
+    let spec = ci_lock::parse(
+        std::str::from_utf8(&bytes).map_err(|_| refuse("source.json is not UTF-8"))?,
+    )?;
+    let (files, actual_digest) = ci_lock::render_container(source, &spec)?;
+    if binding["approval"].as_str() != Some(actual_digest.as_str()) {
+        return Err(refuse("bundle approval digest does not match"));
+    }
+    let entries = fs::read_dir(bundle)?
+        .map(|entry| {
+            let name = entry?.file_name();
+            name.into_string()
+                .map_err(|_| refuse("invalid bundle file name"))
+        })
+        .collect::<CiResult<std::collections::BTreeSet<_>>>()?;
+    if !entries.iter().eq(files.keys()) {
+        return Err(refuse("bundle file set does not match rendered profile"));
+    }
+    for (name, expected) in &files {
+        if read_regular_file(&bundle.join(name), MAX_BUNDLE_FILE_BYTES)? != *expected {
+            return Err(refuse("bundle contents do not match rendered profile"));
+        }
+    }
+    let lock: Value = serde_json::from_slice(&files["ci.lock.json"])?;
+    let plan = &lock["plan"];
+    let policy = &lock["policy"];
+    let image = plan["image"].as_str().unwrap();
+    let binding_image = binding["image"].as_str().unwrap_or_default();
+    validate_pinned_image(binding_image)?;
+    if (!binding["execution_sha256"].is_null()
+        && lock["plan_sha256"] != binding["execution_sha256"])
+        || lock["policy_sha256"] != binding["policy_sha256"]
+        || plan["platform"] != binding["platform"]
+        || binding
+            .get("tools")
+            .is_some_and(|tools| *tools != plan["tools"])
+        || !ci_lock::matches_image_ref(image)
+        || (image != binding_image
+            && image.split_once('@').map(|(_, digest)| digest) != Some(binding_image))
+        || policy["network"] != "none"
+    {
+        return Err(refuse("container plan or policy does not match binding"));
+    }
+
+    // The renderer validates the shapes and uniqueness of the plan's checks.
+    let check = plan["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|check| check["check_id"] == binding["check"])
+        .ok_or_else(|| refuse("container plan is missing the bound check"))?;
+    let request = &binding["request_check"];
+    if request["kind"] != "command"
+        || ["check_id", "version", "argv"]
+            .iter()
+            .any(|key| request.get(key).is_some_and(|value| *value != check[key]))
+    {
+        return Err(refuse("request check does not match container plan"));
+    }
+    let timeout = check["timeout"]
+        .as_i64()
+        .filter(|timeout| (1..=3600).contains(timeout))
+        .ok_or_else(|| refuse("invalid container check timeout"))?;
+    if binding["remaining"]
+        .as_i64()
+        .is_some_and(|remaining| timeout + 10 > remaining)
+    {
+        return Err(refuse("check timeout exceeds remaining assignment time"));
+    }
+    let declared: BTreeMap<_, _> = ["inputs", "fixtures"]
+        .into_iter()
+        .flat_map(|key| plan[key].as_object().unwrap().iter())
+        .collect();
+    let cwd = check["cwd"].as_str().unwrap();
+    if cwd != "."
+        && !declared
+            .keys()
+            .any(|name| Path::new(name).starts_with(cwd) && name.as_str() != cwd)
+    {
+        return Err(refuse("check working directory has no declared files"));
+    }
+    let run = binding["run"]
+        .as_str()
+        .filter(|run| is_sha256_hex(run))
+        .ok_or_else(|| refuse("invalid container run ID"))?;
+
+    let mut tar = Vec::new();
+    for (name, meta) in declared {
+        // Reserve a header and the final two zero blocks within the total limit.
+        let limit = MAX_TAR_BYTES
+            .checked_sub(tar.len() + 1536)
+            .ok_or_else(|| refuse("snapshot exceeds tar size limit"))?;
+        let path = ci_lock::relative_no_symlink(source, name)?;
+        let data = read_regular_file(&path, limit)?;
+        if meta["sha256"].as_str() != Some(ci_lock::digest_bytes(&data).as_str()) {
+            return Err(refuse("declared file changed during snapshot"));
+        }
+        append_ustar_file(&mut tar, name, &data, meta["executable"] == true)?;
+    }
+    tar.resize(tar.len() + 1024, 0);
+    Ok((
+        PreparedPlan {
+            run: run.into(),
+            image: image.into(),
+            platform: plan["platform"].as_str().unwrap().into(),
+            cwd: cwd.into(),
+            timeout: timeout as u64,
+            argv: serde_json::from_value(check["argv"].clone())?,
+            cpus: policy["cpus"].as_u64().unwrap(),
+            memory_mib: policy["memory_mib"].as_u64().unwrap(),
+            pids: policy["pids"].as_u64().unwrap(),
+            env: serde_json::from_value(policy["env"].clone())?,
+        },
+        tar,
+    ))
+}
+
+fn runtime_env() -> BTreeMap<String, String> {
+    [
+        "PATH",
+        "LANG",
+        "TMPDIR",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "HOME",
+    ]
+    .into_iter()
+    .filter_map(|key| std::env::var(key).ok().map(|value| (key.into(), value)))
+    .collect()
+}
+
+fn call_runtime_with(
+    runtime: &Path,
+    args: &[String],
+    stdin: Option<&[u8]>,
+    timeout: Duration,
+    max_output_bytes: usize,
+    cancelled: Option<&mut dyn FnMut() -> bool>,
+) -> CiResult<ProcessOutput> {
+    let program = runtime.to_str().ok_or_else(|| {
+        CiOpsError::new("preflight_failed", "container runtime path must be UTF-8")
+    })?;
+    run_with_deadline(
+        program,
+        args,
+        &ProcessOptions {
+            clear_env: true,
+            env: Some(&runtime_env()),
+            stdin,
+            timeout,
+            cancel_grace: Duration::from_secs(1),
+            max_output_bytes,
+            ..Default::default()
+        },
+        cancelled,
+    )
+}
+
+fn runtime_control(runtime: &Path, args: &[&str]) -> CiResult<ProcessOutput> {
+    call_runtime_with(
+        runtime,
+        &args.iter().map(|arg| (*arg).into()).collect::<Vec<_>>(),
+        None,
+        RUNTIME_CONTROL_TIMEOUT,
+        MAX_RUNTIME_OUTPUT,
+        None,
+    )
+}
+
+fn runtime_succeeded(output: &ProcessOutput) -> bool {
+    output.status == 0 && !output.timed_out && !output.cancelled && !output.truncated
+}
+
+fn remove_guest(runtime: &Path, cid: &str) -> CiResult<()> {
+    if runtime_succeeded(&runtime_control(
+        runtime,
+        &["rm", "--force", "--time=0", "--volumes", cid],
+    )?) {
+        Ok(())
+    } else {
+        Err(CiOpsError::new(
+            "infrastructure_error",
+            "container cleanup failed",
+        ))
+    }
+}
+
+fn recover_guest_with(runtime: &Path, run: &str, image: &str, cid: &str) -> CiResult<()> {
+    let expected_digest = extract_image_digest(image)?;
+    let named = deterministic_container_name(run)? == cid;
+    if !named && !is_sha256_hex(cid) {
+        return Err(CiOpsError::new(
+            "refused",
+            "invalid recovery container identifier",
+        ));
+    }
+    let inspection = runtime_control(runtime, &["container", "inspect", cid]).ok();
+    let Some(output) = inspection.filter(runtime_succeeded) else {
+        let list = runtime_control(
+            runtime,
+            &["ps", "-a", "--no-trunc", "--format", "{{.ID}} {{.Names}}"],
+        )?;
+        if !runtime_succeeded(&list)
+            || std::str::from_utf8(&list.stdout)
+                .map_err(|_| CiOpsError::new("infrastructure_error", "invalid container list"))?
+                .split_whitespace()
+                .any(|token| token == cid)
+        {
+            return Err(CiOpsError::new(
+                "infrastructure_error",
+                "cannot confirm container absence",
+            ));
+        }
+        return Ok(());
+    };
+    let rows: Vec<Value> = serde_json::from_slice(&output.stdout)?;
+    let [row] = rows.as_slice() else {
+        return Err(CiOpsError::new(
+            "refused",
+            "expected exactly one inspected container",
+        ));
+    };
+    let resolved_id = row["Id"].as_str().unwrap_or_default();
+    let inspected_image = row["Image"].as_str().unwrap_or_default();
+    let identity_matches = if named {
+        row["Name"]
+            .as_str()
+            .is_some_and(|name| name.trim_start_matches('/') == cid)
+    } else {
+        resolved_id == cid
+    };
+    if !identity_matches
+        || !is_sha256_hex(resolved_id)
+        || inspected_image
+            .strip_prefix("sha256:")
+            .unwrap_or(inspected_image)
+            != expected_digest
+        || row["Config"]["Labels"]["tix.ci.run"].as_str() != Some(run)
+    {
+        return Err(CiOpsError::new(
+            "refused",
+            "inspected container does not match recorded guest",
+        ));
+    }
+    remove_guest(runtime, resolved_id)
+}
+
 pub struct SubprocessDriverHost {
     config: HostConfig,
     context: HostContext,
@@ -1006,6 +1374,85 @@ impl SubprocessDriverHost {
             signed: None,
             start_secs: 0,
         }
+    }
+
+    fn resolve_runtime(&self) -> CiResult<PathBuf> {
+        let executable = |path: &Path| {
+            path.is_absolute()
+                && fs::metadata(path)
+                    .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        };
+        if let Some(path) = &self.config.container_runtime {
+            return executable(path).then(|| path.clone()).ok_or_else(|| {
+                CiOpsError::new(
+                    "preflight_failed",
+                    "configured container runtime is not an absolute executable file",
+                )
+            });
+        }
+        let search_path = std::env::var_os("PATH")
+            .unwrap_or_else(|| "/usr/bin:/usr/local/bin:/opt/homebrew/bin".into());
+        for name in ["podman", "docker"] {
+            if let Some(path) = std::env::split_paths(&search_path)
+                .map(|dir| dir.join(name))
+                .find(|path| executable(path))
+            {
+                return Ok(path);
+            }
+        }
+        Err(CiOpsError::new(
+            "preflight_failed",
+            "no executable container runtime found",
+        ))
+    }
+
+    fn call_runtime(
+        &self,
+        args: &[String],
+        stdin: Option<&[u8]>,
+        timeout: Duration,
+        max_output_bytes: usize,
+        cancelled: Option<&mut dyn FnMut() -> bool>,
+    ) -> CiResult<ProcessOutput> {
+        call_runtime_with(
+            &self.resolve_runtime()?,
+            args,
+            stdin,
+            timeout,
+            max_output_bytes,
+            cancelled,
+        )
+    }
+
+    fn command_source(&self) -> CiResult<(&Path, &Path, &str)> {
+        if self.config.review_broker.is_some() {
+            return Err(CiOpsError::new(
+                "unsupported",
+                "review execution is not implemented in SubprocessDriverHost",
+            ));
+        }
+        let source = self.config.source.as_ref().ok_or_else(|| {
+            CiOpsError::new("preflight_failed", "source configuration is required")
+        })?;
+        let path = |key| {
+            source[key]
+                .as_str()
+                .map(Path::new)
+                .filter(|path| path.is_absolute() && path.is_dir())
+                .ok_or_else(|| {
+                    CiOpsError::new(
+                        "preflight_failed",
+                        "source and bundle must be absolute existing directories",
+                    )
+                })
+        };
+        let (root, bundle) = (path("path")?, path("bundle")?);
+        if let Some(image) = source.get("image") {
+            validate_pinned_image(image.as_str().unwrap_or_default())?;
+        }
+        let image_id = source["image_id"].as_str().unwrap_or_default();
+        validate_pinned_image(image_id)?;
+        Ok((root, bundle, image_id))
     }
 
     fn call_json(&self, program: &Path, args: &[String], body: Option<&Value>) -> CiResult<Value> {
@@ -1128,10 +1575,28 @@ impl DriverHost for SubprocessDriverHost {
     }
 
     fn preflight(&self) -> CiResult<()> {
-        Err(CiOpsError::new(
-            "unsupported",
-            "container/review execution is not implemented in SubprocessDriverHost; refusing to poll or sign unexecuted receipts",
-        ))
+        self.command_source()?;
+        let output = self
+            .call_runtime(
+                &["version".into()],
+                None,
+                Duration::from_secs(10),
+                MAX_RUNTIME_OUTPUT,
+                None,
+            )
+            .map_err(|_| {
+                CiOpsError::new(
+                    "preflight_failed",
+                    "cannot run container runtime version check",
+                )
+            })?;
+        if !runtime_succeeded(&output) {
+            return Err(CiOpsError::new(
+                "preflight_failed",
+                "container runtime version check failed",
+            ));
+        }
+        Ok(())
     }
 
     fn ready(&mut self) -> CiResult<Value> {
@@ -1215,17 +1680,9 @@ impl DriverHost for SubprocessDriverHost {
         Ok((source_path, bundle_path, image_id, tools))
     }
 
-    fn prepare(&mut self, source: &Path, bundle: &Path, _binding: &Value) -> CiResult<()> {
-        if !source.is_dir() || !bundle.is_dir() {
-            return Err(CiOpsError::new(
-                "refused",
-                "source or bundle directory does not exist",
-            ));
-        }
-        Err(CiOpsError::new(
-            "unsupported",
-            "container bundle preparation (runner.prepare) is not implemented in SubprocessDriverHost",
-        ))
+    fn prepare(&mut self, source: &Path, bundle: &Path, binding: &Value) -> CiResult<()> {
+        prepare_bundle_plan(source, bundle, binding)?;
+        Ok(())
     }
 
     fn sign_assignment(&mut self, offer: &Value) -> CiResult<Value> {
@@ -1414,24 +1871,180 @@ impl DriverHost for SubprocessDriverHost {
         self.request("POST", "/ci/receipts", Some(receipt))
     }
 
-    fn recover_guest(&mut self, _run: &str, _image: &str, _cid: &str) -> CiResult<()> {
-        Err(CiOpsError::new(
-            "unsupported",
-            "container recovery (runner.recover) is not implemented; refusing to discard unverified guest record",
-        ))
+    fn recover_guest(&mut self, run: &str, image: &str, cid: &str) -> CiResult<()> {
+        recover_guest_with(&self.resolve_runtime()?, run, image, cid)
     }
 
     fn run_check(
         &self,
-        _offer: &Value,
-        _binding: &Value,
-        _archive: &mut Archive<'_>,
-        _cancelled: &mut dyn FnMut() -> bool,
-        _record_guest: &mut dyn FnMut(&str, &str, &str) -> CiResult<()>,
+        offer: &Value,
+        binding: &Value,
+        archive: &mut Archive<'_>,
+        cancelled: &mut dyn FnMut() -> bool,
+        record_guest: &mut dyn FnMut(&str, &str, &str) -> CiResult<()>,
     ) -> CiResult<RunOutcome> {
-        Err(CiOpsError::new(
-            "unsupported",
-            "container/review execution is not implemented in SubprocessDriverHost; refusing to sign unexecuted check receipt",
-        ))
+        let (source, bundle, image) = self.command_source()?;
+        let offered_image = offer["assignment"]["binding"]["image"]
+            .as_str()
+            .unwrap_or_default();
+        let offered_digest = extract_image_digest(offered_image)?;
+        let (plan, tar_bytes) = prepare_bundle_plan(source, bundle, binding)?;
+        let digest = extract_image_digest(image)?;
+        if digest != extract_image_digest(&plan.image)? || digest != offered_digest {
+            return Err(CiOpsError::new(
+                "invalid_image",
+                "source image does not match the bound plan",
+            ));
+        }
+
+        let mut outcome = RunOutcome {
+            container: "unstarted".into(),
+            exit_code: -1,
+            signal: None,
+            result: "cancelled".into(),
+            summary: None,
+            review: None,
+        };
+        if cancelled() {
+            return Ok(outcome);
+        }
+
+        let runtime = self.resolve_runtime()?;
+        let name = deterministic_container_name(&plan.run)?;
+        record_guest(&plan.run, image, &name)?;
+        let args = container_create_args(&plan, &name, image);
+        let created = call_runtime_with(
+            &runtime,
+            &args,
+            None,
+            Duration::from_secs(30),
+            MAX_RUNTIME_OUTPUT,
+            None,
+        )
+        .and_then(|output| {
+            if runtime_succeeded(&output)
+                && let Ok(cid) = std::str::from_utf8(&output.stdout)
+                && is_sha256_hex(cid.trim())
+            {
+                return Ok(cid.trim().to_owned());
+            }
+            Err(CiOpsError::new(
+                "infrastructure_error",
+                "container creation did not return a valid ID",
+            ))
+        });
+        let cid = match created {
+            Ok(cid) => cid,
+            Err(err) => {
+                let _ = recover_guest_with(&runtime, &plan.run, image, &name);
+                return Err(err);
+            }
+        };
+        outcome.container.clone_from(&cid);
+        let execution = (|| {
+            record_guest(&plan.run, image, &cid)?;
+            if cancelled() {
+                return Ok(outcome);
+            }
+            let args = [
+                "start".into(),
+                "--attach".into(),
+                "--interactive".into(),
+                cid.clone(),
+            ];
+            let output = call_runtime_with(
+                &runtime,
+                &args,
+                Some(&tar_bytes),
+                Duration::from_secs(plan.timeout),
+                MAX_RUNTIME_OUTPUT,
+                Some(cancelled),
+            )?;
+            for (stream, bytes) in [("stdout", &output.stdout), ("stderr", &output.stderr)] {
+                if !bytes.is_empty() {
+                    archive.emit(stream, bytes)?;
+                }
+            }
+            if output.timed_out {
+                outcome.result = "timeout".into();
+            } else if output.cancelled {
+                outcome.signal = Some("SIGTERM".into());
+            } else {
+                classify_container_exit(&runtime, &cid, output.status, &mut outcome);
+            }
+            Ok(outcome)
+        })();
+        remove_guest(&runtime, &cid)?;
+        execution
+    }
+}
+
+fn container_create_args(plan: &PreparedPlan, name: &str, image: &str) -> Vec<String> {
+    let mut args = vec![
+        "create".into(),
+        format!("--name={name}"),
+        "-i".into(),
+        "--init".into(),
+        "--network=none".into(),
+        "--read-only".into(),
+        "--pull=never".into(),
+        "--cap-drop=ALL".into(),
+        "--security-opt=no-new-privileges".into(),
+        "--user=1001:1001".into(),
+        "--workdir=/workspace".into(),
+        "--tmpfs=/workspace:rw,exec,nosuid,nodev,size=2048m,mode=1777".into(),
+        "--hostname=tix-ci".into(),
+        format!("--platform={}", plan.platform),
+        "--entrypoint=/bin/sh".into(),
+        format!("--label=tix.ci.run={}", plan.run),
+        format!("--cpus={}", plan.cpus),
+        format!("--memory={}m", plan.memory_mib),
+        format!("--pids-limit={}", plan.pids),
+        image.into(),
+        "-ec".into(),
+        r#"umask 022; tar -xf -; cd -- "$1"; shift; exec /usr/bin/env -i "$@""#.into(),
+        "ci".into(),
+        format!("/workspace/{}", plan.cwd),
+    ];
+    let mut env = plan.env.clone();
+    env.extend(
+        [
+            ("PATH", "/opt/cargo/bin:/usr/local/bin:/usr/bin:/bin"),
+            ("HOME", "/home/ci"),
+            ("CARGO_HOME", "/opt/ci-cargo"),
+            ("RUSTUP_HOME", "/opt/rustup"),
+            ("CARGO_NET_OFFLINE", "true"),
+            ("CARGO_BUILD_JOBS", "1"),
+            ("CARGO_INCREMENTAL", "0"),
+        ]
+        .map(|(key, value)| (key.into(), value.into())),
+    );
+    args.extend(env.into_iter().map(|(key, value)| format!("{key}={value}")));
+    args.extend(plan.argv.iter().cloned());
+    args
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ContainerState {
+    #[serde(rename = "OOMKilled")]
+    oom_killed: bool,
+    error: String,
+    running: bool,
+}
+
+fn classify_container_exit(runtime: &Path, cid: &str, status: i32, outcome: &mut RunOutcome) {
+    let state = runtime_control(runtime, &["inspect", "--format", "{{json .State}}", cid])
+        .ok()
+        .filter(runtime_succeeded)
+        .and_then(|output| serde_json::from_slice::<ContainerState>(&output.stdout).ok());
+    let unhealthy = state
+        .as_ref()
+        .is_some_and(|state| state.oom_killed || !state.error.is_empty() || state.running);
+    if unhealthy || !(0..=255).contains(&status) || (status == 0 && state.is_none()) {
+        outcome.result = "infrastructure_error".into();
+    } else {
+        outcome.exit_code = status;
+        outcome.result = if status == 0 { "passed" } else { "failed" }.into();
     }
 }

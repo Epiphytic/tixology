@@ -2,6 +2,8 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
+    fs,
+    path::Path,
     sync::Mutex,
 };
 
@@ -18,7 +20,8 @@ use crate::{
     error::{CiOpsError, CiResult},
     event,
     process::{
-        is_safe_repo_name, is_sha1_hex, now_unix_secs, sha256_hex, verify_webhook_signature,
+        FileLock, atomic_write_private, flock_exclusive_nonblocking, is_safe_repo_name,
+        is_sha1_hex, now_unix_secs, open_private_read, sha256_hex, verify_webhook_signature,
     },
 };
 
@@ -124,6 +127,48 @@ impl PolledPullState {
     }
 }
 
+const MAX_POLL_STATE_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PersistedPollState {
+    version: u32,
+    repository: String,
+    repository_id: i64,
+    base_branch: String,
+    next_sequence: u64,
+    checkpoint: Option<String>,
+    entries: Vec<PersistedPollEntry>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PersistedPollEntry {
+    pr_number: i64,
+    delivery_id: String,
+}
+
+fn lock_poll_state(path: &Path) -> CiResult<FileLock> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(CiOpsError::new("insecure_path", "invalid poll state path"));
+    };
+    if !path.is_absolute() || !fs::symlink_metadata(parent)?.is_dir() {
+        return Err(CiOpsError::new(
+            "insecure_path",
+            "poll state requires an absolute path with a real parent directory",
+        ));
+    }
+    let mut lock_name = name.to_os_string();
+    lock_name.push(".lock");
+    flock_exclusive_nonblocking(&parent.join(lock_name))
+}
+
+fn valid_delivery_id(id: &str, repository_id: i64, pr_number: i64) -> bool {
+    id.strip_prefix(&format!("poll:{repository_id}:{pr_number}:open:"))
+        .and_then(|shas| shas.split_once(':'))
+        .is_some_and(|(head, base)| is_sha1_hex(head) && is_sha1_hex(base))
+}
+
 pub struct GithubPrPoller {
     config: PollConfig,
     seen: BTreeMap<i64, String>,
@@ -148,6 +193,98 @@ impl GithubPrPoller {
 
     pub fn checkpoint(&self) -> Option<String> {
         self.checkpoint.clone()
+    }
+
+    fn read_candidate(&self, path: &Path) -> CiResult<(Self, u64)> {
+        let mut candidate = Self::new(self.config.clone())?;
+        let bytes = match open_private_read(path, MAX_POLL_STATE_BYTES) {
+            Ok(bytes) => bytes,
+            Err(err) if err.code == "not_found" => return Ok((candidate, 1)),
+            Err(err) => return Err(err),
+        };
+        let state: PersistedPollState = serde_json::from_slice(&bytes)?;
+        let invalid = || CiOpsError::new("invalid_input", "invalid GitHub poll state");
+        if state.version != 1
+            || state.repository != self.config.repository
+            || state.repository_id != self.config.repository_id
+            || state.base_branch != self.config.base_branch
+            || state.next_sequence == 0
+            || state.entries.len() > MAX_SEEN_DELIVERIES
+        {
+            return Err(invalid());
+        }
+        for entry in state.entries {
+            if entry.pr_number <= 0
+                || !valid_delivery_id(&entry.delivery_id, state.repository_id, entry.pr_number)
+                || candidate
+                    .seen
+                    .insert(entry.pr_number, entry.delivery_id)
+                    .is_some()
+            {
+                return Err(invalid());
+            }
+            candidate.fifo.push_back(entry.pr_number);
+        }
+        match &state.checkpoint {
+            Some(checkpoint) if candidate.seen.values().any(|id| id == checkpoint) => {}
+            None if candidate.seen.is_empty() => {}
+            _ => return Err(invalid()),
+        }
+        candidate.checkpoint = state.checkpoint;
+        Ok((candidate, state.next_sequence))
+    }
+
+    pub fn load_state(&mut self, state_path: &Path) -> CiResult<u64> {
+        let _lock = lock_poll_state(state_path)?;
+        let (candidate, sequence) = self.read_candidate(state_path)?;
+        *self = candidate;
+        Ok(sequence)
+    }
+
+    pub fn poll_open_pulls_locked(
+        &mut self,
+        state_path: &Path,
+        github: &mut dyn event::GithubApi,
+        revision: u64,
+        next_sequence: &mut u64,
+    ) -> CiResult<Vec<BridgeEnvelope>> {
+        if revision == 0 {
+            return Err(CiOpsError::new(
+                "invalid_input",
+                "poll revision must be positive",
+            ));
+        }
+        let _lock = lock_poll_state(state_path)?;
+        let (mut candidate, loaded_sequence) = self.read_candidate(state_path)?;
+        let mut sequence = loaded_sequence.max(*next_sequence);
+        let envelopes = candidate.poll_open_pulls(github, revision, &mut sequence)?;
+        let state = PersistedPollState {
+            version: 1,
+            repository: candidate.config.repository.clone(),
+            repository_id: candidate.config.repository_id,
+            base_branch: candidate.config.base_branch.clone(),
+            next_sequence: sequence,
+            checkpoint: candidate.checkpoint(),
+            entries: candidate
+                .fifo
+                .iter()
+                .map(|&pr_number| PersistedPollEntry {
+                    pr_number,
+                    delivery_id: candidate.seen[&pr_number].clone(),
+                })
+                .collect(),
+        };
+        let bytes = serde_json::to_vec(&state)?;
+        if bytes.len() > MAX_POLL_STATE_BYTES {
+            return Err(CiOpsError::new(
+                "invalid_input",
+                "GitHub poll state exceeds maximum size",
+            ));
+        }
+        atomic_write_private(state_path, &bytes)?;
+        *self = candidate;
+        *next_sequence = sequence;
+        Ok(envelopes)
     }
 
     fn collect(
