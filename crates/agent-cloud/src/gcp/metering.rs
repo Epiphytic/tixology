@@ -119,6 +119,10 @@ impl MeterEvaluation {
     }
 }
 
+pub fn is_valid_currency_code(code: &str) -> bool {
+    code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase())
+}
+
 pub fn evaluate_bq_export_json(
     raw: &str,
     opts: &MeterCheckOptions,
@@ -136,7 +140,7 @@ pub fn evaluate_bq_export_json(
         status: MeterStatus::NoData,
         project_id: opts.expected_project.clone(),
         billing_account_id: None,
-        currency: "USD".into(),
+        currency: opts.expected_currency.clone(),
         row_count: rows.len(),
         managed_row_count: 0,
         gross_cost_micros: 0,
@@ -163,7 +167,7 @@ pub fn evaluate_bq_export_json(
     }
     if !super::http::project_id(&opts.expected_project)
         || opts.expected_project.contains("placeholder")
-        || opts.expected_currency != "USD"
+        || !is_valid_currency_code(&opts.expected_currency)
     {
         return Ok(evaluation.finish(
             MeterStatus::Mismatch,
@@ -205,7 +209,7 @@ pub fn evaluate_bq_export_json(
         {
             return Ok(evaluation.finish(MeterStatus::Mismatch, Some("billing account mismatch")));
         }
-        if row["currency"] != "USD" {
+        if row["currency"].as_str() != Some(opts.expected_currency.as_str()) {
             return Ok(evaluation.finish(MeterStatus::Mismatch, Some("billing currency mismatch")));
         }
         evaluation.billing_account_id = Some(account.into());

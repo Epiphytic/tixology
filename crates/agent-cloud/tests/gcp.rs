@@ -676,3 +676,58 @@ fn atomic_delete_and_scheduled_cleanup_require_matching_evidence() {
             .is_none()
     );
 }
+
+#[test]
+fn billing_currency_accepts_iso_codes_and_rejects_mismatch_or_invalid() {
+    use tixology_agent_cloud::gcp::metering::{
+        MeterCheckOptions, MeterStatus, evaluate_bq_export_json,
+    };
+
+    let mut options = MeterCheckOptions {
+        expected_project: "prj-np-devex-backstage-z3brs".into(),
+        expected_currency: "CAD".into(),
+        spend_cap_micros: 1000,
+        now_ms: 1_800_000_000_000,
+        ..Default::default()
+    };
+    let cad = json!({
+        "project": {"id": options.expected_project},
+        "billing_account_id": "billing",
+        "currency": "CAD",
+        "export_time": "1799999999",
+        "cost": "0.0006",
+        "credits": [{"amount": "-0.0001"}],
+        "labels": [{"key": "tix-managed", "value": "true"}],
+    });
+    let result = evaluate_bq_export_json(&json!([cad]).to_string(), &options).unwrap();
+    assert!(result.ok, "{result:?}");
+    assert_eq!(result.status, MeterStatus::Ok);
+    assert_eq!(result.currency, "CAD");
+    assert_eq!(result.gross_cost_micros, 600);
+    assert_eq!(result.net_cost_micros, 500);
+    assert_eq!(result.managed_gross_micros, 600);
+
+    let mut usd = cad.clone();
+    usd["currency"] = json!("USD");
+    for rows in [json!([cad, usd]), json!([usd])] {
+        let result = evaluate_bq_export_json(&rows.to_string(), &options).unwrap();
+        assert!(!result.ok, "{rows}");
+        assert_eq!(result.status, MeterStatus::Mismatch, "{rows}");
+        assert_eq!(result.currency, "CAD", "{rows}");
+        assert!(
+            result.errors.contains(&"billing currency mismatch"),
+            "{result:?}"
+        );
+    }
+
+    for currency in ["cad", "US", "US1", "", "USDD"] {
+        options.expected_currency = currency.into();
+        let result = evaluate_bq_export_json(&json!([cad]).to_string(), &options).unwrap();
+        assert!(!result.ok, "{currency:?}");
+        assert_eq!(result.status, MeterStatus::Mismatch, "{currency:?}");
+        assert!(
+            result.errors.contains(&"invalid dev project or currency"),
+            "{result:?}"
+        );
+    }
+}

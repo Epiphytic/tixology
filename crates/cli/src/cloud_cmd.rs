@@ -21,7 +21,9 @@ use tixology_agent_cloud::gcp::{
         evaluate_inventory_snapshot_json_for_project, probe_full_inventory, probe_inventory,
     },
     instance_name,
-    metering::{MeterCheckOptions, evaluate_bq_export_json, validate_bq_table_id},
+    metering::{
+        MeterCheckOptions, evaluate_bq_export_json, is_valid_currency_code, validate_bq_table_id,
+    },
     parse_utc_timestamp_ms, request_id,
 };
 use tixology_agent_cloud::{
@@ -147,6 +149,8 @@ pub(crate) struct CanaryRunArgs {
     verify_post_expiry: bool,
     #[arg(long, conflicts_with = "billing_export_table")]
     bq_table: Option<String>,
+    #[arg(long, default_value = "USD")]
+    currency: String,
     #[command(flatten)]
     window: BillingWindow,
 }
@@ -407,6 +411,16 @@ impl InventoryArgs {
     }
 }
 
+fn validate_billing_currency(currency: &str) -> Result<(), CloudError> {
+    if !is_valid_currency_code(currency) {
+        return Err(CloudError::new(
+            "invalid_billing_currency",
+            "billing currency must be a 3-letter uppercase ISO-4217 code",
+        ));
+    }
+    Ok(())
+}
+
 impl MeterArgs {
     fn run(&self) -> Result<(Value, bool), CloudError> {
         let target = self.config.load(None)?;
@@ -428,12 +442,7 @@ impl MeterArgs {
                 "a positive spending cap is required",
             ));
         }
-        if self.currency != "USD" {
-            return Err(CloudError::new(
-                "invalid_billing_currency",
-                "only USD billing checks are supported",
-            ));
-        }
+        validate_billing_currency(&self.currency)?;
         let now_ms = self.now_ms.map_or_else(wall_clock_ms, Ok)?;
         let (raw, queried) = match (&self.input, &self.bq_table) {
             (Some(path), _) => {
@@ -656,6 +665,11 @@ impl PostExpiryTiming {
     };
 }
 
+struct ExpiryBilling<'a> {
+    since_utc: &'a str,
+    currency: &'a str,
+}
+
 struct CanaryIntent {
     request: Create,
     instance_name: String,
@@ -872,6 +886,7 @@ impl CanaryRunArgs {
         timing: PostExpiryTiming,
         wait: impl FnOnce(u64) -> Result<u64, CloudError>,
     ) -> Result<(Value, bool), CloudError> {
+        validate_billing_currency(&self.currency)?;
         if !self.execute && self.confirm.is_some() {
             return Err(CloudError::new(
                 "confirm_requires_execute",
@@ -933,6 +948,7 @@ impl CanaryRunArgs {
         if !self.execute {
             let mut report = plan_json(&plan)?;
             report["dry_run"] = json!(true);
+            report["currency"] = json!(self.currency);
             return Ok((report, true));
         }
         if self
@@ -1063,7 +1079,10 @@ impl CanaryRunArgs {
                 expected,
                 timing,
                 wait(expiry),
-                since_utc.as_deref(),
+                since_utc.as_deref().map(|since_utc| ExpiryBilling {
+                    since_utc,
+                    currency: &self.currency,
+                }),
             );
             post["instance_id_resolved"] = json!(instance_id.is_some());
             post["expected_absent_ids_used"] = json!(expected);
@@ -1088,7 +1107,7 @@ impl CanaryRunArgs {
         expected_absent_ids: &[String],
         timing: PostExpiryTiming,
         now: Result<u64, CloudError>,
-        since_utc: Option<&str>,
+        billing: Option<ExpiryBilling<'_>>,
     ) -> (Value, bool) {
         let now = match now {
             Ok(now) => now,
@@ -1129,18 +1148,18 @@ impl CanaryRunArgs {
             }
         };
         let approved = &plan.validated;
-        let (meter, billed) = match approved.billing_export_table.as_deref().zip(since_utc) {
-            Some((table, since_utc)) => match backend.meter_check(
+        let (meter, billed) = match approved.billing_export_table.as_deref().zip(billing) {
+            Some((table, billing)) => match backend.meter_check(
                 table,
                 &MeterCheckOptions {
                     expected_project: target.project_id.clone(),
                     expected_billing_account: approved.billing_account_id.clone(),
-                    expected_currency: "USD".into(),
+                    expected_currency: billing.currency.into(),
                     spend_cap_micros: approved.spending_cap_micros,
                     max_lag_seconds: approved.max_bq_lag_seconds,
                     now_ms: now,
                 },
-                since_utc,
+                billing.since_utc,
             ) {
                 Ok((report, passed)) => (report, passed),
                 Err(error) => (error_json(error), false),
@@ -1309,6 +1328,7 @@ mod tests {
         clean: VecDeque<bool>,
         inventory_error_on_last_poll: bool,
         billing_since: Option<String>,
+        billing_currency: Option<String>,
     }
 
     impl FakeBackend {
@@ -1325,6 +1345,7 @@ mod tests {
                 clean: VecDeque::from([true]),
                 inventory_error_on_last_poll: false,
                 billing_since: None,
+                billing_currency: None,
             }
         }
 
@@ -1410,10 +1431,11 @@ mod tests {
         fn meter_check(
             &mut self,
             _: &str,
-            _: &MeterCheckOptions,
+            options: &MeterCheckOptions,
             since_utc: &str,
         ) -> Result<(Value, bool), CloudError> {
             self.billing_since = Some(since_utc.to_owned());
+            self.billing_currency = Some(options.expected_currency.clone());
             Ok((json!({"ok": true}), true))
         }
     }
@@ -1436,42 +1458,58 @@ zone = "us-central1-a"
 "#,
         )
         .unwrap();
+        let args = parse_canary(
+            root.path(),
+            &[
+                "--execute",
+                "--verify-post-expiry",
+                "--confirm",
+                "canary-dev-30m",
+            ],
+        )
+        .unwrap();
+        (root, args, FakeBackend::new(&directory))
+    }
+
+    fn parse_canary(root: &Path, extra: &[&str]) -> Result<CanaryRunArgs, clap::Error> {
+        let config = root.join("config.toml");
+        let directory = root.join("receipts");
         let digest = format!("sha256:{}", "a".repeat(64));
         let TestCommand {
             command: CloudCommand::CanaryRun(args),
-        } = TestCommand::parse_from([
-            "tix-cloud",
-            "canary-run",
-            "--execute",
-            "--verify-post-expiry",
-            "--confirm",
-            "canary-dev-30m",
-            "--no-overlay",
-            "--config",
-            config.to_str().unwrap(),
-            "--receipt-dir",
-            directory.to_str().unwrap(),
-            "--max-lifetime-minutes",
-            "1",
-            "--subnetwork",
-            "tix-dev-subnet",
-            "--provisioning-sa",
-            "tix-provisioner@prj-np-devex-backstage-z3brs.iam.gserviceaccount.com",
-            "--allow-project",
-            "prj-np-devex-backstage-z3brs",
-            "--image-id",
-            "1234",
-            "--image-name",
-            "reviewed-image",
-            "--image-digest",
-            &digest,
-            "--spending-cap-micro-usd",
-            "1000",
-        ])
+        } = TestCommand::try_parse_from(
+            [
+                "tix-cloud",
+                "canary-run",
+                "--no-overlay",
+                "--config",
+                config.to_str().unwrap(),
+                "--receipt-dir",
+                directory.to_str().unwrap(),
+                "--max-lifetime-minutes",
+                "1",
+                "--subnetwork",
+                "tix-dev-subnet",
+                "--provisioning-sa",
+                "tix-provisioner@prj-np-devex-backstage-z3brs.iam.gserviceaccount.com",
+                "--allow-project",
+                "prj-np-devex-backstage-z3brs",
+                "--image-id",
+                "1234",
+                "--image-name",
+                "reviewed-image",
+                "--image-digest",
+                &digest,
+                "--spending-cap-micro-usd",
+                "1000",
+            ]
+            .into_iter()
+            .chain(extra.iter().copied()),
+        )?
         else {
             unreachable!()
         };
-        (root, args, FakeBackend::new(&directory))
+        Ok(args)
     }
 
     fn run(args: &CanaryRunArgs, backend: &mut FakeBackend) -> Result<(Value, bool), CloudError> {
@@ -1497,6 +1535,88 @@ zone = "us-central1-a"
     const TEST_BILLING_TABLE: &str =
         "badal-sandbox-309813.gcp_billing_test.gcp_billing_export_resource_v1_01DEF7_F9833E_AD765A";
     const HOUR_MS: u64 = 3_600_000;
+
+    #[test]
+    fn canary_passes_currency_and_rejects_invalid_currency() -> Result<(), String> {
+        let (root, _, mut backend) = fixture();
+        let args =
+            parse_canary(root.path(), &["--currency", "CAD"]).map_err(|error| error.to_string())?;
+        let (report, ok) = run(&args, &mut backend).map_err(|error| error.code)?;
+        assert!(ok, "{report}");
+        assert_eq!(report["currency"], "CAD");
+
+        let args =
+            parse_canary(root.path(), &["--currency", "cad"]).map_err(|error| error.to_string())?;
+        assert_eq!(
+            run(&args, &mut backend)
+                .map_err(|error| error.code)
+                .unwrap_err(),
+            "invalid_billing_currency"
+        );
+
+        let input = root.path().join("input.json");
+        let config = root.path().join("config.toml");
+        let mut row = json!({
+            "project": {"id": "prj-np-devex-backstage-z3brs"},
+            "billing_account_id": "billing",
+            "currency": "CAD",
+            "export_time": "1799999999",
+            "cost": "0.0005",
+        });
+        let meter = |currency| {
+            let TestCommand {
+                command: CloudCommand::MeterCheck(args),
+            } = TestCommand::parse_from([
+                "tix-cloud",
+                "meter-check",
+                "--no-overlay",
+                "--config",
+                config.to_str().unwrap(),
+                "--input",
+                input.to_str().unwrap(),
+                "--spending-cap-micros",
+                "1000",
+                "--now-ms",
+                "1800000000000",
+                "--currency",
+                currency,
+            ])
+            else {
+                unreachable!()
+            };
+            args.run().map_err(|error| error.code)
+        };
+        fs::write(&input, json!([row]).to_string()).unwrap();
+        let (report, ok) = meter("CAD")?;
+        assert!(ok, "{report}");
+        assert_eq!(report["currency"], "CAD");
+        assert_eq!(meter("cad").unwrap_err(), "invalid_billing_currency");
+
+        row["currency"] = json!("USD");
+        fs::write(&input, json!([row]).to_string()).unwrap();
+        let (report, ok) = meter("CAD")?;
+        assert!(!ok, "{report}");
+        assert_eq!(report["status"], "mismatch");
+
+        let args = parse_canary(
+            root.path(),
+            &[
+                "--execute",
+                "--verify-post-expiry",
+                "--confirm",
+                "canary-dev-30m",
+                "--bq-table",
+                TEST_BILLING_TABLE,
+                "--currency",
+                "CAD",
+            ],
+        )
+        .map_err(|error| error.to_string())?;
+        let (report, ok) = run(&args, &mut backend).map_err(|error| error.code)?;
+        assert!(ok, "{report}");
+        assert_eq!(backend.billing_currency.as_deref(), Some("CAD"));
+        Ok(())
+    }
 
     #[test]
     fn canary_keeps_explicit_billing_start_after_window_age_limit() {
