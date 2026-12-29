@@ -683,6 +683,83 @@ fn assert_sha256_hex(value: &Value) {
 }
 
 #[test]
+fn billing_currency_cli_supports_cad_and_refuses_invalid_or_mismatch() {
+    let fixture = Fixture::new();
+    let cad = json!({
+        "project": {"id": PROJECT},
+        "billing_account_id": "billing",
+        "currency": "CAD",
+        "export_time": "1799999999",
+        "cost": "0.0005",
+    });
+    let mut meter = [
+        "--input",
+        "input.json",
+        "--spending-cap-micros",
+        "1000",
+        "--now-ms",
+        "1800000000000",
+        "--currency",
+        "CAD",
+    ];
+    fixture.input(json!([cad]));
+    let report = fixture.run("meter-check", &meter, true);
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["currency"], "CAD");
+
+    let mut usd = cad.clone();
+    usd["currency"] = json!("USD");
+    fixture.input(json!([cad, usd]));
+    assert_eq!(
+        fixture.run("meter-check", &meter, false)["status"],
+        "mismatch"
+    );
+
+    fixture.input(json!([cad]));
+    for currency in ["cad", "US", "US1", "", "USDD"] {
+        *meter.last_mut().unwrap() = currency;
+        assert_eq!(
+            fixture.run("meter-check", &meter, false)["code"],
+            "invalid_billing_currency",
+            "{currency:?}"
+        );
+    }
+
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let mut dry_flags = [
+        "--subnetwork",
+        "tix-dev-subnet",
+        "--provisioning-sa",
+        "tix-provisioner@prj-np-devex-backstage-z3brs.iam.gserviceaccount.com",
+        "--image-id",
+        "1234",
+        "--image-name",
+        "reviewed-image",
+        "--image-digest",
+        &digest,
+        "--max-lifetime-minutes",
+        "5",
+        "--spending-cap-micro-usd",
+        "1000",
+        "--allow-project",
+        PROJECT,
+        "--now-ms",
+        "1800000000000",
+        "--currency",
+        "CAD",
+    ];
+    assert_eq!(
+        fixture.run("canary-run", &dry_flags, true)["currency"],
+        "CAD"
+    );
+    *dry_flags.last_mut().unwrap() = "cad";
+    assert_eq!(
+        fixture.run("canary-run", &dry_flags, false)["code"],
+        "invalid_billing_currency"
+    );
+}
+
+#[test]
 fn canary_run_dry_run_and_execute_safety_gates() {
     let digest = format!("sha256:{}", "a".repeat(64));
     let base = [
