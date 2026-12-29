@@ -3,7 +3,7 @@ use std::time::Instant;
 use serde_json::Value;
 use tixology_agent_cloud::{
     Cloud, Definition,
-    gcp::{Compute, ComputeTransport},
+    gcp::{CleanupVerification, Compute, ComputeTransport, format_utc_timestamp_ms},
 };
 
 struct Offline;
@@ -98,6 +98,7 @@ struct Backend {
     wrong_image_project: bool,
     hide_operations: bool,
     reply_lost: bool,
+    unfinished_insert: Option<(&'static str, &'static str, &'static str)>,
     writes: usize,
 }
 
@@ -201,6 +202,11 @@ impl ComputeTransport for Fake {
         state.instance["networkInterfaces"][0]["subnetwork"] =
             json!(link("regions/us-central1/subnetworks/approved"));
         state.instance["disks"][0]["source"] = json!(link("zones/us-central1-a/disks/boot-disk"));
+        if let Some((status, field, value)) = state.unfinished_insert {
+            state.instance["status"] = json!("STAGING");
+            state.operation["status"] = json!(status);
+            state.operation[field] = json!(value);
+        }
         (!state.reply_lost).then(|| state.operation.clone())
     }
 }
@@ -244,6 +250,41 @@ fn create_lookup(request: &Create) -> Lookup {
         key: LookupKey::CreateToken(request.token.clone()),
         mode: LookupMode::Settle,
         operation: request.token.clone(),
+    }
+}
+
+#[test]
+fn last_insert_id_tracks_only_matching_insert_operations() {
+    for (status, field, value, expected) in [
+        ("PENDING", "status", "PENDING", Some("101")),
+        ("RUNNING", "status", "RUNNING", Some("101")),
+        (
+            "PENDING",
+            "clientOperationId",
+            "00000000-0000-4000-8000-000000000001",
+            None,
+        ),
+        (
+            "RUNNING",
+            "targetLink",
+            "https://www.googleapis.com/compute/v1/projects/approved-project/zones/us-central1-a/instances/other",
+            None,
+        ),
+        ("PENDING", "operationType", "delete", None),
+    ] {
+        let definition = live_definition();
+        let request = create_request(&definition);
+        let fake = Fake::default();
+        fake.0.borrow_mut().unfinished_insert = Some((status, field, value));
+        let mut compute =
+            Compute::new(definition, "us-central1-a", "approved", fake.clone()).unwrap();
+
+        assert!(
+            compute.create(&request, deadline()).is_none(),
+            "{status} {field}"
+        );
+        assert_eq!(fake.0.borrow().writes, 1);
+        assert_eq!(compute.last_insert_id(), expected, "{status} {field}");
     }
 }
 
@@ -541,7 +582,7 @@ fn atomic_delete_and_scheduled_cleanup_require_matching_evidence() {
     };
     assert!(matches!(
         compute.verify_cleanup_schedule(&request.owner, "101", deadline()),
-        Some(tixology_agent_cloud::gcp::CleanupVerification::ScheduledDeleteVerified { .. })
+        Some(CleanupVerification::ScheduledDeleteVerified { .. })
     ));
     assert_eq!(
         compute.delete(&change, deadline()).unwrap().evidence,
@@ -586,6 +627,48 @@ fn atomic_delete_and_scheduled_cleanup_require_matching_evidence() {
             .verify_cleanup_schedule(&request.owner, "101", deadline())
             .is_none()
     );
+
+    for auto_delete in [false, true] {
+        let mut vm = live.clone();
+        vm["disks"].as_array_mut().unwrap().push(json!({
+            "boot": false,
+            "autoDelete": auto_delete,
+            "source": link("zones/us-central1-a/disks/data-disk"),
+        }));
+        fake.0.borrow_mut().instance = vm;
+        let result = compute.verify_cleanup_schedule(&request.owner, "101", deadline());
+        if auto_delete {
+            assert!(matches!(
+                result,
+                Some(CleanupVerification::ScheduledDeleteVerified {
+                    all_disks_auto_delete: true,
+                    ..
+                })
+            ));
+        } else {
+            assert!(result.is_none(), "secondary disk would survive termination");
+        }
+    }
+
+    for (offset_ms, matches_expiry) in [(1000, false), (0, true)] {
+        let mut vm = live.clone();
+        vm["resourceStatus"] = json!({
+            "scheduling": {
+                "terminationTimestamp":
+                    format_utc_timestamp_ms(definition.instance_expiry_ms + offset_ms).unwrap(),
+            },
+        });
+        fake.0.borrow_mut().instance = vm;
+        let result = compute.verify_cleanup_schedule(&request.owner, "101", deadline());
+        if matches_expiry {
+            assert!(matches!(
+                result,
+                Some(CleanupVerification::ScheduledDeleteVerified { .. })
+            ));
+        } else {
+            assert!(result.is_none(), "provider termination timestamp drifted");
+        }
+    }
     fake.0.borrow_mut().instance = Value::Null;
     assert!(
         compute

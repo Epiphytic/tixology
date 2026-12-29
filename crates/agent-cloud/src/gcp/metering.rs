@@ -7,12 +7,27 @@ use serde_json::Value;
 
 use super::parse_utc_timestamp_ms;
 
+/// Match production IDs case-insensitively. Match the `prj-p-` and
+/// `prj-p<digits>-` prefixes, or any `production` or `prd` substring.
+/// Match any `prod` substring unless it starts `product`, `products`,
+/// `producer`, `producers`, or `productive` with no ASCII letter after the word.
 pub fn is_prod_project_id(project_id: &str) -> bool {
     let lower = project_id.to_ascii_lowercase();
-    lower.starts_with("prj-p-")
-        || lower
-            .split(['-', '_', '.'])
-            .any(|part| matches!(part, "prod" | "production" | "prd"))
+    lower.strip_prefix("prj-p").is_some_and(|suffix| {
+        suffix
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .starts_with('-')
+    }) || lower.contains("production")
+        || lower.contains("prd")
+        || lower.match_indices("prod").any(|(start, _)| {
+            !["product", "products", "producer", "producers", "productive"]
+                .iter()
+                .any(|word| {
+                    lower[start..].strip_prefix(word).is_some_and(|rest| {
+                        !rest.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                    })
+                })
+        })
 }
 
 pub fn validate_bq_table_id(table: &str) -> Result<(&str, &str, &str), &'static str> {

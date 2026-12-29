@@ -457,6 +457,31 @@ fn canary_config_requires_reviewed_dev_inputs() {
             code
         );
     }
+    for project in [
+        "prj-prod1-core",
+        "prodcore-app",
+        "myprod-app",
+        "prj-p1-core",
+        "myprd-app",
+    ] {
+        let mut bad_target = resolved.clone();
+        bad_target.project_id = project.into();
+        let mut bad_account = inputs.clone();
+        bad_account.provisioning_sa =
+            Some(format!("tix-provisioner@{project}.iam.gserviceaccount.com"));
+        for (target, canary_inputs, code) in [
+            (&bad_target, &inputs, "prod_project_refused"),
+            (&resolved, &bad_account, "prod_provisioning_sa_refused"),
+        ] {
+            assert_eq!(
+                validate_gcp_canary_config(target, canary_inputs)
+                    .unwrap_err()
+                    .code,
+                code,
+                "{project}"
+            );
+        }
+    }
     for (zone, code) in [
         (None, "missing_gcp_zone"),
         (Some("us-west1-a"), "invalid_gcp_zone"),

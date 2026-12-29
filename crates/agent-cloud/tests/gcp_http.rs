@@ -455,10 +455,10 @@ fn full_inventory_reports_only_managed_or_expected_numeric_ids() {
     );
     let result = evaluate_inventory_snapshot_json(&json!({
         "instances":[
-            {"id":"1","labels":{"tix-managed":"true"},"selfLink":"https://www.googleapis.com/compute/v1/projects/p/zones/z/instances/managed"},
+            {"id":"1","labels":{"tix-managed":"true"},"selfLink":"https://www.googleapis.com/compute/v1/projects/reviewed-project/zones/us-central1-a/instances/managed"},
             {"id":"2","name":"private-vm"}],
         "disks":[{"id":"3","labels":{"tix-managed":"true"}},
-            {"id":"4","users":["https://www.googleapis.com/compute/v1/projects/p/zones/z/instances/managed"]},
+            {"id":"4","users":["https://www.googleapis.com/compute/v1/projects/reviewed-project/zones/us-central1-a/instances/managed"]},
             {"id":"5","name":"private-disk"}]
     }).to_string(), zone, &["2".into(), "5".into()]).unwrap();
     assert!(!result.clean);
@@ -474,6 +474,259 @@ fn full_inventory_reports_only_managed_or_expected_numeric_ids() {
         vec![json!({"items":[],"nextPageToken":"next"}); 2],
     ] {
         assert!(evaluate_inventory_pages(&[json!({"items":[]})], &pages, zone, &[]).is_none());
+    }
+}
+
+#[test]
+fn inventory_snapshot_rejects_mismatched_project_or_zone_self_links() {
+    use tixology_agent_cloud::gcp::http::{
+        evaluate_inventory_snapshot_json, evaluate_inventory_snapshot_json_for_project,
+    };
+
+    let project = Some("reviewed-project");
+    let zone = Some("us-central1-a");
+    for collection in ["instances", "disks"] {
+        for (link_project, link_zone) in [
+            ("other-project", "us-central1-a"),
+            ("reviewed-project", "us-west1-a"),
+        ] {
+            let mut snapshot = json!({"instances": [], "disks": []});
+            snapshot[collection] = json!([{
+                "id": "101",
+                "selfLink": format!(
+                    "https://www.googleapis.com/compute/v1/projects/{link_project}/zones/{link_zone}/{collection}/vm"
+                ),
+            }]);
+            let raw = snapshot.to_string();
+            assert!(
+                evaluate_inventory_snapshot_json_for_project(&raw, project, zone, &[]).is_none(),
+                "{raw}"
+            );
+            let all_zones = evaluate_inventory_snapshot_json_for_project(&raw, project, None, &[]);
+            if Some(link_project) == project {
+                assert!(all_zones.unwrap().clean, "{raw}");
+                assert!(
+                    evaluate_inventory_snapshot_json(&raw, zone, &[]).is_none(),
+                    "{raw}"
+                );
+            } else {
+                assert!(all_zones.is_none(), "{raw}");
+            }
+        }
+    }
+
+    let snapshot = json!({
+        "project": project,
+        "zone": zone,
+        "instances": [],
+        "disks": [],
+    });
+    assert!(
+        evaluate_inventory_snapshot_json_for_project(&snapshot.to_string(), project, zone, &[])
+            .unwrap()
+            .clean
+    );
+    for (field, wrong) in [("project", "other-project"), ("zone", "us-west1-a")] {
+        let mut mismatched = snapshot.clone();
+        mismatched[field] = json!(wrong);
+        assert!(
+            evaluate_inventory_snapshot_json_for_project(
+                &mismatched.to_string(),
+                project,
+                zone,
+                &[]
+            )
+            .is_none(),
+            "{mismatched}"
+        );
+    }
+}
+
+#[test]
+fn inventory_snapshot_validates_page_self_link_scope_keys_and_all_zones() {
+    use tixology_agent_cloud::gcp::http::{
+        evaluate_inventory_snapshot_json_all_zones, evaluate_inventory_snapshot_json_for_project,
+    };
+
+    let project = Some("reviewed-project");
+    let zone = Some("us-central1-a");
+    for (page_key, collection) in [("instance_pages", "instances"), ("disk_pages", "disks")] {
+        for (link_project, link_zone) in [
+            ("other-project", "us-central1-a"),
+            ("reviewed-project", "us-central1-b"),
+        ] {
+            let mut snapshot = json!({
+                "instance_pages": [{"items": []}],
+                "disk_pages": [{"items": []}],
+            });
+            snapshot[page_key][0]["selfLink"] = json!(format!(
+                "https://www.googleapis.com/compute/v1/projects/{link_project}/zones/{link_zone}/{collection}"
+            ));
+            let raw = snapshot.to_string();
+            assert!(
+                evaluate_inventory_snapshot_json_for_project(&raw, project, zone, &[]).is_none(),
+                "{raw}"
+            );
+        }
+    }
+
+    for instance_page in [
+        json!({
+            "selfLink": "https://www.googleapis.com/compute/v1/projects/other-project/aggregated/instances",
+            "items": {},
+        }),
+        json!({"items": {"projects/other": {"instances": []}}}),
+        json!({"items": {"regions/us-central1": {"instances": []}}}),
+    ] {
+        let raw = json!({
+            "instance_pages": [instance_page],
+            "disk_pages": [{"items": {}}],
+        })
+        .to_string();
+        assert!(
+            evaluate_inventory_snapshot_json_for_project(&raw, project, None, &[]).is_none(),
+            "{raw}"
+        );
+    }
+
+    for mut snapshot in [
+        json!({"instance_pages": [{"items": {}}], "disk_pages": [{"items": {}}]}),
+        json!({"instances": [], "disks": []}),
+    ] {
+        snapshot["zone"] = json!("us-central1-a");
+        assert!(
+            evaluate_inventory_snapshot_json_all_zones(&snapshot.to_string(), project, &[])
+                .is_none(),
+            "{snapshot}"
+        );
+    }
+}
+
+#[test]
+fn all_zones_inventory_accepts_unmanaged_regional_persistent_disks() {
+    use tixology_agent_cloud::gcp::http::{
+        evaluate_inventory_snapshot_json_all_zones, evaluate_inventory_snapshot_json_for_project,
+        probe_full_inventory,
+    };
+
+    let project = Some("reviewed-project");
+    let zone = Some("us-central1-a");
+    let disk = json!({
+        "id": "42",
+        "name": "regional-data",
+        "selfLink": "https://www.googleapis.com/compute/v1/projects/reviewed-project/regions/us-central1/disks/regional-data",
+        "region": "https://www.googleapis.com/compute/v1/projects/reviewed-project/regions/us-central1",
+    });
+    let instances = json!({"items": {}});
+    let disks = json!({"items": {"regions/us-central1": {"disks": [&disk]}}});
+    let mut transport = Inventory(VecDeque::from([
+        (
+            "aggregated/instances?returnPartialSuccess=true".into(),
+            instances.clone(),
+        ),
+        (
+            "aggregated/disks?returnPartialSuccess=true".into(),
+            disks.clone(),
+        ),
+    ]));
+    let live = probe_full_inventory(
+        &mut transport,
+        None,
+        &[],
+        Instant::now() + Duration::from_secs(1),
+    )
+    .expect("complete all-zones scan with a regional disk");
+    assert!(transport.0.is_empty());
+
+    let snapshot = json!({"instance_pages": [instances], "disk_pages": [disks]});
+    let offline = evaluate_inventory_snapshot_json_all_zones(&snapshot.to_string(), project, &[])
+        .expect("complete all-zones snapshot with a regional disk");
+    for report in [live, offline] {
+        assert_eq!(report.disks, 1);
+        assert_eq!(report.managed_disks, 0);
+        assert!(report.clean);
+    }
+
+    for (field, wrong_link) in [
+        (
+            "selfLink",
+            "https://www.googleapis.com/compute/v1/projects/other-project/regions/us-central1/disks/regional-data",
+        ),
+        (
+            "region",
+            "https://www.googleapis.com/compute/v1/projects/reviewed-project/regions/us-west1",
+        ),
+    ] {
+        let mut invalid = snapshot.clone();
+        invalid["disk_pages"][0]["items"]["regions/us-central1"]["disks"][0][field] =
+            json!(wrong_link);
+        assert!(
+            evaluate_inventory_snapshot_json_all_zones(&invalid.to_string(), project, &[])
+                .is_none(),
+            "{field}"
+        );
+    }
+
+    let mut pinned_transport = Inventory(VecDeque::from([
+        ("zones/us-central1-a/instances".into(), json!({"items": []})),
+        (
+            "zones/us-central1-a/disks".into(),
+            json!({"items": [&disk]}),
+        ),
+    ]));
+    assert!(
+        probe_full_inventory(
+            &mut pinned_transport,
+            zone,
+            &[],
+            Instant::now() + Duration::from_secs(1),
+        )
+        .is_none()
+    );
+    assert!(pinned_transport.0.is_empty());
+
+    let pinned = json!({
+        "instance_pages": [{"items": []}],
+        "disk_pages": [{"items": [disk]}],
+    });
+    assert!(
+        evaluate_inventory_snapshot_json_for_project(&pinned.to_string(), project, zone, &[])
+            .is_none()
+    );
+}
+
+#[test]
+fn is_prod_project_id_catches_embedded_prod_tokens_without_false_positives() {
+    use tixology_agent_cloud::gcp::metering::is_prod_project_id;
+
+    for project in [
+        "prj-prod1-core",
+        "prodcore-app",
+        "myprod-app",
+        "prj-p-core",
+        "prj-p1-core",
+        "prj-prod-foo",
+        "my-production-app",
+        "myproduction1",
+        "org-prd-1",
+        "prd1-app",
+        "myprd-app",
+        "prod-uct",
+        "prodtest-1",
+    ] {
+        assert!(is_prod_project_id(project), "{project}");
+    }
+    for project in [
+        "prj-np-devex-backstage-z3brs",
+        "badal-sandbox-309813",
+        "reviewed-project",
+        "tix-test-project",
+        "dev-product-catalog",
+        "dev-products-ui",
+        "pro-dev-sandbox",
+        "repro-dev-01",
+    ] {
+        assert!(!is_prod_project_id(project), "{project}");
     }
 }
 

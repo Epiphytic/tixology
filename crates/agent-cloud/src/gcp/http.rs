@@ -424,6 +424,12 @@ fn zone_id(value: &str) -> bool {
     })
 }
 
+fn region_id(value: &str) -> bool {
+    resource_name(value)
+        && value.contains('-')
+        && value.as_bytes().last().is_some_and(u8::is_ascii_digit)
+}
+
 fn resource_name(value: &str) -> bool {
     (1..=63).contains(&value.len())
         && value.as_bytes()[0].is_ascii_lowercase()
@@ -544,8 +550,10 @@ pub fn probe_inventory(
     deadline: Instant,
 ) -> Option<InventoryCount> {
     let mut count = InventoryCount::default();
+    let project = transport.project().to_owned();
     scan_pages(
         transport,
+        Some(&project),
         zone,
         InventoryKind::Instances,
         deadline,
@@ -594,6 +602,7 @@ fn next_token(page: &Value) -> Option<Option<&str>> {
 
 fn scan_pages(
     transport: &mut impl ComputeTransport,
+    project: Option<&str>,
     zone: Option<&str>,
     kind: InventoryKind,
     deadline: Instant,
@@ -613,7 +622,7 @@ fn scan_pages(
     for _ in 0..MAX_PAGES {
         remaining(deadline)?;
         let page = transport.get(&path, deadline)?;
-        visit(page_resources(&page, zone, kind)?)?;
+        visit(page_resources(&page, project, zone, kind)?)?;
         remaining(deadline)?;
         let Some(token) = next_token(&page)? else {
             return Some(());
@@ -640,6 +649,7 @@ fn complete_scope(page: &Value) -> Option<()> {
 
 fn page_items<'a>(
     pages: &'a [Value],
+    project: Option<&str>,
     zone: Option<&str>,
     kind: InventoryKind,
 ) -> Option<Vec<&'a Value>> {
@@ -655,13 +665,14 @@ fn page_items<'a>(
         {
             return None;
         }
-        resources.extend(page_resources(page, zone, kind)?);
+        resources.extend(page_resources(page, project, zone, kind)?);
     }
     Some(resources)
 }
 
 fn page_resources<'a>(
     page: &'a Value,
+    project: Option<&str>,
     zone: Option<&str>,
     kind: InventoryKind,
 ) -> Option<Vec<&'a Value>> {
@@ -670,14 +681,25 @@ fn page_resources<'a>(
     if page.get("kind").is_some_and(|value| value != expected_kind) {
         return None;
     }
+    list_link(page.get("selfLink"), project, zone, Some(kind))?;
     let mut resources = Vec::new();
     match page.get("items") {
         Some(items) if zone.is_some() => resources.extend(items.as_array()?),
         Some(items) => {
-            for scope in items.as_object()?.values() {
+            for (key, scope) in items.as_object()? {
+                let (scope_type, location) = key.split_once('/')?;
+                if !valid_location(kind, scope_type, location) {
+                    return None;
+                }
                 complete_scope(scope)?;
                 if let Some(items) = scope.get(kind.collection()) {
-                    resources.extend(items.as_array()?);
+                    for item in items.as_array()? {
+                        let (_, actual) = resource_scope(item, kind, project, None)?;
+                        if actual.is_some_and(|actual| actual != (scope_type, location)) {
+                            return None;
+                        }
+                        resources.push(item);
+                    }
                 } else if scope.get("warning").is_none() {
                     return None;
                 }
@@ -713,14 +735,20 @@ pub fn probe_full_inventory(
     let mut scan = InventoryScan::new(zone, Some(&project), expected_absent_ids)?;
     scan_pages(
         transport,
+        Some(&project),
         zone,
         InventoryKind::Instances,
         deadline,
         |items| scan.instances(items),
     )?;
-    scan_pages(transport, zone, InventoryKind::Disks, deadline, |items| {
-        scan.disks(items)
-    })?;
+    scan_pages(
+        transport,
+        Some(&project),
+        zone,
+        InventoryKind::Disks,
+        deadline,
+        |items| scan.disks(items),
+    )?;
     let report = scan.finish();
     remaining(deadline)?;
     Some(report)
@@ -733,8 +761,8 @@ pub fn evaluate_inventory_pages(
     expected_absent_ids: &[String],
 ) -> Option<PostExpiryInventoryReport> {
     evaluate_inventory(
-        page_items(instance_pages, zone, InventoryKind::Instances)?,
-        page_items(disk_pages, zone, InventoryKind::Disks)?,
+        page_items(instance_pages, None, zone, InventoryKind::Instances)?,
+        page_items(disk_pages, None, zone, InventoryKind::Disks)?,
         zone,
         None,
         expected_absent_ids,
@@ -746,20 +774,66 @@ pub fn evaluate_inventory_snapshot_json(
     zone: Option<&str>,
     expected_absent_ids: &[String],
 ) -> Option<PostExpiryInventoryReport> {
+    evaluate_inventory_snapshot_json_for_project(raw, None, zone, expected_absent_ids)
+}
+
+pub fn evaluate_inventory_snapshot_json_for_project(
+    raw: &str,
+    project: Option<&str>,
+    zone: Option<&str>,
+    expected_absent_ids: &[String],
+) -> Option<PostExpiryInventoryReport> {
+    inventory_snapshot(raw, project, zone, false, expected_absent_ids)
+}
+
+pub fn evaluate_inventory_snapshot_json_all_zones(
+    raw: &str,
+    project: Option<&str>,
+    expected_absent_ids: &[String],
+) -> Option<PostExpiryInventoryReport> {
+    inventory_snapshot(raw, project, None, true, expected_absent_ids)
+}
+
+fn inventory_snapshot(
+    raw: &str,
+    project: Option<&str>,
+    zone: Option<&str>,
+    all_zones: bool,
+    expected_absent_ids: &[String],
+) -> Option<PostExpiryInventoryReport> {
     let snapshot: Value = serde_json::from_str(raw).ok()?;
+    let mut project = project;
+    let mut zone = zone;
+    if let Some(value) = snapshot.get("project") {
+        let value = value.as_str().filter(|value| project_id(value))?;
+        if project.is_some_and(|expected| expected != value) {
+            return None;
+        }
+        project = Some(value);
+    }
+    if let Some(value) = snapshot.get("zone") {
+        let value = value.as_str().filter(|value| zone_id(value))?;
+        if all_zones || zone.is_some_and(|expected| expected != value) {
+            return None;
+        }
+        zone = Some(value);
+    }
+    project = list_link(snapshot.get("selfLink"), project, zone, None)?;
     let list = |kind: InventoryKind, page_key| {
         let items = match (snapshot.get(kind.collection()), snapshot.get(page_key)) {
             (Some(items), None) | (None, Some(items)) => items.as_array()?,
             _ => return None,
         };
-        if items.iter().any(|item| {
-            ["items", "nextPageToken", "warning", "error", "unreachables"]
-                .iter()
-                .any(|field| item.get(field).is_some())
-                || item["kind"] == kind.list_kind(true)
-                || item["kind"] == kind.list_kind(false)
-        }) {
-            page_items(items, zone, kind)
+        if snapshot.get(page_key).is_some()
+            || items.iter().any(|item| {
+                ["items", "nextPageToken", "warning", "error", "unreachables"]
+                    .iter()
+                    .any(|field| item.get(field).is_some())
+                    || item["kind"] == kind.list_kind(true)
+                    || item["kind"] == kind.list_kind(false)
+            })
+        {
+            page_items(items, project, zone, kind)
         } else {
             Some(items.iter().collect())
         }
@@ -772,7 +846,7 @@ pub fn evaluate_inventory_snapshot_json(
         list(InventoryKind::Instances, "instance_pages")?,
         list(InventoryKind::Disks, "disk_pages")?,
         zone,
-        None,
+        project,
         expected_absent_ids,
     )
 }
@@ -805,7 +879,9 @@ impl<'a> InventoryScan<'a> {
         project: Option<&'a str>,
         expected_ids: &'a [String],
     ) -> Option<Self> {
-        if zone.is_some_and(|zone| !zone_id(zone)) || !expected_ids.iter().all(|id| numeric_id(id))
+        if zone.is_some_and(|zone| !zone_id(zone))
+            || project.is_some_and(|project| !project_id(project))
+            || !expected_ids.iter().all(|id| numeric_id(id))
         {
             return None;
         }
@@ -816,9 +892,7 @@ impl<'a> InventoryScan<'a> {
             managed_links: HashSet::new(),
             managed_names: HashSet::new(),
             report: PostExpiryInventoryReport {
-                project: project
-                    .filter(|project| project_id(project))
-                    .map(str::to_owned),
+                project: project.map(str::to_owned),
                 zone: zone.map(str::to_owned),
                 ..Default::default()
             },
@@ -828,6 +902,8 @@ impl<'a> InventoryScan<'a> {
     fn instances(&mut self, items: Vec<&Value>) -> Option<()> {
         self.report.instances += items.len();
         for instance in items {
+            let (link, zone) =
+                resource_scope(instance, InventoryKind::Instances, self.project, self.zone)?;
             let id = inventory_id(
                 instance,
                 &self.expected,
@@ -838,15 +914,12 @@ impl<'a> InventoryScan<'a> {
                 self.report
                     .leftover_managed_instance_ids
                     .push(id?.into_owned());
-                if let Some(link) = instance["selfLink"].as_str().and_then(instance_link) {
+                if let Some(link) = link {
                     self.managed_links.insert(link.to_owned());
                 } else if let Some(name) =
                     instance["name"].as_str().filter(|name| resource_name(name))
                 {
-                    let zone = instance["zone"]
-                        .as_str()
-                        .and_then(|value| value.rsplit('/').next())
-                        .or(self.zone);
+                    let zone = zone.map(|(_, zone)| zone).or(self.zone);
                     self.managed_names
                         .insert((zone.map(str::to_owned), name.to_owned()));
                 }
@@ -858,6 +931,7 @@ impl<'a> InventoryScan<'a> {
     fn disks(&mut self, items: Vec<&Value>) -> Option<()> {
         self.report.disks += items.len();
         for disk in items {
+            resource_scope(disk, InventoryKind::Disks, self.project, self.zone)?;
             let mut is_managed = managed(disk)? || is_tix_managed_disk_name(disk);
             let id = inventory_id(
                 disk,
@@ -905,11 +979,118 @@ impl<'a> InventoryScan<'a> {
     }
 }
 
-fn instance_link(link: &str) -> Option<&str> {
-    let path = link
-        .strip_prefix("https://www.googleapis.com/compute/v1/")
+fn list_link<'a>(
+    link: Option<&'a Value>,
+    project: Option<&'a str>,
+    zone: Option<&str>,
+    kind: Option<InventoryKind>,
+) -> Option<Option<&'a str>> {
+    let Some(link) = link.filter(|link| !link.is_null()) else {
+        return Some(project);
+    };
+    let parts: Vec<_> = compute_path(link.as_str()?).split('/').collect();
+    let (actual, collection) = match parts.as_slice() {
+        ["projects", actual, "zones", location, collection]
+            if zone == Some(*location) && zone_id(location) =>
+        {
+            (*actual, *collection)
+        }
+        ["projects", actual, "aggregated", collection] if zone.is_none() => (*actual, *collection),
+        _ => return None,
+    };
+    (project_id(actual)
+        && project.is_none_or(|expected| expected == actual)
+        && kind.map_or_else(
+            || matches!(collection, "instances" | "disks"),
+            |kind| collection == kind.collection(),
+        ))
+    .then_some(Some(actual))
+}
+
+fn valid_location(kind: InventoryKind, scope_type: &str, location: &str) -> bool {
+    match scope_type {
+        "zones" => zone_id(location),
+        "regions" => matches!(kind, InventoryKind::Disks) && region_id(location),
+        _ => false,
+    }
+}
+
+type ResourceScope<'a> = (Option<&'a str>, Option<(&'a str, &'a str)>);
+
+fn resource_scope<'a>(
+    item: &'a Value,
+    kind: InventoryKind,
+    project: Option<&str>,
+    zone: Option<&str>,
+) -> Option<ResourceScope<'a>> {
+    let mut link = None;
+    let mut scope = None;
+    let mut actual_project = project;
+    let matches_location = |scope_type, location| {
+        valid_location(kind, scope_type, location)
+            && zone.is_none_or(|zone| scope_type == "zones" && zone == location)
+    };
+    if !item["selfLink"].is_null() {
+        let path = compute_path(item["selfLink"].as_str()?);
+        let parts: Vec<_> = path.split('/').collect();
+        let [
+            "projects",
+            linked_project,
+            scope_type,
+            location,
+            collection,
+            name,
+        ] = parts.as_slice()
+        else {
+            return None;
+        };
+        if *collection != kind.collection()
+            || !resource_name(name)
+            || !project_id(linked_project)
+            || project.is_some_and(|project| project != *linked_project)
+            || !matches_location(scope_type, location)
+        {
+            return None;
+        }
+        actual_project = Some(linked_project);
+        link = Some(path);
+        scope = Some((*scope_type, *location));
+    }
+    for (field, scope_type) in [("zone", "zones"), ("region", "regions")] {
+        if item[field].is_null() {
+            continue;
+        }
+        let raw = item[field].as_str()?;
+        let parts: Vec<_> = compute_path(raw).split('/').collect();
+        let location = match parts.as_slice() {
+            ["projects", project, scope, location]
+                if *scope == scope_type
+                    && project_id(project)
+                    && actual_project.is_none_or(|expected| expected == *project) =>
+            {
+                *location
+            }
+            [location] if *location == raw => *location,
+            _ => return None,
+        };
+        if !matches_location(scope_type, location)
+            || scope.is_some_and(|expected| expected != (scope_type, location))
+        {
+            return None;
+        }
+        scope = Some((scope_type, location));
+    }
+    Some((link, scope))
+}
+
+fn compute_path(link: &str) -> &str {
+    link.strip_prefix("https://www.googleapis.com/compute/v1/")
         .or_else(|| link.strip_prefix("https://compute.googleapis.com/compute/v1/"))
-        .unwrap_or(link);
+        .unwrap_or(link)
+}
+
+fn instance_link(link: &str) -> Option<&str> {
+    let path = compute_path(link);
     let mut segments = path.split('/');
     match (
         segments.next(),
