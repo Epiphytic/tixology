@@ -2239,7 +2239,7 @@ tx:failClosedGcpCanaryAndScheduledCleanupDecision a tx:Decision ;
     rdfs:comment "Keep GcloudTransport::delete_if_id unimplemented (returning None) instead of issuing name-based deletes without an atomic immutable-ID precondition, so live cleanup relies on verified terminationTime, instanceTerminationAction DELETE, boot disk autoDelete=true and read-only instance/disk post-expiry inventory. Quote raw JSON numbers in evaluate_bq_export_json before parsing so serde_json never rounds billing costs to f64, and reject unsafe dev targets, default Compute SAs, placeholder digests/projects and production project patterns before any cloud CLI call." ;
     tx:evidence <https://github.com/Epiphytic/tixology/blob/53ec354b0d3b83193bfcf2d2c8cc98311154194c/crates/agent-cloud/src/gcp.rs>,
         <https://github.com/Epiphytic/tixology/blob/53ec354b0d3b83193bfcf2d2c8cc98311154194c/crates/agent-cloud/src/gcp/http.rs>,
-        <https://github.com/Epiphytic/tixology/blob/53ec354b0d3b83193bfcf2d2c8cc9831154194c/crates/agent-cloud/src/gcp/metering.rs>,
+        <https://github.com/Epiphytic/tixology/blob/53ec354b0d3b83193bfcf2d2c8cc98311154194c/crates/agent-cloud/src/gcp/metering.rs>,
         <https://github.com/Epiphytic/tixology/blob/53ec354b0d3b83193bfcf2d2c8cc98311154194c/crates/plugin-cloud-gcp/src/config.rs>,
         <https://github.com/Epiphytic/tixology/blob/53ec354b0d3b83193bfcf2d2c8cc98311154194c/crates/cli/src/cloud_cmd.rs> .
 
