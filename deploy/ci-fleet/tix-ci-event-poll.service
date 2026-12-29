@@ -1,0 +1,34 @@
+[Unit]
+Description=Tix CI persistent GitHub PR polling listener
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tix-ci
+Group=tix-ci
+UMask=0077
+StateDirectory=tix-ci
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/tix ci event poll \
+  --repository <OWNER>/<REPO> \
+  --repository-id <REPOSITORY_ID> \
+  --base-branch main \
+  --per-page 30 \
+  --revision 1 \
+  --api-base https://api.github.com \
+  --state-file /var/lib/tix-ci/github-poll-state.json \
+  --interval-secs 60 \
+  --app-id <GITHUB_APP_ID> \
+  --installation-id <GITHUB_INSTALLATION_ID> \
+  --private-key-path /etc/tix-ci/github-app.pem
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/tix-ci
+
+[Install]
+WantedBy=multi-user.target

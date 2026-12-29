@@ -7,7 +7,7 @@ use std::{
     fs::{self, File},
     io::Read,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde::Deserialize;
@@ -655,6 +655,12 @@ pub enum EventCmd {
         api_base: String,
         #[arg(long)]
         token_file: Option<PathBuf>,
+        #[arg(long)]
+        state_file: Option<PathBuf>,
+        #[arg(long)]
+        interval_secs: Option<u64>,
+        #[arg(long)]
+        max_iterations: Option<u64>,
         #[command(flatten)]
         app: GithubAppAuth,
     },
@@ -1466,8 +1472,16 @@ fn read_json(path: &PathBuf) -> Result<Value, (u8, String)> {
 fn print_json(value: &Value) -> Result<(), (u8, String)> {
     let encoded =
         serde_json::to_string(value).map_err(|_| (1, "JSON serialization failed".to_owned()))?;
-    println!("{encoded}");
-    Ok(())
+    write_json_line(&encoded)
+}
+
+fn write_json_line(encoded: &str) -> Result<(), (u8, String)> {
+    use std::io::Write as _;
+
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "{encoded}")
+        .and_then(|()| stdout.flush())
+        .map_err(|_| (1, "cannot write JSON to stdout".into()))
 }
 
 fn map_err(err: tixology_ci_ops::CiOpsError) -> (u8, String) {
@@ -1550,6 +1564,9 @@ impl CiOpsCommand {
                 revision,
                 api_base,
                 token_file,
+                state_file,
+                interval_secs,
+                max_iterations,
                 app,
             }) => {
                 if token_file.is_some() == app.requested() {
@@ -1561,6 +1578,15 @@ impl CiOpsCommand {
                 if *revision == 0 {
                     return Err((2, "--revision must be positive".into()));
                 }
+                if interval_secs.is_some_and(|secs| !(1..=86_400).contains(&secs)) {
+                    return Err((2, "--interval-secs must be between 1 and 86400".into()));
+                }
+                if *max_iterations == Some(0) {
+                    return Err((2, "--max-iterations must be at least 1".into()));
+                }
+                if state_file.as_ref().is_some_and(|path| !path.is_absolute()) {
+                    return Err((2, "--state-file must be an absolute path".into()));
+                }
                 let mut poller = GithubPrPoller::new(PollConfig {
                     repository: repository.clone(),
                     repository_id: *repository_id,
@@ -1569,18 +1595,68 @@ impl CiOpsCommand {
                 })
                 .map_err(map_err)?;
                 let base = validate_github_base_url(api_base)?;
+                let resolve_app_token = |base: &str| {
+                    app.resolve(base)?
+                        .ok_or_else(|| (2, "GitHub authentication required".into()))
+                };
+                let mut token_resolved_at = Instant::now();
                 let token = match token_file {
                     Some(path) => read_token_file(path)?,
-                    None => app
-                        .resolve(&base)?
-                        .ok_or_else(|| (2, "GitHub authentication required".into()))?,
+                    None => resolve_app_token(&base)?,
                 };
                 let mut github = UreqGithubCheckApi::new(base, repository.clone(), token);
                 let mut next_sequence = 1;
-                let envelopes = poller
-                    .poll_open_pulls(&mut github, *revision, &mut next_sequence)
-                    .map_err(map_err)?;
-                print_json(&json!(envelopes))
+                let single_shot = interval_secs.is_none() && max_iterations.is_none();
+                let mut remaining = *max_iterations;
+                loop {
+                    if !single_shot
+                        && token_file.is_none()
+                        && token_resolved_at.elapsed() >= Duration::from_secs(3000)
+                    {
+                        token_resolved_at = Instant::now();
+                        github.token = resolve_app_token(&github.api_base)?;
+                    }
+
+                    if let Some(path) = state_file {
+                        poller
+                            .poll_open_pulls_locked(
+                                path,
+                                &mut github,
+                                *revision,
+                                &mut next_sequence,
+                                |envelopes| {
+                                    let encoded = serde_json::to_string(envelopes)?;
+                                    write_json_line(&encoded).map_err(|(_, message)| {
+                                        CiOpsError::new("io_error", message)
+                                    })
+                                },
+                            )
+                            .map_err(map_err)?;
+                    } else {
+                        let envelopes = poller
+                            .poll_open_pulls(&mut github, *revision, &mut next_sequence)
+                            .map_err(map_err)?;
+                        if single_shot {
+                            return print_json(&json!(envelopes));
+                        }
+                        let encoded = serde_json::to_string(&envelopes)
+                            .map_err(|_| (1, "JSON serialization failed".into()))?;
+                        write_json_line(&encoded)?;
+                    }
+                    if single_shot {
+                        return Ok(());
+                    }
+
+                    if let Some(count) = &mut remaining {
+                        *count -= 1;
+                        if *count == 0 {
+                            return Ok(());
+                        }
+                    }
+                    if let Some(secs) = interval_secs {
+                        std::thread::sleep(Duration::from_secs(*secs));
+                    }
+                }
             }
             Self::Shadow(cmd) => execute_shadow_cmd(cmd),
             Self::Release(cmd) => execute_release_cmd(cmd.as_ref()),

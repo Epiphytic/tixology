@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>org.epiphytic.tix-ci-event-poll</string>
+
+  <key>UserName</key>
+  <string>REPLACE_WITH_SERVICE_USER</string>
+
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/tix</string>
+    <string>ci</string>
+    <string>event</string>
+    <string>poll</string>
+    <string>--repository</string>
+    <string>&lt;OWNER&gt;/&lt;REPO&gt;</string>
+    <string>--repository-id</string>
+    <string>&lt;REPOSITORY_ID&gt;</string>
+    <string>--base-branch</string>
+    <string>main</string>
+    <string>--per-page</string>
+    <string>30</string>
+    <string>--revision</string>
+    <string>1</string>
+    <string>--api-base</string>
+    <string>https://api.github.com</string>
+    <string>--state-file</string>
+    <string>/var/lib/tix-ci/github-poll-state.json</string>
+    <string>--interval-secs</string>
+    <string>60</string>
+    <string>--app-id</string>
+    <string>&lt;GITHUB_APP_ID&gt;</string>
+    <string>--installation-id</string>
+    <string>&lt;GITHUB_INSTALLATION_ID&gt;</string>
+    <string>--private-key-path</string>
+    <string>/etc/tix-ci/github-app.pem</string>
+  </array>
+
+  <key>WorkingDirectory</key>
+  <string>/var/lib/tix-ci</string>
+
+  <key>RunAtLoad</key>
+  <true/>
+
+  <key>KeepAlive</key>
+  <true/>
+
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+
+  <key>Umask</key>
+  <integer>63</integer>
+
+  <key>StandardOutPath</key>
+  <string>/var/log/tix-ci/event-poll.out.log</string>
+
+  <key>StandardErrorPath</key>
+  <string>/var/log/tix-ci/event-poll.err.log</string>
+</dict>
+</plist>
