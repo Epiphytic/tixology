@@ -297,6 +297,10 @@ esac
 case "$*" in
     *"CAST(export_time AS STRING)"*) exit 1 ;;
 esac
+case "$*" in
+    *'_PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP_TRUNC(@since_utc, DAY), INTERVAL 1 DAY)'*) ;;
+    *) exit 1 ;;
+esac
 printf '%s' '{}'
 "#,
             billing_row(export_time)

@@ -419,9 +419,20 @@ fn zone_id(value: &str) -> bool {
     value.rsplit_once('-').is_some_and(|(region, suffix)| {
         resource_name(region)
             && region.as_bytes().last().is_some_and(u8::is_ascii_digit)
-            && suffix.len() == 1
-            && suffix.as_bytes()[0].is_ascii_lowercase()
+            && zone_suffix(suffix)
     })
+}
+
+fn zone_suffix(suffix: &str) -> bool {
+    match suffix.as_bytes() {
+        [letter] => letter.is_ascii_lowercase(),
+        [b'a', b'i', digits @ .., letter] => {
+            letter.is_ascii_lowercase()
+                && !digits.is_empty()
+                && digits.iter().all(u8::is_ascii_digit)
+        }
+        _ => false,
+    }
 }
 
 fn region_id(value: &str) -> bool {
