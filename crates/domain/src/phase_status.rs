@@ -212,12 +212,13 @@ impl Operation<'_> {
         } else {
             "inspect_active_work"
         };
+        let retirement = self.phase_retirement(phase)?;
         Ok(
             json!({"format":"phase-status-v1","phase":phase,"observed_at":self.req.now,
             "visibility":"complete","stages":stages,"workers":{"verified":verified,"unknown":unknown},
             "unclassified":unclassified,
             "bottlenecks":bottlenecks.into_iter().map(|(code,count)| json!({"code":code,"count":count})).collect::<Vec<_>>(),
-            "next_action":next}),
+            "next_action":next,"retired":retirement.is_some(),"retirement":retirement}),
         )
     }
 

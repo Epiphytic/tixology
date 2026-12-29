@@ -501,8 +501,17 @@ fn task_status_projects_only_the_unexpired_active_claim() {
 
 #[test]
 fn ci_request_freezes_approved_checks_and_replays() {
-    let (migration, previous) = MIGRATIONS.split_last().unwrap();
-    let (mut host, _) = Host::with_migrations(previous);
+    let index = MIGRATIONS
+        .iter()
+        .position(|sql| sql.contains("CREATE TABLE ticket_ci_plan_delegations"))
+        .expect("0167 delegated CI plan approvers migration");
+    let migration = MIGRATIONS[index];
+    let previous: Vec<&str> = MIGRATIONS
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &sql)| (i != index).then_some(sql))
+        .collect();
+    let (mut host, _) = Host::with_migrations(&previous);
     let revision_route = "/tasks/task/revision/1";
     let revision = host.call("GET", revision_route, Value::Null, 200);
     host.conn.execute_batch(migration).unwrap();

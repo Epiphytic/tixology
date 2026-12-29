@@ -145,6 +145,7 @@ fn apply_verified_phase_integration(
     validate_revision(proof.revision)?;
     validate_revision(proof.merge_commit)?;
     let phase = operation.workflow_phase(proof.phase_id)?;
+    operation.ensure_phase_not_retired(proof.phase_id)?;
     if phase.revision.as_deref() != Some(proof.revision) {
         return Err(conflict("integration proof is for a stale phase revision"));
     }
@@ -299,8 +300,136 @@ impl Operation<'_> {
         let phase = self.require_readable_phase(id)?;
         Ok(
             json!({"id":id,"kind":"phase","path":phase.path,"revision":phase.revision,
-            "commit":phase.merge_commit,"status":phase.stage.map(Stage::name)}),
+            "commit":phase.merge_commit,"status":phase.stage.map(Stage::name),
+            "retirement":self.phase_retirement(id)?}),
         )
+    }
+
+    pub(super) fn phase_retirement(&self, id: &str) -> Result<Option<Value>, Failure> {
+        let Some(mut retirement) = self.query(
+            "SELECT phase_id, superseded_by_phase_id, actor, reason, evidence, event_id, recorded_at
+             FROM workflow_phase_retirements WHERE phase_id = ?1",
+            &[json!(id)],
+        )?.pop() else {
+            return Ok(None);
+        };
+        retirement["evidence"] = serde_json::from_str(
+            retirement["evidence"]
+                .as_str()
+                .ok_or_else(Failure::internal)?,
+        )
+        .map_err(|_| Failure::internal())?;
+        Ok(Some(retirement))
+    }
+
+    fn ensure_phase_not_retired(&self, id: &str) -> Result<(), Failure> {
+        if !self
+            .query(
+                "SELECT 1 FROM workflow_phase_retirements WHERE phase_id = ?1",
+                &[json!(id)],
+            )?
+            .is_empty()
+        {
+            return Err(conflict("phase is retired"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn phase_retirement_blocker(&self, id: &str) -> Result<Option<String>, Failure> {
+        let row = self
+            .query(
+                "SELECT CASE
+                WHEN EXISTS (
+                    SELECT 1 FROM workflow_phase_prerequisites edge
+                    JOIN workflow_phases consumer ON consumer.id = edge.consumer_id
+                    WHERE edge.producer_id = ?1 AND consumer.stage IS NOT 'verified_integration'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM workflow_phase_retirements retired
+                          WHERE retired.phase_id = consumer.id
+                      )
+                ) THEN 'phase has an active downstream consumer'
+                WHEN EXISTS (
+                    SELECT 1 FROM workflow_schedule_phase_leases lease
+                    WHERE lease.phase_id = ?1 AND lease.expires_at > ?2
+                ) THEN 'phase has a member with an active lease'
+                WHEN EXISTS (
+                    SELECT 1 FROM workflow_phase_members member
+                    JOIN task_detached_review review ON review.task_id = member.task_id
+                    WHERE member.phase_id = ?1 AND review.state IN
+                          ('awaiting_review', 'reviewing', 'held', 'accepted')
+                ) THEN 'phase has a member with an active detached review'
+             END AS blocker",
+                &[json!(id), json!(self.now_micros)],
+            )?
+            .pop()
+            .ok_or_else(Failure::internal)?;
+        Ok(row["blocker"].as_str().map(str::to_owned))
+    }
+
+    pub(super) fn retire_workflow_phase(&self, id: &str) -> Result<Value, Failure> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct RetirePhase {
+            superseded_by_phase_id: Option<String>,
+            reason: String,
+            evidence: Vec<String>,
+        }
+
+        let phase = self.workflow_phase(id)?;
+        self.require_workflow_approval(&phase.path)?;
+        let RetirePhase {
+            superseded_by_phase_id,
+            reason,
+            evidence,
+        } = self.parse()?;
+        let reason = reason.trim();
+        validate_evidence(reason)?;
+        if !(1..=16).contains(&evidence.len()) {
+            return Err(Failure::bad_request("provide 1 to 16 evidence entries"));
+        }
+        let evidence: Vec<_> = evidence.iter().map(|entry| entry.trim()).collect();
+        for entry in &evidence {
+            validate_evidence(entry)?;
+        }
+        if let Some(replacement) = &superseded_by_phase_id {
+            validate_id(replacement)?;
+            if replacement == id {
+                return Err(Failure::bad_request("phase cannot supersede itself"));
+            }
+            self.require_readable_phase(replacement)?;
+        }
+        if phase.stage == Some(Stage::VerifiedIntegration) {
+            return Err(conflict("verified integration prevents phase retirement"));
+        }
+        self.ensure_phase_not_retired(id)?;
+        if let Some(blocker) = self.phase_retirement_blocker(id)? {
+            return Err(conflict(&blocker));
+        }
+
+        self.query(
+            "INSERT INTO workflow_phase_retirements
+             (phase_id, superseded_by_phase_id, actor, reason, evidence, event_id, recorded_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            &[
+                json!(id),
+                json!(superseded_by_phase_id),
+                json!(self.req.principal),
+                json!(reason),
+                json!(json!(evidence).to_string()),
+                json!(self.req.event_id),
+                json!(self.now_micros),
+            ],
+        )?;
+        self.audit_phase(
+            id,
+            "retired",
+            json!({
+                "superseded_by_phase_id":superseded_by_phase_id,"reason":reason,"evidence":evidence
+            }),
+        )?;
+        self.publish_phase_eligibility(id)?;
+        let retirement = self.phase_retirement(id)?.ok_or_else(Failure::internal)?;
+        Ok(json!({"id":id,"path":phase.path,"retired":true,"retirement":retirement}))
     }
 
     fn workflow_phase(&self, id: &str) -> Result<Phase, Failure> {
@@ -730,6 +859,7 @@ impl Operation<'_> {
         }
         let phase = self.workflow_phase(id)?;
         self.require_workflow_approval(&phase.path)?;
+        self.ensure_phase_not_retired(id)?;
 
         let changed = self.query(
             "UPDATE workflow_phases SET accepted_at = ?2, accepted_by = ?3
@@ -786,6 +916,8 @@ impl Operation<'_> {
         let consumer_phase = self.workflow_phase(consumer)?;
         self.require_workflow_approval(&consumer_phase.path)?;
         let producer_phase = self.require_readable_phase(producer)?;
+        self.ensure_phase_not_retired(consumer)?;
+        self.ensure_phase_not_retired(producer)?;
         if !self
             .query(
                 "SELECT 1 AS reviewed FROM workflow_phase_members m
@@ -889,6 +1021,8 @@ impl Operation<'_> {
         let consumer_phase = self.workflow_phase(consumer)?;
         self.require_workflow_approval(&consumer_phase.path)?;
         let producer_phase = self.require_readable_phase(producer)?;
+        self.ensure_phase_not_retired(consumer)?;
+        self.ensure_phase_not_retired(producer)?;
         if producer_phase.stage != Some(Stage::ReviewApproved)
             || producer_phase.revision.as_deref() != Some(revision.as_str())
         {
@@ -935,6 +1069,7 @@ impl Operation<'_> {
         validate_evidence(&evidence)?;
         let phase = self.workflow_phase(id)?;
         self.require_workflow_approval(&phase.path)?;
+        self.ensure_phase_not_retired(id)?;
         if phase.revision != expected_revision {
             return Err(conflict("phase revision changed"));
         }

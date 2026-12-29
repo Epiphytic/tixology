@@ -380,6 +380,7 @@ pub const MIGRATIONS: &[&str] = &[
     include_str!("../../../migrations/0165_detached_review_state_since.sql"),
     include_str!("../../../migrations/0166_detached_review_requeue_reason.sql"),
     include_str!("../../../migrations/0167_delegated_ci_plan_approvers.sql"),
+    include_str!("../../../migrations/0168_workflow_phase_retirements.sql"),
 ];
 
 /// Execute SQL against the current project's transaction. Return rows as JSON
@@ -1718,7 +1719,7 @@ fn dispatch_route(
         ("POST", ["phases"] | ["phases", "authority"] | ["phases", _, "prerequisites"]) => true,
         (
             "POST",
-            ["phases", _, "accept" | "progress"]
+            ["phases", _, "accept" | "progress" | "retire"]
             | ["phases", _, "prerequisites", _, "override"]
             | ["tasks", _, "accept"],
         ) => false,
@@ -2046,6 +2047,7 @@ fn dispatch_route(
         ["phases", id, "schedule", "scaling"] => operation.record_phase_scaling(id),
         ["phases", id, "accept"] => operation.accept_workflow_phase(id),
         ["phases", id, "progress"] => operation.record_phase_progress(id),
+        ["phases", id, "retire"] => operation.retire_workflow_phase(id),
         ["phases", id, "prerequisites"] => operation.add_phase_prerequisite(id),
         ["phases", id, "prerequisites", producer, "override"] => {
             operation.override_phase_prerequisite(id, producer)
