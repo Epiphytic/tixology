@@ -24,3 +24,16 @@ BEFORE DELETE ON workflow_phase_retirements
 BEGIN
     SELECT RAISE(ABORT, 'workflow phase retirements are immutable');
 END;
+
+DROP VIEW workflow_blocked_phase_edges;
+CREATE VIEW workflow_blocked_phase_edges AS
+SELECT edge.consumer_id, edge.producer_id
+FROM workflow_phase_prerequisites edge
+JOIN workflow_phases producer ON producer.id = edge.producer_id
+WHERE producer.stage IS NOT 'verified_integration'
+  AND (producer.stage IS NOT 'review_approved' OR edge.override_revision IS NULL
+       OR edge.override_revision IS NOT producer.revision)
+  AND NOT EXISTS (
+      SELECT 1 FROM workflow_phase_retirements retired
+      WHERE retired.phase_id IN (edge.consumer_id, edge.producer_id)
+  );

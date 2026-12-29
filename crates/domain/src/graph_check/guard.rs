@@ -590,6 +590,91 @@ mod tests {
     }
 
     #[test]
+    fn retirement_clears_blocked_edges_and_rejects_staged_role_leases() {
+        let db = fixture(Overflow::None);
+        db.0.execute_batch(UNVERIFIED_MEMBER).unwrap();
+        db.0.execute_batch(
+            "INSERT INTO workflow_phases(id,path,stage)
+             VALUES ('producer','/task/producer/','building'),
+                    ('live','/task/source/nested/','building');
+             INSERT INTO workflow_phase_prerequisites(consumer_id,producer_id)
+             VALUES ('phase','producer');
+             INSERT INTO nodes(id,path,title,document,version,task_open,accepted_at)
+             VALUES ('nested','/task/source/nested/','nested','{}',1,1,1);
+             INSERT OR IGNORE INTO workflow_phase_members(phase_id,task_id)
+             VALUES ('phase','nested'), ('live','nested');",
+        )
+        .unwrap();
+        // Before retirement, the blocked edge prevents claiming `nested`.
+        assert_eq!(
+            request(
+                &db,
+                "claim-blocked",
+                "/tasks/nested/claim",
+                json!({"lease_seconds": 120})
+            )
+            .unwrap_err()
+            .status,
+            409
+        );
+        // Retire consumer and producer; `workflow_blocked_phase_edges` must drop the edge
+        // so `nested` (also in live nested phase) becomes claimable.
+        retire(&db, "retire-consumer", "phase").unwrap();
+        retire(&db, "retire-producer", "producer").unwrap();
+        let claimed = request(
+            &db,
+            "claim-after",
+            "/tasks/nested/claim",
+            json!({"lease_seconds": 120}),
+        );
+        assert!(
+            claimed.is_ok(),
+            "open member in retired outer phase and live nested phase must be claimable: {:?}",
+            claimed.err()
+        );
+        // Clear ordinary lease so only a staged working-role lease remains.
+        db.0.execute_batch("DELETE FROM task_leases;").unwrap();
+        // Verify a live staged working-role lease also blocks retirement.
+        let triggers: Vec<String> =
+            db.0.prepare(
+                "SELECT name FROM sqlite_master
+                 WHERE type='trigger' AND tbl_name='workflow_working_role_leases'",
+            )
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        for name in triggers {
+            db.0.execute_batch(&format!("DROP TRIGGER \"{name}\";"))
+                .unwrap();
+        }
+        db.0.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             PRAGMA ignore_check_constraints = ON;
+             INSERT INTO workflow_working_role_leases(task_id,role,generation,digest,work_revision,holder,grant_id,event_id,recorded_at,expires_at)
+             VALUES ('nested','https://tixology.dev/workflows/reviewed-build#builder',1,'digest',1,'holder','grant','evt-staged',100000000,100000001);
+             PRAGMA foreign_keys = ON;",
+        )
+        .unwrap();
+        let staged_count: i64 =
+            db.0.query_row(
+                "SELECT count(*) FROM workflow_schedule_phase_leases
+                 WHERE phase_id='live' AND expires_at > 100000000",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(staged_count, 1);
+        let blocked = retire(&db, "retire-live-staged", "live").unwrap_err();
+        assert_eq!(blocked.status, 409, "{:?}", blocked.body);
+        assert_eq!(
+            blocked.body["error"],
+            "phase has a member with an active lease"
+        );
+    }
+
+    #[test]
     fn retirement_validates_authority_and_replacement() {
         let db = fixture(Overflow::None);
         db.0.execute_batch(UNVERIFIED_MEMBER).unwrap();

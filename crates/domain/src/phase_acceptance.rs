@@ -349,9 +349,8 @@ impl Operation<'_> {
                       )
                 ) THEN 'phase has an active downstream consumer'
                 WHEN EXISTS (
-                    SELECT 1 FROM workflow_phase_members member
-                    JOIN task_leases lease ON lease.task_id = member.task_id
-                    WHERE member.phase_id = ?1 AND lease.expires_at > ?2
+                    SELECT 1 FROM workflow_schedule_phase_leases lease
+                    WHERE lease.phase_id = ?1 AND lease.expires_at > ?2
                 ) THEN 'phase has a member with an active lease'
                 WHEN EXISTS (
                     SELECT 1 FROM workflow_phase_members member
@@ -360,7 +359,7 @@ impl Operation<'_> {
                           ('awaiting_review', 'reviewing', 'held', 'accepted')
                 ) THEN 'phase has a member with an active detached review'
              END AS blocker",
-                &[json!(id), json!(self.req.now)],
+                &[json!(id), json!(self.now_micros)],
             )?
             .pop()
             .ok_or_else(Failure::internal)?;
