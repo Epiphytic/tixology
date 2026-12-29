@@ -178,6 +178,8 @@ pub fn evaluate_bq_export_json(
         return Ok(evaluation.finish(MeterStatus::NoData, Some("billing export has no data")));
     }
     let mut missing_time = false;
+    let mut negative_cost_adjustments: i128 = 0;
+    let mut saw_negative_cost = false;
     for row in rows {
         let projects = [row.pointer("/project/id"), row.get("project_id")];
         if projects.iter().all(|project| project.is_none())
@@ -213,20 +215,28 @@ pub fn evaluate_bq_export_json(
             return Ok(evaluation.finish(MeterStatus::Mismatch, Some("billing currency mismatch")));
         }
         evaluation.billing_account_id = Some(account.into());
-        let cost = row["cost"]
+        let (negative, amount) = row["cost"]
             .as_str()
-            .and_then(|value| scaled_decimal(value, 6, true))
-            .filter(|(negative, _)| !negative)
-            .map(|(_, amount)| amount)
+            .and_then(|value| scaled_decimal(value, 6, !value.starts_with('-')))
             .ok_or("invalid billing cost")?;
-        evaluation.gross_cost_micros = add_cost(evaluation.gross_cost_micros, cost)?;
+        if negative {
+            saw_negative_cost = true;
+            negative_cost_adjustments = negative_cost_adjustments
+                .checked_sub(i128::from(amount))
+                .ok_or("billing cost overflow")?;
+        } else {
+            evaluation.gross_cost_micros = add_cost(evaluation.gross_cost_micros, amount)?;
+        }
         if row["labels"].as_array().is_some_and(|labels| {
             labels
                 .iter()
                 .any(|label| label["key"] == "tix-managed" && label["value"] == "true")
         }) {
             evaluation.managed_row_count += 1;
-            evaluation.managed_gross_micros = add_cost(evaluation.managed_gross_micros, cost)?;
+            if !negative {
+                evaluation.managed_gross_micros =
+                    add_cost(evaluation.managed_gross_micros, amount)?;
+            }
         }
         if let Some(credits) = row.get("credits").filter(|credits| !credits.is_null()) {
             for credit in credits.as_array().ok_or("invalid billing credits")? {
@@ -255,7 +265,13 @@ pub fn evaluate_bq_export_json(
     }
     evaluation.net_cost_micros = i128::from(evaluation.gross_cost_micros)
         .checked_add(evaluation.credits_micros)
+        .and_then(|v| v.checked_add(negative_cost_adjustments))
         .ok_or("net billing cost overflow")?;
+    if saw_negative_cost {
+        evaluation
+            .warnings
+            .push("negative billing adjustment rows excluded from gross spend cap");
+    }
     let lag_ms = evaluation
         .latest_export_time_ms
         .map(|time| opts.now_ms.saturating_sub(time));
