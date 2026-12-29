@@ -174,6 +174,11 @@ impl ComputeTransport for Fake {
             "projects/approved-project/regions/us-central1/subnetworks/approved"
         );
         assert_eq!(body["disks"][0]["autoDelete"], true);
+        let name = body["name"].as_str().unwrap();
+        assert_eq!(
+            body["disks"][0]["initializeParams"]["labels"],
+            json!({"tix-managed": "true", "tix-fence": &name[4..]})
+        );
         assert_eq!(
             body["disks"][0]["initializeParams"]["sourceImage"],
             image_link(state.public_image)
@@ -181,7 +186,6 @@ impl ComputeTransport for Fake {
                 .unwrap()
         );
         assert_eq!(body["scheduling"]["instanceTerminationAction"], "DELETE");
-        let name = body["name"].as_str().unwrap();
         let instance_link = link(&format!("zones/us-central1-a/instances/{name}"));
         let zone = link("zones/us-central1-a");
         state.operation = json!({

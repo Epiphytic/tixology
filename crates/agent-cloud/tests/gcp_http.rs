@@ -546,6 +546,9 @@ fn billing_timestamps_accept_supported_utc_and_epoch_encodings() {
         "2027-01-15 08:00:00.125 UTC",
         "2027-01-15T02:30:00.125-05:30",
         "2027-01-15T13:30:00.125+05:30",
+        "2027-01-15 08:00:00.125+00",
+        "2027-01-15 10:00:00.125+02",
+        "2027-01-15T03:00:00.125-05",
         "1800000000.125",
         "1.800000000125e9",
     ] {
@@ -558,9 +561,57 @@ fn billing_timestamps_accept_supported_utc_and_epoch_encodings() {
     for timestamp in [
         "2027-02-29T08:00:00Z",
         "2027-01-15T08:00:00+25:00",
+        "2027-01-15 08:00:00+24",
+        "2027-01-15 08:00:00+25",
         "1800000000.",
         "NaN",
     ] {
         assert_eq!(parse_utc_timestamp_ms(timestamp), None, "{timestamp}");
     }
+}
+
+#[test]
+fn inventory_flags_orphaned_tix_named_boot_disk_without_labels() {
+    use tixology_agent_cloud::gcp::http::evaluate_inventory_snapshot_json;
+    let orphan_name = format!("tix-{}", "a".repeat(59));
+    let result = evaluate_inventory_snapshot_json(
+        &json!({
+            "instances": [],
+            "disks": [
+                {"id": "10", "name": orphan_name},
+                {"id": "11", "name": "labeled-disk", "labels": {"tix-managed": "true"}},
+                {"id": "12", "name": "tix-short"},
+                {"id": "13", "name": "other-disk"}
+            ]
+        })
+        .to_string(),
+        Some("us-central1-a"),
+        &[],
+    )
+    .unwrap();
+    assert!(!result.clean);
+    assert_eq!(result.instances, 0);
+    assert_eq!(result.disks, 4);
+    assert_eq!(result.managed_disks, 2);
+    assert_eq!(result.leftover_managed_disk_ids, ["10", "11"]);
+    let serialized = serde_json::to_string(&result).unwrap();
+    assert!(!serialized.contains(&orphan_name));
+    assert!(!serialized.contains("labeled-disk"));
+    assert!(!serialized.contains("other-disk"));
+
+    let clean = evaluate_inventory_snapshot_json(
+        &json!({
+            "instances": [],
+            "disks": [
+                {"id": "12", "name": "tix-short"},
+                {"id": "13", "name": "other-disk"}
+            ]
+        })
+        .to_string(),
+        Some("us-central1-a"),
+        &[],
+    )
+    .unwrap();
+    assert!(clean.clean);
+    assert_eq!(clean.managed_disks, 0);
 }

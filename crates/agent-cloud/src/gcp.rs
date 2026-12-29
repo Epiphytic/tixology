@@ -187,7 +187,8 @@ impl<T: ComputeTransport> Compute<T> {
                 "initializeParams": {
                     "sourceImage": image_source,
                     "diskType": self.project_path(&self.disk_type()),
-                    "diskSizeGb": disk_size.max(10).to_string()
+                    "diskSizeGb": disk_size.max(10).to_string(),
+                    "labels": {"tix-managed": "true", "tix-fence": &name[4..]}
                 }
             }],
             "networkInterfaces": [{"subnetwork": self.project_path(&self.subnet_path()), "stackType": "IPV4_ONLY"}],
@@ -720,23 +721,34 @@ fn timestamp_matches(actual: &str, expected_ms: u64) -> bool {
 }
 
 fn timestamp_offset(actual: &str) -> Option<(&str, i64)> {
-    let (local, offset) = actual.split_at_checked(actual.len().checked_sub(6)?)?;
+    if let Some((local, offset)) = actual.split_at_checked(actual.len().checked_sub(6)?) {
+        let bytes = offset.as_bytes();
+        if matches!(bytes[0], b'+' | b'-') && bytes[3] == b':' {
+            let sign = if bytes[0] == b'+' { 1 } else { -1 };
+            if ![bytes[1], bytes[2], bytes[4], bytes[5]]
+                .iter()
+                .all(u8::is_ascii_digit)
+            {
+                return None;
+            }
+            let hours: i64 = offset[1..3].parse().ok()?;
+            let minutes: i64 = offset[4..6].parse().ok()?;
+            return (hours < 24 && minutes < 60)
+                .then_some((local, sign * (hours * 60 + minutes) * 60_000));
+        }
+    }
+    let (local, offset) = actual.split_at_checked(actual.len().checked_sub(3)?)?;
     let bytes = offset.as_bytes();
     let sign = match bytes[0] {
         b'+' => 1,
         b'-' => -1,
         _ => return None,
     };
-    if bytes[3] != b':'
-        || ![bytes[1], bytes[2], bytes[4], bytes[5]]
-            .iter()
-            .all(u8::is_ascii_digit)
-    {
+    if !bytes[1].is_ascii_digit() || !bytes[2].is_ascii_digit() {
         return None;
     }
     let hours: i64 = offset[1..3].parse().ok()?;
-    let minutes: i64 = offset[4..6].parse().ok()?;
-    (hours < 24 && minutes < 60).then_some((local, sign * (hours * 60 + minutes) * 60_000))
+    (hours < 24).then_some((local, sign * hours * 3_600_000))
 }
 
 fn pinned_capability(definition: &Definition, prefix: &str, approved: &str) -> bool {

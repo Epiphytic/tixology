@@ -124,13 +124,25 @@ impl GcloudTransport {
         if !only_fields(disk, &["autoDelete", "boot", "initializeParams"])
             || disk["autoDelete"] != true
             || disk["boot"] != true
-            || !only_fields(params, &["diskType", "diskSizeGb", "sourceImage"])
+            || !only_fields(params, &["diskType", "diskSizeGb", "sourceImage", "labels"])
             || params["diskType"] != format!("{zonal}/diskTypes/pd-standard")
             || !(1..=10).contains(&params["diskSizeGb"].as_str()?.parse::<u32>().ok()?)
             || !resource_name(image)
             || !image.starts_with("debian-")
         {
             return None;
+        }
+        if let Some(labels) = params.get("labels") {
+            let expected_fence = body["name"].as_str()?.strip_prefix("tix-")?;
+            if !only_fields(labels, &["tix-managed", "tix-fence"])
+                || labels["tix-managed"] != "true"
+                || labels["tix-fence"] != expected_fence
+                || body
+                    .get("labels")
+                    .is_some_and(|instance_labels| instance_labels != labels)
+            {
+                return None;
+            }
         }
         let [network] = body["networkInterfaces"].as_array()?.as_slice() else {
             return None;
@@ -846,7 +858,7 @@ impl<'a> InventoryScan<'a> {
     fn disks(&mut self, items: Vec<&Value>) -> Option<()> {
         self.report.disks += items.len();
         for disk in items {
-            let mut is_managed = managed(disk)?;
+            let mut is_managed = managed(disk)? || is_tix_managed_disk_name(disk);
             let id = inventory_id(
                 disk,
                 &self.expected,
@@ -958,6 +970,18 @@ fn managed(resource: &Value) -> Option<bool> {
     }
 }
 
+fn is_tix_managed_disk_name(resource: &Value) -> bool {
+    resource["name"]
+        .as_str()
+        .and_then(|name| name.strip_prefix("tix-"))
+        .is_some_and(|suffix| {
+            suffix.len() == 59
+                && suffix
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1001,6 +1025,22 @@ mod disposable_tests {
             "scheduling": {"terminationTime": expiry, "instanceTerminationAction": "DELETE"}
         });
         assert!(scope.disposable_body(&body, now).is_some());
+        let mut with_disk_labels = body.clone();
+        with_disk_labels["disks"][0]["initializeParams"]["labels"] = json!({
+            "tix-managed": "true",
+            "tix-fence": "smoke"
+        });
+        assert!(scope.disposable_body(&with_disk_labels, now).is_some());
+        for bad_labels in [
+            json!({"tix-managed": "false", "tix-fence": "smoke"}),
+            json!({"tix-managed": "true", "tix-fence": "other"}),
+            json!({"tix-managed": "true", "tix-fence": "smoke", "extra": "x"}),
+            json!({"tix-managed": "true"}),
+        ] {
+            let mut rejected = body.clone();
+            rejected["disks"][0]["initializeParams"]["labels"] = bad_labels;
+            assert!(scope.disposable_body(&rejected, now).is_none());
+        }
         for (pointer, replacement) in [
             ("/canIpForward", json!(true)),
             ("/metadata/items/0/value", json!("FALSE")),

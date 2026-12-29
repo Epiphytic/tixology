@@ -445,7 +445,7 @@ fn query_billing(table: &str, project: &str) -> Result<String, CloudError> {
     let query = format!(
         "SELECT project.id AS project_id, billing_account_id, currency, CAST(cost AS STRING) AS cost, \
          ARRAY(SELECT AS STRUCT CAST(credit.amount AS STRING) AS amount FROM UNNEST(credits) credit) AS credits, \
-         labels, CAST(export_time AS STRING) AS export_time \
+         labels, FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%E*SZ', export_time) AS export_time \
          FROM `{table}` WHERE project.id = @project LIMIT {BQ_ROWS}"
     );
     let error = || CloudError::new("billing_query_failed", "bounded BigQuery read failed");

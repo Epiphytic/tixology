@@ -224,6 +224,7 @@ fn offline_meter_and_inventory_report_failed_checks() {
         fixture.input(json!([bad]));
         assert_eq!(fixture.run("meter-check", &flags, false)["status"], status);
     }
+    let orphan_name = format!("tix-{}", "b".repeat(59));
     for (instances, disks, clean) in [
         (json!([]), json!([]), true),
         (
@@ -237,33 +238,22 @@ fn offline_meter_and_inventory_report_failed_checks() {
             false,
         ),
         (json!([]), json!([{"id":"3","name":"private-disk"}]), false),
+        (json!([]), json!([{"id":"4","name":orphan_name}]), false),
     ] {
         fixture.input(json!({"instances":instances,"disks":disks}));
-        assert_eq!(
-            fixture.run(
-                "inventory",
-                &["--input", "input.json", "--expect-absent-id", "3"],
-                clean
-            )["clean"],
-            clean
+        let report = fixture.run(
+            "inventory",
+            &["--input", "input.json", "--expect-absent-id", "3"],
+            clean,
         );
+        assert_eq!(report["clean"], clean);
+        assert!(!report.to_string().contains(&orphan_name));
     }
 }
 
 #[test]
 fn billing_query_pins_the_dev_job_project_and_rejects_unsafe_tables() {
     let fixture = Fixture::new();
-    fixture.script(
-        "bq",
-        r#"
-printf '%s' called > bq-called
-case "$*" in
-    *--project_id=badal-sandbox-309813*--use_legacy_sql=false*--maximum_bytes_billed=*'--parameter=project:STRING:prj-np-devex-backstage-z3brs'*) ;;
-    *) exit 1 ;;
-esac
-printf '%s' '[{"project_id":"prj-np-devex-backstage-z3brs","billing_account_id":"billing","currency":"USD","export_time":1799999999,"cost":"0.001"}]'
-"#,
-    );
     let mut flags = [
         "--bq-table",
         "badal-sandbox-309813.gcp_billing_test.gcp_billing_export_resource_v1_01DEF7_F9833E_AD765A",
@@ -271,8 +261,33 @@ printf '%s' '[{"project_id":"prj-np-devex-backstage-z3brs","billing_account_id":
         "1000",
         "--now-ms",
         "1800000000000",
+        "--max-lag-seconds",
+        "14400",
     ];
-    fixture.run("meter-check", &flags, true);
+    for (export_time, should_pass, expected_status) in [
+        ("2027-01-15 07:59:59+00", true, "ok"),
+        ("2027-01-15T07:59:59Z", true, "ok"),
+        ("2027-01-15 02:00:00+00", false, "stale"),
+    ] {
+        fixture.script(
+            "bq",
+            &format!(
+                r#"
+printf '%s' called > bq-called
+case "$*" in
+    *--project_id=badal-sandbox-309813*--use_legacy_sql=false*--maximum_bytes_billed=*'--parameter=project:STRING:prj-np-devex-backstage-z3brs'*"FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%E*SZ', export_time) AS export_time"*) ;;
+    *) exit 1 ;;
+esac
+case "$*" in
+    *"CAST(export_time AS STRING)"*) exit 1 ;;
+esac
+printf '%s' '[{{"project_id":"prj-np-devex-backstage-z3brs","billing_account_id":"billing","currency":"USD","export_time":"{export_time}","cost":"0.001"}}]'
+"#
+            ),
+        );
+        let report = fixture.run("meter-check", &flags, should_pass);
+        assert_eq!(report["status"], expected_status, "{export_time}");
+    }
     fs::remove_file(fixture.0.path().join("bq-called")).unwrap();
     for table in [
         "prj-prod-foo.data.table",
