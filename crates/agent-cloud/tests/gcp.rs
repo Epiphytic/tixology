@@ -489,3 +489,103 @@ fn only_running_instances_with_approved_configuration_are_observed() {
         );
     }
 }
+
+struct AtomicDelete(Fake, Option<(&'static str, Value)>);
+
+impl ComputeTransport for AtomicDelete {
+    fn project(&self) -> &str {
+        self.0.project()
+    }
+    fn get(&mut self, path: &str, deadline: Instant) -> Option<Value> {
+        self.0.get(path, deadline)
+    }
+    fn insert(&mut self, path: &str, body: &Value, deadline: Instant) -> Option<Value> {
+        self.0.insert(path, body, deadline)
+    }
+    fn delete_if_id(&mut self, path: &str, id: &str, _: Instant) -> Option<Value> {
+        assert_eq!(id, "101");
+        let (target, uuid) = path.split_once("?requestId=").unwrap();
+        let mut op = self.0.0.borrow().operation.clone();
+        assert_eq!(op["targetLink"], link(target));
+        op["operationType"] = json!("delete");
+        op["clientOperationId"] = json!(uuid);
+        if let Some((key, value)) = &self.1 {
+            op[*key] = value.clone();
+        }
+        Some(op)
+    }
+}
+
+#[test]
+fn atomic_delete_and_scheduled_cleanup_require_matching_evidence() {
+    let definition = live_definition();
+    let request = create_request(&definition);
+    let fake = Fake::default();
+    let mut compute = Compute::new(
+        definition.clone(),
+        "us-central1-a",
+        "approved",
+        AtomicDelete(fake.clone(), None),
+    )
+    .unwrap();
+    let Evidence::Applied(instance) = compute.create(&request, deadline()).unwrap().evidence else {
+        panic!("expected create");
+    };
+    let change = Change {
+        expected: *instance,
+        token: "test-delete".into(),
+    };
+    assert!(matches!(
+        compute.verify_cleanup_schedule(&request.owner, "101", deadline()),
+        Some(tixology_agent_cloud::gcp::CleanupVerification::ScheduledDeleteVerified { .. })
+    ));
+    assert_eq!(
+        compute.delete(&change, deadline()).unwrap().evidence,
+        Evidence::Absent
+    );
+
+    for (key, value) in [
+        ("targetId", json!("102")),
+        ("targetLink", json!("wrong")),
+        ("clientOperationId", json!("wrong")),
+        ("operationType", json!("insert")),
+        ("status", json!("RUNNING")),
+        ("error", json!({})),
+        ("zone", json!("wrong")),
+    ] {
+        let mut compute = Compute::new(
+            definition.clone(),
+            "us-central1-a",
+            "approved",
+            AtomicDelete(fake.clone(), Some((key, value))),
+        )
+        .unwrap();
+        assert!(compute.delete(&change, deadline()).is_none(), "{key}");
+    }
+    let live = fake.0.borrow().instance.clone();
+    for (path, value) in [
+        ("/id", json!("999")),
+        ("/machineType", json!("wrong")),
+        ("/metadata/items", json!([])),
+        ("/labels/tix-fence", json!("wrong")),
+        ("/scheduling/terminationTime", json!("wrong")),
+        ("/scheduling/instanceTerminationAction", json!("STOP")),
+        ("/disks/0/autoDelete", json!(false)),
+    ] {
+        let mut drift = live.clone();
+        *drift.pointer_mut(path).unwrap() = value;
+        fake.0.borrow_mut().instance = drift;
+        assert!(compute.delete(&change, deadline()).is_none(), "{path}");
+    }
+    assert!(
+        compute
+            .verify_cleanup_schedule(&request.owner, "101", deadline())
+            .is_none()
+    );
+    fake.0.borrow_mut().instance = Value::Null;
+    assert!(
+        compute
+            .verify_cleanup_schedule(&request.owner, "101", deadline())
+            .is_none()
+    );
+}

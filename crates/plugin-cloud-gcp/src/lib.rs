@@ -11,7 +11,12 @@ use tixology_plugin_sdk::{
 };
 
 pub use adapter::{GcpComputeSession, GcpPlugin, GcpWorkloadParams, build_cloud_definition};
-pub use config::{GcpResolvedConfig, resolve_gcp_config};
+pub use config::{
+    GcpCanaryInputs, GcpCanaryPlan, GcpResolvedConfig, ValidatedGcpCanary, build_gcp_canary_plan,
+    is_default_compute_sa, is_prod_project_id, resolve_gcp_config, validate_gcp_canary_config,
+    validate_gcp_dev_target, validate_gcp_project_id, validate_image_digest,
+    validate_provisioning_sa, validate_subnetwork_name,
+};
 
 pub const MANIFEST_TOML: &str = include_str!("../../../plugins/cloud/gcp/plugin.toml");
 pub const SCHEMA_JSON: &str = include_str!("../../../plugins/cloud/gcp/schema.json");

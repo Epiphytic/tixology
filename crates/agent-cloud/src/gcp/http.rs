@@ -308,7 +308,7 @@ fn canonical_utc_ms(value: &str) -> Option<u64> {
     let millis = seconds
         .checked_mul(1_000)?
         .checked_add(value.get(20..23)?.parse().ok()?)?;
-    (super::timestamp(millis)?.as_str() == value).then_some(millis)
+    (super::format_utc_timestamp_ms(millis)?.as_str() == value).then_some(millis)
 }
 
 fn remaining(deadline: Instant) -> Option<Duration> {
@@ -399,7 +399,7 @@ fn retry_io(error: &std::io::Error) -> bool {
     )
 }
 
-fn project_id(value: &str) -> bool {
+pub(crate) fn project_id(value: &str) -> bool {
     (6..=30).contains(&value.len()) && resource_name(value)
 }
 
@@ -457,7 +457,7 @@ fn page_token_query(value: &str) -> bool {
     !value.is_empty() && value.len() <= 16 * 1024
 }
 
-fn allowed_get(value: &str, pinned_zone: Option<&str>) -> bool {
+pub fn allowed_get(value: &str, pinned_zone: Option<&str>) -> bool {
     let (path, query) = value
         .split_once('?')
         .map_or((value, None), |(path, query)| (path, Some(query)));
@@ -467,17 +467,19 @@ fn allowed_get(value: &str, pinned_zone: Option<&str>) -> bool {
             query.is_none() && resource_name(name)
         }
         ["global", "images", id] => query.is_none() && (resource_name(id) || numeric_id(id)),
-        ["aggregated", "instances"] if pinned_zone.is_none() => query.is_some_and(|query| {
-            query == "returnPartialSuccess=true"
-                || query
-                    .strip_prefix("returnPartialSuccess=true&pageToken=")
-                    .is_some_and(page_token_query)
-        }),
+        ["aggregated", "instances" | "disks"] if pinned_zone.is_none() => {
+            query.is_some_and(|query| {
+                query == "returnPartialSuccess=true"
+                    || query
+                        .strip_prefix("returnPartialSuccess=true&pageToken=")
+                        .is_some_and(page_token_query)
+            })
+        }
         ["zones", zone, rest @ ..]
             if zone_id(zone) && pinned_zone.is_none_or(|pin| pin == *zone) =>
         {
             match rest {
-                ["instances"] => query.is_none_or(|query| {
+                ["instances" | "disks"] => query.is_none_or(|query| {
                     query
                         .strip_prefix("pageToken=")
                         .is_some_and(page_token_query)
@@ -529,66 +531,412 @@ pub fn probe_inventory(
     zone: Option<&str>,
     deadline: Instant,
 ) -> Option<InventoryCount> {
+    let mut count = InventoryCount::default();
+    scan_pages(
+        transport,
+        zone,
+        InventoryKind::Instances,
+        deadline,
+        |items| {
+            for item in items {
+                count.instances += 1;
+                count.managed_instances += usize::from(managed(item)?);
+            }
+            Some(())
+        },
+    )?;
+    Some(count)
+}
+
+#[derive(Clone, Copy)]
+enum InventoryKind {
+    Instances,
+    Disks,
+}
+
+impl InventoryKind {
+    fn collection(self) -> &'static str {
+        match self {
+            Self::Instances => "instances",
+            Self::Disks => "disks",
+        }
+    }
+
+    fn list_kind(self, zonal: bool) -> &'static str {
+        match (self, zonal) {
+            (Self::Instances, true) => "compute#instanceList",
+            (Self::Instances, false) => "compute#instanceAggregatedList",
+            (Self::Disks, true) => "compute#diskList",
+            (Self::Disks, false) => "compute#diskAggregatedList",
+        }
+    }
+}
+
+fn next_token(page: &Value) -> Option<Option<&str>> {
+    let Some(token) = page.get("nextPageToken") else {
+        return Some(None);
+    };
+    let token = token.as_str()?;
+    (token.len() <= 4096).then_some(Some(token).filter(|token| !token.is_empty()))
+}
+
+fn scan_pages(
+    transport: &mut impl ComputeTransport,
+    zone: Option<&str>,
+    kind: InventoryKind,
+    deadline: Instant,
+    mut visit: impl FnMut(Vec<&Value>) -> Option<()>,
+) -> Option<()> {
     if zone.is_some_and(|zone| !zone_id(zone)) {
         return None;
     }
+    let collection = kind.collection();
     let base = zone.map_or_else(
-        || "aggregated/instances?returnPartialSuccess=true".to_string(),
-        |zone| format!("zones/{zone}/instances"),
+        || format!("aggregated/{collection}?returnPartialSuccess=true"),
+        |zone| format!("zones/{zone}/{collection}"),
     );
     let separator = if zone.is_some() { '?' } else { '&' };
     let mut path = base.clone();
     let mut seen = HashSet::new();
-    let mut count = InventoryCount::default();
     for _ in 0..MAX_PAGES {
         remaining(deadline)?;
         let page = transport.get(&path, deadline)?;
+        visit(page_resources(&page, zone, kind)?)?;
         remaining(deadline)?;
-        let page = page.as_object()?;
-        if page.contains_key("unreachables") && !page.get("unreachables")?.as_array()?.is_empty() {
+        let Some(token) = next_token(&page)? else {
+            return Some(());
+        };
+        if !seen.insert(token.to_owned()) {
             return None;
         }
-        if page.contains_key("error") {
+        path = format!("{base}{separator}pageToken={}", encode_page_token(token));
+    }
+    None
+}
+
+fn complete_scope(page: &Value) -> Option<()> {
+    page.as_object()?;
+    if page.get("error").is_some()
+        || page
+            .get("unreachables")
+            .is_some_and(|value| value.as_array().is_none_or(|zones| !zones.is_empty()))
+    {
+        return None;
+    }
+    check_warning(page.get("warning"))
+}
+
+fn page_items<'a>(
+    pages: &'a [Value],
+    zone: Option<&str>,
+    kind: InventoryKind,
+) -> Option<Vec<&'a Value>> {
+    if !(1..=MAX_PAGES).contains(&pages.len()) {
+        return None;
+    }
+    let mut seen = HashSet::new();
+    let mut resources = Vec::new();
+    for (index, page) in pages.iter().enumerate() {
+        let next = next_token(page)?;
+        if next.is_some() != (index + 1 < pages.len())
+            || next.is_some_and(|token| !seen.insert(token))
+        {
             return None;
         }
-        check_warning(page.get("warning"))?;
-        if let Some(items) = page.get("items") {
-            if zone.is_some() {
-                count_instances(items, &mut count)?;
-            } else {
-                for scope in items.as_object()?.values() {
-                    let scope = scope.as_object()?;
-                    check_warning(scope.get("warning"))?;
-                    if let Some(instances) = scope.get("instances") {
-                        count_instances(instances, &mut count)?;
-                    } else if !scope.contains_key("warning") {
-                        return None;
+        resources.extend(page_resources(page, zone, kind)?);
+    }
+    Some(resources)
+}
+
+fn page_resources<'a>(
+    page: &'a Value,
+    zone: Option<&str>,
+    kind: InventoryKind,
+) -> Option<Vec<&'a Value>> {
+    complete_scope(page)?;
+    let expected_kind = kind.list_kind(zone.is_some());
+    if page.get("kind").is_some_and(|value| value != expected_kind) {
+        return None;
+    }
+    let mut resources = Vec::new();
+    match page.get("items") {
+        Some(items) if zone.is_some() => resources.extend(items.as_array()?),
+        Some(items) => {
+            for scope in items.as_object()?.values() {
+                complete_scope(scope)?;
+                if let Some(items) = scope.get(kind.collection()) {
+                    resources.extend(items.as_array()?);
+                } else if scope.get("warning").is_none() {
+                    return None;
+                }
+            }
+        }
+        None if page.get("warning").is_none() && page["kind"] != expected_kind => return None,
+        None => {}
+    }
+    Some(resources)
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize)]
+pub struct PostExpiryInventoryReport {
+    pub project: Option<String>,
+    pub zone: Option<String>,
+    pub instances: usize,
+    pub managed_instances: usize,
+    pub disks: usize,
+    pub managed_disks: usize,
+    pub leftover_managed_instance_ids: Vec<String>,
+    pub leftover_managed_disk_ids: Vec<String>,
+    pub matched_expected_absent_ids: Vec<String>,
+    pub clean: bool,
+}
+
+pub fn probe_full_inventory(
+    transport: &mut impl ComputeTransport,
+    zone: Option<&str>,
+    expected_absent_ids: &[String],
+    deadline: Instant,
+) -> Option<PostExpiryInventoryReport> {
+    let project = transport.project().to_owned();
+    let mut scan = InventoryScan::new(zone, Some(&project), expected_absent_ids)?;
+    scan_pages(
+        transport,
+        zone,
+        InventoryKind::Instances,
+        deadline,
+        |items| scan.instances(items),
+    )?;
+    scan_pages(transport, zone, InventoryKind::Disks, deadline, |items| {
+        scan.disks(items)
+    })?;
+    let report = scan.finish();
+    remaining(deadline)?;
+    Some(report)
+}
+
+pub fn evaluate_inventory_pages(
+    instance_pages: &[Value],
+    disk_pages: &[Value],
+    zone: Option<&str>,
+    expected_absent_ids: &[String],
+) -> Option<PostExpiryInventoryReport> {
+    evaluate_inventory(
+        page_items(instance_pages, zone, InventoryKind::Instances)?,
+        page_items(disk_pages, zone, InventoryKind::Disks)?,
+        zone,
+        None,
+        expected_absent_ids,
+    )
+}
+
+pub fn evaluate_inventory_snapshot_json(
+    raw: &str,
+    zone: Option<&str>,
+    expected_absent_ids: &[String],
+) -> Option<PostExpiryInventoryReport> {
+    let snapshot: Value = serde_json::from_str(raw).ok()?;
+    let list = |kind: InventoryKind, page_key| {
+        let items = match (snapshot.get(kind.collection()), snapshot.get(page_key)) {
+            (Some(items), None) | (None, Some(items)) => items.as_array()?,
+            _ => return None,
+        };
+        if items.iter().any(|item| {
+            ["items", "nextPageToken", "warning", "error", "unreachables"]
+                .iter()
+                .any(|field| item.get(field).is_some())
+                || item["kind"] == kind.list_kind(true)
+                || item["kind"] == kind.list_kind(false)
+        }) {
+            page_items(items, zone, kind)
+        } else {
+            Some(items.iter().collect())
+        }
+    };
+    complete_scope(&snapshot)?;
+    if snapshot.get("nextPageToken").is_some() {
+        return None;
+    }
+    evaluate_inventory(
+        list(InventoryKind::Instances, "instance_pages")?,
+        list(InventoryKind::Disks, "disk_pages")?,
+        zone,
+        None,
+        expected_absent_ids,
+    )
+}
+
+fn evaluate_inventory(
+    instances: Vec<&Value>,
+    disks: Vec<&Value>,
+    zone: Option<&str>,
+    project: Option<&str>,
+    expected_absent_ids: &[String],
+) -> Option<PostExpiryInventoryReport> {
+    let mut scan = InventoryScan::new(zone, project, expected_absent_ids)?;
+    scan.instances(instances)?;
+    scan.disks(disks)?;
+    Some(scan.finish())
+}
+
+struct InventoryScan<'a> {
+    project: Option<&'a str>,
+    zone: Option<&'a str>,
+    expected: HashSet<&'a str>,
+    managed_links: HashSet<String>,
+    managed_names: HashSet<(Option<String>, String)>,
+    report: PostExpiryInventoryReport,
+}
+
+impl<'a> InventoryScan<'a> {
+    fn new(
+        zone: Option<&'a str>,
+        project: Option<&'a str>,
+        expected_ids: &'a [String],
+    ) -> Option<Self> {
+        if zone.is_some_and(|zone| !zone_id(zone)) || !expected_ids.iter().all(|id| numeric_id(id))
+        {
+            return None;
+        }
+        Some(Self {
+            project,
+            zone,
+            expected: expected_ids.iter().map(String::as_str).collect(),
+            managed_links: HashSet::new(),
+            managed_names: HashSet::new(),
+            report: PostExpiryInventoryReport {
+                project: project
+                    .filter(|project| project_id(project))
+                    .map(str::to_owned),
+                zone: zone.map(str::to_owned),
+                ..Default::default()
+            },
+        })
+    }
+
+    fn instances(&mut self, items: Vec<&Value>) -> Option<()> {
+        self.report.instances += items.len();
+        for instance in items {
+            let id = inventory_id(
+                instance,
+                &self.expected,
+                &mut self.report.matched_expected_absent_ids,
+            )?;
+            if managed(instance)? {
+                self.report.managed_instances += 1;
+                self.report
+                    .leftover_managed_instance_ids
+                    .push(id?.into_owned());
+                if let Some(link) = instance["selfLink"].as_str().and_then(instance_link) {
+                    self.managed_links.insert(link.to_owned());
+                } else if let Some(name) =
+                    instance["name"].as_str().filter(|name| resource_name(name))
+                {
+                    let zone = instance["zone"]
+                        .as_str()
+                        .and_then(|value| value.rsplit('/').next())
+                        .or(self.zone);
+                    self.managed_names
+                        .insert((zone.map(str::to_owned), name.to_owned()));
+                }
+            }
+        }
+        Some(())
+    }
+
+    fn disks(&mut self, items: Vec<&Value>) -> Option<()> {
+        self.report.disks += items.len();
+        for disk in items {
+            let mut is_managed = managed(disk)?;
+            let id = inventory_id(
+                disk,
+                &self.expected,
+                &mut self.report.matched_expected_absent_ids,
+            )?;
+            if let Some(users) = disk.get("users") {
+                for user in users.as_array()? {
+                    if let Some(link) = instance_link(user.as_str()?) {
+                        let mut segments = link.split('/');
+                        let user_project = segments.nth(1)?;
+                        let user_zone = segments.nth(1)?;
+                        let name = segments.nth(1)?;
+                        is_managed |= self.managed_links.contains(link)
+                            || (self.project.is_none_or(|project| project == user_project)
+                                && (self
+                                    .managed_names
+                                    .contains(&(Some(user_zone.into()), name.into()))
+                                    || self.managed_names.contains(&(None, name.into()))));
                     }
                 }
             }
-        } else if !page.contains_key("warning") {
-            let kind = if zone.is_some() {
-                "compute#instanceList"
-            } else {
-                "compute#instanceAggregatedList"
-            };
-            if page.get("kind")?.as_str()? != kind {
-                return None;
+            if is_managed {
+                self.report.managed_disks += 1;
+                self.report.leftover_managed_disk_ids.push(id?.into_owned());
             }
         }
-        let Some(next) = page.get("nextPageToken") else {
-            return Some(count);
-        };
-        let next = next.as_str()?;
-        if next.is_empty() {
-            return Some(count);
-        }
-        if next.len() > 4096 || !seen.insert(next.to_string()) {
-            return None;
-        }
-        path = format!("{base}{separator}pageToken={}", encode_page_token(next));
+        Some(())
     }
-    None
+
+    fn finish(mut self) -> PostExpiryInventoryReport {
+        let report = &mut self.report;
+        report.clean = report.managed_instances == 0
+            && report.managed_disks == 0
+            && report.matched_expected_absent_ids.is_empty();
+        for ids in [
+            &mut report.leftover_managed_instance_ids,
+            &mut report.leftover_managed_disk_ids,
+            &mut report.matched_expected_absent_ids,
+        ] {
+            ids.sort_unstable();
+            ids.dedup();
+        }
+        self.report
+    }
+}
+
+fn instance_link(link: &str) -> Option<&str> {
+    let path = link
+        .strip_prefix("https://www.googleapis.com/compute/v1/")
+        .or_else(|| link.strip_prefix("https://compute.googleapis.com/compute/v1/"))
+        .unwrap_or(link);
+    let mut segments = path.split('/');
+    match (
+        segments.next(),
+        segments.next(),
+        segments.next(),
+        segments.next(),
+        segments.next(),
+        segments.next(),
+        segments.next(),
+    ) {
+        (
+            Some("projects"),
+            Some(project),
+            Some("zones"),
+            Some(zone),
+            Some("instances"),
+            Some(name),
+            None,
+        ) if resource_name(project) && resource_name(zone) && resource_name(name) => Some(path),
+        _ => None,
+    }
+}
+
+fn inventory_id<'a>(
+    item: &'a Value,
+    expected: &HashSet<&str>,
+    matches: &mut Vec<String>,
+) -> Option<Option<std::borrow::Cow<'a, str>>> {
+    use std::borrow::Cow;
+    let id = match item.get("id") {
+        Some(Value::String(id)) if numeric_id(id) => Some(Cow::Borrowed(id.as_str())),
+        Some(Value::Number(id)) => Some(Cow::Owned(id.as_u64().filter(|id| *id > 0)?.to_string())),
+        None if expected.is_empty() => None,
+        _ => return None,
+    };
+    if let Some(id) = id.as_deref().filter(|id| expected.contains(*id)) {
+        matches.push(id.into());
+    }
+    Some(id)
 }
 
 fn check_warning(warning: Option<&Value>) -> Option<()> {
@@ -600,20 +948,14 @@ fn check_warning(warning: Option<&Value>) -> Option<()> {
     Some(())
 }
 
-fn count_instances(instances: &Value, count: &mut InventoryCount) -> Option<()> {
-    for instance in instances.as_array()? {
-        let instance = instance.as_object()?;
-        count.instances += 1;
-        if let Some(labels) = instance.get("labels") {
-            let labels = labels.as_object()?;
-            if let Some(managed) = labels.get("tix-managed")
-                && managed.as_str()? == "true"
-            {
-                count.managed_instances += 1;
-            }
-        }
+fn managed(resource: &Value) -> Option<bool> {
+    match resource.as_object()?.get("labels") {
+        Some(labels) => match labels.as_object()?.get("tix-managed") {
+            Some(label) => Some(label.as_str()? == "true"),
+            None => Some(false),
+        },
+        None => Some(false),
     }
-    Some(())
 }
 
 #[cfg(test)]
@@ -639,7 +981,7 @@ mod disposable_tests {
     fn enforces_short_lived_disposable_shape() {
         let now = 1_800_000_000_000;
         let scope = disposable_fixture();
-        let expiry = super::super::timestamp(now + 300_000).unwrap();
+        let expiry = super::super::format_utc_timestamp_ms(now + 300_000).unwrap();
         let body = json!({
             "name": "tix-smoke",
             "machineType": "projects/reviewed-project/zones/us-central1-a/machineTypes/e2-micro",
@@ -685,11 +1027,11 @@ mod disposable_tests {
             ("/scheduling/instanceTerminationAction", json!("STOP")),
             (
                 "/scheduling/terminationTime",
-                json!(super::super::timestamp(now + 300_001).unwrap()),
+                json!(super::super::format_utc_timestamp_ms(now + 300_001).unwrap()),
             ),
             (
                 "/scheduling/terminationTime",
-                json!(super::super::timestamp(now).unwrap()),
+                json!(super::super::format_utc_timestamp_ms(now).unwrap()),
             ),
         ] {
             let mut rejected = body.clone();

@@ -410,3 +410,157 @@ fn real_adapter_child() {
     assert!(compute.create(&request, deadline).is_none());
     assert!(compute.create(&request, deadline).is_none());
 }
+
+#[test]
+fn full_inventory_reports_only_managed_or_expected_numeric_ids() {
+    use tixology_agent_cloud::gcp::http::{
+        allowed_get, evaluate_inventory_pages, evaluate_inventory_snapshot_json,
+        probe_full_inventory,
+    };
+    let zone = Some("us-central1-a");
+    for path in [
+        "zones/us-central1-a/disks",
+        "zones/us-central1-a/disks?pageToken=next",
+    ] {
+        assert!(allowed_get(path, zone));
+        assert!(!allowed_get(path, Some("us-central1-b")));
+    }
+    for path in [
+        "aggregated/disks?returnPartialSuccess=true",
+        "aggregated/disks?returnPartialSuccess=true&pageToken=next",
+    ] {
+        assert!(allowed_get(path, None));
+        assert!(!allowed_get(path, zone));
+    }
+    let mut transport = Inventory(VecDeque::from([
+        ("zones/us-central1-a/instances".into(), json!({"items":[]})),
+        (
+            "zones/us-central1-a/disks".into(),
+            json!({"items":[], "nextPageToken":"next"}),
+        ),
+        (
+            "zones/us-central1-a/disks?pageToken=next".into(),
+            json!({"items":[]}),
+        ),
+    ]));
+    assert!(
+        probe_full_inventory(
+            &mut transport,
+            zone,
+            &[],
+            Instant::now() + Duration::from_secs(1)
+        )
+        .unwrap()
+        .clean
+    );
+    let result = evaluate_inventory_snapshot_json(&json!({
+        "instances":[
+            {"id":"1","labels":{"tix-managed":"true"},"selfLink":"https://www.googleapis.com/compute/v1/projects/p/zones/z/instances/managed"},
+            {"id":"2","name":"private-vm"}],
+        "disks":[{"id":"3","labels":{"tix-managed":"true"}},
+            {"id":"4","users":["https://www.googleapis.com/compute/v1/projects/p/zones/z/instances/managed"]},
+            {"id":"5","name":"private-disk"}]
+    }).to_string(), zone, &["2".into(), "5".into()]).unwrap();
+    assert!(!result.clean);
+    assert_eq!(result.leftover_managed_instance_ids, ["1"]);
+    assert_eq!(result.leftover_managed_disk_ids, ["3", "4"]);
+    assert_eq!(result.matched_expected_absent_ids, ["2", "5"]);
+    assert!(!serde_json::to_string(&result).unwrap().contains("private-"));
+    for pages in [
+        vec![json!({"items":[],"nextPageToken":"next"})],
+        vec![json!({"items":[],"unreachables":["zone"]})],
+        vec![json!({"items":[],"error":{}})],
+        vec![json!({"items":[],"warning":{"code":"UNREACHABLE"}})],
+        vec![json!({"items":[],"nextPageToken":"next"}); 2],
+    ] {
+        assert!(evaluate_inventory_pages(&[json!({"items":[]})], &pages, zone, &[]).is_none());
+    }
+}
+
+#[test]
+fn billing_export_is_exact_fresh_attributed_and_capped() {
+    use tixology_agent_cloud::gcp::metering::{
+        MeterCheckOptions, MeterStatus, evaluate_bq_export_json, validate_bq_table_id,
+    };
+    let mut opts = MeterCheckOptions {
+        expected_project: "reviewed-project".into(),
+        expected_billing_account: Some("billing".into()),
+        expected_currency: "USD".into(),
+        spend_cap_micros: 300_001,
+        max_lag_seconds: 14400,
+        now_ms: 1_800_000_000_000,
+    };
+    let good = json!({"project":{"id":"reviewed-project"}, "billing_account_id":"billing",
+        "currency":"USD","export_time":"1799999999.25","cost":"0.1000001",
+        "credits":[{"amount":-0.01}],"labels":[{"key":"tix-managed","value":"true"}]});
+    let mut other = good.clone();
+    other["cost"] = json!(0.2);
+    let result = evaluate_bq_export_json(&json!({"rows":[good,other]}).to_string(), &opts).unwrap();
+    assert!(result.ok);
+    assert_eq!(result.status, MeterStatus::Ok);
+    assert_eq!(result.gross_cost_micros, 300_001);
+    assert_eq!(result.managed_gross_micros, 300_001);
+    assert_eq!(result.net_cost_micros, 280_001);
+    assert_eq!(result.managed_row_count, 2);
+    for (field, value, status) in [
+        ("export_time", json!("1799982000"), MeterStatus::Stale),
+        ("billing_account_id", json!("other"), MeterStatus::Mismatch),
+        (
+            "project",
+            json!({"id":"other-project"}),
+            MeterStatus::Mismatch,
+        ),
+        ("project", json!({"id":"prj-p-core"}), MeterStatus::Mismatch),
+        ("currency", json!("EUR"), MeterStatus::Mismatch),
+        ("cost", json!("1"), MeterStatus::CapExceeded),
+    ] {
+        let mut row = good.clone();
+        row[field] = value;
+        let result = evaluate_bq_export_json(&json!([row]).to_string(), &opts).unwrap();
+        assert!(!result.ok);
+        assert_eq!(result.status, status, "{field}");
+    }
+    assert_eq!(
+        evaluate_bq_export_json("[]", &opts).unwrap().status,
+        MeterStatus::NoData
+    );
+    opts.expected_project = "prj-prod-foo".into();
+    let result = evaluate_bq_export_json(&json!([good]).to_string(), &opts).unwrap();
+    assert_eq!(result.status, MeterStatus::Mismatch);
+    assert!(result.errors.iter().any(|e| e.contains("prod")));
+    assert!(validate_bq_table_id("badal-sandbox-309813.gcp_billing_test.gcp_billing_export_resource_v1_01DEF7_F9833E_AD765A").is_ok());
+    for table in [
+        "prj-p-core.data.table",
+        "safe-project.data",
+        "safe-project.data.table; SELECT 1",
+    ] {
+        assert!(validate_bq_table_id(table).is_err());
+    }
+}
+
+#[test]
+fn billing_timestamps_accept_supported_utc_and_epoch_encodings() {
+    use tixology_agent_cloud::gcp::parse_utc_timestamp_ms;
+    for timestamp in [
+        "2027-01-15T08:00:00.125000Z",
+        "2027-01-15 08:00:00.125 UTC",
+        "2027-01-15T02:30:00.125-05:30",
+        "2027-01-15T13:30:00.125+05:30",
+        "1800000000.125",
+        "1.800000000125e9",
+    ] {
+        assert_eq!(
+            parse_utc_timestamp_ms(timestamp),
+            Some(1_800_000_000_125),
+            "{timestamp}"
+        );
+    }
+    for timestamp in [
+        "2027-02-29T08:00:00Z",
+        "2027-01-15T08:00:00+25:00",
+        "1800000000.",
+        "NaN",
+    ] {
+        assert_eq!(parse_utc_timestamp_ms(timestamp), None, "{timestamp}");
+    }
+}

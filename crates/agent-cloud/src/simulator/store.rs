@@ -221,7 +221,7 @@ impl Simulator {
         let stored: Vec<u8> = connection
             .query_row("SELECT access_pin FROM metadata", [], |row| row.get(0))
             .map_err(|_| Error::Storage)?;
-        if marker != MARKER || stored != pin.as_slice() {
+        if marker != MARKER || stored != pin[..] {
             return Err(Error::Authority);
         }
         connection.execute_batch(

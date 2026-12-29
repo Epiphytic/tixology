@@ -1,6 +1,7 @@
 //! Compute Engine adapter for a reviewed project, zone, image and subnetwork.
 
 pub mod http;
+pub mod metering;
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -19,6 +20,26 @@ pub trait ComputeTransport {
     fn project(&self) -> &str;
     fn get(&mut self, path: &str, deadline: Instant) -> Option<Value>;
     fn insert(&mut self, path: &str, body: &Value, deadline: Instant) -> Option<Value>;
+
+    /// Delete only with an atomic immutable-ID precondition and idempotent requestId.
+    /// Unsupported transports leave cleanup to the verified termination schedule.
+    fn delete_if_id(
+        &mut self,
+        _path: &str,
+        _expected_id: &str,
+        _deadline: Instant,
+    ) -> Option<Value> {
+        None
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub enum CleanupVerification {
+    ScheduledDeleteVerified {
+        instance_id: String,
+        termination_time: String,
+        boot_disk_auto_delete: bool,
+    },
 }
 
 pub struct Compute<T> {
@@ -72,7 +93,8 @@ impl<T: ComputeTransport> Compute<T> {
         {
             return Err(InvalidDefinition);
         }
-        let termination = timestamp(definition.instance_expiry_ms).ok_or(InvalidDefinition)?;
+        let termination =
+            format_utc_timestamp_ms(definition.instance_expiry_ms).ok_or(InvalidDefinition)?;
         Ok(Self {
             image_name: image_name.into(),
             public_debian_image: definition.capabilities.contains("gcp-debian-cloud"),
@@ -173,6 +195,38 @@ impl<T: ComputeTransport> Compute<T> {
             "canIpForward": false,
             "scheduling": {"terminationTime": self.termination, "instanceTerminationAction": "DELETE"}
         }))
+    }
+
+    pub fn verify_cleanup_schedule(
+        &mut self,
+        owner: &Fence,
+        expected_id: &str,
+        deadline: Instant,
+    ) -> Option<CleanupVerification> {
+        if !self.owns(owner) || !native_id(expected_id) || Instant::now() >= deadline {
+            return None;
+        }
+        let name = instance_name(owner)?;
+        let path = self.zonal(&format!("instances/{name}"));
+        let vm = self.transport.get(&path, deadline)?;
+        let schedule = &vm["scheduling"];
+        let expiry = schedule["terminationTime"].as_str()?;
+        let mut boot_disks = vm["disks"]
+            .as_array()?
+            .iter()
+            .filter(|disk| disk["boot"] == true);
+        let boot = boot_disks.next()?;
+        (vm["id"] == expected_id
+            && schedule["instanceTerminationAction"] == "DELETE"
+            && timestamp_matches(expiry, self.definition.instance_expiry_ms)
+            && boot["autoDelete"] == true
+            && boot_disks.next().is_none()
+            && Instant::now() < deadline)
+            .then(|| CleanupVerification::ScheduledDeleteVerified {
+                instance_id: expected_id.into(),
+                termination_time: self.termination.clone(),
+                boot_disk_auto_delete: true,
+            })
     }
 
     fn instance(&mut self, owner: &Fence, name: &str, deadline: Instant) -> Option<Instance> {
@@ -424,10 +478,43 @@ impl<T: ComputeTransport> CloudApi for Compute<T> {
         None
     }
 
-    fn delete(&mut self, _: &Change, _: Instant) -> Option<Snapshot> {
-        // GCE delete takes a name without an atomic immutable-ID precondition.
-        // The provider's scheduled DELETE owns cleanup.
-        None
+    fn delete(&mut self, request: &Change, deadline: Instant) -> Option<Snapshot> {
+        let expected = &request.expected;
+        let owner = &expected.identity.fence;
+        let id = &expected.identity.id;
+        if !self.owns(owner)
+            || !identifier(&request.token)
+            || !native_id(id)
+            || self.placement(expected.placement.units).as_ref() != Some(&expected.placement)
+            || Instant::now() >= deadline
+        {
+            return None;
+        }
+        let name = instance_name(owner)?;
+        let live = self.instance(owner, &name, deadline)?;
+        if live.identity != expected.identity
+            || live.placement != expected.placement
+            || Instant::now() >= deadline
+        {
+            return None;
+        }
+        let uuid = request_id(&name, &request.token);
+        let path = self.zonal(&format!("instances/{name}?requestId={uuid}"));
+        let operation = self.transport.delete_if_id(&path, id, deadline)?;
+        if operation["clientOperationId"] != uuid
+            || !self.operation_matches(&operation, &name, id, "delete")
+        {
+            return None;
+        }
+        let lookup = Lookup {
+            account: expected.placement.account.clone(),
+            region: expected.placement.region.clone(),
+            owner: owner.clone(),
+            key: LookupKey::Instance(id.clone()),
+            mode: LookupMode::Settle,
+            operation: request.token.clone(),
+        };
+        snapshot(&lookup, Evidence::Absent, deadline)
     }
 }
 
@@ -513,7 +600,7 @@ fn now_ms() -> Option<u64> {
         .ok()
 }
 
-fn timestamp(milliseconds: u64) -> Option<String> {
+pub fn format_utc_timestamp_ms(milliseconds: u64) -> Option<String> {
     let seconds: libc::time_t = (milliseconds / 1000).try_into().ok()?;
     let mut result = std::mem::MaybeUninit::<libc::tm>::uninit();
     // gmtime_r writes the complete UTC calendar representation on success.
@@ -538,6 +625,69 @@ fn timestamp(milliseconds: u64) -> Option<String> {
     ))
 }
 
+/// Parse UTC calendar timestamps and nonnegative Unix epoch seconds to milliseconds.
+pub fn parse_utc_timestamp_ms(value: &str) -> Option<u64> {
+    if let Some((negative, milliseconds)) = metering::scaled_decimal(value, 3, false) {
+        return (!negative).then_some(milliseconds);
+    }
+
+    let (local, offset) = if let Some(local) = value.strip_suffix('Z') {
+        (local, 0)
+    } else if let Some(local) = value.strip_suffix(" UTC") {
+        (local, 0)
+    } else {
+        timestamp_offset(value)?
+    };
+    let (seconds, fraction) = local.split_at_checked(19)?;
+    let fraction = if fraction.is_empty() {
+        None
+    } else {
+        Some(fraction.strip_prefix('.')?)
+    };
+    let millis = fraction_ms(fraction)?;
+    let mut calendar: libc::tm = unsafe { std::mem::zeroed() };
+    calendar.tm_year = i32::try_from(decimal_field(seconds, 0..4)?).ok()? - 1900;
+    calendar.tm_mon = i32::try_from(decimal_field(seconds, 5..7)?).ok()? - 1;
+    calendar.tm_mday = decimal_field(seconds, 8..10)?.try_into().ok()?;
+    calendar.tm_hour = decimal_field(seconds, 11..13)?.try_into().ok()?;
+    calendar.tm_min = decimal_field(seconds, 14..16)?.try_into().ok()?;
+    calendar.tm_sec = decimal_field(seconds, 17..19)?.try_into().ok()?;
+    // Round-trip the calendar fields because timegm normalizes invalid dates.
+    let epoch: u64 = unsafe { libc::timegm(&mut calendar) }.try_into().ok()?;
+    let epoch = epoch.checked_mul(1000)?.checked_add(millis)?;
+    let canonical = format_utc_timestamp_ms(epoch)?;
+    let normalized = seconds.replace(' ', "T");
+    if canonical.get(..19)? != normalized {
+        return None;
+    }
+    epoch.checked_add_signed(-offset)
+}
+
+fn decimal_field(value: &str, range: std::ops::Range<usize>) -> Option<u32> {
+    let field = value.get(range)?;
+    field
+        .bytes()
+        .all(|byte| byte.is_ascii_digit())
+        .then_some(())?;
+    field.parse().ok()
+}
+
+fn fraction_ms(fraction: Option<&str>) -> Option<u64> {
+    let Some(fraction) = fraction else {
+        return Some(0);
+    };
+    if fraction.is_empty() || !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some(
+        fraction
+            .bytes()
+            .chain(std::iter::repeat(b'0'))
+            .take(3)
+            .fold(0, |value, digit| value * 10 + u64::from(digit - b'0')),
+    )
+}
+
 fn timestamp_matches(actual: &str, expected_ms: u64) -> bool {
     let (local, offset_ms) = if let Some(local) = actual.strip_suffix('Z') {
         (local, 0)
@@ -548,18 +698,25 @@ fn timestamp_matches(actual: &str, expected_ms: u64) -> bool {
     };
     let Some(expected) = expected_ms
         .checked_add_signed(offset_ms)
-        .and_then(timestamp)
+        .and_then(format_utc_timestamp_ms)
     else {
         return false;
     };
     let Some(expected) = expected.strip_suffix('Z') else {
         return false;
     };
-    fn normalized(value: &str) -> (&str, &str) {
-        let (seconds, fraction) = value.split_once('.').unwrap_or((value, ""));
-        (seconds, fraction.trim_end_matches('0'))
+    fn normalized(value: &str) -> Option<(&str, &str)> {
+        match value.split_once('.') {
+            Some((seconds, fraction))
+                if !fraction.is_empty() && fraction.bytes().all(|byte| byte.is_ascii_digit()) =>
+            {
+                Some((seconds, fraction.trim_end_matches('0')))
+            }
+            Some(_) => None,
+            None => Some((value, "")),
+        }
     }
-    normalized(local) == normalized(expected)
+    normalized(local).is_some_and(|local| Some(local) == normalized(expected))
 }
 
 fn timestamp_offset(actual: &str) -> Option<(&str, i64)> {
