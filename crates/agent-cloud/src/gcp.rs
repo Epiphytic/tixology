@@ -39,6 +39,7 @@ pub enum CleanupVerification {
         instance_id: String,
         termination_time: String,
         boot_disk_auto_delete: bool,
+        all_disks_auto_delete: bool,
     },
 }
 
@@ -50,6 +51,7 @@ pub struct Compute<T> {
     zone: String,
     subnetwork: String,
     termination: String,
+    last_insert_id: Option<String>,
     transport: T,
 }
 
@@ -104,6 +106,7 @@ impl<T: ComputeTransport> Compute<T> {
             subnetwork: subnetwork.into(),
             termination,
             transport,
+            last_insert_id: None,
         })
     }
 
@@ -198,6 +201,12 @@ impl<T: ComputeTransport> Compute<T> {
         }))
     }
 
+    /// The immutable ID from the last matching insert acknowledgement.
+    /// This does not establish instance configuration or cleanup.
+    pub fn last_insert_id(&self) -> Option<&str> {
+        self.last_insert_id.as_deref()
+    }
+
     pub fn verify_cleanup_schedule(
         &mut self,
         owner: &Fence,
@@ -212,21 +221,27 @@ impl<T: ComputeTransport> Compute<T> {
         let vm = self.transport.get(&path, deadline)?;
         let schedule = &vm["scheduling"];
         let expiry = schedule["terminationTime"].as_str()?;
-        let mut boot_disks = vm["disks"]
-            .as_array()?
-            .iter()
-            .filter(|disk| disk["boot"] == true);
-        let boot = boot_disks.next()?;
+        let disks = vm["disks"].as_array()?;
         (vm["id"] == expected_id
             && schedule["instanceTerminationAction"] == "DELETE"
             && timestamp_matches(expiry, self.definition.instance_expiry_ms)
-            && boot["autoDelete"] == true
-            && boot_disks.next().is_none()
+            && self.termination_timestamp_matches(&vm)
+            && disks.iter().filter(|disk| disk["boot"] == true).count() == 1
+            && disks.iter().all(|disk| disk["autoDelete"] == true)
             && Instant::now() < deadline)
             .then(|| CleanupVerification::ScheduledDeleteVerified {
                 instance_id: expected_id.into(),
                 termination_time: self.termination.clone(),
                 boot_disk_auto_delete: true,
+                all_disks_auto_delete: true,
+            })
+    }
+
+    fn termination_timestamp_matches(&self, vm: &Value) -> bool {
+        vm.pointer("/resourceStatus/scheduling/terminationTimestamp")
+            .is_none_or(|time| {
+                time.as_str()
+                    .is_some_and(|time| timestamp_matches(time, self.definition.instance_expiry_ms))
             })
     }
 
@@ -245,13 +260,7 @@ impl<T: ComputeTransport> Compute<T> {
             || labels["tix-fence"] != name[4..]
             || schedule["instanceTerminationAction"] != "DELETE"
             || !timestamp_matches(expiry, self.definition.instance_expiry_ms)
-            || vm
-                .pointer("/resourceStatus/scheduling/terminationTimestamp")
-                .is_some_and(|time| {
-                    !time.as_str().is_some_and(|time| {
-                        timestamp_matches(time, self.definition.instance_expiry_ms)
-                    })
-                })
+            || !self.termination_timestamp_matches(&vm)
             || !empty_array(&vm["serviceAccounts"])
             || !empty_array(&vm["guestAccelerators"])
             || !empty_array(&vm["tags"]["items"])
@@ -327,8 +336,11 @@ impl<T: ComputeTransport> Compute<T> {
     }
 
     fn operation_matches(&self, operation: &Value, name: &str, id: &str, action: &str) -> bool {
-        operation["status"] == "DONE"
-            && operation["operationType"] == action
+        operation["status"] == "DONE" && self.operation_targets(operation, name, id, action)
+    }
+
+    fn operation_targets(&self, operation: &Value, name: &str, id: &str, action: &str) -> bool {
+        operation["operationType"] == action
             && operation["targetId"] == id
             && operation.get("error").is_none()
             && operation.get("httpErrorStatusCode").is_none()
@@ -416,6 +428,7 @@ impl<T: ComputeTransport> Compute<T> {
 
 impl<T: ComputeTransport> CloudApi for Compute<T> {
     fn create(&mut self, request: &Create, deadline: Instant) -> Option<Snapshot> {
+        self.last_insert_id = None;
         if !self.owns(&request.owner)
             || !identifier(&request.token)
             || self.placement(request.placement.units).as_ref() != Some(&request.placement)
@@ -435,6 +448,16 @@ impl<T: ComputeTransport> CloudApi for Compute<T> {
         }
         let path = self.zonal(&format!("instances?requestId={uuid}"));
         let inserted = self.transport.insert(&path, &body, deadline);
+        self.last_insert_id = inserted.as_ref().and_then(|operation| {
+            let id = operation["targetId"].as_str().filter(|id| native_id(id))?;
+            (operation["clientOperationId"] == uuid
+                && matches!(
+                    operation["status"].as_str(),
+                    Some("PENDING" | "RUNNING" | "DONE")
+                )
+                && self.operation_targets(operation, &name, id, "insert"))
+            .then(|| id.to_owned())
+        });
         let lookup = Lookup {
             account: self.definition.account.clone(),
             region: self.definition.region.clone(),

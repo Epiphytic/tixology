@@ -455,10 +455,10 @@ fn full_inventory_reports_only_managed_or_expected_numeric_ids() {
     );
     let result = evaluate_inventory_snapshot_json(&json!({
         "instances":[
-            {"id":"1","labels":{"tix-managed":"true"},"selfLink":"https://www.googleapis.com/compute/v1/projects/p/zones/z/instances/managed"},
+            {"id":"1","labels":{"tix-managed":"true"},"selfLink":"https://www.googleapis.com/compute/v1/projects/reviewed-project/zones/us-central1-a/instances/managed"},
             {"id":"2","name":"private-vm"}],
         "disks":[{"id":"3","labels":{"tix-managed":"true"}},
-            {"id":"4","users":["https://www.googleapis.com/compute/v1/projects/p/zones/z/instances/managed"]},
+            {"id":"4","users":["https://www.googleapis.com/compute/v1/projects/reviewed-project/zones/us-central1-a/instances/managed"]},
             {"id":"5","name":"private-disk"}]
     }).to_string(), zone, &["2".into(), "5".into()]).unwrap();
     assert!(!result.clean);
@@ -474,6 +474,106 @@ fn full_inventory_reports_only_managed_or_expected_numeric_ids() {
         vec![json!({"items":[],"nextPageToken":"next"}); 2],
     ] {
         assert!(evaluate_inventory_pages(&[json!({"items":[]})], &pages, zone, &[]).is_none());
+    }
+}
+
+#[test]
+fn inventory_snapshot_rejects_mismatched_project_or_zone_self_links() {
+    use tixology_agent_cloud::gcp::http::{
+        evaluate_inventory_snapshot_json, evaluate_inventory_snapshot_json_for_project,
+    };
+
+    let project = Some("reviewed-project");
+    let zone = Some("us-central1-a");
+    for collection in ["instances", "disks"] {
+        for (link_project, link_zone) in [
+            ("other-project", "us-central1-a"),
+            ("reviewed-project", "us-west1-a"),
+        ] {
+            let mut snapshot = json!({"instances": [], "disks": []});
+            snapshot[collection] = json!([{
+                "id": "101",
+                "selfLink": format!(
+                    "https://www.googleapis.com/compute/v1/projects/{link_project}/zones/{link_zone}/{collection}/vm"
+                ),
+            }]);
+            let raw = snapshot.to_string();
+            assert!(
+                evaluate_inventory_snapshot_json_for_project(&raw, project, zone, &[]).is_none(),
+                "{raw}"
+            );
+            let all_zones = evaluate_inventory_snapshot_json_for_project(&raw, project, None, &[]);
+            if Some(link_project) == project {
+                assert!(all_zones.unwrap().clean, "{raw}");
+                assert!(
+                    evaluate_inventory_snapshot_json(&raw, zone, &[]).is_none(),
+                    "{raw}"
+                );
+            } else {
+                assert!(all_zones.is_none(), "{raw}");
+            }
+        }
+    }
+
+    let snapshot = json!({
+        "project": project,
+        "zone": zone,
+        "instances": [],
+        "disks": [],
+    });
+    assert!(
+        evaluate_inventory_snapshot_json_for_project(&snapshot.to_string(), project, zone, &[])
+            .unwrap()
+            .clean
+    );
+    for (field, wrong) in [("project", "other-project"), ("zone", "us-west1-a")] {
+        let mut mismatched = snapshot.clone();
+        mismatched[field] = json!(wrong);
+        assert!(
+            evaluate_inventory_snapshot_json_for_project(
+                &mismatched.to_string(),
+                project,
+                zone,
+                &[]
+            )
+            .is_none(),
+            "{mismatched}"
+        );
+    }
+}
+
+#[test]
+fn is_prod_project_id_catches_embedded_prod_tokens_without_false_positives() {
+    use tixology_agent_cloud::gcp::metering::is_prod_project_id;
+
+    for project in [
+        "prj-prod1-core",
+        "prodcore-app",
+        "myprod-app",
+        "prj-p-core",
+        "prj-p1-core",
+        "prj-prod-foo",
+        "my-production-app",
+        "myproduction1",
+        "org-prd-1",
+        "prd1-app",
+        "myprd-app",
+        "prod-uct",
+        "prodtest-1",
+    ] {
+        assert!(is_prod_project_id(project), "{project}");
+    }
+    for project in [
+        "prj-np-devex-backstage-z3brs",
+        "badal-sandbox-309813",
+        "reviewed-project",
+        "tix-test-project",
+        "dev-product-catalog",
+        "dev-products-ui",
+        "pro-dev-sandbox",
+        "repro-dev-01",
+    ] {
+        assert!(!is_prod_project_id(project), "{project}");
     }
 }
 

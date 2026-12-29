@@ -554,6 +554,37 @@ pub fn validate_gcp_canary_config(
     })
 }
 
+impl ValidatedGcpCanary {
+    pub fn build_definition(
+        &self,
+        resolved: &GcpResolvedConfig,
+        provision_until_ms: u64,
+        instance_expiry_ms: u64,
+    ) -> Result<Option<tixology_agent_cloud::Definition>, PluginError> {
+        let (Some(id), Some(name)) = (&self.image_id, &self.image_name) else {
+            return Ok(None);
+        };
+        build_cloud_definition(
+            resolved,
+            &GcpWorkloadParams {
+                image_id: id.clone(),
+                image_name: name.clone(),
+                subnetwork: self.subnetwork.clone(),
+                public_debian_image: self.public_debian_image,
+                machines: [(1, self.machine_type.clone())].into(),
+                extra_capabilities: Default::default(),
+                unit_cost: self.max_instance_cost_micros,
+                max_instance_cost: self.max_instance_cost_micros,
+                max_total_cost: self.max_total_cost_micros,
+                max_concurrency: self.max_concurrency,
+                provision_until_ms,
+                instance_expiry_ms,
+            },
+        )
+        .map(Some)
+    }
+}
+
 pub fn build_gcp_canary_plan(
     resolved: &GcpResolvedConfig,
     inputs: &GcpCanaryInputs,
@@ -579,31 +610,15 @@ pub fn build_gcp_canary_plan(
         .ok_or_else(|| invalid("invalid_canary_time", "invalid canary expiry time"))?;
     // Keep the provisioning window short relative to the fixed expiry.
     let provision_until_ms = now + 30_000;
-    let definition_digest =
-        if let (Some(id), Some(name)) = (&validated.image_id, &validated.image_name) {
-            let definition = build_cloud_definition(
-                resolved,
-                &GcpWorkloadParams {
-                    image_id: id.clone(),
-                    image_name: name.clone(),
-                    subnetwork: validated.subnetwork.clone(),
-                    public_debian_image: validated.public_debian_image,
-                    machines: [(1, validated.machine_type.clone())].into(),
-                    extra_capabilities: Default::default(),
-                    unit_cost: validated.max_instance_cost_micros,
-                    max_instance_cost: validated.max_instance_cost_micros,
-                    max_total_cost: validated.max_total_cost_micros,
-                    max_concurrency: validated.max_concurrency,
-                    provision_until_ms,
-                    instance_expiry_ms: expiry,
-                },
-            )?;
-            Some(hex::encode(definition.digest().map_err(|_| {
-                invalid("invalid_gcp_definition", "invalid reviewed GCP definition")
-            })?))
-        } else {
-            None
-        };
+    let definition_digest = validated
+        .build_definition(resolved, provision_until_ms, expiry)?
+        .map(|definition| {
+            definition
+                .digest()
+                .map(hex::encode)
+                .map_err(|_| invalid("invalid_gcp_definition", "invalid reviewed GCP definition"))
+        })
+        .transpose()?;
     let mut plan = GcpCanaryPlan {
         validated,
         image_pin_required: definition_digest.is_none(),

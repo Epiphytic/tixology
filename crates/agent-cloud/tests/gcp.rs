@@ -3,7 +3,7 @@ use std::time::Instant;
 use serde_json::Value;
 use tixology_agent_cloud::{
     Cloud, Definition,
-    gcp::{Compute, ComputeTransport},
+    gcp::{CleanupVerification, Compute, ComputeTransport, format_utc_timestamp_ms},
 };
 
 struct Offline;
@@ -541,7 +541,7 @@ fn atomic_delete_and_scheduled_cleanup_require_matching_evidence() {
     };
     assert!(matches!(
         compute.verify_cleanup_schedule(&request.owner, "101", deadline()),
-        Some(tixology_agent_cloud::gcp::CleanupVerification::ScheduledDeleteVerified { .. })
+        Some(CleanupVerification::ScheduledDeleteVerified { .. })
     ));
     assert_eq!(
         compute.delete(&change, deadline()).unwrap().evidence,
@@ -586,6 +586,48 @@ fn atomic_delete_and_scheduled_cleanup_require_matching_evidence() {
             .verify_cleanup_schedule(&request.owner, "101", deadline())
             .is_none()
     );
+
+    for auto_delete in [false, true] {
+        let mut vm = live.clone();
+        vm["disks"].as_array_mut().unwrap().push(json!({
+            "boot": false,
+            "autoDelete": auto_delete,
+            "source": link("zones/us-central1-a/disks/data-disk"),
+        }));
+        fake.0.borrow_mut().instance = vm;
+        let result = compute.verify_cleanup_schedule(&request.owner, "101", deadline());
+        if auto_delete {
+            assert!(matches!(
+                result,
+                Some(CleanupVerification::ScheduledDeleteVerified {
+                    all_disks_auto_delete: true,
+                    ..
+                })
+            ));
+        } else {
+            assert!(result.is_none(), "secondary disk would survive termination");
+        }
+    }
+
+    for (offset_ms, matches_expiry) in [(1000, false), (0, true)] {
+        let mut vm = live.clone();
+        vm["resourceStatus"] = json!({
+            "scheduling": {
+                "terminationTimestamp":
+                    format_utc_timestamp_ms(definition.instance_expiry_ms + offset_ms).unwrap(),
+            },
+        });
+        fake.0.borrow_mut().instance = vm;
+        let result = compute.verify_cleanup_schedule(&request.owner, "101", deadline());
+        if matches_expiry {
+            assert!(matches!(
+                result,
+                Some(CleanupVerification::ScheduledDeleteVerified { .. })
+            ));
+        } else {
+            assert!(result.is_none(), "provider termination timestamp drifted");
+        }
+    }
     fake.0.borrow_mut().instance = Value::Null;
     assert!(
         compute

@@ -746,7 +746,32 @@ pub fn evaluate_inventory_snapshot_json(
     zone: Option<&str>,
     expected_absent_ids: &[String],
 ) -> Option<PostExpiryInventoryReport> {
+    evaluate_inventory_snapshot_json_for_project(raw, None, zone, expected_absent_ids)
+}
+
+pub fn evaluate_inventory_snapshot_json_for_project(
+    raw: &str,
+    project: Option<&str>,
+    zone: Option<&str>,
+    expected_absent_ids: &[String],
+) -> Option<PostExpiryInventoryReport> {
     let snapshot: Value = serde_json::from_str(raw).ok()?;
+    let mut project = project;
+    let mut zone = zone;
+    if let Some(value) = snapshot.get("project") {
+        let value = value.as_str().filter(|value| project_id(value))?;
+        if project.is_some_and(|expected| expected != value) {
+            return None;
+        }
+        project = Some(value);
+    }
+    if let Some(value) = snapshot.get("zone") {
+        let value = value.as_str().filter(|value| zone_id(value))?;
+        if zone.is_some_and(|expected| expected != value) {
+            return None;
+        }
+        zone = Some(value);
+    }
     let list = |kind: InventoryKind, page_key| {
         let items = match (snapshot.get(kind.collection()), snapshot.get(page_key)) {
             (Some(items), None) | (None, Some(items)) => items.as_array()?,
@@ -772,7 +797,7 @@ pub fn evaluate_inventory_snapshot_json(
         list(InventoryKind::Instances, "instance_pages")?,
         list(InventoryKind::Disks, "disk_pages")?,
         zone,
-        None,
+        project,
         expected_absent_ids,
     )
 }
@@ -805,7 +830,9 @@ impl<'a> InventoryScan<'a> {
         project: Option<&'a str>,
         expected_ids: &'a [String],
     ) -> Option<Self> {
-        if zone.is_some_and(|zone| !zone_id(zone)) || !expected_ids.iter().all(|id| numeric_id(id))
+        if zone.is_some_and(|zone| !zone_id(zone))
+            || project.is_some_and(|project| !project_id(project))
+            || !expected_ids.iter().all(|id| numeric_id(id))
         {
             return None;
         }
@@ -816,18 +843,69 @@ impl<'a> InventoryScan<'a> {
             managed_links: HashSet::new(),
             managed_names: HashSet::new(),
             report: PostExpiryInventoryReport {
-                project: project
-                    .filter(|project| project_id(project))
-                    .map(str::to_owned),
+                project: project.map(str::to_owned),
                 zone: zone.map(str::to_owned),
                 ..Default::default()
             },
         })
     }
 
+    fn resource_scope<'b>(
+        &self,
+        item: &'b Value,
+        kind: InventoryKind,
+    ) -> Option<(Option<&'b str>, Option<&'b str>)> {
+        let mut link = None;
+        let mut resource_zone = None;
+        if !item["selfLink"].is_null() {
+            let path = compute_path(item["selfLink"].as_str()?);
+            let parts: Vec<_> = path.split('/').collect();
+            let ["projects", project, "zones", zone, collection, name] = parts.as_slice() else {
+                return None;
+            };
+            if *collection != kind.collection()
+                || !resource_name(name)
+                || !self.matches_scope(Some(project), zone)
+            {
+                return None;
+            }
+            link = Some(path);
+            resource_zone = Some(*zone);
+        }
+        if !item["zone"].is_null() {
+            let raw = item["zone"].as_str()?;
+            let path = compute_path(raw);
+            let parts: Vec<_> = path.split('/').collect();
+            let (project, zone) = match parts.as_slice() {
+                ["projects", project, "zones", zone] => (Some(*project), *zone),
+                [zone] if raw == path => (None, *zone),
+                _ => return None,
+            };
+            if !self.matches_scope(project, zone)
+                || resource_zone.is_some_and(|expected| zone != expected)
+                || project.is_some_and(|project| {
+                    link.is_some_and(|path| path.split('/').nth(1) != Some(project))
+                })
+            {
+                return None;
+            }
+            resource_zone = Some(zone);
+        }
+        Some((link, resource_zone))
+    }
+
+    fn matches_scope(&self, project: Option<&str>, zone: &str) -> bool {
+        zone_id(zone)
+            && self.zone.is_none_or(|expected| expected == zone)
+            && project.is_none_or(|project| {
+                project_id(project) && self.project.is_none_or(|expected| expected == project)
+            })
+    }
+
     fn instances(&mut self, items: Vec<&Value>) -> Option<()> {
         self.report.instances += items.len();
         for instance in items {
+            let (link, zone) = self.resource_scope(instance, InventoryKind::Instances)?;
             let id = inventory_id(
                 instance,
                 &self.expected,
@@ -838,15 +916,12 @@ impl<'a> InventoryScan<'a> {
                 self.report
                     .leftover_managed_instance_ids
                     .push(id?.into_owned());
-                if let Some(link) = instance["selfLink"].as_str().and_then(instance_link) {
+                if let Some(link) = link {
                     self.managed_links.insert(link.to_owned());
                 } else if let Some(name) =
                     instance["name"].as_str().filter(|name| resource_name(name))
                 {
-                    let zone = instance["zone"]
-                        .as_str()
-                        .and_then(|value| value.rsplit('/').next())
-                        .or(self.zone);
+                    let zone = zone.or(self.zone);
                     self.managed_names
                         .insert((zone.map(str::to_owned), name.to_owned()));
                 }
@@ -858,6 +933,7 @@ impl<'a> InventoryScan<'a> {
     fn disks(&mut self, items: Vec<&Value>) -> Option<()> {
         self.report.disks += items.len();
         for disk in items {
+            self.resource_scope(disk, InventoryKind::Disks)?;
             let mut is_managed = managed(disk)? || is_tix_managed_disk_name(disk);
             let id = inventory_id(
                 disk,
@@ -905,11 +981,14 @@ impl<'a> InventoryScan<'a> {
     }
 }
 
-fn instance_link(link: &str) -> Option<&str> {
-    let path = link
-        .strip_prefix("https://www.googleapis.com/compute/v1/")
+fn compute_path(link: &str) -> &str {
+    link.strip_prefix("https://www.googleapis.com/compute/v1/")
         .or_else(|| link.strip_prefix("https://compute.googleapis.com/compute/v1/"))
-        .unwrap_or(link);
+        .unwrap_or(link)
+}
+
+fn instance_link(link: &str) -> Option<&str> {
+    let path = compute_path(link);
     let mut segments = path.split('/');
     match (
         segments.next(),

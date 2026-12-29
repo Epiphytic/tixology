@@ -1,7 +1,11 @@
 use std::{
-    fs::File,
-    io::{self, Read},
-    path::PathBuf,
+    fs::{self, File},
+    io::{self, Read, Write},
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    },
+    path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -9,15 +13,23 @@ use std::{
 use clap::{Args, Subcommand};
 use serde::Serialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tixology_agent_cloud::gcp::{
+    CleanupVerification, Compute, format_utc_timestamp_ms,
     http::{
-        GcloudTransport, evaluate_inventory_snapshot_json, probe_full_inventory, probe_inventory,
+        GcloudTransport, PostExpiryInventoryReport, evaluate_inventory_snapshot_json_for_project,
+        probe_full_inventory, probe_inventory,
     },
     metering::{MeterCheckOptions, evaluate_bq_export_json, validate_bq_table_id},
+    parse_utc_timestamp_ms,
 };
+use tixology_agent_cloud::{
+    CloudApi, Create, Definition, Evidence, Lookup, LookupKey, LookupMode, Placement,
+};
+use tixology_agent_provider::Fence;
 use tixology_config_core::{CliOverrides, native::load_workspace_config};
 use tixology_plugin_cloud_gcp::{
-    GcpCanaryInputs, GcpResolvedConfig, build_gcp_canary_plan, is_prod_project_id,
+    GcpCanaryInputs, GcpCanaryPlan, GcpResolvedConfig, build_gcp_canary_plan, is_prod_project_id,
     resolve_gcp_config, validate_gcp_canary_config, validate_gcp_dev_target,
     validate_gcp_project_id,
 };
@@ -34,6 +46,8 @@ pub(crate) enum CloudCommand {
     Preflight(CanaryArgs),
     /// Print a dev canary plan for review.
     CanaryPlan(PlanArgs),
+    /// Review or execute one bounded dev canary.
+    CanaryRun(CanaryRunArgs),
     /// Check billing export freshness, attribution, and spend.
     MeterCheck(MeterArgs),
     /// Check for resources that remain after expiry.
@@ -52,6 +66,8 @@ struct ConfigArgs {
     profile: Option<String>,
     #[arg(long)]
     json: bool,
+    #[arg(long = "allow-project")]
+    allow_projects: Vec<String>,
 }
 
 #[derive(Args)]
@@ -111,7 +127,41 @@ pub(crate) struct PlanArgs {
 }
 
 #[derive(Args)]
+pub(crate) struct CanaryRunArgs {
+    #[command(flatten)]
+    canary: CanaryArgs,
+    #[arg(long)]
+    execute: bool,
+    #[arg(long)]
+    confirm: Option<String>,
+    #[arg(long)]
+    max_lifetime_minutes: Option<u64>,
+    #[arg(long)]
+    spending_cap_micro_usd: Option<u64>,
+    #[arg(long)]
+    now_ms: Option<u64>,
+    #[arg(long)]
+    receipt_dir: Option<PathBuf>,
+    #[arg(long)]
+    verify_post_expiry: bool,
+    #[arg(long, conflicts_with = "billing_export_table")]
+    bq_table: Option<String>,
+    #[command(flatten)]
+    window: BillingWindow,
+}
+
+#[derive(Args)]
+struct BillingWindow {
+    #[arg(long, conflicts_with = "window_hours")]
+    since_utc: Option<String>,
+    #[arg(long, conflicts_with = "since_utc", value_parser = clap::value_parser!(u64).range(1..=744))]
+    window_hours: Option<u64>,
+}
+
+#[derive(Args)]
 pub(crate) struct MeterArgs {
+    #[command(flatten)]
+    window: BillingWindow,
     #[command(flatten)]
     config: ConfigArgs,
     #[arg(long)]
@@ -136,6 +186,8 @@ pub(crate) struct MeterArgs {
 pub(crate) struct InventoryArgs {
     #[command(flatten)]
     probe: ProbeArgs,
+    #[arg(long, conflicts_with = "zone")]
+    all_zones: bool,
     #[arg(long)]
     input: Option<PathBuf>,
     #[arg(long = "expect-absent-id")]
@@ -164,6 +216,9 @@ impl From<PluginError> for CloudError {
 
 impl ConfigArgs {
     fn load(&self, zone: Option<String>) -> Result<GcpResolvedConfig, CloudError> {
+        for id in &self.allow_projects {
+            validate_gcp_project_id(id)?;
+        }
         let cwd = std::env::current_dir()
             .map_err(|_| CloudError::new("config_error", "cannot resolve the working directory"))?;
         let root = cwd
@@ -202,7 +257,18 @@ impl ConfigArgs {
             resolved.zone = zone;
         }
         validate_gcp_dev_target(&resolved)?;
+        self.require_allowed(&resolved.project_id)?;
         Ok(resolved)
+    }
+
+    fn require_allowed(&self, project: &str) -> Result<(), CloudError> {
+        if !self.allow_projects.is_empty() && !self.allow_projects.iter().any(|id| id == project) {
+            return Err(CloudError::new(
+                "project_not_allowlisted",
+                "the GCP project is outside the project allowlist",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -238,6 +304,7 @@ impl CloudCommand {
             Self::Probe(args) => args.config.json,
             Self::Preflight(args) => args.config.json,
             Self::CanaryPlan(args) => args.canary.config.json,
+            Self::CanaryRun(args) => args.canary.config.json,
             Self::MeterCheck(args) => args.config.json,
             Self::Inventory(args) => args.probe.config.json,
         };
@@ -278,16 +345,9 @@ impl CloudCommand {
                     ..args.canary.inputs()
                 };
                 let plan = build_gcp_canary_plan(&config, &inputs)?;
-                let mut report = serialize(&plan)?;
-                report["scheduling"] = json!({
-                    "terminationTime":plan.termination_time,
-                    "instanceTerminationAction":plan.instance_termination_action,
-                });
-                report["disks"] = json!([{"boot":true, "autoDelete":plan.boot_disk_auto_delete}]);
-                report["networkInterfaces"] = json!([{"stackType":plan.stack_type}]);
-                report["serviceAccounts"] = json!(plan.service_accounts);
-                Ok((report, true))
+                Ok((plan_json(&plan)?, true))
             }
+            Self::CanaryRun(args) => args.run(&mut LiveCanaryBackend),
             Self::Probe(args) => args.run(),
             Self::MeterCheck(args) => args.run(),
             Self::Inventory(args) => args.run(),
@@ -313,10 +373,18 @@ impl ProbeArgs {
 
 impl InventoryArgs {
     fn run(&self) -> Result<(Value, bool), CloudError> {
-        let target = self.probe.config.load(self.probe.zone.clone())?;
+        let mut target = self.probe.config.load(self.probe.zone.clone())?;
+        if self.all_zones {
+            target.zone = None;
+        }
         let zone = target.zone.as_deref();
         let mut report = if let Some(path) = &self.input {
-            evaluate_inventory_snapshot_json(&read_input(path)?, zone, &self.expect_absent_ids)
+            evaluate_inventory_snapshot_json_for_project(
+                &read_input(path)?,
+                Some(&target.project_id),
+                zone,
+                &self.expect_absent_ids,
+            )
         } else {
             let mut transport = read_transport(&target)?;
             probe_full_inventory(
@@ -337,6 +405,16 @@ impl MeterArgs {
         let target = self.config.load(None)?;
         let project = self.project.as_deref().unwrap_or(&target.project_id);
         validate_gcp_project_id(project)?;
+        self.config.require_allowed(project)?;
+        if self.bq_table.is_some() && self.input.is_none() && self.now_ms.is_some() {
+            return Err(now_ms_refused_live());
+        }
+        if self.input.is_some() && self.window.is_set() {
+            return Err(CloudError::new(
+                "window_filter_requires_bq_table",
+                "billing window filters require a live BigQuery table",
+            ));
+        }
         if self.spending_cap_micros == 0 {
             return Err(CloudError::new(
                 "missing_spending_cap",
@@ -349,17 +427,18 @@ impl MeterArgs {
                 "only USD billing checks are supported",
             ));
         }
-        if let Some(table) = &self.bq_table {
-            validate_bq_table_id(table).map_err(|code| {
-                CloudError::new(
-                    code,
-                    "billing export table must identify a valid dev project and table",
-                )
-            })?;
-        }
+        let now_ms = self.now_ms.map_or_else(wall_clock_ms, Ok)?;
         let (raw, queried) = match (&self.input, &self.bq_table) {
-            (Some(path), _) => (read_input(path)?, false),
-            (None, Some(table)) => (query_billing(table, project)?, true),
+            (Some(path), _) => {
+                if let Some(table) = &self.bq_table {
+                    billing_table(table)?;
+                }
+                (read_input(path)?, false)
+            }
+            (None, Some(table)) => (
+                query_billing(table, project, &self.window.since(now_ms)?)?,
+                true,
+            ),
             (None, None) => {
                 return Err(CloudError::new(
                     "missing_billing_input",
@@ -367,18 +446,7 @@ impl MeterArgs {
                 ));
             }
         };
-        let now_ms = self
-            .now_ms
-            .or_else(|| {
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .ok()?
-                    .as_millis()
-                    .try_into()
-                    .ok()
-            })
-            .ok_or_else(|| CloudError::new("invalid_clock", "cannot read the current time"))?;
-        let eval = evaluate_bq_export_json(
+        meter_report(
             &raw,
             &MeterCheckOptions {
                 expected_project: project.into(),
@@ -388,16 +456,60 @@ impl MeterArgs {
                 max_lag_seconds: self.max_lag_seconds,
                 now_ms,
             },
+            queried,
         )
-        .map_err(|reason| CloudError::new("invalid_billing_export", reason))?;
-        if queried && eval.row_count >= BQ_ROWS {
-            return Err(CloudError::new(
-                "incomplete_billing_export",
-                "billing export exceeded the query row limit",
-            ));
-        }
-        Ok((serialize(&eval)?, eval.ok))
     }
+}
+
+fn meter_report(
+    raw: &str,
+    options: &MeterCheckOptions,
+    queried: bool,
+) -> Result<(Value, bool), CloudError> {
+    let eval = evaluate_bq_export_json(raw, options)
+        .map_err(|reason| CloudError::new("invalid_billing_export", reason))?;
+    if queried && eval.row_count >= BQ_ROWS {
+        return Err(CloudError::new(
+            "incomplete_billing_export",
+            "billing export exceeded the query row limit",
+        ));
+    }
+    Ok((serialize(&eval)?, eval.ok))
+}
+
+impl BillingWindow {
+    fn is_set(&self) -> bool {
+        self.since_utc.is_some() || self.window_hours.is_some()
+    }
+
+    fn since(&self, now_ms: u64) -> Result<String, CloudError> {
+        let since = match (&self.since_utc, self.window_hours) {
+            (Some(since), _) => parse_utc_timestamp_ms(since).filter(|since| *since <= now_ms),
+            (None, Some(hours)) => now_ms.checked_sub(hours * 3_600_000),
+            (None, None) => Some(now_ms.saturating_sub(24 * 3_600_000)),
+        };
+        since.and_then(format_utc_timestamp_ms).ok_or_else(|| {
+            CloudError::new(
+                "invalid_billing_window",
+                "invalid or future billing window start",
+            )
+        })
+    }
+}
+
+fn wall_clock_ms() -> Result<u64, CloudError> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| elapsed.as_millis().try_into().ok())
+        .ok_or_else(|| CloudError::new("invalid_clock", "cannot read the current time"))
+}
+
+fn now_ms_refused_live() -> CloudError {
+    CloudError::new(
+        "now_ms_refused_live",
+        "live operations require the current time",
+    )
 }
 
 fn incomplete_inventory() -> CloudError {
@@ -435,18 +547,22 @@ fn read_input(path: &std::path::Path) -> Result<String, CloudError> {
     Ok(raw)
 }
 
-fn query_billing(table: &str, project: &str) -> Result<String, CloudError> {
-    let (job_project, _, _) = validate_bq_table_id(table).map_err(|code| {
+fn billing_table(table: &str) -> Result<(&str, &str, &str), CloudError> {
+    validate_bq_table_id(table).map_err(|code| {
         CloudError::new(
             code,
             "billing export table must identify a valid dev project and table",
         )
-    })?;
+    })
+}
+
+fn query_billing(table: &str, project: &str, since_utc: &str) -> Result<String, CloudError> {
+    let (job_project, _, _) = billing_table(table)?;
     let query = format!(
         "SELECT project.id AS project_id, billing_account_id, currency, CAST(cost AS STRING) AS cost, \
          ARRAY(SELECT AS STRUCT CAST(credit.amount AS STRING) AS amount FROM UNNEST(credits) credit) AS credits, \
          labels, FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%E*SZ', export_time) AS export_time \
-         FROM `{table}` WHERE project.id = @project LIMIT {BQ_ROWS}"
+         FROM `{table}` WHERE project.id = @project AND export_time >= @since_utc LIMIT {BQ_ROWS}"
     );
     let error = || CloudError::new("billing_query_failed", "bounded BigQuery read failed");
     let (status, raw) = crate::bounded_process::process_output(
@@ -459,6 +575,7 @@ fn query_billing(table: &str, project: &str) -> Result<String, CloudError> {
             "--maximum_bytes_billed=1073741824",
             &format!("--max_rows={BQ_ROWS}"),
             &format!("--parameter=project:STRING:{project}"),
+            &format!("--parameter=since_utc:TIMESTAMP:{since_utc}"),
             &query,
         ]),
         INPUT_LIMIT,
@@ -469,4 +586,516 @@ fn query_billing(table: &str, project: &str) -> Result<String, CloudError> {
         return Err(error());
     }
     String::from_utf8(raw).map_err(|_| error())
+}
+
+fn plan_json(plan: &GcpCanaryPlan) -> Result<Value, CloudError> {
+    let mut report = serialize(plan)?;
+    report["scheduling"] = json!({
+        "terminationTime": plan.termination_time,
+        "instanceTerminationAction": plan.instance_termination_action,
+    });
+    report["disks"] = json!([{"boot": true, "autoDelete": plan.boot_disk_auto_delete}]);
+    report["networkInterfaces"] = json!([{
+        "stackType": plan.stack_type,
+        "subnetwork": format!("projects/{}/regions/{}/subnetworks/{}",
+            plan.validated.project_id, plan.validated.region, plan.validated.subnetwork),
+    }]);
+    report["serviceAccounts"] = json!(plan.service_accounts);
+    Ok(report)
+}
+
+struct CanaryCreation {
+    instance_id: Option<String>,
+    cleanup: Option<CleanupVerification>,
+}
+
+trait CanaryBackend {
+    fn pre_inventory(
+        &mut self,
+        target: &GcpResolvedConfig,
+    ) -> Result<PostExpiryInventoryReport, CloudError>;
+
+    fn create_and_verify(
+        &mut self,
+        plan: &GcpCanaryPlan,
+        definition: Definition,
+    ) -> Result<CanaryCreation, CloudError>;
+
+    fn post_expiry_inventory(
+        &mut self,
+        target: &GcpResolvedConfig,
+        expected_absent_ids: &[String],
+    ) -> Result<PostExpiryInventoryReport, CloudError>;
+
+    fn meter_check(
+        &mut self,
+        table: &str,
+        options: &MeterCheckOptions,
+        window: &BillingWindow,
+    ) -> Result<(Value, bool), CloudError>;
+}
+
+struct LiveCanaryBackend;
+
+impl CanaryBackend for LiveCanaryBackend {
+    fn pre_inventory(
+        &mut self,
+        target: &GcpResolvedConfig,
+    ) -> Result<PostExpiryInventoryReport, CloudError> {
+        self.post_expiry_inventory(target, &[])
+    }
+
+    fn create_and_verify(
+        &mut self,
+        plan: &GcpCanaryPlan,
+        definition: Definition,
+    ) -> Result<CanaryCreation, CloudError> {
+        let invalid = || CloudError::new("invalid_gcp_definition", "invalid canary definition");
+        let approved = &plan.validated;
+        let definition_digest = definition.digest().map_err(|_| invalid())?;
+        let mut digest = Sha256::new();
+        digest.update(b"tixology/gcp/canary-create/v1\0");
+        digest.update(plan.plan_digest.as_bytes());
+        digest.update(definition_digest);
+        let token: [u8; 32] = digest.finalize().into();
+        let request = Create {
+            owner: Fence {
+                project: approved.project_id.clone(),
+                provider: "gcp".into(),
+                generation: 1,
+                shortage: "dev-canary".into(),
+                token,
+                definition: definition_digest,
+                host_key: "cloud-canary".into(),
+            },
+            placement: Placement {
+                account: definition.account.clone(),
+                image: definition.image.clone(),
+                region: definition.region.clone(),
+                machine: approved.machine_type.clone(),
+                units: 1,
+                expires_at_ms: definition.instance_expiry_ms,
+            },
+            token: hex::encode(&token[..16]),
+        };
+        let transport = GcloudTransport::reviewed_insert(
+            &approved.project_id,
+            &approved.zone,
+            &approved.provisioning_sa,
+        )
+        .ok_or_else(invalid)?;
+        let mut compute = Compute::new(definition, &approved.zone, &approved.subnetwork, transport)
+            .map_err(|_| invalid())?;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut snapshot = compute.create(&request, deadline);
+        if snapshot.is_none() && compute.last_insert_id().is_some() {
+            // Acknowledged inserts can take time to reach RUNNING. Poll the exact
+            // operation and instance through read-only lookups.
+            let lookup = Lookup {
+                account: request.placement.account.clone(),
+                region: request.placement.region.clone(),
+                owner: request.owner.clone(),
+                key: LookupKey::CreateToken(request.token.clone()),
+                mode: LookupMode::Settle,
+                operation: request.token.clone(),
+            };
+            while snapshot.is_none() && Instant::now() < deadline {
+                std::thread::sleep(
+                    Duration::from_millis(500)
+                        .min(deadline.saturating_duration_since(Instant::now())),
+                );
+                snapshot = compute.lookup(&lookup, deadline);
+            }
+        }
+        if let Some(snapshot) = snapshot
+            && let Evidence::Applied(instance) = snapshot.evidence
+        {
+            let id = instance.identity.id;
+            let cleanup = compute.verify_cleanup_schedule(&request.owner, &id, deadline);
+            return Ok(CanaryCreation {
+                instance_id: Some(id),
+                cleanup,
+            });
+        }
+        Ok(CanaryCreation {
+            instance_id: compute.last_insert_id().map(str::to_owned),
+            cleanup: None,
+        })
+    }
+
+    fn post_expiry_inventory(
+        &mut self,
+        target: &GcpResolvedConfig,
+        expected_absent_ids: &[String],
+    ) -> Result<PostExpiryInventoryReport, CloudError> {
+        probe_full_inventory(
+            &mut read_transport(target)?,
+            target.zone.as_deref(),
+            expected_absent_ids,
+            Instant::now() + Duration::from_secs(30),
+        )
+        .ok_or_else(incomplete_inventory)
+    }
+
+    fn meter_check(
+        &mut self,
+        table: &str,
+        options: &MeterCheckOptions,
+        window: &BillingWindow,
+    ) -> Result<(Value, bool), CloudError> {
+        let since = window.since(options.now_ms)?;
+        let raw = query_billing(table, &options.expected_project, &since)?;
+        meter_report(&raw, options, true)
+    }
+}
+
+impl CanaryRunArgs {
+    fn run(&self, backend: &mut impl CanaryBackend) -> Result<(Value, bool), CloudError> {
+        if !self.execute && self.confirm.is_some() {
+            return Err(CloudError::new(
+                "confirm_requires_execute",
+                "confirmation requires execution",
+            ));
+        }
+        if self.execute && self.now_ms.is_some() {
+            return Err(now_ms_refused_live());
+        }
+        if self.execute && self.spending_cap_micro_usd.is_none_or(|cap| cap == 0) {
+            return Err(CloudError::new(
+                "missing_spending_cap",
+                "a positive spending cap is required",
+            ));
+        }
+        if self.execute && (self.canary.image_id.is_none() || self.canary.image_name.is_none()) {
+            return Err(CloudError::new(
+                "missing_image_pin",
+                "a pinned image ID and name are required",
+            ));
+        }
+        let lifetime_seconds = match self.max_lifetime_minutes {
+            Some(minutes @ 1..=30) => minutes * 60,
+            None if !self.execute => 300,
+            _ => {
+                return Err(CloudError::new(
+                    "invalid_gcp_lifetime",
+                    "a lifetime of 1 to 30 minutes is required",
+                ));
+            }
+        };
+
+        let target = self.canary.config.load(self.canary.zone.clone())?;
+        // Use a fixed review clock so the digest can be confirmed in a later invocation.
+        // Bind the execution definition to the current clock immediately before creation.
+        let inputs = GcpCanaryInputs {
+            now_ms: Some(self.now_ms.unwrap_or(0)),
+            lifetime_seconds: Some(lifetime_seconds),
+            spending_cap_micros: self
+                .spending_cap_micro_usd
+                .or(self.canary.spending_cap_micros),
+            billing_export_table: self
+                .bq_table
+                .clone()
+                .or_else(|| self.canary.billing_export_table.clone()),
+            ..self.canary.inputs()
+        };
+        let plan = build_gcp_canary_plan(&target, &inputs)?;
+        let table = plan.validated.billing_export_table.as_deref();
+        if self.window.is_set() {
+            if table.is_none() {
+                return Err(CloudError::new(
+                    "window_filter_requires_bq_table",
+                    "billing window filters require a live BigQuery table",
+                ));
+            }
+            self.window.since(wall_clock_ms()?)?;
+        }
+        if !self.execute {
+            let mut report = plan_json(&plan)?;
+            report["dry_run"] = json!(true);
+            return Ok((report, true));
+        }
+        if self
+            .confirm
+            .as_deref()
+            .is_none_or(|token| token != "canary-dev-30m" && token != plan.plan_digest)
+        {
+            return Err(CloudError::new(
+                "invalid_confirmation",
+                "a valid canary confirmation is required",
+            ));
+        }
+        let path: PathBuf = self
+            .receipt_dir
+            .as_deref()
+            .ok_or_else(invalid_receipt_dir)?
+            .components()
+            .collect();
+        let receipt_dir = CanaryReceiptDir::open(&path)?;
+        let pending = receipt_dir.reserve()?;
+        if !receipt_dir.is_empty(&path, Some(".canary-receipt.tmp"))? {
+            return Err(invalid_receipt_dir());
+        }
+
+        let pre = backend.pre_inventory(&target)?;
+        if !pre.clean {
+            return Err(CloudError::new(
+                "dirty_pre_inventory",
+                "managed resources remain before canary creation",
+            ));
+        }
+        let mut pre_inventory = serialize(&pre)?;
+        if let Some(summary) = pre_inventory.as_object_mut() {
+            summary.remove("project");
+            summary.remove("zone");
+        }
+        pre_inventory.sort_all_objects();
+        let pre_inventory_digest = hex::encode(Sha256::digest(pre_inventory.to_string()));
+        let now = wall_clock_ms()?;
+        let expiry = now + lifetime_seconds * 1000;
+        let definition = plan
+            .validated
+            .build_definition(&target, now + 30_000, expiry)?
+            .ok_or_else(|| CloudError::new("missing_image_pin", "a pinned image is required"))?;
+        let definition_digest = definition
+            .digest()
+            .map(hex::encode)
+            .map_err(|_| CloudError::new("invalid_gcp_definition", "invalid canary definition"))?;
+
+        let creation = backend.create_and_verify(&plan, definition)?;
+        let cleanup = match creation.cleanup {
+            Some(CleanupVerification::ScheduledDeleteVerified {
+                instance_id,
+                termination_time,
+                boot_disk_auto_delete,
+                all_disks_auto_delete,
+            }) => json!({
+                "status": "scheduled_delete_verified",
+                "instance_id": instance_id,
+                "termination_time": termination_time,
+                "boot_disk_auto_delete": boot_disk_auto_delete,
+                "all_disks_auto_delete": all_disks_auto_delete,
+            }),
+            None => Value::Null,
+        };
+        let mut receipt = json!({
+            "ok": !cleanup.is_null() && !self.verify_post_expiry,
+            "dry_run": false,
+            "plan_digest": plan.plan_digest,
+            "definition_digest": definition_digest,
+            "project": target.project_id,
+            "zone": target.zone,
+            "pre_inventory": pre_inventory,
+            "pre_inventory_digest": pre_inventory_digest,
+            "instance_id": creation.instance_id,
+            "cleanup_verification": cleanup,
+        });
+        if cleanup.is_null() {
+            receipt["code"] = json!(if creation.instance_id.is_some() {
+                "cleanup_verification_failed"
+            } else {
+                "create_unverified"
+            });
+        }
+        if pending.publish(&receipt).is_err() {
+            return Ok((receipt_write_failure(receipt), false));
+        }
+        if let Some(id) = creation.instance_id.filter(|_| self.verify_post_expiry) {
+            let (post, post_passed) = self.verify_expiry(backend, &target, &plan, id, expiry);
+            let passed = post_passed && !cleanup.is_null();
+            receipt["post_expiry"] = post;
+            receipt["ok"] = json!(passed);
+            if receipt_dir
+                .reserve()
+                .and_then(|pending| pending.publish(&receipt))
+                .is_err()
+            {
+                return Ok((receipt_write_failure(receipt), false));
+            }
+            return Ok((receipt, passed));
+        }
+        Ok((receipt, !cleanup.is_null()))
+    }
+
+    fn verify_expiry(
+        &self,
+        backend: &mut impl CanaryBackend,
+        target: &GcpResolvedConfig,
+        plan: &GcpCanaryPlan,
+        id: String,
+        expiry: u64,
+    ) -> (Value, bool) {
+        let wait_until_expiry = || -> Result<u64, CloudError> {
+            let now = wall_clock_ms()?;
+            std::thread::sleep(Duration::from_millis(expiry.saturating_sub(now)));
+            let now = wall_clock_ms()?;
+            if now < expiry {
+                return Err(CloudError::new(
+                    "invalid_clock",
+                    "the clock moved before the canary expiry",
+                ));
+            }
+            Ok(now)
+        };
+        let now = match wait_until_expiry() {
+            Ok(now) => now,
+            Err(error) => return (error_json(error), false),
+        };
+        let (inventory, clean) = match backend.post_expiry_inventory(target, &[id]) {
+            Ok(report) => (json!(report), report.clean),
+            Err(error) => (error_json(error), false),
+        };
+        let approved = &plan.validated;
+        let (meter, billed) = match &approved.billing_export_table {
+            Some(table) => match backend.meter_check(
+                table,
+                &MeterCheckOptions {
+                    expected_project: target.project_id.clone(),
+                    expected_billing_account: approved.billing_account_id.clone(),
+                    expected_currency: "USD".into(),
+                    spend_cap_micros: approved.spending_cap_micros,
+                    max_lag_seconds: approved.max_bq_lag_seconds,
+                    now_ms: now,
+                },
+                &self.window,
+            ) {
+                Ok((report, passed)) => (report, passed),
+                Err(error) => (error_json(error), false),
+            },
+            None => (Value::Null, true),
+        };
+        (
+            json!({"inventory": inventory, "meter_check": meter}),
+            clean && billed,
+        )
+    }
+}
+
+fn error_json(error: CloudError) -> Value {
+    json!({"ok": false, "code": error.code, "error": error.message})
+}
+
+fn invalid_receipt_dir() -> CloudError {
+    CloudError::new(
+        "invalid_receipt_dir",
+        "an empty private receipt directory owned by the current user is required",
+    )
+}
+
+struct CanaryReceiptDir(File);
+
+impl CanaryReceiptDir {
+    fn open(path: &Path) -> Result<Self, CloudError> {
+        let meta = fs::symlink_metadata(path).map_err(|_| invalid_receipt_dir())?;
+        if !meta.is_dir()
+            || meta.uid() != unsafe { libc::geteuid() }
+            || meta.permissions().mode() & 0o777 != 0o700
+        {
+            return Err(invalid_receipt_dir());
+        }
+        let directory = File::options()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(path)
+            .map_err(|_| invalid_receipt_dir())?;
+        let opened = directory.metadata().map_err(|_| invalid_receipt_dir())?;
+        if opened.dev() != meta.dev()
+            || opened.ino() != meta.ino()
+            || opened.uid() != meta.uid()
+            || opened.permissions().mode() & 0o777 != 0o700
+        {
+            return Err(invalid_receipt_dir());
+        }
+        let result = Self(directory);
+        if !result.is_empty(path, None)? {
+            return Err(invalid_receipt_dir());
+        }
+        Ok(result)
+    }
+
+    fn is_empty(&self, path: &Path, except: Option<&str>) -> Result<bool, CloudError> {
+        let mut entries = fs::read_dir(path).map_err(|_| invalid_receipt_dir())?;
+        let empty = entries.all(|entry| {
+            entry.is_ok_and(|entry| except.is_some_and(|name| entry.file_name() == name))
+        });
+        let current = fs::symlink_metadata(path).map_err(|_| invalid_receipt_dir())?;
+        let opened = self.0.metadata().map_err(|_| invalid_receipt_dir())?;
+        Ok(empty && current.dev() == opened.dev() && current.ino() == opened.ino())
+    }
+
+    fn reserve(&self) -> Result<PendingCanaryReceipt<'_>, CloudError> {
+        // The open directory descriptor pins the destination across later path changes.
+        let fd = unsafe {
+            libc::openat(
+                self.0.as_raw_fd(),
+                c".canary-receipt.tmp".as_ptr(),
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                0o600 as libc::c_uint,
+            )
+        };
+        if fd < 0 {
+            return Err(receipt_write_error());
+        }
+        Ok(PendingCanaryReceipt {
+            file: unsafe { File::from_raw_fd(fd) },
+            directory: self,
+            published: false,
+        })
+    }
+}
+
+fn receipt_write_error() -> CloudError {
+    CloudError::new("receipt_write_failed", "cannot write the canary receipt")
+}
+
+fn receipt_write_failure(mut receipt: Value) -> Value {
+    receipt["ok"] = json!(false);
+    receipt["code"] = json!("receipt_write_failed");
+    receipt
+}
+
+struct PendingCanaryReceipt<'a> {
+    file: File,
+    directory: &'a CanaryReceiptDir,
+    published: bool,
+}
+
+impl PendingCanaryReceipt<'_> {
+    fn publish(mut self, receipt: &Value) -> Result<(), CloudError> {
+        self.file
+            .set_permissions(fs::Permissions::from_mode(0o600))
+            .and_then(|()| self.file.write_all(receipt.to_string().as_bytes()))
+            .and_then(|()| self.file.sync_all())
+            .map_err(|_| receipt_write_error())?;
+        let dirfd = self.directory.0.as_raw_fd();
+        let rename = unsafe {
+            libc::renameat(
+                dirfd,
+                c".canary-receipt.tmp".as_ptr(),
+                dirfd,
+                c"canary-receipt.json".as_ptr(),
+            )
+        };
+        if rename != 0 {
+            return Err(receipt_write_error());
+        }
+        self.published = true;
+        self.directory
+            .0
+            .sync_all()
+            .map_err(|_| receipt_write_error())
+    }
+}
+
+impl Drop for PendingCanaryReceipt<'_> {
+    fn drop(&mut self) {
+        if !self.published {
+            unsafe {
+                libc::unlinkat(
+                    self.directory.0.as_raw_fd(),
+                    c".canary-receipt.tmp".as_ptr(),
+                    0,
+                );
+            }
+        }
+    }
 }
