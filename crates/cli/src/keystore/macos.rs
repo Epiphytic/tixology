@@ -2,7 +2,7 @@ use std::{
     env,
     path::Path,
     sync::{
-        OnceLock,
+        Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -63,6 +63,10 @@ fn selected_keychain(path: Option<&Path>) -> Result<SecKeychain, &'static str> {
 // managed process. Only the separate memory-origin service can bypass it.
 fn select_without_interaction_guard(path: Option<&Path>) -> Result<SecKeychain, &'static str> {
     enforce_interaction_policy()?;
+    open_keychain(path)
+}
+
+fn open_keychain(path: Option<&Path>) -> Result<SecKeychain, &'static str> {
     match path {
         Some(path) if path.is_absolute() => SecKeychain::open(path).map_err(native_error),
         Some(_) => Err("TIXOLOGY_KEYCHAIN requires an absolute path"),
@@ -78,6 +82,40 @@ fn current_keychain() -> Result<SecKeychain, &'static str> {
 
 pub(super) fn load(name: &str) -> Result<Option<Secret>, &'static str> {
     load_from(&current_keychain()?, SERVICE, name)
+}
+
+fn noninteractive<T>(
+    action: impl FnOnce(&SecKeychain) -> Result<T, &'static str>,
+) -> Result<T, &'static str> {
+    let selected = env::var_os("TIXOLOGY_KEYCHAIN");
+    if selected.is_none() && qa_noninteractive() {
+        return Err("noninteractive fixture requires an explicit keychain");
+    }
+    // The framework switch is process-wide. Avoid nested guards, whose
+    // destructors would enable interaction while an outer guard is active.
+    static SERIAL: Mutex<()> = Mutex::new(());
+    let _serial = SERIAL
+        .lock()
+        .map_err(|_| "could not disable macOS Keychain interaction")?;
+    let guard_error = |_| "could not disable macOS Keychain interaction";
+    let _interaction = SecKeychain::user_interaction_allowed()
+        .map_err(guard_error)?
+        .then(SecKeychain::disable_user_interaction)
+        .transpose()
+        .map_err(guard_error)?;
+    action(&open_keychain(selected.as_deref().map(Path::new))?)
+}
+
+pub(super) fn load_noninteractive(name: &str) -> Result<Option<Secret>, &'static str> {
+    noninteractive(|keychain| load_from(keychain, SERVICE, name))
+}
+
+pub(super) fn delete_noninteractive(name: &str) -> Result<(), &'static str> {
+    noninteractive(|keychain| delete_from(keychain, name, None))
+}
+
+pub(super) fn delete_pinned_noninteractive(name: &str, pinned: &str) -> Result<(), &'static str> {
+    noninteractive(|keychain| delete_from(keychain, name, Some(pinned)))
 }
 
 fn load_from(
@@ -263,12 +301,15 @@ impl InspectedItem {
     }
 }
 
-pub(super) fn delete(name: &str) -> Result<(), &'static str> {
-    delete_item(name, None)
+fn delete_item(name: &str, pinned: Option<&str>) -> Result<(), &'static str> {
+    delete_from(&current_keychain()?, name, pinned)
 }
 
-fn delete_item(name: &str, pinned: Option<&str>) -> Result<(), &'static str> {
-    let keychain = current_keychain()?;
+fn delete_from(
+    keychain: &SecKeychain,
+    name: &str,
+    pinned: Option<&str>,
+) -> Result<(), &'static str> {
     match keychain.find_generic_password(SERVICE, name) {
         Ok((secret, item)) => {
             if let Some(pinned) = pinned {
@@ -279,7 +320,7 @@ fn delete_item(name: &str, pinned: Option<&str>) -> Result<(), &'static str> {
         Err(err) if err.code() == -25300 => return Ok(()),
         Err(err) => return Err(native_error(err)),
     }
-    verify_removed(&keychain, name)
+    verify_removed(keychain, name)
 }
 
 fn verify_removed(keychain: &SecKeychain, name: &str) -> Result<(), &'static str> {

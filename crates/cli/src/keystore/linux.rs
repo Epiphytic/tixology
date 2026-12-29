@@ -5,14 +5,15 @@ use secret_service::{
     blocking::{Item, SecretService},
 };
 use zbus::{
-    blocking::Connection,
+    blocking::{Connection, Proxy},
     fdo::{RequestNameFlags, RequestNameReply},
+    zvariant::OwnedObjectPath,
 };
 use zeroize::Zeroizing;
 
 use super::Secret;
 
-const UNAVAILABLE: &str = "could not connect to Secret Service. For headless use, omit --profile and set TIXOLOGY_SECRET_KEY";
+pub(super) const UNAVAILABLE: &str = "could not connect to Secret Service. For headless use, omit --profile and set TIXOLOGY_SECRET_KEY";
 const CREATION_NAME: &str = "org.tixology.CliSigningKeyCreate";
 const LOCKED: &str = "Secret Service collection locked or access denied";
 
@@ -51,6 +52,25 @@ fn native_error(error: Error) -> &'static str {
     }
 }
 
+fn require_unlocked(item: &Item<'_>) -> Result<(), &'static str> {
+    if item.is_locked().map_err(native_error)? {
+        return Err(LOCKED);
+    }
+    Ok(())
+}
+
+pub(super) fn load_noninteractive(name: &str) -> Result<Option<Secret>, &'static str> {
+    load(name)
+}
+
+pub(super) fn delete_noninteractive(name: &str) -> Result<(), &'static str> {
+    delete_key(KeyPurpose::Account, name, None, false)
+}
+
+pub(super) fn delete_pinned_noninteractive(name: &str, pinned: &str) -> Result<(), &'static str> {
+    delete_key(KeyPurpose::Account, name, Some(pinned), false)
+}
+
 fn find<'a>(
     service: &'a SecretService<'a>,
     purpose: KeyPurpose,
@@ -80,6 +100,7 @@ fn load_key(purpose: KeyPurpose, name: &str) -> Result<Option<Secret>, &'static 
     let Some(item) = find(&service, purpose, name)? else {
         return Ok(None);
     };
+    require_unlocked(&item)?;
     let data = Zeroizing::new(item.get_secret().map_err(native_error)?);
     let mut secret = Secret::default();
     if data.len() != secret.len() {
@@ -154,29 +175,49 @@ fn create_key(purpose: KeyPurpose, name: &str, secret: &Secret) -> Result<(), &'
     checked
 }
 
-pub(super) fn delete(name: &str) -> Result<(), &'static str> {
-    delete_key(KeyPurpose::Account, name, None)
-}
-
 pub(super) fn delete_memory_origin(name: &str) -> Result<(), &'static str> {
-    delete_key(KeyPurpose::MemoryOrigin, name, None)
+    delete_key(KeyPurpose::MemoryOrigin, name, None, true)
 }
 
 pub(super) fn delete_pinned(name: &str, pinned: &str) -> Result<(), &'static str> {
-    delete_key(KeyPurpose::Account, name, Some(pinned))
+    delete_key(KeyPurpose::Account, name, Some(pinned), true)
 }
 
-fn delete_key(purpose: KeyPurpose, name: &str, pinned: Option<&str>) -> Result<(), &'static str> {
+fn delete_key(
+    purpose: KeyPurpose,
+    name: &str,
+    pinned: Option<&str>,
+    allow_prompt: bool,
+) -> Result<(), &'static str> {
     let connection = Connection::session().map_err(|_| UNAVAILABLE)?;
     reserve_creation(&connection)?;
-    let service = SecretService::connect_with_existing(EncryptionType::Dh, connection)
+    let service = SecretService::connect_with_existing(EncryptionType::Dh, connection.clone())
         .map_err(|_| UNAVAILABLE)?;
     if let Some(item) = find(&service, purpose, name)? {
         if let Some(pinned) = pinned {
+            require_unlocked(&item)?;
             let secret = Zeroizing::new(item.get_secret().map_err(native_error)?);
             super::verify_pinned_secret(&secret, pinned)?;
         }
-        item.delete().map_err(native_error)?;
+        require_unlocked(&item)?;
+        if allow_prompt {
+            item.delete().map_err(native_error)?;
+        } else {
+            // Item::delete runs a provider prompt even for an unlocked item.
+            let proxy = Proxy::new(
+                &connection,
+                "org.freedesktop.secrets",
+                item.item_path.clone(),
+                "org.freedesktop.Secret.Item",
+            )
+            .map_err(|error| native_error(error.into()))?;
+            let prompt: OwnedObjectPath = proxy
+                .call("Delete", &())
+                .map_err(|error| native_error(error.into()))?;
+            if prompt.as_str() != "/" {
+                return Err(LOCKED);
+            }
+        }
     }
     if find(&service, purpose, name)?.is_some() {
         return Err("Secret Service item was not deleted");

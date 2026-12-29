@@ -76,10 +76,12 @@ const MAX_IPC_PROPOSALS: usize = 8;
 
 /// Optional private `0600` runtime config stored at `<daemon-root>/doctor-config.json`
 /// enabling autonomous timer/wakeup probes, filing, and safe pruning (V2-B3, V2-B4).
-#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub struct DoctorRuntimeConfig {
     #[serde(default)]
     pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub auto_cleanup_credentials: bool,
     #[serde(default)]
     pub auto_file_harness_bugs: bool,
     #[serde(default)]
@@ -108,6 +110,33 @@ pub struct DoctorRuntimeConfig {
     pub keychain_lock_marker: Option<PathBuf>,
     #[serde(default)]
     pub tix_bin: Option<PathBuf>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for DoctorRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: Default::default(),
+            auto_cleanup_credentials: true,
+            auto_file_harness_bugs: Default::default(),
+            safe_worktree_prune: Default::default(),
+            origin: Default::default(),
+            project: Default::default(),
+            parent_task: Default::default(),
+            doctor_key_file: Default::default(),
+            central_config_path: Default::default(),
+            repo_root: Default::default(),
+            pool_root: Default::default(),
+            allow_loopback_http: Default::default(),
+            session_probe_file: Default::default(),
+            credentials_probe_file: Default::default(),
+            keychain_lock_marker: Default::default(),
+            tix_bin: Default::default(),
+        }
+    }
 }
 
 pub fn load_doctor_runtime_config(root: &Path) -> Option<DoctorRuntimeConfig> {
@@ -2082,6 +2111,30 @@ pub fn maybe_execute_configured_filing(
     maybe_execute_configured_filing_for_proposals(root, observed_at, &proposals, trigger)
 }
 
+pub fn sweep_expired_agent_credentials(tix_bin: &Path, timeout: Duration) -> Value {
+    let Some(program) = tix_bin.to_str() else {
+        return json!({"ok": false, "error": "invalid tix executable path"});
+    };
+    match run_command_bounded_checked(program, &["credentials", "gc"], timeout) {
+        Ok((out, _)) if !out.status.success() => json!({
+            "ok": false,
+            "exit_code": out.status.code(),
+            "error": "credential cleanup command failed",
+        }),
+        Ok((out, _)) => {
+            let counts = serde_json::from_slice::<Value>(&out.stdout).ok();
+            let Some(removed) = counts.as_ref().and_then(|v| v["removed"].as_u64()) else {
+                return json!({"ok": false, "error": "invalid credential cleanup report"});
+            };
+            let legacy_pending = counts.as_ref().and_then(|v| v["legacy_pending"].as_u64());
+            json!({"ok": true, "removed": removed, "legacy_pending": legacy_pending})
+        }
+        Err(_) => {
+            json!({"ok": false, "error": "credential cleanup command could not run or timed out"})
+        }
+    }
+}
+
 pub fn maybe_execute_configured_filing_for_proposals(
     root: &Path,
     observed_at: u64,
@@ -2089,24 +2142,12 @@ pub fn maybe_execute_configured_filing_for_proposals(
     trigger: &str,
 ) -> Option<Value> {
     let cfg = load_doctor_runtime_config(root)?;
-    if !cfg.enabled || (!cfg.auto_file_harness_bugs && !cfg.safe_worktree_prune) {
+    if !cfg.enabled
+        || (!cfg.auto_cleanup_credentials
+            && !cfg.auto_file_harness_bugs
+            && !cfg.safe_worktree_prune)
+    {
         return None;
-    }
-    let (Some(origin), Some(project), Some(parent_task), Some(key_file)) = (
-        cfg.origin.as_deref(),
-        cfg.project.as_deref(),
-        cfg.parent_task.as_deref(),
-        cfg.doctor_key_file.as_deref(),
-    ) else {
-        return Some(json!({
-            "ok": false,
-            "error": "doctor-config.json missing origin, project, parent_task, or doctor_key_file",
-        }));
-    };
-    if proposals.is_empty() && !cfg.safe_worktree_prune {
-        return Some(
-            json!({ "ok": true, "filed": [], "deduplicated": [], "skipped": "no_proposals" }),
-        );
     }
     let tix_bin = cfg
         .tix_bin
@@ -2118,21 +2159,50 @@ pub fn maybe_execute_configured_filing_for_proposals(
                 .filter(|p| p.is_file())
         })
         .unwrap_or_else(|| PathBuf::from("tix"));
+    let cleanup_status = cfg
+        .auto_cleanup_credentials
+        .then(|| sweep_expired_agent_credentials(&tix_bin, Duration::from_secs(10)));
+    let attach_cleanup = |mut report: Value| {
+        if let Some(cleanup) = &cleanup_status {
+            report["credential_cleanup"] = cleanup.clone();
+        }
+        Some(report)
+    };
+    if (proposals.is_empty() || !cfg.auto_file_harness_bugs) && !cfg.safe_worktree_prune {
+        return attach_cleanup(
+            json!({ "ok": true, "filed": [], "deduplicated": [], "skipped": "no_proposals" }),
+        );
+    }
+    let (Some(origin), Some(project), Some(parent_task), Some(key_file)) = (
+        cfg.origin.as_deref(),
+        cfg.project.as_deref(),
+        cfg.parent_task.as_deref(),
+        cfg.doctor_key_file.as_deref(),
+    ) else {
+        return attach_cleanup(json!({
+            "ok": false,
+            "error": "doctor-config.json missing origin, project, parent_task, or doctor_key_file",
+        }));
+    };
     let doctor_dir = root.join("doctor");
     let _ = ensure_private_dir(&doctor_dir);
     let Ok(mut tmp_props) = tempfile::NamedTempFile::new_in(&doctor_dir) else {
-        return Some(json!({ "ok": false, "error": "failed to create temp proposals file" }));
+        return attach_cleanup(
+            json!({ "ok": false, "error": "failed to create temp proposals file" }),
+        );
     };
     let Ok(prop_bytes) = serde_json::to_vec(proposals) else {
-        return Some(json!({ "ok": false, "error": "failed to encode proposals JSON" }));
+        return attach_cleanup(json!({ "ok": false, "error": "failed to encode proposals JSON" }));
     };
     if tmp_props.write_all(&prop_bytes).is_err() || tmp_props.flush().is_err() {
-        return Some(json!({ "ok": false, "error": "failed to write temp proposals file" }));
+        return attach_cleanup(
+            json!({ "ok": false, "error": "failed to write temp proposals file" }),
+        );
     }
     let _ = fs::set_permissions(tmp_props.path(), fs::Permissions::from_mode(0o600));
 
     let Ok(mut tmp_input) = tempfile::NamedTempFile::new_in(&doctor_dir) else {
-        return Some(json!({ "ok": false, "error": "failed to create temp input file" }));
+        return attach_cleanup(json!({ "ok": false, "error": "failed to create temp input file" }));
     };
     let empty_input = DoctorDiagnosisInput {
         observed_at,
@@ -2190,21 +2260,21 @@ pub fn maybe_execute_configured_filing_for_proposals(
                     "tix-agentd: agent-doctor filing failed ({}): {err_text}",
                     out.status
                 );
-                return Some(json!({
+                return attach_cleanup(json!({
                     "ok": false,
                     "exit_code": out.status.code(),
                     "error": redact_text(&err_text, 256),
                     "result": parsed,
                 }));
             }
-            Some(json!({
+            attach_cleanup(json!({
                 "ok": true,
                 "result": parsed,
             }))
         }
         Err(e) => {
             eprintln!("tix-agentd: failed to launch tix pool doctor tick: {e}");
-            Some(json!({
+            attach_cleanup(json!({
                 "ok": false,
                 "error": redact_text(&e.to_string(), 256),
             }))
