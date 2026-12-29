@@ -352,7 +352,8 @@ tx:cliReleasePublication a tx:Capability ;
         tx:phaseRelease1520AfterRootGraphqlAndWatchExpiryFix,
         tx:phaseRelease1520AfterDevcontainerOpsPasswdHomeFix,
         tx:phaseRelease1520AfterAgentDoctorFindTixBinFix,
-        <https://github.com/Epiphytic/tixology/blob/main/releases/v1.52.0.md> ;
+        <https://github.com/Epiphytic/tixology/blob/main/releases/v1.52.0.md>,
+        tx:phaseRelease1521 ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/prepare-release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-preview.yml>,
@@ -907,6 +908,7 @@ tx:cliWorkflowStatus a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0/crates/cli/tests/http.rs> .
 
 tx:release a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/52470145533> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/52422477220> ;
     rdfs:seeAlso <https://github.com/Epiphytic/tixology/releases/tag/v1.52.0> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/52420239102> ;
