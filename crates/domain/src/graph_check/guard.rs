@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
     Db, Failure, Operation, Request,
@@ -21,7 +21,7 @@ pub fn guard_graph_mutation<T>(
     apply: impl FnOnce() -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     let operation = Operation::new(db, req, project, now_micros);
-    check(&operation, false, apply, |result, _| Ok(result))
+    check(&operation, false, None, apply, |result, _| Ok(result))
 }
 
 pub(crate) fn guard_request<T>(
@@ -32,6 +32,7 @@ pub(crate) fn guard_request<T>(
     check(
         operation,
         verified_completion(operation.req, parts),
+        superseded_task(operation.req, parts),
         apply,
         |result, _| Ok(result),
     )
@@ -41,7 +42,7 @@ pub(crate) fn guard_verified_integration<T>(
     operation: &Operation<'_>,
     apply: impl FnOnce() -> Result<T, Failure>,
 ) -> Result<T, Failure> {
-    check(operation, true, apply, |result, _| Ok(result))
+    check(operation, true, None, apply, |result, _| Ok(result))
 }
 
 /// Validate policies against the same final classification used by the graph guard.
@@ -50,21 +51,33 @@ pub(crate) fn guard_planned_graph<T, R>(
     apply: impl FnOnce() -> Result<T, Failure>,
     admit: impl FnOnce(T, &dyn Fn(&str) -> bool) -> Result<R, Failure>,
 ) -> Result<R, Failure> {
-    check(operation, false, apply, admit)
+    check(operation, false, None, apply, admit)
 }
 
 fn check<T, R>(
     operation: &Operation<'_>,
     completes_successfully: bool,
+    superseded_task: Option<&str>,
     apply: impl FnOnce() -> Result<T, Failure>,
     admit: impl FnOnce(T, &dyn Fn(&str) -> bool) -> Result<R, Failure>,
 ) -> Result<R, Failure> {
     let before = infeasible(operation)?;
+    let no_active_coverage = match (before.is_none(), superseded_task) {
+        // Closing the covering task removes its rows from the active view.
+        (true, Some(id)) => !has_active_coverage(operation, id)?,
+        _ => false,
+    };
     let result = apply()?;
     // A successful completion only adds completion evidence. The exact
     // operation still enforces its lease, authority, revision, and proof.
     // Allow it even while the project remains over a snapshot bound.
     if before.is_none() && completes_successfully {
+        return admit(result, &|_| false);
+    }
+    if before.is_none()
+        && let Some(id) = superseded_task
+        && superseded_resolution_safe(operation, id, no_active_coverage)?
+    {
         return admit(result, &|_| false);
     }
     if let (Some(before), Some(after)) = (before, write_projection(operation)?) {
@@ -87,6 +100,68 @@ fn check<T, R>(
         409,
         "cannot establish graph solvability for this change",
     ))
+}
+
+fn has_active_coverage(operation: &Operation<'_>, id: &str) -> Result<bool, Failure> {
+    Ok(!operation
+        .query(
+            "SELECT 1 FROM workflow_task_coverage_active coverage
+             JOIN nodes covered ON covered.id = coverage.covered_task_id
+             LEFT JOIN task_state covered_state ON covered_state.task_id = covered.id
+             WHERE coverage.covering_task_id = ?1
+               AND covered.path >= '/task/' AND covered.path < '/task0'
+               AND covered.task_open = 1 AND covered_state.completed_at IS NULL
+             LIMIT 1",
+            &[json!(id)],
+        )?
+        .is_empty())
+}
+
+fn superseded_resolution_safe(
+    operation: &Operation<'_>,
+    id: &str,
+    no_active_coverage: bool,
+) -> Result<bool, Failure> {
+    if !no_active_coverage {
+        return Ok(false);
+    }
+    Ok(!operation
+        .query(
+            "SELECT 1 FROM task_resolution_current resolution
+             JOIN nodes target ON target.id = resolution.target_id
+             JOIN task_state target_state ON target_state.task_id = target.id
+             WHERE resolution.task_id = ?1 AND resolution.outcome = 'superseded'
+               AND resolution.target_id IS NOT NULL
+               AND target.path >= '/task/' AND target.path < '/task0'
+               AND target.task_open = 0 AND target_state.completed_at IS NOT NULL
+               AND NOT EXISTS (
+                   SELECT 1 FROM task_resolution_current target_resolution
+                   WHERE target_resolution.task_id = target.id
+                     AND target_resolution.outcome <> 'fixed'
+                   LIMIT 1
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM edges
+                   JOIN nodes consumer ON consumer.id = edges.from_id
+                   LEFT JOIN task_state consumer_state ON consumer_state.task_id = consumer.id
+                   WHERE edges.kind = 'depends_on' AND edges.to_id = ?1
+                     AND consumer.path >= '/task/' AND consumer.path < '/task0'
+                     AND consumer.task_open = 1 AND consumer_state.completed_at IS NULL
+                   LIMIT 1
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM workflow_phase_members member
+                   JOIN workflow_phases phase ON phase.id = member.phase_id
+                   JOIN nodes task ON task.id = member.task_id
+                   WHERE member.task_id = ?1 AND task.accepted_at IS NOT NULL
+                     AND phase.path >= '/task/' AND phase.path < '/task0'
+                     AND phase.stage IS NOT 'verified_integration'
+                   LIMIT 1
+               )
+             LIMIT 1",
+            &[json!(id)],
+        )?
+        .is_empty())
 }
 
 pub(crate) fn task_admissible(operation: &Operation<'_>, id: &str) -> Result<bool, Failure> {
@@ -119,6 +194,18 @@ fn infeasible(operation: &Operation<'_>) -> Result<Option<BTreeSet<String>>, Fai
             .map(|(goal, _)| goal.to_owned())
             .collect(),
     ))
+}
+
+fn superseded_task<'a>(request: &Request, parts: &[&'a str]) -> Option<&'a str> {
+    match (request.method.as_str(), parts) {
+        ("POST", ["tasks", id, "resolve"])
+            if serde_json::from_slice::<Value>(&request.body)
+                .is_ok_and(|body| body["outcome"] == "superseded") =>
+        {
+            Some(id)
+        }
+        _ => None,
+    }
 }
 
 fn verified_completion(request: &Request, parts: &[&str]) -> bool {
@@ -184,5 +271,193 @@ pub(crate) fn route(request: &Request, parts: &[&str]) -> bool {
             | ["tasks", _, "workflow", "attempts", _, "closeout"],
         ) => true,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{MIGRATIONS, authority::rdf_validation_tests::Sqlite, dispatch_project};
+    use rusqlite::Connection;
+
+    use super::*;
+
+    fn request(db: &Sqlite, event: &str, route: &str, body: Value) -> Result<Value, Failure> {
+        db.0.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let req = Request {
+            method: "POST".into(),
+            route: route.into(),
+            body: serde_json::to_vec(&body).unwrap(),
+            principal: "a".repeat(64),
+            event_id: event.into(),
+            valid_until: 1000,
+            now: 100,
+            operator: "a".repeat(64),
+        };
+        let result = dispatch_project(db, &req, "graph-fixture", 100_000_000);
+        db.0.execute_batch(if result.is_ok() { "COMMIT" } else { "ROLLBACK" })
+            .unwrap();
+        result.map(|reply| reply.body)
+    }
+
+    enum Overflow {
+        Tasks,
+        Phases,
+    }
+
+    fn fixture(overflow: Overflow) -> Sqlite {
+        let db = Sqlite(Connection::open_in_memory().unwrap());
+        db.0.pragma_update(None, "foreign_keys", true).unwrap();
+        for migration in MIGRATIONS {
+            db.0.execute_batch(migration).unwrap();
+        }
+        request(
+            &db,
+            "bootstrap",
+            "/bootstrap",
+            json!({"recipient":"a".repeat(64)}),
+        )
+        .unwrap();
+        db.0.execute_batch(
+            "INSERT INTO nodes(id,path,title,task_open,accepted_at) VALUES
+                 ('source','/task/source/','Source',1,1),
+                 ('target','/task/target/','Target',0,1),
+                 ('dependent','/task/dependent/','Dependent',0,1);
+             INSERT INTO task_state(task_id,completed_at) VALUES ('target',1), ('dependent',1);",
+        )
+        .unwrap();
+        db.0.execute_batch(match overflow {
+            Overflow::Tasks => {
+                "WITH RECURSIVE seq(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM seq WHERE i<4096)
+                 INSERT INTO nodes(id,path,title,task_open)
+                 SELECT 'extra-' || i, '/task/extra-' || i || '/', 'Extra', 1 FROM seq;"
+            }
+            Overflow::Phases => {
+                "WITH RECURSIVE seq(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM seq WHERE i<513)
+                 INSERT INTO workflow_phases(id,path,stage)
+                 SELECT 'phase-' || i, '/task/phase-' || i || '/', 'building' FROM seq;"
+            }
+        })
+        .unwrap();
+        db
+    }
+
+    fn resolve(db: &Sqlite, event: &str, id: &str, outcome: &str) -> Result<Value, Failure> {
+        request(
+            db,
+            event,
+            &format!("/tasks/{id}/resolve"),
+            json!({
+                "expected_version":1,
+                "outcome":outcome,
+                "target":(outcome == "superseded").then_some("target"),
+                "reason":"Fixture resolution",
+                "evidence":["fixture"]
+            }),
+        )
+    }
+
+    fn source_state(db: &Sqlite) -> (i64, i64) {
+        db.0.query_row(
+            "SELECT task_open, (SELECT count(*) FROM task_resolution_events WHERE task_id = 'source')
+             FROM nodes WHERE id = 'source'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+    }
+
+    fn assert_rejected(db: &Sqlite, outcome: &str) {
+        let failure = resolve(db, "resolve-source", "source", outcome).unwrap_err();
+        assert_eq!(failure.status, 409);
+        assert_eq!(
+            failure.body["error"],
+            "cannot establish graph solvability for this change"
+        );
+        assert_eq!(source_state(db), (1, 0));
+    }
+
+    const COMPLETED_DEPENDENT: &str =
+        "INSERT INTO edges(from_id,to_id,kind) VALUES ('dependent','source','depends_on');";
+    const OPEN_DEPENDENT: &str = "
+        DELETE FROM task_state WHERE task_id = 'dependent';
+        UPDATE nodes SET task_open = 1 WHERE id = 'dependent';
+        INSERT INTO edges(from_id,to_id,kind) VALUES ('dependent','source','depends_on');";
+    const UNVERIFIED_MEMBER: &str = "
+        INSERT INTO workflow_phases(id,path,stage) VALUES ('phase','/task/source/','building');
+        INSERT INTO workflow_phase_members(phase_id,task_id) VALUES ('phase','source');";
+
+    #[test]
+    fn supersession_over_task_limit_accepts_completed_targets() {
+        for (fixed, dependent) in [(false, false), (true, false), (false, true)] {
+            let db = fixture(Overflow::Tasks);
+            if fixed {
+                resolve(&db, "fix-target", "target", "fixed").unwrap();
+            }
+            if dependent {
+                db.0.execute_batch(COMPLETED_DEPENDENT).unwrap();
+            }
+            let result = resolve(&db, "resolve-source", "source", "superseded").unwrap();
+            assert_eq!(
+                resolve(&db, "replay-source", "source", "superseded").unwrap(),
+                result
+            );
+            assert_eq!(source_state(&db), (0, 1));
+        }
+    }
+
+    #[test]
+    fn supersession_over_task_limit_rejects_unsafe_changes() {
+        for setup in [
+            OPEN_DEPENDENT,
+            UNVERIFIED_MEMBER,
+            "DELETE FROM task_state WHERE task_id = 'target';
+             UPDATE nodes SET task_open = 1 WHERE id = 'target';",
+            "INSERT INTO task_resolution_events VALUES
+             ('target',1,'obsolete-target','fixture','obsolete',NULL,'Old outcome','[]',1,'fixture',1);
+             DELETE FROM task_state WHERE task_id = 'target';",
+            "DROP VIEW workflow_task_coverage_active;
+             CREATE VIEW workflow_task_coverage_active AS
+                 SELECT 'extra-1' AS covered_task_id, id AS covering_task_id
+                 FROM nodes WHERE id = 'source' AND task_open = 1;",
+        ] {
+            let db = fixture(Overflow::Tasks);
+            db.0.execute_batch(setup).unwrap();
+            assert_rejected(&db, "superseded");
+        }
+    }
+
+    #[test]
+    fn supersession_over_task_limit_accepts_membership_that_cannot_block_integration() {
+        for setup in [
+            "UPDATE nodes SET accepted_at = NULL WHERE id = 'source';",
+            "UPDATE workflow_phases SET stage = 'verified_integration', merge_commit = 'fixture'
+             WHERE id = 'phase';",
+        ] {
+            let db = fixture(Overflow::Tasks);
+            db.0.execute_batch(UNVERIFIED_MEMBER).unwrap();
+            db.0.execute_batch(setup).unwrap();
+            resolve(&db, "resolve-source", "source", "superseded").unwrap();
+            assert_eq!(source_state(&db), (0, 1));
+        }
+    }
+
+    #[test]
+    fn supersession_over_phase_limit_checks_dependents_and_allows_replay() {
+        let db = fixture(Overflow::Phases);
+        db.0.execute_batch(OPEN_DEPENDENT).unwrap();
+        assert_rejected(&db, "superseded");
+        db.0.execute_batch("DELETE FROM edges WHERE from_id = 'dependent'")
+            .unwrap();
+        let result = resolve(&db, "resolve-source", "source", "superseded").unwrap();
+        assert_eq!(
+            resolve(&db, "replay-source", "source", "superseded").unwrap(),
+            result
+        );
+        assert_eq!(source_state(&db), (0, 1));
+    }
+
+    #[test]
+    fn obsolete_resolution_over_task_limit_is_rejected() {
+        assert_rejected(&fixture(Overflow::Tasks), "obsolete");
     }
 }

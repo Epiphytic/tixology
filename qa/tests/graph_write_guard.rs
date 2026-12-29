@@ -341,3 +341,298 @@ fn withdrawing_an_ordinary_revision_preserves_the_effective_work_and_lease() {
     );
     assert_eq!(completed["title"], "withdraw");
 }
+
+fn run_superseded_over_write_limits(host_kind: &str) {
+    use std::io::{BufRead, BufReader, Write};
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    let qa_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let project_name = format!("superseded-limits-{host_kind}-{}", common::nonce());
+    let driver = r#"
+import json, os, sqlite3, sys
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+sys.path.insert(0, os.environ["QA_DIR"])
+from run import native, suite_worker
+
+host_kind = sys.argv[1]
+seed_sql = sys.argv[2]
+worker = suite_worker()
+ctrl_in_fd = os.dup(0)
+devnull_fd = os.open(os.devnull, os.O_RDONLY)
+os.dup2(devnull_fd, 0)
+os.close(devnull_fd)
+control_in = os.fdopen(ctrl_in_fd, "r")
+ctrl_fd = os.dup(1)
+os.dup2(2, 1)
+control_out = os.fdopen(ctrl_fd, "w")
+
+def open_host(state):
+    return native(state) if host_kind == "native" else worker(state)
+
+def find_db(state):
+    for path in sorted(set(state.rglob("*.sqlite")) | set(state.rglob("*.sqlite3"))):
+        with closing(sqlite3.connect(path)) as db:
+            if db.execute("SELECT 1 FROM sqlite_schema WHERE name = 'workflow_phases'").fetchone():
+                return path
+    raise AssertionError("The host did not create a project database")
+
+with TemporaryDirectory(prefix=f"tix-superseded-{host_kind}-") as tmp:
+    state = Path(tmp)
+    with open_host(state) as origin:
+        control_out.write(json.dumps({"origin": origin}) + "\n")
+        control_out.flush()
+        line = control_in.readline().strip()
+        assert line == "seed", f"unexpected command: {line!r}"
+    db_path = find_db(state)
+    with closing(sqlite3.connect(db_path)) as db:
+        db.executescript(seed_sql)
+    with open_host(state) as origin:
+        control_out.write(json.dumps({"origin": origin}) + "\n")
+        control_out.flush()
+        line = control_in.readline().strip()
+        assert line == "done", f"unexpected command: {line!r}"
+control_in.close()
+control_out.close()
+"#;
+    let seed_sql = r#"
+PRAGMA foreign_keys = ON;
+BEGIN;
+WITH RECURSIVE seq(i) AS (VALUES (1) UNION ALL SELECT i + 1 FROM seq WHERE i < 4099)
+INSERT INTO nodes(id, path, title, task_open, accepted_at)
+SELECT 'legacy-' || i, '/task/legacy-' || i || '/', 'Legacy task', 1, 1 FROM seq;
+INSERT INTO edges(from_id, to_id, kind) VALUES ('dep-done', 'old-completed-dep', 'depends_on');
+COMMIT;
+"#;
+
+    let mut child = Command::new("python3")
+        .args(["-B", "-c", driver, host_kind, seed_sql])
+        .env("QA_DIR", qa_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("spawn disposable host driver");
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+
+    let read_origin = |reader: &mut BufReader<_>| -> String {
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("read host origin");
+        let parsed: Value = serde_json::from_str(line.trim())
+            .unwrap_or_else(|err| panic!("invalid host message {line:?}: {err}"));
+        parsed["origin"].as_str().unwrap().to_owned()
+    };
+
+    let origin = read_origin(&mut stdout);
+    let p = Project(format!("{origin}/projects/{project_name}"));
+    p.bootstrap();
+
+    let complete = |id: &str| {
+        let lease = p.check(
+            1,
+            "POST",
+            &format!("/tasks/{id}/claim"),
+            Some(json!({"lease_seconds": 60})),
+            200,
+        );
+        p.check(
+            1,
+            "POST",
+            &format!("/tasks/{id}/complete"),
+            Some(json!({"token": lease["token"], "revision": lease["revision"]})),
+            200,
+        );
+        lease
+    };
+
+    for id in [
+        "v2-complete",
+        "v2-fixed",
+        "v2-open",
+        "v2-obsolete",
+        "dep-done",
+        "dep-open",
+        "old-safe",
+        "old-fixed-target",
+        "old-completed-dep",
+        "old-open-dep",
+        "old-open-target",
+        "old-obsolete-target",
+        "old-missing-target",
+        "old-obsolete-outcome",
+    ] {
+        task(&p, id, &format!("/task/{id}/"));
+    }
+    complete("v2-complete");
+    complete("v2-fixed");
+    p.check(
+        1,
+        "POST",
+        "/tasks/v2-fixed/resolve",
+        Some(resolution("fixed", None)),
+        200,
+    );
+    complete("dep-done");
+    p.check(
+        1,
+        "POST",
+        "/tasks/v2-obsolete/resolve",
+        Some(resolution("obsolete", None)),
+        200,
+    );
+    p.check(
+        1,
+        "POST",
+        "/edges",
+        Some(edge("dep-open", "old-open-dep")),
+        201,
+    );
+    p.check(
+        1,
+        "POST",
+        "/phases",
+        Some(json!({"id": "phase-unverified", "path": "/task/phase-unverified/"})),
+        201,
+    );
+    task(&p, "old-in-phase", "/task/phase-unverified/old-in-phase/");
+    p.check(
+        1,
+        "POST",
+        "/phases/phase-unverified/accept",
+        Some(json!({"tasks": ["old-in-phase"]})),
+        200,
+    );
+
+    writeln!(stdin, "seed").unwrap();
+    stdin.flush().unwrap();
+
+    let restarted = read_origin(&mut stdout);
+    let p = Project(format!("{restarted}/projects/{project_name}"));
+
+    // Confirm the graph is above WRITE_LIMITS.
+    let check_graph = p.check(1, "POST", "/graph/check", Some(json!({})), 200);
+    assert_eq!(check_graph["current"]["outcome"], "unknown");
+    assert_eq!(check_graph["current"]["reason"], "snapshot_limit");
+    assert_eq!(
+        post(
+            &p,
+            "/nodes",
+            &json!({"id": "extra-over-limit", "path": "/task/extra-over-limit/", "title": "extra"})
+        ),
+        (
+            409,
+            json!({"error": "cannot establish graph solvability for this change"})
+        )
+    );
+
+    // Positive cases: superseded targeting completed/fixed replacement with no
+    // open dependents and not an accepted unverified phase member.
+    let safe_body = resolution("superseded", Some("v2-complete"));
+    let safe_data = serde_json::to_vec(&safe_body).unwrap();
+    let safe_route = "/tasks/old-safe/resolve";
+    let safe_auth = p.signed(1, "POST", safe_route, &safe_data);
+    let (safe_status, safe_resp) = p.send("POST", safe_route, &safe_data, Some(&safe_auth));
+    assert_eq!(safe_status, 200, "{host_kind} old-safe: {safe_resp}");
+    let safe_json: Value = serde_json::from_str(&safe_resp).unwrap();
+    assert_eq!(safe_json["current"]["outcome"], "superseded");
+    assert_eq!(safe_json["current"]["target"], "v2-complete");
+    assert_eq!(
+        p.check(1, "GET", "/tasks/old-safe/status", None, 200)["status"],
+        "resolved"
+    );
+    // Idempotent replay succeeds.
+    assert_eq!(
+        p.send("POST", safe_route, &safe_data, Some(&safe_auth)),
+        (200, safe_resp)
+    );
+
+    let fixed_target = p.check(
+        1,
+        "POST",
+        "/tasks/old-fixed-target/resolve",
+        Some(resolution("superseded", Some("v2-fixed"))),
+        200,
+    );
+    assert_eq!(fixed_target["current"]["outcome"], "superseded");
+    assert_eq!(fixed_target["current"]["target"], "v2-fixed");
+
+    let completed_dep = p.check(
+        1,
+        "POST",
+        "/tasks/old-completed-dep/resolve",
+        Some(resolution("superseded", Some("v2-complete"))),
+        200,
+    );
+    assert_eq!(completed_dep["current"]["outcome"], "superseded");
+
+    // Negative cases: must remain rejected and rolled back.
+    for (id, body, expected_status) in [
+        (
+            "old-open-dep",
+            resolution("superseded", Some("v2-complete")),
+            409,
+        ),
+        (
+            "old-in-phase",
+            resolution("superseded", Some("v2-complete")),
+            409,
+        ),
+        (
+            "old-open-target",
+            resolution("superseded", Some("v2-open")),
+            409,
+        ),
+        (
+            "old-obsolete-target",
+            resolution("superseded", Some("v2-obsolete")),
+            409,
+        ),
+        (
+            "old-missing-target",
+            resolution("superseded", Some("missing-target")),
+            404,
+        ),
+        ("old-obsolete-outcome", resolution("obsolete", None), 409),
+    ] {
+        let (status, resp) = post(&p, &format!("/tasks/{id}/resolve"), &body);
+        assert_eq!(status, expected_status, "{host_kind} {id}: {resp}");
+        if expected_status == 409 {
+            assert_eq!(
+                resp,
+                json!({"error": "cannot establish graph solvability for this change"}),
+                "{host_kind} {id}"
+            );
+        }
+        assert_eq!(
+            p.check(1, "GET", &format!("/tasks/{id}/resolution"), None, 200)["history"],
+            json!([]),
+            "{host_kind} {id} history must roll back"
+        );
+        assert_eq!(
+            p.check(1, "GET", &format!("/tasks/{id}/status"), None, 200)["status"],
+            "open",
+            "{host_kind} {id} status must remain open"
+        );
+    }
+
+    writeln!(stdin, "done").unwrap();
+    stdin.flush().unwrap();
+    drop(stdin);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+#[ignore = "starts a disposable native SQLite host seeded above WRITE_LIMITS"]
+fn superseded_resolution_over_write_limits_on_native_sqlite() {
+    run_superseded_over_write_limits("native");
+}
+
+#[test]
+#[ignore = "builds and starts a disposable local workerd host seeded above WRITE_LIMITS"]
+fn superseded_resolution_over_write_limits_on_local_workerd() {
+    run_superseded_over_write_limits("workerd");
+}
