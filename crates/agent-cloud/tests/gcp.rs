@@ -731,3 +731,127 @@ fn billing_currency_accepts_iso_codes_and_rejects_mismatch_or_invalid() {
         );
     }
 }
+
+#[test]
+fn billing_negative_adjustments_reduce_net_without_changing_gross_or_credits() {
+    use tixology_agent_cloud::gcp::metering::{
+        MeterCheckOptions, MeterStatus, evaluate_bq_export_json,
+    };
+
+    let options = MeterCheckOptions {
+        expected_project: "prj-np-devex-backstage-z3brs".into(),
+        expected_currency: "CAD".into(),
+        spend_cap_micros: 1000,
+        now_ms: 1_800_000_000_000,
+        ..Default::default()
+    };
+    let managed = json!({
+        "project": {"id": options.expected_project},
+        "billing_account_id": "billing",
+        "currency": "CAD",
+        "export_time": "1799999999",
+        "cost": "0.0006",
+        "credits": [{"amount": "-0.0001"}],
+        "labels": [{"key": "tix-managed", "value": "true"}],
+    });
+    let mut unmanaged = managed.clone();
+    unmanaged["cost"] = json!("0.0003");
+    unmanaged["credits"] = json!([]);
+    unmanaged["labels"] = json!([]);
+
+    let mut managed_adjustment = managed.clone();
+    managed_adjustment["cost"] = json!("-0.000001");
+    managed_adjustment["credits"] = json!([]);
+    let mut sub_micro_adjustment = unmanaged.clone();
+    sub_micro_adjustment["cost"] = json!("-0.0000009");
+
+    let rows = json!([managed, unmanaged, managed_adjustment, sub_micro_adjustment]);
+    let result = evaluate_bq_export_json(&rows.to_string(), &options).unwrap();
+    assert!(result.ok, "{result:?}");
+    assert_eq!(result.status, MeterStatus::Ok);
+    assert_eq!(result.gross_cost_micros, 900);
+    assert_eq!(result.managed_gross_micros, 600);
+    assert_eq!(result.managed_row_count, 2);
+    assert_eq!(result.credits_micros, -100);
+    assert_eq!(result.net_cost_micros, 799);
+    assert_eq!(
+        result
+            .warnings
+            .iter()
+            .filter(|&&warning| warning
+                == "negative billing adjustment rows excluded from gross spend cap")
+            .count(),
+        1,
+        "{result:?}"
+    );
+}
+
+#[test]
+fn billing_negative_adjustment_cannot_offset_gross_spend_cap() {
+    use tixology_agent_cloud::gcp::metering::{
+        MeterCheckOptions, MeterStatus, evaluate_bq_export_json,
+    };
+
+    let options = MeterCheckOptions {
+        expected_project: "prj-np-devex-backstage-z3brs".into(),
+        expected_currency: "CAD".into(),
+        spend_cap_micros: 1000,
+        now_ms: 1_800_000_000_000,
+        ..Default::default()
+    };
+    let positive = json!({
+        "project": {"id": options.expected_project},
+        "billing_account_id": "billing",
+        "currency": "CAD",
+        "export_time": "1799999999",
+        "cost": "0.005",
+        "credits": [],
+    });
+    let mut adjustment = positive.clone();
+    adjustment["cost"] = json!("-0.0045");
+
+    let rows = json!([positive, adjustment]);
+    let result = evaluate_bq_export_json(&rows.to_string(), &options).unwrap();
+    assert!(!result.ok, "{result:?}");
+    assert_eq!(result.status, MeterStatus::CapExceeded);
+    assert_eq!(result.gross_cost_micros, 5000);
+    assert_eq!(result.net_cost_micros, 500);
+    assert_eq!(
+        result
+            .warnings
+            .iter()
+            .filter(|&&warning| warning
+                == "negative billing adjustment rows excluded from gross spend cap")
+            .count(),
+        1,
+        "{result:?}"
+    );
+}
+
+#[test]
+fn billing_malformed_costs_still_return_invalid_billing_cost() {
+    use tixology_agent_cloud::gcp::metering::{MeterCheckOptions, evaluate_bq_export_json};
+
+    let options = MeterCheckOptions {
+        expected_project: "prj-np-devex-backstage-z3brs".into(),
+        expected_currency: "CAD".into(),
+        spend_cap_micros: 1000,
+        now_ms: 1_800_000_000_000,
+        ..Default::default()
+    };
+    for cost in [json!("abc"), json!(""), Value::Null] {
+        let rows = json!([{
+            "project": {"id": options.expected_project},
+            "billing_account_id": "billing",
+            "currency": "CAD",
+            "export_time": "1799999999",
+            "cost": cost,
+            "credits": [],
+        }]);
+        assert_eq!(
+            evaluate_bq_export_json(&rows.to_string(), &options).unwrap_err(),
+            "invalid billing cost",
+            "{rows}"
+        );
+    }
+}
