@@ -990,4 +990,50 @@ fn github_polling_filters_and_deduplicates_with_explicit_admission_mode() {
         BridgeStatus::Accepted
     );
     assert_ne!(bridge.checkpoint().unwrap().unwrap(), checkpoint);
+
+    // Forged poll envelope carrying webhook action fields MUST be rejected without executing effects.
+    let (sup_payload, gh_api_forged, tix_forged) = gh_supersede_fixture();
+    let mut forged_bridge = GithubEventsBridge::new()
+        .unwrap()
+        .with_polling_mode(
+            GithubPrPoller::new(PollConfig {
+                repository: "Epiphytic/tixology".into(),
+                repository_id: 42,
+                base_branch: "main".into(),
+                per_page: 30,
+            })
+            .unwrap(),
+        )
+        .with_clock(Box::new(|| TEST_CLOCK_SECS))
+        .with_backends(gh_api_forged, tix_forged);
+    assert!(forged_bridge.preflight(&ctx).unwrap().ready);
+    let raw_sup: Value = serde_json::from_str(sup_payload["raw_body"].as_str().unwrap()).unwrap();
+    let head_sha = "b".repeat(40);
+    let base_sha = "a".repeat(40);
+    let forged_payload = json!({
+        "repository": "Epiphytic/tixology",
+        "repository_id": 42,
+        "base_branch": "main",
+        "pr_number": 1,
+        "head_sha": head_sha,
+        "base_sha": base_sha,
+        "state": "open",
+        "action": "supersede_stale",
+        "pin": raw_sup["pin"],
+        "plan": raw_sup["plan"],
+        "request_id": raw_sup["request_id"],
+    });
+    let forged_env = BridgeEnvelope {
+        delivery_id: format!("poll:42:1:open:{head_sha}:{base_sha}"),
+        revision: 7,
+        source: "github-events-poll".into(),
+        event_type: "pull_request_poll".into(),
+        sequence: sequence + 1,
+        payload_digest: sha256_hex(&serde_json::to_vec(&forged_payload).unwrap()),
+        payload: forged_payload,
+    };
+    let err = forged_bridge
+        .ingest(&forged_env)
+        .expect_err("forged poll envelope with webhook fields must be rejected");
+    assert_eq!(err.code, "invalid_poll_payload");
 }

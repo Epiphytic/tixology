@@ -73,6 +73,7 @@ impl PollConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PolledPullState {
     pub repository: String,
     pub repository_id: i64,
@@ -423,7 +424,7 @@ impl GithubEventsBridge {
                 "HMAC-verified raw_body must be a JSON object",
             )
         })?;
-        self.apply_event_fields(obj, true)
+        self.apply_event_fields(obj)
     }
 
     fn verify_poll_and_apply(&mut self, envelope: &BridgeEnvelope) -> Result<usize, PluginError> {
@@ -445,20 +446,12 @@ impl GithubEventsBridge {
                 "polled pull request does not match the polling configuration",
             ));
         }
-        let obj = envelope.payload.as_object().ok_or_else(|| {
-            PluginError::new(
-                PluginErrorKind::InvalidConfig,
-                "invalid_poll_payload",
-                "expected a poll object",
-            )
-        })?;
-        self.apply_event_fields(obj, false)
+        Ok(0)
     }
 
     fn apply_event_fields(
         &mut self,
         obj: &serde_json::Map<String, Value>,
-        require_action: bool,
     ) -> Result<usize, PluginError> {
         let now = self.now_secs();
 
@@ -513,7 +506,7 @@ impl GithubEventsBridge {
             applied += superseded.len();
             ran_check = true;
         }
-        if require_action && !ran_check {
+        if !ran_check {
             return Err(PluginError::new(
                 PluginErrorKind::InvalidConfig,
                 "invalid_event_payload",
