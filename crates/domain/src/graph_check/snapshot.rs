@@ -154,6 +154,10 @@ pub(super) fn load(
                     SELECT 1 FROM workflow_phase_members member
                     JOIN task_resolution_current resolution ON resolution.task_id = member.task_id
                     WHERE member.task_id = n.id AND resolution.outcome <> 'fixed'
+                      AND NOT EXISTS (
+                          SELECT 1 FROM workflow_phase_retirements retired
+                          WHERE retired.phase_id = member.phase_id
+                      )
                 ))) LIMIT ?1"
         ),
         limits.tasks,
@@ -167,7 +171,10 @@ pub(super) fn load(
         operation,
         "SELECT id, stage, revision FROM workflow_phases
          WHERE path >= '/task/' AND path < '/task0'
-           AND (?2 = 1 OR stage IS NOT 'verified_integration') LIMIT ?1",
+           AND (?2 = 1 OR stage IS NOT 'verified_integration')
+           AND NOT EXISTS (
+               SELECT 1 FROM workflow_phase_retirements retired WHERE retired.phase_id = workflow_phases.id
+           ) LIMIT ?1",
         limits.phases,
         Some(&include_verified),
     )?
@@ -185,7 +192,10 @@ pub(super) fn load(
     let Some(members) = read::<Membership>(
         operation,
         "SELECT phase_id, task_id FROM workflow_phase_members
-         WHERE task_id IN (SELECT value FROM json_each(?2)) LIMIT ?1",
+         WHERE task_id IN (SELECT value FROM json_each(?2))
+           AND NOT EXISTS (
+               SELECT 1 FROM workflow_phase_retirements retired WHERE retired.phase_id = workflow_phase_members.phase_id
+           ) LIMIT ?1",
         limits.relationships,
         Some(&unfinished),
     )?
@@ -214,7 +224,11 @@ pub(super) fn load(
                 edge.override_revision AS revision
          FROM workflow_phase_prerequisites edge
          LEFT JOIN workflow_phases producer ON producer.id = edge.producer_id
-         WHERE ?2 = 1 OR producer.stage IS NOT 'verified_integration' LIMIT ?1",
+         WHERE (?2 = 1 OR producer.stage IS NOT 'verified_integration')
+           AND NOT EXISTS (
+               SELECT 1 FROM workflow_phase_retirements retired
+               WHERE retired.phase_id IN (edge.consumer_id, edge.producer_id)
+           ) LIMIT ?1",
         limits.relationships,
         Some(&include_verified),
     )?

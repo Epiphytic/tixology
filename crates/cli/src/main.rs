@@ -33,6 +33,7 @@ mod lifecycle;
 mod oidc;
 mod passkey;
 mod phase_register;
+mod phase_retire;
 mod project_status;
 mod rdf_import;
 mod rdf_preflight;
@@ -357,6 +358,8 @@ enum PhaseCommand {
     Append(task_commands::Append),
     /// Register a task path as a workflow phase
     Register(phase_register::Register),
+    /// Retire a workflow phase
+    Retire(phase_retire::Retire),
     /// Validate a versioned plan and print its proposed changes and digest
     Preview {
         /// Read the JSON plan from this file or standard input (-)
@@ -1302,7 +1305,7 @@ impl Command {
             | Self::Phase(PhaseCommand::Status { .. }) => {
                 unreachable!("command has a signed dispatcher")
             }
-            Self::Phase(PhaseCommand::Register(_)) | Self::Review(_) => {
+            Self::Phase(PhaseCommand::Register(_) | PhaseCommand::Retire(_)) | Self::Review(_) => {
                 unreachable!("signed command uses receipt validation")
             }
             Self::Create(_) | Self::Priority(_) | Self::Phase(PhaseCommand::Append(_)) => {
@@ -3580,6 +3583,9 @@ fn run(
         }
         Command::Review(args) => return args.run(&origin, &project, &credentials),
         Command::Phase(PhaseCommand::Register(args)) => {
+            return args.run(&origin, &project, &credentials);
+        }
+        Command::Phase(PhaseCommand::Retire(args)) => {
             return args.run(&origin, &project, &credentials);
         }
         Command::Graph(args) => {

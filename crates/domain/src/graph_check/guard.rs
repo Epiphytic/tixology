@@ -21,7 +21,7 @@ pub fn guard_graph_mutation<T>(
     apply: impl FnOnce() -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     let operation = Operation::new(db, req, project, now_micros);
-    check(&operation, false, None, apply, |result, _| Ok(result))
+    check(&operation, false, None, None, apply, |result, _| Ok(result))
 }
 
 pub(crate) fn guard_request<T>(
@@ -33,6 +33,7 @@ pub(crate) fn guard_request<T>(
         operation,
         verified_completion(operation.req, parts),
         superseded_task(operation.req, parts),
+        retired_phase(operation.req, parts),
         apply,
         |result, _| Ok(result),
     )
@@ -42,7 +43,7 @@ pub(crate) fn guard_verified_integration<T>(
     operation: &Operation<'_>,
     apply: impl FnOnce() -> Result<T, Failure>,
 ) -> Result<T, Failure> {
-    check(operation, true, None, apply, |result, _| Ok(result))
+    check(operation, true, None, None, apply, |result, _| Ok(result))
 }
 
 /// Validate policies against the same final classification used by the graph guard.
@@ -51,13 +52,14 @@ pub(crate) fn guard_planned_graph<T, R>(
     apply: impl FnOnce() -> Result<T, Failure>,
     admit: impl FnOnce(T, &dyn Fn(&str) -> bool) -> Result<R, Failure>,
 ) -> Result<R, Failure> {
-    check(operation, false, None, apply, admit)
+    check(operation, false, None, None, apply, admit)
 }
 
 fn check<T, R>(
     operation: &Operation<'_>,
     completes_successfully: bool,
     superseded_task: Option<&str>,
+    retired_phase: Option<&str>,
     apply: impl FnOnce() -> Result<T, Failure>,
     admit: impl FnOnce(T, &dyn Fn(&str) -> bool) -> Result<R, Failure>,
 ) -> Result<R, Failure> {
@@ -77,6 +79,12 @@ fn check<T, R>(
     if before.is_none()
         && let Some(id) = superseded_task
         && superseded_resolution_safe(operation, id, no_active_coverage)?
+    {
+        return admit(result, &|_| false);
+    }
+    if before.is_none()
+        && let Some(id) = retired_phase
+        && phase_retirement_safe(operation, id)?
     {
         return admit(result, &|_| false);
     }
@@ -156,12 +164,27 @@ fn superseded_resolution_safe(
                    WHERE member.task_id = ?1 AND task.accepted_at IS NOT NULL
                      AND phase.path >= '/task/' AND phase.path < '/task0'
                      AND phase.stage IS NOT 'verified_integration'
+                     AND NOT EXISTS (
+                         SELECT 1 FROM workflow_phase_retirements retired WHERE retired.phase_id = phase.id
+                     )
                    LIMIT 1
                )
              LIMIT 1",
             &[json!(id)],
         )?
         .is_empty())
+}
+
+fn phase_retirement_safe(operation: &Operation<'_>, id: &str) -> Result<bool, Failure> {
+    let recorded = !operation
+        .query(
+            "SELECT 1 FROM workflow_phase_retirements retired
+         JOIN workflow_phases phase ON phase.id = retired.phase_id
+         WHERE retired.phase_id = ?1 AND phase.stage IS NOT 'verified_integration'",
+            &[json!(id)],
+        )?
+        .is_empty();
+    Ok(recorded && operation.phase_retirement_blocker(id)?.is_none())
 }
 
 pub(crate) fn task_admissible(operation: &Operation<'_>, id: &str) -> Result<bool, Failure> {
@@ -204,6 +227,13 @@ fn superseded_task<'a>(request: &Request, parts: &[&'a str]) -> Option<&'a str> 
         {
             Some(id)
         }
+        _ => None,
+    }
+}
+
+fn retired_phase<'a>(request: &Request, parts: &[&'a str]) -> Option<&'a str> {
+    match (request.method.as_str(), parts) {
+        ("POST", ["phases", id, "retire"]) => Some(id),
         _ => None,
     }
 }
@@ -255,7 +285,7 @@ pub(crate) fn route(request: &Request, parts: &[&str]) -> bool {
             | [
                 "phases",
                 _,
-                "accept" | "progress" | "prerequisites" | "coverage",
+                "accept" | "progress" | "prerequisites" | "coverage" | "retire",
             ]
             | ["phases", _, "prerequisites", _, "override"]
             | ["proposals", _, "approve" | "advance"]
@@ -282,12 +312,27 @@ mod tests {
     use super::*;
 
     fn request(db: &Sqlite, event: &str, route: &str, body: Value) -> Result<Value, Failure> {
+        request_as(db, "a", "POST", event, route, body)
+    }
+
+    fn request_as(
+        db: &Sqlite,
+        actor: &str,
+        method: &str,
+        event: &str,
+        route: &str,
+        body: Value,
+    ) -> Result<Value, Failure> {
         db.0.execute_batch("BEGIN IMMEDIATE").unwrap();
         let req = Request {
-            method: "POST".into(),
+            method: method.into(),
             route: route.into(),
-            body: serde_json::to_vec(&body).unwrap(),
-            principal: "a".repeat(64),
+            body: if method == "GET" {
+                Vec::new()
+            } else {
+                serde_json::to_vec(&body).unwrap()
+            },
+            principal: actor.repeat(64),
             event_id: event.into(),
             valid_until: 1000,
             now: 100,
@@ -300,6 +345,7 @@ mod tests {
     }
 
     enum Overflow {
+        None,
         Tasks,
         Phases,
     }
@@ -326,6 +372,7 @@ mod tests {
         )
         .unwrap();
         db.0.execute_batch(match overflow {
+            Overflow::None => "",
             Overflow::Tasks => {
                 "WITH RECURSIVE seq(i) AS (VALUES (1) UNION ALL SELECT i+1 FROM seq WHERE i<4096)
                  INSERT INTO nodes(id,path,title,task_open)
@@ -459,5 +506,304 @@ mod tests {
     #[test]
     fn obsolete_resolution_over_task_limit_is_rejected() {
         assert_rejected(&fixture(Overflow::Tasks), "obsolete");
+    }
+    fn retire(db: &Sqlite, event: &str, id: &str) -> Result<Value, Failure> {
+        request(
+            db,
+            event,
+            &format!("/phases/{id}/retire"),
+            json!({"reason":" Replaced ", "evidence":[" receipt "]}),
+        )
+    }
+
+    #[test]
+    fn retirement_releases_accepted_members_within_and_above_write_limits() {
+        for overflow in [Overflow::None, Overflow::Tasks, Overflow::Phases] {
+            let db = fixture(overflow);
+            db.0.execute_batch(UNVERIFIED_MEMBER).unwrap();
+            assert_rejected(&db, "superseded");
+            let retired = retire(&db, "retire", "phase").unwrap();
+            assert_eq!(
+                retired,
+                json!({
+                    "id":"phase", "path":"/task/source/", "retired":true,
+                    "retirement":{"phase_id":"phase", "superseded_by_phase_id":null,
+                        "actor":"a".repeat(64), "reason":"Replaced", "evidence":["receipt"],
+                        "event_id":"retire", "recorded_at":100_000_000}
+                })
+            );
+            let replay = retire(&db, "retire", "phase").unwrap_err();
+            assert_eq!(replay.status, 409);
+            assert_eq!(replay.body["error"], "mutation event already consumed");
+            assert_eq!(retire(&db, "again", "phase").unwrap_err().status, 409);
+            let count: i64 = db.0.query_row(
+                "SELECT count(*) FROM workflow_phase_audit WHERE phase_id='phase' AND action='retired'",
+                [], |row| row.get(0)).unwrap();
+            assert_eq!(count, 1);
+            resolve(&db, "resolve-after-retire", "source", "superseded").unwrap();
+            assert_eq!(source_state(&db), (0, 1));
+        }
+    }
+
+    #[test]
+    fn retirement_rows_are_immutable_and_cannot_reference_themselves() {
+        let db = fixture(Overflow::None);
+        db.0.execute_batch(UNVERIFIED_MEMBER).unwrap();
+        retire(&db, "retire", "phase").unwrap();
+        for sql in [
+            "UPDATE workflow_phase_retirements SET reason='edited'",
+            "DELETE FROM workflow_phase_retirements",
+        ] {
+            let error = db.0.execute_batch(sql).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("workflow phase retirements are immutable")
+            );
+        }
+        db.0.execute_batch("INSERT INTO workflow_phases(id,path) VALUES ('other','/task/other/');")
+            .unwrap();
+        let error = db.0.execute_batch(
+            "INSERT INTO workflow_phase_retirements VALUES ('other','other','actor','reason','[]','self',1)"
+        ).unwrap_err();
+        assert!(error.to_string().contains("CHECK constraint failed"));
+    }
+
+    #[test]
+    fn retirement_checks_live_consumers_and_leases() {
+        let db = fixture(Overflow::Tasks);
+        db.0.execute_batch(UNVERIFIED_MEMBER).unwrap();
+        db.0.execute_batch(
+            "INSERT INTO workflow_phases(id,path,stage) VALUES ('consumer','/task/consumer/','building');
+             INSERT INTO workflow_phase_prerequisites(consumer_id,producer_id) VALUES ('consumer','phase');"
+        ).unwrap();
+        let failure = retire(&db, "blocked", "phase").unwrap_err();
+        assert_eq!(failure.status, 409, "{:?}", failure.body);
+        retire(&db, "consumer-retired", "consumer").unwrap();
+        db.0.execute_batch(
+            "INSERT INTO task_leases(task_id,owner,token,expires_at) VALUES ('source','owner','token',101)"
+        ).unwrap();
+        assert_eq!(retire(&db, "leased", "phase").unwrap_err().status, 409);
+        db.0.execute_batch("UPDATE task_leases SET expires_at=100")
+            .unwrap();
+        retire(&db, "expired", "phase").unwrap();
+    }
+
+    #[test]
+    fn retirement_validates_authority_and_replacement() {
+        let db = fixture(Overflow::None);
+        db.0.execute_batch(UNVERIFIED_MEMBER).unwrap();
+        db.0.execute_batch(
+            "INSERT INTO workflow_phases(id,path) VALUES ('replacement','/task/replacement/');",
+        )
+        .unwrap();
+        let route = "/phases/phase/retire";
+        for (body, status) in [
+            (json!({"reason":" ", "evidence":["proof"]}), 400),
+            (json!({"reason":"reason", "evidence":[" "]}), 400),
+            (json!({"reason":"reason", "evidence":[]}), 400),
+            (
+                json!({"reason":"x".repeat(4097), "evidence":["proof"]}),
+                400,
+            ),
+            (json!({"reason":"reason", "evidence":vec!["proof";17]}), 400),
+            (
+                json!({"reason":"reason", "evidence":["x".repeat(4097)]}),
+                400,
+            ),
+            (
+                json!({"reason":"reason", "evidence":["proof"],"superseded_by_phase_id":"phase"}),
+                400,
+            ),
+            (
+                json!({"reason":"reason", "evidence":["proof"],"superseded_by_phase_id":"missing"}),
+                404,
+            ),
+            (
+                json!({"reason":"reason", "evidence":["proof"],"extra":true}),
+                400,
+            ),
+        ] {
+            assert_eq!(
+                request(&db, "invalid", route, body).unwrap_err().status,
+                status
+            );
+        }
+        request(
+            &db,
+            "reader",
+            "/grants",
+            json!({
+                "id":"phase-reader","parent_id":"root-task","recipient":"b".repeat(64),
+                "branch":"/task/source/","actions":["read"],
+            }),
+        )
+        .unwrap();
+        let body =
+            json!({"reason":"reason", "evidence":["proof"],"superseded_by_phase_id":"replacement"});
+        assert_eq!(
+            request_as(&db, "b", "POST", "unauthorized", route, body.clone())
+                .unwrap_err()
+                .status,
+            403
+        );
+        request(
+            &db,
+            "approver",
+            "/grants",
+            json!({
+                "id":"phase-approver","parent_id":"root-task","recipient":"c".repeat(64),
+                "branch":"/task/source/","actions":["read","approve"],
+            }),
+        )
+        .unwrap();
+        request(
+            &db,
+            "designate",
+            "/phases/authority",
+            json!({"grant":"phase-approver"}),
+        )
+        .unwrap();
+        assert_eq!(
+            request_as(&db, "c", "POST", "hidden-replacement", route, body.clone())
+                .unwrap_err()
+                .status,
+            404
+        );
+        let reply = request(&db, "valid", route, body).unwrap();
+        assert_eq!(reply["retirement"]["superseded_by_phase_id"], "replacement");
+    }
+
+    #[test]
+    fn retirement_checks_detached_review_states() {
+        let db = fixture(Overflow::None);
+        db.0.execute_batch(UNVERIFIED_MEMBER).unwrap();
+        db.0.execute_batch(
+            "INSERT INTO task_claim_acquisitions(generation,task_id,owner,acquired_at,forced)
+             VALUES ('generation','source','owner',1,0);
+             INSERT INTO task_detached_review(task_id,path,operation_id,owner,claim_id,generation,revision,evidence,state)
+             VALUES ('source','/task/source/','op','owner','claim','generation',1,'[]','awaiting_review');"
+        ).unwrap();
+        for state in ["awaiting_review", "reviewing", "held", "accepted"] {
+            db.0.execute("UPDATE task_detached_review SET state=?1", [state])
+                .unwrap();
+            assert_eq!(
+                retire(&db, "active-review", "phase").unwrap_err().status,
+                409
+            );
+        }
+        db.0.execute_batch(
+            "INSERT INTO workflow_phases(id,path,stage) VALUES ('other','/task/other/','building');
+             INSERT INTO workflow_phase_members(phase_id,task_id) VALUES ('other','source');",
+        )
+        .unwrap();
+        for (state, phase) in [("completed", "phase"), ("requeued", "other")] {
+            db.0.execute("UPDATE task_detached_review SET state=?1", [state])
+                .unwrap();
+            retire(&db, state, phase).unwrap();
+        }
+    }
+
+    #[test]
+    fn retirement_blocks_phase_mutations_and_removes_incident_edges() {
+        let db = fixture(Overflow::None);
+        db.0.execute_batch(UNVERIFIED_MEMBER).unwrap();
+        db.0.execute_batch(
+            "INSERT INTO workflow_phases(id,path,stage,merge_commit)
+             VALUES ('integrated','/task/integrated/','verified_integration','merge'),
+                    ('other','/task/other/','building',NULL);
+             INSERT INTO workflow_phase_prerequisites(consumer_id,producer_id)
+             VALUES ('integrated','phase'), ('phase','other');",
+        )
+        .unwrap();
+        assert_eq!(
+            retire(&db, "verified", "integrated").unwrap_err().status,
+            409
+        );
+        let retired = retire(&db, "retire", "phase").unwrap();
+        for (route, body) in [
+            ("/phases/phase/accept", json!({"tasks":[]})),
+            (
+                "/phases/phase/progress",
+                json!({"revision":"a".repeat(40),"stage":"building","evidence":"fixture"}),
+            ),
+            ("/phases/phase/prerequisites", json!({"phase":"other"})),
+            ("/phases/other/prerequisites", json!({"phase":"phase"})),
+            (
+                "/phases/phase/prerequisites/other/override",
+                json!({"revision":"a".repeat(40),"reason":"fixture"}),
+            ),
+            (
+                "/phases/other/prerequisites/phase/override",
+                json!({"revision":"a".repeat(40),"reason":"fixture"}),
+            ),
+        ] {
+            let failure = request(&db, "mutate", route, body).unwrap_err();
+            assert_eq!(failure.status, 409);
+            assert_eq!(failure.body["error"], "phase is retired");
+        }
+        for route in ["/phases/phase", "/phases/phase/status"] {
+            let reply = request_as(&db, "a", "GET", "", route, Value::Null).unwrap();
+            assert_eq!(reply["retirement"], retired["retirement"]);
+        }
+        request(
+            &db,
+            "nested-reader",
+            "/grants",
+            json!({
+                "id":"nested-reader","parent_id":"root-task","recipient":"b".repeat(64),
+                "branch":"/task/source/nested/","actions":["read"],
+            }),
+        )
+        .unwrap();
+        let partial = request_as(&db, "b", "GET", "", "/phases/phase/status", Value::Null).unwrap();
+        assert_eq!(partial["visibility"], "incomplete");
+        assert!(partial.get("retired").is_none());
+        assert!(partial.get("retirement").is_none());
+        let req = Request {
+            method: "POST".into(),
+            route: "/fixture".into(),
+            body: Vec::new(),
+            principal: "a".repeat(64),
+            operator: "a".repeat(64),
+            event_id: "proof".into(),
+            now: 100,
+            valid_until: 1000,
+        };
+        let revision = "a".repeat(40);
+        let failure = crate::phase_acceptance::record_verified_phase_integration(
+            &db,
+            &req,
+            100_000_000,
+            crate::phase_acceptance::VerifiedPhaseIntegration {
+                phase_id: "phase",
+                revision: &revision,
+                merge_commit: &revision,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(failure.status, 409);
+        assert_eq!(failure.body["error"], "phase is retired");
+        resolve(&db, "resolved", "source", "superseded").unwrap();
+        let operation = Operation::new(&db, &req, "graph-fixture", 100_000_000);
+        let limits = super::super::snapshot::DIAGNOSTIC_LIMITS;
+        let snapshot = load(&operation, &[], limits).unwrap().unwrap();
+        assert!(snapshot.edges.is_empty());
+        assert!(!snapshot.has_endpoint(super::super::Kind::DependsOn, "source"));
+        let projection = snapshot.project(&snapshot.edges, req.now, limits).unwrap();
+        assert!(
+            !projection
+                .graph
+                .goals
+                .iter()
+                .any(|goal| goal == "phase/phase/verified")
+        );
+        assert!(
+            !projection
+                .graph
+                .initial
+                .iter()
+                .any(|fact| fact == "phase/phase/verified")
+        );
     }
 }
