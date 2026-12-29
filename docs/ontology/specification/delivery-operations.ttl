@@ -354,7 +354,8 @@ tx:cliReleasePublication a tx:Capability ;
         tx:phaseRelease1520AfterAgentDoctorFindTixBinFix,
         <https://github.com/Epiphytic/tixology/blob/main/releases/v1.52.0.md>,
         tx:phaseRelease1521,
-        tx:phaseRelease1530 ;
+        tx:phaseRelease1530,
+        tx:schemaRewind0168FixChange ;
     tx:implementedBy <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/prepare-release.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/phase-checks.yml>,
         <https://github.com/Epiphytic/tixology/blob/main/.github/workflows/release-preview.yml>,

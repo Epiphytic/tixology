@@ -1,3 +1,16 @@
+-- Undo migration 168 before removing the earlier schema.
+DROP VIEW IF EXISTS workflow_blocked_phase_edges;
+CREATE VIEW workflow_blocked_phase_edges AS
+SELECT edge.consumer_id, edge.producer_id
+FROM workflow_phase_prerequisites edge
+JOIN workflow_phases producer ON producer.id = edge.producer_id
+WHERE producer.stage IS NOT 'verified_integration'
+  AND (producer.stage IS NOT 'review_approved' OR edge.override_revision IS NULL
+       OR edge.override_revision IS NOT producer.revision);
+DROP TRIGGER IF EXISTS workflow_phase_retirements_no_delete;
+DROP TRIGGER IF EXISTS workflow_phase_retirements_no_update;
+DROP INDEX IF EXISTS workflow_phase_retirements_replacement;
+DROP TABLE IF EXISTS workflow_phase_retirements;
 -- Undo migrations 164 through 167 before removing the earlier schema (task_detached_review is dropped below).
 DROP TABLE IF EXISTS ticket_ci_plan_approvals;
 DROP TABLE IF EXISTS ticket_ci_plan_delegations;

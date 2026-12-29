@@ -1498,7 +1498,7 @@ zone = "us-central1-a"
             );
             assert!(receipt["request_id"].is_string());
             let expected: Vec<_> = id.into_iter().collect();
-            assert_eq!(backend.polls, [expected.clone()]);
+            assert_eq!(backend.polls, std::slice::from_ref(&expected));
             assert_eq!(receipt["post_expiry"]["instance_id_resolved"], id.is_some());
             assert_eq!(
                 receipt["post_expiry"]["expected_absent_ids_used"],
