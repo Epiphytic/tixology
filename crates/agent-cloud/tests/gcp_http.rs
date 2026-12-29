@@ -78,6 +78,54 @@ fn paginates_inventory_and_rejects_incomplete_scope() {
 }
 
 #[test]
+fn all_zones_inventory_accepts_ai_and_standard_zones() {
+    for scope in [
+        "zones/us-central1-a",
+        "zones/europe-west4-ai1a",
+        "zones/us-south1-ai1b",
+    ] {
+        let mut inventory = Inventory(VecDeque::from([(
+            "aggregated/instances?returnPartialSuccess=true".into(),
+            json!({"items": { (scope): {"instances": [{"name": "external"}]} }}),
+        )]));
+        let report = probe_inventory(
+            &mut inventory,
+            None,
+            Instant::now() + Duration::from_secs(1),
+        )
+        .unwrap_or_else(|| panic!("valid scope rejected: {scope}"));
+        assert_eq!(report.instances, 1);
+        assert_eq!(report.managed_instances, 0);
+    }
+}
+
+#[test]
+fn all_zones_inventory_rejects_malformed_zone_suffixes() {
+    for scope in [
+        "zones/us-central1-ai",
+        "zones/us-central1-ai1",
+        "zones/us-central1-1a",
+        "zones/us-central1-ab",
+        "zones/us-central1-aia",
+        "zones/us-central1-ai1ab",
+    ] {
+        let mut inventory = Inventory(VecDeque::from([(
+            "aggregated/instances?returnPartialSuccess=true".into(),
+            json!({"items": { (scope): {"instances": [{"name": "external"}]} }}),
+        )]));
+        assert!(
+            probe_inventory(
+                &mut inventory,
+                None,
+                Instant::now() + Duration::from_secs(1)
+            )
+            .is_none(),
+            "invalid scope accepted: {scope}"
+        );
+    }
+}
+
+#[test]
 fn probe_subprocesses_bound_output_and_keep_credentials_in_the_pipe() {
     use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 

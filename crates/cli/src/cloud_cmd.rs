@@ -587,14 +587,20 @@ fn billing_table(table: &str) -> Result<(&str, &str, &str), CloudError> {
     })
 }
 
-fn query_billing(table: &str, project: &str, since_utc: &str) -> Result<String, CloudError> {
-    let (job_project, _, _) = billing_table(table)?;
-    let query = format!(
+fn billing_query_sql(table: &str) -> String {
+    format!(
         "SELECT project.id AS project_id, billing_account_id, currency, CAST(cost AS STRING) AS cost, \
          ARRAY(SELECT AS STRUCT CAST(credit.amount AS STRING) AS amount FROM UNNEST(credits) credit) AS credits, \
          labels, FORMAT_TIMESTAMP('%Y-%m-%dT%H:%M:%E*SZ', export_time) AS export_time \
-         FROM `{table}` WHERE project.id = @project AND export_time >= @since_utc LIMIT {BQ_ROWS}"
-    );
+         FROM `{table}` WHERE project.id = @project \
+         AND _PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP_TRUNC(@since_utc, DAY), INTERVAL 1 DAY) \
+         AND export_time >= @since_utc LIMIT {BQ_ROWS}"
+    )
+}
+
+fn query_billing(table: &str, project: &str, since_utc: &str) -> Result<String, CloudError> {
+    let (job_project, _, _) = billing_table(table)?;
+    let query = billing_query_sql(table);
     let error = || CloudError::new("billing_query_failed", "bounded BigQuery read failed");
     let (status, raw) = crate::bounded_process::process_output(
         Command::new("bq").args([
@@ -688,7 +694,7 @@ trait CanaryBackend {
         &mut self,
         table: &str,
         options: &MeterCheckOptions,
-        window: &BillingWindow,
+        since_utc: &str,
     ) -> Result<(Value, bool), CloudError>;
 }
 
@@ -788,10 +794,9 @@ impl CanaryBackend for LiveCanaryBackend {
         &mut self,
         table: &str,
         options: &MeterCheckOptions,
-        window: &BillingWindow,
+        since_utc: &str,
     ) -> Result<(Value, bool), CloudError> {
-        let since = window.since(options.now_ms)?;
-        let raw = query_billing(table, &options.expected_project, &since)?;
+        let raw = query_billing(table, &options.expected_project, since_utc)?;
         meter_report(&raw, options, true)
     }
 }
@@ -916,15 +921,15 @@ impl CanaryRunArgs {
         };
         let plan = build_gcp_canary_plan(&target, &inputs)?;
         let table = plan.validated.billing_export_table.as_deref();
-        if self.window.is_set() {
-            if table.is_none() {
-                return Err(CloudError::new(
-                    "window_filter_requires_bq_table",
-                    "billing window filters require a live BigQuery table",
-                ));
-            }
-            self.window.since(wall_clock_ms()?)?;
+        if self.window.is_set() && table.is_none() {
+            return Err(CloudError::new(
+                "window_filter_requires_bq_table",
+                "billing window filters require a live BigQuery table",
+            ));
         }
+        let since_utc = table
+            .map(|_| self.window.since(wall_clock_ms()?))
+            .transpose()?;
         if !self.execute {
             let mut report = plan_json(&plan)?;
             report["dry_run"] = json!(true);
@@ -1051,8 +1056,15 @@ impl CanaryRunArgs {
         let write_failed = write(&receipt).is_err();
         if self.verify_post_expiry {
             let expected = instance_id.as_slice();
-            let (mut post, post_passed) =
-                self.verify_expiry(backend, &target, &plan, expected, timing, wait(expiry));
+            let (mut post, post_passed) = Self::verify_expiry(
+                backend,
+                &target,
+                &plan,
+                expected,
+                timing,
+                wait(expiry),
+                since_utc.as_deref(),
+            );
             post["instance_id_resolved"] = json!(instance_id.is_some());
             post["expected_absent_ids_used"] = json!(expected);
             let passed = post_passed && verified;
@@ -1070,13 +1082,13 @@ impl CanaryRunArgs {
     }
 
     fn verify_expiry(
-        &self,
         backend: &mut impl CanaryBackend,
         target: &GcpResolvedConfig,
         plan: &GcpCanaryPlan,
         expected_absent_ids: &[String],
         timing: PostExpiryTiming,
         now: Result<u64, CloudError>,
+        since_utc: Option<&str>,
     ) -> (Value, bool) {
         let now = match now {
             Ok(now) => now,
@@ -1084,28 +1096,41 @@ impl CanaryRunArgs {
         };
         let deadline = Instant::now() + timing.grace;
         let mut attempts = 0;
-        let (inventory, clean) = loop {
+        let mut last_inventory = None;
+        let (inventory, clean, inventory_error) = loop {
             attempts += 1;
-            let (inventory, clean) =
-                match backend.post_expiry_inventory(target, expected_absent_ids, deadline) {
-                    Ok(report) => (json!(report), report.clean),
-                    Err(error) => (error_json(error), false),
-                };
-            if clean || Instant::now() >= deadline {
-                break (inventory, clean);
+            let last_error: Option<Value>;
+            match backend.post_expiry_inventory(target, expected_absent_ids, deadline) {
+                Ok(report) if report.clean => break (json!(report), true, None),
+                Ok(report) => {
+                    last_inventory = Some(json!(report));
+                    last_error = None;
+                }
+                Err(error) => {
+                    last_error = Some(error_json(error));
+                }
             }
-            std::thread::sleep(
-                timing
-                    .poll_interval
-                    .min(deadline.saturating_duration_since(Instant::now())),
-            );
+            if Instant::now() < deadline {
+                std::thread::sleep(
+                    timing
+                        .poll_interval
+                        .min(deadline.saturating_duration_since(Instant::now())),
+                );
+            }
             if Instant::now() >= deadline {
-                break (inventory, false);
+                break match last_inventory {
+                    Some(report) => (report, false, last_error),
+                    None => (
+                        last_error.expect("an inventory poll returned an error"),
+                        false,
+                        None,
+                    ),
+                };
             }
         };
         let approved = &plan.validated;
-        let (meter, billed) = match &approved.billing_export_table {
-            Some(table) => match backend.meter_check(
+        let (meter, billed) = match approved.billing_export_table.as_deref().zip(since_utc) {
+            Some((table, since_utc)) => match backend.meter_check(
                 table,
                 &MeterCheckOptions {
                     expected_project: target.project_id.clone(),
@@ -1115,17 +1140,18 @@ impl CanaryRunArgs {
                     max_lag_seconds: approved.max_bq_lag_seconds,
                     now_ms: now,
                 },
-                &self.window,
+                since_utc,
             ) {
                 Ok((report, passed)) => (report, passed),
                 Err(error) => (error_json(error), false),
             },
             None => (Value::Null, true),
         };
-        (
-            json!({"inventory": inventory, "meter_check": meter, "attempts": attempts}),
-            clean && billed,
-        )
+        let mut post = json!({"inventory": inventory, "meter_check": meter, "attempts": attempts});
+        if let Some(error) = inventory_error {
+            post["inventory_error"] = error;
+        }
+        (post, clean && billed)
     }
 }
 
@@ -1281,6 +1307,8 @@ mod tests {
         creates: usize,
         polls: Vec<Vec<String>>,
         clean: VecDeque<bool>,
+        inventory_error_on_last_poll: bool,
+        billing_since: Option<String>,
     }
 
     impl FakeBackend {
@@ -1295,6 +1323,8 @@ mod tests {
                 creates: 0,
                 polls: Vec::new(),
                 clean: VecDeque::from([true]),
+                inventory_error_on_last_poll: false,
+                billing_since: None,
             }
         }
 
@@ -1358,11 +1388,21 @@ mod tests {
             &mut self,
             _: &GcpResolvedConfig,
             expected_absent_ids: &[String],
-            _: Instant,
+            deadline: Instant,
         ) -> Result<PostExpiryInventoryReport, CloudError> {
             self.polls.push(expected_absent_ids.to_vec());
+            if self.inventory_error_on_last_poll && self.clean.is_empty() {
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                return Err(incomplete_inventory());
+            }
+            let clean = self.clean.pop_front().unwrap();
             Ok(PostExpiryInventoryReport {
-                clean: self.clean.pop_front().unwrap(),
+                clean,
+                leftover_managed_instance_ids: if clean {
+                    Vec::new()
+                } else {
+                    vec!["101".into()]
+                },
                 ..Default::default()
             })
         }
@@ -1371,9 +1411,10 @@ mod tests {
             &mut self,
             _: &str,
             _: &MeterCheckOptions,
-            _: &BillingWindow,
+            since_utc: &str,
         ) -> Result<(Value, bool), CloudError> {
-            unreachable!("the fixture has no billing table");
+            self.billing_since = Some(since_utc.to_owned());
+            Ok((json!({"ok": true}), true))
         }
     }
 
@@ -1442,6 +1483,101 @@ zone = "us-central1-a"
             },
             Ok,
         )
+    }
+
+    #[test]
+    fn billing_query_prunes_partitions_and_filters_export_time() {
+        let sql = billing_query_sql("project.dataset.table");
+        assert!(sql.contains(
+            "AND _PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP_TRUNC(@since_utc, DAY), INTERVAL 1 DAY)"
+        ));
+        assert!(sql.contains("AND export_time >= @since_utc"));
+    }
+
+    const TEST_BILLING_TABLE: &str =
+        "badal-sandbox-309813.gcp_billing_test.gcp_billing_export_resource_v1_01DEF7_F9833E_AD765A";
+    const HOUR_MS: u64 = 3_600_000;
+
+    #[test]
+    fn canary_keeps_explicit_billing_start_after_window_age_limit() {
+        let (_root, mut args, mut backend) = fixture();
+        args.bq_table = Some(TEST_BILLING_TABLE.into());
+        args.max_lifetime_minutes = Some(30);
+        let before = wall_clock_ms().map_err(|error| error.code).unwrap();
+        let since = format_utc_timestamp_ms(before - 743 * HOUR_MS - 50 * 60_000).unwrap();
+        args.window.since_utc = Some(since.clone());
+        let (receipt, ok) = args
+            .run_with_timing(&mut backend, PostExpiryTiming::LIVE, |_| {
+                Ok(before + 30 * 60_000)
+            })
+            .map_err(|error| error.code)
+            .unwrap();
+        assert!(ok, "{}", receipt["post_expiry"]);
+        assert_eq!(backend.billing_since.as_deref(), Some(since.as_str()));
+    }
+
+    #[test]
+    fn canary_resolves_relative_billing_start_at_preflight() {
+        for hours in [None, Some(12)] {
+            let (_root, mut args, mut backend) = fixture();
+            args.bq_table = Some(TEST_BILLING_TABLE.into());
+            args.window.window_hours = hours;
+            let before = wall_clock_ms().map_err(|error| error.code).unwrap();
+            let mut after = before;
+            let (_, ok) = args
+                .run_with_timing(&mut backend, PostExpiryTiming::LIVE, |_| {
+                    after = wall_clock_ms()?;
+                    Ok(after + 2 * HOUR_MS)
+                })
+                .map_err(|error| error.code)
+                .unwrap();
+            assert!(ok);
+            let since = parse_utc_timestamp_ms(backend.billing_since.as_deref().unwrap()).unwrap();
+            let window = hours.unwrap_or(24) * HOUR_MS;
+            assert!((before..=after).contains(&(since + window)));
+        }
+    }
+
+    #[test]
+    fn inventory_error_preserves_the_last_successful_poll() {
+        let (_root, args, mut backend) = fixture();
+        backend.clean = VecDeque::from([false]);
+        backend.inventory_error_on_last_poll = true;
+        let (receipt, ok) = run(&args, &mut backend)
+            .map_err(|error| error.code)
+            .unwrap();
+        assert!(!ok);
+        assert_eq!(receipt["ok"], false);
+        let post = &receipt["post_expiry"];
+        assert_eq!(post["attempts"], 2);
+        assert_eq!(
+            post["inventory"]["leftover_managed_instance_ids"],
+            json!(["101"])
+        );
+        assert_eq!(post["inventory_error"]["code"], "incomplete_inventory");
+    }
+
+    #[test]
+    fn inventory_error_without_a_successful_poll_stays_in_inventory() {
+        let (_root, args, mut backend) = fixture();
+        backend.clean.clear();
+        backend.inventory_error_on_last_poll = true;
+        let (receipt, ok) = args
+            .run_with_timing(
+                &mut backend,
+                PostExpiryTiming {
+                    grace: Duration::ZERO,
+                    poll_interval: Duration::ZERO,
+                },
+                Ok,
+            )
+            .map_err(|error| error.code)
+            .unwrap();
+        assert!(!ok);
+        assert_eq!(receipt["ok"], false);
+        let post = &receipt["post_expiry"];
+        assert_eq!(post["inventory"]["code"], "incomplete_inventory");
+        assert!(post.get("inventory_error").is_none());
     }
 
     #[test]
