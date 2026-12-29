@@ -6498,3 +6498,29 @@ tx:phaseRelease1530Retry a tx:PullRequest ;
         commit:bad5993a0718ae7775a60b87d291184fb20d1597,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/delivery-operations.ttl>,
         <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/delivery-operations.ttl> .
+
+tx:history tx:includes tx:phaseRelease1540 .
+
+tx:phaseRelease1540 a tx:PullRequest ;
+    rdfs:label "chore(release): complete phase v1.54.0" ;
+    tx:number 855 ;
+    tx:state "open" ;
+    tx:url <https://github.com/Epiphytic/tixology/pull/855> ;
+    tx:follows tx:phaseRelease1530Retry, tx:gcpNegativeCostAdjustmentsChange ;
+    tx:affects tx:release, tx:cliReleasePublication, tx:repositoryOntologies ;
+    rdfs:comment "Open phase-release pull request PR #855 (branch release/v1.54.0, base main at d02347d7f3713fc3596a4654217b41cd38a70dab, created 2026-12-29T14:51:45Z, pre-ontology PR head commit aa3d912c11285f45ff47322e381f4a271e2315ef). Prepared by prepare-release.yml (Prepare phase release) run 52545498000 (job 162574038737, 2026-12-29T14:50:42Z-2026-12-29T14:51:35Z, 53s, conclusion success), triggered at main commit d02347d7f3713fc3596a4654217b41cd38a70dab and pushing commit aa3d912c11285f45ff47322e381f4a271e2315ef with releases/v1.54.0.md covering all 3 first-parent commits since v1.53.0: 50f49c327754d2b670a451bc249ea036c490c04d (#852), d0625ae67e93a0dff455a6ec68d078a093d30d4f (#853), and d02347d7f3713fc3596a4654217b41cd38a70dab (#854), with compare link v1.53.0...d02347d7f3713fc3596a4654217b41cd38a70dab. Reconciles merged PR #854 (tx:gcpNegativeCostAdjustmentsChange) to merged at d02347d7f3713fc3596a4654217b41cd38a70dab (2026-12-29T14:50:31Z), preserves the non-blocking MS-09 remaining-work note (approved custom worker image and tix-agent-bootstrap) in tx:managedGoogleCompute, links tx:phaseRelease1540 from tx:cliReleasePublication rdfs:seeAlso, and adds prepare-release run 52545498000 to tx:release tx:verifiedBy. releases/v1.54.0.md is left byte-identical to phase.py / prepare-release.yml output. v1.54.0 is not yet merged, tagged, or published; no release tag URI is recorded. This entry also covers the ontology maintenance edits made on PR #855 across docs/ontology/specification/{delivery-operations,project-runtime}.ttl and docs/ontology/history/{delivery-operations,project-runtime}.ttl." ;
+    tx:verification "Preparation run 52545498000 (job 162574038737, 2026-12-29T14:50:42Z-2026-12-29T14:51:35Z, 53s) succeeded via gh run view 52545498000 (workflowName \"Prepare phase release\", headSha d02347d7f3713fc3596a4654217b41cd38a70dab, status completed, conclusion success). PR #855 verified via gh pr view 855 (state OPEN, createdAt 2026-12-29T14:51:45Z, headRefOid aa3d912c11285f45ff47322e381f4a271e2315ef). All 3 entries in releases/v1.54.0.md match git log --first-parent --reverse v1.53.0..d02347d7f3713fc3596a4654217b41cd38a70dab and the compare link matches. PR #854 merge verified via gh pr view 854 (state MERGED, mergedAt 2026-12-29T14:50:31Z, mergeCommit d02347d7f3713fc3596a4654217b41cd38a70dab). Ontology maintenance verified with RUSTUP_TOOLCHAIN=1.100.1 cargo test --locked --manifest-path qa/Cargo.toml --test repository_ontology (8 passed, 1 ignored) and TIX_WORKFLOW_LEAN=<lean-4.36.0> RUSTUP_TOOLCHAIN=1.100.1 cargo test --locked --manifest-path crates/workflow-lean/Cargo.toml --bin workflow-lean live_repository_ontology_drift_ir_is_clean_and_deterministic (1 passed). Full Lean suite not run." ;
+    tx:evidence <https://github.com/Epiphytic/tixology/pull/855>,
+        <https://github.com/Epiphytic/tixology/pull/854>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52545498000>,
+        <https://github.com/Epiphytic/tixology/actions/runs/52545498000/job/162574038737>,
+        <https://github.com/Epiphytic/tixology/blob/aa3d912c11285f45ff47322e381f4a271e2315ef/releases/v1.54.0.md>,
+        <https://github.com/Epiphytic/tixology/compare/v1.53.0...d02347d7f3713fc3596a4654217b41cd38a70dab>,
+        commit:aa3d912c11285f45ff47322e381f4a271e2315ef,
+        commit:d02347d7f3713fc3596a4654217b41cd38a70dab,
+        commit:d0625ae67e93a0dff455a6ec68d078a093d30d4f,
+        commit:50f49c327754d2b670a451bc249ea036c490c04d,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/delivery-operations.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/specification/project-runtime.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/delivery-operations.ttl>,
+        <https://github.com/Epiphytic/tixology/blob/main/docs/ontology/history/project-runtime.ttl> .
