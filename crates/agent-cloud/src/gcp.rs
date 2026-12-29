@@ -586,14 +586,14 @@ fn metadata_value<'a>(items: &'a [Value], key: &str) -> Option<&'a str> {
     values.next().is_none().then_some(result)
 }
 
-fn instance_name(owner: &Fence) -> Option<String> {
+pub fn instance_name(owner: &Fence) -> Option<String> {
     let mut hash = Sha256::new();
     hash.update(b"tixology/gce/instance/v1\0");
     hash.update(serde_json::to_vec(owner).ok()?);
     Some(format!("tix-{}", &format!("{:x}", hash.finalize())[..59]))
 }
 
-fn request_id(name: &str, token: &str) -> String {
+pub fn request_id(name: &str, token: &str) -> String {
     let mut hash = Sha256::new();
     hash.update(b"tixology/gce/request/v1\0");
     hash.update(name);

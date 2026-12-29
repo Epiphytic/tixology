@@ -371,10 +371,13 @@ fn billing_query_pins_the_dev_job_project_and_rejects_unsafe_tables() {
     fs::remove_file(&called).unwrap();
 
     let future = utc(before + 3_600_000);
+    let too_old = utc(before - 745 * 3_600_000);
     for extra in [
         &["--window-hours", "0"][..],
         &["--since-utc", "invalid"],
         &["--since-utc", &future],
+        &["--since-utc", "20261228"],
+        &["--since-utc", &too_old],
         &["--since-utc", &since, "--window-hours", "6"],
     ] {
         let mut invalid = flags.to_vec();
@@ -506,6 +509,18 @@ printf '%s' '{{"items":{{}}}}200'
     assert_eq!(conflict.status.code(), Some(2));
     assert!(!requests.exists());
 
+    fixture.input(json!({
+        "zone": "us-central1-a",
+        "instances": [],
+        "disks": [],
+    }));
+    fixture.run(
+        "inventory",
+        &["--all-zones", "--input", "input.json"],
+        false,
+    );
+    assert!(!requests.exists());
+
     for (project, zone, all_zones, succeeds) in [
         ("other-project", "us-central1-a", false, false),
         ("other-project", "us-central1-a", true, false),
@@ -591,6 +606,13 @@ if body_lines or "/instances?requestId=" in url or "POST" in args:
     assert url.startswith(zone + "/instances?")
     [request_id] = urllib.parse.parse_qs(request_url.query)["requestId"]
     body = json.loads(json.loads(body_lines[0].split(" = ", 1)[1]))
+    receipt = pathlib.Path("receipts/canary-receipt.json")
+    assert receipt.stat().st_mode & 0o777 == 0o600
+    intent = json.loads(receipt.read_text())
+    assert intent["status"] == "insert_dispatched"
+    assert intent["instance_name"] == body["name"]
+    assert intent["request_id"] == request_id
+    assert intent["instance_id"] is None and not intent["instance_id_resolved"]
     state.write_text(json.dumps(body))
     response = {
         "status": "DONE", "operationType": "insert",
@@ -702,6 +724,17 @@ fn canary_run_dry_run_and_execute_safety_gates() {
     assert!(!root.join("auth-args").exists());
 
     assert!(!root.join("curl-called").exists());
+
+    let mut conflicting_caps = dry_flags.clone();
+    conflicting_caps.extend(["--spending-cap-micros", "1000"]);
+    let conflict = fixture.invoke("canary-run", &conflicting_caps);
+    assert_eq!(
+        conflict.status.code(),
+        Some(2),
+        "{} {}",
+        String::from_utf8_lossy(&conflict.stdout),
+        String::from_utf8_lossy(&conflict.stderr)
+    );
 
     let mut confirm_without_execute = base.to_vec();
     confirm_without_execute.extend(["--confirm", "canary-dev-30m"]);
@@ -839,7 +872,16 @@ fn canary_run_dry_run_and_execute_safety_gates() {
             "instance",
         ];
         if verify_post_expiry {
-            expected.extend(["post-instances", "post-disks", "bq"]);
+            let attempts = output["post_expiry"]["attempts"].as_u64().unwrap();
+            if instance_remains {
+                assert!(attempts > 1);
+            } else {
+                assert_eq!(attempts, 1);
+            }
+            for _ in 0..attempts {
+                expected.extend(["post-instances", "post-disks"]);
+            }
+            expected.push("bq");
             let since = queried_since_ms(&fixture);
             assert!((before - 86_401_000..=after).contains(&since));
         }
