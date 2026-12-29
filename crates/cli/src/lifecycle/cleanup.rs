@@ -22,6 +22,8 @@ pub(super) struct Pending {
     stage: Stage,
     #[serde(default, skip_serializing_if = "Reason::is_other")]
     reason: Reason,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    legacy: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
@@ -115,7 +117,6 @@ pub(super) fn interactive_error_reason(error: &CliError) -> &'static str {
 }
 
 impl Pending {
-    #[cfg(any(target_os = "macos", test))]
     pub(super) fn denied_worker(&self) -> Option<&str> {
         (self.kind == Kind::Worker
             && self.stage == Stage::WorkerRemoval
@@ -129,6 +130,7 @@ impl Pending {
             reference: reference.into(),
             stage: Stage::LeaseRemoval,
             reason: Reason::Other,
+            legacy: false,
         }
     }
 
@@ -138,7 +140,33 @@ impl Pending {
             reference: reference.into(),
             stage,
             reason: Reason::Other,
+            legacy: false,
         }
+    }
+
+    pub(super) fn with_legacy(mut self, legacy: bool) -> Self {
+        self.legacy = legacy;
+        self
+    }
+
+    pub(super) fn mark_legacy(&mut self) {
+        self.legacy = true;
+    }
+
+    pub(super) fn is_legacy(&self) -> bool {
+        self.legacy
+    }
+
+    pub(super) fn is_legacy_managed_reference(&self) -> bool {
+        self.is_legacy()
+            || self
+                .denied_worker()
+                .is_some_and(keystore::is_ephemeral_worker_profile)
+    }
+
+    pub(super) fn with_locked_reason(mut self) -> Self {
+        self.reason = Reason::LockedOrDenied;
+        self
     }
 
     pub(super) fn with_error(mut self, error: &CliError) -> Self {
@@ -162,6 +190,8 @@ pub(super) struct Group {
     count: usize,
     reason: Reason,
     next_action: &'static str,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    legacy: bool,
 }
 
 pub(super) const OUTSIDE: &str = "Open a separate terminal outside tix session run and run tix credentials cleanup-status there. Run tix credentials gc there to retry cleanup.";
@@ -172,17 +202,31 @@ pub(super) fn groups(pending: &[Pending]) -> Vec<Group> {
     let mut counts = BTreeMap::new();
     for record in pending {
         *counts
-            .entry((record.kind, record.stage, record.reason))
+            .entry((
+                record.kind,
+                record.stage,
+                record.reason,
+                record.is_legacy_managed_reference(),
+            ))
             .or_insert(0) += 1;
     }
     counts
         .into_iter()
-        .map(|((kind, stage, reason), count)| Group {
+        .map(|((kind, stage, reason, legacy), count)| Group {
             kind,
             stage,
             count,
             reason,
-            next_action: reason.next_action(stage),
+            legacy,
+            next_action: if legacy && reason == Reason::LockedOrDenied {
+                if cfg!(target_os = "macos") {
+                    "Unlock Keychain and run tix credentials gc --interactive to retry legacy cleanup. New automated workers use the private credential store and can continue."
+                } else {
+                    "Unlock Secret Service and run tix credentials gc to retry legacy cleanup. New automated workers use the private credential store and can continue."
+                }
+            } else {
+                reason.next_action(stage)
+            },
         })
         .collect()
 }
@@ -197,17 +241,27 @@ pub(super) fn warning(pending: &[Pending]) -> Option<String> {
                 Stage::WorktreeRegistration => "worktree registration",
                 Stage::WorkerRemoval => "worker removal",
             };
+            let prefix = if group.legacy { "legacy " } else { "" };
             if group.reason.is_other() {
-                format!("{label}: {}", group.count)
+                format!("{prefix}{label}: {}", group.count)
             } else {
-                format!("{label}: {} ({})", group.count, group.reason.label())
+                format!(
+                    "{prefix}{label}: {} ({})",
+                    group.count,
+                    group.reason.label()
+                )
             }
         })
         .collect::<Vec<_>>()
         .join(", ");
     (!pending.is_empty()).then(|| {
+        let note = if pending.iter().all(Pending::is_legacy_managed_reference) {
+            " New automated workers can continue with the private credential store."
+        } else {
+            ""
+        };
         format!(
-            "Credential cleanup pending for {} records ({counts}). Inspect with tix credentials cleanup-status. {RETRY}",
+            "Credential cleanup pending for {} records ({counts}). Inspect with tix credentials cleanup-status. {RETRY}{note}",
             pending.len()
         )
     })
@@ -576,4 +630,35 @@ pub(super) fn plan(inv: &Inventory, time: i64) -> serde_json::Value {
         "reasons": reasons,
         "cleanup_pending": groups(&inv.cleanup_pending),
     })
+}
+
+#[test]
+fn legacy_groups_separate_managed_workers_from_other_removals() {
+    let pending = [
+        "agent-0123456789abcdef0123456789",
+        "tree-0123456789abcdef01234567",
+        "historical-worker-0",
+    ]
+    .map(|name| {
+        Pending::worker(name, Stage::WorkerRemoval).with_error(&keystore::profile_error(
+            name,
+            "macOS Keychain locked or access denied",
+        ))
+    });
+    let groups = groups(&pending);
+    assert_eq!(groups.len(), 2);
+    assert!(!groups[0].legacy);
+    assert_eq!(groups[0].count, 1);
+    assert!(groups[1].legacy);
+    assert_eq!(groups[1].count, 2);
+    assert!(
+        warning(&pending)
+            .unwrap()
+            .contains("legacy worker removal: 2")
+    );
+    assert!(
+        warning(&pending[..2])
+            .unwrap()
+            .contains("New automated workers can continue")
+    );
 }

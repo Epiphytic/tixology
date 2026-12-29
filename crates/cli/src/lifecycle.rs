@@ -261,8 +261,8 @@ pub(crate) fn inventory_namespace() -> String {
     hex::encode(Sha256::digest(provider.as_encoded_bytes()))
 }
 
-pub(crate) fn inventory_path() -> Option<PathBuf> {
-    let base = env::var_os("XDG_STATE_HOME")
+pub(crate) fn inventory_base() -> Option<PathBuf> {
+    env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .or_else(|| {
@@ -275,7 +275,11 @@ pub(crate) fn inventory_path() -> Option<PathBuf> {
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute())
                 .map(|p| p.join(".local/state"))
-        })?;
+        })
+}
+
+pub(crate) fn inventory_path() -> Option<PathBuf> {
+    let base = inventory_base()?;
     let digest = if crate::session::active() {
         let namespace = env::var(crate::session::INVENTORY).ok()?;
         if namespace.len() != 64 || !namespace.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -482,9 +486,8 @@ pub(crate) fn worker(
 }
 
 pub(crate) fn is_worktree_profile(name: &str) -> bool {
-    name.strip_prefix("tree-").is_some_and(|suffix| {
-        suffix.len() == 24 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
-    })
+    name.strip_prefix("tree-")
+        .is_some_and(|suffix| keystore::lower_hex(suffix, 24))
 }
 
 pub(crate) fn scoped_worktree(
@@ -535,7 +538,12 @@ fn managed_key(
                 "existing worker registration does not match enrollment",
             ));
         }
-        if let Some(secret) = keystore::find(profile, None)? {
+        let secret = if inv.workers.contains_key(profile) {
+            keystore::find(profile, None)?
+        } else {
+            keystore::find_ephemeral(profile)?
+        };
+        if let Some(secret) = secret {
             let public = tixology_identity::public_key(&secret).map_err(input_error)?;
             let prior = inv
                 .workers
@@ -554,7 +562,7 @@ fn managed_key(
             prior.launch_until = Some(now()?.saturating_add(LAUNCH_WINDOW));
             return Ok(public);
         }
-        // Journal the expected public identity before creating its OS item.
+        // Journal the expected public identity before creating its credential.
         // A crash on either side can be retried without adopting a foreign key.
         keystore::generate_recorded(profile, None, |public| {
             inv.workers.insert(
@@ -801,25 +809,46 @@ pub(crate) fn attach(profile: Option<&str>, pid: u32) -> Result<()> {
 }
 
 pub(crate) fn collect(force: bool) -> Result<usize> {
+    collect_report(force).map(|(removed, _)| removed)
+}
+
+pub(crate) fn collect_report(force: bool) -> Result<(usize, usize)> {
     let sweep_result = inventory(false, |inv, _| {
         let time = now()?;
         if !force && (0..AUTO_INTERVAL).contains(&(time - inv.last_sweep)) {
-            return Ok((0, None));
+            return Ok((0, legacy_pending_count(inv), None));
         }
-        let removed = sweep(inv, time, keystore::delete_lease, keystore::delete_worker);
-        Ok((removed, cleanup::warning(&inv.cleanup_pending)))
+        let removed = sweep_classified(
+            inv,
+            time,
+            keystore::delete_lease_with_source,
+            keystore::delete_worker_with_source,
+        );
+        Ok((
+            removed,
+            legacy_pending_count(inv),
+            cleanup::warning(&inv.cleanup_pending),
+        ))
     })?;
-    let (removed, warning) = sweep_result.unwrap_or_default();
+    let (removed, legacy_pending, warning) = sweep_result.unwrap_or_default();
     if let Some(warning) = warning {
         eprintln!("{warning}");
     }
-    Ok(removed)
+    Ok((removed, legacy_pending))
+}
+
+fn legacy_pending_count(inv: &Inventory) -> usize {
+    inv.cleanup_pending
+        .iter()
+        .filter(|p| p.is_legacy_managed_reference())
+        .count()
 }
 
 pub(crate) fn collect_explicit(dry_run: bool) -> Result<serde_json::Value> {
     if crate::session::active() {
         let mut report = serde_json::json!({
             "removed": 0,
+            "legacy_pending": 0,
             "skipped": true,
             "reason": "signing_session",
             "next_action": cleanup::OUTSIDE
@@ -835,7 +864,8 @@ pub(crate) fn collect_explicit(dry_run: bool) -> Result<serde_json::Value> {
         })?;
         return Ok(cleanup::plan(&cleanup::read_inventory(&path)?, now()?));
     }
-    Ok(serde_json::json!({"removed": collect(true)?}))
+    let (removed, legacy_pending) = collect_report(true)?;
+    Ok(serde_json::json!({"removed": removed, "legacy_pending": legacy_pending}))
 }
 
 #[cfg(test)]
@@ -854,8 +884,16 @@ pub(crate) fn cleanup_status() -> Result<serde_json::Value> {
     let path = inventory_path().ok_or_else(|| {
         input_error("credential inventory needs an absolute XDG_STATE_HOME or HOME")
     })?;
-    let data = cleanup::read_inventory(&path)?;
+    let mut data = cleanup::read_inventory(&path)?;
+    let legacy_pending_count = legacy_pending_count(&data);
+    for pending in &mut data.cleanup_pending {
+        if pending.is_legacy_managed_reference() {
+            pending.mark_legacy();
+        }
+    }
     Ok(serde_json::json!({
+        "legacy_pending_count": legacy_pending_count,
+        "blocks_automated_workers": legacy_pending_count < data.cleanup_pending.len(),
         "last_sweep": (data.last_sweep > 0).then_some(data.last_sweep),
         "pending": data.cleanup_pending,
         "summary": cleanup::groups(&data.cleanup_pending),
@@ -1160,11 +1198,26 @@ fn remove_eligible_worker(
     Ok(true)
 }
 
+#[cfg(test)]
 fn sweep(
     inv: &mut Inventory,
     time: i64,
     delete_lease: impl Fn(&str) -> Result<()>,
     delete_worker: impl Fn(&str, &str) -> Result<()>,
+) -> usize {
+    sweep_classified(
+        inv,
+        time,
+        |entry| delete_lease(entry).map_err(|e| (false, e)),
+        |name, pin| delete_worker(name, pin).map_err(|e| (false, e)),
+    )
+}
+
+fn sweep_classified(
+    inv: &mut Inventory,
+    time: i64,
+    delete_lease: impl Fn(&str) -> std::result::Result<(), (bool, crate::CliError)>,
+    delete_worker: impl Fn(&str, &str) -> std::result::Result<(), (bool, crate::CliError)>,
 ) -> usize {
     use cleanup::{Pending, Stage};
 
@@ -1180,8 +1233,8 @@ fn sweep(
                 count += 1;
                 false
             }
-            Err(error) => {
-                pending.push(Pending::lease(name).with_error(&error));
+            Err((legacy, error)) => {
+                pending.push(Pending::lease(name).with_error(&error).with_legacy(legacy));
                 true
             }
         }
@@ -1191,10 +1244,16 @@ fn sweep(
         .values()
         .map(|lease| lease.owner.as_str())
         .collect::<BTreeSet<_>>();
+    let denied: BTreeSet<_> = inv
+        .cleanup_pending
+        .iter()
+        .filter_map(Pending::denied_worker)
+        .collect();
     inv.workers.retain(|name, worker| {
         if leased.contains(worker.public_key.as_str()) {
             return true;
         }
+        let mut legacy = false;
         let cleanup = (|| {
             let mut live = BTreeSet::new();
             let reason = cleanup::worker_reason(name, worker, time, &shared, |pid| {
@@ -1207,7 +1266,12 @@ fn sweep(
             if reason != cleanup::PlanReason::AbandonedWorker {
                 return Ok(false);
             }
-            remove_eligible_worker(name, worker, || delete_worker(name, &worker.public_key))
+            remove_eligible_worker(name, worker, || {
+                delete_worker(name, &worker.public_key).map_err(|(source, error)| {
+                    legacy = source;
+                    error
+                })
+            })
         })();
         match cleanup {
             Ok(false) => true,
@@ -1216,7 +1280,17 @@ fn sweep(
                 false
             }
             Err((stage, error)) => {
-                pending.push(Pending::worker(name, stage).with_error(&error));
+                let mut row = Pending::worker(name, stage).with_error(&error).with_legacy(legacy);
+                if legacy && denied.contains(name.as_str()) {
+                    let message = error.1.to_string();
+                    let reason = message.strip_prefix(&keystore::profile_error_prefix(name));
+                    if matches!(reason, Some("noninteractive fixture requires an explicit keychain")
+                        | Some("could not connect to Secret Service. For headless use, omit --profile and set TIXOLOGY_SECRET_KEY"))
+                    {
+                        row = row.with_locked_reason();
+                    }
+                }
+                pending.push(row);
                 true
             }
         }
@@ -2064,4 +2138,64 @@ mod worktree_tests {
             0
         );
     }
+}
+
+#[test]
+fn sweep_preserves_denied_reason_for_legacy_workers_and_removes_private_worker() {
+    let active = "agent-11111111111111111111111111";
+    let mut inv = Inventory::default();
+    for (i, name) in std::iter::once(active.to_owned())
+        .chain((0..25).map(|i| format!("agent-{i:026x}")))
+        .enumerate()
+    {
+        inv.workers.insert(
+            name.clone(),
+            Worker {
+                public_key: format!("public-{i}"),
+                created: 0,
+                processes: BTreeMap::new(),
+                dashboard_branches: BTreeSet::new(),
+                origin: String::new(),
+                project: String::new(),
+                operation: String::new(),
+                launch_until: None,
+                worktree: None,
+            },
+        );
+        if name != active {
+            inv.cleanup_pending.push(
+                cleanup::Pending::worker(&name, cleanup::Stage::WorkerRemoval).with_error(
+                    &keystore::profile_error(&name, "macOS Keychain locked or access denied"),
+                ),
+            );
+        }
+    }
+    assert_eq!(
+        sweep_classified(
+            &mut inv,
+            LAUNCH_WINDOW + 1,
+            |_| Ok(()),
+            |name, _| {
+                if name == active {
+                    Ok(())
+                } else {
+                    Err((
+                        true,
+                        keystore::profile_error(
+                            name,
+                            "noninteractive fixture requires an explicit keychain",
+                        ),
+                    ))
+                }
+            }
+        ),
+        1
+    );
+    assert!(!inv.workers.contains_key(active));
+    assert_eq!(legacy_pending_count(&inv), 25);
+    assert!(
+        inv.cleanup_pending
+            .iter()
+            .all(|p| p.is_legacy() && p.denied_worker().is_some())
+    );
 }

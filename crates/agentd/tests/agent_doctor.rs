@@ -2295,3 +2295,97 @@ managed_permissions = ["observe", "transcript", "screen"]
         );
     }
 }
+
+#[test]
+fn configured_doctor_sweeps_credentials_without_proposals() {
+    use tixology_agentd::agent_doctor::maybe_execute_configured_filing_for_proposals;
+
+    let root = tempfile::tempdir().unwrap();
+    let tix = root.path().join("tix");
+    fs::write(
+        &tix,
+        "#!/bin/sh\n[ \"$#\" = 2 ] && [ \"$1 $2\" = 'credentials gc' ] || exit 2\nprintf '%s\\n' '{\"removed\":1,\"legacy_pending\":25,\"private\":\"fixture-worker\"}'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&tix, fs::Permissions::from_mode(0o700)).unwrap();
+    let config = root.path().join("doctor-config.json");
+    fs::write(
+        &config,
+        serde_json::to_vec(&serde_json::json!({"enabled": true, "tix_bin": tix})).unwrap(),
+    )
+    .unwrap();
+    fs::set_permissions(config, fs::Permissions::from_mode(0o600)).unwrap();
+    let report = maybe_execute_configured_filing_for_proposals(root.path(), 0, &[], "timer");
+    let report = report.expect("enabled doctor should sweep credentials without filing config");
+    assert_eq!(report["credential_cleanup"]["removed"], 1);
+    assert_eq!(report["credential_cleanup"]["legacy_pending"], 25);
+    assert!(!report.to_string().contains("fixture-worker"));
+}
+
+#[test]
+fn credential_cleanup_sweeps_with_the_isolated_tix_binary() {
+    use sha2::{Digest, Sha256};
+    use tixology_agentd::agent_doctor::sweep_expired_agent_credentials;
+
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path();
+    let tix = state.join("tix");
+    std::os::unix::fs::symlink(find_tix_bin(), &tix).unwrap();
+    let wrapper = state.join("isolated-tix");
+    fs::write(
+        &wrapper,
+        concat!(
+            "#!/bin/sh\n",
+            "[ \"$#\" = 2 ] && [ \"$1 $2\" = 'credentials gc' ] || exit 2\n",
+            "state=${0%/*}\n",
+            "exec /usr/bin/env -i HOME=\"$state\" XDG_STATE_HOME=\"$state\" ",
+            "TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE=1 \"$state/tix\" \"$@\"\n",
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let namespace = format!("{:x}", Sha256::digest(b""));
+    let tixology = state.join("tixology");
+    let inventory = tixology.join("credentials");
+    fs::create_dir_all(&inventory).unwrap();
+    let mut path = tixology.clone();
+    for name in ["worker-credentials", &namespace, "workers"] {
+        path.push(name);
+        fs::create_dir(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let worker = "agent-0123456789abcdef0123456789";
+    let key_file = path.join(worker);
+    let mut secret = [0; 32];
+    secret[31] = 1;
+    fs::write(&key_file, secret).unwrap();
+    fs::set_permissions(&key_file, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(
+        inventory.join(format!("{namespace}.json")),
+        serde_json::json!({
+            "workers": {worker: {"created":0, "processes":{}, "public_key":pubkey(1)}},
+            "leases": {}
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let report = sweep_expired_agent_credentials(&wrapper, Duration::from_secs(10));
+    assert_eq!(
+        report,
+        serde_json::json!({"ok": true, "removed": 1, "legacy_pending": 0})
+    );
+    assert!(!key_file.exists());
+    assert!(!report.to_string().contains(worker));
+
+    fs::write(&wrapper, format!("#!/bin/sh\necho {worker} >&2\nexit 2\n")).unwrap();
+    let report = sweep_expired_agent_credentials(&wrapper, Duration::from_secs(1));
+    assert_eq!(report["ok"], false);
+    assert_eq!(report["exit_code"], 2);
+    assert!(!report.to_string().contains(worker));
+
+    fs::write(&wrapper, "#!/bin/sh\nwhile :; do :; done\n").unwrap();
+    let report = sweep_expired_agent_credentials(&wrapper, Duration::from_millis(25));
+    assert_eq!(report["ok"], false);
+}
