@@ -17,6 +17,9 @@ use tixology_ci_ops::{
 
 struct MockHost {
     ctx: HostContext,
+    shadow: Option<driver::ShadowTimingConfig>,
+    fail_run: bool,
+    fail_running: bool,
     offer: Value,
     source_dir: PathBuf,
     bundle_dir: PathBuf,
@@ -34,6 +37,9 @@ struct MockHost {
 impl DriverHost for MockHost {
     fn context(&self) -> &HostContext {
         &self.ctx
+    }
+    fn shadow_timing_config(&self) -> driver::ShadowTimingConfig {
+        self.shadow.clone().unwrap_or_default()
     }
     fn ready(&mut self) -> CiResult<Value> {
         Ok(self.offer.clone())
@@ -60,6 +66,12 @@ impl DriverHost for MockHost {
         Ok(())
     }
     fn running(&mut self, _assignment: &Value) -> CiResult<()> {
+        if self.fail_running {
+            return Err(tixology_ci_ops::CiOpsError::new(
+                "refused",
+                "fixture failed to start",
+            ));
+        }
         Ok(())
     }
     fn fail(&mut self, _assignment: &Value) -> CiResult<()> {
@@ -124,6 +136,12 @@ impl DriverHost for MockHost {
         cancelled: &mut dyn FnMut() -> bool,
         record_guest: &mut dyn FnMut(&str, &str, &str) -> CiResult<()>,
     ) -> CiResult<RunOutcome> {
+        if self.fail_run {
+            return Err(tixology_ci_ops::CiOpsError::new(
+                "refused",
+                "fixture failure",
+            ));
+        }
         let run = self.offer["assignment"]["run"].as_str().unwrap();
         let img = self.offer["assignment"]["binding"]["image"]
             .as_str()
@@ -221,6 +239,9 @@ fn driver_tick_redacts_secrets_and_recovers_after_cancelled_restart() {
     let (ctx, offer) = sample_offer();
     let mut host = MockHost {
         ctx,
+        shadow: None,
+        fail_run: false,
+        fail_running: false,
         offer: offer.clone(),
         source_dir,
         bundle_dir,
@@ -407,6 +428,7 @@ fn schemas_release_bump_convert_and_image_policy_work() {
         agentd: PathBuf::from("/nonexistent/agentd"),
         tix: PathBuf::from("/nonexistent/tix"),
         review_broker: None,
+        shadow_timing: None,
         source: Some(json!({
             "path": tmp.path().to_string_lossy(),
             "bundle": tmp.path().to_string_lossy(),
@@ -585,6 +607,9 @@ fn schemas_release_bump_convert_and_image_policy_work() {
     let (p_ctx, p_offer) = sample_offer();
     let mut err_host = ErrPollHost {
         inner: MockHost {
+            shadow: None,
+            fail_run: false,
+            fail_running: false,
             ctx: p_ctx,
             offer: p_offer,
             source_dir: p_src,
@@ -603,4 +628,118 @@ fn schemas_release_bump_convert_and_image_policy_work() {
     let poll_err = driver::tick(poll_tmp.path(), &mut err_host, false)
         .expect_err("transient current() error must fail tick");
     assert_eq!(poll_err.code, "disconnected");
+}
+
+#[test]
+fn shadow_timestamps_round_trip() {
+    use tixology_ci_ops::migration::shadow_audit::parse_timestamp_ns;
+
+    for utc in [
+        "1970-01-01T00:00:00.000000000Z",
+        "2000-02-29T23:59:59.123456789Z",
+        "9999-12-31T23:59:59.999999999Z",
+    ] {
+        let ns = parse_timestamp_ns(utc).unwrap() as u128;
+        assert_eq!(driver::format_timestamp_ns(ns), utc);
+    }
+}
+
+#[test]
+fn shadow_tick_rows_reconcile_with_inventory() {
+    use tixology_ci_ops::migration::shadow_audit::reconcile_observations;
+
+    let cost = json!({
+        "rate": 0.42, "currency": "USD", "rate_date": "2026-01-01",
+        "fx_cad": 1.25, "fx_source": "fixture", "estimate": false, "uncertainty": "low"
+    });
+    for (fail_run, fail_running) in [(false, false), (true, false), (false, true)] {
+        let failed = fail_run || fail_running;
+        let tmp = tempfile::tempdir().unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let source_dir = tmp.path().join("src");
+        let bundle_dir = tmp.path().join("bundle");
+        fs::create_dir(&source_dir).unwrap();
+        fs::create_dir(&bundle_dir).unwrap();
+        let (ctx, mut offer) = sample_offer();
+        let pin = json!({
+            "repository": "Epiphytic/tixology", "head": "a".repeat(40),
+            "tree": "b".repeat(40), "plan_sha256": "c".repeat(64),
+            "ticket": "MCI-05b", "revision": 1, "run": "d".repeat(64),
+            "attempt": 1, "job": offer["assignment"]["run"],
+            "platform": "linux/amd64", "image": offer["assignment"]["binding"]["image"]
+        });
+        let req = offer["request"].as_object_mut().unwrap();
+        for field in [
+            "repository",
+            "head",
+            "tree",
+            "plan_sha256",
+            "ticket",
+            "revision",
+        ] {
+            req.insert(field.into(), pin[field].clone());
+        }
+        req.insert("request_id".into(), pin["run"].clone());
+        offer["assignment"]["request_sha256"] = json!(ci_lock::digest(&offer["request"]).unwrap());
+        let mut host = MockHost {
+            ctx,
+            shadow: Some(driver::ShadowTimingConfig {
+                cost: serde_json::from_value(cost.clone()).unwrap(),
+                ..Default::default()
+            }),
+            fail_run,
+            fail_running,
+            offer,
+            source_dir,
+            bundle_dir,
+            attempt_path: tmp.path().join("attempt.json"),
+            logs: RefCell::default(),
+            finished: false,
+            submitted: Vec::new(),
+            recovered: Vec::new(),
+            fail_submit_once: false,
+            is_cancelled: false,
+            updated_cancelled: false,
+            saw_guest_persisted_during_run: RefCell::default(),
+        };
+        let result = driver::tick(tmp.path(), &mut host, true);
+        assert_eq!(result.is_err(), failed, "{result:?}");
+        let events = fs::read_to_string(tmp.path().join("shadow-events.jsonl")).unwrap();
+        let costs = fs::read_to_string(tmp.path().join("shadow-costs.jsonl")).unwrap();
+        let cost_row: Value = serde_json::from_str(&costs).unwrap();
+        for (key, value) in cost.as_object().unwrap() {
+            assert_eq!(&cost_row[key], value);
+        }
+        assert_eq!(cost_row["quantity"].is_null(), failed);
+        assert_eq!(cost_row["period"].is_null(), failed);
+        let audit = reconcile_observations(
+            &[&pin.to_string()],
+            &events.lines().collect::<Vec<_>>(),
+            &costs.lines().collect::<Vec<_>>(),
+        )
+        .unwrap();
+        for (key, expected) in [
+            ("expected", 1),
+            ("missing", 0),
+            ("partial", usize::from(fail_running)),
+            ("invalid", 0),
+            ("malformed", 0),
+            ("unmatched", 0),
+            ("complete_chains", usize::from(!fail_running)),
+            ("unknown_slots", usize::from(failed)),
+        ] {
+            assert_eq!(audit[key], expected, "{key}");
+        }
+        assert_eq!(
+            audit["outcomes"],
+            if fail_running {
+                json!({})
+            } else if fail_run {
+                json!({"failure": 1})
+            } else {
+                json!({"success": 1})
+            }
+        );
+    }
 }

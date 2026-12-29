@@ -1,7 +1,11 @@
 //! `github-events` `BridgePlugin` adapter wrapping `crate::event::{admit, supersede_stale, cancel_stale}`.
 
-use std::sync::Mutex;
+use std::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    sync::Mutex,
+};
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tixology_plugin_sdk::{
     BridgeDisposition, BridgeEnvelope, BridgePlugin, ConformanceFault, ConformanceHooks,
@@ -10,10 +14,12 @@ use tixology_plugin_sdk::{
 };
 
 use crate::{
-    bridges::{BridgeLifecycleState, load_embedded_plugin},
-    error::CiOpsError,
+    bridges::{BridgeLifecycleState, MAX_SEEN_DELIVERIES, load_embedded_plugin},
+    error::{CiOpsError, CiResult},
     event,
-    process::{now_unix_secs, sha256_hex, verify_webhook_signature},
+    process::{
+        is_safe_repo_name, is_sha1_hex, now_unix_secs, sha256_hex, verify_webhook_signature,
+    },
 };
 
 pub const MANIFEST_TOML: &str =
@@ -29,12 +35,211 @@ pub fn register_github_events_plugin(registry: &mut PluginRegistry) -> Result<()
     registry.register(manifest, Some(schema))
 }
 
+const POLL_EVENT: &str = "pull_request_poll";
+const POLL_SOURCE: &str = "github-events-poll";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GithubAdmissionMode {
+    Webhook,
+    Polling,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PollConfig {
+    pub repository: String,
+    pub repository_id: i64,
+    pub base_branch: String,
+    pub per_page: u32,
+}
+
+impl PollConfig {
+    pub fn validate(&self) -> CiResult<()> {
+        if !is_safe_repo_name(&self.repository)
+            || self.repository_id <= 0
+            || self.base_branch.is_empty()
+            || self
+                .base_branch
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
+            || !(1..=100).contains(&self.per_page)
+        {
+            return Err(CiOpsError::new(
+                "invalid_config",
+                "invalid GitHub polling configuration",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PolledPullState {
+    pub repository: String,
+    pub repository_id: i64,
+    pub base_branch: String,
+    pub pr_number: i64,
+    pub head_sha: String,
+    pub base_sha: String,
+    pub state: String,
+}
+
+impl PolledPullState {
+    fn matches(&self, config: &PollConfig) -> bool {
+        self.repository == config.repository
+            && self.repository_id == config.repository_id
+            && self.base_branch == config.base_branch
+            && self.pr_number > 0
+            && self.state == "open"
+            && is_sha1_hex(&self.head_sha)
+            && is_sha1_hex(&self.base_sha)
+    }
+
+    fn delivery_id(&self) -> String {
+        format!(
+            "poll:{}:{}:{}:{}:{}",
+            self.repository_id, self.pr_number, self.state, self.head_sha, self.base_sha
+        )
+    }
+
+    fn from_github(pull: &Value, config: &PollConfig) -> Option<Self> {
+        for side in ["head", "base"] {
+            let repo = &pull[side]["repo"];
+            if repo["id"].as_i64() != Some(config.repository_id)
+                || repo["full_name"].as_str() != Some(config.repository.as_str())
+            {
+                return None;
+            }
+        }
+        let state = Self {
+            repository: config.repository.clone(),
+            repository_id: config.repository_id,
+            base_branch: pull["base"]["ref"].as_str()?.to_owned(),
+            pr_number: pull["number"].as_i64()?,
+            head_sha: pull["head"]["sha"].as_str()?.to_owned(),
+            base_sha: pull["base"]["sha"].as_str()?.to_owned(),
+            state: pull["state"].as_str()?.to_owned(),
+        };
+        state.matches(config).then_some(state)
+    }
+}
+
+pub struct GithubPrPoller {
+    config: PollConfig,
+    seen: BTreeMap<i64, String>,
+    fifo: VecDeque<i64>,
+    checkpoint: Option<String>,
+}
+
+impl GithubPrPoller {
+    pub fn new(config: PollConfig) -> CiResult<Self> {
+        config.validate()?;
+        Ok(Self {
+            config,
+            seen: BTreeMap::new(),
+            fifo: VecDeque::new(),
+            checkpoint: None,
+        })
+    }
+
+    pub fn seen_count(&self) -> usize {
+        self.seen.len()
+    }
+
+    pub fn checkpoint(&self) -> Option<String> {
+        self.checkpoint.clone()
+    }
+
+    fn collect(
+        &self,
+        github: &mut dyn event::GithubApi,
+        revision: u64,
+        mut sequence: u64,
+    ) -> CiResult<Vec<(i64, BridgeEnvelope)>> {
+        if revision == 0 {
+            return Err(CiOpsError::new(
+                "invalid_input",
+                "poll revision must be positive",
+            ));
+        }
+        let response = github.get(&format!(
+            "pulls?state=open&sort=updated&direction=desc&per_page={}",
+            self.config.per_page
+        ))?;
+        let pulls = response.as_array().ok_or_else(|| {
+            CiOpsError::new("invalid_input", "GitHub pull list must be a JSON array")
+        })?;
+        let mut page_seen = BTreeSet::new();
+        let mut envelopes = Vec::new();
+        for pull in pulls.iter().take(self.config.per_page as usize) {
+            let Some(state) = PolledPullState::from_github(pull, &self.config) else {
+                continue;
+            };
+            let pr_number = state.pr_number;
+            let delivery_id = state.delivery_id();
+            if !page_seen.insert(pr_number) || self.seen.get(&pr_number) == Some(&delivery_id) {
+                continue;
+            }
+            let payload = serde_json::to_value(&state)?;
+            let payload_digest = sha256_hex(&serde_json::to_vec(&payload)?);
+            envelopes.push((
+                pr_number,
+                BridgeEnvelope {
+                    delivery_id,
+                    revision,
+                    source: POLL_SOURCE.into(),
+                    event_type: POLL_EVENT.into(),
+                    sequence,
+                    payload_digest,
+                    payload,
+                },
+            ));
+            sequence = sequence.checked_add(1).ok_or_else(|| {
+                CiOpsError::new("invalid_input", "GitHub poll sequence exhausted")
+            })?;
+        }
+        Ok(envelopes)
+    }
+
+    fn record(&mut self, pr_number: i64, envelope: &BridgeEnvelope) {
+        if !self.seen.contains_key(&pr_number) {
+            if self.seen.len() == MAX_SEEN_DELIVERIES
+                && let Some(oldest) = self.fifo.pop_front()
+            {
+                self.seen.remove(&oldest);
+            }
+            self.fifo.push_back(pr_number);
+        }
+        self.seen.insert(pr_number, envelope.delivery_id.clone());
+        self.checkpoint = Some(envelope.delivery_id.clone());
+    }
+
+    pub fn poll_open_pulls(
+        &mut self,
+        github: &mut dyn event::GithubApi,
+        revision: u64,
+        next_sequence: &mut u64,
+    ) -> CiResult<Vec<BridgeEnvelope>> {
+        let envelopes = self.collect(github, revision, *next_sequence)?;
+        Ok(envelopes
+            .into_iter()
+            .map(|(pr_number, envelope)| {
+                self.record(pr_number, &envelope);
+                *next_sequence = envelope.sequence + 1;
+                envelope
+            })
+            .collect())
+    }
+}
+
 pub type ClockFn = Box<dyn Fn() -> i64 + Send + Sync>;
 
 pub struct GithubEventsBridge {
     manifest: PluginManifest,
     schema: serde_json::Value,
     state: Mutex<BridgeLifecycleState>,
+    mode: GithubAdmissionMode,
+    poller: Option<GithubPrPoller>,
     webhook_secret: Option<Vec<u8>>,
     clock: Option<ClockFn>,
     github_api: Option<Box<dyn event::GithubApi + Send + Sync>>,
@@ -57,11 +262,51 @@ impl GithubEventsBridge {
             manifest,
             schema,
             state: Mutex::new(BridgeLifecycleState::default()),
+            mode: GithubAdmissionMode::Webhook,
+            poller: None,
             webhook_secret: None,
             clock: None,
             github_api: None,
             tix_client: None,
         })
+    }
+
+    pub fn with_polling_mode(mut self, poller: GithubPrPoller) -> Self {
+        self.mode = GithubAdmissionMode::Polling;
+        self.poller = Some(poller);
+        self.state = Mutex::new(BridgeLifecycleState::default());
+        self
+    }
+
+    pub fn poll_once(
+        &mut self,
+        revision: u64,
+        next_sequence: &mut u64,
+    ) -> Result<Vec<BridgeDisposition>, PluginError> {
+        self.lock_state()?.check_ingest_revision(revision)?;
+        let (Some(poller), Some(github)) = (&self.poller, self.github_api.as_deref_mut()) else {
+            return Err(Self::polling_backend_required());
+        };
+        let envelopes = poller
+            .collect(github, revision, *next_sequence)
+            .map_err(Self::map_ci_err)?;
+        let mut dispositions = Vec::with_capacity(envelopes.len());
+        for (pr_number, envelope) in envelopes {
+            dispositions.push(self.ingest(&envelope)?);
+            if let Some(poller) = &mut self.poller {
+                poller.record(pr_number, &envelope);
+            }
+            *next_sequence = envelope.sequence + 1;
+        }
+        Ok(dispositions)
+    }
+
+    fn polling_backend_required() -> PluginError {
+        PluginError::new(
+            PluginErrorKind::Lifecycle,
+            "polling_backend_required",
+            "GitHub polling requires a configured poller and GitHub API backend",
+        )
     }
 
     pub fn with_webhook_secret(mut self, secret: Vec<u8>) -> Self {
@@ -179,6 +424,35 @@ impl GithubEventsBridge {
                 "HMAC-verified raw_body must be a JSON object",
             )
         })?;
+        self.apply_event_fields(obj)
+    }
+
+    fn verify_poll_and_apply(&mut self, envelope: &BridgeEnvelope) -> Result<usize, PluginError> {
+        let Some(poller) = &self.poller else {
+            return Err(Self::polling_backend_required());
+        };
+        if self.github_api.is_none() {
+            return Err(Self::polling_backend_required());
+        }
+        let state = PolledPullState::deserialize(&envelope.payload).ok();
+        if envelope.source != POLL_SOURCE
+            || !state.is_some_and(|state| {
+                state.matches(&poller.config) && envelope.delivery_id == state.delivery_id()
+            })
+        {
+            return Err(PluginError::new(
+                PluginErrorKind::InvalidConfig,
+                "invalid_poll_payload",
+                "polled pull request does not match the polling configuration",
+            ));
+        }
+        Ok(0)
+    }
+
+    fn apply_event_fields(
+        &mut self,
+        obj: &serde_json::Map<String, Value>,
+    ) -> Result<usize, PluginError> {
         let now = self.now_secs();
 
         let mut ran_check = false;
@@ -253,6 +527,29 @@ impl TixPlugin for GithubEventsBridge {
     }
 
     fn preflight(&self, ctx: &PreflightContext) -> Result<PreflightReport, PluginError> {
+        if self.mode == GithubAdmissionMode::Polling {
+            let mut state = self.lock_state()?;
+            let mut report = state.preflight_skip_secrets(
+                &self.manifest,
+                &self.schema,
+                ctx,
+                &["webhook_secret_ref"],
+            )?;
+            report.ready = self.github_api.is_some() && self.poller.is_some();
+            if !report.ready {
+                *state = BridgeLifecycleState::default();
+            }
+            report.checks.push(tixology_plugin_sdk::PreflightCheck {
+                name: "polling_backend".into(),
+                passed: report.ready,
+                message: if report.ready {
+                    "GitHub polling backend loaded".into()
+                } else {
+                    "GitHub polling backend unavailable".into()
+                },
+            });
+            return Ok(report);
+        }
         let mut report = self
             .lock_state()?
             .preflight(&self.manifest, &self.schema, ctx)?;
@@ -291,13 +588,24 @@ impl TixPlugin for GithubEventsBridge {
 
 impl BridgePlugin for GithubEventsBridge {
     fn ingest(&mut self, event_env: &BridgeEnvelope) -> Result<BridgeDisposition, PluginError> {
+        if (event_env.event_type == POLL_EVENT) != (self.mode == GithubAdmissionMode::Polling) {
+            return Err(PluginError::new(
+                PluginErrorKind::PermissionDenied,
+                "admission_mode_mismatch",
+                "GitHub event does not match the configured admission mode",
+            ));
+        }
         {
             let mut st = self.lock_state()?;
             if let Some(dup) = st.guard_ingest(event_env)? {
                 return Ok(dup);
             }
         }
-        let effects = match self.verify_and_apply(&event_env.payload) {
+        let result = match self.mode {
+            GithubAdmissionMode::Webhook => self.verify_and_apply(&event_env.payload),
+            GithubAdmissionMode::Polling => self.verify_poll_and_apply(event_env),
+        };
+        let effects = match result {
             Ok(n) => n,
             Err(err) => {
                 if let Ok(mut st) = self.lock_state() {

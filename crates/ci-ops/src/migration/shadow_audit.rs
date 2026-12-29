@@ -329,10 +329,10 @@ pub fn reconcile_observations_bytes(
         if !is_sha1_hex(pin["head"].as_str().unwrap_or(""))
             || !is_sha1_hex(pin["tree"].as_str().unwrap_or(""))
             || !is_sha256_hex(pin["plan_sha256"].as_str().unwrap_or(""))
-            || !pin["image"]
-                .as_str()
-                .and_then(|s| s.strip_prefix("sha256:"))
-                .is_some_and(is_sha256_hex)
+            || !pin["image"].as_str().is_some_and(|image| {
+                image.strip_prefix("sha256:").is_some_and(is_sha256_hex)
+                    || crate::ci_lock::matches_image_ref(image)
+            })
         {
             return Err(CiOpsError::new("invalid_input", "invalid pin digest/image"));
         }

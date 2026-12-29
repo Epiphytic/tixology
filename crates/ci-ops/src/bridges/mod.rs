@@ -129,6 +129,16 @@ impl BridgeLifecycleState {
         schema: &Value,
         ctx: &PreflightContext,
     ) -> Result<PreflightReport, PluginError> {
+        self.preflight_skip_secrets(manifest, schema, ctx, &[])
+    }
+
+    pub(crate) fn preflight_skip_secrets(
+        &mut self,
+        manifest: &PluginManifest,
+        schema: &Value,
+        ctx: &PreflightContext,
+        skip_secret_keys: &[&str],
+    ) -> Result<PreflightReport, PluginError> {
         if ctx.plugin_id != manifest.id {
             return Err(PluginError::new(
                 PluginErrorKind::InvalidConfig,
@@ -173,7 +183,7 @@ impl BridgeLifecycleState {
                 .get(&binding.config_key)
                 .map(String::as_str)
                 .or(binding.default_ref.as_deref());
-            if binding.required {
+            if binding.required && !skip_secret_keys.contains(&binding.config_key.as_str()) {
                 let Some(secret_ref) = resolved else {
                     return Err(PluginError::new(
                         PluginErrorKind::MissingSecretRef,
@@ -298,10 +308,7 @@ impl BridgeLifecycleState {
         }
     }
 
-    pub fn guard_ingest(
-        &mut self,
-        event: &BridgeEnvelope,
-    ) -> Result<Option<BridgeDisposition>, PluginError> {
+    pub(crate) fn check_ingest_revision(&self, revision: u64) -> Result<(), PluginError> {
         if self.shutdown_done {
             return Err(PluginError::new(
                 PluginErrorKind::Lifecycle,
@@ -316,13 +323,21 @@ impl BridgeLifecycleState {
                 "bridge plugin requires successful preflight before ingest",
             ));
         }
-        if event.revision != self.revision {
+        if revision != self.revision {
             return Err(PluginError::new(
                 PluginErrorKind::StaleRevision,
                 "stale_revision",
                 "bridge envelope revision does not match preflighted revision",
             ));
         }
+        Ok(())
+    }
+
+    pub fn guard_ingest(
+        &mut self,
+        event: &BridgeEnvelope,
+    ) -> Result<Option<BridgeDisposition>, PluginError> {
+        self.check_ingest_revision(event.revision)?;
         let encoded_payload = serde_json::to_vec(&event.payload).map_err(|_| {
             PluginError::new(
                 PluginErrorKind::InvalidConfig,

@@ -16,6 +16,7 @@ use tixology_ci_ops::{
     BeadsSyncBridge, CiOpsError, CiResult, GithubEventsBridge, QueueWatcherBridge,
     bridges::{
         beads_sync,
+        github_events::{GithubPrPoller, PollConfig},
         queue_watcher::{self, Rules},
     },
     convert,
@@ -638,6 +639,53 @@ pub enum EventCmd {
         #[arg(long)]
         plan: PathBuf,
     },
+    /// Poll open same-repository pull requests and emit bridge envelopes
+    Poll {
+        #[arg(long)]
+        repository: String,
+        #[arg(long)]
+        repository_id: i64,
+        #[arg(long, default_value = "main")]
+        base_branch: String,
+        #[arg(long, default_value_t = 30)]
+        per_page: u32,
+        #[arg(long, default_value_t = 1)]
+        revision: u64,
+        #[arg(long, default_value = "https://api.github.com")]
+        api_base: String,
+        #[arg(long)]
+        token_file: Option<PathBuf>,
+        #[command(flatten)]
+        app: GithubAppAuth,
+    },
+}
+
+#[derive(clap::Args)]
+pub struct GithubAppAuth {
+    #[arg(long)]
+    app_id: Option<u64>,
+    #[arg(long)]
+    installation_id: Option<u64>,
+    #[arg(long)]
+    private_key_path: Option<PathBuf>,
+}
+
+const INCOMPLETE_GITHUB_APP_AUTH: &str =
+    "--app-id, --installation-id, and --private-key-path are required together";
+
+impl GithubAppAuth {
+    fn requested(&self) -> bool {
+        self.app_id.is_some() || self.installation_id.is_some() || self.private_key_path.is_some()
+    }
+
+    fn resolve(&self, base: &str) -> Result<Option<Zeroizing<String>>, (u8, String)> {
+        resolve_github_app_token(
+            self.app_id,
+            self.installation_id,
+            self.private_key_path.as_deref(),
+            base,
+        )
+    }
 }
 
 #[derive(clap::Subcommand)]
@@ -701,6 +749,8 @@ pub enum ShadowCmd {
         profile: Option<String>,
         #[arg(long)]
         publish: Option<PathBuf>,
+        #[command(flatten)]
+        app: GithubAppAuth,
         #[arg(long, default_value = "https://api.github.com")]
         api_base: String,
     },
@@ -1491,6 +1541,46 @@ impl CiOpsCommand {
                     event::validate_approved(&pin_v, &plan_v, now_unix_secs()).map_err(map_err)?;
                 let snap = event::build_snapshot(&pin_v, &plan_v).map_err(map_err)?;
                 print_json(&json!({ "snapshot": snap, "checks": ids }))
+            }
+            Self::Event(EventCmd::Poll {
+                repository,
+                repository_id,
+                base_branch,
+                per_page,
+                revision,
+                api_base,
+                token_file,
+                app,
+            }) => {
+                if token_file.is_some() == app.requested() {
+                    return Err((
+                        2,
+                        "use either --token-file or the GitHub App authentication flags".into(),
+                    ));
+                }
+                if *revision == 0 {
+                    return Err((2, "--revision must be positive".into()));
+                }
+                let mut poller = GithubPrPoller::new(PollConfig {
+                    repository: repository.clone(),
+                    repository_id: *repository_id,
+                    base_branch: base_branch.clone(),
+                    per_page: *per_page,
+                })
+                .map_err(map_err)?;
+                let base = validate_github_base_url(api_base)?;
+                let token = match token_file {
+                    Some(path) => read_token_file(path)?,
+                    None => app
+                        .resolve(&base)?
+                        .ok_or_else(|| (2, "GitHub authentication required".into()))?,
+                };
+                let mut github = UreqGithubCheckApi::new(base, repository.clone(), token);
+                let mut next_sequence = 1;
+                let envelopes = poller
+                    .poll_open_pulls(&mut github, *revision, &mut next_sequence)
+                    .map_err(map_err)?;
+                print_json(&json!(envelopes))
             }
             Self::Shadow(cmd) => execute_shadow_cmd(cmd),
             Self::Release(cmd) => execute_release_cmd(cmd.as_ref()),
@@ -7366,6 +7456,16 @@ fn validate_github_base_url(raw: &str) -> Result<String, (u8, String)> {
             "GitHub API base URL must be https:// or loopback http://".to_owned(),
         ));
     }
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err((
+            2,
+            "GitHub API base URL must not contain userinfo, query, or fragment".into(),
+        ));
+    }
     Ok(raw.trim_end_matches('/').to_owned())
 }
 
@@ -7536,10 +7636,11 @@ impl UreqGithubCheckApi {
 impl event::GithubApi for UreqGithubCheckApi {
     fn get(&mut self, path: &str) -> CiResult<Value> {
         let url = format!("{}/repos/{}/{path}", self.api_base, self.repo);
+        let authorization = Zeroizing::new(format!("Bearer {}", self.token.as_str()));
         let mut resp = self
             .agent
             .get(&url)
-            .header("Authorization", &format!("Bearer {}", *self.token))
+            .header("Authorization", authorization.as_str())
             .header("User-Agent", "tix-shadow")
             .header("Accept", "application/vnd.github+json")
             .call()
@@ -7556,6 +7657,7 @@ impl event::GithubApi for UreqGithubCheckApi {
         let text = std::str::from_utf8(&raw)
             .map_err(|_| CiOpsError::new("refused", "GitHub response not UTF-8"))?;
         parse_unique_json(text)
+            .map_err(|_| CiOpsError::new("refused", "invalid GitHub response JSON"))
     }
 }
 
@@ -7563,10 +7665,11 @@ impl event::GithubCheckApi for UreqGithubCheckApi {
     fn post(&mut self, path: &str, body: &Value) -> CiResult<Value> {
         let url = format!("{}/repos/{}/{path}", self.api_base, self.repo);
         let payload = serde_json::to_vec(body)?;
+        let authorization = Zeroizing::new(format!("Bearer {}", self.token.as_str()));
         let mut resp = self
             .agent
             .post(&url)
-            .header("Authorization", &format!("Bearer {}", *self.token))
+            .header("Authorization", authorization.as_str())
             .header("User-Agent", "tix-shadow")
             .header("Accept", "application/vnd.github+json")
             .header("Content-Type", "application/json")
@@ -7584,6 +7687,7 @@ impl event::GithubCheckApi for UreqGithubCheckApi {
         let text = std::str::from_utf8(&raw)
             .map_err(|_| CiOpsError::new("refused", "GitHub POST response not UTF-8"))?;
         parse_unique_json(text)
+            .map_err(|_| CiOpsError::new("refused", "invalid GitHub response JSON"))
     }
 }
 
@@ -8065,16 +8169,199 @@ impl event::TixCiClient for SubprocessTixCiClient {
     }
 }
 
+// The pinned jsonwebtoken build has no PEM feature. Decode the PEM and pass
+// the PKCS#1 DER to its AWS-LC signer. PKCS#8 wraps the same DER in an octet string.
+fn take_der_value<'a>(input: &mut &'a [u8], tag: u8) -> Option<&'a [u8]> {
+    let [actual_tag, length, rest @ ..] = *input else {
+        return None;
+    };
+    if *actual_tag != tag {
+        return None;
+    }
+    let (length, content) = if *length < 128 {
+        (usize::from(*length), rest)
+    } else {
+        // The key file is bounded at 64 KiB.
+        let width = usize::from(*length & 127);
+        if !(1..=2).contains(&width) {
+            return None;
+        }
+        let (bytes, content) = rest.split_at_checked(width)?;
+        let length = bytes
+            .iter()
+            .fold(0usize, |length, byte| length * 256 + usize::from(*byte));
+        if length < 128 || bytes[0] == 0 {
+            return None;
+        }
+        (length, content)
+    };
+    let (value, trailing) = content.split_at_checked(length)?;
+    *input = trailing;
+    Some(value)
+}
+
+fn rsa_pkcs8_contents(mut der: &[u8]) -> Option<&[u8]> {
+    const RSA_ENCRYPTION: &[u8] = &[6, 9, 42, 134, 72, 134, 247, 13, 1, 1, 1, 5, 0];
+    let mut sequence = take_der_value(&mut der, 0x30)?;
+    if !der.is_empty()
+        || take_der_value(&mut sequence, 0x02)? != [0]
+        || take_der_value(&mut sequence, 0x30)? != RSA_ENCRYPTION
+    {
+        return None;
+    }
+    let key = take_der_value(&mut sequence, 0x04)?;
+    sequence.is_empty().then_some(key)
+}
+
+fn mint_github_app_jwt(
+    app_id: u64,
+    private_key_path: &Path,
+    now_secs: i64,
+) -> Result<Zeroizing<String>, (u8, String)> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+
+    if app_id == 0 {
+        return Err((2, "--app-id must be positive".into()));
+    }
+    let bad_key = || (2, "invalid GitHub App RSA private key".to_owned());
+    let pem = Zeroizing::new(
+        open_private_read(private_key_path, 65_536)
+            .map_err(|_| (2, "cannot read GitHub App private key securely".into()))?,
+    );
+    let text = std::str::from_utf8(&pem).map_err(|_| bad_key())?.trim();
+    let (pkcs8, body) = if let Some(body) = text
+        .strip_prefix("-----BEGIN PRIVATE KEY-----")
+        .and_then(|body| body.strip_suffix("-----END PRIVATE KEY-----"))
+    {
+        (true, body)
+    } else {
+        (
+            false,
+            text.strip_prefix("-----BEGIN RSA PRIVATE KEY-----")
+                .and_then(|body| body.strip_suffix("-----END RSA PRIVATE KEY-----"))
+                .ok_or_else(bad_key)?,
+        )
+    };
+    let mut encoded = Zeroizing::new(Vec::with_capacity(body.len()));
+    encoded.extend(body.bytes().filter(|byte| !byte.is_ascii_whitespace()));
+    let mut der = Zeroizing::new(vec![0; encoded.len()]);
+    let key_len = STANDARD
+        .decode_slice(&*encoded, &mut der)
+        .map_err(|_| bad_key())?;
+    let der = &der[..key_len];
+    let key = if pkcs8 {
+        rsa_pkcs8_contents(der).ok_or_else(bad_key)?
+    } else {
+        der
+    };
+
+    let time_error = || (2, "invalid GitHub App JWT time".to_owned());
+    let claims = json!({
+        "iss": app_id.to_string(),
+        "iat": now_secs.checked_sub(60).ok_or_else(time_error)?,
+        "exp": now_secs.checked_add(540).ok_or_else(time_error)?,
+    });
+    encode(
+        &Header::new(Algorithm::RS256),
+        &claims,
+        &EncodingKey::from_rsa_der(key),
+    )
+    .map(Zeroizing::new)
+    .map_err(|_| (2, "failed to sign GitHub App JWT".into()))
+}
+
+fn exchange_github_installation_token(
+    api_base: &str,
+    installation_id: u64,
+    jwt: &Zeroizing<String>,
+    agent: &ureq::Agent,
+) -> Result<Zeroizing<String>, (u8, String)> {
+    if installation_id == 0 {
+        return Err((2, "--installation-id must be positive".into()));
+    }
+    let status_error = |status: u16| {
+        (
+            1,
+            format!("GitHub installation token exchange HTTP {status}"),
+        )
+    };
+    let url = format!("{api_base}/app/installations/{installation_id}/access_tokens");
+    let authorization = Zeroizing::new(format!("Bearer {}", jwt.as_str()));
+    let mut response = agent
+        .post(&url)
+        .header("Authorization", authorization.as_str())
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "tix-shadow")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .send_empty()
+        .map_err(|error| match error {
+            ureq::Error::StatusCode(status) => status_error(status),
+            _ => (1, "GitHub installation token exchange failed".into()),
+        })?;
+    let status = response.status().as_u16();
+    if status != 201 {
+        return Err(status_error(status));
+    }
+
+    #[derive(Deserialize)]
+    struct TokenResponse<'a> {
+        token: &'a str,
+    }
+    const LIMIT: usize = 1024 * 1024;
+    let mut body = Zeroizing::new(Vec::with_capacity(LIMIT + 1));
+    let invalid_response = || (1, "invalid GitHub installation token response".to_owned());
+    response
+        .body_mut()
+        .as_reader()
+        .take((LIMIT + 1) as u64)
+        .read_to_end(&mut body)
+        .map_err(|_| invalid_response())?;
+    if body.len() > LIMIT {
+        return Err(invalid_response());
+    }
+    let response: TokenResponse<'_> =
+        serde_json::from_slice(&body).map_err(|_| invalid_response())?;
+    if response.token.is_empty() || !response.token.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return Err(invalid_response());
+    }
+    Ok(Zeroizing::new(response.token.to_owned()))
+}
+
+fn resolve_github_app_token(
+    app_id: Option<u64>,
+    installation_id: Option<u64>,
+    private_key_path: Option<&Path>,
+    api_base: &str,
+) -> Result<Option<Zeroizing<String>>, (u8, String)> {
+    match (app_id, installation_id, private_key_path) {
+        (None, None, None) => Ok(None),
+        (Some(app_id), Some(installation_id), Some(path)) => {
+            if installation_id == 0 {
+                return Err((2, "--installation-id must be positive".into()));
+            }
+            let jwt = mint_github_app_jwt(app_id, path, now_unix_secs())?;
+            exchange_github_installation_token(
+                api_base,
+                installation_id,
+                &jwt,
+                &github_agent(false),
+            )
+            .map(Some)
+        }
+        _ => Err((2, INCOMPLETE_GITHUB_APP_AUTH.into())),
+    }
+}
+
 fn read_token_file(path: &Path) -> Result<Zeroizing<String>, (u8, String)> {
-    let raw = open_private_read(path, 4096).map_err(map_err)?;
+    let raw = Zeroizing::new(open_private_read(path, 4096).map_err(map_err)?);
     let s = std::str::from_utf8(&raw)
         .map_err(|_| (2, "token file must be ASCII/UTF-8".to_owned()))?
-        .trim()
-        .to_owned();
+        .trim();
     if s.is_empty() || !s.is_ascii() {
         return Err((2, "token file is empty or non-ASCII".to_owned()));
     }
-    Ok(Zeroizing::new(s))
+    Ok(Zeroizing::new(s.to_owned()))
 }
 
 fn execute_shadow_cmd(cmd: &ShadowCmd) -> Result<(), (u8, String)> {
@@ -8163,8 +8450,22 @@ fn execute_shadow_cmd(cmd: &ShadowCmd) -> Result<(), (u8, String)> {
             origin,
             profile,
             publish,
+            app,
             api_base,
         } => {
+            if publish.is_some() && app.requested() {
+                return Err((
+                    2,
+                    "--publish conflicts with GitHub App authentication flags".into(),
+                ));
+            }
+            if app.requested()
+                && (app.app_id.is_none()
+                    || app.installation_id.is_none()
+                    || app.private_key_path.is_none())
+            {
+                return Err((2, INCOMPLETE_GITHUB_APP_AUTH.into()));
+            }
             validate_trusted_tix_and_origin(tix, origin, false)?;
             let state_abs = state
                 .canonicalize()
@@ -8192,9 +8493,14 @@ fn execute_shadow_cmd(cmd: &ShadowCmd) -> Result<(), (u8, String)> {
                     .ok_or_else(|| CiOpsError::new("refused", "pool not found"))?;
                 event::verify_pool(p, &state_abs, &mut runner, now_ms)
             };
-            if let Some(tok_path) = publish {
+            if publish.is_some() || app.requested() {
                 let base = validate_github_base_url(api_base)?;
-                let token = read_token_file(tok_path)?;
+                let token = match publish {
+                    Some(path) => read_token_file(path)?,
+                    None => app
+                        .resolve(&base)?
+                        .ok_or_else(|| (2, "GitHub authentication required".into()))?,
+                };
                 let repo = pin["repository"].as_str().unwrap_or("").to_owned();
                 let mut gh = UreqGithubCheckApi::new(base, repo, token);
                 let id = event::publish_gate(&pin, &mut verifier, &mut gh, &state_abs, &[])

@@ -87,9 +87,74 @@ impl RunOutcome {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct ShadowCostRateCard {
+    pub rate: Option<f64>,
+    pub currency: Option<String>,
+    pub rate_date: Option<String>,
+    pub fx_cad: Option<f64>,
+    pub fx_source: Option<String>,
+    pub estimate: bool,
+    pub uncertainty: Option<Value>,
+}
+
+impl Default for ShadowCostRateCard {
+    fn default() -> Self {
+        Self {
+            rate: None,
+            currency: None,
+            rate_date: None,
+            fx_cad: None,
+            fx_source: None,
+            estimate: true,
+            uncertainty: None,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct ShadowEventContext {
+    pub pair: Option<String>,
+    pub scenario: Option<String>,
+    pub row: Option<Value>,
+    pub receipt: Option<String>,
+    pub offset_ms: Option<f64>,
+    pub error_ms: Option<f64>,
+    pub pool: Option<String>,
+    pub cache: Option<String>,
+    pub load: Option<Value>,
+    pub concurrency: Option<u64>,
+    pub evidence: Option<Value>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct ShadowTimingConfig {
+    pub meter: String,
+    pub gap: String,
+    pub cost: ShadowCostRateCard,
+    pub event_context: ShadowEventContext,
+}
+
+impl Default for ShadowTimingConfig {
+    fn default() -> Self {
+        Self {
+            meter: "listener-monotonic".into(),
+            gap: "unsigned-listener-shadow".into(),
+            cost: ShadowCostRateCard::default(),
+            event_context: ShadowEventContext::default(),
+        }
+    }
+}
+
 /// Host adapter trait supplying authenticated service operations to `tick()`.
 pub trait DriverHost {
     fn context(&self) -> &HostContext;
+    fn shadow_timing_config(&self) -> ShadowTimingConfig {
+        ShadowTimingConfig::default()
+    }
     /// Fail-closed preflight check invoked before `ready()` or `claim()`.
     fn preflight(&self) -> CiResult<()> {
         Ok(())
@@ -495,11 +560,52 @@ pub fn reconcile(
     Ok(result)
 }
 
+/// Format Unix nanoseconds as a UTC timestamp with a nine-digit fraction.
+///
+/// Panics if the timestamp is outside the four-digit UTC year range.
+pub fn format_timestamp_ns(wall_ns: u128) -> String {
+    let seconds = wall_ns / 1_000_000_000;
+    assert!(seconds < 253_402_300_800, "timestamp exceeds year 9999");
+    let nanos = wall_ns % 1_000_000_000;
+    let day_seconds = seconds % 86_400;
+    // Shift the civil calendar to March so the leap day ends the year.
+    let days = seconds / 86_400 + 719_468;
+    let era = days / 146_097;
+    let day_of_era = days % 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let march_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * march_month + 2) / 5 + 1;
+    let month = if march_month < 10 {
+        march_month + 3
+    } else {
+        march_month - 9
+    };
+    let year = era * 400 + year_of_era + u128::from(month <= 2);
+    let hour = day_seconds / 3600;
+    let minute = day_seconds / 60 % 60;
+    let second = day_seconds % 60;
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{nanos:09}Z")
+}
+
+fn append_shadow_row(root: &Path, file: &str, mut row: Value, context: impl Serialize) {
+    if let (Some(row), Ok(Value::Object(context))) =
+        (row.as_object_mut(), serde_json::to_value(context))
+    {
+        row.extend(context);
+        if let Ok(bytes) = serde_json::to_vec(row) {
+            let _ = append_private_line(&root.join(file), &bytes, SHADOW_MAX_BYTES);
+        }
+    }
+}
+
 fn record_shadow_timing(
     root: &Path,
     offer: &Value,
     marks: &BTreeMap<String, (u128, u128)>,
     final_result: Option<&str>,
+    timing_cfg: &ShadowTimingConfig,
 ) {
     let Some(req) = offer.get("request") else {
         return;
@@ -510,14 +616,21 @@ fn record_shadow_timing(
     let Some(binding) = assignment.get("binding") else {
         return;
     };
-    let quantity = match (marks.get("assigned"), marks.get("released")) {
+    let (quantity, period) = match (marks.get("assigned"), marks.get("released")) {
         (Some(&(wall_a, mono_a)), Some(&(wall_b, mono_b)))
             if mono_b >= mono_a
-                && wall_b.abs_diff(wall_a).abs_diff(mono_b - mono_a) <= 100_000_000 =>
+                && wall_b >= wall_a
+                && (wall_b - wall_a).abs_diff(mono_b - mono_a) <= 100_000_000
+                && marks
+                    .get("finished")
+                    .is_none_or(|&(wall, mono)| wall_b >= wall && mono_b >= mono) =>
         {
-            Some(((mono_b - mono_a) as f64) / 1e9)
+            (
+                Some((mono_b - mono_a) as f64 / 1e9),
+                Some([format_timestamp_ns(wall_a), format_timestamp_ns(wall_b)]),
+            )
         }
-        _ => None,
+        _ => (None, None),
     };
     let cost_row = json!({
         "system": "tix",
@@ -528,13 +641,15 @@ fn record_shadow_timing(
         "resource": "listener",
         "unit": "slot_second",
         "quantity": quantity,
-        "estimate": true,
+        "period": period,
+        "meter": timing_cfg.meter,
+        "gap": timing_cfg.gap,
         "platform": binding.get("platform"),
         "image": binding.get("image"),
     });
-    if let Ok(bytes) = serde_json::to_vec(&cost_row) {
-        let _ = append_private_line(&root.join("shadow-costs.jsonl"), &bytes, SHADOW_MAX_BYTES);
-    }
+    append_shadow_row(root, "shadow-costs.jsonl", cost_row, &timing_cfg.cost);
+    let job = assignment["run"].as_str().unwrap_or_default();
+    let mut parents = Vec::<String>::new();
     for event in ["assigned", "started", "finished"] {
         let Some(&(wall, mono)) = marks.get(event) else {
             break;
@@ -548,6 +663,7 @@ fn record_shadow_timing(
         } else {
             "pending"
         };
+        let event_id = format!("{job}:{event}");
         let event_row = json!({
             "system": "tix",
             "version": 1,
@@ -557,15 +673,28 @@ fn record_shadow_timing(
             "job": assignment.get("run"),
             "event": event,
             "outcome": outcome,
-            "wall_ns": wall as u64,
+            "event_id": event_id,
+            "parents": parents,
+            "clock": timing_cfg.meter,
+            "utc": format_timestamp_ns(wall),
+            "gap": timing_cfg.gap,
+            "repository": req.get("repository"),
+            "head": req.get("head"),
+            "tree": req.get("tree"),
+            "plan_sha256": req.get("plan_sha256"),
+            "ticket": req.get("ticket"),
+            "revision": req.get("revision"),
             "monotonic_ns": mono as u64,
             "platform": binding.get("platform"),
             "image": binding.get("image"),
         });
-        if let Ok(bytes) = serde_json::to_vec(&event_row) {
-            let _ =
-                append_private_line(&root.join("shadow-events.jsonl"), &bytes, SHADOW_MAX_BYTES);
-        }
+        append_shadow_row(
+            root,
+            "shadow-events.jsonl",
+            event_row,
+            &timing_cfg.event_context,
+        );
+        parents = vec![event_id];
     }
 }
 
@@ -624,6 +753,7 @@ pub fn tick(
     entry["phase"] = Value::String("reserve".into());
     save_attempt(&attempt_path, &entry)?;
 
+    let timing_cfg = shadow_timing.then(|| host.shadow_timing_config());
     let mut marks = BTreeMap::new();
     let mono_origin = Instant::now();
     let mut mark = |name: &str| {
@@ -635,108 +765,104 @@ pub fn tick(
         }
     };
 
-    host.reserve(&signed)?;
-    mark("assigned");
-    host.running(&a)?;
-    entry["phase"] = Value::String("running".into());
-    save_attempt(&attempt_path, &entry)?;
+    let mut final_result = None;
+    let response = (|| {
+        host.reserve(&signed)?;
+        mark("assigned");
+        host.running(&a)?;
+        entry["phase"] = Value::String("running".into());
+        save_attempt(&attempt_path, &entry)?;
 
-    let next_poll = Cell::new(Instant::now());
-    let exhausted = Cell::new(false);
-    let poll_error: RefCell<Option<CiOpsError>> = RefCell::new(None);
-    let literals = host.redaction_literals(&offer);
-    let expected_run = a.get("run").and_then(Value::as_str).unwrap_or("");
-    let expected_image = expected_image_id
-        .as_deref()
-        .or_else(|| {
-            a.get("binding")
-                .and_then(|b| b.get("image"))
-                .and_then(Value::as_str)
-        })
-        .unwrap_or("");
+        let next_poll = Cell::new(Instant::now());
+        let exhausted = Cell::new(false);
+        let poll_error: RefCell<Option<CiOpsError>> = RefCell::new(None);
+        let literals = host.redaction_literals(&offer);
+        let expected_run = a.get("run").and_then(Value::as_str).unwrap_or("");
+        let expected_image = expected_image_id
+            .as_deref()
+            .or_else(|| {
+                a.get("binding")
+                    .and_then(|b| b.get("image"))
+                    .and_then(Value::as_str)
+            })
+            .unwrap_or("");
 
-    let run_res: CiResult<(RunOutcome, Value)> = (|| {
-        let host_ref: &dyn DriverHost = &*host;
-        let mut post_fn = |body: &Value| -> CiResult<Value> { host_ref.post_log(body) };
-        let mut archive = Archive::new(&a, literals, &mut post_fn)?;
-        let mut cancelled = || -> bool {
-            if remaining_seconds(&a).unwrap_or(0) <= 10 {
-                exhausted.set(true);
-                return true;
-            }
-            let now = Instant::now();
-            if now < next_poll.get() {
-                return false;
-            }
-            match host_ref.current(&offer) {
-                Ok(true) => {
-                    next_poll.set(now + Duration::from_secs(1));
-                    false
+        let (out, proof) = {
+            let host_ref: &dyn DriverHost = &*host;
+            let mut post_fn = |body: &Value| -> CiResult<Value> { host_ref.post_log(body) };
+            let mut archive = Archive::new(&a, literals, &mut post_fn)?;
+            let mut cancelled = || -> bool {
+                if remaining_seconds(&a).unwrap_or(0) <= 10 {
+                    exhausted.set(true);
+                    return true;
                 }
-                Ok(false) => true,
-                Err(err) => {
-                    // Never turn a transient current() poll error into a signed cancelled receipt.
-                    *poll_error.borrow_mut() = Some(err);
-                    true
+                let now = Instant::now();
+                if now < next_poll.get() {
+                    return false;
                 }
-            }
-        };
-        let mut record_guest = |run: &str, image: &str, cid: &str| -> CiResult<()> {
-            next_poll.set(Instant::now());
-            if run != expected_run || image != expected_image {
-                return Err(CiOpsError::new(
-                    "refused",
-                    "guest run or image does not match assignment",
-                ));
-            }
-            entry["guest"] = json!([run, image, cid]);
-            save_attempt(&attempt_path, &entry)
-        };
-        mark("started");
-        let mut out = host_ref.run_check(
-            &offer,
-            &binding,
-            &mut archive,
-            &mut cancelled,
-            &mut record_guest,
-        )?;
-        if let Some(err) = poll_error.borrow_mut().take() {
-            return Err(err);
-        }
-        if exhausted.get() && out.result == "cancelled" {
-            out.result = "timeout".to_owned();
-        }
-        let proof = archive.finish()?;
-        mark("finished");
-        Ok((out, proof))
-    })();
-
-    let (out, proof) = match run_res {
-        Ok(pair) => pair,
-        Err(err) => {
+                match host_ref.current(&offer) {
+                    Ok(true) => {
+                        next_poll.set(now + Duration::from_secs(1));
+                        false
+                    }
+                    Ok(false) => true,
+                    Err(err) => {
+                        // Never turn a transient current() poll error into a signed cancelled receipt.
+                        *poll_error.borrow_mut() = Some(err);
+                        true
+                    }
+                }
+            };
+            let mut record_guest = |run: &str, image: &str, cid: &str| -> CiResult<()> {
+                next_poll.set(Instant::now());
+                if run != expected_run || image != expected_image {
+                    return Err(CiOpsError::new(
+                        "refused",
+                        "guest run or image does not match assignment",
+                    ));
+                }
+                entry["guest"] = json!([run, image, cid]);
+                save_attempt(&attempt_path, &entry)
+            };
+            mark("started");
+            let run = host_ref.run_check(
+                &offer,
+                &binding,
+                &mut archive,
+                &mut cancelled,
+                &mut record_guest,
+            );
             mark("finished");
-            if shadow_timing {
-                record_shadow_timing(root, &offer, &marks, None);
+            let mut out = run?;
+            if let Some(err) = poll_error.borrow_mut().take() {
+                return Err(err);
             }
-            return Err(err);
+            if exhausted.get() && out.result == "cancelled" {
+                out.result = "timeout".to_owned();
+            }
+            let proof = archive.finish()?;
+            mark("finished");
+            (out, proof)
+        };
+        final_result = Some(out.result.clone());
+        if let Some(obj) = entry.as_object_mut() {
+            obj.remove("guest");
         }
-    };
-    if let Some(obj) = entry.as_object_mut() {
-        obj.remove("guest");
+        let receipt = host.seal(&offer, &out.to_json(), &proof)?;
+        if receipt.get("run_id").and_then(Value::as_str) != a.get("run").and_then(Value::as_str) {
+            return Err(CiOpsError::new("refused", "sealed receipt run_id mismatch"));
+        }
+        entry["receipt"] = receipt;
+        entry["result"] = Value::String(out.result.clone());
+        save_attempt(&attempt_path, &entry)?;
+        let response = reconcile(host, &attempt_path, &mut entry)?;
+        mark("released");
+        Ok(response)
+    })();
+    if let Some(timing_cfg) = timing_cfg {
+        record_shadow_timing(root, &offer, &marks, final_result.as_deref(), &timing_cfg);
     }
-    let receipt = host.seal(&offer, &out.to_json(), &proof)?;
-    if receipt.get("run_id").and_then(Value::as_str) != a.get("run").and_then(Value::as_str) {
-        return Err(CiOpsError::new("refused", "sealed receipt run_id mismatch"));
-    }
-    entry["receipt"] = receipt;
-    entry["result"] = Value::String(out.result.clone());
-    save_attempt(&attempt_path, &entry)?;
-    let response = reconcile(host, &attempt_path, &mut entry)?;
-    mark("released");
-    if shadow_timing {
-        record_shadow_timing(root, &offer, &marks, Some(&out.result));
-    }
-    Ok(response)
+    response
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -758,6 +884,8 @@ pub struct HostConfig {
     pub review_broker: Option<PathBuf>,
     #[serde(default)]
     pub source: Option<Value>,
+    #[serde(default)]
+    pub shadow_timing: Option<ShadowTimingConfig>,
 }
 
 impl std::fmt::Debug for HostConfig {
@@ -991,6 +1119,10 @@ impl SubprocessDriverHost {
 }
 
 impl DriverHost for SubprocessDriverHost {
+    fn shadow_timing_config(&self) -> ShadowTimingConfig {
+        self.config.shadow_timing.clone().unwrap_or_default()
+    }
+
     fn context(&self) -> &HostContext {
         &self.context
     }
