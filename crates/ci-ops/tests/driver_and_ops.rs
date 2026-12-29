@@ -898,6 +898,13 @@ impl RuntimeFixture {
         })
     }
 
+    fn write_docker_image_row(&self, repo_digest: &str) {
+        let mut row = self.image_row();
+        row.as_object_mut().unwrap().remove("Digest");
+        row["RepoDigests"] = json!([repo_digest]);
+        fs::write(self.dir.path().join("image.json"), json!([row]).to_string()).unwrap();
+    }
+
     fn run_check(&self, post: &mut dyn FnMut(&Value) -> CiResult<Value>) -> CiResult<RunOutcome> {
         let mut archive = Archive::new(&self.offer["assignment"], vec![], post)?;
         let outcome = self.host().run_check(
@@ -1129,6 +1136,9 @@ fn runtime_uses_docker_and_podman_flags() {
         let path = fixture.dir.path();
         fixture.config["container_runtime"] = json!(path.join(runtime));
         write_runtime_script(&fixture, "exit 0", HEALTHY_STATE);
+        if !podman {
+            fixture.write_docker_image_row(fixture.config["source"]["image"].as_str().unwrap());
+        }
         assert_eq!(
             fixture.run_check(&mut fixture_log_reply).unwrap().result,
             "passed"
@@ -1152,6 +1162,19 @@ fn runtime_uses_docker_and_podman_flags() {
             assert!(args.lines().any(|arg| arg == "--timeout=1"));
         }
     }
+}
+
+#[test]
+fn runtime_rejects_docker_repo_digest_mismatch_before_create() {
+    let mut fixture = RuntimeFixture::new();
+    let path = fixture.dir.path();
+    fixture.config["container_runtime"] = json!(path.join("fake-docker"));
+    write_runtime_script(&fixture, "exit 0", HEALTHY_STATE);
+    fixture.write_docker_image_row(&format!("example.test/check@sha256:{}", "2".repeat(64)));
+
+    let err = fixture.run_check(&mut fixture_log_reply).err().unwrap();
+    assert_eq!(err.code, "invalid_image");
+    assert!(!path.join("args").exists());
 }
 
 #[test]
@@ -1203,7 +1226,7 @@ fn runtime_authenticates_check_exit_status_and_strips_marker() {
             r#"echo '{"OOMKilled":false,"Error":"","Running":false,"ExitCode":137}'"#,
             "failed",
             -1,
-            Some("SIG9"),
+            Some("SIGKILL"),
         ),
     ];
     let mut mismatches = Vec::new();

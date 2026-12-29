@@ -42,8 +42,8 @@ sudo journalctl -u tix-ci-event-poll.service -f
 ## launchd (macOS)
 
 ```sh
-sudo install -d -m 0700 /var/lib/tix-ci
-sudo install -d -m 0700 /var/log/tix-ci
+sudo install -d -m 0700 -o tix-ci /var/lib/tix-ci
+sudo install -d -m 0700 -o tix-ci /var/log/tix-ci
 sudo install -m 0644 deploy/ci-fleet/org.epiphytic.tix-ci-event-poll.plist /Library/LaunchDaemons/
 sudo launchctl bootstrap system /Library/LaunchDaemons/org.epiphytic.tix-ci-event-poll.plist
 ```

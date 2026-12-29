@@ -1321,11 +1321,19 @@ fn verify_image_identity(
     let [row] = rows.as_slice() else {
         return Err(invalid());
     };
+    let digest_matches = match RuntimeKind::detect(runtime) {
+        RuntimeKind::Podman => row["Digest"].as_str() == Some(expected_digest.as_str()),
+        RuntimeKind::Docker => row["RepoDigests"].as_array().is_some_and(|digests| {
+            digests.iter().filter_map(Value::as_str).any(|entry| {
+                entry.split_once('@').map(|(_, d)| d) == Some(expected_digest.as_str())
+            })
+        }),
+    };
     if row["Id"]
         .as_str()
         .map(|id| id.strip_prefix("sha256:").unwrap_or(id))
         != Some(expected_id.as_str())
-        || row["Digest"].as_str() != Some(expected_digest.as_str())
+        || !digest_matches
         || row["Os"].as_str() != Some(expected_os)
         || row["Architecture"].as_str() != Some(expected_arch)
     {
@@ -2133,6 +2141,24 @@ struct ContainerState {
     exit_code: i32,
 }
 
+fn signal_name(sig: u8) -> String {
+    match sig {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        3 => "SIGQUIT",
+        4 => "SIGILL",
+        6 => "SIGABRT",
+        8 => "SIGFPE",
+        9 => "SIGKILL",
+        11 => "SIGSEGV",
+        13 => "SIGPIPE",
+        14 => "SIGALRM",
+        15 => "SIGTERM",
+        other => return format!("SIG{other}"),
+    }
+    .to_owned()
+}
+
 fn classify_container_exit(
     runtime: &Path,
     cid: &str,
@@ -2158,7 +2184,7 @@ fn classify_container_exit(
         }
         (true, _, Some(sig)) if sig > 0 && status == 128 + i32::from(sig) => {
             outcome.result = "failed".into();
-            outcome.signal = Some(format!("SIG{sig}"));
+            outcome.signal = Some(signal_name(sig));
         }
         _ => outcome.result = "infrastructure_error".into(),
     }
