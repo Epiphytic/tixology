@@ -911,3 +911,83 @@ fn beads_sync_poll_and_queue_watcher_locked_state_work_end_to_end() {
     let meta = std::fs::metadata(Path::new(&state_path)).unwrap();
     assert_eq!(meta.permissions().mode() & 0o077, 0);
 }
+
+#[test]
+fn github_polling_filters_and_deduplicates_with_explicit_admission_mode() {
+    use std::sync::{Arc, Mutex};
+    use tixology_ci_ops::bridges::github_events::{GithubPrPoller, PollConfig};
+
+    struct Pulls(Arc<Mutex<Value>>);
+    impl GithubApi for Pulls {
+        fn get(&mut self, path: &str) -> tixology_ci_ops::CiResult<Value> {
+            assert_eq!(
+                path,
+                "pulls?state=open&sort=updated&direction=desc&per_page=30"
+            );
+            Ok(self.0.lock().unwrap().clone())
+        }
+    }
+    let config = PollConfig {
+        repository: "Epiphytic/tixology".into(),
+        repository_id: 42,
+        base_branch: "main".into(),
+        per_page: 30,
+    };
+    let pull = json!({
+        "number": 1, "state": "open",
+        "head": {"sha": "b".repeat(40), "repo": {"id": 42, "full_name": "Epiphytic/tixology"}},
+        "base": {"sha": "a".repeat(40), "ref": "main", "repo": {"id": 42, "full_name": "Epiphytic/tixology"}}
+    });
+    let mut fork = pull.clone();
+    fork["number"] = json!(2);
+    fork["head"]["repo"]["id"] = json!(123);
+    let mut wrong_repo = pull.clone();
+    wrong_repo["number"] = json!(3);
+    wrong_repo["base"]["repo"]["full_name"] = json!("other/repo");
+    let pulls = Arc::new(Mutex::new(json!([pull, fork, wrong_repo])));
+    let mut poller = GithubPrPoller::new(config.clone()).unwrap();
+    let mut sequence = 1;
+    let envelopes = poller
+        .poll_open_pulls(&mut Pulls(pulls.clone()), 7, &mut sequence)
+        .unwrap();
+    assert_eq!(envelopes.len(), 1);
+    assert_eq!(poller.seen_count(), 1);
+    assert!(poller.checkpoint().is_some());
+
+    let mut webhook = GithubEventsBridge::new()
+        .unwrap()
+        .with_webhook_secret(TEST_WEBHOOK_SECRET.to_vec());
+    let mut ctx = make_fixture(
+        &webhook,
+        "webhook_secret_ref",
+        "secret://bridges/github-events/webhook",
+        json!({}),
+    )
+    .preflight_context;
+    assert!(webhook.preflight(&ctx).unwrap().ready);
+    assert!(webhook.ingest(&envelopes[0]).is_err());
+    ctx.available_secrets.clear();
+    ctx.config.secret_refs.clear();
+    let bridge = GithubEventsBridge::new()
+        .unwrap()
+        .with_polling_mode(GithubPrPoller::new(config).unwrap());
+    assert!(!bridge.preflight(&ctx).unwrap().ready);
+    let (_, _, tix) = gh_supersede_fixture();
+    let mut bridge = bridge.with_backends(Box::new(Pulls(pulls.clone())), tix);
+    assert!(bridge.preflight(&ctx).unwrap().ready);
+    let accepted = bridge.poll_once(7, &mut sequence).unwrap();
+    assert_eq!(accepted.len(), 1);
+    assert_eq!(accepted[0].status, BridgeStatus::Accepted);
+    let checkpoint = bridge.checkpoint().unwrap().unwrap();
+    assert!(bridge.poll_once(7, &mut sequence).unwrap().is_empty());
+    assert_eq!(
+        bridge.checkpoint().unwrap().as_deref(),
+        Some(checkpoint.as_str())
+    );
+    pulls.lock().unwrap()[0]["head"]["sha"] = json!("c".repeat(40));
+    assert_eq!(
+        bridge.poll_once(7, &mut sequence).unwrap()[0].status,
+        BridgeStatus::Accepted
+    );
+    assert_ne!(bridge.checkpoint().unwrap().unwrap(), checkpoint);
+}
