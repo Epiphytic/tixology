@@ -2,7 +2,6 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
-    fs,
     path::Path,
     sync::Mutex,
 };
@@ -152,12 +151,13 @@ fn lock_poll_state(path: &Path) -> CiResult<FileLock> {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return Err(CiOpsError::new("insecure_path", "invalid poll state path"));
     };
-    if !path.is_absolute() || !fs::symlink_metadata(parent)?.is_dir() {
+    if !path.is_absolute() {
         return Err(CiOpsError::new(
             "insecure_path",
-            "poll state requires an absolute path with a real parent directory",
+            "poll state requires an absolute path",
         ));
     }
+    crate::process::ensure_private_dir(parent)?;
     let mut lock_name = name.to_os_string();
     lock_name.push(".lock");
     flock_exclusive_nonblocking(&parent.join(lock_name))
@@ -247,6 +247,7 @@ impl GithubPrPoller {
         github: &mut dyn event::GithubApi,
         revision: u64,
         next_sequence: &mut u64,
+        mut emit: impl FnMut(&[BridgeEnvelope]) -> CiResult<()>,
     ) -> CiResult<Vec<BridgeEnvelope>> {
         if revision == 0 {
             return Err(CiOpsError::new(
@@ -281,6 +282,7 @@ impl GithubPrPoller {
                 "GitHub poll state exceeds maximum size",
             ));
         }
+        emit(&envelopes)?;
         atomic_write_private(state_path, &bytes)?;
         *self = candidate;
         *next_sequence = sequence;

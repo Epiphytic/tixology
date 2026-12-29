@@ -1039,6 +1039,14 @@ fn github_polling_filters_and_deduplicates_with_explicit_admission_mode() {
     assert_eq!(err.code, "invalid_poll_payload");
 }
 
+fn private_poll_dir() -> tempfile::TempDir {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    dir
+}
+
 fn persisted_poller() -> github_events::GithubPrPoller {
     github_events::GithubPrPoller::new(github_events::PollConfig {
         repository: "Epiphytic/tixology".into(),
@@ -1070,13 +1078,13 @@ fn persisted_pull(number: i64, head: &str) -> Value {
 fn locked_github_poll_survives_restart_and_sha_updates() {
     use std::os::unix::fs::PermissionsExt;
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_poll_dir();
     let state = dir.path().join("poll.json");
     let mut page = PollPage(json!([persisted_pull(1, &"b".repeat(40))]));
     let mut sequence = 1;
     let mut poller = persisted_poller();
     let first = poller
-        .poll_open_pulls_locked(&state, &mut page, 7, &mut sequence)
+        .poll_open_pulls_locked(&state, &mut page, 7, &mut sequence, |_| Ok(()))
         .unwrap();
     assert_eq!(first[0].sequence, 1);
     assert_eq!(
@@ -1088,7 +1096,7 @@ fn locked_github_poll_survives_restart_and_sha_updates() {
     sequence = 1;
     assert!(
         restarted
-            .poll_open_pulls_locked(&state, &mut page, 7, &mut sequence)
+            .poll_open_pulls_locked(&state, &mut page, 7, &mut sequence, |_| Ok(()))
             .unwrap()
             .is_empty()
     );
@@ -1097,7 +1105,7 @@ fn locked_github_poll_survives_restart_and_sha_updates() {
     assert_eq!(sequence, 2);
     page.0[0]["head"]["sha"] = json!("c".repeat(40));
     let updated = restarted
-        .poll_open_pulls_locked(&state, &mut page, 8, &mut sequence)
+        .poll_open_pulls_locked(&state, &mut page, 8, &mut sequence, |_| Ok(()))
         .unwrap();
     assert_eq!(updated[0].sequence, 2);
     assert_eq!(persisted_poller().load_state(&state).unwrap(), 3);
@@ -1107,7 +1115,7 @@ fn locked_github_poll_survives_restart_and_sha_updates() {
     page.0 = Value::Null;
     assert!(
         restarted
-            .poll_open_pulls_locked(&state, &mut page, 9, &mut sequence)
+            .poll_open_pulls_locked(&state, &mut page, 9, &mut sequence, |_| Ok(()))
             .is_err()
     );
     assert_eq!(std::fs::read(&state).unwrap(), bytes);
@@ -1119,7 +1127,7 @@ fn locked_github_poll_survives_restart_and_sha_updates() {
 fn locked_github_poll_preserves_fifo_across_reload() {
     use tixology_ci_ops::bridges::MAX_SEEN_DELIVERIES;
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_poll_dir();
     let state = dir.path().join("poll.json");
     let mut poller = persisted_poller();
     let mut sequence = 1;
@@ -1130,7 +1138,13 @@ fn locked_github_poll_preserves_fifo_across_reload() {
             .collect();
         assert_eq!(
             poller
-                .poll_open_pulls_locked(&state, &mut PollPage(json!(pulls)), 7, &mut sequence)
+                .poll_open_pulls_locked(
+                    &state,
+                    &mut PollPage(json!(pulls)),
+                    7,
+                    &mut sequence,
+                    |_| Ok(())
+                )
                 .unwrap()
                 .len(),
             100
@@ -1143,7 +1157,7 @@ fn locked_github_poll_preserves_fifo_across_reload() {
         persisted_pull(10_100, &head)
     ]));
     let result = restarted
-        .poll_open_pulls_locked(&state, &mut page, 7, &mut sequence)
+        .poll_open_pulls_locked(&state, &mut page, 7, &mut sequence, |_| Ok(()))
         .unwrap();
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].payload["pr_number"], 1);
@@ -1157,12 +1171,12 @@ fn locked_github_poll_rejects_insecure_or_invalid_state() {
         os::unix::fs::{PermissionsExt, symlink},
     };
 
-    let dir = tempfile::tempdir().unwrap();
+    let dir = private_poll_dir();
     let state = dir.path().join("poll.json");
     let mut poller = persisted_poller();
     let mut page = PollPage(json!([persisted_pull(1, &"b".repeat(40))]));
     poller
-        .poll_open_pulls_locked(&state, &mut page, 7, &mut 1)
+        .poll_open_pulls_locked(&state, &mut page, 7, &mut 1, |_| Ok(()))
         .unwrap();
     let bytes = fs::read(&state).unwrap();
     let valid: Value = serde_json::from_slice(&bytes).unwrap();
@@ -1203,4 +1217,62 @@ fn locked_github_poll_rejects_insecure_or_invalid_state() {
     fs::remove_file(&lock).unwrap();
     symlink(&state, &lock).unwrap();
     assert!(poller.load_state(&state).is_err());
+}
+
+#[test]
+fn locked_github_poll_rejects_public_parent() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    let state = dir.path().join("poll.json");
+    let mut page = PollPage(json!([persisted_pull(1, &"b".repeat(40))]));
+    let err = persisted_poller()
+        .poll_open_pulls_locked(&state, &mut page, 7, &mut 1, |_| Ok(()))
+        .unwrap_err();
+    assert_eq!(err.code, "insecure_path");
+    assert!(!state.exists());
+    assert!(!dir.path().join("poll.json.lock").exists());
+}
+
+#[test]
+fn locked_github_poll_retries_failed_emission_without_committing() {
+    use std::fs;
+
+    let dir = private_poll_dir();
+    let state = dir.path().join("poll.json");
+    let mut poller = persisted_poller();
+    let mut sequence = 1;
+    for (number, head, seen) in [(1, "b", 0), (2, "c", 1)] {
+        let mut page = PollPage(json!([persisted_pull(number, &head.repeat(40))]));
+        let before = fs::read(&state).ok();
+        let checkpoint = poller.checkpoint();
+        let initial_sequence = sequence;
+        let mut failed_batch = None;
+        let err = poller
+            .poll_open_pulls_locked(&state, &mut page, 7, &mut sequence, |envelopes| {
+                assert_eq!(fs::read(&state).ok(), before);
+                failed_batch = Some(serde_json::to_value(envelopes)?);
+                Err(tixology_ci_ops::CiOpsError::new(
+                    "io_error",
+                    "fixture emission failed",
+                ))
+            })
+            .unwrap_err();
+        assert_eq!(err.message, "fixture emission failed");
+        assert_eq!(fs::read(&state).ok(), before);
+        assert_eq!(poller.seen_count(), seen);
+        assert_eq!(poller.checkpoint(), checkpoint);
+        assert_eq!(sequence, initial_sequence);
+
+        let retried = poller
+            .poll_open_pulls_locked(&state, &mut page, 7, &mut sequence, |envelopes| {
+                assert_eq!(Some(serde_json::to_value(envelopes)?), failed_batch);
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(retried.len(), 1);
+        assert_eq!(sequence, initial_sequence + 1);
+        assert_eq!(poller.seen_count(), seen + 1);
+    }
 }

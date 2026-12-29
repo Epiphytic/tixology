@@ -225,6 +225,7 @@ fn poll_loop_rejects_invalid_interval_iterations_and_relative_state_file() {
 #[test]
 fn poll_loop_persists_locked_state_and_deduplicates_across_restart() {
     let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let state = dir.path().join("poll.json");
     let (key, public) = key(dir.path());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -297,6 +298,60 @@ fn poll_loop_persists_locked_state_and_deduplicates_across_restart() {
     server.join().unwrap();
 }
 
+#[test]
+fn poll_does_not_commit_state_when_stdout_is_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let state = dir.path().join("poll.json");
+    let token = dir.path().join("token");
+    write_fixture(&token, TOKEN, 0o600);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        for _ in 0..3 {
+            let mut stream = accept(&listener);
+            let (request, _, _) = read_request(&mut stream);
+            assert!(request.starts_with("GET /repos/Epiphytic/tixology/pulls?"));
+            let repo = json!({"id": 42, "full_name": "Epiphytic/tixology"});
+            respond(
+                &mut stream,
+                "200 OK",
+                &json!([{
+                    "number": 7, "state": "open",
+                    "head": {"sha": "a".repeat(40), "repo": repo},
+                    "base": {"sha": "b".repeat(40), "ref": "main", "repo": repo},
+                }]),
+            );
+        }
+    });
+    let command = || {
+        let mut command = poll(&base);
+        command
+            .arg("--token-file")
+            .arg(&token)
+            .arg("--state-file")
+            .arg(&state);
+        command
+    };
+    let mut failed_polls = Vec::new();
+    for args in [&[][..], &["--max-iterations", "1"][..]] {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = command().args(args).stdout(writer).output().unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("cannot write JSON to stdout"));
+        failed_polls.push(state.exists());
+    }
+    let output = command().output().unwrap();
+    server.join().unwrap();
+    assert_eq!(failed_polls, [false, false]);
+    assert!(output.status.success());
+    let envelopes: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(envelopes.as_array().unwrap().len(), 1);
+    assert_eq!(envelopes[0]["sequence"], 1);
+}
+
 fn accept(listener: &TcpListener) -> TcpStream {
     let deadline = Instant::now() + Duration::from_secs(15);
     let stream = loop {
@@ -310,6 +365,7 @@ fn accept(listener: &TcpListener) -> TcpStream {
             Err(_) => panic!("mock GitHub request missing"),
         }
     };
+    stream.set_nonblocking(false).unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();

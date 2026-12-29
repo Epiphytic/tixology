@@ -27,6 +27,7 @@ struct MockHost {
     attempt_path: PathBuf,
     logs: RefCell<Vec<Value>>,
     finished: bool,
+    sealed: bool,
     submitted: Vec<Value>,
     recovered: Vec<String>,
     fail_submit_once: bool,
@@ -123,6 +124,7 @@ impl DriverHost for MockHost {
         }
     }
     fn seal(&mut self, offer: &Value, result: &Value, proof: &Value) -> CiResult<Value> {
+        self.sealed = true;
         let doc = statement::build_statement(offer, result, proof, 1700000000, 1700000005)?;
         Ok(json!({
             "run_id": offer["assignment"]["run"],
@@ -269,6 +271,7 @@ fn driver_tick_redacts_secrets_and_recovers_after_cancelled_restart() {
         attempt_path: tmp.path().join("attempt.json"),
         logs: RefCell::new(Vec::new()),
         finished: false,
+        sealed: false,
         submitted: Vec::new(),
         recovered: Vec::new(),
         fail_submit_once: false,
@@ -640,6 +643,7 @@ fn schemas_release_bump_convert_and_image_policy_work() {
             attempt_path: poll_tmp.path().join("attempt.json"),
             logs: RefCell::new(Vec::new()),
             finished: false,
+            sealed: false,
             submitted: Vec::new(),
             recovered: Vec::new(),
             fail_submit_once: false,
@@ -720,6 +724,7 @@ fn shadow_tick_rows_reconcile_with_inventory() {
             attempt_path: tmp.path().join("attempt.json"),
             logs: RefCell::default(),
             finished: false,
+            sealed: false,
             submitted: Vec::new(),
             recovered: Vec::new(),
             fail_submit_once: false,
@@ -819,6 +824,8 @@ impl RuntimeFixture {
         ] {
             offer["request"][field] = pin[field].clone();
         }
+        offer["request"]["checks"][0]["version"] = json!("v1");
+        offer["request"]["checks"][0]["argv"] = json!(["cargo", "check"]);
         offer["request"]["request_id"] = pin["run"].clone();
         offer["request"]["policy_sha256"] = lock["policy_sha256"].clone();
         offer["assignment"]["request_sha256"] = json!(ci_lock::digest(&offer["request"]).unwrap());
@@ -830,7 +837,7 @@ impl RuntimeFixture {
             "tix": "/nonexistent/tix", "container_runtime": path.join("runtime"),
             "source": {
                 "path": source, "bundle": bundle, "image": image,
-                "image_id": image.as_str().unwrap().split_once('@').unwrap().1,
+                "image_id": "f".repeat(64),
                 "repository": pin["repository"], "head": pin["head"], "tree": pin["tree"],
                 "plan_sha256": pin["plan_sha256"], "approval": approval, "tools": spec["tools"]
             }
@@ -845,7 +852,7 @@ impl RuntimeFixture {
 
     fn script(&self, body: &str) {
         use std::os::unix::fs::PermissionsExt;
-        let path = self.dir.path().join("runtime");
+        let path = PathBuf::from(self.config["container_runtime"].as_str().unwrap());
         fs::write(
             &path,
             format!("#!/bin/sh\ncd -- \"$(dirname -- \"$0\")\" || exit 91\n{body}\n"),
@@ -858,8 +865,57 @@ impl RuntimeFixture {
         SubprocessDriverHost::new(serde_json::from_value(self.config.clone()).unwrap())
     }
 
+    fn mock_host(&self) -> MockHost {
+        let path = self.dir.path();
+        let runtime = self.host();
+        MockHost {
+            ctx: runtime.context().clone(),
+            runtime: Some(runtime),
+            shadow: None,
+            fail_run: false,
+            fail_running: false,
+            offer: self.offer.clone(),
+            source_dir: path.join("src"),
+            bundle_dir: path.join("bundle"),
+            attempt_path: path.join("attempt.json"),
+            logs: RefCell::default(),
+            finished: false,
+            sealed: false,
+            submitted: Vec::new(),
+            recovered: Vec::new(),
+            fail_submit_once: false,
+            is_cancelled: false,
+            updated_cancelled: false,
+            saw_guest_persisted_during_run: RefCell::default(),
+        }
+    }
+
+    fn image_row(&self) -> Value {
+        json!({
+            "Id": self.config["source"]["image_id"],
+            "Digest": self.config["source"]["image"].as_str().unwrap().split_once('@').unwrap().1,
+            "Os": "linux", "Architecture": "amd64",
+        })
+    }
+
+    fn run_check(&self, post: &mut dyn FnMut(&Value) -> CiResult<Value>) -> CiResult<RunOutcome> {
+        let mut archive = Archive::new(&self.offer["assignment"], vec![], post)?;
+        let outcome = self.host().run_check(
+            &self.offer,
+            &self.binding(),
+            &mut archive,
+            &mut || false,
+            &mut |_, _, _| Ok(()),
+        )?;
+        archive.finish()?;
+        Ok(outcome)
+    }
+
     fn binding(&self) -> Value {
-        driver::authorize(self.host().context(), &self.offer).unwrap()
+        let mut binding = driver::authorize(self.host().context(), &self.offer).unwrap();
+        binding["tools"] = self.config["source"]["tools"].clone();
+        binding["remaining"] = json!(120);
+        binding
     }
 }
 
@@ -942,6 +998,273 @@ fn runtime_prepare_verifies_rendered_bundle() {
 }
 
 #[test]
+fn runtime_prepare_requires_complete_binding() {
+    let fixture = RuntimeFixture::new();
+    let source = fixture.dir.path().join("src");
+    let bundle = fixture.dir.path().join("bundle");
+    let mut host = fixture.host();
+    let mut accepted = Vec::new();
+    for key in [
+        "execution_sha256",
+        "tools",
+        "remaining",
+        "check_id",
+        "version",
+        "argv",
+    ] {
+        for remove in [true, false] {
+            let mut binding = fixture.binding();
+            let fields = if ["check_id", "version", "argv"].contains(&key) {
+                &mut binding["request_check"]
+            } else {
+                &mut binding
+            };
+            if remove {
+                fields.as_object_mut().unwrap().remove(key);
+            } else {
+                fields[key] = if key == "remaining" {
+                    json!(120.5)
+                } else {
+                    Value::Null
+                };
+            }
+            if host.prepare(&source, &bundle, &binding).is_ok() {
+                accepted.push((key, remove));
+            }
+        }
+    }
+    assert!(
+        accepted.is_empty(),
+        "accepted incomplete bindings: {accepted:?}"
+    );
+}
+
+fn fixture_log_reply(log: &Value) -> CiResult<Value> {
+    Ok(json!({
+        "next_position": log["position"].as_u64().unwrap_or(0) + 1,
+        "archive": {"complete": true},
+        "archive_key_version": 1,
+    }))
+}
+
+fn write_runtime_script(fixture: &RuntimeFixture, start: &str, inspect: &str) {
+    fixture.script(&format!(
+        r#"
+case "$1" in
+version) exit 0 ;;
+image)
+    test "$2" = inspect && test "$3" = '{}' || exit 91
+    /bin/cat image.json ;;
+create)
+    printf '%s
+' "$@" > args
+    echo {} ;;
+start) /bin/cat >/dev/null; {start} ;;
+inspect) {inspect} ;;
+rm) printf '%s
+' "$@" > rm-args ;;
+*) exit 99 ;;
+esac
+"#,
+        fixture.config["source"]["image_id"].as_str().unwrap(),
+        "e".repeat(64),
+    ));
+    fs::write(
+        fixture.dir.path().join("image.json"),
+        json!([fixture.image_row()]).to_string(),
+    )
+    .unwrap();
+}
+
+const HEALTHY_STATE: &str = r#"echo '{"OOMKilled":false,"Error":"","Running":false,"ExitCode":0}'"#;
+
+#[test]
+fn runtime_creates_by_local_image_id_with_distinct_manifest_digest() {
+    let fixture = RuntimeFixture::new();
+    assert_ne!(fixture.image_row()["Id"], fixture.image_row()["Digest"]);
+    write_runtime_script(&fixture, "exit 0", HEALTHY_STATE);
+    let outcome = fixture.run_check(&mut fixture_log_reply).unwrap();
+    assert_eq!(outcome.result, "passed");
+    let args = fs::read_to_string(fixture.dir.path().join("args")).unwrap();
+    assert!(
+        args.lines()
+            .any(|arg| arg == fixture.config["source"]["image_id"])
+    );
+}
+
+#[test]
+fn runtime_rejects_image_inspection_mismatches_before_create() {
+    let fixture = RuntimeFixture::new();
+    write_runtime_script(&fixture, "exit 0", HEALTHY_STATE);
+    let mut accepted = Vec::new();
+    for (key, value) in [
+        ("Id", json!(format!("sha256:{}", "1".repeat(64)))),
+        ("Digest", json!(format!("sha256:{}", "2".repeat(64)))),
+        ("Os", json!("windows")),
+        ("Architecture", json!("arm64")),
+    ] {
+        let mut row = fixture.image_row();
+        row[key] = value;
+        fs::write(
+            fixture.dir.path().join("image.json"),
+            json!([row]).to_string(),
+        )
+        .unwrap();
+        match fixture.run_check(&mut fixture_log_reply) {
+            Err(err) => assert_eq!(err.code, "invalid_image"),
+            Ok(_) => accepted.push(key),
+        }
+    }
+    assert!(
+        accepted.is_empty(),
+        "accepted image mismatches: {accepted:?}"
+    );
+    assert!(!fixture.dir.path().join("args").exists());
+}
+
+#[test]
+fn runtime_uses_docker_and_podman_flags() {
+    for (runtime, podman) in [("fake-docker", false), ("fake-podman", true)] {
+        let mut fixture = RuntimeFixture::new();
+        let path = fixture.dir.path();
+        fixture.config["container_runtime"] = json!(path.join(runtime));
+        write_runtime_script(&fixture, "exit 0", HEALTHY_STATE);
+        assert_eq!(
+            fixture.run_check(&mut fixture_log_reply).unwrap().result,
+            "passed"
+        );
+        let args = fs::read_to_string(path.join("args")).unwrap();
+        let rm = fs::read_to_string(path.join("rm-args")).unwrap();
+        assert_eq!(
+            args.lines().any(|arg| arg.starts_with("--http-proxy")),
+            podman
+        );
+        assert_eq!(args.lines().any(|arg| arg.starts_with("--timeout")), podman);
+        let expected_rm = if podman {
+            "rm\n--force\n--time=0\n--volumes\n"
+        } else {
+            "rm\n--force\n--volumes\n"
+        };
+        assert_eq!(rm, format!("{expected_rm}{}\n", "e".repeat(64)));
+        assert!(args.lines().any(|arg| arg == "--log-driver=none"));
+        if podman {
+            assert!(args.lines().any(|arg| arg == "--http-proxy=false"));
+            assert!(args.lines().any(|arg| arg == "--timeout=1"));
+        }
+    }
+}
+
+#[test]
+fn runtime_authenticates_check_exit_status_and_strips_marker() {
+    let cases = [
+        (
+            "inspect failure",
+            "exit 125",
+            "exit 1",
+            "infrastructure_error",
+            -1,
+            None,
+        ),
+        (
+            "state mismatch",
+            r#"printf '\000TIXSIG\000' >&2; exit 7"#,
+            HEALTHY_STATE,
+            "infrastructure_error",
+            -1,
+            None,
+        ),
+        (
+            "success state mismatch",
+            "exit 0",
+            r#"echo '{"OOMKilled":false,"Error":"","Running":false,"ExitCode":7}'"#,
+            "infrastructure_error",
+            -1,
+            None,
+        ),
+        (
+            "bootstrap failure",
+            "echo bootstrap >&2; exit 7",
+            r#"echo '{"OOMKilled":false,"Error":"","Running":false,"ExitCode":7}'"#,
+            "infrastructure_error",
+            -1,
+            None,
+        ),
+        (
+            "check failure",
+            r#"printf 'check stderr\000TIXSIG\000' >&2; exit 7"#,
+            r#"echo '{"OOMKilled":false,"Error":"","Running":false,"ExitCode":7}'"#,
+            "failed",
+            7,
+            None,
+        ),
+        (
+            "signal",
+            r#"printf 'check stderr\000TIXSIG\011' >&2; exit 137"#,
+            r#"echo '{"OOMKilled":false,"Error":"","Running":false,"ExitCode":137}'"#,
+            "failed",
+            -1,
+            Some("SIG9"),
+        ),
+    ];
+    let mut mismatches = Vec::new();
+    for (label, start, inspect, result, exit_code, signal) in cases {
+        let fixture = RuntimeFixture::new();
+        write_runtime_script(&fixture, start, inspect);
+        let mut stderr = Vec::new();
+        let outcome = fixture
+            .run_check(&mut |log| {
+                if log["stream"] == "stderr"
+                    && let Some(data) = log["data"].as_str()
+                {
+                    stderr.extend(
+                        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data)
+                            .unwrap(),
+                    );
+                }
+                fixture_log_reply(log)
+            })
+            .unwrap();
+        let actual = (
+            outcome.result.as_str(),
+            outcome.exit_code,
+            outcome.signal.as_deref(),
+        );
+        if actual != (result, exit_code, signal)
+            || stderr.windows(7).any(|bytes| bytes == b"\0TIXSIG")
+        {
+            mismatches.push((label, outcome.to_json(), stderr));
+        } else if signal.is_some() {
+            assert_eq!(outcome.to_json().get("exit_code"), Some(&Value::Null));
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:?}");
+}
+
+#[test]
+fn runtime_capture_overflow_never_finishes_or_seals_archive() {
+    let fixture = RuntimeFixture::new();
+    write_runtime_script(
+        &fixture,
+        "/bin/dd if=/dev/zero bs=1048576 count=5 2>/dev/null",
+        HEALTHY_STATE,
+    );
+    let mut host = fixture.mock_host();
+    let result = driver::tick(fixture.dir.path(), &mut host, true);
+    assert!(fixture.dir.path().join("rm-args").exists());
+    assert!(
+        host.logs
+            .borrow()
+            .iter()
+            .all(|log| log["action"] != "finish")
+    );
+    assert!(!host.sealed);
+    assert!(host.submitted.is_empty());
+    let err = result.unwrap_err();
+    assert_eq!(err.code, "infrastructure_error");
+    assert_eq!(err.message, "container output exceeded capture limit");
+}
+
+#[test]
 fn runtime_executes_and_cleans_up_checks() {
     const CHILD: &str = "CI_OPS_RUNTIME_TEST_CHILD";
     const HOST_SECRET: &str = "runtime-test-host-secret";
@@ -978,6 +1301,7 @@ fn runtime_executes_and_cleans_up_checks() {
         r#"
 case "$1" in
 version) exit 0 ;;
+image) echo '{image_rows}' ;;
 create)
     printf '%s\n' "$@" > args
     /usr/bin/env > runtime-env
@@ -989,33 +1313,18 @@ start)
     if test -f timeout; then exec /bin/sleep 60; fi
     echo 'stdout SECRET_12345'
     echo 'stderr SECRET_12345' >&2
-    if test -f fail; then exit 137; fi ;;
-inspect) echo '{{"OOMKilled":false,"Error":"","Running":false}}' ;;
+    if test -f fail; then printf '\000TIXSIG\000' >&2; exit 7; fi ;;
+inspect)
+    status=0
+    if test -f fail; then status=7; fi
+    printf '{{"OOMKilled":false,"Error":"","Running":false,"ExitCode":%s}}\n' "$status" ;;
 rm) printf '%s\n' "$@" > rm-args ;;
 *) exit 99 ;;
 esac
-"#
+"#,
+        image_rows = json!([fixture.image_row()]),
     ));
-    let runtime = fixture.host();
-    let mut host = MockHost {
-        ctx: runtime.context().clone(),
-        runtime: Some(runtime),
-        shadow: None,
-        fail_run: false,
-        fail_running: false,
-        offer: fixture.offer.clone(),
-        source_dir: path.join("src"),
-        bundle_dir: path.join("bundle"),
-        attempt_path: path.join("attempt.json"),
-        logs: RefCell::default(),
-        finished: false,
-        submitted: Vec::new(),
-        recovered: Vec::new(),
-        fail_submit_once: false,
-        is_cancelled: false,
-        updated_cancelled: false,
-        saw_guest_persisted_during_run: RefCell::default(),
-    };
+    let mut host = fixture.mock_host();
     driver::tick(path, &mut host, true).unwrap().unwrap();
     for (file, expected) in [("create-attempt", name.as_str()), ("start-attempt", &cid)] {
         let entry: Value = serde_json::from_slice(&fs::read(path.join(file)).unwrap()).unwrap();
@@ -1037,6 +1346,8 @@ esac
         assert!(args.lines().any(|arg| arg == flag), "{flag}");
     }
     assert!(args.contains("/usr/bin/env -i"));
+    assert!(args.contains("/usr/bin/python3\n-I\n-c\nimport os, subprocess, sys"));
+    assert!(args.ends_with("\ncargo\ncheck\n"));
     assert!(!args.contains("SSH_AUTH_SOCK"));
     assert!(!args.contains(HOST_SECRET));
     assert!(!args.contains("/runtime-test-host-home"));
@@ -1113,7 +1424,7 @@ esac
         expected_rm
     );
 
-    for (marker, result, exit_code) in [("fail", "failed", 137), ("timeout", "timeout", -1)] {
+    for (marker, result, exit_code) in [("fail", "failed", 7), ("timeout", "timeout", -1)] {
         fs::write(path.join(marker), "").unwrap();
         fs::remove_file(path.join("rm-args")).unwrap();
         let mut post = |_: &Value| Ok(json!({"next_position": 1}));
@@ -1175,7 +1486,7 @@ esac
     for mismatch_image in [false, true] {
         let mut invalid = rows.clone();
         if mismatch_image {
-            invalid[0]["Image"] = json!("f".repeat(64));
+            invalid[0]["Image"] = json!("a".repeat(64));
         } else {
             invalid[0]["Config"]["Labels"]["tix.ci.run"] = json!("f".repeat(64));
         }

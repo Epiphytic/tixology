@@ -5,6 +5,9 @@
   <key>Label</key>
   <string>org.epiphytic.tix-ci-event-poll</string>
 
+  <key>UserName</key>
+  <string>REPLACE_WITH_SERVICE_USER</string>
+
   <key>ProgramArguments</key>
   <array>
     <string>/usr/local/bin/tix</string>

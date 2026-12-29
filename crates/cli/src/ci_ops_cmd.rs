@@ -1617,23 +1617,35 @@ impl CiOpsCommand {
                         github.token = resolve_app_token(&github.api_base)?;
                     }
 
-                    let envelopes = match state_file {
-                        Some(path) => poller.poll_open_pulls_locked(
-                            path,
-                            &mut github,
-                            *revision,
-                            &mut next_sequence,
-                        ),
-                        None => poller.poll_open_pulls(&mut github, *revision, &mut next_sequence),
+                    if let Some(path) = state_file {
+                        poller
+                            .poll_open_pulls_locked(
+                                path,
+                                &mut github,
+                                *revision,
+                                &mut next_sequence,
+                                |envelopes| {
+                                    let encoded = serde_json::to_string(envelopes)?;
+                                    write_json_line(&encoded).map_err(|(_, message)| {
+                                        CiOpsError::new("io_error", message)
+                                    })
+                                },
+                            )
+                            .map_err(map_err)?;
+                    } else {
+                        let envelopes = poller
+                            .poll_open_pulls(&mut github, *revision, &mut next_sequence)
+                            .map_err(map_err)?;
+                        if single_shot {
+                            return print_json(&json!(envelopes));
+                        }
+                        let encoded = serde_json::to_string(&envelopes)
+                            .map_err(|_| (1, "JSON serialization failed".into()))?;
+                        write_json_line(&encoded)?;
                     }
-                    .map_err(map_err)?;
                     if single_shot {
-                        return print_json(&json!(envelopes));
+                        return Ok(());
                     }
-
-                    let encoded = serde_json::to_string(&envelopes)
-                        .map_err(|_| (1, "JSON serialization failed".into()))?;
-                    write_json_line(&encoded)?;
 
                     if let Some(count) = &mut remaining {
                         *count -= 1;
