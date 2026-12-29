@@ -200,3 +200,66 @@ fn revoke_sweeps_retired_worker() {
     stub.join().unwrap();
     assert!(!workers.join(worker).exists());
 }
+
+#[test]
+fn gc_retries_after_private_credentials_have_already_been_unlinked() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path();
+    let (path, _, _) = fixture(state);
+    let worker = "agent-0123456789abcdef0123456789";
+    let lease = format!("lease:{}", "ab".repeat(32));
+    let public = tixology_identity::public_key(&hex::encode([1; 32])).unwrap();
+    fs::write(
+        &path,
+        json!({
+            "workers": {worker: {
+                "created": 0, "processes": {}, "public_key": public, "private_store": true
+            }},
+            "leases": {lease: {"owner": public, "expires": 0, "private_store": true}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        report(state, "gc"),
+        json!({"removed": 2, "legacy_pending": 0})
+    );
+    let inventory: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(inventory["workers"], json!({}));
+    assert_eq!(inventory["leases"], json!({}));
+    assert!(inventory["cleanup_pending"].is_null() || inventory["cleanup_pending"] == json!([]));
+    assert_eq!(report(state, "cleanup-status")["legacy_pending_count"], 0);
+}
+
+#[test]
+fn gc_sweeps_private_temps_without_an_inventory() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path();
+    let (inventory, workers, leases) = fixture(state);
+    let live = workers.join("agent-0123456789abcdef0123456789");
+    let stale = workers.join(format!(".tmp-{}", "ab".repeat(16)));
+    let hard_link = workers.join(format!(".tmp-{}", "bc".repeat(16)));
+    let symlink = workers.join(format!(".tmp-{}", "cd".repeat(16)));
+    let directory = workers.join(format!(".tmp-{}", "de".repeat(16)));
+    let lease_temp = leases.join(format!(".tmp-{}", "ef".repeat(16)));
+    let secret = [1; 32];
+    secret_file(&live, &secret);
+    secret_file(&stale, &[2; 32]);
+    secret_file(&lease_temp, &[3; 32]);
+    fs::hard_link(&live, &hard_link).unwrap();
+    std::os::unix::fs::symlink(&live, &symlink).unwrap();
+    private_dir(&directory);
+
+    assert_eq!(
+        report(state, "gc"),
+        json!({"removed": 0, "legacy_pending": 0})
+    );
+    for removed in [stale, hard_link, lease_temp] {
+        assert!(!removed.exists(), "{} still exists", removed.display());
+    }
+    assert_eq!(fs::read(live).unwrap(), secret);
+    assert!(symlink.is_symlink());
+    assert!(directory.is_dir());
+    assert!(!inventory.exists());
+}

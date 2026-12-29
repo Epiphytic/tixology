@@ -1,6 +1,7 @@
 """Check credential retirement with real CLI processes in a disposable macOS keychain or Linux Secret Service."""
 import argparse
 from contextlib import ExitStack, nullcontext
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,11 @@ import time
 
 from live_agent_turn import fixture
 from macos_keychain import contains_keychain_item
+
+
+def private_store_path(env, area, name):
+    namespace = hashlib.sha256(os.fsencode(env.get("TIXOLOGY_KEYCHAIN", ""))).hexdigest()
+    return Path(env["XDG_STATE_HOME"]) / "tixology/worker-credentials" / namespace / area / name
 
 
 def assert_broker_collected(outcome, identity, inventory, initial_claim_deadline):
@@ -105,11 +111,9 @@ def verify_broker_recovery(tix, root, env, call, inventory):
         assert worker in inventory()["workers"], f"{outcome}: GC removed a live claim's signer"
         bound_env = {**worker_env, "TIXOLOGY_TURN_BINDING": str(binding)}
         if outcome == "lost-key":
-            subprocess.run(
-                ["secret-tool", "clear", "application", "org.tixology.cli", "purpose",
-                 "nostr-signing", "version", "1", "profile", worker],
-                env=worker_env, stdin=subprocess.DEVNULL, check=True, timeout=15,
-            )
+            key = private_store_path(worker_env, "workers", worker)
+            assert key.is_file()
+            key.unlink()
             marker = root / "unexpected-host-start"
             failed = subprocess.run([*broker, "/usr/bin/touch", marker], env=bound_env,
                                     stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
@@ -180,8 +184,15 @@ def verify(tix, server, root):
             if sys.platform.startswith("linux"):
                 lookup = ["secret-tool", "lookup", "application", "org.tixology.cli",
                           "purpose", "nostr-signing", "version", "1", "profile", entry]
-                return subprocess.run(lookup, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
-            return contains_keychain_item(env["TIXOLOGY_KEYCHAIN"], "org.tixology.cli.nostr.v1", entry)
+                native_present = subprocess.run(
+                    lookup, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15
+                ).returncode == 0
+            else:
+                native_present = contains_keychain_item(
+                    env["TIXOLOGY_KEYCHAIN"], "org.tixology.cli.nostr.v1", entry
+                )
+            assert not native_present, "managed lease was stored in the native credential store"
+            return private_store_path(env, "leases", entry.removeprefix("lease:")).is_file()
 
         assert token_exists()
         update = {**json.loads(binding.read_text()), "turn_id": "gc/first", "comment": "Done", "state": "completed"}

@@ -369,6 +369,23 @@ pub(crate) fn load_lease(
 }
 
 pub(crate) fn load_native_lease(entry: &str) -> Result<Option<Zeroizing<String>>, CliError> {
+    if let Some(token) = load_ephemeral_lease(entry)? {
+        return Ok(Some(token));
+    }
+    #[cfg(test)]
+    if fixture_lease_path(entry).is_some() {
+        return Ok(None);
+    }
+    let stored = match native::load_noninteractive(entry) {
+        Err("noninteractive fixture requires an explicit keychain") => None,
+        #[cfg(target_os = "linux")]
+        Err(native::UNAVAILABLE) => None,
+        result => result.map_err(failure)?,
+    };
+    Ok(stored.map(|secret| Zeroizing::new(hex::encode(secret.as_ref()))))
+}
+
+pub(crate) fn load_ephemeral_lease(entry: &str) -> Result<Option<Zeroizing<String>>, CliError> {
     require_native()?;
     let hash = validate_lease_entry(entry)?;
     #[cfg(test)]
@@ -379,15 +396,7 @@ pub(crate) fn load_native_lease(entry: &str) -> Result<Option<Zeroizing<String>>
             Err(error) => Err(failure(error)),
         };
     }
-    let stored = match worker_store::load(Area::Leases, hash).map_err(failure)? {
-        Some(secret) => Some(secret),
-        None => match native::load_noninteractive(entry) {
-            Err("noninteractive fixture requires an explicit keychain") => None,
-            #[cfg(target_os = "linux")]
-            Err(native::UNAVAILABLE) => None,
-            result => result.map_err(failure)?,
-        },
-    };
+    let stored = worker_store::load(Area::Leases, hash).map_err(failure)?;
     Ok(stored.map(|secret| Zeroizing::new(hex::encode(secret.as_ref()))))
 }
 
@@ -396,6 +405,14 @@ pub(crate) fn delete_lease(entry: &str) -> Result<(), CliError> {
 }
 
 pub(crate) fn delete_lease_with_source(entry: &str) -> Result<(), (bool, CliError)> {
+    delete_lease_entry(entry, true)
+}
+
+pub(crate) fn delete_lease_private(entry: &str) -> Result<(), (bool, CliError)> {
+    delete_lease_entry(entry, false)
+}
+
+fn delete_lease_entry(entry: &str, allow_legacy: bool) -> Result<(), (bool, CliError)> {
     require_native().map_err(|error| (false, error))?;
     let hash = validate_lease_entry(entry).map_err(|error| (false, error))?;
     #[cfg(test)]
@@ -406,8 +423,10 @@ pub(crate) fn delete_lease_with_source(entry: &str) -> Result<(), (bool, CliErro
         };
     }
     match worker_store::delete_lease(hash) {
-        Ok(true) => Ok(()),
-        Ok(false) => native::delete_noninteractive(entry).map_err(|error| (true, failure(error))),
+        Ok(false) if allow_legacy => {
+            native::delete_noninteractive(entry).map_err(|error| (true, failure(error)))
+        }
+        Ok(_) => Ok(()),
         Err(error) => Err((false, failure(error))),
     }
 }
@@ -433,6 +452,18 @@ pub(crate) fn delete_worker_with_source(
     profile: &str,
     pinned: &str,
 ) -> Result<(), (bool, CliError)> {
+    delete_worker_entry(profile, pinned, true)
+}
+
+pub(crate) fn delete_worker_private(profile: &str, pinned: &str) -> Result<(), (bool, CliError)> {
+    delete_worker_entry(profile, pinned, false)
+}
+
+fn delete_worker_entry(
+    profile: &str,
+    pinned: &str,
+    allow_legacy: bool,
+) -> Result<(), (bool, CliError)> {
     require_native().map_err(|error| (false, error))?;
     if !is_ephemeral_worker_profile(profile) {
         return Err((false, input_error("invalid managed worker reference")));
@@ -443,9 +474,9 @@ pub(crate) fn delete_worker_with_source(
         return delete_pinned(profile, pinned).map_err(|error| (false, error));
     }
     match worker_store::delete_pinned(profile, pinned) {
-        Ok(true) => Ok(()),
-        Ok(false) => native::delete_pinned_noninteractive(profile, pinned)
+        Ok(false) if allow_legacy => native::delete_pinned_noninteractive(profile, pinned)
             .map_err(|error| (true, profile_error(profile, error))),
+        Ok(_) => Ok(()),
         Err(error) => Err((false, profile_error(profile, error))),
     }
 }
@@ -656,6 +687,10 @@ pub(crate) fn is_ephemeral_worker_profile(name: &str) -> bool {
             .is_some_and(|suffix| lower_hex(suffix, 26))
 }
 
+pub(crate) fn sweep_ephemeral_temps() -> Result<usize, CliError> {
+    worker_store::sweep_temps().map_err(failure)
+}
+
 mod worker_store {
     use std::{
         ffi::{CStr, CString},
@@ -781,6 +816,95 @@ mod worker_store {
         }
     }
 
+    fn is_temp_name(bytes: &[u8]) -> bool {
+        bytes.strip_prefix(b".tmp-").is_some_and(|rest| {
+            rest.len() == 32 && rest.iter().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        })
+    }
+
+    struct DirStream(*mut libc::DIR);
+
+    impl Drop for DirStream {
+        fn drop(&mut self) {
+            // SAFETY: fdopendir transferred ownership of the duplicate descriptor.
+            unsafe { libc::closedir(self.0) };
+        }
+    }
+
+    // The caller holds the directory's exclusive lock through the scan and removal.
+    fn sweep_temp_files_in(dir: &File) -> Result<usize, &'static str> {
+        let fd = dir.as_raw_fd();
+        // SAFETY: The live File owns fd. The duplicate is owned by the stream on success.
+        let duplicate = unsafe { libc::dup(fd) };
+        if duplicate == -1 {
+            return Err(UNAVAILABLE);
+        }
+        let stream = unsafe { libc::fdopendir(duplicate) };
+        if stream.is_null() {
+            unsafe { libc::close(duplicate) };
+            return Err(UNAVAILABLE);
+        }
+        let stream = DirStream(stream);
+        unsafe { libc::rewinddir(stream.0) };
+        let mut candidates = Vec::new();
+        loop {
+            let item = unsafe { libc::readdir(stream.0) };
+            if item.is_null() {
+                break;
+            }
+            // SAFETY: readdir returned a live entry with a NUL-terminated name.
+            let name = unsafe { CStr::from_ptr((*item).d_name.as_ptr()) };
+            if is_temp_name(name.to_bytes()) {
+                candidates.push(name.to_owned());
+            }
+        }
+        drop(stream);
+
+        let mut removed = 0;
+        let mut failed = false;
+        for name in candidates {
+            let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+            // SAFETY: fd and name are valid, and stat is read only on success.
+            if unsafe {
+                libc::fstatat(
+                    fd,
+                    name.as_ptr(),
+                    stat.as_mut_ptr(),
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            } == -1
+            {
+                failed |= io::Error::last_os_error().kind() != io::ErrorKind::NotFound;
+                continue;
+            }
+            if unsafe { stat.assume_init() }.st_mode & libc::S_IFMT == libc::S_IFREG {
+                match unlink(dir, &name) {
+                    Ok(()) => removed += 1,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(_) => failed = true,
+                }
+            }
+        }
+        if removed > 0 {
+            dir.sync_all().map_err(|_| UNAVAILABLE)?;
+        }
+        if failed {
+            return Err(UNAVAILABLE);
+        }
+        Ok(removed)
+    }
+
+    pub(super) fn sweep_temps() -> Result<usize, &'static str> {
+        let [workers, leases] = [Area::Workers, Area::Leases].map(|area| {
+            let Some(dir) = directory(area, false)? else {
+                return Ok(0);
+            };
+            dir.lock().map_err(|_| UNAVAILABLE)?;
+            sweep_temp_files_in(&dir)
+        });
+        Ok(workers? + leases?)
+    }
+
     struct Temporary<'a> {
         dir: &'a File,
         name: CString,
@@ -796,6 +920,7 @@ mod worker_store {
         let name = entry(area, name)?;
         let dir = directory(area, true)?.ok_or(UNAVAILABLE)?;
         dir.lock().map_err(|_| UNAVAILABLE)?;
+        let _ = sweep_temp_files_in(&dir);
         create_in(&dir, &name, secret)
     }
 
@@ -903,6 +1028,63 @@ mod worker_store {
         dir.lock().map_err(|_| UNAVAILABLE)?;
         remove(&dir, &name)
     }
+    #[test]
+    fn create_cleans_stale_private_temps() {
+        use std::process::Command;
+
+        const CHILD: &str = "TIX_TEST_PRIVATE_TEMPS_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let state = tempfile::tempdir().unwrap();
+            let result = Command::new(std::env::current_exe().unwrap())
+                .env_clear()
+                .env(CHILD, "1")
+                .env("HOME", state.path())
+                .env("XDG_STATE_HOME", state.path())
+                .args([
+                    "--exact",
+                    "keystore::worker_store::create_cleans_stale_private_temps",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            return;
+        }
+
+        let area = Area::Workers;
+        let live = "agent-0123456789abcdef0123456789";
+        let mut secret = Secret::default();
+        secret.as_mut().fill(42);
+        create(area, live, &secret).unwrap();
+        let root = crate::lifecycle::inventory_base()
+            .unwrap()
+            .join("tixology/worker-credentials")
+            .join(crate::lifecycle::inventory_namespace())
+            .join("workers");
+        let stale = root.join(format!(".tmp-{}", "ab".repeat(16)));
+        let hard_link = root.join(format!(".tmp-{}", "bc".repeat(16)));
+        let symlink = root.join(format!(".tmp-{}", "cd".repeat(16)));
+        let directory = root.join(format!(".tmp-{}", "de".repeat(16)));
+        let unrelated = root.join(format!(".tmp-{}", "EF".repeat(16)));
+        fs::write(&stale, secret.as_ref()).unwrap();
+        fs::write(&unrelated, b"unrelated").unwrap();
+        fs::hard_link(root.join(live), &hard_link).unwrap();
+        std::os::unix::fs::symlink(root.join(live), &symlink).unwrap();
+        fs::create_dir(&directory).unwrap();
+
+        create(area, "agent-ffffffffffffffffffffffffff", &secret).unwrap();
+        assert!(!stale.exists(), "stale temporary file survived create");
+        assert!(!hard_link.exists());
+        assert_eq!(fs::read(root.join(live)).unwrap(), secret.as_ref());
+        assert!(symlink.is_symlink());
+        assert!(directory.is_dir());
+        assert!(unrelated.is_file());
+    }
+
     #[test]
     fn store_permissions_roundtrip_and_no_overwrite() {
         use std::os::unix::fs::PermissionsExt;

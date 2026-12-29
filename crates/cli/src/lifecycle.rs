@@ -69,6 +69,8 @@ struct Inventory {
 }
 #[derive(Deserialize, Serialize)]
 struct Worker {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    private_store: bool,
     #[serde(default)]
     origin: String,
     #[serde(default)]
@@ -245,6 +247,8 @@ fn is_mounted(path: &Path) -> Result<bool> {
 
 #[derive(Deserialize, Serialize)]
 struct Lease {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    private_store: bool,
     owner: String,
     expires: i64,
 }
@@ -538,7 +542,11 @@ fn managed_key(
                 "existing worker registration does not match enrollment",
             ));
         }
-        let secret = if inv.workers.contains_key(profile) {
+        let secret = if inv
+            .workers
+            .get(profile)
+            .is_some_and(|worker| !worker.private_store)
+        {
             keystore::find(profile, None)?
         } else {
             keystore::find_ephemeral(profile)?
@@ -568,6 +576,7 @@ fn managed_key(
             inv.workers.insert(
                 profile.to_owned(),
                 Worker {
+                    private_store: true,
                     public_key: public.to_owned(),
                     origin: origin.to_owned(),
                     project: project.to_owned(),
@@ -601,6 +610,7 @@ pub(crate) fn lease(
         inv.leases.insert(
             entry,
             Lease {
+                private_store: true,
                 owner: owner.to_owned(),
                 expires,
             },
@@ -700,6 +710,7 @@ impl ManagedLeases {
             inv.leases.insert(
                 entry,
                 Lease {
+                    private_store: true,
                     owner: self.owner.clone(),
                     expires,
                 },
@@ -722,7 +733,12 @@ impl ManagedLeases {
         }) else {
             return Ok(None);
         };
-        let Some(token) = keystore::load_native_lease(entry)? else {
+        let token = if lease.private_store {
+            keystore::load_ephemeral_lease(entry)?
+        } else {
+            keystore::load_native_lease(entry)?
+        };
+        let Some(token) = token else {
             return Ok(None);
         };
         let claim = hex::encode(Sha256::digest(token.as_bytes()));
@@ -818,11 +834,24 @@ pub(crate) fn collect_report(force: bool) -> Result<(usize, usize)> {
         if !force && (0..AUTO_INTERVAL).contains(&(time - inv.last_sweep)) {
             return Ok((0, legacy_pending_count(inv), None));
         }
+        let _ = keystore::sweep_ephemeral_temps();
         let removed = sweep_classified(
             inv,
             time,
-            keystore::delete_lease_with_source,
-            keystore::delete_worker_with_source,
+            |name, lease| {
+                if lease.private_store {
+                    keystore::delete_lease_private(name)
+                } else {
+                    keystore::delete_lease_with_source(name)
+                }
+            },
+            |name, worker| {
+                if worker.private_store {
+                    keystore::delete_worker_private(name, &worker.public_key)
+                } else {
+                    keystore::delete_worker_with_source(name, &worker.public_key)
+                }
+            },
         );
         Ok((
             removed,
@@ -830,6 +859,9 @@ pub(crate) fn collect_report(force: bool) -> Result<(usize, usize)> {
             cleanup::warning(&inv.cleanup_pending),
         ))
     })?;
+    if sweep_result.is_none() {
+        let _ = keystore::sweep_ephemeral_temps();
+    }
     let (removed, legacy_pending, warning) = sweep_result.unwrap_or_default();
     if let Some(warning) = warning {
         eprintln!("{warning}");
@@ -1096,7 +1128,8 @@ fn interactive_candidate(inv: &Inventory, name: &str, pinned: &str, time: i64) -
     let Some(worker) = inv.workers.get(name) else {
         return Ok(false);
     };
-    if worker.public_key != pinned
+    if worker.private_store
+        || worker.public_key != pinned
         || inv.leases.values().any(|lease| lease.owner == pinned)
         || !inv
             .cleanup_pending
@@ -1208,16 +1241,16 @@ fn sweep(
     sweep_classified(
         inv,
         time,
-        |entry| delete_lease(entry).map_err(|e| (false, e)),
-        |name, pin| delete_worker(name, pin).map_err(|e| (false, e)),
+        |entry, _| delete_lease(entry).map_err(|e| (false, e)),
+        |name, worker| delete_worker(name, &worker.public_key).map_err(|e| (false, e)),
     )
 }
 
 fn sweep_classified(
     inv: &mut Inventory,
     time: i64,
-    delete_lease: impl Fn(&str) -> std::result::Result<(), (bool, crate::CliError)>,
-    delete_worker: impl Fn(&str, &str) -> std::result::Result<(), (bool, crate::CliError)>,
+    delete_lease: impl Fn(&str, &Lease) -> std::result::Result<(), (bool, crate::CliError)>,
+    delete_worker: impl Fn(&str, &Worker) -> std::result::Result<(), (bool, crate::CliError)>,
 ) -> usize {
     use cleanup::{Pending, Stage};
 
@@ -1228,7 +1261,7 @@ fn sweep_classified(
         if cleanup::lease_reason(name, lease, time) != cleanup::PlanReason::ExpiredLease {
             return true;
         }
-        match delete_lease(name) {
+        match delete_lease(name, lease) {
             Ok(()) => {
                 count += 1;
                 false
@@ -1267,7 +1300,7 @@ fn sweep_classified(
                 return Ok(false);
             }
             remove_eligible_worker(name, worker, || {
-                delete_worker(name, &worker.public_key).map_err(|(source, error)| {
+                delete_worker(name, worker).map_err(|(source, error)| {
                     legacy = source;
                     error
                 })
@@ -1427,6 +1460,7 @@ mod worktree_tests {
         inv.leases.insert(
             lease.clone(),
             Lease {
+                private_store: false,
                 owner: "pinned".into(),
                 expires: 0,
             },
@@ -1802,6 +1836,7 @@ mod worktree_tests {
 
     fn test_worker(public_key: &str, worktree: Option<Worktree>) -> Worker {
         Worker {
+            private_store: false,
             origin: String::new(),
             project: String::new(),
             operation: String::new(),
@@ -1844,6 +1879,7 @@ mod worktree_tests {
             inventory.leases.insert(
                 name.clone(),
                 Lease {
+                    private_store: false,
                     owner: "other".into(),
                     expires: 0,
                 },
@@ -2151,6 +2187,7 @@ fn sweep_preserves_denied_reason_for_legacy_workers_and_removes_private_worker()
         inv.workers.insert(
             name.clone(),
             Worker {
+                private_store: false,
                 public_key: format!("public-{i}"),
                 created: 0,
                 processes: BTreeMap::new(),
@@ -2174,7 +2211,7 @@ fn sweep_preserves_denied_reason_for_legacy_workers_and_removes_private_worker()
         sweep_classified(
             &mut inv,
             LAUNCH_WINDOW + 1,
-            |_| Ok(()),
+            |_, _| Ok(()),
             |name, _| {
                 if name == active {
                     Ok(())
@@ -2198,4 +2235,70 @@ fn sweep_preserves_denied_reason_for_legacy_workers_and_removes_private_worker()
             .iter()
             .all(|p| p.is_legacy() && p.denied_worker().is_some())
     );
+}
+
+#[test]
+fn interrupted_private_sweep_and_worker_retry() {
+    use std::process::Command;
+
+    const CHILD: &str = "TIX_TEST_PRIVATE_SWEEP_CHILD";
+    if env::var_os(CHILD).is_none() {
+        let state = tempfile::tempdir().unwrap();
+        for scenario in ["sweep", "retry"] {
+            let result = Command::new(env::current_exe().unwrap())
+                .env_clear()
+                .env(CHILD, scenario)
+                .env("HOME", state.path())
+                .env("XDG_STATE_HOME", state.path())
+                .env("TIXOLOGY_QA_KEYCHAIN_NONINTERACTIVE", "1")
+                .args([
+                    "--exact",
+                    "lifecycle::interrupted_private_sweep_and_worker_retry",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{scenario}: {}{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+        }
+        return;
+    }
+
+    let profile = "agent-0123456789abcdef0123456789";
+    let entry = format!("lease:{}", "ab".repeat(32));
+    let public = tixology_identity::public_key(&hex::encode([1; 32])).unwrap();
+    let path = inventory_path().unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        path,
+        serde_json::json!({
+            "workers": {profile: {
+                "created": 0, "processes": {}, "public_key": public, "private_store": true
+            }},
+            "leases": {entry: {"owner": public, "expires": 0, "private_store": true}}
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    if env::var(CHILD).unwrap() == "retry" {
+        let replacement = managed_key(profile, "", "", "", None)
+            .unwrap_or_else(|error| panic!("private worker retry failed: {}", error.1));
+        assert_ne!(replacement, public);
+        return;
+    }
+
+    assert_eq!(collect_report(true).unwrap(), (2, 0));
+    inventory(false, |inv, _| {
+        assert!(inv.workers.is_empty());
+        assert!(inv.leases.is_empty());
+        assert!(inv.cleanup_pending.is_empty());
+        Ok(())
+    })
+    .unwrap()
+    .unwrap();
+    assert_eq!(cleanup_status().unwrap()["legacy_pending_count"], 0);
 }
