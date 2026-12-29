@@ -911,6 +911,8 @@ tx:cliWorkflowStatus a tx:Capability ;
         <https://github.com/Epiphytic/tixology/blob/ae4e8fe439a8bcfe07f3c39a33ea3bbf5bded3b0/crates/cli/tests/http.rs> .
 
 tx:release a tx:Capability ;
+    tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/52509884331> ;
+    rdfs:seeAlso <https://github.com/Epiphytic/tixology/releases/tag/v1.53.0> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/52507487424> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/52493594030> ;
     tx:verifiedBy <https://github.com/Epiphytic/tixology/actions/runs/52473315649> ;
