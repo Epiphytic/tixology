@@ -1059,14 +1059,48 @@ fn v2_sigstop_wedged_daemon_falls_back_to_daemon_unhealthy_and_exits_zero() {
 }
 
 fn find_tix_bin() -> PathBuf {
-    let agentd = PathBuf::from(env!("CARGO_BIN_EXE_tix-agentd"));
-    let tix = agentd.parent().unwrap().join("tix");
-    assert!(
-        tix.is_file(),
-        "build `tix` binary first (expected at {})",
-        tix.display()
-    );
-    tix
+    static TIX: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    TIX.get_or_init(|| {
+        let agentd = PathBuf::from(env!("CARGO_BIN_EXE_tix-agentd"));
+        let parent = agentd.parent().unwrap();
+        let sibling = parent.join("tix");
+        if sibling.is_file() {
+            return sibling;
+        }
+        let is_release = parent.file_name().and_then(|n| n.to_str()) == Some("release");
+        let profile = if is_release { "release" } else { "debug" };
+        let cli_bin = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../cli/target")
+            .join(profile)
+            .join("tix");
+        if cli_bin.is_file() {
+            return cli_bin;
+        }
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cli/Cargo.toml");
+        let mut cmd = Command::new(env!("CARGO"));
+        cmd.args(["build", "--locked", "--manifest-path"])
+            .arg(&manifest)
+            .args(["--bin", "tix"]);
+        if is_release {
+            cmd.arg("--release");
+        }
+        let status = cmd.status().expect("failed to invoke cargo build for tix");
+        assert!(
+            status.success(),
+            "cargo build for tix failed with status {status}"
+        );
+        if sibling.is_file() {
+            return sibling;
+        }
+        assert!(
+            cli_bin.is_file(),
+            "build `tix` binary first (expected at {} or {})",
+            sibling.display(),
+            cli_bin.display()
+        );
+        cli_bin
+    })
+    .clone()
 }
 
 struct MiniAddStub {
